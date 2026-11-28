@@ -48,6 +48,7 @@ export function useProfileAppearance(
       accountId,
     ],
     enabled: Boolean(accountId) && editing,
+    staleTime: 0,
     queryFn: async ({ signal }) => {
       const { data } = await getConsumerProfileAppearance({
         signal,

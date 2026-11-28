@@ -1,4 +1,5 @@
 import { Avatar, Menu, UnstyledButton } from '@mantine/core';
+import { notifications } from '@mantine/notifications';
 import type { CurrentUser } from '@romd/consumer-api-client';
 import { romdLayout } from '@romd/foundation';
 import { IconChevronDown, IconLogout, IconPalette } from '@tabler/icons-react';
@@ -16,9 +17,14 @@ export function AccountMenu({
 }) {
   const [opened, setOpened] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const { profile, catalog, save, conflict } = useProfileAppearance(user?.id, opened, () =>
-    setOpened(false),
-  );
+  const { profile, catalog, save, conflict } = useProfileAppearance(user?.id, opened, () => {
+    setOpened(false);
+    notifications.show({
+      id: 'profile-appearance-saved',
+      message: 'Look saved to your account.',
+      color: 'green',
+    });
+  });
 
   const openSpotlight = () => {
     save.reset();

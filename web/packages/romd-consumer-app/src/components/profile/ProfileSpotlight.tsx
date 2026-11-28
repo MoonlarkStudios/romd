@@ -1,4 +1,14 @@
-import { Button, Group, Menu, Modal, Stack, Tabs, Text } from '@mantine/core';
+import {
+  Button,
+  Group,
+  Modal,
+  Stack,
+  Tabs,
+  Text,
+  Title,
+  UnstyledButton,
+  VisuallyHidden,
+} from '@mantine/core';
 import type {
   ConsumerProfile,
   ProfileAppearanceCatalog,
@@ -8,7 +18,7 @@ import type {
 import { ProfileAvatarArt, ProfilePortrait, profileAccentStyle } from '@romd/consumer-ui';
 import '@romd/consumer-ui/styles.css';
 import { romdColors } from '@romd/foundation';
-import { IconCheck, IconChevronDown } from '@tabler/icons-react';
+import { IconCheck } from '@tabler/icons-react';
 import { type ReactNode, useId, useState } from 'react';
 import { StatusState } from '../status/StatusState';
 import classes from './ProfileSpotlight.module.css';
@@ -29,14 +39,28 @@ const fields = [
   },
 ] as const;
 
+function SelectionMark() {
+  return (
+    <span
+      className={classes.selectionMark}
+      aria-hidden="true"
+    >
+      <IconCheck
+        size={13}
+        stroke={2.5}
+      />
+    </span>
+  );
+}
+
 function AppearanceChoices({
-  label,
+  kind,
   options,
   selected,
   onChange,
   renderSample,
 }: {
-  label: string;
+  kind: ProfileAppearanceOption['kind'];
   options: ProfileAppearanceOption[];
   selected: string;
   onChange: (option: ProfileAppearanceOption) => void;
@@ -46,9 +70,12 @@ function AppearanceChoices({
   return (
     <fieldset
       className={classes.field}
-      aria-label={label}
+      aria-label={kind}
     >
-      <div className={classes.choices}>
+      <div
+        className={classes.choices}
+        data-kind={kind}
+      >
         {options.map((option) => (
           <label
             key={option.id}
@@ -64,6 +91,7 @@ function AppearanceChoices({
             />
             <span className={classes.choice}>
               {renderSample(option, option.id === selected)}
+              {kind !== 'Accent' && option.id === selected && <SelectionMark />}
               <span>{option.name}</span>
             </span>
           </label>
@@ -100,10 +128,12 @@ function AppearanceSample({
   switch (option.kind) {
     case 'Avatar':
       return (
-        <ProfileAvatarArt
-          art={option}
-          color={color}
-        />
+        <span className={classes.avatarSample}>
+          <ProfileAvatarArt
+            art={option}
+            color={color}
+          />
+        </span>
       );
     case 'Accent':
       return (
@@ -133,6 +163,91 @@ function AppearanceSample({
         </span>
       );
   }
+}
+
+function StarterPacks({
+  catalog,
+  look,
+  onPick,
+}: {
+  catalog: ProfileAppearanceCatalog;
+  look: ProfileAppearanceLook;
+  onPick: (preset: ProfileAppearanceLook) => void;
+}) {
+  const headingId = useId();
+  const packs = catalog.starterPacks.flatMap(({ name, look: selection }) => {
+    const preset = resolveAppearance(catalog, selection);
+    return preset
+      ? [
+          {
+            name,
+            preset,
+          },
+        ]
+      : [];
+  });
+  if (!packs.length) return null;
+
+  return (
+    <section
+      className={classes.starterPacks}
+      aria-labelledby={headingId}
+    >
+      <Title
+        id={headingId}
+        order={3}
+        className="romd-section-heading"
+      >
+        Starter packs
+      </Title>
+      <div className={classes.packGrid}>
+        {packs.map(({ name, preset }, index) => {
+          const nameId = `${headingId}-pack-${index}`;
+          const descriptionId = `${nameId}-look`;
+          const selected = fields.every(({ key }) => look[key].id === preset[key].id);
+          const color = appearanceColor(preset);
+          return (
+            <UnstyledButton
+              key={name}
+              type="button"
+              className={classes.pack}
+              style={profileAccentStyle(color)}
+              aria-labelledby={nameId}
+              aria-describedby={descriptionId}
+              aria-pressed={selected}
+              onClick={() => onPick(preset)}
+            >
+              <span
+                className={classes.packPortrait}
+                aria-hidden="true"
+              >
+                <ProfilePortrait
+                  avatar={preset.avatar}
+                  backdrop={preset.backdrop}
+                  color={color}
+                />
+                <span className={classes.packAccent} />
+                {selected && <SelectionMark />}
+              </span>
+              <span
+                id={nameId}
+                className={classes.packName}
+              >
+                {name}
+              </span>
+              <VisuallyHidden
+                id={descriptionId}
+                component="span"
+              >
+                {preset.avatar.name} avatar, {preset.accent.name} accent, {preset.backdrop.name}{' '}
+                backdrop
+              </VisuallyHidden>
+            </UnstyledButton>
+          );
+        })}
+      </div>
+    </section>
+  );
 }
 
 interface EditorProps {
@@ -217,36 +332,8 @@ function AppearanceEditor({
             </Text>
           </figcaption>
         </figure>
-        <Group gap="xs">
-          {catalog.starterPacks.length > 0 && (
-            <Menu withinPortal={false}>
-              <Menu.Target>
-                <Button
-                  variant="light"
-                  size="compact-sm"
-                  rightSection={<IconChevronDown size={14} />}
-                >
-                  Starter packs
-                </Button>
-              </Menu.Target>
-              <Menu.Dropdown>
-                {catalog.starterPacks.map((pack) => {
-                  const preset = resolveAppearance(catalog, pack.look);
-                  return (
-                    preset && (
-                      <Menu.Item
-                        key={pack.name}
-                        onClick={() => setLook(preset)}
-                      >
-                        {pack.name}
-                      </Menu.Item>
-                    )
-                  );
-                })}
-              </Menu.Dropdown>
-            </Menu>
-          )}
-          {browserLook && (
+        {browserLook && (
+          <Group>
             <Button
               variant="subtle"
               size="compact-sm"
@@ -254,53 +341,59 @@ function AppearanceEditor({
             >
               Use this browser’s look
             </Button>
-          )}
-        </Group>
+          </Group>
+        )}
       </Stack>
-      <div className={classes.editor}>
-        <Tabs
-          defaultValue="avatar"
-          keepMounted={false}
+      <Tabs
+        className={classes.editor}
+        defaultValue="avatar"
+        keepMounted={false}
+      >
+        <Tabs.List
+          aria-label="Appearance settings"
+          grow
         >
-          <Tabs.List
-            aria-label="Appearance settings"
-            grow
-          >
-            {fields.map(({ key, kind }) => (
-              <Tabs.Tab
-                key={key}
-                value={key}
-              >
-                {kind}
-              </Tabs.Tab>
-            ))}
-          </Tabs.List>
           {fields.map(({ key, kind }) => (
-            <Tabs.Panel
+            <Tabs.Tab
               key={key}
               value={key}
             >
-              <AppearanceChoices
-                label={kind}
-                options={available(key, kind)}
-                selected={look[key].id}
-                onChange={(option) =>
-                  setLook({
-                    ...look,
-                    [key]: option,
-                  })
-                }
-                renderSample={(option, selected) => (
-                  <AppearanceSample
-                    option={option}
-                    color={color}
-                    selected={selected}
-                  />
-                )}
-              />
-            </Tabs.Panel>
+              {kind}
+            </Tabs.Tab>
           ))}
-        </Tabs>
+        </Tabs.List>
+        {fields.map(({ key, kind }) => (
+          <Tabs.Panel
+            key={key}
+            value={key}
+          >
+            <AppearanceChoices
+              kind={kind}
+              options={available(key, kind)}
+              selected={look[key].id}
+              onChange={(option) =>
+                setLook({
+                  ...look,
+                  [key]: option,
+                })
+              }
+              renderSample={(option, selected) => (
+                <AppearanceSample
+                  option={option}
+                  color={color}
+                  selected={selected}
+                />
+              )}
+            />
+          </Tabs.Panel>
+        ))}
+      </Tabs>
+      <StarterPacks
+        catalog={catalog}
+        look={look}
+        onPick={setLook}
+      />
+      <div className={classes.footer}>
         {saveError && (
           <Stack gap="xs">
             <Text
@@ -379,7 +472,7 @@ export function ProfileSpotlight({
       onExitTransitionEnd={onReturnFocus}
       returnFocus={false}
       title="Player spotlight"
-      size="48rem"
+      size="58rem"
       yOffset="3dvh"
       centered
       closeButtonProps={{

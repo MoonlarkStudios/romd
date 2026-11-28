@@ -1,9 +1,15 @@
-import type { ConsumerProfile, ProfileAppearanceOption } from '@romd/consumer-api-client';
+import { notifications } from '@mantine/notifications';
+import type {
+  ConsumerProfile,
+  ProfileAppearanceCatalog,
+  ProfileAppearanceOption,
+} from '@romd/consumer-api-client';
 import {
   getConsumerProfile,
   getConsumerProfileAppearance,
   replaceConsumerProfile,
 } from '@romd/consumer-api-client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -66,6 +72,22 @@ const midnightSelection = {
   accentId: violet.id,
   backdropId: starfield.id,
 };
+const initialCatalog: ProfileAppearanceCatalog = {
+  options: [
+    otter,
+    ghost,
+    mint,
+    violet,
+    marquee,
+    starfield,
+  ],
+  starterPacks: [
+    {
+      name: 'Midnight Arcade',
+      look: midnightSelection,
+    },
+  ],
+};
 
 const auth: AuthContextValue = {
   user: {
@@ -111,28 +133,14 @@ async function openSpotlight(user: ReturnType<typeof userEvent.setup>) {
 }
 
 beforeEach(() => {
+  notifications.clean();
   vi.resetAllMocks();
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   vi.mocked(getConsumerProfile).mockResolvedValue({
     data: initial,
   } as Awaited<ReturnType<typeof getConsumerProfile>>);
   vi.mocked(getConsumerProfileAppearance).mockResolvedValue({
-    data: {
-      options: [
-        otter,
-        ghost,
-        mint,
-        violet,
-        marquee,
-        starfield,
-      ],
-      starterPacks: [
-        {
-          name: 'Midnight Arcade',
-          look: midnightSelection,
-        },
-      ],
-    },
+    data: initialCatalog,
   } as Awaited<ReturnType<typeof getConsumerProfileAppearance>>);
 });
 
@@ -188,6 +196,62 @@ it('previews each choice and saves the selected IDs with the loaded revision', a
     }),
   );
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(await screen.findByText('Look saved to your account.')).toBeVisible();
+});
+
+it('refreshes the catalog when reopened within the portal cache lifetime', async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: {
+        staleTime: 3 * 60_000,
+        retry: false,
+      },
+    },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <AppLayout />
+    </QueryClientProvider>,
+    {
+      auth,
+    },
+  );
+
+  let dialog = await openSpotlight(user);
+  expect(getConsumerProfileAppearance).toHaveBeenCalledTimes(1);
+  await user.click(
+    dialog.getByRole('button', {
+      name: 'Cancel',
+    }),
+  );
+
+  const solarFlare = {
+    ...option('Accent', 'solar-flare', 'Solar Flare', '#F7B84B'),
+    builtInKey: null,
+  };
+  vi.mocked(getConsumerProfileAppearance).mockResolvedValue({
+    data: {
+      ...initialCatalog,
+      options: [
+        ...initialCatalog.options,
+        solarFlare,
+      ],
+    },
+  } as Awaited<ReturnType<typeof getConsumerProfileAppearance>>);
+
+  dialog = await openSpotlight(user);
+  await user.click(
+    dialog.getByRole('tab', {
+      name: 'Accent',
+    }),
+  );
+  expect(
+    await dialog.findByRole('radio', {
+      name: 'Solar Flare',
+    }),
+  ).toBeVisible();
+  expect(getConsumerProfileAppearance).toHaveBeenCalledTimes(2);
 });
 
 it('applies a starter pack or a browser look as a draft and lets the player cancel', async () => {
@@ -205,23 +269,30 @@ it('applies a starter pack or a browser look as a draft and lets the player canc
   const preview = dialog.getByRole('figure', {
     name: 'Appearance preview',
   });
+  const packs = within(
+    dialog.getByRole('region', {
+      name: 'Starter packs',
+    }),
+  );
+  const midnightCard = packs.getByRole('button', {
+    name: 'Midnight Arcade',
+    pressed: false,
+  });
+  expect(midnightCard).toBeVisible();
+  expect(midnightCard).toHaveAccessibleDescription(
+    'Ghost avatar, Violet accent, Starfield backdrop',
+  );
+  expect(preview).toHaveTextContent('Otter · Mint · Marquee');
   await user.click(
     dialog.getByRole('button', {
       name: 'Use this browser’s look',
     }),
   );
   expect(preview).toHaveTextContent('Ghost · Mint · Starfield');
-  await user.click(
-    dialog.getByRole('button', {
-      name: 'Starter packs',
-    }),
-  );
-  await user.click(
-    dialog.getByRole('menuitem', {
-      name: 'Midnight Arcade',
-    }),
-  );
+  await user.click(midnightCard);
+  expect(midnightCard).toHaveAttribute('aria-pressed', 'true');
   expect(preview).toHaveTextContent('Ghost · Violet · Starfield');
+  expect(replaceConsumerProfile).not.toHaveBeenCalled();
   await user.click(
     dialog.getByRole('button', {
       name: 'Cancel',

@@ -17,12 +17,13 @@
   margin: 0;
   padding: 0;
   border: 0;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   align-items: start;
-  gap: var(--mantine-spacing-lg);
+  gap: var(--mantine-spacing-md) var(--mantine-spacing-lg);
 }
 
 .playerCard {
+  --romd-profile-portrait-height: 17.5rem;
   --romd-profile-avatar-size: 8rem;
   margin: 0;
   border: 1px solid color-mix(in srgb, var(--profile-accent) 45%, transparent);
@@ -39,7 +40,6 @@
   overflow-wrap: anywhere;
 }
 
-
 .accountAvatar {
   display: grid;
   place-items: center;
@@ -51,8 +51,7 @@
 }
 
 .editor {
-  display: grid;
-  gap: var(--mantine-spacing-md);
+  min-width: 0;
 }
 
 .field {
@@ -63,17 +62,27 @@
 }
 
 .choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: calc(var(--mantine-spacing-xs) / 2);
-  max-height: 16rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 4.5rem), 1fr));
+  gap: var(--mantine-spacing-xs);
+  max-height: 21rem;
   overflow: auto;
   padding: var(--mantine-spacing-xs) 4px 4px;
+}
+
+.choices[data-kind='Accent'] {
+  gap: calc(var(--mantine-spacing-xs) / 2);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 3.75rem), 1fr));
+}
+
+.choices[data-kind='Backdrop'] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 7rem), 1fr));
 }
 
 .option {
   position: relative;
   display: grid;
+  min-width: 0;
   cursor: pointer;
 }
 
@@ -88,32 +97,74 @@
 }
 
 .choice {
+  position: relative;
   display: grid;
-  align-content: center;
+  align-content: start;
   justify-items: center;
-  gap: 3px;
-  min-width: 2.75rem;
+  gap: var(--mantine-spacing-xs);
+  min-width: 0;
   min-height: 2.75rem;
-  padding: 3px 6px;
+  padding: 4px 4px 6px;
   border: 1px solid var(--romd-border);
   border-radius: var(--mantine-radius-sm);
   background: var(--romd-surface);
   color: var(--romd-text-strong);
   font-size: var(--romd-metadata-size);
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
 
-.option:hover .choice {
+.choices[data-kind='Accent'] .choice {
+  align-content: center;
+  gap: 3px;
+}
+
+.option:hover .choice,
+.pack:hover {
   background: var(--romd-surface-raised);
 }
 
-.radio:checked + .choice {
+.radio:checked + .choice,
+.pack[aria-pressed='true'] {
   border-color: var(--romd-accent);
   background: color-mix(in srgb, var(--romd-accent) 15%, var(--romd-surface));
 }
 
-.radio:focus-visible + .choice {
+.radio:focus-visible + .choice,
+.pack:focus-visible {
   outline: 2px solid var(--romd-accent);
   outline-offset: 2px;
+}
+
+.selectionMark {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 1.125rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--romd-accent);
+  color: var(--romd-on-accent);
+  pointer-events: none;
+}
+
+.avatarSample {
+  --romd-profile-avatar-size: 3.25rem;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 3.75rem;
+  border-radius: var(--mantine-radius-xs);
+  background: radial-gradient(
+    ellipse at 50% 65%,
+    color-mix(in srgb, var(--profile-accent) 20%, var(--romd-surface)),
+    var(--romd-surface-deep)
+  );
 }
 
 .swatch {
@@ -127,22 +178,78 @@
 }
 
 .backdropSample {
-  width: 2rem;
-  height: 1.125rem;
+  --romd-profile-portrait-height: 4.125rem;
+  width: 100%;
   border-radius: var(--mantine-radius-xs);
-  --romd-profile-portrait-height: 1.125rem;
   display: block;
   overflow: hidden;
 }
 
-@media (max-width: 40rem) {
+.starterPacks,
+.footer {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--mantine-spacing-xs);
+  min-width: 0;
+  border-top: 1px solid var(--romd-border-subtle);
+  padding-top: var(--mantine-spacing-sm);
+}
+
+.packGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--mantine-spacing-xs);
+}
+
+.pack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--romd-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--romd-surface);
+  color: var(--romd-text-strong);
+}
+
+.packPortrait {
+  --romd-profile-avatar-size: 4rem;
+  --romd-profile-portrait-height: 5rem;
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border-radius: calc(var(--mantine-radius-sm) - 1px) calc(var(--mantine-radius-sm) - 1px) 0 0;
+}
+
+.packAccent {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  width: 0.875rem;
+  aspect-ratio: 1;
+  border: 1px solid var(--romd-text-muted);
+  border-radius: 50%;
+  background: var(--profile-accent);
+}
+
+.packName {
+  width: 100%;
+  padding: var(--mantine-spacing-xs);
+  border-top: 1px solid var(--romd-border-subtle);
+  font-size: var(--romd-metadata-size);
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 43rem) {
   .header {
     padding-bottom: var(--mantine-spacing-sm);
   }
 
   .spotlight {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--mantine-spacing-sm);
+    gap: var(--mantine-spacing-xs);
   }
 
   .playerCard {
@@ -150,8 +257,47 @@
     --romd-profile-avatar-size: 5rem;
   }
 
-  .editor {
-    gap: var(--mantine-spacing-xs);
+  .caption {
+    padding: 6px var(--mantine-spacing-sm);
   }
 
+  .choices {
+    gap: 7px;
+    max-height: clamp(15rem, 37dvh, 18.5rem);
+  }
+
+  .choice {
+    gap: 6px;
+    padding-bottom: 4px;
+  }
+
+  .avatarSample {
+    --romd-profile-avatar-size: 2.875rem;
+    min-height: 3.125rem;
+  }
+
+  .backdropSample {
+    --romd-profile-portrait-height: 3.5rem;
+  }
+
+  .packGrid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.5rem), 1fr));
+  }
+
+  .packPortrait {
+    --romd-profile-avatar-size: 3rem;
+    --romd-profile-portrait-height: 4rem;
+  }
+
+  .packName {
+    padding: 6px 7px;
+  }
+
+  .footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding-bottom: var(--mantine-spacing-xs);
+    background: var(--romd-bg);
+  }
 }

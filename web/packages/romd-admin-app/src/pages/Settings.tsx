@@ -6,7 +6,6 @@ import { Link } from 'react-router';
 import classes from '../components/Workspace/Workspace.module.css';
 import { ArtworkEnrichmentSettings } from './Settings/ArtworkEnrichmentSettings';
 import { ConsumerWebApps } from './Settings/ConsumerWebApps';
-import { ProfileAppearanceSettings } from './Settings/ProfileAppearanceSettings';
 import { SignInMessageSettings } from './Settings/SignInMessageSettings';
 
 // A stable release reuses its candidate's image, so the build can name an earlier tag than the release.
@@ -45,6 +44,27 @@ export function Settings() {
           Settings
         </Title>
       </div>
+      <section className={classes.panel}>
+        <Title
+          order={2}
+          className={classes.sectionHeading}
+        >
+          <Anchor
+            component={Link}
+            to="/settings/profile-appearance"
+            inherit
+          >
+            Profile appearance
+          </Anchor>
+        </Title>
+        <Text
+          size="sm"
+          c="dimmed"
+          mt="xs"
+        >
+          Manage the avatars, accents, and backdrops players can choose in Spotlight.
+        </Text>
+      </section>
       <section className={classes.panel}>
         <Title
           order={2}
@@ -91,7 +111,6 @@ export function Settings() {
         </Title>
         <ConsumerWebApps />
       </section>
-      <ProfileAppearanceSettings />
       <section className={classes.panel}>
         <Title
           order={2}
