@@ -26,6 +26,7 @@ import { useLocation, useSearchParams } from 'react-router';
 import { PlayLaterButton } from '../components/library/PlayLaterButton';
 import { PosterCard } from '../components/library/PosterCard';
 import { TitleListRow } from '../components/library/TitleListRow';
+import { TitleCardContext } from '../components/navigation/TitleCardTransition';
 import { LibraryUnavailable } from '../components/status/LibraryUnavailable';
 import { StatusState } from '../components/status/StatusState';
 import {
@@ -447,36 +448,44 @@ export function Library() {
           spacing="lg"
         >
           {titles.map((title) => (
-            <PosterCard
+            <TitleCardContext
               key={title.id}
-              title={title}
-              showPlayAction={false}
-              matchedName={title.matchedName}
-              playLaterAction={
-                <PlayLaterButton
-                  title={title}
-                  membership={playLater.get(title.id)}
-                  compact
-                />
-              }
-            />
+              value={title}
+            >
+              <PosterCard
+                title={title}
+                showPlayAction={false}
+                matchedName={title.matchedName}
+                playLaterAction={
+                  <PlayLaterButton
+                    title={title}
+                    membership={playLater.get(title.id)}
+                    compact
+                  />
+                }
+              />
+            </TitleCardContext>
           ))}
         </SimpleGrid>
       ) : (
         <Stack gap="sm">
           {titles.map((title) => (
-            <TitleListRow
+            <TitleCardContext
               key={title.id}
-              title={title}
-              matchedName={title.matchedName}
-              playLaterAction={
-                <PlayLaterButton
-                  title={title}
-                  membership={playLater.get(title.id)}
-                  compact
-                />
-              }
-            />
+              value={title}
+            >
+              <TitleListRow
+                title={title}
+                matchedName={title.matchedName}
+                playLaterAction={
+                  <PlayLaterButton
+                    title={title}
+                    membership={playLater.get(title.id)}
+                    compact
+                  />
+                }
+              />
+            </TitleCardContext>
           ))}
         </Stack>
       )}

@@ -1,7 +1,10 @@
 import { act, fireEvent, screen } from '@testing-library/react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { render } from '../../test/utils/render';
+import { TitleCardContext } from './TitleCardTransition';
+import { TitleLink } from './TitleLink';
+import { readReturnContext } from './titleNavigation';
 import { useReturnScrollRestoration } from './useReturnScrollRestoration';
 
 function Restoration() {
@@ -24,24 +27,47 @@ it.each([
     '/systems',
   ],
   [
+    'Consoles navigation',
+    '/systems',
+  ],
+  [
     'Browser back',
     '/systems/genesis',
   ],
-])('restores scroll through %s to %s', (returnAction, source) => {
+])('restores the console scroll and originating focus through %s to %s', (returnAction, source) => {
   function ConsoleNavigation() {
     useReturnScrollRestoration();
     const navigate = useNavigate();
+    const location = useLocation();
+    const isList = location.pathname === '/systems';
     return (
       <>
-        <Link to="/systems/snes">Open console</Link>
+        <Link
+          to="/systems/snes"
+          data-console-card={isList ? 'snes' : undefined}
+          state={
+            isList
+              ? {
+                  consoleCardReturn: {
+                    systemKey: 'snes',
+                    entryKey: location.key,
+                  },
+                }
+              : undefined
+          }
+        >
+          Open console
+        </Link>
         <Link
           to="/systems"
           state={{
             restoreConsoleList: true,
+            restoreConsoleCard: location.state?.consoleCardReturn,
           }}
         >
           Consoles link
         </Link>
+        <Link to="/systems">Consoles navigation</Link>
         <button
           type="button"
           onClick={() => void navigate(-1)}
@@ -72,6 +98,7 @@ it.each([
   fireEvent.click(screen.getByText(returnAction));
   act(() => vi.runOnlyPendingTimers());
   expect(y).toBe(280);
+  if (source === '/systems') expect(screen.getByText('Open console')).toHaveFocus();
 });
 
 it('restores page and rail positions after asynchronous content mounts', () => {
@@ -105,12 +132,96 @@ it('restores page and rail positions after asynchronous content mounts', () => {
   });
   const rail = document.createElement('div');
   rail.dataset.navigationRail = 'favorites';
+  rail.scrollTo = (options?: ScrollToOptions | number) => {
+    if (typeof options === 'object') rail.scrollLeft = options.left ?? 0;
+  };
   document.body.append(rail);
   act(() => vi.advanceTimersByTime(50));
   expect(rail.scrollLeft).toBe(220);
   expect(y).toBe(350);
   result.unmount();
   rail.remove();
+});
+
+it.each([
+  'Browse link',
+  'Browser back',
+])('restores the Browse query, scroll, and exact card link via %s', (action) => {
+  function BrowseNavigation() {
+    useReturnScrollRestoration();
+    const location = useLocation();
+    const navigate = useNavigate();
+    const returnTo = readReturnContext(location.state);
+    return location.pathname === '/library' ? (
+      <TitleCardContext
+        value={{
+          id: 'game',
+          name: 'A game',
+          releaseCount: 1,
+          system: {
+            key: 'snes',
+            name: 'Super Nintendo',
+            compactLabel: 'SNES',
+          },
+        }}
+      >
+        <output>{location.search}</output>
+        <TitleLink
+          to="/titles/game"
+          cardLinkRole="cover"
+        >
+          Cover
+        </TitleLink>
+        <TitleLink to="/titles/game">A game</TitleLink>
+      </TitleCardContext>
+    ) : (
+      <>
+        <Link
+          to={returnTo.href}
+          state={{
+            restoreTitleReturn: returnTo,
+          }}
+        >
+          Browse link
+        </Link>
+        <button
+          type="button"
+          onClick={() => void navigate(-1)}
+        >
+          Browser back
+        </button>
+      </>
+    );
+  }
+
+  let y = 720;
+  vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => y);
+  vi.spyOn(window, 'scrollTo').mockImplementation((_x, top) => {
+    y = Number(top);
+  });
+  const href = '/library?q=platformer&systemKey=snes';
+  render(<BrowseNavigation />, {
+    withAuth: false,
+    routerOptions: {
+      initialEntries: [
+        href,
+      ],
+    },
+  });
+  fireEvent.click(
+    screen.getByRole('link', {
+      name: 'A game',
+    }),
+  );
+  expect(y).toBe(0);
+  fireEvent.click(screen.getByText(action));
+  expect(screen.getByText('?q=platformer&systemKey=snes')).toBeVisible();
+  expect(
+    screen.getByRole('link', {
+      name: 'A game',
+    }),
+  ).toHaveFocus();
+  expect(y).toBe(720);
 });
 
 it('stops retrying restoration when the user scrolls', () => {

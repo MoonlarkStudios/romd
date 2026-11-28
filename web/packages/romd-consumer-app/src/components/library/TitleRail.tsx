@@ -7,6 +7,7 @@ import type {
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { TitleCardContext } from '../navigation/TitleCardTransition';
 import { PosterCard } from './PosterCard';
 
 type RailTitle = ConsumerTitleCard | ConsumerCollectionTitle | RecentlyPlayedTitle;
@@ -160,11 +161,15 @@ export function TitleRail({
           className="romd-rail"
         >
           {titles.map((railTitle) => (
-            <PosterCard
+            <TitleCardContext
               key={railTitle.id}
-              title={railTitle}
-              showPlayAction={showPlayAction}
-            />
+              value={railTitle}
+            >
+              <PosterCard
+                title={railTitle}
+                showPlayAction={showPlayAction}
+              />
+            </TitleCardContext>
           ))}
         </Box>
         <RailArrow

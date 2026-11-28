@@ -1,5 +1,6 @@
 import { Button, Group, NativeSelect, SimpleGrid, Stack, Title } from '@mantine/core';
 import { useLocalStorage } from '@mantine/hooks';
+import { useLocation } from 'react-router';
 import { LibraryUnavailable } from '../components/status/LibraryUnavailable';
 import { StatusState } from '../components/status/StatusState';
 import { usePlatforms } from '../hooks/useConsumerLibrary';
@@ -7,6 +8,7 @@ import { ConsumerLibraryUnavailableError } from '../services/libraryErrors';
 import { ConsoleCard } from './ConsoleCard';
 
 export function Consoles() {
+  const { key } = useLocation();
   const [savedSort, setSavedSort] = useLocalStorage({
     key: 'romd.consumer.consoles.sort',
     defaultValue: 'releaseYear',
@@ -66,6 +68,7 @@ export function Consoles() {
                   key={system.key}
                   system={system}
                   showReleaseYear={sortBy === 'releaseYear'}
+                  listEntryKey={key}
                 />
               ))}
             </SimpleGrid>

@@ -9,6 +9,7 @@ import '@romd/consumer-ui/styles.css';
 import { IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { useBrowserPlaybackAvailability } from '../../hooks/useBrowserPlaybackCapability';
+import { useTitleCardArtwork } from '../navigation/TitleCardTransition';
 import { TitleLink } from '../navigation/TitleLink';
 import { ArtworkFallback } from './ArtworkFallback';
 import { ArtworkImage } from './ArtworkImage';
@@ -33,12 +34,14 @@ export function PosterCard({
   const defaultReleaseId = title.defaultReleaseId ?? null;
   const playback = useBrowserPlaybackAvailability(title.system.key);
   const showCaption = showTitle || Boolean(matchedName);
+  const cardArtwork = useTitleCardArtwork();
 
   return (
     <Box className="romd-poster">
       <Box
         component={TitleLink}
         to={`/titles/${title.id}`}
+        cardLinkRole="cover"
         aria-label={title.name}
         style={{
           display: 'block',
@@ -49,6 +52,7 @@ export function PosterCard({
         <GamePosterSurface>
           <ArtworkImage
             artwork={title.artwork}
+            {...cardArtwork}
             style={{
               aspectRatio: 'var(--romd-poster-aspect)',
             }}

@@ -2,6 +2,8 @@ import { lazy } from 'react';
 import type { RouteObject } from 'react-router';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { AppLayout } from './components/layout/AppLayout';
+import { TitleCardTransitionScope } from './components/navigation/TitleCardTransition';
+import { StatusState } from './components/status/StatusState';
 
 const Activity = lazy(() =>
   import('./pages/Activity').then((module) => ({
@@ -63,19 +65,10 @@ const PlayLater = lazy(() =>
     default: module.PlayLater,
   })),
 );
-const Shelves = lazy(() =>
-  import('./pages/Shelves').then((module) => ({
-    default: module.Shelves,
-  })),
-);
+const loadShelves = () => import('./pages/Shelves');
 const SignInSessions = lazy(() =>
   import('./pages/SignInSessions').then((module) => ({
     default: module.SignInSessions,
-  })),
-);
-const TitleDetail = lazy(() =>
-  import('./pages/TitleDetail').then((module) => ({
-    default: module.TitleDetail,
   })),
 );
 
@@ -100,13 +93,29 @@ export const routes: RouteObject[] = [
     path: '/',
     element: (
       <ProtectedRoute>
-        <AppLayout />
+        <TitleCardTransitionScope>
+          <AppLayout />
+        </TitleCardTransitionScope>
       </ProtectedRoute>
     ),
     children: [
       {
         index: true,
-        element: <Shelves />,
+        lazy: {
+          Component: async () => (await loadShelves()).Shelves,
+        },
+        // Load the Home module before committing navigation, including on browser Back.
+        // React skips view transitions for commits made inside the native popstate event.
+        loader: async () => {
+          await loadShelves();
+          return null;
+        },
+        hydrateFallbackElement: (
+          <StatusState
+            kind="loading"
+            label="Loading page"
+          />
+        ),
       },
       {
         path: 'library',
@@ -142,7 +151,15 @@ export const routes: RouteObject[] = [
       },
       {
         path: 'titles/:titleId',
-        element: <TitleDetail />,
+        lazy: {
+          Component: async () => (await import('./pages/TitleDetail')).TitleDetail,
+        },
+        hydrateFallbackElement: (
+          <StatusState
+            kind="loading"
+            label="Loading page"
+          />
+        ),
       },
       {
         path: 'collections/:collectionId',

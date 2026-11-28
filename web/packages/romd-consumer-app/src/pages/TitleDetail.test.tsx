@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { Outlet, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useBrowserPlaybackCapability } from '../hooks/useBrowserPlaybackCapability';
 import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
@@ -46,6 +47,70 @@ describe('TitleDetail', () => {
       isPending: false,
       isError: false,
     } as ReturnType<typeof useIssueReleaseManifest>);
+  });
+
+  it.each([
+    false,
+    true,
+  ])('only prepares the featured transition with motion enabled (%s reduced)', (reducedMotion) => {
+    const matchMedia = window.matchMedia;
+    window.matchMedia = (query) => ({
+      ...matchMedia(query),
+      matches: query === '(prefers-reduced-motion: reduce)' && reducedMotion,
+    });
+    Object.defineProperty(document, 'startViewTransition', {
+      configurable: true,
+      value: vi.fn(),
+    });
+    vi.mocked(useTitleDetail).mockReturnValue({
+      isLoading: true,
+    } as ReturnType<typeof useTitleDetail>);
+    const card = {
+      ...createTitle(),
+      releaseCount: 1,
+    };
+    try {
+      render(
+        <Routes>
+          <Route
+            element={
+              <Outlet
+                context={[
+                  card,
+                  vi.fn(),
+                ]}
+              />
+            }
+          >
+            <Route
+              path="titles/:titleId"
+              element={<TitleDetail />}
+            />
+          </Route>
+        </Routes>,
+        {
+          routerOptions: {
+            initialEntries: [
+              {
+                pathname: '/titles/title-1',
+                state: {
+                  featuredTitleId: card.id,
+                },
+              },
+            ],
+          },
+        },
+      );
+      const hero = screen.queryByRole('heading', {
+        name: card.name,
+        level: 1,
+      });
+      if (reducedMotion) expect(hero).not.toBeInTheDocument();
+      else expect(hero).toBeVisible();
+    } finally {
+      window.matchMedia = matchMedia;
+      Reflect.deleteProperty(document, 'startViewTransition');
+    }
   });
 
   it.each([

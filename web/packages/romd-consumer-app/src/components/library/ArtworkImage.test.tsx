@@ -121,6 +121,31 @@ describe('ArtworkImage', () => {
     await waitFor(() => expect(loadRecentArtwork).toHaveBeenCalled());
   });
 
+  it('keeps a transition logo visible before the load event and still falls back on failure', async () => {
+    render(
+      <ArtworkImage
+        artwork={[
+          {
+            ...artwork,
+            role: 'Logo',
+          },
+        ]}
+        artworkRole="Logo"
+        alt="Game logo"
+        priority
+        transitionWidth={620}
+        fallback={<span>Game name</span>}
+      />,
+    );
+    const image = screen.getByAltText('Game logo');
+    expect(image).toBeVisible();
+    expect(screen.getByText('Game name')).not.toBeVisible();
+    fireEvent.load(image);
+    await waitFor(() => expect(loadRecentArtwork).toHaveBeenCalledOnce());
+    fireEvent.error(image);
+    expect(screen.getByText('Game name')).toBeVisible();
+  });
+
   it('delivers responsive backdrops without originals, external URLs, or duplicate blob fetching', async () => {
     const onError = vi.fn();
     const variants = [

@@ -1,4 +1,9 @@
-import { GameDetailHero, GameMetadata, PlatformMark } from '@romd/consumer-ui';
+import {
+  GameDetailHero,
+  GameMetadata,
+  type GameMetadataProps,
+  PlatformMark,
+} from '@romd/consumer-ui';
 import '@romd/consumer-ui/styles.css';
 import {
   Accordion,
@@ -14,22 +19,29 @@ import {
   Text,
   Title,
 } from '@mantine/core';
+import { useReducedMotion } from '@mantine/hooks';
 import type {
   ConsumerMediaRef,
   ConsumerRelease,
+  ConsumerTitleCard,
   ConsumerTitleDetail,
 } from '@romd/consumer-api-client';
 import { IconArrowLeft, IconDownload, IconPlayerPlayFilled } from '@tabler/icons-react';
-import { type ReactNode, useState } from 'react';
-import { Link, useLocation, useParams, useSearchParams } from 'react-router';
+import { type ReactNode, useContext, useState } from 'react';
+import { Link, useLocation, useOutletContext, useParams, useSearchParams } from 'react-router';
 import { ArtworkFallback } from '../components/library/ArtworkFallback';
 import { ArtworkImage } from '../components/library/ArtworkImage';
 import { DiscSetDownloads } from '../components/library/DiscSetDownloads';
 import { PlayLaterButton } from '../components/library/PlayLaterButton';
 import { ReleaseManifestPanel } from '../components/library/ReleaseManifestPanel';
 import { ReleaseVersionMenu } from '../components/library/ReleaseVersionMenu';
+import {
+  type FeaturedGameSelection,
+  FeaturedGameTransition,
+} from '../components/navigation/FeaturedGameTransition';
+import { TitleCardTransitionContext } from '../components/navigation/TitleCardTransition';
 import { TitleLink } from '../components/navigation/TitleLink';
-import { readReturnContext } from '../components/navigation/titleNavigation';
+import { type ReturnContext, readReturnContext } from '../components/navigation/titleNavigation';
 import { StatusState } from '../components/status/StatusState';
 import { useBrowserPlaybackCapability } from '../hooks/useBrowserPlaybackCapability';
 import { useTitleDetail } from '../hooks/useConsumerLibrary';
@@ -41,7 +53,7 @@ import {
 import { getDownloadVerificationUnavailableReason } from '../services/downloadVerification';
 import { ConsumerGameUnavailableError } from '../services/libraryErrors';
 import type { PlayerCapabilityResult } from '../services/playerBridge';
-import { artworkDeliveryUrl, selectArtwork } from '../utils/artwork';
+import { artworkDeliveryUrl, selectArtwork, titleLogoWidth } from '../utils/artwork';
 import { formatBytes } from '../utils/format';
 import { formatList } from '../utils/library';
 import classes from './TitleDetail.module.css';
@@ -52,10 +64,34 @@ export function TitleDetail() {
   const capability = useBrowserPlaybackCapability();
   const location = useLocation();
   const returnTo = readReturnContext(location.state);
+  const cardTransition = useContext(TitleCardTransitionContext);
+  const cardSelection = cardTransition?.selection;
+  const cardMotion = Boolean(
+    cardTransition?.motionAllowed &&
+      returnTo.titleCard?.titleId === titleId &&
+      cardSelection?.title.id === titleId &&
+      cardSelection?.card.entryKey === returnTo.titleCard?.entryKey &&
+      cardSelection?.sourcePath === returnTo.href.split(/[?#]/)[0],
+  );
+  const cardCoverWidth = cardMotion ? cardSelection?.coverWidth : undefined;
+  const [featuredGame] = useOutletContext<FeaturedGameSelection | null>() ?? [];
+  const featuredTitle =
+    location.state?.featuredTitleId === titleId && featuredGame?.id === titleId
+      ? featuredGame
+      : null;
+  const reducedMotion = useReducedMotion(undefined, {
+    getInitialValueInEffect: false,
+  });
+  const transitionEnabled =
+    Boolean(featuredTitle) && !reducedMotion && typeof document.startViewTransition === 'function';
+  const transitionPreview = transitionEnabled
+    ? featuredTitle
+    : cardMotion
+      ? cardSelection?.title
+      : null;
   const [params, setParams] = useSearchParams();
   const [activeMedia, setActiveMedia] = useState<ConsumerMediaRef | null>(null);
   const [downloadRelease, setDownloadRelease] = useState<string | null>(null);
-  const [failedBackdrop, setFailedBackdrop] = useState<string | null>(null);
   const title = titleQuery.data;
   const playLater = usePlayLaterMembership(
     title
@@ -68,7 +104,24 @@ export function TitleDetail() {
         ]
       : [],
   );
-  if (titleQuery.isLoading) return <StatusState kind="loading" />;
+  if (titleQuery.isLoading)
+    return transitionPreview ? (
+      <div className={classes.page}>
+        <TitleOverview
+          title={transitionPreview}
+          returnTo={returnTo}
+          transitionEnabled={transitionEnabled}
+          cardMotion={cardMotion}
+          cardCoverWidth={cardCoverWidth}
+        />
+        <StatusState
+          kind="loading"
+          label="Loading game information"
+        />
+      </div>
+    ) : (
+      <StatusState kind="loading" />
+    );
   if (titleQuery.error instanceof ConsumerGameUnavailableError)
     return (
       <StatusState
@@ -135,56 +188,14 @@ export function TitleDetail() {
   const playback = selectedRelease
     ? getCapabilityGatedPreflight(title, selectedRelease, capability.data, capability.isLoading)
     : null;
-  const backdrop = title.artwork?.find(
-    (item) => item.role === 'Backdrop' && artworkDeliveryUrl(item.url, window.location.origin),
-  );
-  const backdropKey = `${title.id}:${backdrop?.contentVersion}:${backdrop?.url}`;
-  const hasBackdrop = Boolean(backdrop && failedBackdrop !== backdropKey);
-
   return (
     <div className={classes.page}>
-      <GameDetailHero
-        name={title.name}
-        backdrop={
-          hasBackdrop ? (
-            <ArtworkImage
-              artwork={title.artwork}
-              artworkRole="Backdrop"
-              priority
-              style={{
-                height: '100%',
-                aspectRatio: 'auto',
-              }}
-              onError={() => setFailedBackdrop(backdropKey)}
-            />
-          ) : undefined
-        }
-        poster={
-          <ArtworkImage
-            artwork={title.artwork}
-            priority
-            fallback={<ArtworkFallback name={title.name} />}
-          />
-        }
-        logoUrl={artworkDeliveryUrl(
-          selectArtwork(title.artwork, 'Logo', 620, window.devicePixelRatio)?.url,
-          window.location.origin,
-        )}
-        metadata={<GameMetadata {...title} />}
-        backAction={
-          <Button
-            variant="subtle"
-            color="gray"
-            leftSection={<IconArrowLeft size={16} />}
-            component={Link}
-            to={returnTo.href}
-            state={{
-              restoreTitleReturn: returnTo,
-            }}
-          >
-            {returnTo.label}
-          </Button>
-        }
+      <TitleOverview
+        title={title}
+        returnTo={returnTo}
+        transitionEnabled={transitionEnabled}
+        cardMotion={cardMotion}
+        cardCoverWidth={cardCoverWidth}
         actions={
           <HeroActions
             titleId={title.id}
@@ -232,6 +243,8 @@ export function TitleDetail() {
                   <ArtworkImage
                     artwork={title.artwork}
                     alt={`${title.name} box art`}
+                    titleCoverId={cardMotion ? title.id : undefined}
+                    transitionWidth={cardCoverWidth}
                     style={{
                       aspectRatio: '3 / 4',
                     }}
@@ -481,6 +494,100 @@ export function TitleDetail() {
         )}
       </Modal>
     </div>
+  );
+}
+
+function TitleOverview({
+  title,
+  returnTo,
+  transitionEnabled,
+  cardMotion,
+  cardCoverWidth,
+  actions,
+}: {
+  title: Pick<ConsumerTitleCard, 'id' | 'name' | 'artwork'> & GameMetadataProps;
+  returnTo: ReturnContext;
+  transitionEnabled: boolean;
+  cardMotion: boolean;
+  cardCoverWidth?: number;
+  actions?: ReactNode;
+}) {
+  const [failedBackdrop, setFailedBackdrop] = useState<string | null>(null);
+  const backdrop = title.artwork?.find(
+    (item) => item.role === 'Backdrop' && artworkDeliveryUrl(item.url, window.location.origin),
+  );
+  const backdropKey = `${title.id}:${backdrop?.contentVersion}:${backdrop?.url}`;
+  const hasBackdrop = Boolean(backdrop && failedBackdrop !== backdropKey);
+
+  return (
+    <FeaturedGameTransition
+      enabled={transitionEnabled}
+      part="hero"
+    >
+      {/* Give the snapshot one host element, including the presentation provider's styles. */}
+      <div>
+        <GameDetailHero
+          name={title.name}
+          backdrop={
+            hasBackdrop ? (
+              <ArtworkImage
+                artwork={title.artwork}
+                artworkRole="Backdrop"
+                priority
+                transitionWidth={transitionEnabled || cardMotion ? window.innerWidth : undefined}
+                style={{
+                  height: '100%',
+                  aspectRatio: 'auto',
+                }}
+                onError={() => setFailedBackdrop(backdropKey)}
+              />
+            ) : undefined
+          }
+          poster={
+            <ArtworkImage
+              artwork={title.artwork}
+              priority
+              titleCoverId={cardMotion ? title.id : undefined}
+              transitionWidth={cardCoverWidth}
+              fallback={<ArtworkFallback name={title.name} />}
+            />
+          }
+          logoUrl={artworkDeliveryUrl(
+            selectArtwork(title.artwork, 'Logo', titleLogoWidth, window.devicePixelRatio)?.url,
+            window.location.origin,
+          )}
+          wrapLogo={
+            transitionEnabled
+              ? (logo) => (
+                  <FeaturedGameTransition
+                    enabled={transitionEnabled}
+                    part="logo"
+                  >
+                    {logo}
+                  </FeaturedGameTransition>
+                )
+              : undefined
+          }
+          metadata={<GameMetadata {...title} />}
+          backAction={
+            <Button
+              variant="subtle"
+              color="gray"
+              leftSection={<IconArrowLeft size={16} />}
+              component={Link}
+              to={returnTo.href}
+              viewTransition={cardMotion}
+              state={{
+                restoreTitleReturn: returnTo,
+              }}
+            >
+              {returnTo.label}
+            </Button>
+          }
+          actions={actions}
+        />
+      </div>
+    </FeaturedGameTransition>
   );
 }
 

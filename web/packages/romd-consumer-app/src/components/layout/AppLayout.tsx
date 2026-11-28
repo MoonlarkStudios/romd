@@ -11,14 +11,19 @@ import {
   Text,
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
+import type { ConsumerTitleCard } from '@romd/consumer-api-client';
 import { romdLayout } from '@romd/foundation';
 import romdWordmark from '@romd/foundation/brand/romd-wordmark.svg';
 import romdWordmarkDark from '@romd/foundation/brand/romd-wordmark-cream.svg';
 import { IconChevronDown, IconLogout, IconSearch } from '@tabler/icons-react';
-import { type FormEvent, Suspense, useEffect, useState } from 'react';
+import { type FormEvent, Suspense, useContext, useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../contexts/AuthContext';
 import { useBrowserPlaybackCapability } from '../../hooks/useBrowserPlaybackCapability';
+import {
+  TitleCardTransitionContext,
+  useTitleCoverCapture,
+} from '../navigation/TitleCardTransition';
 import { readReturnContext } from '../navigation/titleNavigation';
 import { useReturnScrollRestoration } from '../navigation/useReturnScrollRestoration';
 import { StatusState } from '../status/StatusState';
@@ -63,8 +68,11 @@ export function AppLayout() {
   // between shelves when play history arrives without cancelling its transfer.
   useBrowserPlaybackCapability();
   useReturnScrollRestoration();
+  useTitleCoverCapture();
+  const cardTransition = useContext(TitleCardTransitionContext);
   const [searchOpened, setSearchOpened] = useState(false);
   const [search, setSearch] = useState('');
+  const featuredGame = useState<ConsumerTitleCard | null>(null);
 
   // Keep the header field in step with the library page's ?q= param so it
   // never shows a stale query after navigation.
@@ -92,6 +100,7 @@ export function AppLayout() {
   return (
     <AppShell
       className="romd-consumer-shell"
+      data-title-card-transition={cardTransition?.animating || undefined}
       header={{
         height: romdLayout.headerHeight,
       }}
@@ -417,7 +426,7 @@ export function AppLayout() {
               />
             }
           >
-            <Outlet />
+            <Outlet context={featuredGame} />
           </Suspense>
         </Box>
       </AppShell.Main>

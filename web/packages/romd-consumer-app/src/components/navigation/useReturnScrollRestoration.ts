@@ -1,40 +1,64 @@
 import { useLayoutEffect, useRef } from 'react';
-import { useLocation, useNavigationType } from 'react-router';
-import { type ReturnContext, readReturnContext } from './titleNavigation';
+import { type Location, useLocation, useNavigationType } from 'react-router';
+import { readConsoleCardReturn } from './consoleNavigation';
+import { type ReturnContext, readReturnContext, titleRailKey } from './titleNavigation';
 
 /** Wait briefly for cached/asynchronous shelves to mount; user scrolling always wins. */
 export function useReturnScrollRestoration() {
   const location = useLocation();
   const navigationType = useNavigationType();
-  const previousPath = useRef<string | null>(null);
+  const previousLocation = useRef<Location | null>(null);
   const consolePositions = useRef(new Map<string, number>());
   const consoleListKey = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    const changedPage = previousPath.current !== location.pathname;
-    previousPath.current = location.pathname;
+    const previous = previousLocation.current;
+    const changedPage = previous?.pathname !== location.pathname;
+    previousLocation.current = location;
     const isConsoleList = location.pathname === '/systems';
     const isConsolePage = isConsoleList || location.pathname.startsWith('/systems/');
+    const explicitConsoleReturn = isConsoleList && location.state?.restoreConsoleList === true;
+    const previousConsoleCard = isConsoleList
+      ? readConsoleCardReturn(previous?.state?.consoleCardReturn)
+      : undefined;
+    const consoleCard = explicitConsoleReturn
+      ? readConsoleCardReturn(location.state?.restoreConsoleCard)
+      : previousConsoleCard &&
+          (navigationType !== 'POP' || previousConsoleCard.entryKey === location.key) &&
+          previous?.pathname === `/systems/${encodeURIComponent(previousConsoleCard.systemKey)}`
+        ? previousConsoleCard
+        : undefined;
     const positions = consolePositions.current;
     const savedKey =
-      isConsoleList && location.state?.restoreConsoleList === true
+      consoleCard?.entryKey ??
+      (explicitConsoleReturn
         ? consoleListKey.current
         : isConsolePage && navigationType === 'POP'
           ? location.key
-          : undefined;
+          : undefined);
     const consolePosition = savedKey === undefined ? undefined : positions.get(savedKey);
-    const context = readReturnContext({
-      titleReturn: location.state?.restoreTitleReturn,
-    });
+    const explicitReturn = location.state?.restoreTitleReturn;
+    const previousTitle =
+      navigationType === 'POP' && previous?.pathname.startsWith('/titles/')
+        ? readReturnContext(previous.state)
+        : undefined;
+    const context = explicitReturn
+      ? readReturnContext({
+          titleReturn: explicitReturn,
+        })
+      : previousTitle?.titleCard?.entryKey === location.key
+        ? previousTitle
+        : undefined;
+    const returningToOrigin =
+      context?.href === `${location.pathname}${location.search}${location.hash}`;
+    const titleCard = returningToOrigin ? context?.titleCard : undefined;
     const scroll: ReturnContext['scroll'] =
-      consolePosition !== undefined
+      (returningToOrigin ? context?.scroll : undefined) ??
+      (consolePosition !== undefined
         ? {
             y: consolePosition,
             rails: {},
           }
-        : location.state?.restoreTitleReturn &&
-            context.href === `${location.pathname}${location.search}${location.hash}`
-          ? context.scroll
-          : undefined;
+        : undefined);
     if (!scroll && changedPage && (isConsolePage || location.pathname.startsWith('/titles/'))) {
       window.scrollTo(0, 0);
     }
@@ -64,16 +88,18 @@ export function useReturnScrollRestoration() {
       // Read the departing position before a link can replace the page or the scroll event arrives.
       window.addEventListener('click', rememberConsolePosition, true);
     }
-    if (
-      !scroll ||
-      !Number.isFinite(scroll.y) ||
-      scroll.y < 0 ||
-      !scroll.rails ||
-      typeof scroll.rails !== 'object'
-    )
-      return stopRemembering;
+    const savedScroll =
+      scroll &&
+      Number.isFinite(scroll.y) &&
+      scroll.y >= 0 &&
+      scroll.rails &&
+      typeof scroll.rails === 'object'
+        ? scroll
+        : undefined;
+    if (!savedScroll && !titleCard && !consoleCard) return stopRemembering;
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
+    let focusRestored = !titleCard && !consoleCard;
     const deadline = Date.now() + 5000;
     const stop = () => {
       stopped = true;
@@ -81,25 +107,51 @@ export function useReturnScrollRestoration() {
     };
     const restore = () => {
       if (stopped) return;
-      const found = new Set<string>();
-      for (const rail of document.querySelectorAll<HTMLElement>('[data-navigation-rail]')) {
-        const key = rail.dataset.navigationRail ?? '';
-        const left = scroll.rails[key];
-        if (Number.isFinite(left) && left >= 0) {
-          rail.scrollLeft = left;
-          if (Math.abs(rail.scrollLeft - left) < 2) found.add(key);
+      let scrollRestored = true;
+      if (savedScroll) {
+        const found = new Set<string>();
+        for (const rail of document.querySelectorAll<HTMLElement>('[data-navigation-rail]')) {
+          const key = rail.dataset.navigationRail ?? '';
+          const left = savedScroll.rails[key];
+          if (Number.isFinite(left) && left >= 0) {
+            rail.scrollTo({
+              left,
+              behavior: 'instant',
+            });
+            if (Math.abs(rail.scrollLeft - left) < 2) found.add(key);
+          }
         }
+        window.scrollTo(0, savedScroll.y);
+        scrollRestored =
+          Math.abs(window.scrollY - savedScroll.y) < 2 &&
+          Object.keys(savedScroll.rails).every((key) => found.has(key));
       }
-      window.scrollTo(0, scroll.y);
-      if (
-        (Math.abs(window.scrollY - scroll.y) < 2 &&
-          Object.keys(scroll.rails).every((key) => found.has(key))) ||
-        Date.now() >= deadline
-      )
-        return;
+      if (!focusRestored && titleCard) {
+        const links = Array.from(
+          document.querySelectorAll<HTMLAnchorElement>('a[data-title-card-link]'),
+        ).filter((link) => link.dataset.titleCardLink === titleCard.titleId);
+        const originatingLinks = links.filter((link) => titleRailKey(link) === titleCard.railKey);
+        const link =
+          originatingLinks.find((item) => item.dataset.titleCardLinkRole === titleCard.linkRole) ??
+          originatingLinks[0];
+        link?.focus({
+          preventScroll: true,
+        });
+        focusRestored = Boolean(link && document.activeElement === link);
+      }
+      if (!focusRestored && consoleCard) {
+        const link = Array.from(
+          document.querySelectorAll<HTMLAnchorElement>('a[data-console-card]'),
+        ).find((item) => item.dataset.consoleCard === consoleCard.systemKey);
+        link?.focus({
+          preventScroll: true,
+        });
+        focusRestored = Boolean(link && document.activeElement === link);
+      }
+      if ((scrollRestored && focusRestored) || Date.now() >= deadline) return;
       timer = setTimeout(restore, 50);
     };
-    if (consolePosition !== undefined && navigationType === 'POP') {
+    if (navigationType === 'POP' && (consolePosition !== undefined || consoleCard)) {
       // Let the browser finish its history traversal before restoring the SPA position.
       timer = setTimeout(restore, 0);
     } else {
@@ -112,12 +164,14 @@ export function useReturnScrollRestoration() {
       passive: true,
     });
     window.addEventListener('keydown', stop);
+    window.addEventListener('pointerdown', stop);
     return () => {
       stop();
       stopRemembering();
       window.removeEventListener('wheel', stop);
       window.removeEventListener('touchstart', stop);
       window.removeEventListener('keydown', stop);
+      window.removeEventListener('pointerdown', stop);
     };
   }, [
     location,

@@ -21,6 +21,9 @@ interface ArtworkImageProps {
   fallback?: ReactNode;
   missingArtworkLabel?: ReactNode;
   priority?: boolean;
+  titleCoverId?: string;
+  /** Source width available before layout for artwork captured in a view transition. */
+  transitionWidth?: number;
   onError?: () => void;
 }
 
@@ -32,9 +35,15 @@ export function ArtworkImage({
   fallback,
   missingArtworkLabel,
   priority = false,
+  titleCoverId,
+  transitionWidth,
   onError,
 }: ArtworkImageProps) {
   const element = useRef<HTMLDivElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  // Transition images need a source on the first render so React can wait for decoding.
+  const [captureWidth] = useState(transitionWidth);
+  const showImmediately = captureWidth !== undefined;
   const [width, setWidth] = useState<number | null>(null);
   const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined');
   const [account, setAccount] = useState<string | null>();
@@ -48,9 +57,11 @@ export function ArtworkImage({
   } | null>(null);
   const [failedRequest, setFailedRequest] = useState<string | null>(null);
   const reportError = useEffectEvent(() => onError?.());
-  // Measure before assigning a source so the first request uses the intended size.
+  const displayWidth = width ?? captureWidth ?? null;
   const selected =
-    width === null ? null : selectArtwork(artwork, role, width, window.devicePixelRatio);
+    displayWidth === null
+      ? null
+      : selectArtwork(artwork, role, displayWidth, window.devicePixelRatio);
   const source = artworkDeliveryUrl(selected?.url, window.location.origin);
   const requestKey = source
     ? JSON.stringify([
@@ -94,13 +105,16 @@ export function ArtworkImage({
 
   useLayoutEffect(() => {
     const target = element.current;
-    if (!target) return;
+    if (!target || (showImmediately && role === 'Logo')) return;
     const measure = () => setWidth(target.getBoundingClientRect().width || 200);
-    measure();
+    if (!showImmediately) measure();
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     resize?.observe(target);
     return () => resize?.disconnect();
-  }, []);
+  }, [
+    role,
+    showImmediately,
+  ]);
 
   useEffect(() => {
     const target = element.current;
@@ -157,6 +171,25 @@ export function ArtworkImage({
 
   const url = directFailed ? (cachedImage?.key === cacheKey ? cachedImage.url : null) : source;
   const ready = url !== null && loaded?.requestKey === requestKey && loaded?.url === url;
+  const showImage = url !== null && (ready || showImmediately);
+  useEffect(() => {
+    const target = image.current;
+    if (!showImmediately || role === 'Backdrop' || !url || !target) return;
+    // A JSX onLoad opts the image out of React's transition decoding. Track it for the cache directly.
+    const recordLoad = () =>
+      setLoaded({
+        requestKey,
+        url,
+      });
+    if (target.complete && target.naturalWidth > 0) recordLoad();
+    else target.addEventListener('load', recordLoad);
+    return () => target.removeEventListener('load', recordLoad);
+  }, [
+    showImmediately,
+    role,
+    requestKey,
+    url,
+  ]);
   const srcSet =
     role === 'Backdrop'
       ? artwork
@@ -177,6 +210,7 @@ export function ArtworkImage({
   return (
     <div
       ref={element}
+      data-title-cover={titleCoverId}
       style={{
         position: 'relative',
         width: '100%',
@@ -190,7 +224,7 @@ export function ArtworkImage({
           style={{
             position: role === 'Logo' ? 'relative' : 'absolute',
             minHeight: role === 'Logo' ? 'inherit' : undefined,
-            visibility: role === 'Logo' && ready ? 'hidden' : undefined,
+            visibility: role === 'Logo' && showImage ? 'hidden' : undefined,
             inset: 0,
             display: 'grid',
             placeItems:
@@ -202,6 +236,7 @@ export function ArtworkImage({
       )}
       {url && (
         <img
+          ref={image}
           className={role === 'Logo' ? undefined : 'romd-artwork-image'}
           src={url}
           alt={alt}
@@ -210,11 +245,14 @@ export function ArtworkImage({
           loading={priority ? 'eager' : 'lazy'}
           fetchPriority={priority ? 'high' : undefined}
           decoding="async"
-          onLoad={() =>
-            setLoaded({
-              requestKey,
-              url,
-            })
+          onLoad={
+            showImmediately
+              ? undefined
+              : () =>
+                  setLoaded({
+                    requestKey,
+                    url,
+                  })
           }
           onError={() => {
             if (directFailed) setCachedImage(null);
@@ -226,8 +264,8 @@ export function ArtworkImage({
             inset: 0,
             width: '100%',
             height: '100%',
-            opacity: ready ? 1 : 0,
-            visibility: role === 'Logo' && !ready ? 'hidden' : undefined,
+            opacity: showImage ? 1 : 0,
+            visibility: role === 'Logo' && !showImage ? 'hidden' : undefined,
             ...artworkObjectStyle(role, selected),
           }}
         />
