@@ -15806,6 +15806,385 @@
         }
       }
     },
+    "/api/server/profile-appearance": {
+      "get": {
+        "tags": [
+          "Profile Appearance"
+        ],
+        "operationId": "GetAdminProfileAppearance",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProfileAppearance"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/server/profile-appearance/options/{id}": {
+      "get": {
+        "tags": [
+          "Profile Appearance"
+        ],
+        "operationId": "GetProfileAppearanceOption",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "The resource's current validator: its revision in double quotes.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProfileOption"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Profile Appearance"
+        ],
+        "operationId": "UpdateProfileAppearanceOption",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileOptionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "The resource's current validator: its revision in double quotes.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProfileOption"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Precondition Required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/server/profile-appearance/options": {
+      "post": {
+        "tags": [
+          "Profile Appearance"
+        ],
+        "operationId": "CreateProfileAppearanceOption",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProfileOptionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "headers": {
+              "Location": {
+                "description": "The created member's address.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "The resource's current validator: its revision in double quotes.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProfileOption"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/server/profile-appearance/defaults": {
+      "get": {
+        "tags": [
+          "Profile Appearance"
+        ],
+        "operationId": "GetProfileAppearanceDefaults",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "The resource's current validator: its revision in double quotes.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileAppearanceDefaults"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Profile Appearance"
+        ],
+        "operationId": "ReplaceProfileAppearanceDefaults",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileAppearanceSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "The resource's current validator: its revision in double quotes.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileAppearanceDefaults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Precondition Required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/server/diagnostics": {
       "get": {
         "tags": [
@@ -18584,6 +18963,51 @@
           }
         }
       },
+      "AdminProfileAppearance": {
+        "required": [
+          "options",
+          "defaults",
+          "starterPacks"
+        ],
+        "type": "object",
+        "properties": {
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminProfileOption"
+            }
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/ProfileAppearanceDefaults"
+          },
+          "starterPacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileStarterPack"
+            }
+          }
+        }
+      },
+      "AdminProfileOption": {
+        "required": [
+          "option",
+          "state",
+          "revision"
+        ],
+        "type": "object",
+        "properties": {
+          "option": {
+            "$ref": "#/components/schemas/ProfileAppearanceOption"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProfileOptionState"
+          },
+          "revision": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "AliasResource": {
         "required": [
           "ownership",
@@ -20314,6 +20738,42 @@
           }
         },
         "additionalProperties": false
+      },
+      "CreateProfileOptionRequest": {
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProfileOptionKind"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 48,
+            "minLength": 0,
+            "type": "string"
+          },
+          "color": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "assetHash": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
       },
       "CreateSystem": {
         "required": [
@@ -26840,6 +27300,129 @@
           }
         }
       },
+      "ProfileAppearanceDefaults": {
+        "required": [
+          "revision",
+          "look"
+        ],
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "look": {
+            "$ref": "#/components/schemas/ProfileAppearanceLook"
+          }
+        }
+      },
+      "ProfileAppearanceLook": {
+        "required": [
+          "avatar",
+          "accent",
+          "backdrop"
+        ],
+        "type": "object",
+        "properties": {
+          "avatar": {
+            "$ref": "#/components/schemas/ProfileAppearanceOption"
+          },
+          "accent": {
+            "$ref": "#/components/schemas/ProfileAppearanceOption"
+          },
+          "backdrop": {
+            "$ref": "#/components/schemas/ProfileAppearanceOption"
+          }
+        }
+      },
+      "ProfileAppearanceOption": {
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "builtInKey",
+          "color",
+          "assetHash"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ProfileOptionKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "builtInKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "color": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "assetHash": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ProfileAppearanceSelection": {
+        "required": [
+          "avatarId",
+          "accentId",
+          "backdropId"
+        ],
+        "type": "object",
+        "properties": {
+          "avatarId": {
+            "type": "string"
+          },
+          "accentId": {
+            "type": "string"
+          },
+          "backdropId": {
+            "type": "string"
+          }
+        }
+      },
+      "ProfileOptionKind": {
+        "enum": [
+          "Avatar",
+          "Accent",
+          "Backdrop"
+        ]
+      },
+      "ProfileOptionState": {
+        "enum": [
+          "Draft",
+          "Published",
+          "Retired"
+        ]
+      },
+      "ProfileStarterPack": {
+        "required": [
+          "name",
+          "look"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "look": {
+            "$ref": "#/components/schemas/ProfileAppearanceSelection"
+          }
+        }
+      },
       "ProviderExternalId": {
         "required": [
           "provider",
@@ -30553,6 +31136,24 @@
           }
         }
       },
+      "UpdateProfileOptionRequest": {
+        "required": [
+          "state"
+        ],
+        "type": "object",
+        "properties": {
+          "state": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProfileOptionState"
+              }
+            ]
+          }
+        }
+      },
       "UpdateSteamGridDbSettingsRequest": {
         "required": [
           "enabled",
@@ -30923,6 +31524,9 @@
     },
     {
       "name": "ProviderMatches"
+    },
+    {
+      "name": "Profile Appearance"
     },
     {
       "name": "Diagnostics"

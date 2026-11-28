@@ -1581,6 +1581,154 @@
         }
       }
     },
+    "/api/profile-appearance": {
+      "get": {
+        "tags": [
+          "Consumer Profiles"
+        ],
+        "operationId": "GetConsumerProfileAppearance",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileAppearanceCatalog"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/me/profile": {
+      "get": {
+        "tags": [
+          "Consumer Profiles"
+        ],
+        "operationId": "GetConsumerProfile",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "The resource's current validator: its revision in double quotes.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumerProfile"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not Modified"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Consumer Profiles"
+        ],
+        "operationId": "ReplaceConsumerProfile",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileAppearanceSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "The resource's current validator: its revision in double quotes.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumerProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Precondition Required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/me/sessions": {
       "get": {
         "tags": [
@@ -5057,6 +5205,26 @@
           }
         }
       },
+      "ConsumerProfile": {
+        "required": [
+          "revision",
+          "customized",
+          "look"
+        ],
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "customized": {
+            "type": "boolean"
+          },
+          "look": {
+            "$ref": "#/components/schemas/ProfileAppearanceLook"
+          }
+        }
+      },
       "ConsumerRelease": {
         "required": [
           "id",
@@ -6396,6 +6564,127 @@
           }
         }
       },
+      "ProfileAppearanceCatalog": {
+        "required": [
+          "options",
+          "starterPacks"
+        ],
+        "type": "object",
+        "properties": {
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileAppearanceOption"
+            }
+          },
+          "starterPacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileStarterPack"
+            }
+          }
+        }
+      },
+      "ProfileAppearanceLook": {
+        "required": [
+          "avatar",
+          "accent",
+          "backdrop"
+        ],
+        "type": "object",
+        "properties": {
+          "avatar": {
+            "$ref": "#/components/schemas/ProfileAppearanceOption"
+          },
+          "accent": {
+            "$ref": "#/components/schemas/ProfileAppearanceOption"
+          },
+          "backdrop": {
+            "$ref": "#/components/schemas/ProfileAppearanceOption"
+          }
+        }
+      },
+      "ProfileAppearanceOption": {
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "builtInKey",
+          "color",
+          "assetHash"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ProfileOptionKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "builtInKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "color": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "assetHash": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "ProfileAppearanceSelection": {
+        "required": [
+          "avatarId",
+          "accentId",
+          "backdropId"
+        ],
+        "type": "object",
+        "properties": {
+          "avatarId": {
+            "type": "string"
+          },
+          "accentId": {
+            "type": "string"
+          },
+          "backdropId": {
+            "type": "string"
+          }
+        }
+      },
+      "ProfileOptionKind": {
+        "enum": [
+          "Avatar",
+          "Accent",
+          "Backdrop"
+        ]
+      },
+      "ProfileStarterPack": {
+        "required": [
+          "name",
+          "look"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "look": {
+            "$ref": "#/components/schemas/ProfileAppearanceSelection"
+          }
+        }
+      },
       "RatingBoardResource": {
         "required": [
           "key",
@@ -7342,6 +7631,9 @@
     },
     {
       "name": "Consumer Account"
+    },
+    {
+      "name": "Consumer Profiles"
     },
     {
       "name": "Consumer Connections"

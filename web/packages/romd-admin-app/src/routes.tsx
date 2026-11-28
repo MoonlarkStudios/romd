@@ -109,6 +109,11 @@ const Settings = lazy(() =>
     default: module.Settings,
   })),
 );
+const ProfileAppearanceSettings = lazy(() =>
+  import('./pages/Settings/ProfileAppearanceSettings').then((module) => ({
+    default: module.ProfileAppearanceSettings,
+  })),
+);
 const Storage = lazy(() =>
   import('./pages/Storage/index').then((module) => ({
     default: module.Storage,
@@ -450,6 +455,18 @@ export const routes: RouteObject[] = [
             ]}
           >
             <Settings />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'settings/profile-appearance',
+        element: (
+          <ProtectedRoute
+            requiredRoles={[
+              'Admin',
+            ]}
+          >
+            <ProfileAppearanceSettings />
           </ProtectedRoute>
         ),
       },

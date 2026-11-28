@@ -40,6 +40,11 @@ it.each([
 
   expect(await screen.findByText(`Version ${release}`)).toBeVisible();
   expect(screen.getByText('Build v0.4.0-rc.1 (0123456789ab)')).toBeVisible();
+  expect(
+    screen.getByRole('link', {
+      name: 'Profile appearance',
+    }),
+  ).toHaveAttribute('href', '/settings/profile-appearance');
 });
 
 it('shows only the build when the server does not run from a release bundle', async () => {

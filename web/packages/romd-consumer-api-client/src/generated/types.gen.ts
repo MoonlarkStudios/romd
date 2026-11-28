@@ -256,6 +256,12 @@ export type ConsumerPlayLaterMembership = {
     titleIds: Array<string>;
 };
 
+export type ConsumerProfile = {
+    revision: string;
+    customized: boolean;
+    look: ProfileAppearanceLook;
+};
+
 export type ConsumerRelease = {
     id: string;
     name: string;
@@ -571,6 +577,39 @@ export type ProblemDetails = {
         [key: string]: Array<string>;
     };
     traceId: string;
+};
+
+export type ProfileAppearanceCatalog = {
+    options: Array<ProfileAppearanceOption>;
+    starterPacks: Array<ProfileStarterPack>;
+};
+
+export type ProfileAppearanceLook = {
+    avatar: ProfileAppearanceOption;
+    accent: ProfileAppearanceOption;
+    backdrop: ProfileAppearanceOption;
+};
+
+export type ProfileAppearanceOption = {
+    id: string;
+    kind: ProfileOptionKind;
+    name: string;
+    builtInKey: null | string;
+    color: null | string;
+    assetHash: null | string;
+};
+
+export type ProfileAppearanceSelection = {
+    avatarId: string;
+    accentId: string;
+    backdropId: string;
+};
+
+export type ProfileOptionKind = 'Avatar' | 'Accent' | 'Backdrop';
+
+export type ProfileStarterPack = {
+    name: string;
+    look: ProfileAppearanceSelection;
 };
 
 export type RatingBoardResource = {
@@ -1679,6 +1718,95 @@ export type UpdateConsumerUserSettingsResponses = {
 };
 
 export type UpdateConsumerUserSettingsResponse = UpdateConsumerUserSettingsResponses[keyof UpdateConsumerUserSettingsResponses];
+
+export type GetConsumerProfileAppearanceData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/profile-appearance';
+};
+
+export type GetConsumerProfileAppearanceErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+};
+
+export type GetConsumerProfileAppearanceError = GetConsumerProfileAppearanceErrors[keyof GetConsumerProfileAppearanceErrors];
+
+export type GetConsumerProfileAppearanceResponses = {
+    /**
+     * OK
+     */
+    200: ProfileAppearanceCatalog;
+};
+
+export type GetConsumerProfileAppearanceResponse = GetConsumerProfileAppearanceResponses[keyof GetConsumerProfileAppearanceResponses];
+
+export type GetConsumerProfileData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/me/profile';
+};
+
+export type GetConsumerProfileErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+};
+
+export type GetConsumerProfileError = GetConsumerProfileErrors[keyof GetConsumerProfileErrors];
+
+export type GetConsumerProfileResponses = {
+    /**
+     * OK
+     */
+    200: ConsumerProfile;
+};
+
+export type GetConsumerProfileResponse = GetConsumerProfileResponses[keyof GetConsumerProfileResponses];
+
+export type ReplaceConsumerProfileData = {
+    body: ProfileAppearanceSelection;
+    headers: {
+        /**
+         * One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.
+         */
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/me/profile';
+};
+
+export type ReplaceConsumerProfileErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Precondition Failed
+     */
+    412: ProblemDetails;
+    /**
+     * Precondition Required
+     */
+    428: ProblemDetails;
+};
+
+export type ReplaceConsumerProfileError = ReplaceConsumerProfileErrors[keyof ReplaceConsumerProfileErrors];
+
+export type ReplaceConsumerProfileResponses = {
+    /**
+     * OK
+     */
+    200: ConsumerProfile;
+};
+
+export type ReplaceConsumerProfileResponse = ReplaceConsumerProfileResponses[keyof ReplaceConsumerProfileResponses];
 
 export type ListConsumerSignInSessionsData = {
     body?: never;

@@ -492,6 +492,19 @@ public sealed class PostgreSqlRolePrivilegeTests
                    AND NOT has_table_privilege(current_user, 'romd."PlayLaterEntries"', 'UPDATE')
                 """))
             .ShouldBeTrue();
+        Convert.ToBoolean(await ScalarAsync(
+                consumerConnectionString,
+                """
+                SELECT has_table_privilege(current_user, 'romd."ConsumerProfiles"', 'SELECT')
+                   AND has_table_privilege(current_user, 'romd."ConsumerProfiles"', 'INSERT')
+                   AND has_table_privilege(current_user, 'romd."ConsumerProfiles"', 'UPDATE')
+                   AND NOT has_table_privilege(current_user, 'romd."ConsumerProfiles"', 'DELETE')
+                   AND has_table_privilege(current_user, 'romd."ProfileAppearanceOptions"', 'SELECT')
+                   AND NOT has_table_privilege(current_user, 'romd."ProfileAppearanceOptions"', 'INSERT,UPDATE,DELETE')
+                   AND has_table_privilege(current_user, 'romd."ProfileAppearanceDefaults"', 'SELECT')
+                   AND NOT has_table_privilege(current_user, 'romd."ProfileAppearanceDefaults"', 'INSERT,UPDATE,DELETE')
+                """))
+            .ShouldBeTrue();
         await ExecuteAsync(
             consumerConnectionString,
             $@"UPDATE romd.""AspNetUsers"" SET ""SecurityStamp"" = 'probe' WHERE ""Id"" = {noUser}");

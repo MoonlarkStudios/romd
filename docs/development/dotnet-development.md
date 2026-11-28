@@ -228,7 +228,9 @@ migration stores curator-managed search names on titles. The additive
 bundled console artwork and installation overrides. The additive
 `20261126042256_SystemControllerArtwork` migration adds a distinct slot for
 controller artwork. The additive `20261127024621_PlayLaterEntries` migration
-stores account-owned title bookmarks. Current readiness is version 97.
+stores account-owned title bookmarks. Migration `20261128152745_ProfileAppearance`
+adds the profile catalog, server defaults, and account-owned appearance.
+Current readiness is version 98.
 The SQL resources executed by the baseline are immutable and SHA-256 pinned by
 `FreshMediaBaselineResourceTests`;
 subsequent schema changes require a new migration. `RuntimeFactGrants.sql` is

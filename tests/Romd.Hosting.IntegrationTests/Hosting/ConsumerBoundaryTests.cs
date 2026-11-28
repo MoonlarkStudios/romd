@@ -120,6 +120,7 @@ public sealed class ConsumerBoundaryTests
         "src/Romd.Hosting/Endpoints/ConsumerDiscSetEndpoints.cs",
         "src/Romd.Hosting/Endpoints/ConsumerIdentityEndpoints.cs",
         "src/Romd.Hosting/Endpoints/ConsumerPlaybackEndpoints.cs",
+        "src/Romd.Hosting/Endpoints/ConsumerProfileEndpoints.cs",
         "src/Romd.Hosting/Endpoints/ConsumerServerEndpoints.cs",
         "src/Romd.Hosting/Endpoints/ConsumerSessionEndpoints.cs",
         "src/Romd.Hosting/Endpoints/ConsumerStorageEndpoints.cs",

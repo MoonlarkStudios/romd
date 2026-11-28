@@ -96,6 +96,9 @@ public sealed class PersistenceBoundaryArchitectureTests
     [
         // Parameterized atomic upsert prevents competing first settings saves from racing on UserId.
         Sql(Persistence + "Identity/ConsumerUserSettingsStore.cs", "ConsumerUserSettingsStore", "SaveSettingsAsync", "ExecuteSqlInterpolatedAsync"),
+        // Profile mutations use one PostgreSQL compare-and-set upsert and shared/exclusive catalog locks.
+        Sql(Persistence + "Profiles/ConsumerProfileStore.cs", "ConsumerProfileStore", "StageSaveAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Profiles/ProfileAppearanceReader.cs", "ProfileAppearanceReader", "AcquireCatalogLockAsync", "ExecuteSqlInterpolatedAsync", 2),
         // Reviewed run projection: parameterized continuation traversal and shared recorded predicates for pages,
         // retry membership and counts. Counts and the Review page compose EF-generated assessment SQL as one
         // command. Filters come from a closed vocabulary; no user text is composed.

@@ -1,0 +1,129 @@
+import { type CSSProperties, useEffect, useRef, useState } from 'react';
+import { sprites } from './profileSprites';
+
+interface ProfileArt {
+  builtInKey: string | null;
+  assetHash: string | null;
+}
+
+export function profileAccentStyle(accent: string): CSSProperties {
+  const style: CSSProperties & {
+    '--profile-accent': string;
+  } = {
+    '--profile-accent': accent,
+  };
+  return style;
+}
+
+export function ProfileArtworkImage({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false);
+  return failed ? null : (
+    <img
+      src={src}
+      alt=""
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function Sprite({ name, color }: { name: string | null; color: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const context = canvas.current?.getContext('2d');
+    if (!context) return;
+
+    const { pixels, colors } = name && Object.hasOwn(sprites, name) ? sprites[name] : sprites.otter;
+    context.clearRect(0, 0, 16, 16);
+    pixels.forEach((row, y) => {
+      [
+        ...row,
+      ].forEach((pixel, x) => {
+        if (pixel === '.') return;
+        context.fillStyle = pixel === 'a' ? color : colors[pixel];
+        context.fillRect(x, y, 1, 1);
+      });
+    });
+  }, [
+    name,
+    color,
+  ]);
+
+  return (
+    <canvas
+      ref={canvas}
+      width={16}
+      height={16}
+    />
+  );
+}
+
+export function ProfileAvatarArt({ art, color }: { art: ProfileArt; color: string }) {
+  return (
+    <span
+      className="romd-profile-avatar"
+      aria-hidden="true"
+    >
+      {art.assetHash ? (
+        <ProfileArtworkImage
+          key={art.assetHash}
+          src={`/api/assets/${art.assetHash}`}
+        />
+      ) : (
+        <Sprite
+          name={art.builtInKey}
+          color={color}
+        />
+      )}
+    </span>
+  );
+}
+
+export function ProfilePortrait({
+  avatar,
+  backdrop,
+  color,
+  avatarPreviewUrl,
+  backdropPreviewUrl,
+}: {
+  avatar?: ProfileArt;
+  backdrop?: ProfileArt;
+  color: string;
+  avatarPreviewUrl?: string;
+  backdropPreviewUrl?: string;
+}) {
+  const backdropUrl =
+    backdropPreviewUrl ?? (backdrop?.assetHash ? `/api/assets/${backdrop.assetHash}` : undefined);
+  return (
+    <span
+      className="romd-profile-portrait"
+      data-backdrop={backdrop?.builtInKey}
+      style={profileAccentStyle(color)}
+    >
+      {backdropUrl && (
+        <ProfileArtworkImage
+          key={backdropUrl}
+          src={backdropUrl}
+        />
+      )}
+      {avatarPreviewUrl ? (
+        <span
+          className="romd-profile-avatar"
+          aria-hidden="true"
+        >
+          <ProfileArtworkImage
+            key={avatarPreviewUrl}
+            src={avatarPreviewUrl}
+          />
+        </span>
+      ) : (
+        avatar && (
+          <ProfileAvatarArt
+            art={avatar}
+            color={color}
+          />
+        )
+      )}
+    </span>
+  );
+}
