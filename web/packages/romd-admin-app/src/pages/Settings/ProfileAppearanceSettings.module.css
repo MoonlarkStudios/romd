@@ -1,0 +1,54 @@
+.preview {
+  --romd-profile-portrait-height: 9rem;
+  --romd-profile-avatar-size: 4.5rem;
+  border: 1px solid var(--romd-border);
+  border-radius: var(--mantine-radius-sm);
+  overflow: hidden;
+}
+
+.previewCaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+}
+
+.headerAvatar {
+  --romd-profile-avatar-size: 1.5rem;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  aspect-ratio: 1;
+  flex: none;
+  border-radius: 50%;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--profile-accent) 18%, var(--romd-surface));
+}
+
+.headerAvatar > img {
+  width: 1.5rem;
+  height: 1.5rem;
+  object-fit: contain;
+}
+
+.optionArt {
+  --romd-profile-avatar-size: 1.75rem;
+  --romd-profile-portrait-height: 1.75rem;
+  width: 2rem;
+  flex: none;
+}
+
+.optionName {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.swatch {
+  display: block;
+  width: 1.5rem;
+  aspect-ratio: 1;
+  border: 1px solid var(--romd-border);
+  border-radius: 50%;
+  background: var(--profile-accent);
+}

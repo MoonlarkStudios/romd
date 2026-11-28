@@ -1,3 +1,6 @@
+using Romd.Admin.Application.Profiles;
+using Romd.Consumer.Application.Profiles;
+using Romd.Persistence.Profiles;
 using Romd.Admin.Application.ConsumerApps;
 // src/Romd.Infrastructure/DependencyInjection.cs
 
@@ -1065,6 +1068,7 @@ public static class DependencyInjection
     private static IServiceCollection AddRomdPersistenceRepositories(this IServiceCollection services)
     {
         services.AddScoped<ISignInMessageStore, Romd.Persistence.Identity.SignInMessageStore>();
+        services.AddScoped<IAdminProfileAppearanceStore, AdminProfileAppearanceStore>();
         services.AddScoped<JobDispatchRepository>();
         services.AddScoped<JobDispatchService>();
         services.TryAddSingleton(new JobExecutionClaimOptions());
@@ -1180,6 +1184,7 @@ public static class DependencyInjection
         services.AddScoped<ConsumerAccountService>();
         services.AddScoped<IConsumerPasswordChanger>(sp => sp.GetRequiredService<ConsumerAccountService>());
         services.AddScoped<IConsumerUserSettingsStore, Romd.Persistence.Identity.ConsumerUserSettingsStore>();
+        services.AddScoped<IConsumerProfileStore, ConsumerProfileStore>();
         services.AddScoped<IConsumerTaxonomyKeys, ConsumerTaxonomyKeys>();
         services.AddScoped<IPlatformFieldDefaultRepository, PlatformFieldDefaultRepository>();
         services.AddScoped<AdminRealtimeOutbox>();
@@ -1241,6 +1246,7 @@ public static class DependencyInjection
         services.AddScoped<ConsumerAccountService>();
         services.AddScoped<IConsumerPasswordChanger>(sp => sp.GetRequiredService<ConsumerAccountService>());
         services.AddScoped<IConsumerUserSettingsStore, Romd.Persistence.Identity.ConsumerUserSettingsStore>();
+        services.AddScoped<IConsumerProfileStore, ConsumerProfileStore>();
         services.AddScoped<IConsumerTaxonomyKeys, ConsumerTaxonomyKeys>();
         services.AddScoped<IPlayActivityRepository, PlayActivityRepository>();
         services.AddScoped<IPlayActivityUnitOfWork, PlayActivityUnitOfWork>();

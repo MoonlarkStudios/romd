@@ -1,20 +1,9 @@
-import {
-  ActionIcon,
-  AppShell,
-  Avatar,
-  Box,
-  Burger,
-  Group,
-  Menu,
-  Modal,
-  Stack,
-  Text,
-} from '@mantine/core';
+import { ActionIcon, AppShell, Box, Burger, Group, Modal, Stack, Text } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { romdLayout } from '@romd/foundation';
 import romdWordmark from '@romd/foundation/brand/romd-wordmark.svg';
 import romdWordmarkDark from '@romd/foundation/brand/romd-wordmark-cream.svg';
-import { IconChevronDown, IconLogout, IconSearch } from '@tabler/icons-react';
+import { IconSearch } from '@tabler/icons-react';
 import { type FormEvent, Suspense, useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../contexts/AuthContext';
@@ -22,6 +11,7 @@ import { useBrowserPlaybackCapability } from '../../hooks/useBrowserPlaybackCapa
 import { readReturnContext } from '../navigation/titleNavigation';
 import { useReturnScrollRestoration } from '../navigation/useReturnScrollRestoration';
 import { StatusState } from '../status/StatusState';
+import { AccountMenu } from './AccountMenu';
 
 const navItems = [
   {
@@ -243,68 +233,11 @@ export function AppLayout() {
                 <IconSearch size={20} />
               </ActionIcon>
             )}
-            <Menu
-              position="bottom-end"
-              width={240}
-              withArrow
-            >
-              <Menu.Target>
-                <Group
-                  component="button"
-                  aria-label="Account"
-                  gap={romdLayout.headerControlGap}
-                  h={romdLayout.headerControlSize}
-                  p={0}
-                  wrap="nowrap"
-                  style={{
-                    border: 0,
-                    background: 'transparent',
-                    color: 'inherit',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <Avatar
-                    size={32}
-                    radius="xl"
-                    color="mint"
-                  >
-                    {user?.email.at(0)?.toUpperCase() ?? 'U'}
-                  </Avatar>
-                  <IconChevronDown
-                    size={16}
-                    color="var(--mantine-color-dark-2)"
-                    aria-hidden
-                  />
-                </Group>
-              </Menu.Target>
-              <Menu.Dropdown>
-                <Menu.Item
-                  component={Link}
-                  to="/connections"
-                >
-                  Connections
-                </Menu.Item>
-                <Menu.Item
-                  component={Link}
-                  to="/activity"
-                >
-                  Play history
-                </Menu.Item>
-                <Menu.Item
-                  component={Link}
-                  to="/sessions"
-                >
-                  Sign-in sessions
-                </Menu.Item>
-                <Menu.Label>{user?.email ?? 'Local user'}</Menu.Label>
-                <Menu.Item
-                  leftSection={<IconLogout size={16} />}
-                  onClick={handleLogout}
-                >
-                  Sign out
-                </Menu.Item>
-              </Menu.Dropdown>
-            </Menu>
+            <AccountMenu
+              key={user?.id}
+              user={user}
+              onSignOut={handleLogout}
+            />
           </Group>
         </Box>
       </AppShell.Header>

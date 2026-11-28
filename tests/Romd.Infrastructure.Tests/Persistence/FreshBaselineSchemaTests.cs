@@ -45,12 +45,13 @@ public sealed class FreshBaselineSchemaTests
             "20261124201434_TitleLookupNames",
             "20261126001626_SystemConsoleArtwork",
             "20261126042256_SystemControllerArtwork",
-            "20261127024621_PlayLaterEntries"
+            "20261127024621_PlayLaterEntries",
+            "20261128152745_ProfileAppearance"
         ]);
         (await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
         db.Database.HasPendingModelChanges().ShouldBeFalse();
-        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(97);
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(97);
+        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(98);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(98);
         (await new Romd.Persistence.Identity.SignInMessageReader(db).GetMessageAsync(default)).ShouldBeEmpty();
         (await db.Database.SqlQueryRaw<string>("""
             SELECT c.relname AS "Value" FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -82,7 +83,8 @@ public sealed class FreshBaselineSchemaTests
             "20261124201434_TitleLookupNames",
             "20261126001626_SystemConsoleArtwork",
             "20261126042256_SystemControllerArtwork",
-            "20261127024621_PlayLaterEntries"
+            "20261127024621_PlayLaterEntries",
+            "20261128152745_ProfileAppearance"
         ]);
 
         await database.ProvisionAsync();
@@ -98,7 +100,7 @@ public sealed class FreshBaselineSchemaTests
         system.ConsoleArtworkOverrideHash.ShouldBeNull();
         system.BaseControllerArtworkHash.ShouldBeNull();
         system.ControllerArtworkOverrideHash.ShouldBeNull();
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(97);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(98);
     }
 
     [Fact]
