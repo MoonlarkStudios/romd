@@ -450,9 +450,10 @@ Background actions return 202 through the host's `JobAccepted` helper: a
 Application services return job identities; the host owns HTTP locations. A
 conditional action keeps its required `If-Match` and 412/428 errors. Polling the
 job resource is sufficient to observe completion; realtime events accelerate it.
-Bulk-enrichment deduplication returns the existing pending job identity. A request
-during an active run queues a new job, because the active run has already read its
-candidate titles.
+Bulk-enrichment deduplication returns the existing pending job identity, or a
+durably deferred job's identity while it holds no execution lease, because that job
+re-reads its candidate titles when it resumes. A request during a leased run queues
+a new job, because the active run has already read its candidate titles.
 An overlapping library export returns 409 `Export.AlreadyInProgress`.
 
 Multipart upload acceptance belongs to `AcceptUploadCommandHandler`. Generic,

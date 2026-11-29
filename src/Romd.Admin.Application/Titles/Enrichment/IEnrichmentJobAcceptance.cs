@@ -13,7 +13,7 @@ public interface IEnrichmentJobAcceptance
 
 public interface IBulkEnrichmentJobAcceptance
 {
-    /// <summary>Locks this platform's acceptance key and returns existing Pending work, irrespective of scope or actor.</summary>
+    /// <summary>Locks this platform's acceptance key and returns existing Pending or unleased deferred work, irrespective of scope or actor.</summary>
     Task<Guid?> LockAndGetPendingForPlatformStagedAsync(int platformId, CancellationToken ct = default);
 
     /// <summary>Stages the job in the required caller-owned transaction without flushing or committing.</summary>

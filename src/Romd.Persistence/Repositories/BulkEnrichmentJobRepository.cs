@@ -183,8 +183,9 @@ public sealed class BulkEnrichmentJobRepository : IBulkEnrichmentJobRepository, 
     }
 
     /// <summary>
-    ///     Checks if there's already a Pending bulk enrichment job for the given platform. An Enriching job
-    ///     has already read its candidates, so it cannot absorb titles that arrived after it started.
+    ///     Checks if there's already a Pending or durably deferred bulk enrichment job for the given platform.
+    ///     A deferred job holds no execution lease and re-reads its candidates when it resumes. A leased
+    ///     Enriching job has already read its candidates, so it cannot absorb titles that arrived after it started.
     /// </summary>
     public async Task<Guid?> LockAndGetPendingForPlatformStagedAsync(int platformId, CancellationToken ct = default)
     {
@@ -192,7 +193,9 @@ public sealed class BulkEnrichmentJobRepository : IBulkEnrichmentJobRepository, 
         await JobAcceptanceLock.AcquireAsync(_context, 12902, platformId, ct);
         return await _context.Jobs
             .OfType<BulkEnrichmentJobEntity>()
-            .Where(j => j.PlatformId == platformId && j.Phase == PendingPhase)
+            .Where(j => j.PlatformId == platformId
+                && (j.Phase == PendingPhase
+                    || (j.Phase == EnrichingPhase && j.NextAttemptAtUtc != null && j.ExecutionFenceToken == null)))
             .Select(j => (Guid?)j.Id).FirstOrDefaultAsync(ct);
     }
     private void RequireAcceptanceTransaction()
