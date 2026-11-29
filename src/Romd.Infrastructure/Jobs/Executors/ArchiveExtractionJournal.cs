@@ -15,11 +15,14 @@ namespace Romd.Infrastructure.Jobs.Executors;
 /// it produced. Pending work is the archive set minus completions, replayed in queue order.
 /// Each record reaches the operating system before the effect it authorizes, which covers
 /// worker death; fsync runs about once a second and when the queue drains, so this is not a
-/// power-loss guarantee.
+/// power-loss guarantee. A version 1 checkpoint (one JSON document replaced at every
+/// transition) is validated by its own rules and converted to an equivalent header by atomic
+/// replacement before replay.
 /// </summary>
 internal sealed class ArchiveExtractionJournal : IDisposable
 {
     private const int CurrentVersion = 2;
+    private const int VersionOne = 1;
     private const long MaxJournalBytes = 64L * 1024 * 1024;
     private static readonly TimeSpan SyncInterval = TimeSpan.FromSeconds(1);
     private static readonly JsonSerializerOptions SerializerOptions =
@@ -39,9 +42,25 @@ internal sealed class ArchiveExtractionJournal : IDisposable
         _limits = limits;
         RemainingEntries = header.RemainingEntries;
         RemainingBytes = header.RemainingBytes;
-        if (header.RecordArchiveRoots)
-            _publishedRoots = new Dictionary<string, string>(StringComparer.Ordinal);
-        Enqueue(header.Archives, depth: 1);
+        if (header.PublishedRoots is { } roots)
+        {
+            ValidatePublishedRoots(Workspace, roots, limits);
+            _publishedRoots = new Dictionary<string, string>(roots, StringComparer.Ordinal);
+        }
+        // A header converted from version 1 may carry nested work, the head's chosen output
+        // path and an unfinished source cleanup.
+        Enqueue(header.Archives, minimumDepth: 1, maximumDepth: int.MaxValue);
+        if (header.Target is { } target)
+            Apply(new TargetChosen(target));
+        if (header.Cleanup is { } cleanup)
+        {
+            if (cleanup.Depth < 1 || cleanup.Size < 0 || _pendingSources.Contains(cleanup.Source))
+                throw new JobPermanentFailureException("The extraction checkpoint contains invalid archive entries.");
+            if (cleanup.Target is null)
+                throw new JobPermanentFailureException("The extraction checkpoint has an invalid publication state.");
+            ValidateOutputPath(Workspace, cleanup.Source, cleanup.Target, "The extraction checkpoint has an invalid output path.");
+            Cleanup = cleanup;
+        }
     }
 
     public string Workspace { get; }
@@ -64,17 +83,10 @@ internal sealed class ArchiveExtractionJournal : IDisposable
         bool recordArchiveRoots, CancellationToken ct)
     {
         var header = new Header(CurrentVersion, Path.GetFullPath(workspace), limits,
-            budget.RemainingEntries, budget.RemainingBytes, recordArchiveRoots,
+            budget.RemainingEntries, budget.RemainingBytes,
+            recordArchiveRoots ? new Dictionary<string, string>(StringComparer.Ordinal) : null,
             archives.Select(path => ArchiveExtractionWork.Create(workspace, path, 1)).ToList());
-        string path = PathFor(workspace);
-        string temporary = path + ".pending";
-        await using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
-        {
-            await stream.WriteAsync(SerializeLine(header), ct);
-            stream.Flush(flushToDisk: true);
-        }
-        ct.ThrowIfCancellationRequested();
-        File.Move(temporary, path, overwrite: true);
+        await PublishHeaderAsync(PathFor(workspace), header, ct);
         return await OpenAsync(workspace, limits, ct)
             ?? throw new IOException("The extraction checkpoint disappeared after it was created.");
     }
@@ -93,7 +105,17 @@ internal sealed class ArchiveExtractionJournal : IDisposable
                 throw new JobPermanentFailureException("The extraction checkpoint exceeds its size limit.");
             byte[] content = new byte[log.Length];
             await log.ReadExactlyAsync(content, ct);
-            var journal = Replay(workspace, limits, content, out int replayedLength);
+            int headerLength = content.AsSpan().IndexOf((byte)'\n');
+            if (headerLength < 0)
+            {
+                // A version 1 checkpoint is one JSON document without a line terminator.
+                var converted = VersionOneCheckpoint.Read(workspace, limits, content).ToHeader();
+                await log.DisposeAsync();
+                await PublishHeaderAsync(path, converted, ct);
+                return await OpenAsync(workspace, limits, ct)
+                    ?? throw new IOException("The extraction checkpoint disappeared after it was converted.");
+            }
+            var journal = Replay(workspace, limits, content, headerLength, out int replayedLength);
             // An unterminated final line is an append interrupted before its effect began.
             log.SetLength(replayedLength);
             log.Seek(0, SeekOrigin.End);
@@ -171,11 +193,9 @@ internal sealed class ArchiveExtractionJournal : IDisposable
     }
 
     private static ArchiveExtractionJournal Replay(
-        string workspace, ArchiveExtractionLimits limits, ReadOnlySpan<byte> content, out int replayedLength)
+        string workspace, ArchiveExtractionLimits limits, ReadOnlySpan<byte> content, int headerLength,
+        out int replayedLength)
     {
-        int headerLength = content.IndexOf((byte)'\n');
-        if (headerLength < 0)
-            throw new JobPermanentFailureException("The extraction checkpoint is invalid: its header is incomplete.");
         var header = Parse<Header>(content[..headerLength]);
         if (header.Version != CurrentVersion || header.Workspace != Path.GetFullPath(workspace)
             || header.Limits != limits || header.Archives is null)
@@ -196,9 +216,7 @@ internal sealed class ArchiveExtractionJournal : IDisposable
         switch (transition)
         {
             case TargetChosen { Target: var target } when _nextTarget is null:
-                Resolve(Workspace, target);
-                if (Path.GetDirectoryName(head.Source) != Path.GetDirectoryName(target) || head.Source == target)
-                    throw new JobPermanentFailureException("The extraction checkpoint has an invalid output path.");
+                ValidateOutputPath(Workspace, head.Source, target, "The extraction checkpoint has an invalid output path.");
                 _nextTarget = target;
                 Cleanup = null;
                 break;
@@ -210,7 +228,7 @@ internal sealed class ArchiveExtractionJournal : IDisposable
                 _pending.Dequeue();
                 _pendingSources.Remove(published.Source);
                 _nextTarget = null;
-                Enqueue(completed.Nested, published.Depth + 1);
+                Enqueue(completed.Nested, published.Depth + 1, published.Depth + 1);
                 RemainingEntries = completed.RemainingEntries;
                 RemainingBytes = completed.RemainingBytes;
                 Cleanup = published;
@@ -220,17 +238,30 @@ internal sealed class ArchiveExtractionJournal : IDisposable
         }
     }
 
-    private void Enqueue(IEnumerable<ArchiveExtractionWork> archives, int depth)
+    private void Enqueue(IEnumerable<ArchiveExtractionWork> archives, int minimumDepth, int maximumDepth)
     {
         foreach (var item in archives)
         {
-            if (item.Depth != depth || item.Size < 0 || item.Target is not null || !_pendingSources.Add(item.Source))
+            if (item.Depth < minimumDepth || item.Depth > maximumDepth || item.Size < 0 || item.Target is not null
+                || !_pendingSources.Add(item.Source))
                 throw new JobPermanentFailureException("The extraction checkpoint contains invalid archive entries.");
             Resolve(Workspace, item.Source);
             _pending.Enqueue(item);
         }
         if (_pending.Count > _limits.MaxTotalEntries)
             throw new JobPermanentFailureException("The extraction checkpoint does not match this workspace or policy.");
+    }
+
+    private static async Task PublishHeaderAsync(string path, Header header, CancellationToken ct)
+    {
+        string temporary = path + ".pending";
+        await using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            await stream.WriteAsync(SerializeLine(header), ct);
+            stream.Flush(flushToDisk: true);
+        }
+        ct.ThrowIfCancellationRequested();
+        File.Move(temporary, path, overwrite: true);
     }
 
     private async Task AppendAsync(Transition transition, CancellationToken ct)
@@ -247,6 +278,23 @@ internal sealed class ArchiveExtractionJournal : IDisposable
     {
         if (remainingEntries < 0 || remainingBytes < 0 || remainingEntries > limits.MaxTotalEntries)
             throw new JobPermanentFailureException("The extraction checkpoint does not match this workspace or policy.");
+    }
+
+    private static void ValidateOutputPath(string workspace, string source, string target, string error)
+    {
+        Resolve(workspace, source);
+        Resolve(workspace, target);
+        if (Path.GetDirectoryName(source) != Path.GetDirectoryName(target) || source == target)
+            throw new JobPermanentFailureException(error);
+    }
+
+    private static void ValidatePublishedRoots(
+        string workspace, Dictionary<string, string> roots, ArchiveExtractionLimits limits)
+    {
+        if (roots.Count > limits.MaxTotalEntries)
+            throw new JobPermanentFailureException("The extraction checkpoint contains too many published archives.");
+        foreach (var (source, target) in roots)
+            ValidateOutputPath(workspace, source, target, "The extraction checkpoint has an invalid published archive.");
     }
 
     private static byte[] SerializeLine<T>(T value)
@@ -275,8 +323,58 @@ internal sealed class ArchiveExtractionJournal : IDisposable
         ArchiveExtractionLimits Limits,
         long RemainingEntries,
         long RemainingBytes,
-        bool RecordArchiveRoots,
-        List<ArchiveExtractionWork> Archives);
+        Dictionary<string, string>? PublishedRoots,
+        List<ArchiveExtractionWork> Archives,
+        string? Target = null,
+        ArchiveExtractionWork? Cleanup = null);
+
+    /// <summary>The version 1 checkpoint, read only to convert a workspace checkpointed by an older worker.</summary>
+    private sealed record VersionOneCheckpoint(
+        int Version,
+        string Workspace,
+        ArchiveExtractionLimits Limits,
+        long RemainingEntries,
+        long RemainingBytes,
+        List<ArchiveExtractionWork> Pending,
+        ArchiveExtractionWork? Cleanup)
+    {
+        private const long MaxBytes = 32L * 1024 * 1024;
+
+        public Dictionary<string, string>? PublishedRoots { get; init; }
+
+        internal static VersionOneCheckpoint Read(string workspace, ArchiveExtractionLimits limits, byte[] content)
+        {
+            if (content.Length > MaxBytes)
+                throw new JobPermanentFailureException("The extraction checkpoint exceeds its size limit.");
+            var state = Parse<VersionOneCheckpoint>(content);
+            if (state.Version != VersionOne || state.Workspace != Path.GetFullPath(workspace)
+                || state.Limits != limits || state.RemainingEntries < 0 || state.RemainingBytes < 0
+                || state.RemainingEntries > limits.MaxTotalEntries || state.Pending is null
+                || state.Pending.Count > limits.MaxTotalEntries)
+                throw new JobPermanentFailureException("The extraction checkpoint does not match this workspace or policy.");
+
+            var paths = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in state.Pending.Concat(state.Cleanup is { } cleanup ? [cleanup] : []))
+            {
+                if (item.Depth < 1 || item.Size < 0 || !paths.Add(item.Source))
+                    throw new JobPermanentFailureException("The extraction checkpoint contains invalid archive entries.");
+                Resolve(workspace, item.Source);
+                if (item.Target is not null)
+                    ValidateOutputPath(workspace, item.Source, item.Target, "The extraction checkpoint has an invalid output path.");
+            }
+            if (state.Pending.Skip(1).Any(item => item.Target is not null)
+                || state.Cleanup is { Target: null })
+                throw new JobPermanentFailureException("The extraction checkpoint has an invalid publication state.");
+            if (state.PublishedRoots is { } roots)
+                ValidatePublishedRoots(workspace, roots, limits);
+            return state;
+        }
+
+        /// <summary>The equivalent header: pending order, head output path, quota, published roots and cleanup.</summary>
+        internal Header ToHeader() =>
+            new(CurrentVersion, Workspace, Limits, RemainingEntries, RemainingBytes, PublishedRoots,
+                [.. Pending.Select(item => item with { Target = null })], Pending.FirstOrDefault()?.Target, Cleanup);
+    }
 
     [JsonPolymorphic(TypeDiscriminatorPropertyName = "Kind")]
     [JsonDerivedType(typeof(TargetChosen), "Target")]

@@ -1,6 +1,7 @@
 using System.IO.Abstractions;
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Romd.Admin.Application.Ingestion.Extraction;
@@ -352,6 +353,111 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         File.ReadAllLines(journalPath).Length.ShouldBe(3);
         await CreateStep().ExtractRecursivelyAsync(_workspace, default);
     }
+
+    [Fact]
+    public async Task Restart_VersionOneCheckpointWithPartialTargetResumesAfterConversion()
+    {
+        byte[] gamePayload = IncompressibleBytes(512, seed: 1);
+        byte[] otherPayload = IncompressibleBytes(256, seed: 2);
+        byte[] nestedPayload = IncompressibleBytes(128, seed: 3);
+        // done.zip was published and unlinked; its nested archive is queued at depth 2.
+        Directory.CreateDirectory(Path.Combine(_workspace, "done"));
+        await File.WriteAllTextAsync(Path.Combine(_workspace, "done", "done.rom"), "done");
+        string nested = Path.Combine(_workspace, "done", "nested.zip");
+        WriteZip(nested, ("nested.rom", nestedPayload));
+        string game = Path.Combine(_workspace, "game.zip");
+        WriteZip(game, ("game.rom", gamePayload));
+        string other = Path.Combine(_workspace, "other.zip");
+        WriteZip(other, ("other.rom", otherPayload));
+        // The old worker chose game.zip's output and died mid-extraction.
+        Directory.CreateDirectory(Path.Combine(_workspace, "game"));
+        await File.WriteAllTextAsync(Path.Combine(_workspace, "game", "partial.rom"), "partial");
+        const long remainingEntries = 1000;
+        const long remainingBytes = 1_000_000;
+        await WriteVersionOneCheckpointAsync(new VersionOneCheckpoint(1, _workspace, _defaultLimits,
+            remainingEntries, remainingBytes,
+            [
+                ArchiveExtractionWork.Create(_workspace, game, 1) with { Target = "game" },
+                ArchiveExtractionWork.Create(_workspace, other, 1),
+                ArchiveExtractionWork.Create(_workspace, nested, 2)
+            ], null)
+        { PublishedRoots = new() { ["done.zip"] = "done" } });
+
+        var published = await CreateStep().ExtractRecursivelyAsync(_workspace, default);
+
+        published.ShouldBe(new Dictionary<string, string>
+        {
+            ["done.zip"] = "done",
+            ["game.zip"] = "game",
+            ["other.zip"] = "other"
+        }, ignoreOrder: true);
+        File.ReadAllBytes(Path.Combine(_workspace, "game", "game.rom")).ShouldBe(gamePayload);
+        File.Exists(Path.Combine(_workspace, "game", "partial.rom")).ShouldBeFalse();
+        Directory.Exists(Path.Combine(_workspace, "game.extracted")).ShouldBeFalse();
+        File.ReadAllBytes(Path.Combine(_workspace, "other", "other.rom")).ShouldBe(otherPayload);
+        File.ReadAllBytes(Path.Combine(_workspace, "done", "nested", "nested.rom")).ShouldBe(nestedPayload);
+        Directory.EnumerateFiles(_workspace, "*.zip", SearchOption.AllDirectories).ShouldBeEmpty();
+        File.Exists(ArchiveExtractionJournal.PathFor(_workspace) + ".pending").ShouldBeFalse();
+        // The converted journal kept the old worker's quota rather than rescanning the workspace:
+        // each archive charged its output directory and one file.
+        using (var journal = await ArchiveExtractionJournal.OpenAsync(_workspace, _defaultLimits, default))
+        {
+            journal.ShouldNotBeNull().Next.ShouldBeNull();
+            journal.RemainingEntries.ShouldBe(remainingEntries - 2 * 3);
+            journal.RemainingBytes.ShouldBe(remainingBytes - gamePayload.Length - otherPayload.Length - nestedPayload.Length);
+        }
+        (await CreateStep().ExtractRecursivelyAsync(_workspace, default)).ShouldBe(published, ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task Restart_VersionOneCleanupCheckpointFinishesSourceCleanupAfterConversion()
+    {
+        string source = Path.Combine(_workspace, "game.zip");
+        byte[] payload = IncompressibleBytes(512);
+        WriteZip(source, ("game.rom", payload));
+        Directory.CreateDirectory(Path.Combine(_workspace, "game"));
+        await File.WriteAllBytesAsync(Path.Combine(_workspace, "game", "game.rom"), payload);
+        await WriteVersionOneCheckpointAsync(new VersionOneCheckpoint(1, _workspace, _defaultLimits, 1000, 1_000_000,
+            [], ArchiveExtractionWork.Create(_workspace, source, 1) with { Target = "game" }));
+
+        (await CreateStep().ExtractRecursivelyAsync(_workspace, default)).ShouldBeEmpty();
+
+        File.Exists(source).ShouldBeFalse();
+        File.ReadAllBytes(Path.Combine(_workspace, "game", "game.rom")).ShouldBe(payload);
+        Directory.GetDirectories(_workspace).ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task Restart_InvalidVersionOneCheckpointIsRejectedBeforeConversionOrCleanup()
+    {
+        string source = Path.Combine(_workspace, "game.zip");
+        WriteZip(source, ("game.rom", IncompressibleBytes(128)));
+        await WriteVersionOneCheckpointAsync(new VersionOneCheckpoint(1, _workspace, _defaultLimits, 1000, 1_000_000,
+            [ArchiveExtractionWork.Create(_workspace, source, 1) with { Target = "../outside" }], null));
+        byte[] checkpoint = await File.ReadAllBytesAsync(ArchiveExtractionJournal.PathFor(_workspace));
+
+        await Should.ThrowAsync<JobPermanentFailureException>(() => CreateStep().ExtractRecursivelyAsync(_workspace, default));
+
+        File.Exists(source).ShouldBeTrue();
+        (await File.ReadAllBytesAsync(ArchiveExtractionJournal.PathFor(_workspace))).ShouldBe(checkpoint);
+        File.Exists(ArchiveExtractionJournal.PathFor(_workspace) + ".pending").ShouldBeFalse();
+    }
+
+    /// <summary>The version 1 checkpoint shape, serialized as the previous worker wrote it.</summary>
+    private sealed record VersionOneCheckpoint(
+        int Version,
+        string Workspace,
+        ArchiveExtractionLimits Limits,
+        long RemainingEntries,
+        long RemainingBytes,
+        List<ArchiveExtractionWork> Pending,
+        ArchiveExtractionWork? Cleanup)
+    {
+        public Dictionary<string, string>? PublishedRoots { get; init; }
+    }
+
+    private Task WriteVersionOneCheckpointAsync(VersionOneCheckpoint checkpoint) =>
+        File.WriteAllBytesAsync(ArchiveExtractionJournal.PathFor(_workspace), JsonSerializer.SerializeToUtf8Bytes(checkpoint));
 
     private async Task JournalCompletionAsync(string source, string target)
     {

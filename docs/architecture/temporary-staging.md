@@ -212,7 +212,12 @@ and nested queue before the source is unlinked; a retry rebuilds only its own
 partial output. Each record reaches the OS before its effect, and fsync runs
 about once a second and when the queue drains. It covers worker/process
 interruption, not power-loss durability, and a changed extraction policy,
-workspace location or checkpoint format fails closed. Extraction progress
+workspace location or unknown checkpoint format fails closed. A version 1
+checkpoint (one JSON document from an older worker) is validated by its
+original rules under the workspace lock, then atomically replaced by an
+equivalent header that keeps its pending queue and depths, chosen output path,
+remaining quota, published roots and pending source cleanup, so an interrupted
+upload resumes instead of failing. Extraction progress
 checkpoints are throttled like ROM ingestion (every second or 50 archives).
 ZIP/7z support, decoder memory limits and move-source retention are described in
 [archive uploads and path imports](../features/archive-imports.md).
