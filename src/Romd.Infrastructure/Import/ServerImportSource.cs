@@ -6,7 +6,8 @@ using Romd.Domain.Jobs;
 
 namespace Romd.Infrastructure.Import;
 
-public sealed class ServerImportSource(IRomdOptions options, IPathValidator validator, IFileSystem fileSystem) : IServerImportSource
+public sealed class ServerImportSource(
+    IRomdOptions options, IPathValidator validator, IFileSystem fileSystem, ImportEntryBudgetCheck entryBudget) : IServerImportSource
 {
     private static readonly TimeSpan _settleTime = TimeSpan.FromSeconds(60);
     private static readonly HashSet<string> _temporaryExtensions =
@@ -106,6 +107,30 @@ public sealed class ServerImportSource(IRomdOptions options, IPathValidator vali
         }
     }
 
-    public ErrorOr<Success> ValidateCapacity(IReadOnlyList<ServerImportFile> files) =>
-        PathImportFiles.CheckCapacity(options.DataDirectory, fileSystem, files.Count, files.Sum(file => file.Bytes));
+    public async Task<ServerImportEntryCounts> ReadEntryCountsAsync(
+        string directory, IReadOnlyList<ServerImportFile> files, CancellationToken ct)
+    {
+        // An invalid selection is reported by ValidateCapacity under the acceptance lock.
+        var inspected = InspectSelection(directory, files);
+        if (inspected.IsError)
+            return ServerImportEntryCounts.None;
+        var declared = await entryBudget.ReadDeclaredEntriesAsync(inspected.Value.Files, ct);
+        return new(files.Zip(inspected.Value.Files).Where(pair => declared.ContainsKey(pair.Second))
+            .ToDictionary(pair => pair.First, pair => declared[pair.Second]));
+    }
+
+    public ErrorOr<Success> ValidateCapacity(
+        string directory, IReadOnlyList<ServerImportFile> files, ServerImportEntryCounts entryCounts)
+    {
+        var inspected = InspectSelection(directory, files);
+        if (inspected.IsError)
+            return inspected.Errors;
+        var declared = files.Zip(inspected.Value.Files).Where(pair => entryCounts.DeclaredEntries.ContainsKey(pair.First))
+            .ToDictionary(pair => pair.Second, pair => entryCounts.DeclaredEntries[pair.First]);
+        return entryBudget.Validate(inspected.Value.Files, declared);
+    }
+
+    // Selection inspection keeps the saved order, which pairs each file with its import file.
+    private ErrorOr<InspectedPathImport> InspectSelection(string directory, IReadOnlyList<ServerImportFile> files) =>
+        PathImportFiles.InspectSelection(options.DataDirectory, directory, new ServerImportSelection(files), validator, fileSystem);
 }

@@ -8,12 +8,16 @@ using Romd.Infrastructure.Jobs;
 namespace Romd.Infrastructure.Import;
 
 public sealed class PathImportPreparation(
-    IRomdOptions options, IPathValidator validator, IFileSystem fileSystem) : IPathImportPreparation
+    IRomdOptions options, IPathValidator validator, IFileSystem fileSystem, ImportEntryBudgetCheck entryBudget)
+    : IPathImportPreparation
 {
-    public ErrorOr<IPathImportPlan> Inspect(string sourcePath, CancellationToken ct = default)
+    public async Task<ErrorOr<IPathImportPlan>> InspectAsync(string sourcePath, CancellationToken ct = default)
     {
         var inspected = PathImportFiles.Inspect(options.DataDirectory, sourcePath, validator, fileSystem, ct);
-        return inspected.IsError ? inspected.Errors : inspected.Value;
+        if (inspected.IsError)
+            return inspected.Errors;
+        var fits = await entryBudget.ValidateAsync(inspected.Value.Files, ct);
+        return fits.IsError ? fits.Errors : inspected.Value;
     }
 
     public Task<IPreparedJobWorkspace> ReserveAsync(Guid jobId, IJobWorkspaceLease lease, CancellationToken ct = default)

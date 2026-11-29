@@ -1,7 +1,10 @@
+using System.IO.Abstractions;
+using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using Romd.Admin.Application.Ingestion.Extraction;
 using Romd.Admin.Application.Ingestion.Import.Commands.ImportFromPath;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Titles;
@@ -11,6 +14,7 @@ using Romd.Domain.Jobs;
 using Romd.Infrastructure.Import;
 using Romd.Infrastructure.Jobs;
 using Romd.Infrastructure.Jobs.Lifecycle;
+using Romd.Infrastructure.Storage;
 using Romd.Infrastructure.Tests.Helpers;
 using Romd.Infrastructure.Tests.Import;
 using Romd.Persistence;
@@ -85,7 +89,9 @@ public sealed partial class UploadCapacityRecoveryTests
             _options.AllowedImportPaths.Returns([source]);
             var files = new PathCopyFailureFileSystem();
             files.CopyFailures["z-bad.rom"] = new IOException("source failed after two bytes");
-            var preparation = new PathImportPreparation(_options, new PathValidator(_options), files.FileSystem);
+            var preparation = new PathImportPreparation(_options, new PathValidator(_options), files.FileSystem,
+                new ImportEntryBudgetCheck(Substitute.For<IArchiveExtractorResolver>(), new ArchiveExtractionLimits(), files.FileSystem, new ImportEntryScanGate(),
+                    TimeProvider.System, NullLogger<ImportEntryBudgetCheck>.Instance));
             Guid id;
             await using (var db = _database.CreateContext())
             {
@@ -135,6 +141,60 @@ public sealed partial class UploadCapacityRecoveryTests
             (await File.ReadAllBytesAsync(Path.Combine(source, "z-bad.rom"))).ShouldBe(bad);
             foreach (var stream in files.Streams)
                 stream.DisposeCount.ShouldBe(1);
+        }
+        finally
+        {
+            Directory.Delete(source, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PathImport_SelectionOverEntryBudget_RejectsAtRequestOrBeforeExtraction(bool scanDeadlinePassed)
+    {
+        // Two zips declaring three entries each need ten workspace entries against a budget of nine.
+        // A finished scan rejects the request; past the deadline the worker rejects the copied workspace.
+        string source = Directory.CreateTempSubdirectory("romd-entry-budget-source-").FullName;
+        try
+        {
+            ImportEntryBudgetCheckTests.WriteZip(Path.Combine(source, "a.zip"), 3);
+            ImportEntryBudgetCheckTests.WriteZip(Path.Combine(source, "b.zip"), 3);
+            _options.AllowedImportPaths.Returns([source]);
+            var limits = new ArchiveExtractionLimits { MaxTotalEntries = 9 };
+            var resolver = new ArchiveExtractorResolver([new ZipArchiveExtractor()]);
+            var files = new FileSystem();
+            var preparation = new PathImportPreparation(_options, new PathValidator(_options), files,
+                new ImportEntryBudgetCheck(resolver, limits, files,
+                    scanDeadlinePassed ? TimeSpan.Zero : ImportEntryBudgetCheck.ScanDeadline));
+            ErrorOr<Guid> accepted;
+            await using (var db = _database.CreateContext())
+                accepted = await new ImportFromPathCommandHandler(Substitute.For<ITrackedTitleReader>(),
+                    Substitute.For<IReferenceCatalogService>(), Substitute.For<ICurrentUser>(), preparation,
+                    new JobWorkspaceExclusion(_options), new UploadJobRepository(db, _clock), new EfUnitOfWork(db),
+                    _clock, NullLogger<ImportFromPathCommandHandler>.Instance, new JobRepository(db, _clock))
+                    .HandleAsync(new(source, Move: true));
+
+            if (!scanDeadlinePassed)
+            {
+                accepted.FirstError.Code.ShouldBe("Import.ExtractionBudgetInsufficient");
+                accepted.FirstError.Description.ShouldContain("needs at least 10 workspace entries");
+                Directory.EnumerateFileSystemEntries(Path.Combine(_root, "temp", "jobs")).ShouldBeEmpty();
+                await using var rejected = _database.CreateContext();
+                (await rejected.Jobs.CountAsync()).ShouldBe(0);
+                return;
+            }
+
+            accepted.IsError.ShouldBeFalse();
+            await using (var host = Host())
+                await Runner(host, resolver, extractionLimits: limits).RunAsync(accepted.Value, "entry-budget", default);
+            await using var read = _database.CreateContext();
+            var job = await read.Jobs.OfType<UploadJobEntity>().SingleAsync();
+            job.Phase.ShouldBe("Failed");
+            job.GetErrors().ShouldHaveSingleItem().Message.ShouldContain("needs at least 10 workspace entries");
+            _attempts.ShouldBeEmpty();
+            File.Exists(Path.Combine(source, "a.zip")).ShouldBeTrue();
+            File.Exists(Path.Combine(source, "b.zip")).ShouldBeTrue();
         }
         finally
         {

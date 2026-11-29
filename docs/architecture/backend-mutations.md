@@ -513,9 +513,11 @@ before inspecting the source, so acceptance can be recovered after move cleanup.
 A different actor or intent receives a conflict. New requests check again under
 the workspace lease before reserving storage or staging a dispatch.
 
-Inspection validates the source, file count and workspace capacity so the request
-fails fast, but acceptance copies no bytes: copying a large library can outlast any
-proxy's request timeout (Cloudflare closes origin responses after 100 seconds).
+Inspection validates the source, file count, workspace capacity and
+[extraction entry budget](../features/archive-imports.md#7z-support-and-limits)
+so the request fails fast, but acceptance copies no bytes: copying a large
+library can outlast any proxy's request timeout (Cloudflare closes origin
+responses after 100 seconds).
 Under the worker/orphan workspace lease, acceptance reserves the job's empty
 workspace, then stages the upload and commits its dispatch in one transaction.
 GUID acceptance requires no intermediate identity flush.
@@ -530,8 +532,9 @@ still returns its accepted job ID if cleanup subsequently fails.
 ### Configured drop folder
 
 Manual checks and the worker's optional Hangfire schedule call the same
-`StartServerImportCommandHandler`. It scans source metadata before opening a
-transaction. A PostgreSQL transaction lock serializes acceptance, protects
+`StartServerImportCommandHandler`. It scans source metadata and reads archive
+entry counts before opening a transaction, so the lock never waits on archive
+I/O. A PostgreSQL transaction lock serializes acceptance, protects
 against stale scan results, and returns the current job while an import is
 active. The handler commits the job, dispatch, file selection, and last check
 together. Empty checks record activity without creating an import job.

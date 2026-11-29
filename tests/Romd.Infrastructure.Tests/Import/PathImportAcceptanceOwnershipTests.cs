@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Romd.Admin.Application.Common.Persistence;
+using Romd.Admin.Application.Ingestion.Extraction;
 using Romd.Admin.Application.Ingestion.Import.Commands.ImportFromPath;
 using Romd.Admin.Application.Ingestion.Preparation;
 using Romd.Admin.Application.Titles;
@@ -236,7 +237,10 @@ public sealed class PathImportAcceptanceOwnershipTests : IDisposable
         reference.ResolveSystemIdAsync("selected", Arg.Any<CancellationToken>()).Returns(1);
         var user = Substitute.For<ICurrentUser>();
         user.UserId.Returns(actor);
-        var preparation = new PathImportPreparation(options, new PathValidator(options), new FileSystem());
+        var files = new FileSystem();
+        var preparation = new PathImportPreparation(options, new PathValidator(options), files,
+            new ImportEntryBudgetCheck(Substitute.For<IArchiveExtractorResolver>(), new ArchiveExtractionLimits(), files, new ImportEntryScanGate(),
+                TimeProvider.System, NullLogger<ImportEntryBudgetCheck>.Instance));
         return new(tracked, reference, user, new ObservedPreparation(preparation, work), new JobWorkspaceExclusion(options),
             acceptance ?? new UploadJobRepository(db, new FixedClock()), work, new FixedClock(),
             NullLogger<ImportFromPathCommandHandler>.Instance, new JobRepository(db, new FixedClock()));
@@ -330,7 +334,8 @@ public sealed class PathImportAcceptanceOwnershipTests : IDisposable
 
     private sealed class ObservedPreparation(IPathImportPreparation inner, ObservedWork work) : IPathImportPreparation
     {
-        public ErrorOr<IPathImportPlan> Inspect(string sourcePath, CancellationToken ct = default) => inner.Inspect(sourcePath, ct);
+        public Task<ErrorOr<IPathImportPlan>> InspectAsync(string sourcePath, CancellationToken ct = default) =>
+            inner.InspectAsync(sourcePath, ct);
         public async Task<IPreparedJobWorkspace> ReserveAsync(Guid jobId, IJobWorkspaceLease lease, CancellationToken ct = default)
         {
             work.JobId = jobId;

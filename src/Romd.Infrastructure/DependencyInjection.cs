@@ -583,6 +583,9 @@ public static class DependencyInjection
         services.AddScoped<IReplaceDatWorkspacePreparation, ReplaceDatWorkspacePreparation>();
         services.AddScoped<IPathValidator, Import.PathValidator>();
         services.AddScoped<IImportFolderBrowser, Import.ImportFolderBrowser>();
+        services.AddSingleton(new Import.ArchiveExtractionLimits());
+        services.AddSingleton<Import.ImportEntryScanGate>();
+        services.AddScoped<Import.ImportEntryBudgetCheck>();
         services.AddScoped<IPathImportPreparation, Import.PathImportPreparation>();
         services.AddScoped<IServerImportSource, Import.ServerImportSource>();
         services.AddScoped<ServerImportRetryPlanner>();
@@ -770,7 +773,6 @@ public static class DependencyInjection
     {
         services.AddScoped<Import.ImportSourceCleanup>();
         services.AddScoped<Import.PathImportStaging>();
-        services.AddSingleton(new Import.ArchiveExtractionLimits());
         services.AddScoped<ArchiveExtractionStep>();
         services.AddScoped<IJobExecutor<UploadJob>, UploadJobExecutor>();
         services.AddScoped<IJobExecutor<ReplaceDatJob>, ReplaceDatJobExecutor>();

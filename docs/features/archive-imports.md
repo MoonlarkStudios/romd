@@ -79,6 +79,23 @@ whole workspace against the job-wide entry budget (by default the 100,000-file
 import limit): staged files and folders, plus each archive's extraction folder
 and declared entries, must fit. A one-game ZIP therefore needs three entries, so
 a workspace that cannot fit fails permanently before any output is created.
+Path and server-folder imports run the same check when the request is accepted,
+before anything is copied. Staged files and folders plus one folder per archive
+is a lower bound that needs no archive reads, so a selection already over it is
+rejected with `Import.ExtractionBudgetInsufficient` immediately. Acceptance then
+reads declared entry counts on a background thread and waits at most five
+seconds for them, because opening an archive or reading its metadata on a
+network mount can block without observing cancellation. A proven overrun is
+rejected the same way. If the five seconds run out first, the import is accepted
+and the worker's check rejects it before extraction; the abandoned read finishes
+on its own and its result is discarded. Each host runs one such read at a time,
+so a request that finds one still running skips the read and keeps only the
+lower bound. The host logs a warning when a request stops waiting, and when
+a request skips because a read has run for a minute or more, which usually
+means the import source is not responding. It also logs how an abandoned read
+ends. Server-folder checks read counts for the likely selection before
+taking the folder's acceptance lock; under the lock they reuse only counts for
+unchanged files and never read an archive.
 Enforcement remains live: every created file/directory (including implicit
 parents) charges an entry, and each write chunk charges bytes before it reaches
 disk. An entry or byte budget overrun that still happens mid-job, such as from a

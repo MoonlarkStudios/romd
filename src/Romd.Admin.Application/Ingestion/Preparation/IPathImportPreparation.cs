@@ -17,12 +17,13 @@ public interface IPathImportPlan
 }
 
 /// <summary>
-///     Admin-side path-import acceptance. Inspection validates the source and its capacity so the
-///     request fails fast; the worker re-inspects and copies it, so acceptance never waits for bytes.
+///     Admin-side path-import acceptance. Inspection validates the source, its capacity and its
+///     extraction entry budget so the request fails fast; the worker re-inspects and copies it, so
+///     acceptance never waits for bytes.
 /// </summary>
 public interface IPathImportPreparation
 {
-    ErrorOr<IPathImportPlan> Inspect(string sourcePath, CancellationToken ct = default);
+    Task<ErrorOr<IPathImportPlan>> InspectAsync(string sourcePath, CancellationToken ct = default);
 
     /// <summary>
     ///     Reserves the empty job workspace the worker later copies the source into. The runner
