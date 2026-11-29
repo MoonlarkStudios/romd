@@ -39,8 +39,8 @@ public sealed class AdminRealtimeOutbox(
         return Task.CompletedTask;
     }
 
-    public Task EnqueueCoalescedAsync(string eventType, CancellationToken ct = default) =>
-        AdminRealtimeSignalCoalescing.StageAsync(context, eventType, timeProvider.GetUtcNow(), ct);
+    public Task EnqueueCoalescedAsync(IReadOnlyCollection<string> eventTypes, CancellationToken ct = default) =>
+        AdminRealtimeSignalCoalescing.StageAsync(context, eventTypes, timeProvider.GetUtcNow(), ct);
 
     public async Task<IReadOnlyList<AdminRealtimeOutboxMessage>> ClaimPendingAsync(
         int batchSize,

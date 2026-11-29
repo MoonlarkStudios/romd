@@ -55,9 +55,12 @@ public sealed class IngestRomPs2PublicationTests
         await fixture.Libraries.Received(1).MarkUpdatesAvailableByPlatformAsync(2, fixture.Token);
         await fixture.Titles.Received(1).TrackByTitleIdsAsync(
             Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 11 })), fixture.Token);
-        await fixture.Outbox.Received(1).EnqueueCoalescedAsync(AdminRealtimeEventTypes.StorageStatsChanged, fixture.Token);
-        await fixture.Outbox.Received(1).EnqueueCoalescedAsync(AdminRealtimeEventTypes.CoverageStatsChanged, fixture.Token);
-        await fixture.Outbox.Received(1).EnqueueCoalescedAsync(AdminRealtimeEventTypes.HealthStatsChanged, fixture.Token);
+        await fixture.Outbox.Received(1).EnqueueCoalescedAsync(Arg.Is<IReadOnlyCollection<string>>(types => types.SequenceEqual(new[]
+        {
+            AdminRealtimeEventTypes.StorageStatsChanged,
+            AdminRealtimeEventTypes.CoverageStatsChanged,
+            AdminRealtimeEventTypes.HealthStatsChanged
+        })), fixture.Token);
         await fixture.Transaction.Received(1).CommitAsync(fixture.Token);
         await fixture.Transaction.DidNotReceiveWithAnyArgs().RollbackAsync(default);
         fixture.Events.IndexOf("stage").ShouldBeLessThan(fixture.Events.IndexOf("begin"));
@@ -228,7 +231,7 @@ public sealed class IngestRomPs2PublicationTests
                 .Do(_ => RecordTransactionEvent("library", Token));
             Titles.When(value => value.TrackByTitleIdsAsync(Arg.Any<IReadOnlyCollection<int>>(), Token))
                 .Do(_ => RecordTransactionEvent("track", Token));
-            Outbox.When(value => value.EnqueueCoalescedAsync(Arg.Any<string>(), Token))
+            Outbox.When(value => value.EnqueueCoalescedAsync(Arg.Any<IReadOnlyCollection<string>>(), Token))
                 .Do(_ => RecordTransactionEvent("outbox", Token));
             Transaction.When(value => value.CommitAsync(Token)).Do(_ => RecordTransactionEvent("commit", Token));
             Transaction.When(value => value.RollbackAsync(Arg.Any<CancellationToken>())).Do(_ => Events.Add("rollback"));

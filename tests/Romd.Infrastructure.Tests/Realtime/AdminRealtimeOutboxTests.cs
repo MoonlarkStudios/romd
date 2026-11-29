@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -157,14 +158,14 @@ public sealed class AdminRealtimeOutboxTests : IDisposable
 
         await using (var rolledBack = await db.Database.BeginTransactionAsync())
         {
-            await outbox.EnqueueCoalescedAsync(AdminRealtimeEventTypes.StorageStatsChanged);
+            await outbox.EnqueueCoalescedAsync([AdminRealtimeEventTypes.StorageStatsChanged]);
             await rolledBack.RollbackAsync();
         }
         (await db.AdminRealtimeOutboxEvents.CountAsync()).ShouldBe(0);
 
         await using (var committed = await db.Database.BeginTransactionAsync())
         {
-            await outbox.EnqueueCoalescedAsync(AdminRealtimeEventTypes.StorageStatsChanged);
+            await outbox.EnqueueCoalescedAsync([AdminRealtimeEventTypes.StorageStatsChanged]);
             await committed.CommitAsync();
         }
 
@@ -186,7 +187,7 @@ public sealed class AdminRealtimeOutboxTests : IDisposable
         var outbox = new AdminRealtimeOutbox(db, _timeProvider);
 
         await Should.ThrowAsync<InvalidOperationException>(
-            () => outbox.EnqueueCoalescedAsync(AdminRealtimeEventTypes.StorageStatsChanged));
+            () => outbox.EnqueueCoalescedAsync([AdminRealtimeEventTypes.StorageStatsChanged]));
 
         (await db.AdminRealtimeOutboxEvents.CountAsync()).ShouldBe(0);
     }
@@ -206,7 +207,7 @@ public sealed class AdminRealtimeOutboxTests : IDisposable
         {
             for (int i = 0; i < 3; i++)
             {
-                await outbox.EnqueueCoalescedAsync(AdminRealtimeEventTypes.StorageStatsChanged);
+                await outbox.EnqueueCoalescedAsync([AdminRealtimeEventTypes.StorageStatsChanged]);
             }
 
             claim = relay.ClaimPendingAsync(10, TimeSpan.FromMinutes(1));
@@ -234,7 +235,7 @@ public sealed class AdminRealtimeOutboxTests : IDisposable
 
         await using (var transaction = await db.Database.BeginTransactionAsync())
         {
-            await outbox.EnqueueCoalescedAsync(AdminRealtimeEventTypes.HealthStatsChanged);
+            await outbox.EnqueueCoalescedAsync([AdminRealtimeEventTypes.HealthStatsChanged]);
             await transaction.CommitAsync();
         }
 
@@ -242,6 +243,64 @@ public sealed class AdminRealtimeOutboxTests : IDisposable
         inserted.EventType.ShouldBe(AdminRealtimeEventTypes.HealthStatsChanged);
         inserted.AvailableAtUtc.ShouldBe(Now);
         (await db.AdminRealtimeOutboxEvents.CountAsync()).ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task EnqueueCoalescedAsync_TypesInDifferentPendingStates_CoalescesEachTypeInOneCommand()
+    {
+        await using var db = CreateDb();
+        var outbox = new AdminRealtimeOutbox(db, _timeProvider);
+        await EnqueueAndSaveAsync(outbox, db, AdminRealtimeEventTypes.CoverageStatsChanged);
+        await outbox.ClaimPendingAsync(10, TimeSpan.FromMinutes(1));
+        await EnqueueAndSaveAsync(outbox, db, AdminRealtimeEventTypes.StorageStatsChanged);
+        int seededId = await db.AdminRealtimeOutboxEvents.MaxAsync(row => row.Id);
+        var commands = new NonQueryCounterInterceptor();
+        await using var ingestDb = new RomdDbContext(new DbContextOptionsBuilder<RomdDbContext>()
+            .UseNpgsql(_connection.ConnectionString)
+            .AddInterceptors(commands)
+            .Options);
+        var ingestOutbox = new AdminRealtimeOutbox(ingestDb, _timeProvider);
+
+        await using (var transaction = await ingestDb.Database.BeginTransactionAsync())
+        {
+            await ingestOutbox.EnqueueCoalescedAsync([
+                AdminRealtimeEventTypes.StorageStatsChanged,
+                AdminRealtimeEventTypes.CoverageStatsChanged,
+                AdminRealtimeEventTypes.HealthStatsChanged
+            ]);
+            commands.Count.ShouldBe(1);
+            await transaction.CommitAsync();
+        }
+
+        // Storage reuses its unclaimed signal; claimed Coverage and absent Health each get a new row.
+        var inserted = await db.AdminRealtimeOutboxEvents.AsNoTracking()
+            .Where(row => row.Id > seededId)
+            .OrderBy(row => row.Id)
+            .ToListAsync();
+        inserted.Select(row => row.EventType).ShouldBe([
+            AdminRealtimeEventTypes.CoverageStatsChanged,
+            AdminRealtimeEventTypes.HealthStatsChanged
+        ]);
+        inserted.ShouldAllBe(row => row.ClaimId == null && row.Attempts == 0 && row.AvailableAtUtc == Now);
+        (await db.AdminRealtimeOutboxEvents.CountAsync()).ShouldBe(4);
+    }
+
+    [Fact]
+    public async Task EnqueueCoalescedAsync_RepeatedTypeWithoutPendingSignal_InsertsOneRow()
+    {
+        await using var db = CreateDb();
+        var outbox = new AdminRealtimeOutbox(db, _timeProvider);
+
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            await outbox.EnqueueCoalescedAsync([
+                AdminRealtimeEventTypes.HealthStatsChanged,
+                AdminRealtimeEventTypes.HealthStatsChanged
+            ]);
+            await transaction.CommitAsync();
+        }
+
+        (await db.AdminRealtimeOutboxEvents.SingleAsync()).EventType.ShouldBe(AdminRealtimeEventTypes.HealthStatsChanged);
     }
 
     [Fact]
@@ -254,10 +313,10 @@ public sealed class AdminRealtimeOutboxTests : IDisposable
         await EnqueueAndSaveAsync(first, firstDb, AdminRealtimeEventTypes.CoverageStatsChanged);
 
         await using var firstTransaction = await firstDb.Database.BeginTransactionAsync();
-        await first.EnqueueCoalescedAsync(AdminRealtimeEventTypes.CoverageStatsChanged);
+        await first.EnqueueCoalescedAsync([AdminRealtimeEventTypes.CoverageStatsChanged]);
         await using (var secondTransaction = await secondDb.Database.BeginTransactionAsync())
         {
-            var enqueue = second.EnqueueCoalescedAsync(AdminRealtimeEventTypes.CoverageStatsChanged);
+            var enqueue = second.EnqueueCoalescedAsync([AdminRealtimeEventTypes.CoverageStatsChanged]);
             (await Task.WhenAny(enqueue, Task.Delay(TimeSpan.FromSeconds(10)))).ShouldBe(enqueue);
             await enqueue;
             await secondTransaction.CommitAsync();
@@ -1286,6 +1345,21 @@ public sealed class AdminRealtimeOutboxTests : IDisposable
             }
 
             return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+    }
+
+    private sealed class NonQueryCounterInterceptor : DbCommandInterceptor
+    {
+        public int Count { get; private set; }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            Count++;
+            return ValueTask.FromResult(result);
         }
     }
 
