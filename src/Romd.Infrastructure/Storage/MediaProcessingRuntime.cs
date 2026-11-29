@@ -78,9 +78,12 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
                         jobId, operation, "prepared", MediaProcessIdentity.Read(Environment.ProcessId)
                             ?? throw new IOException("The parent process identity cannot be established."), null, null, null,
                         owner is NativeFileLease held ? held.Identity : null, []);
-                    MediaRunRecord.MarkReleasable(path, nonce);
-                    MediaRunRecord.Write(path, record);
-                    var result = new MediaProcessingReservation(this, owner, path, record);
+                    // Held before the first record exists; one held by a probing observer fails closed as bounded custody.
+                    var releasable = TrySharedLock(ReleasableLeaseName(slot));
+                    try
+                    { MediaRunRecord.Write(path, record); }
+                    catch { releasable?.Dispose(); throw; }
+                    var result = new MediaProcessingReservation(this, owner, releasable, path, record);
                     Owned[path] = result;
                     owner = null;
                     return result;
@@ -98,8 +101,8 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
 
     /// <summary>
     ///     A held slot is ordinary contention only while its owner is a live, unretained reservation here, or its
-    ///     record is still certified releasable and its parent is observed alive in this namespace. Retained,
-    ///     uncertified, orphaned or unobservable custody may never release.
+    ///     parent is observed alive in this namespace and still holds the slot's releasable lease. The kernel drops
+    ///     that lease on retention or parent exit, so retained, orphaned or unobservable custody may never release.
     /// </summary>
     private bool HeldByLiveOwner(int slot)
     {
@@ -113,11 +116,14 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
             if (MediaRunRecord.Read(path, slot, _limits.MaxConcurrent) is not { } record)
                 return true; // An admitting owner holds the lease before writing its first record.
             var here = _readSelfIdentity();
-            return here is not null && record.Parent.Platform == here.Platform && record.Parent.Boot == here.Boot &&
-                record.Parent.PidNamespace == here.PidNamespace && MediaRunRecord.IsReleasable(path, record.RunId) &&
-                _observeIdentity(record.Parent.ProcessId) is { Presence: MediaProcessPresence.Known } parent && parent.Identity == record.Parent;
+            if (here is null || record.Parent.Platform != here.Platform || record.Parent.Boot != here.Boot ||
+                record.Parent.PidNamespace != here.PidNamespace ||
+                _observeIdentity(record.Parent.ProcessId) is not { Presence: MediaProcessPresence.Known } parent || parent.Identity != record.Parent)
+                return false;
+            using var releasable = TrySharedLock(ReleasableLeaseName(slot));
+            return releasable is null;
         }
-        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException) { return false; }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception) { return false; }
     }
 
     public async Task<ErrorOr<Success>> EnsureJobStoppedAsync(Guid jobId, CancellationToken ct = default)
@@ -248,7 +254,6 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
                 if (!await TempFilePool.RecoverChildHoldAsync(binding, record.RunId, path, ct))
                     return false;
             }
-            MediaRunRecord.WithdrawReleasable(path);
             File.Delete(path + ".identity");
             File.Delete(path);
             return true;
@@ -331,6 +336,7 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
         { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
         catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return null; }
     }
+    private static string ReleasableLeaseName(int slot) => $"processing-{slot}.releasable.lease";
     private string RecordPath(int slot) => Path.Combine(_root, $"run-{slot}.json");
 
     private void ValidateConfiguration()
@@ -431,6 +437,7 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
     public sealed class MediaProcessingReservation : IDisposable
     {
         private readonly IDisposable _owner;
+        private IDisposable? _releasable;
         private MediaRunRecord _record;
         private int _disposed;
         private bool _retained;
@@ -443,8 +450,8 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
         public Guid? JobId => _record.JobId;
         internal bool ProcessesStopped => _stopProof && !_childActive && !_retained;
         internal bool Released => _disposed != 0 && !_retained;
-        internal MediaProcessingReservation(MediaProcessingRuntime runtime, IDisposable owner, string path, MediaRunRecord record)
-        { _owner = owner; RecordPath = path; _record = record; }
+        internal MediaProcessingReservation(MediaProcessingRuntime runtime, IDisposable owner, IDisposable? releasable, string path, MediaRunRecord record)
+        { _owner = owner; _releasable = releasable; RecordPath = path; _record = record; }
         internal IDisposable Activate()
         {
             var previous = Ambient.Value;
@@ -528,9 +535,8 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
         {
             _retained = true;
             Retained.TryAdd(RecordPath, this);
-            try
-            { MediaRunRecord.WithdrawReleasable(RecordPath); } // Other processes cannot see this process-local retention.
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { /* Retention itself cannot fail. */ }
+            // Other processes cannot see this process-local retention. Closing the lease needs no file I/O to succeed.
+            Interlocked.Exchange(ref _releasable, null)?.Dispose();
         }
         public void Dispose()
         {
@@ -540,11 +546,11 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
             {
                 if (!_stopProof || _childActive || _record.Phase is not ("prepared" or "stopped"))
                 { Retain(); return; }
-                MediaRunRecord.WithdrawReleasable(RecordPath);
                 File.Delete(RecordPath + ".identity");
                 File.Delete(RecordPath);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Retain(); return; }
+            Interlocked.Exchange(ref _releasable, null)?.Dispose();
             _owner.Dispose(); // Close only. The inherited OFD can outlive this parent.
             Owned.TryRemove(RecordPath, out _);
         }

@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Romd.Media.Processes;
@@ -59,25 +58,6 @@ internal sealed record MediaRunRecord(string Version, string RunId, int Slot, in
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(record, _json);
         if (bytes.Length > (CdOperation(record.Operation) ? MaximumCdBytes : MaximumBytes))
             throw new InvalidDataException("Media run custody exceeds its bounded protocol.");
-        Replace(path, bytes);
-    }
-
-    /// <summary>
-    ///     Certifies to every process that this run's live owner still intends to release its slot. A sidecar keeps
-    ///     the exact-field run record readable by earlier hosts; an absent or mismatched mark never proves release.
-    /// </summary>
-    internal static void MarkReleasable(string path, string runId) => Replace(ReleasablePath(path), Encoding.ASCII.GetBytes(runId));
-
-    /// <summary>Retention, release and recovery withdraw the certificate before the slot can outlive its owner's intent.</summary>
-    internal static void WithdrawReleasable(string path) => File.Delete(ReleasablePath(path));
-
-    internal static bool IsReleasable(string path, string runId) => File.Exists(ReleasablePath(path)) &&
-        Encoding.ASCII.GetString(BoundedRuntimeFile.Read(ReleasablePath(path), 32)) == runId;
-
-    private static string ReleasablePath(string path) => path + ".releasable";
-
-    private static void Replace(string path, byte[] bytes)
-    {
         string next = path + ".new";
         using (var file = new FileStream(next, FileMode.Create, FileAccess.Write, FileShare.None))
         { file.Write(bytes); file.Flush(flushToDisk: true); }

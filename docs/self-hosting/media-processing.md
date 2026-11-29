@@ -50,7 +50,10 @@ that wait neither spends nor starts its retry budget. Exhausted staging or free
 disk space and unresolved child custody, including a slot that a live worker
 process retains for an unconfirmed child, still spend the retry budget, so a
 persistent shortage ends the job as `retry-budget-exhausted`. A slot held by a
-host that predates this distinction also spends the budget.
+host that predates this distinction also spends the budget. A worker proves that
+it will release a slot only by holding that slot's releasable lease. The lease
+closes when the worker retains the slot or exits, so a failed file cleanup never
+makes retained custody look releasable or pins a slot whose child stopped.
 Once admitted, malformed media, child crashes, invalid output, memory exhaustion
 and inspection deadlines fail that file. Sibling files and later jobs remain
 eligible to run. Caller cancellation retains its cancellation semantics.

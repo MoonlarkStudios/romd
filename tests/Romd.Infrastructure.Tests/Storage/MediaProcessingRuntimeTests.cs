@@ -191,10 +191,9 @@ public sealed class MediaProcessingRuntimeTests : IDisposable
         (await runtime.EnsureJobStoppedAsync(Job)).IsError.ShouldBeFalse(); // records shared capacity before foreign custody exists
         using var held = NativeFileLease.TryAcquire(Path.Combine(root, "processing-0.lease")).ShouldNotBeNull();
         var parent = MediaProcessIdentity.Read(Environment.ProcessId).ShouldNotBeNull();
-        string runId = Guid.NewGuid().ToString("N");
-        if (releasable)
-            MediaRunRecord.MarkReleasable(Record, runId); // An earlier host's record carries no releasable certificate.
-        MediaRunRecord.Write(Record, new(MediaRunRecord.CurrentVersion, runId, 0, 1, Job, "convergence",
+        // An earlier host never holds the releasable lease for its run.
+        using var releasableLease = releasable ? NativeFileLease.TryAcquire(Path.Combine(root, "processing-0.releasable.lease")).ShouldNotBeNull() : null;
+        MediaRunRecord.Write(Record, new(MediaRunRecord.CurrentVersion, Guid.NewGuid().ToString("N"), 0, 1, Job, "convergence",
             "prepared", parent, null, null, null, held.Identity, []));
 
         var refused = await Should.ThrowAsync<ResourceCapacityException>(() => runtime.AcquireAsync(Guid.NewGuid(), "convergence"));
@@ -226,6 +225,50 @@ public sealed class MediaProcessingRuntimeTests : IDisposable
 
         await observer.RunAsync(nameof(AcquireAsync_SlotHeldByAnotherLiveProcess_IsSlotContentionOnlyWhileItsOwnerIsUnretained),
             retained.ToString(CultureInfo.InvariantCulture), Path.GetDirectoryName(Record)!);
+    }
+
+    [Fact]
+    public async Task AcquireAsync_SlotRetainedWhileRuntimeFilesCannotBeRemoved_IsNotSlotContentionForAnotherProcess()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // The cleanup failure is injected through Unix directory permissions.
+        string root = Path.GetDirectoryName(Record)!;
+        var runtime = new MediaProcessingRuntime(Options(), Limits());
+        using var owner = await runtime.AcquireAsync(Job, "convergence");
+        owner.MarkLaunching();
+        var mode = File.GetUnixFileMode(root);
+        File.SetUnixFileMode(root, mode & ~(UnixFileMode.UserWrite | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
+        try
+        { owner.Dispose(); } // Retains the unconfirmed launch while no entry in its directory can be deleted.
+        finally { File.SetUnixFileMode(root, mode); }
+        using var observer = new NativeLeaseProcessFixture();
+
+        await observer.RunAsync(nameof(AcquireAsync_SlotHeldByAnotherLiveProcess_IsSlotContentionOnlyWhileItsOwnerIsUnretained),
+            bool.TrueString, root);
+    }
+
+    [Fact]
+    public async Task Dispose_ConfirmedStoppedLeaseWithUndeletableLeftoverMarker_ReleasesSlot()
+    {
+        string root = Path.GetDirectoryName(Record)!;
+        var runtime = new MediaProcessingRuntime(Options(), Limits());
+        var owner = await runtime.AcquireAsync(Job, "convergence");
+        owner.MarkLaunching();
+        owner.ConfirmStopped();
+        // An entry at the former sidecar marker path that no cleanup can remove; it never certifies or pins a slot.
+        string marker = Record + ".releasable";
+        File.Delete(marker);
+        Directory.CreateDirectory(marker);
+        File.WriteAllText(Path.Combine(marker, "pinned"), owner.Nonce);
+
+        owner.Dispose();
+
+        owner.Released.ShouldBeTrue("only authoritative run-record cleanup decides release of a confirmed-stopped slot");
+        File.Exists(Record).ShouldBeFalse();
+        using var next = await new MediaProcessingRuntime(Options(), Limits()).AcquireAsync(Guid.NewGuid(), "convergence");
+        next.Dispose();
+        Directory.Delete(marker, recursive: true);
+        Directory.EnumerateFiles(root, "run-*.json").ShouldBeEmpty();
     }
 
     [Fact]
