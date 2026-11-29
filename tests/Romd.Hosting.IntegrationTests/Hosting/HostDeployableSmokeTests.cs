@@ -237,8 +237,12 @@ public sealed class HostDeployableSmokeTests
     public async Task AdminHost_ServiceProviderIsEnqueueOnly() =>
         await AssertManagementHostServiceProviderIsEnqueueOnlyAsync<Romd.Admin.Host.Program>();
 
-    [Fact]
-    public async Task WorkerHost_StartsWithoutHttpSurfaceAndOwnsWorkerServices()
+    [Theory]
+    [InlineData(null, 2)]
+    [InlineData("3", 3)]
+    public async Task WorkerHost_StartsWithoutHttpSurfaceAndOwnsWorkerServices(
+        string? mediaMaxConcurrent,
+        int expectedMediaWorkers)
     {
         var tempDataDirectory = Path.Combine(Path.GetTempPath(), $"romd-worker-smoke-{Guid.NewGuid():N}");
 
@@ -259,6 +263,11 @@ public sealed class HostDeployableSmokeTests
                         [$"ConnectionStrings:{PostgreSqlConfiguration.RuntimeConnectionName}"] =
                             database.ConnectionString
                     }))
+                .ConfigureAppConfiguration(configuration =>
+                {
+                    if (mediaMaxConcurrent is not null)
+                        configuration.AddInMemoryCollection([new("Romd:Media:MaxConcurrent", mediaMaxConcurrent)]);
+                })
                 .ConfigureServices(services =>
                 {
                     // Assets must verify first. The provisioners then precede the
@@ -362,13 +371,13 @@ public sealed class HostDeployableSmokeTests
 
                 var monitoringApi = host.Services.GetRequiredService<JobStorage>().GetMonitoringApi();
                 using var serverRegistrationTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                while (monitoringApi.Servers().Count < 4)
+                while (monitoringApi.Servers().Count < 5)
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(25), serverRegistrationTimeout.Token);
                 }
 
                 var hangfireServers = monitoringApi.Servers();
-                hangfireServers.Count.ShouldBe(4);
+                hangfireServers.Count.ShouldBe(5);
                 hangfireServers.ShouldAllBe(server => server.Queues.Count == 1);
 
                 var queueRegistrations = hangfireServers
@@ -380,7 +389,7 @@ public sealed class HostDeployableSmokeTests
                     .OrderBy(registration => registration.Queue, StringComparer.Ordinal)
                     .ToArray();
                 queueRegistrations.Select(registration => registration.Queue).ShouldBe(
-                    ["default", "enrichment", "materialization", "upload"]);
+                    ["default", "enrichment", "materialization", "media", "upload"]);
                 queueRegistrations.Single(registration => registration.Queue == "default")
                     .WorkerCount.ShouldBe(Environment.ProcessorCount);
                 queueRegistrations.Single(registration => registration.Queue == "upload")
@@ -389,6 +398,8 @@ public sealed class HostDeployableSmokeTests
                     .WorkerCount.ShouldBe(1);
                 queueRegistrations.Single(registration => registration.Queue == "materialization")
                     .WorkerCount.ShouldBe(2);
+                queueRegistrations.Single(registration => registration.Queue == "media")
+                    .WorkerCount.ShouldBe(expectedMediaWorkers);
             }
             finally
             {

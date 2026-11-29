@@ -179,7 +179,7 @@ settings bound.
 
 | JSON path | Environment variable | Default | Description |
 | --- | --- | --- | --- |
-| `Romd:Media:MaxConcurrent` | `Romd__Media__MaxConcurrent` | `2` | Concurrent inspections and encodings across workers sharing the host-local data directory, from `1` to `16`. Live or unresolved runs prevent conflicting limits. |
+| `Romd:Media:MaxConcurrent` | `Romd__Media__MaxConcurrent` | `2` | Concurrent inspections and encodings across workers sharing the host-local data directory, from `1` to `16`. Live or unresolved runs prevent conflicting limits. The worker also runs this many media reconciliation jobs at once on its `media` queue. |
 | `Romd:Media:AdmissionTimeoutSeconds` | `Romd__Media__AdmissionTimeoutSeconds` | `5` | Maximum wait for a verification slot before deferring the file, and for the accounting lock during recovery, from `1` to `60` seconds. |
 | `Romd:Media:WallTimeoutSeconds` | `Romd__Media__WallTimeoutSeconds` | `600` | Deadline for one admitted inspection, extraction or RVZ encoding, from `1` to `14400`. Exceeding it fails that file. |
 | `Romd:Media:MaxArtifactBytes` | `Romd__Media__MaxArtifactBytes` | `10737418240` | Largest media input or encoded output accepted by the child, up to 16 GiB. Ordinary files retain the upload limit. Encoding must also admit its conservative per-input output cap. |

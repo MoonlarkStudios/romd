@@ -10,4 +10,5 @@ internal static class JobQueues
     public const string Upload = "upload";
     public const string Enrichment = "enrichment";
     public const string Materialization = "materialization";
+    public const string Media = "media";
 }

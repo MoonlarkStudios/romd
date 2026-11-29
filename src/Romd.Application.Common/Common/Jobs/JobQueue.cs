@@ -26,6 +26,11 @@ public sealed record JobQueue(string Value)
     public static readonly JobQueue Materialization = new("materialization");
 
     /// <summary>
+    ///     Queue for media reconciliation jobs (one worker per media processing slot).
+    /// </summary>
+    public static readonly JobQueue Media = new("media");
+
+    /// <summary>
     ///     Implicit conversion to string for Hangfire attributes.
     /// </summary>
     public static implicit operator string(JobQueue queue) => queue.Value;

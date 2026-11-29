@@ -10,7 +10,8 @@ public sealed class HangfireDiagnosticsReader(IHangfireDiagnosticsSource source)
         JobQueue.Default.Value,
         JobQueue.Upload.Value,
         JobQueue.Enrichment.Value,
-        JobQueue.Materialization.Value
+        JobQueue.Materialization.Value,
+        JobQueue.Media.Value
     ];
 
     public async Task<HangfireDiagnosticsData> ReadAsync(
