@@ -119,6 +119,9 @@ and encoders, so every consumer of it must be bounded together.
   platform, so a later DAT activation cannot change that result. The decision
   takes the subject lock after the publication locks and never the catalog
   topology fence, so it adds no lock-order inversion or global contention.
+  A subject that owns a retained representation shared with another logical ROM,
+  or one with a stored member file, stages demand without the locked read,
+  because that read would lock rows outside the publication lock set.
   Only the reconciliation worker captures exact sources and
   job-owned pins, binds the attempt fingerprint, and executes conversion outside
   database transactions. Stopped custody and fenced atomic publication protect
@@ -261,7 +264,8 @@ and encoders, so every consumer of it must be bounded together.
   supervised probes can observe, across short, unaligned and signal-bearing inputs.
 - **`MediaReconciliationPublicationIntegrationTests`:** a prescreened import
   commits no reconciliation work; active subjects are joined; any media-kind
-  candidate stages demand under every platform context.
+  candidate stages demand under every platform context; overlapping imports of
+  two tracks from one retained CHD both commit and stage demand.
 - **Review:** the reconciliation family preserves durable source custody,
   immutable per-build verification, typed output confinement and the operation
   fingerprint's deterministic/transient distinction. Automatic CD conversion

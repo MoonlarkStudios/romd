@@ -167,7 +167,8 @@ public sealed partial class MediaReconciliationPublicationIntegrationTests
         MediaTestServices.CreateImportDemand(db, media.Composition.Kinds,
             new MediaReconciliationDecision(media.Composition.Kinds, media.Composition.Reconciliation, media.Capabilities, media.Profile), TimeProvider.System);
 
-    private static async Task<ErrorOr<RomFile>> ImportCartridgeAsync(RomdDbContext db, IUnitOfWork work, PublicationMedia media, byte[] bytes, RomFile? existing = null)
+    private static async Task<ErrorOr<RomFile>> ImportCartridgeAsync(RomdDbContext db, IUnitOfWork work, PublicationMedia media, byte[] bytes, RomFile? existing = null,
+        Func<RomFile, bool, CancellationToken, Task>? apply = null)
     {
         await using var staged = await media.Staging.CreateAsync(new MemoryStream(bytes));
         var preparation = MediaInfrastructureTestServices.ManagedPreparation(new HashingService(),
@@ -175,7 +176,7 @@ public sealed partial class MediaReconciliationPublicationIntegrationTests
         await using var prepared = (await preparation.PrepareAsync(staged, "cartridge.bin")).Value.ShouldBeOfType<PreparedRom.WholeFile>();
         var publisher = MediaTestServices.CreatePublisher(db, media.Files, work, media.Composition.Registry, RomEncodingComposition.CreateRegistry(),
             new FileMutationLock(db), null, new JobAuditContext(), TimeProvider.System, ImportDemand(db, media));
-        return await publisher.PublishAsync(prepared, existing, true, (_, _, _) => Task.CompletedTask, _ => null, CancellationToken.None);
+        return await publisher.PublishAsync(prepared, existing, true, apply ?? ((_, _, _) => Task.CompletedTask), _ => null, CancellationToken.None);
     }
 
     /// <summary>Retained identity facts with either a GameCube layout observation or a null-layout prescreen, and no demand.</summary>
