@@ -97,6 +97,26 @@ public sealed class ConsumerHostTestStartupGateTests : IDisposable
     }
 
     [Fact]
+    public async Task PublishReadyFileAsync_ReadyPathAppearsOnlyWithItsContents()
+    {
+        Directory.CreateDirectory(_root);
+        string readyPath = Path.Combine(_root, "consumer.ready");
+        bool readyVisibleDuringWrite = true;
+
+        await ConsumerHostTestStartupGate.PublishReadyFileAsync(readyPath, async (path, contents) =>
+        {
+            await File.WriteAllTextAsync(path, string.Empty);
+            readyVisibleDuringWrite = File.Exists(readyPath);
+            await File.WriteAllTextAsync(path, contents);
+        });
+
+        readyVisibleDuringWrite.ShouldBeFalse();
+        (await File.ReadAllTextAsync(readyPath))
+            .ShouldBe(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        Directory.GetFiles(_root).ShouldBe([readyPath]);
+    }
+
+    [Fact]
     public async Task WaitIfRequestedAsync_UnreleasedGate_HasBoundedWait()
     {
         Directory.CreateDirectory(_root);

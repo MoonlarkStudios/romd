@@ -42,9 +42,7 @@ internal static class ConsumerHostTestStartupGate
                 $"{GatePathEnvironmentVariable} and {ReadyPathEnvironmentVariable} must use different paths.");
         }
 
-        await File.WriteAllTextAsync(
-            validatedReadyPath,
-            Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        await PublishReadyFileAsync(validatedReadyPath);
 
         TimeSpan effectiveWaitTimeout = waitTimeout ?? WaitTimeout;
         if (effectiveWaitTimeout <= TimeSpan.Zero)
@@ -56,6 +54,25 @@ internal static class ConsumerHostTestStartupGate
         while (!File.Exists(validatedGatePath))
         {
             await Task.Delay(TimeSpan.FromMilliseconds(10), timeout.Token);
+        }
+    }
+
+    // Waiters poll for the ready file and read it immediately, so it must appear with its contents:
+    // write a sibling temp file, then rename it into place.
+    internal static async Task PublishReadyFileAsync(
+        string readyPath,
+        Func<string, string, Task>? writeAllTextAsync = null)
+    {
+        writeAllTextAsync ??= (path, contents) => File.WriteAllTextAsync(path, contents);
+        string pendingPath = $"{readyPath}.{Guid.NewGuid():N}.pending";
+        try
+        {
+            await writeAllTextAsync(pendingPath, Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+            File.Move(pendingPath, readyPath, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(pendingPath);
         }
     }
 
