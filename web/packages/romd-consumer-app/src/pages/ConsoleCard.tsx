@@ -9,10 +9,12 @@ export function ConsoleCard({
   system,
   headingLevel = 2,
   showReleaseYear = false,
+  listEntryKey,
 }: {
   system: ConsumerPlatformSummary;
   headingLevel?: 2 | 3;
   showReleaseYear?: boolean;
+  listEntryKey?: string;
 }) {
   const portrait = useAvailableArtwork(system.consoleArtwork);
   return (
@@ -29,6 +31,17 @@ export function ConsoleCard({
       <Link
         className={classes.card}
         to={`/systems/${encodeURIComponent(system.key)}`}
+        data-console-card={listEntryKey ? system.key : undefined}
+        state={
+          listEntryKey
+            ? {
+                consoleCardReturn: {
+                  systemKey: system.key,
+                  entryKey: listEntryKey,
+                },
+              }
+            : undefined
+        }
       >
         <div className={classes.artwork}>
           {portrait.src ? (

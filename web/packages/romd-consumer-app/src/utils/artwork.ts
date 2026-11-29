@@ -3,6 +3,8 @@ import { artworkCrop } from '@romd/consumer-ui';
 
 export type ArtworkRole = 'Poster' | 'Hero' | 'Logo' | 'Backdrop';
 
+export const titleLogoWidth = 620;
+
 /** Select delivery variants only; source originals are never fetched by the client. */
 export function selectArtwork(
   artwork: ReadonlyArray<ResolvedArtwork> | undefined,

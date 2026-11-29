@@ -8,6 +8,7 @@ import { IconDownload, IconPlayerPlay, IconStar } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { useBrowserPlaybackAvailability } from '../../hooks/useBrowserPlaybackCapability';
 import { formatCount, formatRating } from '../../utils/format';
+import { useTitleCardArtwork } from '../navigation/TitleCardTransition';
 import { TitleLink } from '../navigation/TitleLink';
 import { ArtworkFallback } from './ArtworkFallback';
 import { ArtworkImage } from './ArtworkImage';
@@ -25,6 +26,7 @@ export function TitleListRow({ title, matchedName, playLaterAction }: TitleListR
   const playback = useBrowserPlaybackAvailability(title.system.key);
   const rating = formatRating(title.rating);
   const releaseCount = Number(title.releaseCount);
+  const cardArtwork = useTitleCardArtwork();
 
   return (
     <Paper
@@ -42,6 +44,8 @@ export function TitleListRow({ title, matchedName, playLaterAction }: TitleListR
         <Box
           component={TitleLink}
           to={`/titles/${title.id}`}
+          cardLinkRole="cover"
+          aria-label={`Cover for ${title.name}`}
           style={{
             color: 'inherit',
             textDecoration: 'none',
@@ -50,6 +54,7 @@ export function TitleListRow({ title, matchedName, playLaterAction }: TitleListR
         >
           <ArtworkImage
             artwork={title.artwork}
+            {...cardArtwork}
             style={{
               width: 64,
             }}
@@ -149,6 +154,7 @@ function TitleAction({ titleId, releaseId }: TitleActionProps) {
     <Button
       component={TitleLink}
       to={`/titles/${titleId}`}
+      cardLinkRole="details"
       variant="light"
       color="gray"
       leftSection={<IconDownload size={16} />}

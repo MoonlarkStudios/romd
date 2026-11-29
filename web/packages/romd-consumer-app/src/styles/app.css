@@ -23,6 +23,47 @@
 /* Reveal decoded artwork in its reserved frame. */
 .romd-artwork-image { transition: opacity var(--romd-duration-focus) var(--romd-ease-standard); }
 
+/* Title cards crossfade the viewport and share a cover when both pages show one. */
+::view-transition { pointer-events: none; }
+::view-transition-old(root) { display: none; }
+::view-transition-new(root) { animation: none; }
+::view-transition-group(romd-featured-hero),
+::view-transition-group(romd-featured-logo) {
+  animation-duration: var(--romd-duration-screen);
+  animation-timing-function: var(--romd-ease-standard);
+}
+::view-transition-old(romd-featured-logo) { display: none; }
+::view-transition-new(romd-featured-logo) { animation: none; mix-blend-mode: normal; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:has([data-title-card-transition])::view-transition-old(root),
+  :root:has([data-title-card-transition])::view-transition-new(root),
+  ::view-transition-group(romd-title-cover) {
+    animation-duration: var(--romd-duration-screen);
+    animation-timing-function: var(--romd-ease-standard);
+    animation-fill-mode: both;
+  }
+  :root:has([data-title-card-transition])::view-transition-old(root) {
+    display: block;
+    animation-name: romd-title-fade-out;
+    mix-blend-mode: plus-lighter;
+  }
+  :root:has([data-title-card-transition])::view-transition-new(root) {
+    animation-name: romd-title-fade-in;
+    mix-blend-mode: plus-lighter;
+  }
+}
+@keyframes romd-title-fade-out { to { opacity: 0; } }
+@keyframes romd-title-fade-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(romd-featured-hero),
+  ::view-transition-old(romd-featured-hero),
+  ::view-transition-new(romd-featured-hero),
+  ::view-transition-group(romd-featured-logo),
+  ::view-transition-group(romd-title-cover),
+  ::view-transition-old(romd-title-cover),
+  ::view-transition-new(romd-title-cover) { animation: none; }
+}
+
 /* Keep the animated frame separate from the clipped artwork. */
 .romd-poster {
   position: relative;
@@ -251,7 +292,14 @@ body.romd-consumer {
 /* Carousel owns the full-bleed frame; every slide shares its natural height. */
 .romd-spotlight-carousel { position: relative; margin: calc(-1 * var(--mantine-spacing-xl)) calc(-1 * var(--romd-content-gutter)) 0; }
 .romd-spotlight-carousel .romd-spotlight-surface, .romd-spotlight-carousel .romd-home-spotlight { height: 100%; }
-.romd-spotlight-slides { align-items: stretch; }
+/* Position the returning slide for the view transition capture before Embla sets its inline transform. */
+.romd-spotlight-slides {
+  align-items: stretch;
+  transform: translateX(calc(var(--romd-spotlight-start-index, 0) * -100%));
+}
+.romd-spotlight-slides:dir(rtl) {
+  transform: translateX(calc(var(--romd-spotlight-start-index, 0) * 100%));
+}
 .romd-spotlight-control { background: color-mix(in srgb, var(--romd-bg) 45%, transparent); color: var(--romd-text-strong); border: 1px solid transparent; box-shadow: none; opacity: .75; }
 .romd-spotlight-control:hover { background: var(--romd-panel); opacity: 1; }
 .romd-spotlight-control:focus-visible, .romd-spotlight-indicator:focus-visible { outline: 2px solid var(--romd-text-strong); outline-offset: 3px; }

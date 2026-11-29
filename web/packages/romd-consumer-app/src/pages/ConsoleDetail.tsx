@@ -1,8 +1,10 @@
 import { Button, Group, SimpleGrid, Stack, Text, Title } from '@mantine/core';
 import type { ConsumerPlatformDetail } from '@romd/consumer-api-client';
 import { IconArrowLeft } from '@tabler/icons-react';
-import { Link, useParams } from 'react-router';
+import { Link, useLocation, useParams } from 'react-router';
 import { PosterCard } from '../components/library/PosterCard';
+import { readConsoleCardReturn } from '../components/navigation/consoleNavigation';
+import { TitleCardContext } from '../components/navigation/TitleCardTransition';
 import { DestinationNavigationName } from '../components/navigation/titleNavigation';
 import { StatusState } from '../components/status/StatusState';
 import { useCatalogSearch, usePlatformDetail } from '../hooks/useConsumerLibrary';
@@ -83,6 +85,8 @@ function ConsoleHeader({ system }: { system: ConsumerPlatformDetail }) {
 
 export function ConsoleDetail() {
   const { systemKey } = useParams();
+  const location = useLocation();
+  const cardReturn = readConsoleCardReturn(location.state?.consoleCardReturn);
   const detail = usePlatformDetail(systemKey);
   const system = detail.data;
   const games = useCatalogSearch(
@@ -104,6 +108,7 @@ export function ConsoleDetail() {
           to="/systems"
           state={{
             restoreConsoleList: true,
+            restoreConsoleCard: cardReturn,
           }}
           variant="subtle"
           color="gray"
@@ -166,10 +171,12 @@ export function ConsoleDetail() {
                 spacing="lg"
               >
                 {titles.map((title) => (
-                  <PosterCard
+                  <TitleCardContext
                     key={title.id}
-                    title={title}
-                  />
+                    value={title}
+                  >
+                    <PosterCard title={title} />
+                  </TitleCardContext>
                 ))}
               </SimpleGrid>
             )}

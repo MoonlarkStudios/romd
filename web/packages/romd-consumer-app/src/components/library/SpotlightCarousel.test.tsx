@@ -1,5 +1,6 @@
 import type { ConsumerTitleCard, ResolvedArtwork } from '@romd/consumer-api-client';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { Link, Outlet, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../../test/utils/render';
 import { SpotlightCarousel } from './SpotlightCarousel';
@@ -35,6 +36,87 @@ describe('SpotlightCarousel', () => {
     );
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    1,
+    2,
+  ])('positions the remembered title at index %i when Home remounts', (index) => {
+    const featured = {
+      id: 'earthbound',
+      name: 'EarthBound',
+      system,
+      releaseCount: 1,
+    };
+    const titles = [
+      {
+        ...featured,
+        id: 'chrono',
+        name: 'Chrono Trigger',
+      },
+      {
+        ...featured,
+        id: 'metroid',
+        name: 'Super Metroid',
+      },
+    ];
+    titles.splice(index, 0, featured);
+    const selectTitle = vi.fn();
+    render(
+      <Routes>
+        <Route
+          element={
+            <Outlet
+              context={[
+                featured,
+                selectTitle,
+              ]}
+            />
+          }
+        >
+          <Route
+            index
+            element={<SpotlightCarousel titles={titles} />}
+          />
+          <Route
+            path="titles/:titleId"
+            element={<Link to="/">Home</Link>}
+          />
+        </Route>
+      </Routes>,
+    );
+    expect(
+      screen.getByRole('link', {
+        name: 'View game',
+      }),
+    ).toHaveAttribute('href', '/titles/earthbound');
+    fireEvent.click(
+      screen.getByRole('link', {
+        name: 'View game',
+      }),
+    );
+    expect(selectTitle).toHaveBeenCalledWith(featured);
+    fireEvent.click(
+      screen.getByRole('link', {
+        name: 'Home',
+      }),
+    );
+    expect(
+      screen.getByRole('region', {
+        name: 'Featured games',
+      }),
+    ).toHaveStyle(`--romd-spotlight-start-index: ${index}`);
+    expect(
+      screen.getByRole('button', {
+        name: 'Show EarthBound',
+      }),
+    ).toHaveAttribute('aria-current', 'true');
+    expect(
+      screen.getByRole('heading', {
+        name: 'EarthBound',
+        level: 2,
+      }),
+    ).toBeVisible();
+  });
 
   it('renders hero artwork behind a logo title on the shared spotlight surface', () => {
     const title: ConsumerTitleCard = {

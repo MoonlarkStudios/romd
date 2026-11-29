@@ -1,5 +1,14 @@
 import { createContext } from 'react';
 
+export type TitleCardLinkRole = 'cover' | 'title' | 'details';
+
+export interface TitleCardReturn {
+  titleId: string;
+  entryKey: string;
+  linkRole: TitleCardLinkRole;
+  railKey?: string;
+}
+
 export interface ReturnContext {
   href: string;
   label: string;
@@ -8,6 +17,7 @@ export interface ReturnContext {
     y: number;
     rails: Record<string, number>;
   };
+  titleCard?: TitleCardReturn;
 }
 export const DestinationNavigationName = createContext<string | null>(null);
 const systemDetailPath = /^\/systems\/[A-Za-z0-9_-]+$/;
@@ -21,7 +31,9 @@ const fallback: ReturnContext = {
 export function readReturnContext(state: unknown): ReturnContext {
   const candidate = (
     state as {
-      titleReturn?: ReturnContext;
+      titleReturn?: ReturnContext & {
+        browseCard?: TitleCardReturn;
+      };
     } | null
   )?.titleReturn;
   if (!candidate || typeof candidate.href !== 'string') return fallback;
@@ -35,8 +47,24 @@ export function readReturnContext(state: unknown): ReturnContext {
           ? 'systems'
           : null;
   if (!section) return fallback;
+  const { titleCard: savedCard, browseCard, ...entry } = candidate;
+  const titleCard = savedCard ?? (section === 'browse' ? browseCard : undefined);
+  const validTitleCard =
+    (section === 'browse' || section === 'systems' || path === '/') &&
+    titleCard &&
+    typeof titleCard.titleId === 'string' &&
+    typeof titleCard.entryKey === 'string' &&
+    (titleCard.railKey === undefined || typeof titleCard.railKey === 'string') &&
+    (titleCard.linkRole === 'cover' ||
+      titleCard.linkRole === 'title' ||
+      titleCard.linkRole === 'details');
   return {
-    ...candidate,
+    ...entry,
+    ...(validTitleCard
+      ? {
+          titleCard,
+        }
+      : {}),
     section,
     label:
       path === '/'
@@ -88,10 +116,14 @@ export function titleOrigin(
       section: 'systems',
     };
   return {
-    href: '/',
+    href: location.pathname === '/' ? `/${location.search}${location.hash}` : '/',
     label: 'Home',
     section: 'home',
   };
+}
+
+export function titleRailKey(element: Element): string | undefined {
+  return element.closest<HTMLElement>('[data-navigation-rail]')?.dataset.navigationRail;
 }
 
 export function captureReturnScroll(): NonNullable<ReturnContext['scroll']> {

@@ -7,6 +7,7 @@ export interface GameDetailHeroProps {
   backdrop?: ReactNode;
   poster?: ReactNode;
   logoUrl?: string | null;
+  wrapLogo?: (logo: ReactNode) => ReactNode;
   metadata?: ReactNode;
   facts?: readonly (string | null | undefined)[];
   backAction?: ReactNode;
@@ -20,6 +21,7 @@ export function GameDetailHero({
   backdrop,
   poster,
   logoUrl,
+  wrapLogo,
   metadata,
   facts = [],
   backAction,
@@ -27,6 +29,14 @@ export function GameDetailHero({
   releaseDetails,
 }: GameDetailHeroProps) {
   const [failedLogo, setFailedLogo] = useState<string | null>(null);
+  const logo = logoUrl && failedLogo !== logoUrl && (
+    <img
+      className="romd-detail-logo"
+      src={logoUrl}
+      alt=""
+      onError={() => setFailedLogo(logoUrl)}
+    />
+  );
   return (
     <ConsumerPresentation>
       <section
@@ -48,16 +58,7 @@ export function GameDetailHero({
               className="romd-hero"
               aria-label={name}
             >
-              {logoUrl && failedLogo !== logoUrl ? (
-                <img
-                  className="romd-detail-logo"
-                  src={logoUrl}
-                  alt=""
-                  onError={() => setFailedLogo(logoUrl)}
-                />
-              ) : (
-                name
-              )}
+              {logo ? (wrapLogo ? wrapLogo(logo) : logo) : name}
             </Title>
             {metadata ??
               (facts.some(Boolean) && (
