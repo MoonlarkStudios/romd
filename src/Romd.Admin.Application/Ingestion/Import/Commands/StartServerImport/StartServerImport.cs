@@ -39,6 +39,9 @@ public sealed class StartServerImportCommandHandler(
 
         var startedAt = clock.GetUtcNow();
         var scan = command.RetryJobId is null ? source.Scan(directory, startedAt, ct) : default;
+        // Archive metadata reads can stall on a network mount, so they run for the likely selection
+        // before the acceptance lock. Under the lock, the capacity check only reuses these counts.
+        var entryCounts = await ReadLikelyEntryCountsAsync(directory, command.RetryJobId, scan, ct);
         var jobId = Guid.NewGuid();
         ITransaction? transaction = null;
         IJobWorkspaceLease? lease = null;
@@ -107,7 +110,7 @@ public sealed class StartServerImportCommandHandler(
                 }
             }
 
-            var capacity = await source.ValidateCapacityAsync(directory, candidates, ct);
+            var capacity = source.ValidateCapacity(directory, candidates, entryCounts);
             if (capacity.IsError)
                 return command.RetryJobId.HasValue
                     ? capacity.Errors
@@ -160,5 +163,20 @@ public sealed class StartServerImportCommandHandler(
             await cleanup.DisposeAsync(lease, "workspace lease");
             cleanup.ThrowIfFailed("Server folder import cleanup failed.");
         }
+    }
+
+    /// <summary>
+    ///     Reads entry counts, without the lock, for the files acceptance will most likely select: the
+    ///     folder's unsubmitted files, or a retry's saved selection, whose unchanged files are the only
+    ///     ones it accepts. Counts are keyed by file version, so a selection that differs under the
+    ///     lock reuses only counts for identical files.
+    /// </summary>
+    private async Task<ServerImportEntryCounts> ReadLikelyEntryCountsAsync(
+        string directory, Guid? retryJobId, ErrorOr<ServerImportScan> scan, CancellationToken ct)
+    {
+        IReadOnlyList<ServerImportFile> likely = retryJobId is { } retryId
+            ? (await store.ReadRetryBatchAsync(directory, retryId, ct))?.Selection.Files ?? []
+            : scan.IsError ? [] : await store.FindUnsubmittedFilesAsync(directory, scan.Value.Files, ct);
+        return likely.Count == 0 ? ServerImportEntryCounts.None : await source.ReadEntryCountsAsync(directory, likely, ct);
     }
 }

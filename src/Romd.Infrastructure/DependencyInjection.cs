@@ -584,6 +584,7 @@ public static class DependencyInjection
         services.AddScoped<IPathValidator, Import.PathValidator>();
         services.AddScoped<IImportFolderBrowser, Import.ImportFolderBrowser>();
         services.AddSingleton(new Import.ArchiveExtractionLimits());
+        services.AddSingleton<Import.ImportEntryScanGate>();
         services.AddScoped<Import.ImportEntryBudgetCheck>();
         services.AddScoped<IPathImportPreparation, Import.PathImportPreparation>();
         services.AddScoped<IServerImportSource, Import.ServerImportSource>();

@@ -239,7 +239,7 @@ public sealed class PathImportAcceptanceOwnershipTests : IDisposable
         user.UserId.Returns(actor);
         var files = new FileSystem();
         var preparation = new PathImportPreparation(options, new PathValidator(options), files,
-            new ImportEntryBudgetCheck(Substitute.For<IArchiveExtractorResolver>(), new ArchiveExtractionLimits(), files));
+            new ImportEntryBudgetCheck(Substitute.For<IArchiveExtractorResolver>(), new ArchiveExtractionLimits(), files, new ImportEntryScanGate()));
         return new(tracked, reference, user, new ObservedPreparation(preparation, work), new JobWorkspaceExclusion(options),
             acceptance ?? new UploadJobRepository(db, new FixedClock()), work, new FixedClock(),
             NullLogger<ImportFromPathCommandHandler>.Instance, new JobRepository(db, new FixedClock()));

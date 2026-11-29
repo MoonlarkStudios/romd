@@ -532,8 +532,9 @@ still returns its accepted job ID if cleanup subsequently fails.
 ### Configured drop folder
 
 Manual checks and the worker's optional Hangfire schedule call the same
-`StartServerImportCommandHandler`. It scans source metadata before opening a
-transaction. A PostgreSQL transaction lock serializes acceptance, protects
+`StartServerImportCommandHandler`. It scans source metadata and reads archive
+entry counts before opening a transaction, so the lock never waits on archive
+I/O. A PostgreSQL transaction lock serializes acceptance, protects
 against stale scan results, and returns the current job while an import is
 active. The handler commits the job, dispatch, file selection, and last check
 together. Empty checks record activity without creating an import job.

@@ -9,6 +9,15 @@ public sealed record ServerImportFile(string RelativePath, long Bytes, DateTime 
 
 public sealed record ServerImportSelection(IReadOnlyList<ServerImportFile> Files);
 
+/// <summary>
+///     Declared archive entry counts read before acceptance locks the folder. A file it lacks, or
+///     one whose size or write time has changed since, counts only toward the lower bound.
+/// </summary>
+public sealed record ServerImportEntryCounts(IReadOnlyDictionary<ServerImportFile, int> DeclaredEntries)
+{
+    public static ServerImportEntryCounts None { get; } = new(new Dictionary<ServerImportFile, int>());
+}
+
 public sealed record ServerImportRetryBatch(Guid CorrelationId, ServerImportSelection Selection);
 
 public enum ServerImportRetryFileState
@@ -57,7 +66,19 @@ public interface IServerImportSource
     ErrorOr<ServerImportScan> Scan(string directory, DateTimeOffset now, CancellationToken ct);
     ErrorOr<IReadOnlyList<ServerImportRetryFile>> ObserveRetry(
         string directory, ServerImportSelection selection, DateTimeOffset now, CancellationToken ct);
-    Task<ErrorOr<Success>> ValidateCapacityAsync(string directory, IReadOnlyList<ServerImportFile> files, CancellationToken ct);
+
+    /// <summary>
+    ///     Reads declared archive entry counts for a likely selection before acceptance locks the
+    ///     folder, so the lock never waits on archive I/O. The read is bounded by a deadline and may
+    ///     return no counts.
+    /// </summary>
+    Task<ServerImportEntryCounts> ReadEntryCountsAsync(string directory, IReadOnlyList<ServerImportFile> files, CancellationToken ct);
+
+    /// <summary>
+    ///     Checks workspace capacity and the extraction entry budget for the accepted selection,
+    ///     reusing counts read earlier without reading any archive.
+    /// </summary>
+    ErrorOr<Success> ValidateCapacity(string directory, IReadOnlyList<ServerImportFile> files, ServerImportEntryCounts entryCounts);
 }
 
 public interface IServerImportStore

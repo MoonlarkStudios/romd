@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.IO.Abstractions;
 using ErrorOr;
 using Romd.Admin.Application.Ingestion.Extraction;
@@ -8,9 +9,12 @@ namespace Romd.Infrastructure.Import;
 ///     Request-time mirror of the worker's whole-workspace entry check, so a path or server import
 ///     that cannot fit the extraction entry budget is rejected before anything is copied. Staged
 ///     entries plus one extraction folder per archive is a lower bound that needs no archive I/O.
-///     Declared entry counts are then read until <see cref="ScanDeadline" />; a selection whose scan
-///     does not finish in time is accepted, and the worker's check in
-///     <see cref="Jobs.Executors.ArchiveExtractionStep" /> still rejects it before any extraction.
+///     Declared entry counts are read on a background thread that the request waits on for at most
+///     <see cref="ScanDeadline" />, because opening an archive or reading its metadata can block on a
+///     network mount without observing cancellation. A selection whose scan does not finish in time,
+///     or that finds another scan still running, is accepted on its lower bound, and the worker's
+///     check in <see cref="Jobs.Executors.ArchiveExtractionStep" /> still rejects it before any
+///     extraction.
 /// </summary>
 public sealed class ImportEntryBudgetCheck
 {
@@ -23,61 +27,113 @@ public sealed class ImportEntryBudgetCheck
     private readonly IArchiveExtractorResolver _archives;
     private readonly ArchiveExtractionLimits _limits;
     private readonly IFileSystem _fileSystem;
+    private readonly ImportEntryScanGate _scanGate;
     private readonly TimeSpan _scanDeadline;
 
-    public ImportEntryBudgetCheck(IArchiveExtractorResolver archives, ArchiveExtractionLimits limits, IFileSystem fileSystem)
-        : this(archives, limits, fileSystem, ScanDeadline)
+    public ImportEntryBudgetCheck(
+        IArchiveExtractorResolver archives, ArchiveExtractionLimits limits, IFileSystem fileSystem, ImportEntryScanGate scanGate)
+        : this(archives, limits, fileSystem, scanGate, ScanDeadline)
     {
     }
 
     internal ImportEntryBudgetCheck(
         IArchiveExtractorResolver archives, ArchiveExtractionLimits limits, IFileSystem fileSystem, TimeSpan scanDeadline)
+        : this(archives, limits, fileSystem, new ImportEntryScanGate(), scanDeadline)
+    {
+    }
+
+    private ImportEntryBudgetCheck(IArchiveExtractorResolver archives, ArchiveExtractionLimits limits, IFileSystem fileSystem,
+        ImportEntryScanGate scanGate, TimeSpan scanDeadline)
     {
         _archives = archives;
         _limits = limits;
         _fileSystem = fileSystem;
+        _scanGate = scanGate;
         _scanDeadline = scanDeadline;
     }
 
-    public async Task<ErrorOr<Success>> ValidateAsync(IReadOnlyCollection<ImportFile> files, CancellationToken ct)
+    public async Task<ErrorOr<Success>> ValidateAsync(IReadOnlyCollection<ImportFile> files, CancellationToken ct) =>
+        Validate(files, await ReadDeclaredEntriesAsync(files, ct));
+
+    /// <summary>
+    ///     Reads the selection's declared archive entry counts within <see cref="ScanDeadline" />.
+    ///     An archive missing from the result was not read in time, could not be read, or was skipped
+    ///     because the lower bound already fails or another scan holds the gate.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<ImportFile, int>> ReadDeclaredEntriesAsync(
+        IReadOnlyCollection<ImportFile> files, CancellationToken ct)
     {
-        string[] archives = files.Select(file => file.AbsolutePath)
-            .Where(path => _archives.IsArchive(Path.GetFileName(path))).ToArray();
-        long stagedEntryCount = CountStagedEntries(files);
-        // An archive that is not scanned yet contributes only its extraction folder.
-        int[] declaredEntryCounts = new int[archives.Length];
-        var lowerBound = ImportPreflight.ValidateExtractionEntries(stagedEntryCount, declaredEntryCounts, _limits);
-        if (lowerBound.IsError)
-            return lowerBound;
+        ct.ThrowIfCancellationRequested();
+        ImportFile[] archives = SelectArchives(files);
+        // Declared entries the selection can absorb before it provably overruns the budget.
+        long allowance = _limits.MaxTotalEntries - CountStagedEntries(files) - archives.Length;
+        if (archives.Length == 0 || allowance < 0 || _scanDeadline <= TimeSpan.Zero || !_scanGate.TryEnter())
+            return FrozenDictionary<ImportFile, int>.Empty;
 
-        long remainingEntries = _limits.MaxTotalEntries - stagedEntryCount - archives.Length;
-        using var deadline = new CancellationTokenSource(_scanDeadline);
-        using var scan = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
-        for (int index = 0; index < archives.Length; index++)
+        var scan = Task.Factory.StartNew(() => ScanAsync(archives, allowance), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+        // A request that stops waiting abandons the scan; observing its fault keeps it off
+        // UnobservedTaskException. The worker reads the same archive and reports the failure.
+        _ = scan.ContinueWith(static task => task.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            if (deadline.IsCancellationRequested)
-                return Result.Success;
-            try
-            {
-                declaredEntryCounts[index] = await ReadDeclaredEntryCountAsync(archives[index], scan.Token);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                return Result.Success;
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
-            {
-                // The worker reports an unreadable archive; here it keeps only its lower-bound entry.
-                continue;
-            }
-
-            remainingEntries -= declaredEntryCounts[index];
-            if (remainingEntries < 0)
-                return ImportPreflight.ValidateExtractionEntries(stagedEntryCount, declaredEntryCounts, _limits);
+            return await scan.WaitAsync(_scanDeadline, ct);
         }
+        catch (TimeoutException)
+        {
+            return FrozenDictionary<ImportFile, int>.Empty;
+        }
+    }
 
-        return Result.Success;
+    /// <summary>
+    ///     Checks the selection against the budget using only counts already read; archives without
+    ///     one contribute just their extraction folder.
+    /// </summary>
+    public ErrorOr<Success> Validate(IReadOnlyCollection<ImportFile> files, IReadOnlyDictionary<ImportFile, int> declaredEntries) =>
+        ImportPreflight.ValidateExtractionEntries(CountStagedEntries(files),
+            SelectArchives(files).Select(archive => declaredEntries.GetValueOrDefault(archive)), _limits);
+
+    private ImportFile[] SelectArchives(IEnumerable<ImportFile> files) =>
+        files.Where(file => _archives.IsArchive(Path.GetFileName(file.AbsolutePath))).ToArray();
+
+    /// <summary>
+    ///     Runs off the request and owns everything it touches, so an abandoned scan only finishes its
+    ///     blocked read, disposes the archive and releases the gate. Its own deadline stops readers
+    ///     that do observe cancellation.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<ImportFile, int>> ScanAsync(ImportFile[] archives, long allowance)
+    {
+        try
+        {
+            var declared = new Dictionary<ImportFile, int>();
+            using var deadline = new CancellationTokenSource(_scanDeadline);
+            foreach (var archive in archives)
+            {
+                if (deadline.IsCancellationRequested || allowance < 0)
+                    break;
+                try
+                {
+                    int entryCount = await ReadDeclaredEntryCountAsync(archive.AbsolutePath, deadline.Token);
+                    declared[archive] = entryCount;
+                    allowance -= entryCount;
+                }
+                catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    // The worker reports an unreadable archive; here it keeps only its lower-bound entry.
+                }
+            }
+
+            return declared.ToFrozenDictionary();
+        }
+        finally
+        {
+            _scanGate.Exit();
+        }
     }
 
     /// <summary>

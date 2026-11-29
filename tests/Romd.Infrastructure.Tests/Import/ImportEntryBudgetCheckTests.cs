@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO.Abstractions;
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
+using ErrorOr;
 using NSubstitute;
 using Romd.Admin.Application.Ingestion.Extraction;
 using Romd.Infrastructure.Import;
@@ -13,6 +14,8 @@ namespace Romd.Infrastructure.Tests.Import;
 
 public sealed class ImportEntryBudgetCheckTests : IDisposable
 {
+    internal static readonly TimeSpan BlockedScanDeadline = TimeSpan.FromMilliseconds(200);
+    internal static readonly TimeSpan DeadlineSlack = TimeSpan.FromSeconds(2);
     private readonly string _root = Directory.CreateTempSubdirectory("romd-entry-budget-").FullName;
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
@@ -33,7 +36,7 @@ public sealed class ImportEntryBudgetCheckTests : IDisposable
         // Two staged archives and their extraction folders need four entries before any declared entry.
         var resolver = Substitute.For<IArchiveExtractorResolver>();
         resolver.IsArchive(Arg.Any<string>()).Returns(true);
-        var check = new ImportEntryBudgetCheck(resolver, new ArchiveExtractionLimits { MaxTotalEntries = 3 }, new FileSystem());
+        var check = new ImportEntryBudgetCheck(resolver, new ArchiveExtractionLimits { MaxTotalEntries = 3 }, new FileSystem(), new ImportEntryScanGate());
 
         var result = await check.ValidateAsync([Selected("a.zip"), Selected("b.zip")], default);
 
@@ -122,6 +125,78 @@ public sealed class ImportEntryBudgetCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task ValidateAsync_SourceOpenBlocksWithoutCancellation_AcceptsAtTheDeadline()
+    {
+        WriteZip(Path.Combine(_root, "blocked.zip"), 3);
+        using var blocked = new BlockedOpen();
+        var check = new ImportEntryBudgetCheck(new ArchiveExtractorResolver([new ZipArchiveExtractor()]),
+            new ArchiveExtractionLimits { MaxTotalEntries = 2 }, blocked.FileSystem, BlockedScanDeadline);
+
+        var result = await WithinDeadlineAsync(() => check.ValidateAsync([Selected("blocked.zip")], default));
+
+        result.IsError.ShouldBeFalse();
+        blocked.Calls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_MetadataReadBlocksWithoutCancellation_AcceptsAtTheDeadline()
+    {
+        WriteZip(Path.Combine(_root, "blocked.zip"), 3);
+        using var blocked = new BlockedMetadataExtractor();
+        var check = new ImportEntryBudgetCheck(new ArchiveExtractorResolver([blocked]),
+            new ArchiveExtractionLimits { MaxTotalEntries = 2 }, new FileSystem(), BlockedScanDeadline);
+
+        var result = await WithinDeadlineAsync(() => check.ValidateAsync([Selected("blocked.zip")], default));
+
+        result.IsError.ShouldBeFalse();
+        blocked.Calls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_WhileAnotherScanIsBlocked_SkipsTheScanAndKeepsTheLowerBound()
+    {
+        WriteZip(Path.Combine(_root, "blocked.zip"), 3);
+        WriteZip(Path.Combine(_root, "other.zip"), 3);
+        using var blocked = new BlockedOpen();
+        var check = new ImportEntryBudgetCheck(new ArchiveExtractorResolver([new ZipArchiveExtractor()]),
+            new ArchiveExtractionLimits { MaxTotalEntries = 2 }, blocked.FileSystem, BlockedScanDeadline);
+        (await WithinDeadlineAsync(() => check.ValidateAsync([Selected("blocked.zip")], default))).IsError.ShouldBeFalse();
+
+        // The first scan is still blocked: a second request reads no archive and is left to the worker.
+        var skipped = await WithinDeadlineAsync(() => check.ValidateAsync([Selected("other.zip")], default));
+        // Two archives and their extraction folders already need four entries against a budget of two.
+        var overLowerBound = await WithinDeadlineAsync(
+            () => check.ValidateAsync([Selected("blocked.zip"), Selected("other.zip")], default));
+
+        skipped.IsError.ShouldBeFalse();
+        overLowerBound.FirstError.Code.ShouldBe("Import.ExtractionBudgetInsufficient");
+        overLowerBound.FirstError.Description.ShouldContain("needs at least 4 workspace entries");
+        blocked.Calls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_AfterTheBlockedScanIsReleased_ScansAgain()
+    {
+        WriteZip(Path.Combine(_root, "blocked.zip"), 3);
+        using var blocked = new BlockedOpen();
+        var check = new ImportEntryBudgetCheck(new ArchiveExtractorResolver([new ZipArchiveExtractor()]),
+            new ArchiveExtractionLimits { MaxTotalEntries = 2 }, blocked.FileSystem, BlockedScanDeadline);
+        (await WithinDeadlineAsync(() => check.ValidateAsync([Selected("blocked.zip")], default))).IsError.ShouldBeFalse();
+
+        blocked.Release();
+        // The released scan still reads its archive before it frees the scan for the next request.
+        var elapsed = Stopwatch.StartNew();
+        ErrorOr<Success> rescanned;
+        do
+            rescanned = await check.ValidateAsync([Selected("blocked.zip")], default);
+        while (!rescanned.IsError && elapsed.Elapsed < TimeSpan.FromSeconds(10));
+
+        rescanned.FirstError.Code.ShouldBe("Import.ExtractionBudgetInsufficient");
+        rescanned.FirstError.Description.ShouldContain("needs at least 5 workspace entries");
+        blocked.Calls.ShouldBeGreaterThanOrEqualTo(2);
+    }
+
+    [Fact]
     public async Task ValidateAsync_CallerCancelled_PropagatesCancellation()
     {
         WriteZip(Path.Combine(_root, "a.zip"), 1);
@@ -131,11 +206,94 @@ public sealed class ImportEntryBudgetCheckTests : IDisposable
         await Should.ThrowAsync<OperationCanceledException>(() => Check(10).ValidateAsync([Selected("a.zip")], cancelled.Token));
     }
 
+    /// <summary>
+    ///     Fails the test, rather than hanging it, when acceptance waits on a blocked archive read
+    ///     past the scan deadline plus scheduling slack.
+    /// </summary>
+    private static async Task<ErrorOr<Success>> WithinDeadlineAsync(Func<Task<ErrorOr<Success>>> validate)
+    {
+        var elapsed = Stopwatch.StartNew();
+        var result = await Task.Run(validate).WaitAsync(BlockedScanDeadline + DeadlineSlack);
+        elapsed.Elapsed.ShouldBeLessThan(BlockedScanDeadline + DeadlineSlack);
+        return result;
+    }
+
     private ImportEntryBudgetCheck Check(int maxTotalEntries) => new(
         new ArchiveExtractorResolver([new ZipArchiveExtractor()]),
-        new ArchiveExtractionLimits { MaxTotalEntries = maxTotalEntries }, new FileSystem());
+        new ArchiveExtractionLimits { MaxTotalEntries = maxTotalEntries }, new FileSystem(), new ImportEntryScanGate());
 
     private ImportFile Selected(string relativePath) => new(Path.Combine(_root, relativePath), relativePath, 1);
+
+    /// <summary>
+    ///     A synchronous call that blocks until released and cannot observe cancellation, like a
+    ///     stalled network-mount read. Disposing it releases any blocked thread.
+    /// </summary>
+    internal class BlockingCall : IDisposable
+    {
+        private readonly object _sync = new();
+        private bool _released;
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public void Release()
+        {
+            lock (_sync)
+            {
+                _released = true;
+                Monitor.PulseAll(_sync);
+            }
+        }
+
+        public void Dispose() => Release();
+
+        protected void Block()
+        {
+            Interlocked.Increment(ref _calls);
+            lock (_sync)
+            {
+                while (!_released)
+                    Monitor.Wait(_sync);
+            }
+        }
+    }
+
+    internal sealed class BlockedOpen : BlockingCall
+    {
+        public BlockedOpen()
+        {
+            FileSystem = Substitute.For<IFileSystem>();
+            FileSystem.File.Open(Arg.Any<string>(), Arg.Any<FileMode>(), Arg.Any<FileAccess>(), Arg.Any<FileShare>())
+                .Returns(call =>
+                {
+                    Block();
+                    return new FileSystem().File.OpenRead(call.ArgAt<string>(0));
+                });
+        }
+
+        public IFileSystem FileSystem { get; }
+    }
+
+    private sealed class BlockedMetadataExtractor : BlockingCall, IArchiveExtractor
+    {
+        public IReadOnlyList<string> SupportedExtensions => [".zip"];
+        public bool CanHandle(string filename) => filename.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+
+        public async IAsyncEnumerable<ArchiveEntry> EnumerateAsync(
+            Stream archiveStream, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            Block();
+            await Task.CompletedTask;
+            yield break;
+        }
+
+        public Task<Stream> ExtractAsync(Stream archiveStream, string entryPath, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<ExtractedEntry>> ExtractAllAsync(
+            Stream archiveStream, string targetDirectory, IExtractionQuota quota, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
 
     private sealed class StalledExtractor : IArchiveExtractor
     {

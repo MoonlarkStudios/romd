@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Abstractions;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -60,9 +61,10 @@ public sealed class PathImportAcceptanceTests : IDisposable
         }
     }
 
-    private ImportFromPathCommandHandler CreateCreator(ArchiveExtractionLimits? limits = null) => new(
+    private ImportFromPathCommandHandler CreateCreator(
+        ArchiveExtractionLimits? limits = null, PathImportPreparation? preparation = null) => new(
         Substitute.For<ITrackedTitleReader>(), Substitute.For<IReferenceCatalogService>(), Substitute.For<ICurrentUser>(),
-        Preparation(limits: limits), new JobWorkspaceExclusion(_options), _acceptance, _work, TimeProvider.System,
+        preparation ?? Preparation(limits: limits), new JobWorkspaceExclusion(_options), _acceptance, _work, TimeProvider.System,
         NullLogger<ImportFromPathCommandHandler>.Instance, Substitute.For<IJobRepository>());
 
     private string WorkspacePathFor(Guid jobId) =>
@@ -73,7 +75,7 @@ public sealed class PathImportAcceptanceTests : IDisposable
 
     private PathImportPreparation Preparation(IPathValidator? validator = null, ArchiveExtractionLimits? limits = null) => new(
         _options, validator ?? new PathValidator(_options), _fileSystem,
-        new ImportEntryBudgetCheck(new ArchiveExtractorResolver([new ZipArchiveExtractor()]), limits ?? new(), _fileSystem));
+        new ImportEntryBudgetCheck(new ArchiveExtractorResolver([new ZipArchiveExtractor()]), limits ?? new(), _fileSystem, new ImportEntryScanGate()));
 
     [Fact]
     public async Task ReserveAsync_CreatesOnlyAnEmptyWorkspaceUnderTheLease()
@@ -153,6 +155,26 @@ public sealed class PathImportAcceptanceTests : IDisposable
         result.FirstError.Description.ShouldContain("512");
         result.FirstError.Description.ShouldContain((128 + ImportPreflight.MinimumHeadroomBytes).ToString("N0"));
         await _acceptance.DidNotReceiveWithAnyArgs().AddStagedAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task Handle_ArchiveOpenBlocksPastTheScanDeadline_AcceptsWithinTheDeadlineForTheWorkerToCheck()
+    {
+        // Only a finished scan proves that the zip's three declared entries overrun a budget of two.
+        ImportEntryBudgetCheckTests.WriteZip(Path.Combine(_sourceRoot, "a.zip"), 3);
+        using var blocked = new ImportEntryBudgetCheckTests.BlockedOpen();
+        var creator = CreateCreator(preparation: new PathImportPreparation(_options, new PathValidator(_options), _fileSystem,
+            new ImportEntryBudgetCheck(new ArchiveExtractorResolver([new ZipArchiveExtractor()]),
+                new ArchiveExtractionLimits { MaxTotalEntries = 2 }, blocked.FileSystem, ImportEntryBudgetCheckTests.BlockedScanDeadline)));
+        var limit = ImportEntryBudgetCheckTests.BlockedScanDeadline + ImportEntryBudgetCheckTests.DeadlineSlack;
+        var elapsed = Stopwatch.StartNew();
+
+        var result = await Task.Run(() => creator.HandleAsync(new(_sourceRoot, Move: true))).WaitAsync(limit);
+
+        elapsed.Elapsed.ShouldBeLessThan(limit);
+        result.IsError.ShouldBeFalse();
+        blocked.Calls.ShouldBe(1);
+        await _acceptance.Received(1).AddStagedAsync(Arg.Any<UploadJob>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]

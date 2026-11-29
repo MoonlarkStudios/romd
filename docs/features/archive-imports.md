@@ -83,9 +83,16 @@ Path and server-folder imports run the same check when the request is accepted,
 before anything is copied. Staged files and folders plus one folder per archive
 is a lower bound that needs no archive reads, so a selection already over it is
 rejected with `Import.ExtractionBudgetInsufficient` immediately. Acceptance then
-reads declared entry counts for at most five seconds and rejects a proven
-overrun the same way. If the five seconds run out first, the import is accepted
-and the worker's check rejects it before extraction.
+reads declared entry counts on a background thread and waits at most five
+seconds for them, because opening an archive or reading its metadata on a
+network mount can block without observing cancellation. A proven overrun is
+rejected the same way. If the five seconds run out first, the import is accepted
+and the worker's check rejects it before extraction; the abandoned read finishes
+on its own and its result is discarded. Each host runs one such read at a time,
+so a request that finds one still running skips the read and keeps only the
+lower bound. Server-folder checks read counts for the likely selection before
+taking the folder's acceptance lock; under the lock they reuse only counts for
+unchanged files and never read an archive.
 Enforcement remains live: every created file/directory (including implicit
 parents) charges an entry, and each write chunk charges bytes before it reaches
 disk. An entry or byte budget overrun that still happens mid-job, such as from a

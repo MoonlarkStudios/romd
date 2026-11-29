@@ -90,7 +90,7 @@ public sealed partial class UploadCapacityRecoveryTests
             var files = new PathCopyFailureFileSystem();
             files.CopyFailures["z-bad.rom"] = new IOException("source failed after two bytes");
             var preparation = new PathImportPreparation(_options, new PathValidator(_options), files.FileSystem,
-                new ImportEntryBudgetCheck(Substitute.For<IArchiveExtractorResolver>(), new ArchiveExtractionLimits(), files.FileSystem));
+                new ImportEntryBudgetCheck(Substitute.For<IArchiveExtractorResolver>(), new ArchiveExtractionLimits(), files.FileSystem, new ImportEntryScanGate()));
             Guid id;
             await using (var db = _database.CreateContext())
             {

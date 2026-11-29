@@ -107,11 +107,30 @@ public sealed class ServerImportSource(
         }
     }
 
-    public async Task<ErrorOr<Success>> ValidateCapacityAsync(
+    public async Task<ServerImportEntryCounts> ReadEntryCountsAsync(
         string directory, IReadOnlyList<ServerImportFile> files, CancellationToken ct)
     {
-        var inspected = PathImportFiles.InspectSelection(
-            options.DataDirectory, directory, new ServerImportSelection(files), validator, fileSystem);
-        return inspected.IsError ? inspected.Errors : await entryBudget.ValidateAsync(inspected.Value.Files, ct);
+        // An invalid selection is reported by ValidateCapacity under the acceptance lock.
+        var inspected = InspectSelection(directory, files);
+        if (inspected.IsError)
+            return ServerImportEntryCounts.None;
+        var declared = await entryBudget.ReadDeclaredEntriesAsync(inspected.Value.Files, ct);
+        return new(files.Zip(inspected.Value.Files).Where(pair => declared.ContainsKey(pair.Second))
+            .ToDictionary(pair => pair.First, pair => declared[pair.Second]));
     }
+
+    public ErrorOr<Success> ValidateCapacity(
+        string directory, IReadOnlyList<ServerImportFile> files, ServerImportEntryCounts entryCounts)
+    {
+        var inspected = InspectSelection(directory, files);
+        if (inspected.IsError)
+            return inspected.Errors;
+        var declared = files.Zip(inspected.Value.Files).Where(pair => entryCounts.DeclaredEntries.ContainsKey(pair.First))
+            .ToDictionary(pair => pair.Second, pair => entryCounts.DeclaredEntries[pair.First]);
+        return entryBudget.Validate(inspected.Value.Files, declared);
+    }
+
+    // Selection inspection keeps the saved order, which pairs each file with its import file.
+    private ErrorOr<InspectedPathImport> InspectSelection(string directory, IReadOnlyList<ServerImportFile> files) =>
+        PathImportFiles.InspectSelection(options.DataDirectory, directory, new ServerImportSelection(files), validator, fileSystem);
 }
