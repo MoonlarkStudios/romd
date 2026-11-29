@@ -298,8 +298,8 @@ public sealed class ConsumerVfsRepository : IConsumerVfsRepository
             var candidate = candidates[0];
             if (candidate.Content.ContentSize != candidate.CatalogSize)
                 throw new InvalidDataException("VFS catalog length disagrees with stored content metadata.");
-            var descriptors = await DescribeAsync([candidate.Content], token);
-            if (!descriptors.TryGetValue(candidate.Content.RomId, out var descriptor))
+            // The snapshot already described every path's content; reuse it only for the exact owned row selected here.
+            if (!chdDescriptors.TryGetValue(candidate.Content.Sha1, out var descriptor) || !MatchesOwnedRow(descriptor, candidate.Content))
                 return new ConsumerLibraryProjectionResult<ConsumerVfsResolvedFile>.ProjectionInconsistent();
             var resolved = ResolveFile(candidate.Content, descriptor, selected[0], found.Value.SystemKey);
             return resolved is null ? new ConsumerLibraryProjectionResult<ConsumerVfsResolvedFile>.ProjectionInconsistent()

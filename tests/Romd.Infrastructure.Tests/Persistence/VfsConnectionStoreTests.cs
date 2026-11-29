@@ -1,6 +1,8 @@
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
 using ErrorOr;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Romd.Contracts.Consumer.Account;
 using Microsoft.EntityFrameworkCore;
@@ -101,6 +103,30 @@ public sealed class VfsConnectionStoreTests : IDisposable
         (await RotateAsync(db, store, _user, first.Connection.Id, default)).IsError.ShouldBeTrue();
         (await store.AuthenticateAsync(second.Connection.Username, second.Password, default)).ShouldBeNull();
         (await store.ListAsync(_user, default)).Single().Status.ShouldBe("Revoked");
+    }
+
+    [Fact]
+    public async Task Authenticate_RecentlyUsedConnection_SkipsLastUsedAtUpdateUntilThrottleExpires()
+    {
+        var clock = new ManualClock(DateTimeOffset.Parse("2026-11-01T10:00:00Z"));
+        var updates = new UpdateCounter();
+        await using var db = new RomdDbContext(new DbContextOptionsBuilder<RomdDbContext>().UseNpgsql(_database.ConnectionString)
+            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking).AddInterceptors(updates).Options);
+        var store = new VfsConnectionStore(db, clock);
+        var issued = (await CreateAsync(db, store, _user, "Deck", default)).Value;
+        var firstUse = clock.Now;
+
+        (await store.AuthenticateAsync(issued.Connection.Username, issued.Password, default)).ShouldNotBeNull();
+        updates.Count.ShouldBe(1);
+        clock.Now = firstUse.AddMinutes(4);
+        (await store.AuthenticateAsync(issued.Connection.Username, issued.Password, default)).ShouldNotBeNull();
+        updates.Count.ShouldBe(1);
+        (await store.ListAsync(_user, default)).Single().LastUsedAt.ShouldBe(firstUse);
+        clock.Now = firstUse.AddMinutes(6);
+        (await store.AuthenticateAsync(issued.Connection.Username, issued.Password, default)).ShouldNotBeNull();
+
+        updates.Count.ShouldBe(2);
+        (await store.ListAsync(_user, default)).Single().LastUsedAt.ShouldBe(firstUse.AddMinutes(6));
     }
 
     [Theory]
@@ -212,6 +238,25 @@ public sealed class VfsConnectionStoreTests : IDisposable
 
     private static ConsumerSecurityTransaction Transaction(RomdDbContext db) =>
         new(new EfUnitOfWork(db), NullLogger<ConsumerSecurityTransaction>.Instance);
+
+    private sealed class ManualClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class UpdateCounter : DbCommandInterceptor
+    {
+        public int Count { get; private set; }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.StartsWith("UPDATE romd.\"VfsConnections\"", StringComparison.Ordinal))
+                Count++;
+            return ValueTask.FromResult(result);
+        }
+    }
 
     public void Dispose() => _database.Dispose();
 }

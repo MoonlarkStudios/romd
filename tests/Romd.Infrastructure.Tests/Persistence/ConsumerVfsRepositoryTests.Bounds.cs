@@ -196,6 +196,22 @@ public sealed partial class ConsumerVfsRepositoryTests
         }
     }
 
+    [Fact]
+    public async Task GetFileAsync_StoredFile_DescribesSelectedContentOnce()
+    {
+        SeedReleaseFiles(("game.bin", true));
+        var statements = new StatementCounter();
+        await using var db = ObservedDb(statements);
+        var repository = new ConsumerVfsRepository(db, DeliveryPolicy, MediaTestServices.CreateContentCatalog(db), new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null));
+
+        var found = (await repository.GetFileAsync(new(UserId), ReleaseId, "game.bin"))
+            .ShouldBeOfType<ConsumerLibraryReadResult<ConsumerVfsResolvedFile>.Found>();
+
+        found.Value.File.Sha256.ShouldBe(NewSha256(1));
+        // Projection and path reads plus one twenty-statement content describe shared by projection and resolution.
+        statements.Count.ShouldBe(29, string.Join(Environment.NewLine + "----" + Environment.NewLine, statements.Sql));
+    }
+
     private RomdDbContext ObservedDb(params IInterceptor[] interceptors) =>
         new(new DbContextOptionsBuilder<RomdDbContext>(_contextOptions).AddInterceptors(interceptors).Options);
 
@@ -206,6 +222,48 @@ public sealed partial class ConsumerVfsRepositoryTests
             foreach (var child in children.EnumerateArray())
                 foreach (var descendant in Plans(child))
                     yield return descendant;
+    }
+
+    // Counts what PostgreSQL receives: every EF command plus the snapshot's BEGIN and COMMIT.
+    private sealed class StatementCounter : DbCommandInterceptor, IDbTransactionInterceptor
+    {
+        public List<string> Sql { get; } = [];
+        public int Count => Sql.Count;
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Sql.Add(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Sql.Add(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<object> result, CancellationToken cancellationToken = default)
+        {
+            Sql.Add(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
+
+        public ValueTask<DbTransaction> TransactionStartedAsync(DbConnection connection, TransactionEndEventData eventData,
+            DbTransaction result, CancellationToken cancellationToken = default)
+        {
+            Sql.Add("BEGIN " + eventData.Transaction.IsolationLevel);
+            return ValueTask.FromResult(result);
+        }
+
+        public Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            Sql.Add("COMMIT");
+            return Task.CompletedTask;
+        }
     }
 
     private sealed record CapturedQuery(string Sql, NpgsqlParameter[] Parameters);
