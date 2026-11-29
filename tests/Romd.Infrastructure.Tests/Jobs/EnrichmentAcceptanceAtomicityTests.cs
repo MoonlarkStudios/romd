@@ -100,7 +100,6 @@ public sealed class EnrichmentAcceptanceAtomicityTests : IDisposable
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
-    [InlineData(true, true)]
     public async Task Handle_SuccessfulCoalescing_RollsBackUnrelatedStagingAndAmbientFenceTouch(bool bulk, bool enriching)
     {
         var existing = NewJob(bulk, scope: EnrichmentScope.Tracked);
@@ -141,6 +140,113 @@ public sealed class EnrichmentAcceptanceAtomicityTests : IDisposable
             row.CreatedByUserId.ShouldBe(actor);
             row.ToDomain().Scope.ShouldBe(EnrichmentScope.Tracked);
         }
+    }
+
+    [Fact]
+    public async Task Handle_BulkRequestWhilePlatformRunIsEnriching_QueuesPendingJobThatLaterRequestsCoalesceInto()
+    {
+        var running = NewJob(bulk: true, scope: EnrichmentScope.Tracked);
+        running.Start("running", Now);
+        await using (var seed = database.CreateContext())
+        {
+            seed.Add(Entity(running));
+            await seed.SaveChangesAsync();
+        }
+        await using var db = database.CreateContext();
+        var unit = new RecordingUnitOfWork(new EfUnitOfWork(db));
+
+        var queued = await HandleAsync(db, bulk: true, unit);
+        var coalesced = await HandleAsync(db, bulk: true, unit, createdBy: otherActor);
+
+        queued.IsError.ShouldBeFalse();
+        queued.Value.ShouldNotBe(running.Id);
+        coalesced.IsError.ShouldBeFalse();
+        coalesced.Value.ShouldBe(queued.Value);
+        unit.CommitCount.ShouldBe(1);
+        await using var read = database.CreateContext();
+        var pending = await read.Set<BulkEnrichmentJobEntity>().SingleAsync(job => job.Id != running.Id);
+        queued.Value.ShouldBe(pending.Id);
+        pending.Phase.ShouldBe(nameof(BulkEnrichmentPhase.Pending));
+        pending.CreatedByUserId.ShouldBe(actor);
+        (await read.Set<BulkEnrichmentJobEntity>().SingleAsync(job => job.Id == running.Id)).Phase
+            .ShouldBe(nameof(BulkEnrichmentPhase.Enriching));
+        (await read.JobDispatches.SingleAsync()).JobId.ShouldBe(pending.Id);
+    }
+
+    [Fact]
+    public async Task Handle_BulkRequestsWhilePlatformRunIsDurablyDeferred_ReuseScheduledJobWithoutNewDispatch()
+    {
+        var resumesAt = PersistedNow.AddMinutes(5);
+        var deferredId = await SeedDeferredBulkAsync(resumesAt);
+        await using var db = database.CreateContext();
+        var unit = new RecordingUnitOfWork(new EfUnitOfWork(db));
+
+        var first = await HandleAsync(db, bulk: true, unit);
+        var second = await HandleAsync(db, bulk: true, unit, createdBy: otherActor);
+
+        first.IsError.ShouldBeFalse();
+        first.Value.ShouldBe(deferredId);
+        second.IsError.ShouldBeFalse();
+        second.Value.ShouldBe(deferredId);
+        unit.CommitCount.ShouldBe(0);
+        await using var read = database.CreateContext();
+        var deferred = (await read.Set<BulkEnrichmentJobEntity>().ToListAsync()).ShouldHaveSingleItem();
+        deferred.Id.ShouldBe(deferredId);
+        deferred.Phase.ShouldBe(nameof(BulkEnrichmentPhase.Enriching));
+        deferred.NextAttemptAtUtc.ShouldBe(resumesAt);
+        deferred.ExecutionFenceToken.ShouldBeNull();
+        deferred.CreatedByUserId.ShouldBe(actor);
+        var dispatch = (await read.JobDispatches.ToListAsync()).ShouldHaveSingleItem();
+        dispatch.JobId.ShouldBe(deferredId);
+        dispatch.AvailableAtUtc.ShouldBe(resumesAt);
+        dispatch.DeliveredAtUtc.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Handle_BulkRequestWhileDeferredRunHoldsExecutionLease_QueuesNewJob(bool resumed)
+    {
+        var deferredId = await SeedDeferredBulkAsync(resumed ? PersistedNow : PersistedNow.AddMinutes(5));
+        await using (var lease = database.CreateContext())
+        {
+            if (resumed)
+                (await new BulkEnrichmentJobRepository(lease, new FixedClock())
+                    .TryClaimExecutionAsync(deferredId, "resumed-delivery")).ShouldNotBeNull();
+            else
+                await lease.Jobs.Where(job => job.Id == deferredId).ExecuteUpdateAsync(setters => setters
+                    .SetProperty(job => job.ExecutionFenceToken, Guid.NewGuid())
+                    .SetProperty(job => job.ExecutionLeaseExpiresAtUtc, Now.AddMinutes(5)));
+        }
+        await using var db = database.CreateContext();
+        var unit = new RecordingUnitOfWork(new EfUnitOfWork(db));
+
+        var result = await HandleAsync(db, bulk: true, unit, createdBy: otherActor);
+
+        result.IsError.ShouldBeFalse();
+        result.Value.ShouldNotBe(deferredId);
+        unit.CommitCount.ShouldBe(1);
+        await using var read = database.CreateContext();
+        var queued = await read.Set<BulkEnrichmentJobEntity>().SingleAsync(job => job.Id != deferredId);
+        result.Value.ShouldBe(queued.Id);
+        queued.Phase.ShouldBe(nameof(BulkEnrichmentPhase.Pending));
+        queued.CreatedByUserId.ShouldBe(otherActor);
+        (await read.JobDispatches.SingleAsync(dispatch => dispatch.JobId != deferredId)).JobId.ShouldBe(queued.Id);
+    }
+
+    private async Task<Guid> SeedDeferredBulkAsync(DateTimeOffset resumesAt)
+    {
+        var job = (BulkEnrichmentJob)NewJob(bulk: true, scope: EnrichmentScope.Tracked);
+        await using var db = database.CreateContext();
+        await using (var transaction = await new EfUnitOfWork(db).BeginTransactionAsync())
+        {
+            await StageAsync(db, job);
+            await transaction.CommitAsync();
+        }
+        var repository = new BulkEnrichmentJobRepository(db, new FixedClock());
+        var claim = (await repository.TryClaimExecutionAsync(job.Id, "throttled-delivery")).ShouldNotBeNull();
+        (await repository.TryDeferClaimedAsync(claim.Job, claim.FenceToken, resumesAt)).ShouldBeTrue();
+        return job.Id;
     }
 
     [Theory]
