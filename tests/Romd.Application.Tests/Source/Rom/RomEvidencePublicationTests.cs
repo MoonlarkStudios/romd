@@ -132,7 +132,7 @@ public sealed class RomEvidencePublicationTests
             audit.ActorId.Returns(Romd.Domain.Identity.SystemActor.UserId);
             audit.IsSystem.Returns(true);
             publisher = new(Files, Work, Roms, TestRomMediaPolicies.Create(), TestRomEncodings.Create(), Substitute.For<IFileMutationLock>(), null,
-                Substitute.For<IMediaFactPublisher>(), Observations, Creations, audit, TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationRequests>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
+                Substitute.For<IMediaFactPublisher>(), Observations, Creations, audit, TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationImportDemand>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
         }
         internal Task<ErrorOr<RomFile>> PublishAsync(PreparedRom.WholeFile prepared) => publisher.PublishAsync(prepared, existing, true,
             (_, changed, _) => { Changed = changed; Events.Add("apply"); return Task.CompletedTask; }, _ => null, default);

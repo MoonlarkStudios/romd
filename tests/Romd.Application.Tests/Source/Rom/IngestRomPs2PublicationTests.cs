@@ -246,7 +246,7 @@ public sealed class IngestRomPs2PublicationTests
             audit.ActorId.Returns(Actor);
             audit.IsSystem.Returns(false);
             var publisher = new RomRepresentationPublisher(Files, Work, Roms, TestRomMediaPolicies.Create(), TestRomEncodings.Create(), locks, null,
-                FactPublisher, Observations, Creations, audit, TimeProvider.System, requests: Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationRequests>(), ps2Authority: Authority);
+                FactPublisher, Observations, Creations, audit, TimeProvider.System, imports: Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationImportDemand>(), ps2Authority: Authority);
             _handler = new(Roms, Dat, catalog, tempFiles, preparation, Substitute.For<Romd.Admin.Application.Source.Rom.Compressed.IRomCdIngestor>(), publisher, Outbox, Libraries, TrackedTitles, Titles,
                 Impact, Payload, NullLogger<IngestRomCommandHandler>.Instance, TimeProvider.System);
         }

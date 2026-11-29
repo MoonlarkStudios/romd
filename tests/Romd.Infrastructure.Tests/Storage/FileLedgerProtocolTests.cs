@@ -870,7 +870,7 @@ public sealed class FileLedgerProtocolTests(ITestOutputHelper output) : IAsyncLi
         var work = publicationWork ?? new EfUnitOfWork(db);
         var locks = fileLocks ?? new FileMutationLock(db);
         var publisher = MediaTestServices.CreatePublisher(db, storage, work, TestRomMediaPolicies.Create(), RomEncodingComposition.CreateRegistry(), locks,
-            new JobItemRepository(db), new Romd.Infrastructure.Jobs.JobAuditContext(), TimeProvider.System);
+            new JobItemRepository(db), new Romd.Infrastructure.Jobs.JobAuditContext(), TimeProvider.System, MediaInfrastructureTestServices.ImportDemand(db, TimeProvider.System));
         return new IngestRomCommandHandler(MediaTestServices.CreateRomRepository(db), Substitute.For<IDatRepository>(), catalogMatches,
             tempFiles, preparation ?? MediaInfrastructureTestServices.ManagedPreparation(hashing, () => new RvzVerifier(new()), new MediaInfrastructureTestServices.EmptyReferences()), Substitute.For<Romd.Admin.Application.Source.Rom.Compressed.IRomCdIngestor>(), publisher, new AdminRealtimeOutbox(db, TimeProvider.System),
             Substitute.For<ILibraryRepository>(), Substitute.For<ITrackedTitleReader>(), Substitute.For<ITrackedTitleRepository>(), impact,

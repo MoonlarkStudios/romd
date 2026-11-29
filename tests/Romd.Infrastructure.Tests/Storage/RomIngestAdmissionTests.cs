@@ -213,7 +213,7 @@ public sealed class RomIngestAdmissionTests : IDisposable
         var publisher = new RomRepresentationPublisher(Substitute.For<IFileStorageService>(), Substitute.For<IUnitOfWork>(), roms,
             TestRomMediaPolicies.Create(), RomEncodingComposition.CreateRegistry(), Substitute.For<IFileMutationLock>(), null,
             Substitute.For<IMediaFactPublisher>(), Substitute.For<IRomMediaObservationStore>(), Substitute.For<IRomMediaCreationStore>(),
-            audit, TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationRequests>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
+            audit, TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationImportDemand>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
         return new(roms, Substitute.For<IDatRepository>(), _catalog, factory, MediaInfrastructureTestServices.ManagedPreparation(new HashingService(), () => verifier, new MediaInfrastructureTestServices.EmptyReferences()), Substitute.For<Romd.Admin.Application.Source.Rom.Compressed.IRomCdIngestor>(), publisher,
             Substitute.For<IAdminEventOutbox>(), Substitute.For<ILibraryRepository>(),
             Substitute.For<ITrackedTitleReader>(), Substitute.For<ITrackedTitleRepository>(),

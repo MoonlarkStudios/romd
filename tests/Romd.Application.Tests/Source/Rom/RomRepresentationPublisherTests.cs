@@ -37,7 +37,7 @@ public sealed class RomRepresentationPublisherTests
         audit.ActorId.Returns(Romd.Domain.Identity.SystemActor.UserId);
         audit.IsSystem.Returns(true);
         var publisher = new RomRepresentationPublisher(files, work, roms, TestRomMediaPolicies.Create(), TestRomEncodings.Create(), locks, null, Substitute.For<IMediaFactPublisher>(), Substitute.For<IRomMediaObservationStore>(),
-            Substitute.For<IRomMediaCreationStore>(), audit, TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationRequests>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
+            Substitute.For<IRomMediaCreationStore>(), audit, TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationImportDemand>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
         bool applied = false;
 
         var result = await publisher.PublishAsync(prepared, original, true,
@@ -80,7 +80,7 @@ public sealed class RomRepresentationPublisherTests
         audit.ActorId.Returns(Romd.Domain.Identity.SystemActor.UserId);
         audit.IsSystem.Returns(true);
         var publisher = new RomRepresentationPublisher(files, work, roms, TestRomMediaPolicies.Create(), TestRomEncodings.Create(), locks, null, Substitute.For<IMediaFactPublisher>(), Substitute.For<IRomMediaObservationStore>(),
-            Substitute.For<IRomMediaCreationStore>(), audit, TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationRequests>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
+            Substitute.For<IRomMediaCreationStore>(), audit, TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationImportDemand>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
         bool applied = false;
 
         var result = await publisher.PublishAsync(prepared, original, canRetain,

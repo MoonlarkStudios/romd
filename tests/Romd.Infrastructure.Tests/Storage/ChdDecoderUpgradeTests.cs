@@ -144,7 +144,7 @@ public sealed class ChdDecoderUpgradeTests : IAsyncLifetime
         audit.ActorId.Returns(Romd.Domain.Identity.SystemActor.UserId);
         audit.IsSystem.Returns(true);
         var publisher = new RomRepresentationPublisher(files, work, roms, new RomMediaPolicyRegistry([new ChdDvdMediaTypePolicy("ps2")]),
-            RomEncodingComposition.CreateRegistry(), Substitute.For<IFileMutationLock>(), null, facts, observations, creations, audit, TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationRequests>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
+            RomEncodingComposition.CreateRegistry(), Substitute.For<IFileMutationLock>(), null, facts, observations, creations, audit, TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationImportDemand>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
         var published = await publisher.PublishAsync(prepared, rom, true, (_, _, _) => Task.CompletedTask, _ => null, CancellationToken.None);
         published.IsError.ShouldBeFalse();
         await transaction.Received(1).CommitAsync(Arg.Any<CancellationToken>());

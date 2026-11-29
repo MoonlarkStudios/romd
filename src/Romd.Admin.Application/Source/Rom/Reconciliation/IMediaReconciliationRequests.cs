@@ -51,3 +51,12 @@ public interface IMediaReconciliationRequests
     Task<ErrorOr<MediaReconciliationAcceptance>> StageSelectionAsync(Guid requestId, MediaReconciliationFilter filter,
         long limit, bool conversionRequested, MediaReconciliationCause cause, Guid? actorId, CancellationToken ct = default);
 }
+
+/// <summary>The import publication's single demand decision, made on the worker in the publisher's ReadCommitted transaction.</summary>
+public interface IMediaReconciliationImportDemand
+{
+    /// <summary>Under the subject lock request acceptance takes, join non-terminal subject work. Otherwise stage the demand unless the
+    /// locked current decision settles <c>kind-ineligible</c> with no media-kind candidate, a result no platform link can change.
+    /// Never takes the catalog topology fence.</summary>
+    Task<ErrorOr<Success>> StageAsync(MediaReconciliationDemand demand, CancellationToken ct = default);
+}

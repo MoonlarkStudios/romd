@@ -347,7 +347,7 @@ public sealed class RomRepresentationPublisherChdTests
             audit.IsSystem.Returns(true);
             publisher = new(files, work, Roms, PublisherChdFacts.Policies(encoding == RomRepresentationEncoding.Identity ? RomRepresentationEncoding.Rvz : encoding),
                 encodings ?? TestRomEncodings.Create(), locks, null, Substitute.For<IMediaFactPublisher>(), Observations, Creations,
-                audit, TimeProvider.System, requests: Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationRequests>(), ps2Authority: authority);
+                audit, TimeProvider.System, imports: Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationImportDemand>(), ps2Authority: authority);
         }
         public Task<ErrorOr<RomFile>> PublishAsync(bool retain = true) => publisher.PublishAsync(Facts.Prepared, current, retain,
             (_, _, _) => { Events.Add("apply"); return Task.CompletedTask; }, _ => null, default);

@@ -40,6 +40,9 @@ public sealed partial class MediaReconciliationRequests : IMediaReconciliationRe
         await _db.Set<MediaReconciliationRequestEntity>().AsNoTracking().SingleOrDefaultAsync(row => row.Id == id, ct);
     private static bool SameAttribution(MediaReconciliationRequestEntity prior, bool conversion, MediaReconciliationCause cause, Guid? actor, Guid? selection, Guid? retryOf) =>
         prior.ConversionRequested == conversion && prior.Cause == cause.ToString() && prior.ActorId == actor && prior.OriginSelectionJobId == selection && prior.RetryOfJobId == retryOf;
+    /// <summary>The per-subject transaction lock that serializes demand acceptance.</summary>
+    internal static Task LockSubjectAsync(RomdDbContext db, MediaReconciliationSubject subject, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({9416 + (int)subject.Kind},{subject.Id})", ct);
     public Task<ErrorOr<MediaReconciliationAcceptance>> StageSubjectAsync(MediaReconciliationDemand demand, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(demand);
@@ -62,7 +65,7 @@ public sealed partial class MediaReconciliationRequests : IMediaReconciliationRe
         }
         string kind = demand.Subject.Kind.ToString();
         int id = demand.Subject.Id;
-        await _db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({9416 + (int)demand.Subject.Kind},{id})", ct);
+        await LockSubjectAsync(_db, demand.Subject, ct);
         var tracked = _db.Set<MediaReconciliationSubjectEntity>().Local.SingleOrDefault(row => row.SubjectKind == kind && row.SubjectId == id);
         var state = tracked ?? await _db.Set<MediaReconciliationSubjectEntity>().AsTracking().SingleOrDefaultAsync(row => row.SubjectKind == kind && row.SubjectId == id, ct);
         // A retained context may contain an earlier transaction's acknowledged demand. Never reload current staged mutations.

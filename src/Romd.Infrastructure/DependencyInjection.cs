@@ -371,6 +371,9 @@ public static class DependencyInjection
             sp.GetRequiredService<RomMediaComposition>(), sp.GetRequiredService<IMediaHostCapabilities>()));
         services.AddScoped<MediaReconciliationDecision>(sp => new(sp.GetRequiredService<RomMediaComposition>().Kinds, sp.GetRequiredService<RomMediaComposition>().Reconciliation,
             sp.GetRequiredService<IMediaHostCapabilities>(), sp.GetRequiredService<IMediaReconciliationMediaProfile>()));
+        services.AddScoped<IMediaReconciliationImportDemand>(sp => new MediaReconciliationImportDemand(sp.GetRequiredService<RomdDbContext>(),
+            sp.GetRequiredService<DbContextOptions<RomdDbContext>>(), sp.GetRequiredService<RomMediaComposition>().Kinds,
+            sp.GetRequiredService<MediaReconciliationDecision>(), sp.GetRequiredService<IMediaReconciliationRequests>()));
         services.AddScoped<IMediaReconciliationSnapshotReader>(sp => new MediaReconciliationSnapshotReader(sp.GetRequiredService<DbContextOptions<RomdDbContext>>(),
             sp.GetRequiredService<RomMediaComposition>().Kinds, sp.GetRequiredService<IRomCdDescriptorIdentityReader>()));
         services.AddScoped<IMediaReconciliationPlanning, MediaReconciliationPlanning>();

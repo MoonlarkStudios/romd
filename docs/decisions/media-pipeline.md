@@ -43,6 +43,14 @@ and encoders, so every consumer of it must be bounded together.
   encoding in a fresh child process: a dedicated media executable that
   references only `Romd.Media` and receives no database, secret or network
   configuration.
+- Identity preparation may apply one pure byte prescreen in the worker process.
+  It reads at most the first 32 bytes and 7 bytes at the sector-16 volume
+  descriptor and decodes nothing. When those bytes prove that no supervised probe
+  can observe a Nintendo, PS2 boot or PSP layout, preparation records a
+  null-layout observation under the stable `identity-prescreen/v1` profile and
+  build, so a re-import replays it instead of adding a row per release. Any other
+  result leaves inspection to the child. The observation grants no encoding
+  authority; the CAS SHA-256 still binds the bytes.
 - The child decodes and hashes, then returns a small validated result: logical
   hashes and length, encoding profile and decoder build. Decoded bytes never
   stream back to the host. Verification of encoder output always runs in a
@@ -103,8 +111,15 @@ and encoders, so every consumer of it must be bounded together.
   [What ROMD Stores](game-media.md#what-romd-stores). Reconciliation evaluates
   retained facts against the kind's conversion mode and host capabilities.
   Imports publish independently verified inputs before conversion. The same
-  transaction commits facts, ownership, preference, the upload outcome and
-  subject demand. Only the reconciliation worker captures exact sources and
+  transaction commits facts, ownership, preference, the upload outcome and one
+  subject demand decision; fact stores stage no demand of their own. Publication
+  joins non-terminal subject work and otherwise stages demand, except when the
+  current decision over locked facts settles `kind-ineligible` and no media-kind
+  candidate matches them. Without a candidate the resolver falls back under any
+  platform, so a later DAT activation cannot change that result. The decision
+  takes the subject lock after the publication locks and never the catalog
+  topology fence, so it adds no lock-order inversion or global contention.
+  Only the reconciliation worker captures exact sources and
   job-owned pins, binds the attempt fingerprint, and executes conversion outside
   database transactions. Stopped custody and fenced atomic publication protect
   replacement and cleanup. This publish-then-reconcile boundary applies to every
@@ -119,8 +134,8 @@ and encoders, so every consumer of it must be bounded together.
   when parameters differ or a registered recipe explicitly requires a deliberate
   rebuild, subject to conversion mode/capability,
   releases outranked artifacts after verification, or does nothing.
-- Worker readiness, explicit admin requests, imports and new facts schedule the
-  same family, deduplicated per subject. Reference arrivals and incremental set
+- Worker readiness, explicit admin requests, imports that can need work and new
+  facts schedule the same family, deduplicated per subject. Reference arrivals and incremental set
   completion re-evaluate the same facts. Startup and read requests never execute
   reconciliation work.
 - An `Automatic` `CdTracks` kind reconciles eligible inputs after verified
@@ -188,6 +203,10 @@ and encoders, so every consumer of it must be bounded together.
   conversion throughput is bounded by that one host's capacity.
 - **Long conversions.** Converging a large library takes a long time, and its
   bytes stay reserved in the staging budget while a job runs.
+- **Prescreened originals.** A prescreened original settles without a child
+  re-hash of its bytes; only encoding reads that proof. An original over the
+  artifact size cap that passes the prescreen settles instead of failing its
+  limit. Every import publication pays a locked fact read.
 - **Platform-specific limits.** The OS memory limit and the container-recreation
   recovery exist only on Linux; other platforms rely on the GC heap limit and
   normal supervision.
@@ -198,6 +217,14 @@ and encoders, so every consumer of it must be bounded together.
   availability and requires an import-scoped subject and staged-source custody
   extension, plus separate staging, single-worker recovery and capacity
   qualification. Published-subject reconciliation already owns those guarantees.
+- **Staging demand for every import.** Rejected: an original that can only
+  settle `kind-ineligible` still cost a job, a dispatch, a child, a CAS copy and
+  four checkpoints.
+- **A size-only or platform-based prescreen.** Rejected: size misses
+  power-of-two dumps, and platform data arrives after import and can be wrong.
+- **Taking the catalog topology fence for the import decision.** Rejected: after
+  the publication locks it inverts lock order and adds global contention, and no
+  catalog change can revisit a settle that has no media-kind candidate.
 - **Inspecting or encoding in the host process.** Rejected: one malformed file
   could crash or exhaust the process that holds credentials and serves
   requests.
@@ -230,6 +257,11 @@ and encoders, so every consumer of it must be bounded together.
   - encoding and verification use separate children
   - blocked publication keeps its reservation
 - **`RvzEncodingServiceTests`:** canonical RVZ encoding.
+- **`MediaLayoutPrescreenTests`:** the prescreen never excludes a layout the
+  supervised probes can observe, across short, unaligned and signal-bearing inputs.
+- **`MediaReconciliationPublicationIntegrationTests`:** a prescreened import
+  commits no reconciliation work; active subjects are joined; any media-kind
+  candidate stages demand under every platform context.
 - **Review:** the reconciliation family preserves durable source custody,
   immutable per-build verification, typed output confinement and the operation
   fingerprint's deterministic/transient distinction. Automatic CD conversion

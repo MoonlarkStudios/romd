@@ -17,6 +17,7 @@ using Romd.Infrastructure.Storage;
 using Romd.Persistence;
 using Romd.Persistence.Catalog;
 using Romd.Persistence.MediaFacts;
+using Romd.Persistence.Repositories.Reconciliation;
 using Romd.Storage;
 using Shouldly;
 using Xunit;
@@ -72,6 +73,8 @@ public sealed class MediaReconciliationCompositionTests
         resolve.GetRequiredService<IMediaReconciliationPublicationStore>().ShouldBeSameAs(authority);
         resolve.GetRequiredService<IMediaReconciliationEncoding>().ShouldBeOfType<MediaReconciliationEncoding>();
         resolve.GetRequiredService<IMediaReconciliationPublication>().ShouldBeOfType<MediaReconciliationPublication>();
+        resolve.GetRequiredService<IMediaReconciliationImportDemand>().ShouldBeOfType<MediaReconciliationImportDemand>();
+        resolve.GetRequiredService<RomRepresentationPublisher>().ShouldNotBeNull();
         resolve.GetRequiredService<IJobExecutor<MediaReconciliationJob>>().ShouldBeOfType<MediaReconciliationJobExecutor>();
         resolve.GetRequiredService<IRomContentReader>().ShouldBeSameAs(resolve.GetRequiredService<RomContentReader>());
         var profile = resolve.GetRequiredService<IMediaReconciliationMediaProfile>();
@@ -88,7 +91,7 @@ public sealed class MediaReconciliationCompositionTests
         var consumer = RomdBoundaryTestServices.CreateConsumerStyleServices();
         consumer.ShouldNotContain(descriptor => descriptor.ServiceType == typeof(IMediaReconciliationRequests));
         foreach (var services in new[] { admin, consumer })
-            foreach (var type in new[] { typeof(IRomCdImportCatalogReader),typeof(ICatalogCdLayoutStore),typeof(IMediaReconciliationExecution),typeof(IMediaReconciliationPublicationStore),typeof(IMediaReconciliationSelections),
+            foreach (var type in new[] { typeof(IRomCdImportCatalogReader),typeof(ICatalogCdLayoutStore),typeof(IMediaReconciliationExecution),typeof(IMediaReconciliationImportDemand),typeof(IMediaReconciliationPublicationStore),typeof(IMediaReconciliationSelections),
                      typeof(IMediaReconciliationEncoding),typeof(IMediaReconciliationPublication),typeof(MediaProcessingRuntime),typeof(ChdArtifactEncoder),typeof(IJobExecutor<MediaReconciliationJob>) })
                 services.ShouldNotContain(descriptor => descriptor.ServiceType == type);
     }
