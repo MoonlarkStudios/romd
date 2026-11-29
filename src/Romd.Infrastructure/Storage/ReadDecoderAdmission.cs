@@ -2,7 +2,13 @@ using Romd.Application.Common.Content;
 
 namespace Romd.Infrastructure.Storage;
 
-internal readonly record struct ReadAdmissionSnapshot(int Active, int Queued, int PeakQueued);
+/// <param name="PeakQueued">Lifetime peak of both queues together.</param>
+/// <param name="PeakQueuedPerLane">Lifetime peak of either queue alone, which <c>maximumQueued</c> bounds.</param>
+internal readonly record struct ReadAdmissionSnapshot(int Active, int InteractiveQueued, int BulkQueued, int PeakQueued,
+    int PeakQueuedPerLane)
+{
+    internal int Queued => InteractiveQueued + BulkQueued;
+}
 
 /// <summary>
 ///     One bounded admission for every decoded reader; a returned lease transfers its slot to the oldest eligible waiter.
@@ -20,6 +26,7 @@ internal sealed class ReadDecoderAdmission : IDisposable
     private int _active;
     private int _activeBulk;
     private int _peakQueued;
+    private int _peakQueuedPerLane;
     private bool _disposed;
 
     /// <param name="maximumQueued">The waiter bound of each lane, so waiting bulk transfers never refuse an interactive read.</param>
@@ -46,6 +53,7 @@ internal sealed class ReadDecoderAdmission : IDisposable
             waiter = new Waiter(bulk);
             waiter.Node = lane.AddLast(waiter);
             _peakQueued = Math.Max(_peakQueued, _interactive.Count + _bulk.Count);
+            _peakQueuedPerLane = Math.Max(_peakQueuedPerLane, lane.Count);
         }
         return WaitAsync(waiter, timeout, ct);
     }
@@ -109,7 +117,7 @@ internal sealed class ReadDecoderAdmission : IDisposable
     internal ReadAdmissionSnapshot Observe()
     {
         lock (_gate)
-            return new(_active, _interactive.Count + _bulk.Count, _peakQueued);
+            return new(_active, _interactive.Count, _bulk.Count, _peakQueued, _peakQueuedPerLane);
     }
 
     private void Release(bool bulk)

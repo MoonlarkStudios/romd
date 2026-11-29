@@ -186,7 +186,8 @@ multi-host ticket storage are separate changes.
 
 Logical ROM downloads and single-file ticket redemptions are bulk transfers. They
 join the host's bounded bulk decoder queue when every slot outside the
-[interactive reserve](../self-hosting/configuration.md#media-processing) is occupied,
+[interactive reserve](../self-hosting/configuration.md#media-processing) is occupied
+(the admin host and worker reserve none by default, so that is every slot),
 waiting up to 5 seconds by default behind any waiting interactive read.
 A full queue or expired admission wait returns `503` with `Retry-After: 15`. ZIP exports
 wait up to 30 seconds per logical file for a bulk slot and honor cancellation. A wait

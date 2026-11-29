@@ -342,9 +342,11 @@ documents independent DAT binding and supervised real-disc measurements.
 Read delivery uses the separate `Romd:MediaRead` capacity and cache settings.
 Decoded-reader admission uses one bounded budget across encodings, with four active
 readers, a five-second default wait and up to eight waiting artifact snapshots in
-each of its interactive and bulk queues. Bulk transfers (whole-file downloads,
-content grants, export and disc-set ZIP entries) hold at most three slots, keeping
-one for VFS ranges and other short interactive reads. Explicit caller timeouts still
+each of its interactive and bulk queues. On the consumer host, bulk transfers
+(whole-file downloads, content grants and disc-set ZIP entries) hold at most three
+slots, keeping one for VFS ranges and other short interactive reads. The admin host
+and worker decode only bulk transfers (downloads, exports and reconciliation), so by
+default they reserve no slot. Explicit caller timeouts still
 apply, including zero for fail-fast admission. Queue exhaustion and timeout refuse
 without opening a decoder; cancellation, failed opens and shutdown release queued
 source custody. Returning a slot grants it to the oldest interactive waiter, then to
