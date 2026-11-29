@@ -50,7 +50,7 @@ public sealed class IngestRomPreparationFailureTests
         audit.ActorId.Returns(Romd.Domain.Identity.SystemActor.UserId);
         audit.IsSystem.Returns(true);
         var publisher = new RomRepresentationPublisher(storage, work, roms, TestRomMediaPolicies.Create(), TestRomEncodings.Create(), locks, null,
-            Substitute.For<IMediaFactPublisher>(), Substitute.For<IRomMediaObservationStore>(), Substitute.For<IRomMediaCreationStore>(), audit, TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationRequests>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
+            Substitute.For<IMediaFactPublisher>(), Substitute.For<IRomMediaObservationStore>(), Substitute.For<IRomMediaCreationStore>(), audit, TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationImportDemand>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
         var handler = new IngestRomCommandHandler(roms, Substitute.For<IDatRepository>(), catalog, tempFiles, preparation, Substitute.For<Romd.Admin.Application.Source.Rom.Compressed.IRomCdIngestor>(), publisher, outbox, Substitute.For<ILibraryRepository>(), Substitute.For<ITrackedTitleReader>(),
             Substitute.For<ITrackedTitleRepository>(),
             Substitute.For<IRomPayloadAssertionImpactReader>(), Substitute.For<ITitlePayloadAvailabilityProjection>(),

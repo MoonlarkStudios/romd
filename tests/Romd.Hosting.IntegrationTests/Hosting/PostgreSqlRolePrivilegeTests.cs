@@ -175,7 +175,7 @@ public sealed class PostgreSqlRolePrivilegeTests
             sourceOutputId = source.Outputs.Single().Id;
             sourceProofId = source.Verifications.Single().Id;
             keeperOutputId = keeper.Outputs.Single().Id;
-            (await MediaTestServices.CreateObservationStore(worker, TimeProvider.System).StageAsync(romId,
+            (await MediaTestServices.CreateObservationStore(worker).StageAsync(romId,
                 new(source.Id, sourceOutputId, source.FileId, sourceProofId), observation)).IsError.ShouldBeFalse();
             Convert.ToInt32(await ScalarAsync(postgres.WorkerConnectionString,
                 """SELECT count(*) FROM romd."LogicalInspections" """)).ShouldBe(0);

@@ -26,7 +26,7 @@ public sealed class RomMediaObservationStoreTests : IAsyncLifetime
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task StageAsync_CancellingSubject_ReturnsConflictAndCallerRollbackRetainsNoUnscheduledFact(bool chd)
+    public async Task StageAsync_CancellingSubject_PublishesFactWithoutJoiningOrBlockingDemand(bool chd)
     {
         await using var db = _database.CreateContext();
         var seed = await LogicalInspectionFixture.PublishAsync(db, Time, retain: false);
@@ -46,13 +46,11 @@ public sealed class RomMediaObservationStoreTests : IAsyncLifetime
         }
         await using (var transaction = await new EfUnitOfWork(db).BeginTransactionAsync())
         {
-            var rejected = await Store(db).StageAsync(seed.RomId, Receipt(chd ? seed.Chd : seed.Original), seed.Observation);
-            rejected.FirstError.Code.ShouldBe("MediaReconciliation.Cancelling");
-            (await CountAsync(db)).ShouldBe(1);
-            await transaction.RollbackAsync();
+            (await Store(db).StageAsync(seed.RomId, Receipt(chd ? seed.Chd : seed.Original), seed.Observation)).IsError.ShouldBeFalse();
+            await transaction.CommitAsync();
         }
         await using var observer = _database.CreateContext();
-        (await CountAsync(observer)).ShouldBe(0);
+        (await CountAsync(observer)).ShouldBe(1);
         (await observer.Set<MediaReconciliationRequestEntity>().CountAsync()).ShouldBe(1);
         (await observer.Set<MediaReconciliationSubjectEntity>().SingleAsync()).RequestedVersion.ShouldBe(1);
         (await observer.Verifications.CountAsync()).ShouldBe(2);
@@ -95,7 +93,7 @@ public sealed class RomMediaObservationStoreTests : IAsyncLifetime
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task StageAsync_RawFactsAndWakeupAreAtomicWithoutFlushingUnrelatedCallerState(bool chd)
+    public async Task StageAsync_RawFactsAreAtomicWithoutDemandOrFlushingUnrelatedCallerState(bool chd)
     {
         await using var db = _database.CreateContext();
         var seed = await LogicalInspectionFixture.PublishAsync(db, Time, false);
@@ -106,7 +104,7 @@ public sealed class RomMediaObservationStoreTests : IAsyncLifetime
         db.Database.CurrentTransaction.ShouldBeSameAs(transaction);
         db.Entry(pending).State.ShouldBe(EntityState.Added);
         (await CountAsync(db)).ShouldBe(1);
-        db.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().Local.ShouldHaveSingleItem().Id.ShouldBe(seed.Observation.Id);
+        db.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().Local.ShouldBeEmpty();
         await AssertTupleGuardsAsync(db, 1);
         await using (var outside = _database.CreateContext())
         {
@@ -163,18 +161,14 @@ public sealed class RomMediaObservationStoreTests : IAsyncLifetime
         (await Store(db).StageAsync(romId, receipt, observation)).IsError.ShouldBeTrue();
         await AssertTupleGuardsAsync(db, 0);
         (await CountAsync(db)).ShouldBe(change == "changed-replay" ? 1 : 0);
-        var requests = await db.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().ToListAsync();
-        if (change == "changed-replay")
-            requests.ShouldHaveSingleItem().RequestedVersion.ShouldBe(1);
-        else
-            requests.ShouldBeEmpty();
+        (await db.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().CountAsync()).ShouldBe(0);
         await transaction.RollbackAsync();
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task StageAsync_ExactReplayFromAnotherRetainedSource_PreservesFirstIdentityInstantAndWakeup(bool chd)
+    public async Task StageAsync_ExactReplayFromAnotherRetainedSource_PreservesFirstIdentityAndInstant(bool chd)
     {
         await using var db = _database.CreateContext();
         var seed = await LogicalInspectionFixture.PublishAsync(db, Time, true);
@@ -191,13 +185,13 @@ public sealed class RomMediaObservationStoreTests : IAsyncLifetime
         retained.Id.ShouldBe(seed.Observation.Id);
         retained.ObservedAt.ShouldBe(Time);
         retained.SameObservation(seed.Observation).ShouldBeTrue();
-        (await db.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().SingleAsync()).RequestedVersion.ShouldBe(1);
+        (await db.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().CountAsync()).ShouldBe(0);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task StageAsync_BlockedReferenceTuple_PublishesNeitherObservationNorWakeupBeforeGuardRelease(bool chd)
+    public async Task StageAsync_BlockedReferenceTuple_PublishesNoObservationBeforeGuardRelease(bool chd)
     {
         await using var seedDb = _database.CreateContext();
         var seed = await LogicalInspectionFixture.PublishAsync(seedDb, Time, false);
@@ -215,12 +209,11 @@ public sealed class RomMediaObservationStoreTests : IAsyncLifetime
             await WaitForTupleAsync(pid, task, deadline.Token);
             task.IsCompleted.ShouldBeFalse();
             await using (var outside = _database.CreateContext())
-            { (await CountAsync(outside)).ShouldBe(0); (await outside.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().CountAsync()).ShouldBe(0); }
+            { (await CountAsync(outside)).ShouldBe(0); }
             await held.CommitAsync(deadline.Token);
             (await task).IsError.ShouldBeFalse();
             await AssertTupleGuardsAsync(writer, 1);
             (await CountAsync(writer)).ShouldBe(1);
-            writer.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().Local.ShouldHaveSingleItem().RequestedVersion.ShouldBe(1);
             await writer.SaveChangesAsync(deadline.Token);
             await transaction.CommitAsync(deadline.Token);
         }
@@ -233,7 +226,7 @@ public sealed class RomMediaObservationStoreTests : IAsyncLifetime
         }
         await using var observer = _database.CreateContext();
         (await CountAsync(observer)).ShouldBe(1);
-        (await observer.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().SingleAsync()).Id.ShouldBe(seed.Observation.Id);
+        (await observer.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().CountAsync()).ShouldBe(0);
     }
 
     [Theory]
@@ -273,7 +266,7 @@ public sealed class RomMediaObservationStoreTests : IAsyncLifetime
         retained.Id.ShouldBe(seed.Observation.Id);
         retained.ObservedAt.ShouldBe(Time);
         retained.SameObservation(seed.Observation).ShouldBeTrue();
-        (await observer.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().SingleAsync()).RequestedVersion.ShouldBe(1);
+        (await observer.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().CountAsync()).ShouldBe(0);
     }
 
     private async Task WaitForTupleAsync(int pid, Task pending, CancellationToken ct)
@@ -298,7 +291,7 @@ public sealed class RomMediaObservationStoreTests : IAsyncLifetime
         public override bool Describes(RomLogicalIdentity identity) => true;
     }
 
-    private static RomMediaObservationStore Store(RomdDbContext db) => new(db, new Romd.Persistence.Repositories.Reconciliation.MediaReconciliationRequests(db, TimeProvider.System));
+    private static RomMediaObservationStore Store(RomdDbContext db) => new(db);
     private static RomRetainedMeasurement Receipt(RomRepresentationFacts source) => LogicalInspectionFixture.Receipt(source);
     private static RomDiscMediaReferenceQuery Query => new(131072, LogicalInspectionFixture.Identity.Sha1, LogicalInspectionFixture.Identity.Md5, Crc32.FromUInt32(0));
     private static Task<int> CountAsync(RomdDbContext db) => db.Database.SqlQueryRaw<int>("SELECT count(*)::integer AS \"Value\" FROM romd.\"LogicalInspections\"").SingleAsync();

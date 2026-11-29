@@ -171,7 +171,6 @@ public sealed class RomRetainedLogicalInspectionReaderTests : IAsyncLifetime
         await using (var writer = _database.CreateContext())
             await writer.RomFiles.Where(row => row.Id == 1).ExecuteDeleteAsync();
         (await Read(db).ReadAsync(seed.Observation.Id)).Value.ShouldBeNull();
-        (await db.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().SingleAsync()).Id.ShouldBe(seed.Observation.Id);
     }
 
     [Theory]
@@ -206,7 +205,7 @@ public sealed class RomRetainedLogicalInspectionReaderTests : IAsyncLifetime
     }
 
     private RomRetainedLogicalInspectionReader Read(RomdDbContext db) => new(db, _database.CreateOptions());
-    private static RomMediaObservationStore Store(RomdDbContext db) => new(db, new Romd.Persistence.Repositories.Reconciliation.MediaReconciliationRequests(db, TimeProvider.System));
+    private static RomMediaObservationStore Store(RomdDbContext db) => new(db);
     private static RomRetainedMeasurement Receipt(RomRepresentationFacts facts) =>
         new(facts.Id, facts.Outputs.Single().Id, facts.FileId, facts.Verifications.Single().Id);
     private sealed record Seed(RomRepresentationFacts Source, RomRepresentationFacts Other, RomLogicalInspection Observation);

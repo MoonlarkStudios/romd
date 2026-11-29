@@ -526,7 +526,7 @@ public sealed class RomDiscMediaReferenceImportStoreTests
                 importCommands.Writes.ShouldBe(0);
                 await bootTransaction.CommitAsync(deadline.Token);
                 (await import).Value.ShouldBe(record);
-                importDb.Set<MediaReconciliationSubjectEntity>().Local.ShouldHaveSingleItem().RequestedVersion.ShouldBe(2);
+                importDb.Set<MediaReconciliationSubjectEntity>().Local.ShouldHaveSingleItem().RequestedVersion.ShouldBe(1);
                 await importTransaction.CommitAsync(deadline.Token);
             }
             else
@@ -552,12 +552,10 @@ public sealed class RomDiscMediaReferenceImportStoreTests
             var demand = await observer.Set<MediaReconciliationSubjectEntity>().SingleAsync();
             demand.SubjectKind.ShouldBe("LogicalRom");
             demand.SubjectId.ShouldBe(owner.RomId);
-            demand.RequestedVersion.ShouldBe(2);
+            demand.RequestedVersion.ShouldBe(1);
             demand.ConversionRequested.ShouldBeFalse();
-            var audit = await observer.Set<MediaReconciliationRequestEntity>().OrderBy(row => row.RequestedVersion).ToArrayAsync();
-            audit.Length.ShouldBe(2);
-            audit.ShouldContain(row => row.Id == inspectionId);
-            audit.All(row => row.JobId == demand.LatestJobId && row.Cause == "Facts" && !row.ConversionRequested).ShouldBeTrue();
+            var audit = await observer.Set<MediaReconciliationRequestEntity>().SingleAsync();
+            (audit.JobId == demand.LatestJobId && audit.Cause == "Facts" && !audit.ConversionRequested).ShouldBeTrue();
             (await observer.JobDispatches.CountAsync()).ShouldBe(1);
         }
         finally
@@ -588,7 +586,7 @@ public sealed class RomDiscMediaReferenceImportStoreTests
         await using (var transaction = await new EfUnitOfWork(seed).BeginTransactionAsync())
         {
             await StageCallerBootProtocolAsync(seed, owner, original, inspectionId, CancellationToken.None);
-            // Raw facts and reference changes each stage general demand in the same caller transaction.
+            // The reference change stages general demand in the same caller transaction.
             (await Store(seed).StageAsync(original, Body)).Value.ShouldBe(original);
             await transaction.CommitAsync();
         }
@@ -597,16 +595,16 @@ public sealed class RomDiscMediaReferenceImportStoreTests
         {
             var additional = Record(id: Guid.NewGuid(), crc: 0, logicalBytes: 131072);
             (await Store(db).StageAsync(additional, Body)).Value.ShouldBe(additional);
-            db.Set<MediaReconciliationSubjectEntity>().Local.ShouldHaveSingleItem().RequestedVersion.ShouldBe(3);
+            db.Set<MediaReconciliationSubjectEntity>().Local.ShouldHaveSingleItem().RequestedVersion.ShouldBe(2);
             var conflicting = Record(crc: 0, logicalBytes: 131072, media: RomDiscReferenceMedia.Dvd9);
             (await Store(db).StageAsync(conflicting, Body)).FirstError.ShouldBe(RomDiscMediaReferenceImportErrors.ConflictingIdentity());
-            db.Set<MediaReconciliationSubjectEntity>().Local.ShouldHaveSingleItem().RequestedVersion.ShouldBe(3);
+            db.Set<MediaReconciliationSubjectEntity>().Local.ShouldHaveSingleItem().RequestedVersion.ShouldBe(2);
             await transaction.RollbackAsync();
         }
         await using var observer = database.CreateContext();
         (await observer.RomDiscMediaReferences.SingleAsync()).ToDomain().ShouldBe(original);
         (await InspectionIdsAsync(observer)).ShouldHaveSingleItem().ShouldBe(inspectionId);
-        (await observer.Set<MediaReconciliationSubjectEntity>().SingleAsync()).RequestedVersion.ShouldBe(2);
+        (await observer.Set<MediaReconciliationSubjectEntity>().SingleAsync()).RequestedVersion.ShouldBe(1);
     }
 
     private static RomDiscMediaReferenceImportStore Store(RomdDbContext db) =>
@@ -644,7 +642,7 @@ public sealed class RomDiscMediaReferenceImportStoreTests
         var identity = new RomLogicalIdentity(record.LogicalBytes, Sha256.Parse(new string('a', 64)), record.Sha1, record.Md5, record.Crc32);
         var observation = new RomLogicalInspection(inspectionId, identity, "import-wakeup-structure/v1", boot.InspectorBuild,
             new DateTimeOffset(SubMillisecondTicks, TimeSpan.Zero), new byte[32], layout: boot);
-        (await new RomMediaObservationStore(db, new Romd.Persistence.Repositories.Reconciliation.MediaReconciliationRequests(db, TimeProvider.System))
+        (await new RomMediaObservationStore(db)
             .StageAsync(owner.RomId, owner.Retained, observation, ct)).IsError.ShouldBeFalse();
     }
 

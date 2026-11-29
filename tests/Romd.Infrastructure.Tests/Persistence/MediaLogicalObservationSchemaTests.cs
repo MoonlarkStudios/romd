@@ -49,9 +49,7 @@ public sealed class MediaLogicalObservationSchemaTests : IDisposable
         retained.Layout.ShouldBe(Boot);
         retained.Identity.ShouldBe(Identity);
         retained.SameObservation(observation).ShouldBeTrue();
-        var request = await db.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().SingleAsync();
-        request.Id.ShouldBe(observation.Id);
-        request.RequestedVersion.ShouldBe(1);
+        (await db.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().CountAsync()).ShouldBe(0);
         var graphs = await new MediaFactReader(db).ReadAsync([seed.Original.Id, seed.Chd.Id]);
         foreach (var graph in graphs.Values)
             graph.Verifications.ShouldHaveSingleItem().ObservedAt.ShouldBe(time);
@@ -80,8 +78,6 @@ public sealed class MediaLogicalObservationSchemaTests : IDisposable
         await MediaTestServices.CreateRomRepository(db).DeleteAsync(1);
         (await CountAsync(db, "LogicalInspections")).ShouldBe(0);
         (await CountAsync(db, "Ps2BootObservations")).ShouldBe(0);
-        // At-least-once work arguments survive for the worker to acknowledge; they do not pin media facts.
-        (await db.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().SingleAsync()).Id.ShouldBe(observation.Id);
         (await new MediaRepresentationCleanup(db).CollectAsync(10)).ShouldBe(1);
         (await db.Files.CountAsync()).ShouldBe(2);
     }
@@ -176,14 +172,7 @@ public sealed class MediaLogicalObservationSchemaTests : IDisposable
         var retained = (await MediaTestServices.CreateContentCatalog(db).FindByRomIdAsync(1)).ShouldNotBeNull().Inspections.ShouldHaveSingleItem();
         retained.Layout.ShouldBe(observation.Layout);
         (await CountAsync(db, "Ps2BootObservations")).ShouldBe(0);
-        var request = await db.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().SingleAsync();
-        request.Id.ShouldBe(observation.Id);
-        request.Cause.ShouldBe("Facts");
-        request.ConversionRequested.ShouldBeFalse();
-        var demand = await db.Set<Romd.Persistence.Entities.MediaReconciliationSubjectEntity>().SingleAsync();
-        demand.SubjectKind.ShouldBe("LogicalRom");
-        demand.SubjectId.ShouldBe(1);
-        demand.RequestedVersion.ShouldBe(1);
+        (await db.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().CountAsync()).ShouldBe(0);
     }
 
     [Fact]
@@ -195,7 +184,7 @@ public sealed class MediaLogicalObservationSchemaTests : IDisposable
         (await CountAsync(db, "LogicalInspections")).ShouldBe(0);
     }
 
-    private static RomMediaObservationStore Store(RomdDbContext db) => new(db, new Romd.Persistence.Repositories.Reconciliation.MediaReconciliationRequests(db, TimeProvider.System));
+    private static RomMediaObservationStore Store(RomdDbContext db) => new(db);
     private static RomLogicalInspection Observe(DateTimeOffset time) => new(Guid.NewGuid(), Identity, "fixture-structure/v1", "fixture-inspector", time, new byte[32], layout: Boot);
     private static RomRetainedMeasurement Retained(RomRepresentationFacts source) => new(source.Id, source.Outputs.Single().Id, source.FileId, source.Verifications.Single().Id);
     private static Task<int> CountAsync(RomdDbContext db, string table) => db.Database.SqlQueryRaw<int>(table switch

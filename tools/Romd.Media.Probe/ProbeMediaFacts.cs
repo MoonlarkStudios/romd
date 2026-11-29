@@ -38,7 +38,7 @@ internal static class ProbeMediaFacts
         return new(runtime, new MediaHostCapabilities(runtime, media, encodes: false), media.Kinds);
     }
     internal static IAuditContext Audit { get; } = new SystemAudit();
-    internal static RomMediaObservationStore Observations(RomdDbContext db) => new(db, new Romd.Persistence.Repositories.Reconciliation.MediaReconciliationRequests(db, TimeProvider.System));
+    internal static RomMediaObservationStore Observations(RomdDbContext db) => new(db);
     internal static RomMediaCreationStore Creations(RomdDbContext db) => new(db);
     internal static async Task<RomContentDescriptor> DescribeAsync(RomdDbContext db, int romId, CancellationToken ct) =>
         await MediaTestServices.CreateContentCatalog(db).FindByRomIdAsync(romId, ct) ?? throw new InvalidDataException("Qualified logical ROM no longer has a retained complete graph.");

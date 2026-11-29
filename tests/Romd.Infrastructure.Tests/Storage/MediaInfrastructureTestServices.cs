@@ -2,10 +2,13 @@ using Microsoft.Extensions.Logging.Abstractions;
 using System.Buffers.Binary;
 using ErrorOr;
 using Romd.Admin.Application.Hashing;
+using NSubstitute;
 using Romd.Admin.Application.Source.Rom;
+using Romd.Admin.Application.Source.Rom.Reconciliation;
 using Romd.Domain.Source.Rom;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Storage.Files;
+using Romd.Application.Common.Content;
 using Romd.Infrastructure.Realtime;
 using Romd.Infrastructure.Storage;
 using Romd.Persistence;
@@ -22,6 +25,15 @@ internal static partial class MediaInfrastructureTestServices
             () => new RomOriginalMediaIdentifier(rvz()),
             () => throw new NotSupportedException("This managed fixture has no native DVD assets."),
             () => throw new NotSupportedException("This managed fixture has no native CD assets.")), new RomPs2DvdEligibilityResolver(references));
+
+    /// <summary>The real import demand port over production kinds, without resident decoders or a media profile.</summary>
+    internal static IMediaReconciliationImportDemand ImportDemand(RomdDbContext db, TimeProvider clock)
+    {
+        var media = RomMediaPolicyComposition.Create();
+        var decision = new MediaReconciliationDecision(media.Kinds, media.Reconciliation, Substitute.For<IMediaHostCapabilities>(),
+            Substitute.For<IMediaReconciliationMediaProfile>());
+        return Romd.PostgreSql.TestSupport.MediaTestServices.CreateImportDemand(db, media.Kinds, decision, clock);
+    }
 
     internal sealed class EmptyReferences : IRomDiscMediaReferenceStore
     {

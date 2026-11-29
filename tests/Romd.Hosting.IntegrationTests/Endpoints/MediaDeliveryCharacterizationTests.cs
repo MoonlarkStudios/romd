@@ -857,7 +857,7 @@ public sealed class MediaDeliveryCharacterizationTests(MediaDeliveryCharacteriza
                 _ => null
             } : null;
             if (inspection is not null)
-                (await MediaTestServices.CreateObservationStore(db, TimeProvider.System).StageAsync(media.RomId,
+                (await MediaTestServices.CreateObservationStore(db).StageAsync(media.RomId,
                     new(graph.Id, graph.Outputs.Single().Id, graph.FileId, measurement.Id), inspection)).IsError.ShouldBeFalse();
 
             if (media.Stored == StoredAs.Original && media.Platform == "ps2")

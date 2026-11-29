@@ -100,7 +100,7 @@ public sealed class RomPs2CurrentReferenceAuthorityTests
         (await HistoricalRowsAsync(database, cached.Id)).ShouldBe(originalBytes);
         await using var observer = database.CreateContext();
         (await observer.Verifications.CountAsync()).ShouldBe(2);
-        (await observer.Set<Romd.Persistence.Entities.MediaReconciliationSubjectEntity>().SingleAsync()).RequestedVersion.ShouldBe(2);
+        (await observer.Set<Romd.Persistence.Entities.MediaReconciliationSubjectEntity>().SingleAsync()).RequestedVersion.ShouldBe(1);
         (await observer.Set<RomDiscMediaReferenceEntity>().CountAsync()).ShouldBe(2);
     }
 
@@ -133,7 +133,7 @@ public sealed class RomPs2CurrentReferenceAuthorityTests
         (await new RomRetainedLogicalInspectionReader(observer, database.CreateOptions()).ReadAsync(cached.Id))
             .Value.ShouldNotBeNull().Observation.SameObservation(cached).ShouldBeTrue();
         (await observer.Verifications.CountAsync()).ShouldBe(2);
-        (await observer.Set<Romd.Persistence.Entities.MediaReconciliationSubjectEntity>().SingleAsync()).RequestedVersion.ShouldBe(2);
+        (await observer.Set<Romd.Persistence.Entities.MediaReconciliationSubjectEntity>().SingleAsync()).RequestedVersion.ShouldBe(1);
     }
 
     [Theory]
@@ -174,7 +174,7 @@ public sealed class RomPs2CurrentReferenceAuthorityTests
         await using var observer = database.CreateContext();
         (await observer.Set<RomDiscMediaReferenceEntity>().CountAsync()).ShouldBe(2);
         (await observer.Verifications.CountAsync()).ShouldBe(2);
-        (await observer.Set<Romd.Persistence.Entities.MediaReconciliationSubjectEntity>().SingleAsync()).RequestedVersion.ShouldBe(2);
+        (await observer.Set<Romd.Persistence.Entities.MediaReconciliationSubjectEntity>().SingleAsync()).RequestedVersion.ShouldBe(1);
     }
 
     [Fact]
@@ -204,7 +204,7 @@ public sealed class RomPs2CurrentReferenceAuthorityTests
         await using var observer = database.CreateContext();
         (await observer.Set<RomDiscMediaReferenceEntity>().CountAsync()).ShouldBe(2);
         (await observer.Verifications.CountAsync()).ShouldBe(2);
-        (await observer.Set<Romd.Persistence.Entities.MediaReconciliationSubjectEntity>().SingleAsync()).RequestedVersion.ShouldBe(2);
+        (await observer.Set<Romd.Persistence.Entities.MediaReconciliationSubjectEntity>().SingleAsync()).RequestedVersion.ShouldBe(1);
     }
 
     private static RomPs2CurrentReferenceAuthority Authority(RomdDbContext context) =>

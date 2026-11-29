@@ -398,7 +398,7 @@ internal static class ConvergenceChecks
                 var roms = Romd.PostgreSql.TestSupport.MediaTestServices.CreateRomRepository(db);
                 var existing = await roms.GetBySha1Async(prepared.Hashes.Sha1, ct);
                 var publisher = new RomRepresentationPublisher(Files(db), new EfUnitOfWork(db), roms, Policies, Encodings,
-                    new FileMutationLock(db), null, new MediaFactPublisher(db), ProbeMediaFacts.Observations(db), ProbeMediaFacts.Creations(db), ProbeMediaFacts.Audit, TimeProvider.System, new Romd.Persistence.Repositories.Reconciliation.MediaReconciliationRequests(db, TimeProvider.System), Romd.PostgreSql.TestSupport.MediaTestServices.CreatePs2Authority(db));
+                    new FileMutationLock(db), null, new MediaFactPublisher(db), ProbeMediaFacts.Observations(db), ProbeMediaFacts.Creations(db), ProbeMediaFacts.Audit, TimeProvider.System, _executionServices.ImportDemand(db), Romd.PostgreSql.TestSupport.MediaTestServices.CreatePs2Authority(db));
                 var published = await publisher.PublishAsync(prepared, existing, true, (_, _, token) =>
                     { token.ThrowIfCancellationRequested(); return Task.CompletedTask; }, _ => null, ct);
                 Check.That(!published.IsError, "production publication: " + string.Join(",", (published.IsError ? published.Errors : []).Select(error => error.Code)));

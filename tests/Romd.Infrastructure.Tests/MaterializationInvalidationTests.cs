@@ -607,7 +607,7 @@ public sealed class MaterializationInvalidationTests
         facts.CreateLogicalAsync(Arg.Any<string>(), Arg.Any<RomLogicalIdentity>(), Arg.Any<Guid>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>()).Returns(5);
         var publisher = new RomRepresentationPublisher(fileStorage, unitOfWork, romRepository, TestRomMediaPolicies.Create(),
             Romd.Infrastructure.Storage.RomEncodingComposition.CreateRegistry(), Substitute.For<IFileMutationLock>(), null, facts,
-            Substitute.For<IRomMediaObservationStore>(), Substitute.For<IRomMediaCreationStore>(), new Romd.Infrastructure.Jobs.JobAuditContext(), TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationRequests>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
+            Substitute.For<IRomMediaObservationStore>(), Substitute.For<IRomMediaCreationStore>(), new Romd.Infrastructure.Jobs.JobAuditContext(), TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationImportDemand>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
         unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(transaction);
         var handler = new IngestRomCommandHandler(
             romRepository,

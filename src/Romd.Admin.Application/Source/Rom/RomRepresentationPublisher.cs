@@ -17,7 +17,7 @@ public sealed class RomRepresentationPublisher
     private readonly IRomRepository _roms;
     private readonly IJobItemRepository? _outcomes;
     private readonly IFileMutationLock _fileLocks;
-    private readonly IMediaReconciliationRequests _requests;
+    private readonly IMediaReconciliationImportDemand _imports;
     private readonly RomMediaPolicyRegistry _policies;
     private readonly RomEncodingRegistry _encodings;
     private readonly RomRepresentationWriter _writer;
@@ -29,14 +29,14 @@ public sealed class RomRepresentationPublisher
     public RomRepresentationPublisher(IFileStorageService files, IUnitOfWork work, IRomRepository roms,
         RomMediaPolicyRegistry policies, RomEncodingRegistry encodings, IFileMutationLock fileLocks, IJobItemRepository? outcomes,
         IMediaFactPublisher facts, IRomMediaObservationStore observations, IRomMediaCreationStore creations, IAuditContext audit, TimeProvider clock,
-        IMediaReconciliationRequests requests, IRomPs2CurrentReferenceAuthority ps2Authority)
+        IMediaReconciliationImportDemand imports, IRomPs2CurrentReferenceAuthority ps2Authority)
     {
         _files = files;
         _work = work;
         _roms = roms;
         _outcomes = outcomes;
         _fileLocks = fileLocks;
-        _requests = requests;
+        _imports = imports;
         _policies = policies;
         _encodings = encodings;
         _writer = new(roms, work, observations, creations);
@@ -182,10 +182,11 @@ public sealed class RomRepresentationPublisher
                 throw new InvalidOperationException("Publication did not retain a preferred logical output.");
             await apply(rom, representationChanged, ct);
             await _work.FlushAsync(ct);
-            // Every admitted publication can change retained ownership even when its physical observation was deduplicated.
-            // Policy, decoder readiness and source selection belong to the worker, after this transaction commits.
+            // Every admitted publication can change retained ownership even when its physical observation was deduplicated, so it
+            // makes one demand decision: join active subject work, otherwise stage demand unless the locked facts settle kind-ineligible
+            // with no media-kind candidate. Source capture, decoder readiness and media work stay with the job after this commits.
             Guid? actor = _audit.IsSystem ? null : _audit.ActorId;
-            var accepted = await _requests.StageSubjectAsync(new(Guid.NewGuid(), new MediaReconciliationSubject.LogicalRom(rom.Id), false,
+            var accepted = await _imports.StageAsync(new(Guid.NewGuid(), new MediaReconciliationSubject.LogicalRom(rom.Id), false,
                 MediaReconciliationCause.Import, actor, null), ct);
             if (accepted.IsError)
             {

@@ -127,9 +127,16 @@ descriptor/playlist dependencies can also force original projection. See
 ## Import and reconciliation
 
 `RomPreparationService` independently measures input before catalog matching and
-publication. `RomRepresentationPublisher` atomically records facts, ownership,
-preference, the upload outcome and `Import` subject demand with
-`conversionRequested: false`. Input is available before optional conversion.
+publication. Identity preparation records a null-layout `identity-prescreen/v1`
+observation when `MediaLayoutPrescreen` proves that no supervised probe can
+observe a layout in content of at least the inspection minimum; other identity
+files keep reconciliation inspection. `RomRepresentationPublisher` atomically
+records facts, ownership, preference and the upload outcome, then makes one
+`Import` demand decision with `conversionRequested: false` through the worker's
+`IMediaReconciliationImportDemand`. Under the subject lock it joins non-terminal
+work, and otherwise stages demand unless the locked decision settles
+`kind-ineligible` with no media-kind candidate. It never takes the catalog
+topology fence. Input is available before optional conversion.
 CD completeness can emerge across uploads, including a single uploaded CHD.
 
 The unified reconciliation family consumes desired policy, scoped holdings and

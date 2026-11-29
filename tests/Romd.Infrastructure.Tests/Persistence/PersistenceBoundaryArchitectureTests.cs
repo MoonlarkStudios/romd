@@ -241,7 +241,7 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/Reconciliation/MediaReconciliationExecution.cs", "MediaReconciliationExecution", "ReadAttemptOutcomeAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/Reconciliation/MediaReconciliationRequests.Control.cs", "MediaReconciliationRequests", "StageCancellationAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/Reconciliation/MediaReconciliationRequests.cs", "MediaReconciliationRequests", "LockRequestAsync", "ExecuteSqlInterpolatedAsync"),
-        Sql(Persistence + "Repositories/Reconciliation/MediaReconciliationRequests.cs", "MediaReconciliationRequests", "StageSubjectCoreAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/Reconciliation/MediaReconciliationRequests.cs", "MediaReconciliationRequests", "LockSubjectAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/Reconciliation/MediaReconciliationSelections.cs", "MediaReconciliationSelections", "AdvanceAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/Reconciliation/MediaReconciliationSelections.cs", "MediaReconciliationSelections", "CountsAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/Reconciliation/MediaReconciliationSelections.cs", "MediaReconciliationSelections", "FinishAsync", "ExecuteSqlInterpolatedAsync"),

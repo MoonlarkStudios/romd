@@ -7,7 +7,6 @@ using Romd.Admin.Application.Storage.Files;
 using Romd.Application.Common.Content;
 using Romd.Application.Common.Security;
 using Romd.Domain.Hashing;
-using Romd.Domain.Jobs;
 using Romd.Domain.Source.Rom;
 using Romd.Domain.Storage;
 using Shouldly;
@@ -37,6 +36,19 @@ public sealed class RomPublicationRecipeTests
         demand.SelectionJobId.ShouldBeNull();
         fixture.Events.IndexOf("flush").ShouldBeLessThan(fixture.Events.IndexOf("request"));
         fixture.Events.IndexOf("request").ShouldBeLessThan(fixture.Events.IndexOf("commit"));
+    }
+
+    [Fact]
+    public async Task PublishAsync_ImportDemandRefused_RollsBackWithoutCommittingFactsOrOutcome()
+    {
+        var fixture = new Fixture(Prepared(RomRepresentationEncoding.Identity, false), SharedRecipes());
+        fixture.DemandResult = Error.Conflict("MediaReconciliation.Cancelling", "stopping");
+
+        (await fixture.PublishAsync()).FirstError.Code.ShouldBe("MediaReconciliation.Cancelling");
+
+        fixture.Events.ShouldContain("request");
+        fixture.Events.ShouldNotContain("commit");
+        fixture.Events.ShouldContain("rollback");
     }
 
     [Fact]
@@ -150,11 +162,12 @@ public sealed class RomPublicationRecipeTests
     {
         public readonly IRomRepository Roms = Substitute.For<IRomRepository>();
         public readonly IMediaFactPublisher Facts = Substitute.For<IMediaFactPublisher>();
-        public readonly IMediaReconciliationRequests Intents = Substitute.For<IMediaReconciliationRequests>();
+        public readonly IMediaReconciliationImportDemand Intents = Substitute.For<IMediaReconciliationImportDemand>();
         public readonly IAuditContext Audit = Substitute.For<IAuditContext>();
         public readonly Guid Actor = Guid.Parse("12345678-1111-2222-3333-123456789012");
         public readonly List<string> Events = [];
         public MediaReconciliationDemand? Captured;
+        public ErrorOr<Success> DemandResult = Result.Success;
         private readonly RomRepresentationPublisher publisher;
         private readonly PreparedRom.WholeFile prepared;
         private readonly RomFile? existing;
@@ -189,12 +202,12 @@ public sealed class RomPublicationRecipeTests
             Roms.When(port => port.SetPreferredRepresentationStagedAsync(7, 103, Arg.Any<CancellationToken>())).Do(_ => { Events.Add("prefer"); current = Rom(3); });
             Roms.When(port => port.ReleaseRepresentationsStagedAsync(7, Arg.Any<IReadOnlyList<int>>(), Arg.Any<CancellationToken>())).Do(_ => Events.Add("release"));
             transaction.When(port => port.CommitAsync(Arg.Any<CancellationToken>())).Do(_ => Events.Add("commit"));
-            Intents.StageSubjectAsync(Arg.Any<MediaReconciliationDemand>(), Arg.Any<CancellationToken>()).Returns(call =>
+            transaction.When(port => port.RollbackAsync(Arg.Any<CancellationToken>())).Do(_ => Events.Add("rollback"));
+            Intents.StageAsync(Arg.Any<MediaReconciliationDemand>(), Arg.Any<CancellationToken>()).Returns(call =>
             {
                 Events.Add("request");
                 Captured = call.Arg<MediaReconciliationDemand>();
-                var job = MediaReconciliationJob.Create(Guid.NewGuid(), new MediaReconciliationRequest.SubjectWork(Captured.Subject), "subject", null, Captured.ActorId, DateTimeOffset.UtcNow);
-                return Task.FromResult<ErrorOr<MediaReconciliationAcceptance>>(new MediaReconciliationAcceptance(job, true, false));
+                return Task.FromResult(DemandResult);
             });
             publisher = new(files, work, Roms, recipes, TestRomEncodings.Create(), Substitute.For<IFileMutationLock>(), null, Facts,
                 Substitute.For<IRomMediaObservationStore>(), Substitute.For<IRomMediaCreationStore>(), Audit, TimeProvider.System, Intents, Substitute.For<IRomPs2CurrentReferenceAuthority>());

@@ -797,7 +797,9 @@ authority. GameCube/Wii use `rvz-canonical/v1`, PS2 DVD uses
 An invalid kind or encoding registration fails startup.
 
 Import publication, newly retained observations and PS2 reference arrivals stage
-general subject demand in the same transaction as their facts. Acceptance
+general subject demand in the same transaction as their facts. An import whose
+locked facts settle `kind-ineligible` with no media-kind candidate, such as a
+cartridge whose bytes pass the identity prescreen, stages none and starts no job. Acceptance
 records intent; it does not choose a source, capture policy, pin files or run a
 codec. Read requests and API startup do not execute media work. The worker
 resolves the current facts and capabilities when processing demand. It verifies

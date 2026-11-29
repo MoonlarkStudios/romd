@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Romd.Application.Common.Configuration;
 using Romd.Admin.Application.Ingestion.Jobs;
+using Romd.Admin.Application.Source.Rom.Reconciliation;
 using Romd.Infrastructure;
 using Romd.Infrastructure.Jobs.Executors;
 using Romd.Infrastructure.Storage;
@@ -41,5 +42,12 @@ internal sealed class ReconciliationProbeServices : IAsyncDisposable
         provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
     public AsyncServiceScope CreateScope() => provider.CreateAsyncScope();
+    /// <summary>The worker's import demand decision over a caller-owned publication context.</summary>
+    public IMediaReconciliationImportDemand ImportDemand(RomdDbContext db)
+    {
+        using var scope = provider.CreateScope();
+        return PostgreSql.TestSupport.MediaTestServices.CreateImportDemand(db, scope.ServiceProvider.GetRequiredService<RomMediaComposition>().Kinds,
+            scope.ServiceProvider.GetRequiredService<MediaReconciliationDecision>(), TimeProvider.System);
+    }
     public ValueTask DisposeAsync() => provider.DisposeAsync();
 }

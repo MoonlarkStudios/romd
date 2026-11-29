@@ -266,7 +266,7 @@ internal static class ConvergenceRecoveryChecks
                         prepared.Eligibility.KoreanKeyPartitions == config.Fixture.KoreanKeyPartitions, "fixture expected layout and common-key indexes match actual inspection");
                 await using var db = environment.Context();
                 var publisher = new RomRepresentationPublisher(environment.Files(db), new EfUnitOfWork(db), Romd.PostgreSql.TestSupport.MediaTestServices.CreateRomRepository(db), environment.Policies,
-                    environment.Encodings, new FileMutationLock(db), null, new MediaFactPublisher(db), ProbeMediaFacts.Observations(db), ProbeMediaFacts.Creations(db), ProbeMediaFacts.Audit, TimeProvider.System, new Romd.Persistence.Repositories.Reconciliation.MediaReconciliationRequests(db, TimeProvider.System), Romd.PostgreSql.TestSupport.MediaTestServices.CreatePs2Authority(db));
+                    environment.Encodings, new FileMutationLock(db), null, new MediaFactPublisher(db), ProbeMediaFacts.Observations(db), ProbeMediaFacts.Creations(db), ProbeMediaFacts.Audit, TimeProvider.System, environment.ImportDemand(db), Romd.PostgreSql.TestSupport.MediaTestServices.CreatePs2Authority(db));
                 var published = await publisher.PublishAsync(prepared, null, true, (_, _, publishToken) =>
                     { publishToken.ThrowIfCancellationRequested(); return Task.CompletedTask; }, _ => null, token);
                 Check.That(!published.IsError, "production publication retains original and durable automatic intent");
@@ -804,6 +804,7 @@ internal static class ConvergenceRecoveryChecks
         public RomEncodingRegistry Encodings { get; } = RomEncodingComposition.CreateRegistry();
         public IContentAddressableStore Cas { get; }
         public MediaProcessingRuntime Runtime { get; }
+        public Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationImportDemand ImportDemand(RomdDbContext db) => executionServices.ImportDemand(db);
         public LocalTempFileFactory Staging { get; }
         public CapturingSupervisor Supervisor { get; }
         public RvzVerifier Verifier { get; }
