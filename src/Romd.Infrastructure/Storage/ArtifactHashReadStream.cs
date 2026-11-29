@@ -21,6 +21,14 @@ internal sealed class ArtifactHashReadStream : Stream
         _hashing = CreateHashingStream();
     }
 
+    /// <summary>Carries checksums that the copy writing these exact bytes measured; reads pass through unhashed.</summary>
+    public ArtifactHashReadStream(Stream source, ContentHash copied, long size)
+    {
+        _source = source;
+        Hashes = copied;
+        MeasuredSize = size;
+    }
+
     public ContentHash? Hashes { get; private set; }
     public long? MeasuredSize { get; private set; }
     public override bool CanRead => _source.CanRead;
