@@ -38,9 +38,10 @@ Eight previously optional probes now run on every PR, main push and reusable
 release verification:
 
 - Two real nginx streaming probes exercise both shipped ingress templates:
-  bounded backpressure, no VFS disk spooling, ranges, conditional reads,
-  encoded paths and replacement of forged forwarding headers. A buffered
-  control must spool, proving the test can detect buffering regressions.
+  bounded backpressure, no VFS, grant-download or CD-archive disk spooling,
+  ranges, conditional reads, encoded paths and replacement of forged
+  forwarding headers. A buffered control must spool, proving the test can
+  detect buffering regressions.
 - Two nginx HTTPS endpoint probes check the actual application behind the
   shipped template, certificate validation, authentication and revocation,
   including a real rclone client.

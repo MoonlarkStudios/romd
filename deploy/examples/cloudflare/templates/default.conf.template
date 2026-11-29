@@ -72,8 +72,24 @@ server {
     proxy_set_header X-Forwarded-Proto https;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $romd_connection_upgrade;
+    # API JSON only; nginx also compresses text/html. Downloads and VFS reads stay byte-exact.
+    gzip on;
+    gzip_vary on;
+    gzip_types application/json application/problem+json;
+    # Large downloads stream to the client instead of staging in nginx temporary files.
+    location /delivery/ {
+        proxy_buffering off;
+        gzip off;
+        proxy_pass $romd_upstream$request_uri;
+    }
+    location ~ ^/api/releases/[^/]+/cd-archive(/|$) {
+        proxy_buffering off;
+        gzip off;
+        proxy_pass $romd_upstream$request_uri;
+    }
     location /vfs/ {
         proxy_buffering off;
+        gzip off;
         proxy_pass $romd_upstream$request_uri;
     }
     location / { proxy_pass $romd_upstream$request_uri; }

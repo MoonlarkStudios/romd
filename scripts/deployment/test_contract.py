@@ -1450,20 +1450,30 @@ docker() {
         config['services']['romd-admin']['environment']['Romd__ForwardedHeaders__KnownProxies__0'] = '192.0.2.0/24'
         self.assertTrue(validate(config))
 
-    def test_vfs_ingress_streams_responses_without_changing_other_routes(self):
-        for example in ('https', 'cloudflare'):
-            with self.subTest(example=example):
-                template = (ROOT / f'deploy/examples/{example}/templates/default.conf.template').read_text()
-                # VFS must inherit the server's headers/timeouts and preserve the
-                # original escaped URI; rewriting it can change ROM filenames.
-                locations = re.findall(r'location\s+(\S+)\s*\{([^{}]*)\}', template)
-                self.assertEqual({'/', '/vfs/'}, {path for path, _ in locations})
+    def test_streamed_ingress_routes_skip_buffering_and_compression_without_changing_other_routes(self):
+        streamed = {'/delivery/', '~ ^/api/releases/[^/]+/cd-archive(/|$)', '/vfs/'}
+        for template_path, tls in (('deploy/ingress/templates', True), ('deploy/examples/https/templates', True),
+                                   ('deploy/examples/cloudflare/templates', False)):
+            with self.subTest(template=template_path):
+                template = (ROOT / template_path / 'default.conf.template').read_text()
+                # Streamed routes must inherit the server's headers/timeouts and preserve
+                # the original escaped URI; rewriting it can change ROM filenames.
+                locations = re.findall(r'location\s+((?:~\s+)?\S+)\s*\{([^{}]*)\}', template)
+                self.assertEqual(streamed | {'/'}, {path for path, _ in locations})
                 directives = {path: [line.strip() for line in body.split(';') if line.strip()]
                               for path, body in locations}
-                self.assertEqual(['proxy_buffering off', 'proxy_pass $romd_upstream$request_uri'],
-                                 directives['/vfs/'])
+                for path in streamed:
+                    self.assertEqual(['proxy_buffering off', 'gzip off', 'proxy_pass $romd_upstream$request_uri'],
+                                     directives[path], path)
                 self.assertEqual(['proxy_pass $romd_upstream$request_uri'], directives['/'])
-                self.assertEqual(1, template.count('proxy_buffering'))
+                self.assertEqual(len(streamed), template.count('proxy_buffering'))
+                # Only API JSON is compressed; binary responses keep their bytes and ranges.
+                self.assertEqual(['on', 'off', 'off', 'off'], re.findall(r'^\s*gzip\s+(\w+);', template, re.M))
+                self.assertEqual(['application/json application/problem+json'],
+                                 re.findall(r'^\s*gzip_types\s+([^;]+);', template, re.M))
+                self.assertEqual(['on'], re.findall(r'^\s*gzip_vary\s+(\w+);', template, re.M))
+                # The Cloudflare listener is plain HTTP on the tunnel network.
+                self.assertEqual(['on'] if tls else [], re.findall(r'^\s*http2\s+(\w+);', template, re.M))
 
     def test_secrets_origins_and_player_boundary_are_validated(self):
         original = render()

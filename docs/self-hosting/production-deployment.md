@@ -380,11 +380,14 @@ over HTTPS.
 Verify portal login and console device authorization through your actual ingress.
 For ROMD Mount, also verify authenticated `PROPFIND`, `HEAD`, and ranged `GET`
 requests under `/vfs/`; preserve Authorization, Range, ETag, and Content-Range.
-Stream VFS responses to the client without proxy disk buffering. Both nginx
-examples disable response buffering specifically under `/vfs/`; this keeps slow
-mounted reads from staging large ROM responses in nginx temporary files. Other
-routes retain nginx's default response buffering. Keep the original escaped
-request URI when forwarding filenames containing spaces, percent signs or `#`.
+Stream VFS responses and downloads to the client without proxy disk buffering.
+The built-in ingress and both nginx examples disable response buffering under
+`/vfs/`, `/delivery/` and `/api/releases/{releaseId}/cd-archive`; this keeps slow
+mounted reads and multi-GB downloads from staging in nginx temporary files. Other
+routes retain nginx's default response buffering. The same templates compress
+JSON and problem+json API responses (nginx also compresses `text/html`), never
+those streamed routes, and offer HTTP/2 on their TLS listeners. Keep the original
+escaped request URI when forwarding filenames containing spaces, percent signs or `#`.
 For the shipped Compose stack, set `ROMD_VFS_ENABLED=true` in `.env`. The consumer
 host alone receives the VFS settings. Optional limits are `ROMD_VFS_MAX_REQUESTS`
 (default 8), `ROMD_VFS_MAX_REQUESTS_PER_USER` (default 4), and
