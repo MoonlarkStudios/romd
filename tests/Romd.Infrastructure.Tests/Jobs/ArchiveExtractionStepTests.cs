@@ -83,7 +83,7 @@ public sealed class ArchiveExtractionStepTests : IDisposable
 
         error.Message.ShouldContain("could not be safely extracted");
         File.Exists(source).ShouldBeTrue();
-        using var journal = await ArchiveExtractionJournal.OpenAsync(_workspace, _defaultLimits, default);
+        using var journal = await OpenJournalAsync();
         journal.ShouldNotBeNull().PublishedRoots.ShouldNotBeNull().ShouldBeEmpty();
     }
 
@@ -302,7 +302,8 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         string source = Path.Combine(_workspace, "game.zip");
         WriteZip(source, ("game.rom", IncompressibleBytes(128)));
         (await ArchiveExtractionJournal.CreateAsync(_workspace, _defaultLimits,
-            new ExtractionBudget(_defaultLimits, long.MaxValue, 1), [source], recordArchiveRoots: false, default)).Dispose();
+            new ExtractionBudget(_defaultLimits, long.MaxValue, 1), [source], recordArchiveRoots: false,
+            ArchiveExtractionJournal.DefaultMaxBytes, default)).Dispose();
         await File.AppendAllTextAsync(ArchiveExtractionJournal.PathFor(_workspace), record + "\n");
         await Should.ThrowAsync<JobPermanentFailureException>(() => CreateStep().ExtractRecursivelyAsync(_workspace, default));
         File.Exists(source).ShouldBeTrue();
@@ -400,7 +401,7 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         File.Exists(ArchiveExtractionJournal.PathFor(_workspace) + ".pending").ShouldBeFalse();
         // The converted journal kept the old worker's quota rather than rescanning the workspace:
         // each archive charged its output directory and one file.
-        using (var journal = await ArchiveExtractionJournal.OpenAsync(_workspace, _defaultLimits, default))
+        using (var journal = await OpenJournalAsync())
         {
             journal.ShouldNotBeNull().Next.ShouldBeNull();
             journal.RemainingEntries.ShouldBe(remainingEntries - 2 * 3);
@@ -443,6 +444,184 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         File.Exists(ArchiveExtractionJournal.PathFor(_workspace) + ".pending").ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task Extract_JournalReachingItsCap_CompactsAndCompletesWithPublishedRootsAndQuota()
+    {
+        var archives = WriteNestedArchives();
+        var lengths = new List<long>();
+
+        var published = await CreateStep(maxJournalBytes: SmallJournalBytes).ExtractRecursivelyAsync(_workspace, default,
+            (_, _) =>
+            {
+                lengths.Add(new FileInfo(JournalPath).Length);
+                return Task.CompletedTask;
+            }, recordArchiveRoots: true);
+        lengths.Add(new FileInfo(JournalPath).Length);
+
+        lengths.ShouldAllBe(length => length <= SmallJournalBytes);
+        lengths.Zip(lengths.Skip(1)).Count(pair => pair.Second < pair.First).ShouldBeGreaterThanOrEqualTo(2);
+        ShouldHaveExtracted(archives, published);
+        await ShouldHaveChargedAsync(archives);
+        File.Exists(JournalPath + ".pending").ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restart_AfterJournalCompaction_ResumesWithPublishedRootsAndQuota(bool interruptedCompactionLeftPendingHeader)
+    {
+        var archives = WriteNestedArchives();
+        long previousLength = 0;
+        await Should.ThrowAsync<IOException>(() => CreateStep(maxJournalBytes: SmallJournalBytes).ExtractRecursivelyAsync(
+            _workspace, default, (_, _) =>
+            {
+                long length = new FileInfo(JournalPath).Length;
+                if (length < previousLength)
+                    throw new IOException("Worker stopped after a compaction.");
+                previousLength = length;
+                return Task.CompletedTask;
+            }, recordArchiveRoots: true));
+        if (interruptedCompactionLeftPendingHeader)
+        {
+            byte[] log = await File.ReadAllBytesAsync(JournalPath);
+            await File.WriteAllBytesAsync(JournalPath + ".pending", log[..(log.Length / 2)]);
+        }
+
+        var published = await CreateStep(maxJournalBytes: SmallJournalBytes)
+            .ExtractRecursivelyAsync(_workspace, default, recordArchiveRoots: true);
+
+        ShouldHaveExtracted(archives, published);
+        await ShouldHaveChargedAsync(archives);
+    }
+
+    [Fact]
+    public async Task Journal_CompactionPreservesQueueTargetQuotaRootsAndCleanupAcrossRestarts()
+    {
+        string[] sources = [.. Enumerable.Range(0, 3).Select(index =>
+        {
+            string path = Path.Combine(_workspace, $"g{index}.zip");
+            File.WriteAllBytes(path, [(byte)index]);
+            return path;
+        })];
+        var nestedWriteTime = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        int targetCompactions = 0;
+        int completionCompactions = 0;
+        // Several caps move the compaction points across both record kinds.
+        for (long maxBytes = 2304; maxBytes <= 3328; maxBytes += 128)
+        {
+            File.Delete(JournalPath);
+            var journal = await ArchiveExtractionJournal.CreateAsync(_workspace, _defaultLimits,
+                new ExtractionBudget(_defaultLimits, long.MaxValue, sources.Length), sources, recordArchiveRoots: true,
+                maxBytes, default);
+            long previousLength = new FileInfo(JournalPath).Length;
+            try
+            {
+                while (journal.Next is { } head)
+                {
+                    string target = Path.ChangeExtension(head.Source, null);
+                    await journal.RecordTargetAsync(target, default);
+                    targetCompactions += await RestartAsync() ? 1 : 0;
+                    List<ArchiveExtractionWork> nested = head.Depth < NestingDepth
+                        ? [new(Path.Combine(target, "n.zip"), head.Depth + 1, 10, nestedWriteTime)]
+                        : [];
+                    await journal.RecordCompletionAsync(journal.RemainingEntries - 2, journal.RemainingBytes - 10, nested, default);
+                    completionCompactions += await RestartAsync() ? 1 : 0;
+                }
+                journal.PublishedRoots.ShouldNotBeNull().Count.ShouldBe(sources.Length);
+                journal.RemainingEntries.ShouldBe(
+                    _defaultLimits.MaxTotalEntries - sources.Length - 2L * NestingDepth * sources.Length);
+            }
+            finally
+            {
+                journal.Dispose();
+            }
+
+            // Reopens the journal as a restarted worker would and reports whether the last record compacted it.
+            async Task<bool> RestartAsync()
+            {
+                var expected = (journal.Next, journal.Cleanup, journal.RemainingEntries, journal.RemainingBytes,
+                    Roots: journal.PublishedRoots!.ToDictionary());
+                journal.Dispose();
+                journal = (await OpenJournalAsync(maxBytes)).ShouldNotBeNull();
+                journal.Next.ShouldBe(expected.Next);
+                journal.Cleanup.ShouldBe(expected.Cleanup);
+                journal.RemainingEntries.ShouldBe(expected.RemainingEntries);
+                journal.RemainingBytes.ShouldBe(expected.RemainingBytes);
+                journal.PublishedRoots.ShouldNotBeNull().ShouldBe(expected.Roots, ignoreOrder: true);
+                long length = new FileInfo(JournalPath).Length;
+                length.ShouldBeLessThanOrEqualTo(maxBytes);
+                bool compacted = length < previousLength;
+                previousLength = length;
+                return compacted;
+            }
+        }
+
+        targetCompactions.ShouldBeGreaterThan(0);
+        completionCompactions.ShouldBeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task Extract_StateLargerThanHalfTheJournalCap_FailsClosedBeforeExtraction()
+    {
+        var archives = WriteNestedArchives();
+
+        var error = await Should.ThrowAsync<JobPermanentFailureException>(
+            () => CreateStep(maxJournalBytes: 1024).ExtractRecursivelyAsync(_workspace, default));
+
+        error.Message.ShouldContain("size limit");
+        File.Exists(JournalPath).ShouldBeFalse();
+        Directory.GetDirectories(_workspace).ShouldBeEmpty();
+        Directory.EnumerateFiles(_workspace, "*.zip").Count().ShouldBe(archives.Count);
+    }
+
+    private const long SmallJournalBytes = 2560;
+    private const int NestingDepth = 7;
+
+    private string JournalPath => ArchiveExtractionJournal.PathFor(_workspace);
+
+    private sealed record NestedArchive(string Name, string RomPath, byte[] Rom, long ExtractedBytes);
+
+    /// <summary>
+    /// Top-level archives that each nest a chain of single archives down to one ROM, so the journal
+    /// grows with every level while its queue stays as wide as the top level.
+    /// </summary>
+    private List<NestedArchive> WriteNestedArchives(int count = 4) =>
+        [.. Enumerable.Range(0, count).Select(index =>
+        {
+            byte[] rom = IncompressibleBytes(64, index);
+            (string Name, byte[] Content) entry = ("rom.rom", rom);
+            long extractedBytes = rom.Length;
+            for (int level = 1; level < NestingDepth; level++)
+            {
+                entry = ("n.zip", ZipBytes(entry));
+                extractedBytes += entry.Content.Length;
+            }
+            WriteZip(Path.Combine(_workspace, $"g{index}.zip"), entry);
+            string romPath = Path.Combine([$"g{index}", .. Enumerable.Repeat("n", NestingDepth - 1), "rom.rom"]);
+            return new NestedArchive($"g{index}", romPath, rom, extractedBytes);
+        })];
+
+    private void ShouldHaveExtracted(List<NestedArchive> archives, IReadOnlyDictionary<string, string> published)
+    {
+        published.ShouldBe(archives.ToDictionary(archive => archive.Name + ".zip", archive => archive.Name), ignoreOrder: true);
+        foreach (var archive in archives)
+            File.ReadAllBytes(Path.Combine(_workspace, archive.RomPath)).ShouldBe(archive.Rom);
+        Directory.EnumerateFiles(_workspace, "*.zip", SearchOption.AllDirectories).ShouldBeEmpty();
+    }
+
+    /// <summary>Each archive charged its output directory and one file against the opening quota.</summary>
+    private async Task ShouldHaveChargedAsync(List<NestedArchive> archives)
+    {
+        using var journal = (await OpenJournalAsync(SmallJournalBytes)).ShouldNotBeNull();
+        journal.Next.ShouldBeNull();
+        journal.RemainingEntries.ShouldBe(_defaultLimits.MaxTotalEntries - archives.Count - 2L * NestingDepth * archives.Count);
+        journal.RemainingBytes.ShouldBe(
+            long.MaxValue - _defaultLimits.SpaceFloorBytes - archives.Sum(archive => archive.ExtractedBytes));
+    }
+
+    private Task<ArchiveExtractionJournal?> OpenJournalAsync(long maxBytes = ArchiveExtractionJournal.DefaultMaxBytes) =>
+        ArchiveExtractionJournal.OpenAsync(_workspace, _defaultLimits, maxBytes, default);
+
     /// <summary>The version 1 checkpoint shape, serialized as the previous worker wrote it.</summary>
     private sealed record VersionOneCheckpoint(
         int Version,
@@ -462,7 +641,8 @@ public sealed class ArchiveExtractionStepTests : IDisposable
     private async Task JournalCompletionAsync(string source, string target)
     {
         using var journal = await ArchiveExtractionJournal.CreateAsync(_workspace, _defaultLimits,
-            new ExtractionBudget(_defaultLimits, long.MaxValue, 3), [source], recordArchiveRoots: false, default);
+            new ExtractionBudget(_defaultLimits, long.MaxValue, 3), [source], recordArchiveRoots: false,
+            ArchiveExtractionJournal.DefaultMaxBytes, default);
         await journal.RecordTargetAsync(target, default);
         await journal.RecordCompletionAsync(journal.RemainingEntries, journal.RemainingBytes, [], default);
     }
@@ -485,7 +665,8 @@ public sealed class ArchiveExtractionStepTests : IDisposable
 
     private ArchiveExtractionStep CreateStep(
         ArchiveExtractionLimits? limits = null,
-        IArchiveExtractor? additionalExtractor = null)
+        IArchiveExtractor? additionalExtractor = null,
+        long maxJournalBytes = ArchiveExtractionJournal.DefaultMaxBytes)
     {
         IArchiveExtractor[] extractors = additionalExtractor is null
             ? [new ZipArchiveExtractor(), new SevenZipArchiveExtractor()]
@@ -494,19 +675,26 @@ public sealed class ArchiveExtractionStepTests : IDisposable
             new ArchiveExtractorResolver(extractors),
             _fileSystem,
             limits ?? _defaultLimits,
-            NullLogger<ArchiveExtractionStep>.Instance);
+            NullLogger<ArchiveExtractionStep>.Instance,
+            maxJournalBytes);
     }
 
-    private static void WriteZip(string path, params (string Name, byte[] Content)[] entries)
+    private static void WriteZip(string path, params (string Name, byte[] Content)[] entries) =>
+        File.WriteAllBytes(path, ZipBytes(entries));
+
+    private static byte[] ZipBytes(params (string Name, byte[] Content)[] entries)
     {
-        using var stream = File.Create(path);
-        using var archive = new ZipArchive(stream, ZipArchiveMode.Create);
-        foreach (var (name, content) in entries)
+        using var stream = new MemoryStream();
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
         {
-            var entry = archive.CreateEntry(name, CompressionLevel.Optimal);
-            using var entryStream = entry.Open();
-            entryStream.Write(content);
+            foreach (var (name, content) in entries)
+            {
+                var entry = archive.CreateEntry(name, CompressionLevel.Optimal);
+                using var entryStream = entry.Open();
+                entryStream.Write(content);
+            }
         }
+        return stream.ToArray();
     }
 
     private static byte[] IncompressibleBytes(int count, int seed = 42)

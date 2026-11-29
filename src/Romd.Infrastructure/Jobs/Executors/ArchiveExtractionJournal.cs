@@ -17,18 +17,20 @@ namespace Romd.Infrastructure.Jobs.Executors;
 /// worker death; fsync runs about once a second and when the queue drains, so this is not a
 /// power-loss guarantee. A version 1 checkpoint (one JSON document replaced at every
 /// transition) is validated by its own rules and converted to an equivalent header by atomic
-/// replacement before replay.
+/// replacement before replay. An append that would pass the size cap instead compacts the log
+/// the same way, into a header for the state that already includes that transition.
 /// </summary>
 internal sealed class ArchiveExtractionJournal : IDisposable
 {
     private const int CurrentVersion = 2;
     private const int VersionOne = 1;
-    private const long MaxJournalBytes = 64L * 1024 * 1024;
+    internal const long DefaultMaxBytes = 64L * 1024 * 1024;
     private static readonly TimeSpan SyncInterval = TimeSpan.FromSeconds(1);
     private static readonly JsonSerializerOptions SerializerOptions =
         new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
     private readonly ArchiveExtractionLimits _limits;
+    private readonly long _maxBytes;
     private readonly Queue<ArchiveExtractionWork> _pending = new();
     private readonly HashSet<string> _pendingSources = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string>? _publishedRoots;
@@ -36,10 +38,11 @@ internal sealed class ArchiveExtractionJournal : IDisposable
     private FileStream? _log;
     private long _lastSync;
 
-    private ArchiveExtractionJournal(Header header, ArchiveExtractionLimits limits)
+    private ArchiveExtractionJournal(Header header, ArchiveExtractionLimits limits, long maxBytes)
     {
         Workspace = header.Workspace;
         _limits = limits;
+        _maxBytes = maxBytes;
         RemainingEntries = header.RemainingEntries;
         RemainingBytes = header.RemainingBytes;
         if (header.PublishedRoots is { } roots)
@@ -47,8 +50,8 @@ internal sealed class ArchiveExtractionJournal : IDisposable
             ValidatePublishedRoots(Workspace, roots, limits);
             _publishedRoots = new Dictionary<string, string>(roots, StringComparer.Ordinal);
         }
-        // A header converted from version 1 may carry nested work, the head's chosen output
-        // path and an unfinished source cleanup.
+        // A header converted from version 1 or compacted may carry nested work, the head's chosen
+        // output path and an unfinished source cleanup.
         Enqueue(header.Archives, minimumDepth: 1, maximumDepth: int.MaxValue);
         if (header.Target is { } target)
             Apply(new TargetChosen(target));
@@ -80,28 +83,27 @@ internal sealed class ArchiveExtractionJournal : IDisposable
 
     internal static async Task<ArchiveExtractionJournal> CreateAsync(
         string workspace, ArchiveExtractionLimits limits, ExtractionBudget budget, IEnumerable<string> archives,
-        bool recordArchiveRoots, CancellationToken ct)
+        bool recordArchiveRoots, long maxBytes, CancellationToken ct)
     {
         var header = new Header(CurrentVersion, Path.GetFullPath(workspace), limits,
             budget.RemainingEntries, budget.RemainingBytes,
             recordArchiveRoots ? new Dictionary<string, string>(StringComparer.Ordinal) : null,
             archives.Select(path => ArchiveExtractionWork.Create(workspace, path, 1)).ToList());
-        await PublishHeaderAsync(PathFor(workspace), header, ct);
-        return await OpenAsync(workspace, limits, ct)
+        await PublishHeaderAsync(PathFor(workspace), header, maxBytes, ct);
+        return await OpenAsync(workspace, limits, maxBytes, ct)
             ?? throw new IOException("The extraction checkpoint disappeared after it was created.");
     }
 
     internal static async Task<ArchiveExtractionJournal?> OpenAsync(
-        string workspace, ArchiveExtractionLimits limits, CancellationToken ct)
+        string workspace, ArchiveExtractionLimits limits, long maxBytes, CancellationToken ct)
     {
         string path = PathFor(workspace);
         if (!File.Exists(path))
             return null;
-        // Unbuffered: every append reaches the operating system before it returns.
-        var log = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, bufferSize: 0);
+        var log = OpenLog(path);
         try
         {
-            if (log.Length > MaxJournalBytes)
+            if (log.Length > maxBytes)
                 throw new JobPermanentFailureException("The extraction checkpoint exceeds its size limit.");
             byte[] content = new byte[log.Length];
             await log.ReadExactlyAsync(content, ct);
@@ -111,11 +113,11 @@ internal sealed class ArchiveExtractionJournal : IDisposable
                 // A version 1 checkpoint is one JSON document without a line terminator.
                 var converted = VersionOneCheckpoint.Read(workspace, limits, content).ToHeader();
                 await log.DisposeAsync();
-                await PublishHeaderAsync(path, converted, ct);
-                return await OpenAsync(workspace, limits, ct)
+                await PublishHeaderAsync(path, converted, maxBytes, ct);
+                return await OpenAsync(workspace, limits, maxBytes, ct)
                     ?? throw new IOException("The extraction checkpoint disappeared after it was converted.");
             }
-            var journal = Replay(workspace, limits, content, headerLength, out int replayedLength);
+            var journal = Replay(workspace, limits, maxBytes, content, headerLength, out int replayedLength);
             // An unterminated final line is an append interrupted before its effect began.
             log.SetLength(replayedLength);
             log.Seek(0, SeekOrigin.End);
@@ -193,15 +195,15 @@ internal sealed class ArchiveExtractionJournal : IDisposable
     }
 
     private static ArchiveExtractionJournal Replay(
-        string workspace, ArchiveExtractionLimits limits, ReadOnlySpan<byte> content, int headerLength,
-        out int replayedLength)
+        string workspace, ArchiveExtractionLimits limits, long maxBytes, ReadOnlySpan<byte> content,
+        int headerLength, out int replayedLength)
     {
         var header = Parse<Header>(content[..headerLength]);
         if (header.Version != CurrentVersion || header.Workspace != Path.GetFullPath(workspace)
             || header.Limits != limits || header.Archives is null)
             throw new JobPermanentFailureException("The extraction checkpoint does not match this workspace or policy.");
         ValidateBudget(header.RemainingEntries, header.RemainingBytes, limits);
-        var journal = new ArchiveExtractionJournal(header, limits);
+        var journal = new ArchiveExtractionJournal(header, limits, maxBytes);
 
         replayedLength = headerLength + 1;
         for (int length; (length = content[replayedLength..].IndexOf((byte)'\n')) >= 0; replayedLength += length + 1)
@@ -252,12 +254,20 @@ internal sealed class ArchiveExtractionJournal : IDisposable
             throw new JobPermanentFailureException("The extraction checkpoint does not match this workspace or policy.");
     }
 
-    private static async Task PublishHeaderAsync(string path, Header header, CancellationToken ct)
+    // Unbuffered: every append reaches the operating system before it returns.
+    private static FileStream OpenLog(string path) =>
+        new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, bufferSize: 0);
+
+    private static async Task PublishHeaderAsync(string path, Header header, long maxBytes, CancellationToken ct)
     {
+        byte[] line = SerializeLine(header);
+        // Half the cap, so every compaction leaves room for at least as many appended bytes as it rewrote.
+        if (line.Length > maxBytes / 2)
+            throw new JobPermanentFailureException("The extraction checkpoint exceeds its size limit.");
         string temporary = path + ".pending";
         await using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            await stream.WriteAsync(SerializeLine(header), ct);
+            await stream.WriteAsync(line, ct);
             stream.Flush(flushToDisk: true);
         }
         ct.ThrowIfCancellationRequested();
@@ -267,11 +277,31 @@ internal sealed class ArchiveExtractionJournal : IDisposable
     private async Task AppendAsync(Transition transition, CancellationToken ct)
     {
         byte[] line = SerializeLine(transition);
-        if (_log!.Length + line.Length > MaxJournalBytes)
-            throw new JobPermanentFailureException("The extraction checkpoint exceeds its size limit.");
+        if (_log!.Length + line.Length > _maxBytes)
+        {
+            await CompactAsync(ct);
+            return;
+        }
         await _log.WriteAsync(line, ct);
         if (Stopwatch.GetElapsedTime(_lastSync) >= SyncInterval)
             Sync();
+    }
+
+    /// <summary>
+    /// Replaces the log with one header for the current state, which already includes the transition
+    /// being recorded. A crash before the rename leaves the old log, which lacks only that transition
+    /// and so authorizes none of its effects; after the rename the header carries it.
+    /// </summary>
+    private async Task CompactAsync(CancellationToken ct)
+    {
+        var header = new Header(CurrentVersion, Workspace, _limits, RemainingEntries, RemainingBytes, _publishedRoots,
+            [.. _pending], _nextTarget, Cleanup);
+        string path = PathFor(Workspace);
+        await _log!.DisposeAsync();
+        await PublishHeaderAsync(path, header, _maxBytes, ct);
+        _log = OpenLog(path);
+        _log.Seek(0, SeekOrigin.End);
+        _lastSync = Stopwatch.GetTimestamp();
     }
 
     private static void ValidateBudget(long remainingEntries, long remainingBytes, ArchiveExtractionLimits limits)
@@ -297,13 +327,8 @@ internal sealed class ArchiveExtractionJournal : IDisposable
             ValidateOutputPath(workspace, source, target, "The extraction checkpoint has an invalid published archive.");
     }
 
-    private static byte[] SerializeLine<T>(T value)
-    {
-        byte[] line = [.. JsonSerializer.SerializeToUtf8Bytes(value, SerializerOptions), (byte)'\n'];
-        if (line.Length > MaxJournalBytes)
-            throw new JobPermanentFailureException("The extraction checkpoint exceeds its size limit.");
-        return line;
-    }
+    private static byte[] SerializeLine<T>(T value) =>
+        [.. JsonSerializer.SerializeToUtf8Bytes(value, SerializerOptions), (byte)'\n'];
 
     private static T Parse<T>(ReadOnlySpan<byte> line) where T : class
     {

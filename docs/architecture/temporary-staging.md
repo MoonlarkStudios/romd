@@ -217,8 +217,14 @@ checkpoint (one JSON document from an older worker) is validated by its
 original rules under the workspace lock, then atomically replaced by an
 equivalent header that keeps its pending queue and depths, chosen output path,
 remaining quota, published roots and pending source cleanup, so an interrupted
-upload resumes instead of failing. Extraction progress
-checkpoints are throttled like ROM ingestion (every second or 50 archives).
+upload resumes instead of failing. The log is capped at 64 MiB: an append that
+would pass the cap instead compacts it into one equivalent header for the state
+including that transition, published by the same atomic replacement. A crash
+before the rename leaves the old log, which lacks only a transition whose effect
+has not started. The header may use at most half the cap, so state that fits a
+version 1 checkpoint keeps fitting; larger state fails closed. Extraction
+progress checkpoints are throttled like ROM ingestion (every second or 50
+archives).
 ZIP/7z support, decoder memory limits and move-source retention are described in
 [archive uploads and path imports](../features/archive-imports.md).
 No atomic provenance is invented for imports completed by older binaries.

@@ -29,17 +29,29 @@ public sealed class ArchiveExtractionStep
     private readonly IFileSystem _fileSystem;
     private readonly ArchiveExtractionLimits _limits;
     private readonly ILogger<ArchiveExtractionStep> _logger;
+    private readonly long _maxJournalBytes;
 
     public ArchiveExtractionStep(
         IArchiveExtractorResolver archiveResolver,
         IFileSystem fileSystem,
         ArchiveExtractionLimits limits,
         ILogger<ArchiveExtractionStep> logger)
+        : this(archiveResolver, fileSystem, limits, logger, ArchiveExtractionJournal.DefaultMaxBytes)
+    {
+    }
+
+    internal ArchiveExtractionStep(
+        IArchiveExtractorResolver archiveResolver,
+        IFileSystem fileSystem,
+        ArchiveExtractionLimits limits,
+        ILogger<ArchiveExtractionStep> logger,
+        long maxJournalBytes)
     {
         _archiveResolver = archiveResolver;
         _fileSystem = fileSystem;
         _limits = limits;
         _logger = logger;
+        _maxJournalBytes = maxJournalBytes;
     }
 
     public async Task<IReadOnlyDictionary<string, string>> ExtractRecursivelyAsync(string directory, CancellationToken ct,
@@ -47,7 +59,7 @@ public sealed class ArchiveExtractionStep
     {
         directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         long availableBytes = _fileSystem.DriveInfo.New(directory).AvailableFreeSpace;
-        using var journal = await ArchiveExtractionJournal.OpenAsync(directory, _limits, ct)
+        using var journal = await ArchiveExtractionJournal.OpenAsync(directory, _limits, _maxJournalBytes, ct)
             ?? await CreateJournalAsync(directory, availableBytes, recordArchiveRoots, ct);
 
         // Publication was recorded before unlinking the source. Finish an interrupted unlink
@@ -95,7 +107,8 @@ public sealed class ArchiveExtractionStep
     {
         (long stagedEntryCount, List<string> archives) = ScanStagedWorkspace(directory);
         var initialBudget = new ExtractionBudget(_limits, availableBytes, stagedEntryCount);
-        return ArchiveExtractionJournal.CreateAsync(directory, _limits, initialBudget, archives, recordArchiveRoots, ct);
+        return ArchiveExtractionJournal.CreateAsync(
+            directory, _limits, initialBudget, archives, recordArchiveRoots, _maxJournalBytes, ct);
     }
 
     private async Task ExtractArchiveAsync(
