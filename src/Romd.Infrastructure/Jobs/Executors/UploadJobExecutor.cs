@@ -147,11 +147,20 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                     string manifestPath = ImportManifest.PathForWorkspace(workDirectory);
                     var manifest = job.ImportMove ? await ImportManifest.ReadAsync(manifestPath, token) : null;
                     bool serverMove = manifest is { Version: ImportManifest.CurrentVersion, ServerFolder: true };
+                    int archivesStarted = 0;
+                    var sinceSave = Stopwatch.StartNew();
                     var archiveRoots = await _extraction.ExtractRecursivelyAsync(workDirectory, token, async (path, updateToken) =>
                     {
                         await extractionGate.WaitAsync(updateToken);
                         try
-                        { job.SetCurrentItem(path); await CheckpointExtractionAsync(updateToken); }
+                        {
+                            job.SetCurrentItem(path);
+                            if (++archivesStarted % _progressSaveInterval == 0 || sinceSave.Elapsed >= TimeSpan.FromSeconds(1))
+                            {
+                                await CheckpointExtractionAsync(updateToken);
+                                sinceSave.Restart();
+                            }
+                        }
                         finally { extractionGate.Release(); }
                     }, recordArchiveRoots: serverMove);
                     if (serverMove)
