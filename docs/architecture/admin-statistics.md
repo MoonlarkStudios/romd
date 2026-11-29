@@ -75,6 +75,9 @@ measure plans again before adding automatic maintenance to ingestion.
 The dispatcher coalesces identical statistics signals within a claimed outbox
 batch only after a successful send. Every durable event is still acknowledged
 individually; failed deliveries and later batches remain eligible to notify.
+ROM ingest stages its statistics signals coalesced: it reuses an unclaimed,
+claimable signal of the same type and holds that row locked until its own
+commit, so the relay cannot claim it early, and inserts a new row otherwise.
 The browser groups statistics invalidations into fixed five-second windows,
 retains pending invalidations while a request is running, and propagates query
 cancellation to HTTP. A continuous import therefore does not continually cancel

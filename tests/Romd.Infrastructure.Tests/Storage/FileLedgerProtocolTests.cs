@@ -453,6 +453,9 @@ public sealed class FileLedgerProtocolTests(ITestOutputHelper output) : IAsyncLi
         }
         int preferredBefore = alreadyPreferred ? target.OutputId : originalGraph.OutputId;
         var proofsBefore = await db.Verifications.Select(row => row.Id).ToListAsync(ct);
+        // The relay delivered earlier signals, so this publication cannot coalesce onto a pending one.
+        await db.AdminRealtimeOutboxEvents.ExecuteUpdateAsync(setters => setters
+            .SetProperty(row => row.ProcessedAtUtc, DateTimeOffset.UtcNow), ct);
         int storageEventsBefore = await db.AdminRealtimeOutboxEvents.CountAsync(row => row.EventType == AdminRealtimeEventTypes.StorageStatsChanged, ct);
         int eventsBefore = await db.AdminRealtimeOutboxEvents.CountAsync(ct);
         var preparation = Substitute.For<IRomPreparationService>();

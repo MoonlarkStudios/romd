@@ -284,8 +284,8 @@ public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, 
 
     private async Task EnqueueStatsChangedAsync(CancellationToken ct)
     {
-        await _outbox.EnqueueAsync(AdminRealtimeEventTypes.StorageStatsChanged, ct);
-        await _outbox.EnqueueAsync(AdminRealtimeEventTypes.CoverageStatsChanged, ct);
-        await _outbox.EnqueueAsync(AdminRealtimeEventTypes.HealthStatsChanged, ct);
+        await _outbox.EnqueueCoalescedAsync(AdminRealtimeEventTypes.StorageStatsChanged, ct);
+        await _outbox.EnqueueCoalescedAsync(AdminRealtimeEventTypes.CoverageStatsChanged, ct);
+        await _outbox.EnqueueCoalescedAsync(AdminRealtimeEventTypes.HealthStatsChanged, ct);
     }
 }

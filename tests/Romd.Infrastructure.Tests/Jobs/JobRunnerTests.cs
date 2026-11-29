@@ -515,6 +515,9 @@ public sealed class JobRunnerTests
         public Task EnqueueAsync(string eventType, CancellationToken ct = default)
             => throw new InvalidOperationException("outbox unavailable");
 
+        public Task EnqueueCoalescedAsync(string eventType, CancellationToken ct = default)
+            => throw new InvalidOperationException("outbox unavailable");
+
         public Task EnqueueAsync<TPayload>(string eventType, TPayload payload, CancellationToken ct = default)
             => throw new InvalidOperationException("outbox unavailable");
 

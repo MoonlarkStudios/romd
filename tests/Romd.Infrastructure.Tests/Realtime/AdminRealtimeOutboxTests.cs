@@ -150,6 +150,124 @@ public sealed class AdminRealtimeOutboxTests : IDisposable
     }
 
     [Fact]
+    public async Task EnqueueCoalescedAsync_NoPendingSignal_InsertsRowThatCommitsOrRollsBackWithCaller()
+    {
+        await using var db = CreateDb();
+        var outbox = new AdminRealtimeOutbox(db, _timeProvider);
+
+        await using (var rolledBack = await db.Database.BeginTransactionAsync())
+        {
+            await outbox.EnqueueCoalescedAsync(AdminRealtimeEventTypes.StorageStatsChanged);
+            await rolledBack.RollbackAsync();
+        }
+        (await db.AdminRealtimeOutboxEvents.CountAsync()).ShouldBe(0);
+
+        await using (var committed = await db.Database.BeginTransactionAsync())
+        {
+            await outbox.EnqueueCoalescedAsync(AdminRealtimeEventTypes.StorageStatsChanged);
+            await committed.CommitAsync();
+        }
+
+        var row = await db.AdminRealtimeOutboxEvents.SingleAsync();
+        row.EventType.ShouldBe(AdminRealtimeEventTypes.StorageStatsChanged);
+        row.PayloadJson.ShouldBe("{}");
+        row.SchemaVersion.ShouldBe(AdminRealtimeSchemaVersions.Initial);
+        row.CreatedAtUtc.ShouldBe(Now);
+        row.AvailableAtUtc.ShouldBe(Now);
+        row.ProcessedAtUtc.ShouldBeNull();
+        row.ClaimId.ShouldBeNull();
+        row.Attempts.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task EnqueueCoalescedAsync_WithoutCallerTransaction_Throws()
+    {
+        await using var db = CreateDb();
+        var outbox = new AdminRealtimeOutbox(db, _timeProvider);
+
+        await Should.ThrowAsync<InvalidOperationException>(
+            () => outbox.EnqueueCoalescedAsync(AdminRealtimeEventTypes.StorageStatsChanged));
+
+        (await db.AdminRealtimeOutboxEvents.CountAsync()).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task EnqueueCoalescedAsync_UnclaimedPendingSignal_ReusesItAndDelaysClaimUntilCommit()
+    {
+        await using var db = CreateDb();
+        var outbox = new AdminRealtimeOutbox(db, _timeProvider);
+        await EnqueueAndSaveAsync(outbox, db, AdminRealtimeEventTypes.StorageStatsChanged);
+        await EnqueueAndSaveAsync(outbox, db, AdminRealtimeEventTypes.CoverageStatsChanged);
+        await using var relayDb = CreateDb();
+        var relay = new AdminRealtimeOutbox(relayDb, _timeProvider);
+        Task<IReadOnlyList<AdminRealtimeOutboxMessage>> claim;
+
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                await outbox.EnqueueCoalescedAsync(AdminRealtimeEventTypes.StorageStatsChanged);
+            }
+
+            claim = relay.ClaimPendingAsync(10, TimeSpan.FromMinutes(1));
+            // The reused signal must not be delivered before the mutation it covers commits.
+            (await Task.WhenAny(claim, Task.Delay(TimeSpan.FromMilliseconds(500)))).ShouldNotBe(claim);
+            await transaction.CommitAsync();
+        }
+
+        (await claim).Select(message => message.EventType).ShouldBe([
+            AdminRealtimeEventTypes.StorageStatsChanged,
+            AdminRealtimeEventTypes.CoverageStatsChanged
+        ]);
+        (await db.AdminRealtimeOutboxEvents.CountAsync()).ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task EnqueueCoalescedAsync_PendingSignalClaimedOrFailed_InsertsNewSignal()
+    {
+        await using var db = CreateDb();
+        var outbox = new AdminRealtimeOutbox(db, _timeProvider);
+        await EnqueueAndSaveAsync(outbox, db, AdminRealtimeEventTypes.HealthStatsChanged);
+        await EnqueueAndSaveAsync(outbox, db, AdminRealtimeEventTypes.HealthStatsChanged);
+        var claimed = await outbox.ClaimPendingAsync(10, TimeSpan.FromMinutes(1));
+        await outbox.MarkFailedAsync(claimed[1].Id, "SignalR unavailable", TimeSpan.FromSeconds(30));
+
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            await outbox.EnqueueCoalescedAsync(AdminRealtimeEventTypes.HealthStatsChanged);
+            await transaction.CommitAsync();
+        }
+
+        var inserted = await db.AdminRealtimeOutboxEvents.SingleAsync(row => row.Attempts == 0);
+        inserted.EventType.ShouldBe(AdminRealtimeEventTypes.HealthStatsChanged);
+        inserted.AvailableAtUtc.ShouldBe(Now);
+        (await db.AdminRealtimeOutboxEvents.CountAsync()).ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task EnqueueCoalescedAsync_ConcurrentWriterHoldsPendingSignal_InsertsWithoutWaiting()
+    {
+        await using var firstDb = CreateDb();
+        await using var secondDb = CreateDb();
+        var first = new AdminRealtimeOutbox(firstDb, _timeProvider);
+        var second = new AdminRealtimeOutbox(secondDb, _timeProvider);
+        await EnqueueAndSaveAsync(first, firstDb, AdminRealtimeEventTypes.CoverageStatsChanged);
+
+        await using var firstTransaction = await firstDb.Database.BeginTransactionAsync();
+        await first.EnqueueCoalescedAsync(AdminRealtimeEventTypes.CoverageStatsChanged);
+        await using (var secondTransaction = await secondDb.Database.BeginTransactionAsync())
+        {
+            var enqueue = second.EnqueueCoalescedAsync(AdminRealtimeEventTypes.CoverageStatsChanged);
+            (await Task.WhenAny(enqueue, Task.Delay(TimeSpan.FromSeconds(10)))).ShouldBe(enqueue);
+            await enqueue;
+            await secondTransaction.CommitAsync();
+        }
+        await firstTransaction.CommitAsync();
+
+        (await firstDb.AdminRealtimeOutboxEvents.CountAsync()).ShouldBe(2);
+    }
+
+    [Fact]
     public async Task EnqueueAsync_LibraryUpdatedPayload_UsesOpaqueIdentitySchemaVersion()
     {
         await using var db = CreateDb();

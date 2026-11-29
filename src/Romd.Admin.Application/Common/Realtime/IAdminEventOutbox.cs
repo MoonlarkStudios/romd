@@ -18,6 +18,14 @@ public interface IAdminEventOutbox
     Task EnqueueAsync(string eventType, CancellationToken ct = default);
 
     /// <summary>
+    ///     Records a payload-less admin signal in the caller's open transaction unless an
+    ///     unclaimed pending signal of the same type already exists. The reused signal stays
+    ///     locked until the caller commits or rolls back, so the relay cannot deliver it before
+    ///     this mutation is visible. Use it only for idempotent refresh signals such as stats.
+    /// </summary>
+    Task EnqueueCoalescedAsync(string eventType, CancellationToken ct = default);
+
+    /// <summary>
     ///     Records an admin event intent with a payload in the current unit of work.
     /// </summary>
     Task EnqueueAsync<TPayload>(string eventType, TPayload payload, CancellationToken ct = default);
