@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using Romd.Admin.Application.Catalog;
 using Romd.Domain.Catalog;
 using Romd.Persistence;
-using Romd.Persistence.Entities;
 
 namespace Romd.Infrastructure.Source;
 
@@ -37,7 +36,6 @@ public sealed class CatalogPayloadAssertionReader(
 
         var entries = await (
                 from entry in context.SourceEntries.AsNoTracking()
-                    .Where(IntegerKeyPredicate.Create<SourceEntryEntity>(requested, row => row.Id))
                 join source in context.CatalogSources.AsNoTracking()
                     on entry.CatalogSourceId equals source.Id
                 where requested.Contains(entry.Id)
