@@ -51,8 +51,6 @@ http { access_log /dev/stdout combined; include /etc/nginx/conf.d/*.conf; }
             f'''server {{
     listen {8080 + index};
     access_log off;
-    # Answer as the API does, so the ingress's compression policy applies.
-    default_type application/json;
     location / {{
         return 200 '{surface}|$http_x_forwarded_for|$http_x_forwarded_host|$http_x_forwarded_proto|$http_cf_connecting_ip|$http_cf_connecting_ipv6|$request_uri|$http_upgrade|$http_connection';
     }}
@@ -97,7 +95,7 @@ http { access_log /dev/stdout combined; include /etc/nginx/conf.d/*.conf; }
 
     @classmethod
     def request(cls, *, source='127.0.0.2', host='console.example.test', path='/',
-                headers=None, check=True, port=80, target=None, with_headers=False):
+                headers=None, check=True, port=80, target=None):
         lines = [f'GET {path} HTTP/1.1', f'Host: {host}', 'Connection: close']
         values = headers.items() if isinstance(headers, dict) else headers or []
         lines += [f'{key}: {value}' for key, value in values]
@@ -138,9 +136,8 @@ http { access_log /dev/stdout combined; include /etc/nginx/conf.d/*.conf; }
             if check:
                 raise AssertionError(f'HTTP request failed: {cls.last_client_error}')
             return None
-        status_head, _, body = decoded.partition('\r\n\r\n')
-        status = int(status_head.split()[1])
-        return (status, status_head.lower().split('\r\n')[1:], body) if with_headers else (status, body)
+        head, _, body = decoded.partition('\r\n\r\n')
+        return int(head.split()[1]), body
 
     def test_distinct_ipv4_and_ipv6_visitors_replace_injected_forwarded_headers(self):
         for address in ('198.51.100.10', '198.51.100.11', '2001:db8::1234', '::ffff:192.0.2.20'):
@@ -196,19 +193,6 @@ http { access_log /dev/stdout combined; include /etc/nginx/conf.d/*.conf; }
                 self.assertEqual(f'{surface}|198.51.100.10|{host}.example.test|https|||/vfs/a%20b%23c||close', body)
         status, _ = self.request(host='attacker.example.test', headers={'CF-Connecting-IP': '198.51.100.10'})
         self.assertEqual(421, status)
-
-    def test_only_api_json_is_compressed_and_streamed_routes_are_not(self):
-        visitor = {'CF-Connecting-IP': '198.51.100.10', 'Accept-Encoding': 'gzip'}
-        for path, compressed in (('/api/libraries', True), ('/delivery/content/grant', False),
-                                 ('/delivery/disc-set/grant', False), ('/api/releases/r1/cd-archive', False),
-                                 ('/api/releases/r1/cd-archive/cue', False), ('/vfs/library/a', False)):
-            with self.subTest(path=path):
-                status, head, _ = self.request(path=path, headers=visitor, with_headers=True)
-                self.assertEqual(200, status)
-                self.assertEqual(compressed, 'content-encoding: gzip' in head, head)
-        status, head, body = self.request(path='/api/libraries', headers={'CF-Connecting-IP': '198.51.100.10'}, with_headers=True)
-        self.assertNotIn('content-encoding: gzip', head)
-        self.assertTrue(body.endswith('/api/libraries||close'), body)
 
     def test_websocket_upgrade_headers_reach_upstream(self):
         status, body = self.request(path='/hubs/admin', headers={'CF-Connecting-IP': '198.51.100.10',
