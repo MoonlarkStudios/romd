@@ -163,6 +163,17 @@ and encoders, so every consumer of it must be bounded together.
 - Convergence and re-verification materialize CAS input through the shared
   staging factory, never an unaccounted temporary file, and check it against the
   owned SHA-256 and length before decoding or encoding.
+- Whole-file encoding reuses the source's retained inspection for every source
+  container instead of inspecting the source again. Planning reaches Encode
+  only when a captured inspection carries the current original-inspection
+  decoder build; otherwise it plans Inspect first. Prescreen observations never
+  carry that build. The encoder reads the captured current-build observations,
+  requires the kind's layout and keeps the staged SHA-256 check. Its output is
+  still fully decoded in a separate child and must reproduce the retained layout
+  and prefix. Stored CHD extraction re-checks the logical hash, so a CHD source
+  is decoded once before encoding. The creation cites the current decoder's proof
+  for the exact staged source, never an older build's. Publication records the
+  staged source checksums and adds no source proof or inspection.
 - Source, encoded-output and verification reservations share an aggregate
   ceiling. Bounded output is reserved before the encoder starts and grows only
   after admission; reservations last through verification and publication. A
@@ -210,6 +221,10 @@ and encoders, so every consumer of it must be bounded together.
   re-hash of its bytes; only encoding reads that proof. An original over the
   artifact size cap that passes the prescreen settles instead of failing its
   limit. Every import publication pays a locked fact read.
+- **Inspection reuse spans one worker build.** The decoder build identifies the
+  module, so a release between import and encode costs one extra Inspect. That
+  matches the earlier per-attempt inspection and is never worse; within a build,
+  the first encode after import and every retry skip a child and a full read.
 - **Platform-specific limits.** The OS memory limit and the container-recreation
   recovery exist only on Linux; other platforms rely on the GC heap limit and
   normal supervision.
@@ -228,6 +243,13 @@ and encoders, so every consumer of it must be bounded together.
 - **Taking the catalog topology fence for the import decision.** Rejected: after
   the publication locks it inverts lock order and adds global contention, and no
   catalog change can revisit a settle that has no media-kind candidate.
+- **Inspecting the source again before each encode.** Rejected: the staged bytes
+  are SHA-256 proven against a source whose current-build inspection is retained,
+  CHD extraction re-checks the logical hash and the output is still decoded and
+  compared, so a fresh source inspection adds a child and a full read without
+  new evidence.
+- **Inspecting inline when no current-build inspection is captured.** Rejected:
+  it keeps two inspection paths alive; planning schedules Inspect first instead.
 - **Inspecting or encoding in the host process.** Rejected: one malformed file
   could crash or exhaust the process that holds credentials and serves
   requests.
@@ -259,6 +281,12 @@ and encoders, so every consumer of it must be bounded together.
   - CAS bytes are checked against the owned snapshot before any child starts
   - encoding and verification use separate children
   - blocked publication keeps its reservation
+  - whole-file encoding with a current-build inspection starts no source child,
+    decodes a stored CHD source once, and rejects a retained inspection without
+    the kind's layout or an output that contradicts its layout or prefix
+- **`MediaReconciliationPlanningTests` and `MediaReconciliationSchemaTests`:**
+  without a current-build inspection planning inspects before encoding, and an
+  upgraded source's creation cites the current decoder's proof.
 - **`RvzEncodingServiceTests`:** canonical RVZ encoding.
 - **`MediaLayoutPrescreenTests`:** the prescreen never excludes a layout the
   supervised probes can observe, across short, unaligned and signal-bearing inputs.

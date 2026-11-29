@@ -385,7 +385,7 @@ public sealed class MediaReconciliationJobExecutorTests
         var artifact = Substitute.For<ITempFile>();
         artifact.FileSha256.Returns(f.Graph.ArtifactSha256);
         artifact.FileSize.Returns(f.Graph.ArtifactSize);
-        var encoded = new MediaReconciliationEncoded.Whole(artifact, f.Measurement, f.Measurement, f.Capture.Identity.Recipe!, f.Capture.EncoderBuild!, null, DateTimeOffset.UtcNow);
+        var encoded = new MediaReconciliationEncoded.Whole(artifact, f.Measurement.Inspection, f.Measurement.Artifact, f.Measurement, f.Capture.Identity.Recipe!, f.Capture.EncoderBuild!, null, DateTimeOffset.UtcNow);
         var lease = Substitute.For<IMediaReconciliationEncodingLease>();
         lease.ProcessTreeStopped.Returns(true);
         f.Encoding.AcquireAsync(Arg.Any<MediaReconciliationAttempt>(), Arg.Any<CancellationToken>()).Returns(ErrorOrFactory.From(lease));

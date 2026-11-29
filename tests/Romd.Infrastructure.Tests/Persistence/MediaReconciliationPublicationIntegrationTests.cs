@@ -135,10 +135,14 @@ public sealed partial class MediaReconciliationPublicationIntegrationTests(ITest
             await using (var lease = admission.Value)
             {
                 int comparisons = 0;
+                media.ClearChildTrace();
                 var measured = await lease.EncodeAndVerifyAsync(_ => { comparisons++; return Task.CompletedTask; });
                 measured.IsError.ShouldBeFalse(measured.IsError ? measured.FirstError.ToString() : null);
                 comparisons.ShouldBe(1);
                 encoded = measured.Value.ShouldBeOfType<MediaReconciliationEncoded.Whole>();
+                // The import-time inspection is reused: the encode starts no source identification child.
+                media.ChildOperations.ShouldBe(psp ? ["encode-dvd", "inspect-chd"] : ["encode-rvz", "inspect"]);
+                encode.Capture.Sources.LogicalInspectionIds.ShouldContain(encoded.SourceInspection.Id);
                 artifactPath = encoded.Artifact.Path;
                 lease.ProcessTreeStopped.ShouldBeTrue();
                 (await lease.ReleaseProcessingAsync()).IsError.ShouldBeFalse();
@@ -232,7 +236,10 @@ public sealed partial class MediaReconciliationPublicationIntegrationTests(ITest
                     journal.Disposition.ShouldBe(MediaReconciliationAttemptDisposition.Recorded);
                     journal.VerificationId.ShouldBe(encoded.Measured.Measurement.Id);
                     var retained = (await new MediaFactReader(db).ReadAsync([journal.RepresentationId!.Value]))[journal.RepresentationId.Value];
-                    retained.Creations.ShouldHaveSingleItem().Sources.Single().VerificationId.ShouldBe(source.Verifications.Single().Id);
+                    // The creation cites the current original inspector's proof, not the older import hasher's.
+                    var currentProof = (await new MediaFactReader(db).ReadAsync([source.Id]))[source.Id].Verifications
+                        .Single(proof => proof.Decoder.Equals(media.Profile.OriginalInspectionDecoder));
+                    retained.Creations.ShouldHaveSingleItem().Sources.Single().VerificationId.ShouldBe(currentProof.Id);
                     retained.Creations.Single().EncoderBuild.ShouldBe(encoded.EncoderBuild);
                     retained.Creations.Single().ComparedAt.ShouldBe(encoded.ComparedAt);
                     (await db.Set<MediaReconciliationPinEntity>().CountAsync()).ShouldBe(0);
@@ -289,6 +296,8 @@ public sealed partial class MediaReconciliationPublicationIntegrationTests(ITest
         private readonly string root = Directory.CreateTempSubdirectory("romd-publication-integration-").FullName;
         private readonly ConcurrentQueue<string> childTrace = new();
         internal string ChildTrace => string.Join("\n", childTrace);
+        internal IReadOnlyList<string> ChildOperations => childTrace.Select(line => line[..line.IndexOf(':')]).ToArray();
+        internal void ClearChildTrace() => childTrace.Clear();
         private readonly RvzVerifier verifier;
         private readonly RomRepresentationDecoder decoder;
         private readonly ChdMediaAdapter? chdAdapter;
@@ -339,7 +348,7 @@ public sealed partial class MediaReconciliationPublicationIntegrationTests(ITest
             Originals = new(Staging, facts, Files, Runtime, child.Options, identifier);
             Admission = new(deployment, Capabilities, Composition.Kinds);
             Reader = new(MediaTestServices.CreateContentCatalog(db), cas, decoder, Admission);
-            var whole = new RomWholeReconciliationEncoding(Staging, Files, Runtime, child.Options, identifier, () => verifier,
+            var whole = new RomWholeReconciliationEncoding(Staging, Files, Runtime, child.Options, new RomRetainedLogicalInspectionReader(db, MediaTestServices.ReadOptions(db)), () => verifier,
                 () => new ChdVerifier(child.Options, supervisor, Runtime, deployment.Assets!.Native),
                 () => new ChdArtifactEncoder(supervisor, child.Options, deployment.Assets!.Tool!), Profile, TimeProvider.System);
             var cd = new RomCdReconciliationEncoding(Staging, Files, Reader, supervisor, Runtime, deployment, TimeProvider.System);

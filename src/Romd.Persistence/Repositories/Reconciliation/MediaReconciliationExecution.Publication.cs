@@ -63,12 +63,12 @@ public sealed partial class MediaReconciliationExecution
         if (encoded is MediaReconciliationEncoded.Whole whole)
         {
             if (current is not MediaReconciliationFacts.Logical || logical is not [var source] || source.Role != MediaReconciliationSourceRole.Whole ||
-                !whole.SourceMeasurement.Representation.MatchesRetained(source.Graph) || whole.SourceMeasurement.Inspection.Identity != source.Output.Identity ||
-                whole.Measured.Measurement.Outputs.Single().Identity != source.Output.Identity)
+                whole.SourceArtifact.Sha256 != source.Graph.ArtifactSha256 || whole.SourceArtifact.Size != source.Graph.ArtifactSize ||
+                whole.SourceInspection.Identity != source.Output.Identity || whole.Measured.Measurement.Outputs.Single().Identity != source.Output.Identity)
                 return MediaReconciliationErrors.Measurement;
-            var retainedSource = await RetainWholeObservationAsync(source.Graph, whole.SourceMeasurement, ct);
-            if (retainedSource.IsError)
-                return retainedSource.Errors;
+            // The source's proof and inspection are already retained; only its staged checksums are new.
+            await new FileRepository(_db).RecordArtifactChecksumsAsync(source.Graph.FileId, whole.SourceArtifact.Sha256, whole.SourceArtifact.Size,
+                whole.SourceArtifact.Md5, whole.SourceArtifact.Sha1, ct);
             owners.Add(new(RomOutputSelector.Whole.Instance, source.Output.RomId, false));
         }
         else

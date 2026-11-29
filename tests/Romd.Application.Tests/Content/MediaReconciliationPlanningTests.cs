@@ -235,6 +235,27 @@ public sealed class MediaReconciliationPlanningTests
     }
 
     [Fact]
+    public async Task UpgradedOriginal_OlderAndCurrentBuildProofs_CapturesTheCurrentDecoderProofForTheStagedSource()
+    {
+        var content = ObservedOriginal(true, "older-original-inspector");
+        var graph = content.Preferred.Facts;
+        var older = graph.Verifications.Single(proof => proof.Decoder.Equals(new RomDecoderIdentity.Managed("older-original-inspector")));
+        var current = new RomRepresentationVerification(Guid.NewGuid(), graph.ArtifactSha256, graph.ArtifactSize, new RomDecoderIdentity.Managed("original-inspector"),
+            older.CheckedProfile, older.VerifierBuild, older.ObservedAt.AddTicks(1), older.Outputs, graph.Container, null, null);
+        var upgraded = new RomRepresentationFacts(graph.Id, graph.FileId, graph.ArtifactSha256, graph.ArtifactSize, graph.Container, graph.Manifest,
+            graph.Outputs, [.. graph.Verifications, current], graph.Descriptors);
+        var inspected = new RomContentDescriptor(content.RomId, content.OutputId, content.Identity, content.OriginalFilename,
+            [new(upgraded, content.OutputId, true, content.Identity.Md5, content.Identity.Sha1)], [.. content.Inspections, Inspection(content.Identity, true, "original-inspector")], []);
+
+        var result = await Planner(TestMediaKinds.Production, new MediaReconciliationFacts.Logical(inspected, ["gc"]), Caps(true, true, true, Resident, "managed-current"),
+            Profile(new("actual-gc-encoder", RomIsoDiscKind.GameCube))).NextAsync(Job, Demand(new MediaReconciliationSubject.LogicalRom(1), true));
+
+        var encode = result.Value.ShouldBeOfType<MediaReconciliationDirective.Encode>();
+        encode.Capture.Sources.Inputs.OfType<MediaReconciliationInput.Logical>().Single().VerificationId.ShouldBe(current.Id);
+        encode.Capture.Sources.LogicalInspectionIds.ShouldBe(inspected.Inspections.Select(row => row.Id), ignoreOrder: true);
+    }
+
+    [Fact]
     public async Task MeasuredRvzSource_OnlyOlderBuildInspections_InspectsThroughItsResidentDecoderBeforeEncoding()
     {
         var identity = DeliveryFacts.Identity(8192);
