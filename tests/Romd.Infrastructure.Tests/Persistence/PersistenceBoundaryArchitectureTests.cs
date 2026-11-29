@@ -205,6 +205,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/LibraryRepository.cs", "LibraryRepository", "FlagPublicationRequestAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/LibraryRepository.cs", "LibraryRepository", "MarkPlatformChangedAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/TrackingLibraryInvalidation.cs", "TrackingLibraryInvalidation", "ApplyAsync", "SqlQueryRaw"),
+        // Parameterized conditional insert locks a reusable pending signal with SKIP LOCKED until the caller commits.
+        Sql(Persistence + "Realtime/AdminRealtimeSignalCoalescing.cs", "AdminRealtimeSignalCoalescing", "StageAsync", "ExecuteSqlInterpolatedAsync"),
         // Serializes per-account VFS credential changes and enforces the active-connection cap.
         Sql(Persistence + "Identity/VfsConnectionStore.cs", "VfsConnectionStore", "LockUserAsync", "ExecuteSqlInterpolatedAsync"),
         // Local operator admission checks the connected runtime role; no provisioning credential is used.

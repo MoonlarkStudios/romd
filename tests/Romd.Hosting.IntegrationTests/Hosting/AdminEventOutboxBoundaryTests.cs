@@ -320,7 +320,7 @@ public sealed class AdminEventOutboxBoundaryTests
 
     private static void AssertChildHandlerOwnsAtomicEventCommit(string contents, bool includesUploadOutcome = false, bool usesRepresentationPublisher = false)
     {
-        contents.ShouldContain("_outbox.EnqueueAsync(");
+        contents.ShouldMatch(@"_outbox\.Enqueue(Coalesced)?Async\(");
         if (!includesUploadOutcome)
         {
             contents.ShouldContain("transaction.CommitAsync(");

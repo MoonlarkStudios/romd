@@ -132,11 +132,12 @@ public sealed class RomdHostingBoundaryTests
     public void AdminRealtimeOutboxPorts_SeparateEnqueueFromDispatchOperations()
     {
         var enqueueMethods = typeof(IAdminEventOutbox).GetMethods();
-        enqueueMethods.Length.ShouldBe(2);
-        enqueueMethods.ShouldAllBe(method => method.Name == nameof(IAdminEventOutbox.EnqueueAsync));
+        enqueueMethods.Length.ShouldBe(3);
+        enqueueMethods.ShouldAllBe(method => method.Name == nameof(IAdminEventOutbox.EnqueueAsync)
+            || method.Name == nameof(IAdminEventOutbox.EnqueueCoalescedAsync));
         typeof(IAdminRealtimeOutbox).GetMethods()
             .Select(method => method.Name)
-            .ShouldNotContain(nameof(IAdminEventOutbox.EnqueueAsync));
+            .ShouldNotContain(name => name.StartsWith("Enqueue", StringComparison.Ordinal));
     }
 
     [Fact]
