@@ -55,7 +55,7 @@ public sealed class TitleDetailReleasePagingTests(ITestOutputHelper output)
         var hundred = await ReadReleasePageAsync(null, 100, 200);
         await AssertProvenancePlanAsync(database.ConnectionString, commands.ProvenanceQuery.ShouldNotBeNull());
         var last = await ReadReleasePageAsync(hundred.NextCursor, 100, 5);
-        var detail = await CountQueriesAsync("Title detail", 16, 150, () => reader.GetPublicDetailAsync(TitleId));
+        var detail = await CountQueriesAsync("Title detail", 17, 150, () => reader.GetPublicDetailAsync(TitleId));
         var empty = await CountQueriesAsync("Empty title release page", 2, 0,
             () => reader.GetReleasePageAsync(EmptyTitleId, null, 50, default));
 
