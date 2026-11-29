@@ -10,7 +10,6 @@ namespace Romd.Media.Nintendo;
 public static class NintendoIsoInspector
 {
     public const string ProfileVersion = "nintendo-iso/v1";
-    private const uint GameCubeMagic = 0xC2339F3D, WiiMagic = 0x5D1C9EA3;
     private const int MaximumFstEntries = 100_000, MaximumFstBytes = 16 << 20, MaximumPartitions = 64;
     private const int GameCubeBootBytes = 0x2440, ApploaderHeaderBytes = 0x20, DolHeaderBytes = 0x100;
     private const int WiiHeaderBytes = 0x2C0, WiiSectorBytes = 0x8000;
@@ -25,12 +24,13 @@ public static class NintendoIsoInspector
         long length = source.Length;
         if (length > maxLogicalBytes)
             return LimitExceeded();
-        if (length < 0x20)
+        if (length < NintendoDiscHeader.SignaturePrefixBytes)
             return Malformed();
         byte[] header = new byte[0x80];
         if (length < header.Length || !await FillAsync(source, 0, header, ct))
             return Malformed();
-        bool gameCube = U32(header, 0x1C) == GameCubeMagic, wii = U32(header, 0x18) == WiiMagic;
+        bool gameCube = NintendoDiscHeader.HasGameCubeMagic(header);
+        bool wii = NintendoDiscHeader.HasWiiMagic(header);
         if (gameCube && wii)
             return Malformed();
         if (!gameCube && !wii)

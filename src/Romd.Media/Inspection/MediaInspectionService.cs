@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 using Romd.Media.Nintendo;
@@ -26,11 +25,10 @@ public static class MediaInspectionService
             long length = artifact.Length;
             if (length > maxArtifactBytes || length > maxLogicalBytes)
                 return new(MediaWorkerStatus.LimitExceeded);
-            byte[] magic = new byte[(int)Math.Min(0x20, length)];
+            byte[] magic = new byte[(int)Math.Min(NintendoDiscHeader.SignaturePrefixBytes, length)];
             if (!await ReadExactlyAsync(artifact, 0, magic, ct))
                 return new(MediaWorkerStatus.Malformed);
-            bool recognized = magic.Length >= 0x1C && BinaryPrimitives.ReadUInt32BigEndian(magic.AsSpan(0x18)) == 0x5D1C9EA3 ||
-                magic.Length >= 0x20 && BinaryPrimitives.ReadUInt32BigEndian(magic.AsSpan(0x1C)) == 0xC2339F3D;
+            bool recognized = NintendoDiscHeader.HasMagic(magic);
             var eligibility = recognized ? await NintendoIsoInspector.InspectAsync(artifact, maxLogicalBytes, ct)
                 : new NintendoIsoInspectionResult(NintendoIsoInspectionStatus.Unsupported);
             if (eligibility.Status == NintendoIsoInspectionStatus.Malformed)
@@ -125,7 +123,7 @@ public static class MediaInspectionService
             using var sha1 = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
             using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
             var crc = new System.IO.Hashing.Crc32();
-            byte[] measuredPrefix = new byte[(int)Math.Min(image.Length, 32)];
+            byte[] measuredPrefix = new byte[(int)Math.Min(image.Length, NintendoDiscHeader.SignaturePrefixBytes)];
             for (long offset = 0; offset < image.Length;)
             {
                 int read = await image.ReadAtAsync(offset, buffer.AsMemory(0, (int)Math.Min(buffer.Length, image.Length - offset)), ct);
@@ -142,11 +140,10 @@ public static class MediaInspectionService
             var descriptor = image.Descriptor;
             NintendoDiscKind? discKind = null;
             NintendoIsoLayout? logicalLayout = null;
-            byte[] prefix = new byte[(int)Math.Min(image.Length, 32)];
+            byte[] prefix = new byte[measuredPrefix.Length];
             if (!await ReadExactlyAsync(image, 0, prefix, ct) || !prefix.AsSpan().SequenceEqual(measuredPrefix))
                 return new(MediaWorkerStatus.Malformed);
-            bool recognized = prefix.Length >= 0x1C && BinaryPrimitives.ReadUInt32BigEndian(prefix.AsSpan(0x18)) == 0x5D1C9EA3 ||
-                prefix.Length >= 0x20 && BinaryPrimitives.ReadUInt32BigEndian(prefix.AsSpan(0x1C)) == 0xC2339F3D;
+            bool recognized = NintendoDiscHeader.HasMagic(prefix);
             if (recognized)
             {
                 var layout = await NintendoIsoInspector.InspectAsync(image, maxLogicalBytes, ct);

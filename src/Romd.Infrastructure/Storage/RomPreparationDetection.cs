@@ -1,11 +1,13 @@
 using Romd.Domain.Source.Rom;
+using Romd.Media.Inspection;
+using Romd.Media.Nintendo;
 
 namespace Romd.Infrastructure.Storage;
 
 /// <summary>Pure bounded prefix selection from encoding registrations. Resolves no verifier or service dependency.</summary>
 public static class RomPreparationDetection
 {
-    public const int MaximumPrefixBytes = 16 * 2048 + 7;
+    public const int MaximumPrefixBytes = Iso9660VolumeDescriptor.FirstOffset + Iso9660VolumeDescriptor.HeaderBytes;
     private const int _initialPrefixBytes = 4;
     private static IEnumerable<RomPreparationSignature> Signatures => RomEncodingComposition.Entries
         .Select(entry => entry.PreparationSignature).OfType<RomPreparationSignature>();
@@ -31,10 +33,10 @@ public static class RomPreparationDetection
         foreach (var signature in Signatures)
             // Exhausting a container magic is independent of how much header that encoding needs for admission.
             if (magic.Length >= signature.Magic.Length && OpensSignature(magic, signature.Magic))
-                return Path.GetExtension(filename).Equals(".iso", StringComparison.OrdinalIgnoreCase) ? MaximumPrefixBytes : 32;
-        if (prefix.Length < 32 || IsoPreparationAdapter.HasNintendoMagic(prefix.Span))
-            return 32;
-        return Path.GetExtension(filename).Equals(".iso", StringComparison.OrdinalIgnoreCase) ? MaximumPrefixBytes : 32;
+                return Path.GetExtension(filename).Equals(".iso", StringComparison.OrdinalIgnoreCase) ? MaximumPrefixBytes : NintendoDiscHeader.SignaturePrefixBytes;
+        if (prefix.Length < NintendoDiscHeader.SignaturePrefixBytes || NintendoDiscHeader.HasMagic(prefix.Span))
+            return NintendoDiscHeader.SignaturePrefixBytes;
+        return Path.GetExtension(filename).Equals(".iso", StringComparison.OrdinalIgnoreCase) ? MaximumPrefixBytes : NintendoDiscHeader.SignaturePrefixBytes;
     }
     private static bool OpensSignature(ReadOnlySpan<byte> magic, ReadOnlySpan<byte> signature) =>
         signature.Length > _initialPrefixBytes && magic.Length >= _initialPrefixBytes &&

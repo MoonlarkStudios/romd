@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
+using Romd.Media.Inspection;
+using Romd.Media.Nintendo;
 using Romd.Storage;
 
 namespace Romd.Media.PlayStation;
@@ -22,7 +24,7 @@ public static class Ps2DvdIdentifier
 {
     public const string ProfileVersion = "ps2-iso-root-elf/v1";
     public const long MaximumLogicalBytes = 10L << 30;
-    public const int SectorBytes = 2048, MaximumDescriptorBlocks = 64,
+    public const int SectorBytes = Iso9660VolumeDescriptor.BlockBytes, MaximumDescriptorBlocks = 64,
         MaximumRootDirectoryBytes = 256 << 10, MaximumSystemCnfBytes = 16 << 10;
     private const int MaximumProgramHeaders = 128, MaximumSectionHeaders = 4096;
 
@@ -48,12 +50,11 @@ public static class Ps2DvdIdentifier
     private static async Task<Ps2DvdIdentificationResult> InspectCoreAsync(IRandomAccessContent source,
         long length, CancellationToken ct)
     {
-        if (length < 17L * SectorBytes)
+        if (length < (Iso9660VolumeDescriptor.FirstBlock + 1L) * SectorBytes)
             return Result(Ps2DvdIdentificationStatus.NotIdentified);
-        byte[] header = new byte[32];
+        byte[] header = new byte[NintendoDiscHeader.SignaturePrefixBytes];
         await FillAsync(source, 0, header, ct);
-        if (BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(0x1C)) == 0xC2339F3D ||
-            BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(0x18)) == 0x5D1C9EA3)
+        if (NintendoDiscHeader.HasMagic(header))
             return Result(Ps2DvdIdentificationStatus.NotIdentified);
 
         byte[] descriptor = new byte[SectorBytes];
@@ -61,11 +62,11 @@ public static class Ps2DvdIdentifier
         uint primaryBlock = 0, descriptorEnd = 0;
         for (uint index = 0; index < MaximumDescriptorBlocks; index++)
         {
-            uint block = 16 + index;
+            uint block = Iso9660VolumeDescriptor.FirstBlock + index;
             if (!Inside(block, SectorBytes, (ulong)length))
                 return Result(primary is null ? Ps2DvdIdentificationStatus.NotIdentified : Ps2DvdIdentificationStatus.Malformed);
             await FillAsync(source, (long)block * SectorBytes, descriptor, ct);
-            if (!descriptor.AsSpan(1, 5).SequenceEqual("CD001"u8) || descriptor[6] != 1)
+            if (!Iso9660VolumeDescriptor.HasSignature(descriptor))
                 return Result(primary is null ? Ps2DvdIdentificationStatus.NotIdentified : Ps2DvdIdentificationStatus.Malformed);
             if (descriptor[0] == 1)
             {

@@ -1,8 +1,9 @@
-using System.Buffers.Binary;
 using ErrorOr;
 using Romd.Admin.Application.Source.Rom;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Domain.Source.Rom;
+using Romd.Media.Inspection;
+using Romd.Media.Nintendo;
 
 namespace Romd.Infrastructure.Storage;
 
@@ -14,18 +15,13 @@ internal sealed class IsoPreparationAdapter : IRomPreparationAdapter
     public ReadOnlySpan<byte> Signature => ReadOnlySpan<byte>.Empty;
     public bool RequiresDatHashes(ReadOnlySpan<byte> prefix) => false;
     public bool Claims(ReadOnlySpan<byte> magic, string filename) =>
-        RomPreparationDetection.IsIsoCandidate(filename) && HasNintendoMagic(magic) ||
+        RomPreparationDetection.IsIsoCandidate(filename) && NintendoDiscHeader.HasMagic(magic) ||
         Path.GetExtension(filename).Equals(".iso", StringComparison.OrdinalIgnoreCase) && HasIso9660Descriptor(magic);
-
-    internal static bool HasNintendoMagic(ReadOnlySpan<byte> magic) =>
-        magic.Length >= 0x1C && BinaryPrimitives.ReadUInt32BigEndian(magic[0x18..]) == 0x5D1C9EA3 ||
-        magic.Length >= 0x20 && BinaryPrimitives.ReadUInt32BigEndian(magic[0x1C..]) == 0xC2339F3D;
 
     private static bool HasIso9660Descriptor(ReadOnlySpan<byte> magic)
     {
-        const int offset = 16 * 2048;
-        return magic.Length >= RomPreparationDetection.MaximumPrefixBytes && magic[offset] is <= 3 &&
-            magic.Slice(offset + 1, 5).SequenceEqual("CD001"u8) && magic[offset + 6] == 1;
+        return magic.Length >= RomPreparationDetection.MaximumPrefixBytes && magic[Iso9660VolumeDescriptor.FirstOffset] <= 3 &&
+            Iso9660VolumeDescriptor.HasSignature(magic[Iso9660VolumeDescriptor.FirstOffset..]);
     }
     public async Task<IRomPreparationAdmission?> AdmitAsync(ReadOnlyMemory<byte> magic, CancellationToken ct) =>
         new Admission(this, await _identifier().AcquireAsync(ct));

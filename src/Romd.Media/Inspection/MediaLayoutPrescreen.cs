@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+using Romd.Media.Nintendo;
 
 namespace Romd.Media.Inspection;
 
@@ -12,10 +12,9 @@ namespace Romd.Media.Inspection;
 /// </remarks>
 public static class MediaLayoutPrescreen
 {
-    public const int PrefixBytes = 0x20;
-    public const long DescriptorOffset = 16 * 2048;
-    public const int DescriptorBytes = 7;
-    private const uint WiiMagic = 0x5D1C9EA3, GameCubeMagic = 0xC2339F3D;
+    public const int PrefixBytes = NintendoDiscHeader.SignaturePrefixBytes;
+    public const long DescriptorOffset = Iso9660VolumeDescriptor.FirstOffset;
+    public const int DescriptorBytes = Iso9660VolumeDescriptor.HeaderBytes;
 
     /// <summary>Bytes of the logical prefix that content of <paramref name="length"/> bytes holds.</summary>
     public static int PrefixBytesFor(long length) => (int)Math.Clamp(length, 0, PrefixBytes);
@@ -32,13 +31,6 @@ public static class MediaLayoutPrescreen
         ArgumentOutOfRangeException.ThrowIfNegative(length);
         if (prefix.Length != PrefixBytesFor(length) || descriptor.Length != DescriptorBytesFor(length))
             throw new ArgumentException("The prescreen requires every prefix and descriptor byte the content holds.");
-        return !HasNintendoMagic(prefix) && !HasVolumeDescriptor(descriptor);
+        return !NintendoDiscHeader.HasMagic(prefix) && !Iso9660VolumeDescriptor.HasSignature(descriptor);
     }
-
-    private static bool HasNintendoMagic(ReadOnlySpan<byte> prefix) =>
-        prefix.Length >= 0x1C && BinaryPrimitives.ReadUInt32BigEndian(prefix[0x18..]) == WiiMagic ||
-        prefix.Length >= 0x20 && BinaryPrimitives.ReadUInt32BigEndian(prefix[0x1C..]) == GameCubeMagic;
-
-    private static bool HasVolumeDescriptor(ReadOnlySpan<byte> descriptor) =>
-        descriptor.Length == DescriptorBytes && descriptor[1..6].SequenceEqual("CD001"u8) && descriptor[6] == 1;
 }

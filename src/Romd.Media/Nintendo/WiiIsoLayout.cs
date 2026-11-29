@@ -36,7 +36,7 @@ internal sealed record WiiIsoLayout(long Length, byte[] DiscHeader, WiiIsoPartit
         byte[] header = new byte[0x80], directory = new byte[32];
         if (!await WiiSourceRead.FillAsync(source, 0, header, ct))
             return Invalid("Invalid Wii disc header.");
-        if (BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(0x18)) != 0x5D1C9EA3)
+        if (!NintendoDiscHeader.HasWiiMagic(header))
             return Unsupported("Input is not a Wii disc.");
         if (header[0x60] > 1 || header[0x61] > 1)
             return Invalid("Invalid Wii hash/encryption flags.");
