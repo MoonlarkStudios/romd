@@ -6,10 +6,12 @@ namespace Romd.Infrastructure.Import;
 /// <summary>
 ///     Pure preflight decisions for path imports: enforced file-count limit and an advisory
 ///     free-space check with headroom of max(1GB, 10% of source size). Extraction of compressed
-///     inputs can exceed the nominal estimate, so the extraction step re-checks free space against
-///     <see cref="ArchiveExtractionLimits.SpaceFloorBytes" />, validates each archive's declared
-///     shape via <see cref="ValidateArchiveExpansion" />, pre-checks its declared totals against
-///     an <see cref="ExtractionBudget" />, and charges that budget live as output is created.
+///     inputs can exceed the nominal estimate, so the extraction step first rejects a workspace
+///     whose archives cannot fit the entry budget via <see cref="ValidateExtractionEntries" />, then
+///     re-checks free space against <see cref="ArchiveExtractionLimits.SpaceFloorBytes" />,
+///     validates each archive's declared shape via <see cref="ValidateArchiveExpansion" />,
+///     pre-checks its declared totals against an <see cref="ExtractionBudget" />, and charges that
+///     budget live as output is created.
 /// </summary>
 public static class ImportPreflight
 {
@@ -27,6 +29,24 @@ public static class ImportPreflight
         return availableBytes >= requiredBytes
             ? Result.Success
             : ImportErrors.InsufficientSpace(requiredBytes, availableBytes);
+    }
+
+    /// <summary>
+    ///     Guards the whole workspace before any archive is extracted. The entry budget is never
+    ///     credited back, so extraction needs every staged entry plus, for each archive, its
+    ///     extraction directory and each declared entry (the same declared count the
+    ///     <see cref="ExtractionBudget" /> pre-checks per archive). Nested archives and implicit
+    ///     parent directories only add to that total, so a workspace rejected here cannot fit.
+    /// </summary>
+    public static ErrorOr<Success> ValidateExtractionEntries(
+        long stagedEntryCount,
+        IEnumerable<int> declaredArchiveEntryCounts,
+        ArchiveExtractionLimits limits)
+    {
+        long requiredEntries = stagedEntryCount + declaredArchiveEntryCounts.Sum(entries => 1L + entries);
+        return requiredEntries <= limits.MaxTotalEntries
+            ? Result.Success
+            : ImportErrors.ExtractionBudgetInsufficient(requiredEntries, limits.MaxTotalEntries);
     }
 
     /// <summary>

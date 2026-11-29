@@ -11,9 +11,11 @@ namespace Romd.Infrastructure.Jobs.Executors;
 /// <summary>
 ///     Recursively extracts archives inside an upload workspace under a job-wide
 ///     <see cref="ExtractionBudget" />. The workspace root is scanned once; that scan counts
-///     every staged entry so the entry budget opens at the ceiling minus staged content, and
-///     each round then scans only the extraction directories created by the previous round, so
-///     nested archives are re-checked without whole-workspace rescans. Before extracting each
+///     every staged entry so the entry budget opens at the ceiling minus staged content, and a
+///     workspace whose staged entries plus top-level archives' declared output cannot fit that
+///     ceiling is rejected via <see cref="ImportPreflight.ValidateExtractionEntries" /> before any
+///     archive is extracted. Each round then scans only the extraction directories created by the
+///     previous round, so nested archives are re-checked without whole-workspace rescans. Before extracting each
 ///     archive the workspace volume's free space is compared against the extraction floor and
 ///     the byte budget is re-clamped to it, the archive's declared shape is validated via
 ///     <see cref="ImportPreflight.ValidateArchiveExpansion" />, and its declared totals are
@@ -21,7 +23,8 @@ namespace Romd.Infrastructure.Jobs.Executors;
 ///     for every created file, directory, and write chunk, so declared lies are stopped at the
 ///     budget boundary mid-write. Extraction always targets a fresh, collision-free directory —
 ///     staged files are never overwritten — and archives whose entries collide on one extracted
-///     path are rejected outright. Violations throw and fail the job with the named error.
+///     path are rejected outright. Violations throw and fail the job with the named error; budget
+///     overruns are permanent failures because the journaled budget never grows on retry.
 /// </summary>
 public sealed class ArchiveExtractionStep
 {
@@ -102,12 +105,13 @@ public sealed class ArchiveExtractionStep
         return journal.PublishedRoots ?? new Dictionary<string, string>();
     }
 
-    private Task<ArchiveExtractionJournal> CreateJournalAsync(
+    private async Task<ArchiveExtractionJournal> CreateJournalAsync(
         string directory, long availableBytes, bool recordArchiveRoots, CancellationToken ct)
     {
         (long stagedEntryCount, List<string> archives) = ScanStagedWorkspace(directory);
+        await ValidateWorkspaceFitsEntryBudgetAsync(stagedEntryCount, archives, ct);
         var initialBudget = new ExtractionBudget(_limits, availableBytes, stagedEntryCount);
-        return ArchiveExtractionJournal.CreateAsync(
+        return await ArchiveExtractionJournal.CreateAsync(
             directory, _limits, initialBudget, archives, recordArchiveRoots, _maxJournalBytes, ct);
     }
 
@@ -120,8 +124,7 @@ public sealed class ArchiveExtractionStep
         CancellationToken ct)
     {
         string archiveName = Path.GetFileName(file);
-        var extractor = _archiveResolver.GetExtractor(archiveName)
-            ?? throw new InvalidOperationException($"No archive extractor available for '{archiveName}'.");
+        var extractor = GetExtractor(archiveName);
 
         // Compressed inputs can expand well past the preflight estimate, so re-check free space
         // on the workspace volume before extracting each archive.
@@ -141,7 +144,7 @@ public sealed class ArchiveExtractionStep
         var declared = await ReadDeclaredTotalsAsync(extractor, file, ct);
         ThrowIfError(ImportPreflight.ValidateArchiveExpansion(
             archiveName, declared.EntryCount, declared.UncompressedBytes, declared.CompressedBytes, _limits));
-        ThrowIfError(budget.ValidateDeclared(archiveName, declared.EntryCount, declared.UncompressedBytes));
+        ThrowIfBudgetError(budget.ValidateDeclared(archiveName, declared.EntryCount, declared.UncompressedBytes));
 
         try
         {
@@ -160,7 +163,7 @@ public sealed class ArchiveExtractionStep
         }
         catch (ExtractionQuotaExceededException)
         {
-            throw new InvalidOperationException(ImportErrors.ExtractionBudgetExceededDuringExtraction(
+            throw new JobPermanentFailureException(ImportErrors.ExtractionBudgetExceededDuringExtraction(
                 archiveName, budget.RemainingEntries, budget.RemainingBytes).Description);
         }
         catch (ArchiveEntryCollisionException ex)
@@ -210,11 +213,43 @@ public sealed class ArchiveExtractionStep
 
     private List<string> FindArchives(string root) => ScanStagedWorkspace(root).Archives;
 
+    /// <summary>
+    ///     Rejects a workspace that cannot fit the entry budget before any archive output exists,
+    ///     instead of failing partway through extraction.
+    /// </summary>
+    private async Task ValidateWorkspaceFitsEntryBudgetAsync(
+        long stagedEntryCount,
+        List<string> archives,
+        CancellationToken ct)
+    {
+        var declaredEntryCounts = new List<int>(archives.Count);
+        foreach (string archive in archives)
+        {
+            var declared = await ReadDeclaredTotalsAsync(GetExtractor(Path.GetFileName(archive)), archive, ct);
+            declaredEntryCounts.Add(declared.EntryCount);
+        }
+
+        ThrowIfBudgetError(ImportPreflight.ValidateExtractionEntries(stagedEntryCount, declaredEntryCounts, _limits));
+    }
+
+    private IArchiveExtractor GetExtractor(string archiveName) =>
+        _archiveResolver.GetExtractor(archiveName)
+        ?? throw new InvalidOperationException($"No archive extractor available for '{archiveName}'.");
+
     private static void ThrowIfError(ErrorOr<Success> result)
     {
         if (result.IsError)
         {
             throw new InvalidOperationException(result.FirstError.Description);
+        }
+    }
+
+    /// <summary>The budget is journaled and never grows, so a retry cannot fit an overrun.</summary>
+    private static void ThrowIfBudgetError(ErrorOr<Success> result)
+    {
+        if (result.IsError)
+        {
+            throw new JobPermanentFailureException(result.FirstError.Description);
         }
     }
 

@@ -53,6 +53,35 @@ public sealed class ImportPreflightTests
             .FirstError.Code.ShouldBe("Import.InsufficientSpace");
     }
 
+    [Theory]
+    [InlineData(33_333, false)]
+    [InlineData(33_334, true)]
+    [InlineData(40_000, true)]
+    public void ValidateExtractionEntries_OneGameZips_ChargeThreeEntriesEach(int archiveCount, bool rejected)
+    {
+        // Each staged one-game zip also needs its extraction directory and its single entry.
+        var result = ImportPreflight.ValidateExtractionEntries(
+            stagedEntryCount: archiveCount, Enumerable.Repeat(1, archiveCount), Limits);
+
+        result.IsError.ShouldBe(rejected);
+        if (rejected)
+        {
+            result.FirstError.Code.ShouldBe("Import.ExtractionBudgetInsufficient");
+            result.FirstError.Description.ShouldContain((archiveCount * 3L).ToString("N0"));
+            result.FirstError.Description.ShouldContain(Limits.MaxTotalEntries.ToString("N0"));
+        }
+    }
+
+    [Fact]
+    public void ValidateExtractionEntries_ExactlyAtCeiling_Succeeds()
+    {
+        var limits = Limits with { MaxTotalEntries = 10 };
+
+        ImportPreflight.ValidateExtractionEntries(stagedEntryCount: 4, [5], limits).IsError.ShouldBeFalse();
+        ImportPreflight.ValidateExtractionEntries(stagedEntryCount: 5, [5], limits)
+            .FirstError.Code.ShouldBe("Import.ExtractionBudgetInsufficient");
+    }
+
     [Fact]
     public void ValidateArchiveExpansion_EntryCountAtLimit_Succeeds()
     {

@@ -460,6 +460,36 @@ public sealed partial class UploadCapacityRecoveryTests : IDisposable
         row.GetErrors().Last().Message.ShouldContain("filesystem limit");
     }
 
+    [Theory]
+    [InlineData(4, "needs at least 5 workspace entries")]
+    [InlineData(5, "inner.zip")]
+    public async Task ExtractionEntryBudgetOverrun_FailsOnceWithoutDeferral(int maxTotalEntries, string message)
+    {
+        // a.rom, z.rom and outer.zip are staged; outer.zip needs its directory and inner.zip.
+        // A 4-entry budget rejects the workspace before extraction; a 5-entry budget admits it,
+        // and the nested inner.zip then overruns the budget mid-job.
+        var job = await SeedAsync();
+        using (var inner = new MemoryStream())
+        {
+            using (var innerZip = new ZipArchive(inner, ZipArchiveMode.Create, leaveOpen: true))
+            using (var output = innerZip.CreateEntry("game.rom").Open())
+                output.Write([1, 2, 3]);
+            using var outerZip = ZipFile.Open(Path.Combine(Workspace(job), "outer.zip"), ZipArchiveMode.Create);
+            using var entry = outerZip.CreateEntry("inner.zip").Open();
+            entry.Write(inner.ToArray());
+        }
+        await using (var host = Host())
+            await Runner(host, new ArchiveExtractorResolver([new ZipArchiveExtractor()]),
+                extractionLimits: new ArchiveExtractionLimits { MaxTotalEntries = maxTotalEntries }).RunAsync(job.Id, "budget", default);
+        await using var db = _database.CreateContext();
+        var row = await db.Set<UploadJobEntity>().SingleAsync();
+        row.Phase.ShouldBe("Failed");
+        row.DeferralCount.ShouldBe(0);
+        row.NextAttemptAtUtc.ShouldBeNull();
+        row.GetErrors().ShouldHaveSingleItem().Message.ShouldContain(message);
+        _attempts.ShouldBeEmpty();
+    }
+
     private sealed class FailingZipExtractor(bool pathTooLong = false, IArchiveExtractor? inner = null) : IArchiveExtractor
     {
         private readonly IArchiveExtractor _zip = inner ?? new ZipArchiveExtractor();
@@ -1061,7 +1091,7 @@ public sealed partial class UploadCapacityRecoveryTests : IDisposable
 
     private JobRunner<UploadJob> Runner(ServiceProvider host, IArchiveExtractorResolver? resolver = null,
         Action<Exception>? onExecutorFailure = null, JobExecutionClaimOptions? claimOptions = null,
-        IFileSystem? sourceFiles = null)
+        IFileSystem? sourceFiles = null, ArchiveExtractionLimits? extractionLimits = null)
     {
         var classifier = Substitute.For<IFileClassifier>();
         classifier.ClassifyAsync(Arg.Any<Stream>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -1072,7 +1102,7 @@ public sealed partial class UploadCapacityRecoveryTests : IDisposable
         var drive = Substitute.For<IDriveInfo>();
         drive.AvailableFreeSpace.Returns(long.MaxValue);
         fs.DriveInfo.New(Arg.Any<string>()).Returns(drive);
-        var extraction = new ArchiveExtractionStep(resolver, fs, new(), NullLogger<ArchiveExtractionStep>.Instance);
+        var extraction = new ArchiveExtractionStep(resolver, fs, extractionLimits ?? new(), NullLogger<ArchiveExtractionStep>.Instance);
         var resilience = host.GetRequiredService<ResiliencePipelineProvider<string>>();
         var scopes = host.GetRequiredService<IServiceScopeFactory>();
         var staging = new PathImportStaging(_options, new PathValidator(_options), sourceFiles ?? new FileSystem(),

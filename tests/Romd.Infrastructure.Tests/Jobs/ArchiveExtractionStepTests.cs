@@ -129,10 +129,15 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         File.Delete(inner);
         WriteZip(Path.Combine(_workspace, "outer.zip"), ("inner.zip", bytes));
         var limits = _defaultLimits with { MaxNestingDepth = depthLimit ? 1 : 8, MaxTotalEntries = depthLimit ? 100 : 3 };
+        Task<Exception> ExtractAsync() => depthLimit
+            ? ThrowsAsync<InvalidOperationException>()
+            : ThrowsAsync<JobPermanentFailureException>();
+        async Task<Exception> ThrowsAsync<TException>() where TException : Exception =>
+            await Should.ThrowAsync<TException>(() => CreateStep(limits).ExtractRecursivelyAsync(_workspace, default));
         // First attempt commits the outer extraction, then encounters a policy limit.
-        await Should.ThrowAsync<InvalidOperationException>(() => CreateStep(limits).ExtractRecursivelyAsync(_workspace, default));
+        await ExtractAsync();
         File.Exists(Path.Combine(_workspace, "outer.zip")).ShouldBeFalse();
-        var ex = await Should.ThrowAsync<InvalidOperationException>(() => CreateStep(limits).ExtractRecursivelyAsync(_workspace, default));
+        var ex = await ExtractAsync();
         ex.Message.ShouldContain(depthLimit ? "nesting" : "extraction budget");
         File.Exists(Path.Combine(_workspace, "outer", "inner.zip")).ShouldBeTrue();
         Directory.Exists(Path.Combine(_workspace, "outer", "inner")).ShouldBeFalse();
@@ -195,17 +200,20 @@ public sealed class ArchiveExtractionStepTests : IDisposable
     }
 
     [Theory]
-    [InlineData("declared-size.7z", true, "uncompressed bytes")]
-    [InlineData("implicit-parents.7z", false, "extraction budget")]
-    [InlineData("case-collision.7z", false, "normalizes to the same")]
-    public async Task Extract_SevenZipPolicyFailure_RetainsSource(string fixture, bool declared, string message)
+    [InlineData("declared-size.7z", true, 100, true, "uncompressed bytes")]
+    [InlineData("implicit-parents.7z", false, 3, true, "extraction budget")]
+    [InlineData("case-collision.7z", false, 100, false, "normalizes to the same")]
+    public async Task Extract_SevenZipPolicyFailure_RetainsSource(
+        string fixture, bool declared, int maxTotalEntries, bool budgetOverrun, string message)
     {
         string source = Path.Combine(_workspace, "game.7z");
         File.Copy(SevenZipArchiveExtractorTests.Fixture(fixture), source);
-        var limits = _defaultLimits with { MaxExpansionRatio = 1L << 40, MaxTotalEntries = declared ? 100 : 3 };
+        var limits = _defaultLimits with { MaxExpansionRatio = 1L << 40, MaxTotalEntries = maxTotalEntries };
         if (declared)
             _driveInfo.AvailableFreeSpace.Returns(limits.SpaceFloorBytes + 1024);
-        var error = await Should.ThrowAsync<InvalidOperationException>(() => CreateStep(limits).ExtractRecursivelyAsync(_workspace, default));
+        Exception error = budgetOverrun
+            ? await Should.ThrowAsync<JobPermanentFailureException>(() => CreateStep(limits).ExtractRecursivelyAsync(_workspace, default))
+            : await Should.ThrowAsync<InvalidOperationException>(() => CreateStep(limits).ExtractRecursivelyAsync(_workspace, default));
         error.Message.ShouldContain(message);
         File.Exists(source).ShouldBeTrue();
         if (declared)
@@ -285,7 +293,7 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         await Should.ThrowAsync<IOException>(() => CreateStep(limits).ExtractRecursivelyAsync(_workspace, default,
             (path, _) => path == "b.zip" ? throw new IOException("interrupted between archives") : Task.CompletedTask));
         _driveInfo.AvailableFreeSpace.Returns(long.MaxValue);
-        var ex = await Should.ThrowAsync<InvalidOperationException>(() => CreateStep(limits).ExtractRecursivelyAsync(_workspace, default));
+        var ex = await Should.ThrowAsync<JobPermanentFailureException>(() => CreateStep(limits).ExtractRecursivelyAsync(_workspace, default));
         ex.Message.ShouldContain("extraction space budget");
         File.Exists(Path.Combine(_workspace, "b.zip")).ShouldBeTrue();
         Directory.Exists(Path.Combine(_workspace, "b")).ShouldBeFalse();
@@ -714,7 +722,7 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         _driveInfo.AvailableFreeSpace.Returns(
             _defaultLimits.SpaceFloorBytes + content.Length - 1);
 
-        var ex = await Should.ThrowAsync<InvalidOperationException>(
+        var ex = await Should.ThrowAsync<JobPermanentFailureException>(
             () => CreateStep().ExtractRecursivelyAsync(_workspace, CancellationToken.None));
 
         ex.Message.ShouldContain("game.zip");
@@ -846,8 +854,8 @@ public sealed class ArchiveExtractionStepTests : IDisposable
     public async Task Extract_JobWideEntryBudget_FailsWhenArchiveDeclaresMoreThanRemaining()
     {
         // Reviewer's F5 reproduction: per-archive limits alone let N archives multiply the import
-        // ceiling. With a job-wide budget of 10 entries, three 6-entry archives must fail at the
-        // second one instead of extracting 18 files.
+        // ceiling. With a job-wide budget of 10 entries, three 6-entry archives must be refused
+        // before extraction instead of extracting 18 files.
         foreach (string name in new[] { "a.zip", "b.zip", "c.zip" })
         {
             WriteZip(
@@ -856,21 +864,40 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         }
         var step = CreateStep(new ArchiveExtractionLimits { MaxTotalEntries = 10 });
 
-        var ex = await Should.ThrowAsync<InvalidOperationException>(
+        var ex = await Should.ThrowAsync<JobPermanentFailureException>(
             () => step.ExtractRecursivelyAsync(_workspace, CancellationToken.None));
 
         ex.Message.ShouldContain("extraction budget");
-        // Exactly one archive was extracted before the budget refused the second.
-        Directory.EnumerateDirectories(_workspace).Count().ShouldBe(1);
-        Directory.EnumerateFiles(_workspace, "*.zip").Count().ShouldBe(2);
+        Directory.EnumerateDirectories(_workspace).ShouldBeEmpty();
+        Directory.EnumerateFiles(_workspace, "*.zip").Count().ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task Extract_WorkspaceCannotFitEntryBudget_FailsPermanentlyBeforeExtractingAnyArchive()
+    {
+        // Each one-game zip costs three workspace entries: the staged archive, its extraction
+        // directory and its file. Three of them need 9 entries, so a budget of 8 must reject the
+        // workspace up front instead of extracting two archives and failing on the third.
+        foreach (string name in new[] { "a.zip", "b.zip", "c.zip" })
+            WriteZip(Path.Combine(_workspace, name), ("game.rom", IncompressibleBytes(64, seed: name[0])));
+        var step = CreateStep(new ArchiveExtractionLimits { MaxTotalEntries = 8 });
+
+        var ex = await Should.ThrowAsync<JobPermanentFailureException>(
+            () => step.ExtractRecursivelyAsync(_workspace, CancellationToken.None));
+
+        ex.Message.ShouldContain("needs at least 9 workspace entries");
+        ex.Message.ShouldContain("extraction budget of 8 entries");
+        Directory.EnumerateFiles(_workspace, "*.zip").Count().ShouldBe(3);
+        Directory.EnumerateDirectories(_workspace).ShouldBeEmpty();
+        File.Exists(_workspace + ".extraction.json").ShouldBeFalse();
     }
 
     [Fact]
     public async Task Extract_NestedArchive_InheritsShrunkJobWideBudget()
     {
-        // The budget must carry across extraction rounds: the outer archive consumes 6 entries
-        // (5 roms + inner.zip), leaving 2, so the nested archive's declared 5 entries must be
-        // refused on its own round.
+        // The budget must carry across extraction rounds: the staged outer archive, its extraction
+        // directory and its 6 entries (5 roms + inner.zip) consume all 8, so the nested archive's
+        // declared 5 entries must be refused on its own round, permanently.
         string innerPath = Path.Combine(_workspace, "inner.zip");
         WriteZip(
             innerPath,
@@ -885,7 +912,7 @@ public sealed class ArchiveExtractionStepTests : IDisposable
                 .ToArray());
         var step = CreateStep(new ArchiveExtractionLimits { MaxTotalEntries = 8 });
 
-        var ex = await Should.ThrowAsync<InvalidOperationException>(
+        var ex = await Should.ThrowAsync<JobPermanentFailureException>(
             () => step.ExtractRecursivelyAsync(_workspace, CancellationToken.None));
 
         ex.Message.ShouldContain("inner.zip");
@@ -901,7 +928,7 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         // Reviewer's F1''' reproduction: MaxTotalEntries is a WORKSPACE ceiling, so content
         // already staged must charge it up front. Eight staged files plus the archive itself
         // leave 1 of 10 entries — an archive declaring 5 must be refused instead of nearly
-        // doubling the workspace entry count past the ceiling.
+        // doubling the workspace entry count past the ceiling (8 + 1 + 1 + 5 = 15 entries).
         for (int i = 0; i < 8; i++)
         {
             File.WriteAllBytes(Path.Combine(_workspace, $"staged{i}.rom"), IncompressibleBytes(64, seed: 30 + i));
@@ -911,12 +938,11 @@ public sealed class ArchiveExtractionStepTests : IDisposable
             Enumerable.Range(0, 5).Select(i => ($"{i}.rom", IncompressibleBytes(64, seed: 40 + i))).ToArray());
         var step = CreateStep(new ArchiveExtractionLimits { MaxTotalEntries = 10 });
 
-        var ex = await Should.ThrowAsync<InvalidOperationException>(
+        var ex = await Should.ThrowAsync<JobPermanentFailureException>(
             () => step.ExtractRecursivelyAsync(_workspace, CancellationToken.None));
 
-        ex.Message.ShouldContain("game.zip");
-        ex.Message.ShouldContain("extraction budget");
-        // Refused at the declared-totals gate: the archive is intact and nothing was extracted.
+        ex.Message.ShouldContain("needs at least 15 workspace entries");
+        // Refused by the workspace preflight: the archive is intact and nothing was extracted.
         File.Exists(Path.Combine(_workspace, "game.zip")).ShouldBeTrue();
         Directory.Exists(Path.Combine(_workspace, "game")).ShouldBeFalse();
     }
@@ -925,38 +951,35 @@ public sealed class ArchiveExtractionStepTests : IDisposable
     public async Task Extract_StagedContentAtCeiling_FailsOnFirstArchive()
     {
         // Staged content alone meets the ceiling (2 files + the archive = MaxTotalEntries), so
-        // the entry budget opens at zero and the first archive must fail immediately.
+        // the workspace must be refused before the first archive is extracted.
         File.WriteAllBytes(Path.Combine(_workspace, "staged0.rom"), IncompressibleBytes(64, seed: 50));
         File.WriteAllBytes(Path.Combine(_workspace, "staged1.rom"), IncompressibleBytes(64, seed: 51));
         WriteZip(Path.Combine(_workspace, "game.zip"), ("game.rom", IncompressibleBytes(64, seed: 52)));
         var step = CreateStep(new ArchiveExtractionLimits { MaxTotalEntries = 3 });
 
-        var ex = await Should.ThrowAsync<InvalidOperationException>(
+        var ex = await Should.ThrowAsync<JobPermanentFailureException>(
             () => step.ExtractRecursivelyAsync(_workspace, CancellationToken.None));
 
-        ex.Message.ShouldContain("game.zip");
-        ex.Message.ShouldContain("extraction budget");
+        ex.Message.ShouldContain("extraction budget of 3 entries");
         File.Exists(Path.Combine(_workspace, "game.zip")).ShouldBeTrue();
     }
 
     [Fact]
     public async Task Extract_StagedDirectoriesChargeEntryCeiling()
     {
-        // Directories are staged inodes too: an empty staged directory plus the archive leave
-        // 6 - 2 = 4 budget entries, so an archive declaring 5 is refused at the declared-totals
-        // gate. If only files counted, extraction would start and fail mid-write, leaving a
-        // partial extraction directory behind.
+        // Directories are staged inodes too: an empty staged directory, the archive, its
+        // extraction directory and 5 declared entries need 8 of 7 entries, so the workspace is
+        // refused. If only files counted, the 7 entries would fit and extraction would succeed.
         Directory.CreateDirectory(Path.Combine(_workspace, "staged-dir"));
         WriteZip(
             Path.Combine(_workspace, "game.zip"),
             Enumerable.Range(0, 5).Select(i => ($"{i}.rom", IncompressibleBytes(64, seed: 60 + i))).ToArray());
-        var step = CreateStep(new ArchiveExtractionLimits { MaxTotalEntries = 6 });
+        var step = CreateStep(new ArchiveExtractionLimits { MaxTotalEntries = 7 });
 
-        var ex = await Should.ThrowAsync<InvalidOperationException>(
+        var ex = await Should.ThrowAsync<JobPermanentFailureException>(
             () => step.ExtractRecursivelyAsync(_workspace, CancellationToken.None));
 
-        ex.Message.ShouldContain("game.zip");
-        ex.Message.ShouldContain("extraction budget");
+        ex.Message.ShouldContain("needs at least 8 workspace entries");
         Directory.Exists(Path.Combine(_workspace, "game")).ShouldBeFalse();
     }
 
@@ -1028,7 +1051,7 @@ public sealed class ArchiveExtractionStepTests : IDisposable
             new ArchiveExtractionLimits { MaxTotalEntries = 3 },
             additionalExtractor: new LyingArchiveExtractor());
 
-        var ex = await Should.ThrowAsync<InvalidOperationException>(
+        var ex = await Should.ThrowAsync<JobPermanentFailureException>(
             () => step.ExtractRecursivelyAsync(_workspace, CancellationToken.None));
 
         ex.Message.ShouldContain("liar.lie");
@@ -1055,7 +1078,7 @@ public sealed class ArchiveExtractionStepTests : IDisposable
                 actualFileBytes: 256,
                 writeChunkBytes: chunkBytes));
 
-        var ex = await Should.ThrowAsync<InvalidOperationException>(
+        var ex = await Should.ThrowAsync<JobPermanentFailureException>(
             () => step.ExtractRecursivelyAsync(_workspace, CancellationToken.None));
 
         ex.Message.ShouldContain("liar.lie");
@@ -1069,9 +1092,9 @@ public sealed class ArchiveExtractionStepTests : IDisposable
     [Fact]
     public async Task Extract_DirectoryEntriesChargeEntryBudgetAcrossArchives_FailsWithNamedError()
     {
-        // Directory entries consume inodes and must reduce the job-wide entry budget just like
-        // files. With a budget of 10, two 6-directory archives must fail at the second one
-        // instead of creating 12 directories.
+        // Directory entries consume inodes and must count against the job-wide entry budget just
+        // like files. With a budget of 10, two 6-directory archives (16 entries with the staged
+        // archives and their extraction directories) must be refused instead of creating 12.
         (string, byte[])[] directoryEntries = Enumerable.Range(0, 6)
             .Select(i => ($"d{i}/", Array.Empty<byte>()))
             .ToArray();
@@ -1079,12 +1102,11 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         WriteZip(Path.Combine(_workspace, "b.zip"), directoryEntries);
         var step = CreateStep(new ArchiveExtractionLimits { MaxTotalEntries = 10 });
 
-        var ex = await Should.ThrowAsync<InvalidOperationException>(
+        var ex = await Should.ThrowAsync<JobPermanentFailureException>(
             () => step.ExtractRecursivelyAsync(_workspace, CancellationToken.None));
 
-        ex.Message.ShouldContain("b.zip");
-        ex.Message.ShouldContain("extraction budget");
-        File.Exists(Path.Combine(_workspace, "b.zip")).ShouldBeTrue();
+        ex.Message.ShouldContain("needs at least 16 workspace entries");
+        Directory.EnumerateDirectories(_workspace).ShouldBeEmpty();
     }
 
     [Fact]
@@ -1096,7 +1118,7 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         WriteZip(Path.Combine(_workspace, "game.zip"), ("a/b/c/file.rom", IncompressibleBytes(64, seed: 8)));
         var step = CreateStep(new ArchiveExtractionLimits { MaxTotalEntries = 3 });
 
-        var ex = await Should.ThrowAsync<InvalidOperationException>(
+        var ex = await Should.ThrowAsync<JobPermanentFailureException>(
             () => step.ExtractRecursivelyAsync(_workspace, CancellationToken.None));
 
         ex.Message.ShouldContain("game.zip");
@@ -1118,7 +1140,7 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         _driveInfo.AvailableFreeSpace.Returns(
             1_000_000, 1_000_000, limits.SpaceFloorBytes + contentB.Length - 1);
 
-        var ex = await Should.ThrowAsync<InvalidOperationException>(
+        var ex = await Should.ThrowAsync<JobPermanentFailureException>(
             () => CreateStep(limits).ExtractRecursivelyAsync(_workspace, CancellationToken.None));
 
         ex.Message.ShouldContain("b.zip");

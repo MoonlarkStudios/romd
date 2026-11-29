@@ -76,6 +76,11 @@ public static class ImportErrors
             "Import.ExtractionBudgetExceeded",
             $"Archive '{archiveName}' declares {declaredEntries:N0} entries, but only {remainingEntries:N0} remain in the import-wide extraction budget.");
 
+    public static Error ExtractionBudgetInsufficient(long requiredEntries, long maxEntries) =>
+        Error.Validation(
+            "Import.ExtractionBudgetInsufficient",
+            $"Extracting this import needs at least {requiredEntries:N0} workspace entries (staged files and folders, plus a folder and every declared entry for each archive), which exceeds the import-wide extraction budget of {maxEntries:N0} entries.");
+
     public static Error ExtractionBudgetExceededDuringExtraction(
         string archiveName,
         long remainingEntries,
