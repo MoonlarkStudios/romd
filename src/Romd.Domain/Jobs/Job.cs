@@ -90,6 +90,13 @@ public abstract class Job
         LastDeferralError = reason.Length <= 1000 ? reason : reason[..1000];
     }
 
+    /// <summary>Records a wait for shared capacity: visible to operators, but it neither spends nor starts the retry budget.</summary>
+    public void RecordCapacityDeferral(string reason, DateTimeOffset at)
+    {
+        LastDeferralAt = at;
+        LastDeferralError = reason.Length <= 1000 ? reason : reason[..1000];
+    }
+
     public void ResetDeferralBudget() => DeferralCount = 0;
 
     /// <summary>

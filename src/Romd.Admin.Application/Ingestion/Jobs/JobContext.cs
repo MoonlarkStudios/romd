@@ -4,6 +4,8 @@ public sealed class JobContext
 {
     public const int MaxUploadDeferrals = 8;
     private readonly Action<string, bool>? _onDeferral;
+    private readonly Action<string>? _onCapacityDeferral;
+    private bool _deferralRecorded;
     private readonly Action? _onUploadProgress;
     private bool _madeUploadProgress;
     private readonly Func<CancellationToken, Task> _checkpointDelegate;
@@ -16,9 +18,10 @@ public sealed class JobContext
         CancellationToken cancellationToken,
         Func<CancellationToken, Task<bool>>? hasExecutionOwnershipDelegate = null,
         Func<Func<CancellationToken, Task>, CancellationToken, Task>? ownedMutationDelegate = null, Guid? jobId = null,
-        Action<string, bool>? onDeferral = null, Action? onUploadProgress = null)
+        Action<string, bool>? onDeferral = null, Action? onUploadProgress = null, Action<string>? onCapacityDeferral = null)
     {
         _onDeferral = onDeferral;
+        _onCapacityDeferral = onCapacityDeferral;
         _onUploadProgress = onUploadProgress;
         WorkspacePath = workspacePath;
         JobId = jobId;
@@ -33,8 +36,27 @@ public sealed class JobContext
 
     public void RequestDeferral(DateTimeOffset until, string reason = "Temporary resource or outcome failure.")
     {
-        if (DeferredUntil is null)
+        if (!_deferralRecorded)
+        {
+            _deferralRecorded = true;
             _onDeferral?.Invoke(reason, _madeUploadProgress);
+        }
+        ExtendDeferral(until);
+    }
+
+    /// <summary>
+    ///     Waiting for shared capacity is not a failure to make progress: it neither spends nor starts the
+    ///     retry budget. A budgeted deferral requested in the same attempt is still counted.
+    /// </summary>
+    public void RequestCapacityDeferral(DateTimeOffset until, string reason)
+    {
+        if (DeferredUntil is null)
+            _onCapacityDeferral?.Invoke(reason);
+        ExtendDeferral(until);
+    }
+
+    private void ExtendDeferral(DateTimeOffset until)
+    {
         if (DeferredUntil is null || until > DeferredUntil)
             DeferredUntil = until;
     }
@@ -62,6 +84,9 @@ public sealed class JobContext
         int seconds = Math.Min(900, 15 << Math.Clamp(noProgressDeferrals, 0, 6));
         return TimeSpan.FromSeconds(Random.Shared.Next(seconds, seconds * 2 + 1));
     }
+
+    /// <summary>Fixed 60–120 second wait with jitter for shared capacity; it does not grow because waiting is not failing.</summary>
+    public static TimeSpan CapacityRetryDelay() => TimeSpan.FromSeconds(Random.Shared.Next(60, 121));
 
     public Guid? JobId { get; }
 

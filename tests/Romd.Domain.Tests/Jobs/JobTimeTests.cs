@@ -93,6 +93,24 @@ public sealed class JobTimeTests
     }
 
     [Fact]
+    public void RecordCapacityDeferral_ExplicitTime_RecordsReasonWithoutSpendingOrStartingBudget()
+    {
+        var job = BulkEnrichmentJob.Create(1, "platform", CreatedAt);
+        job.RecordCapacityDeferral("capacity", StartedAt);
+        job.DeferralCount.ShouldBe(0);
+        job.FirstDeferralAt.ShouldBeNull();
+        job.LastDeferralAt.ShouldBe(StartedAt);
+        job.LastDeferralError.ShouldBe("capacity");
+
+        job.RecordDeferral("stalled", FinishedAt);
+        job.RecordCapacityDeferral(new string('x', 1001), FinishedAt.AddMinutes(1));
+        job.DeferralCount.ShouldBe(1);
+        job.FirstDeferralAt.ShouldBe(FinishedAt);
+        job.LastDeferralAt.ShouldBe(FinishedAt.AddMinutes(1));
+        job.LastDeferralError.ShouldBe(new string('x', 1000));
+    }
+
+    [Fact]
     public void RecordUploadResults_ExplicitTimes_PreservesOrderedFailureFacts()
     {
         var job = UploadJob.Create("archive", CreatedAt);

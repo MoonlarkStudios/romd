@@ -469,6 +469,27 @@ public sealed class MediaReconciliationJobExecutorTests
     }
 
     [Fact]
+    public async Task Execute_MediaCapacityOccupied_RequestsFixedCapacityDeferralWithoutSpendingRetryBudget()
+    {
+        var f = new Fixture(MediaReconciliationOperation.Verify);
+        f.Media.AcquireAsync(f.Job.Id, Arg.Any<RomMediaVerificationSource>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<ErrorOr<IRomMediaVerificationLease>>(new ResourceCapacityException("Media processing capacity is occupied.")));
+        string? capacityReason = null;
+        bool budgeted = false;
+        var context = new JobContext(null, _ => Task.CompletedTask, CancellationToken.None, jobId: f.Job.Id,
+            onDeferral: (_, _) => budgeted = true, onCapacityDeferral: reason => capacityReason = reason);
+        var before = DateTimeOffset.UtcNow;
+        await f.Executor.ExecuteAsync(f.Job, context);
+        var after = DateTimeOffset.UtcNow;
+        f.Job.IsTerminal.ShouldBeFalse();
+        budgeted.ShouldBeFalse();
+        capacityReason.ShouldBe("Media processing capacity is occupied.");
+        context.DeferredUntil.ShouldNotBeNull().ShouldBeInRange(before.AddSeconds(60), after.AddSeconds(120));
+        await f.Execution.DidNotReceiveWithAnyArgs().FailAttemptAsync(default!, default!, default, default);
+        await f.Execution.DidNotReceiveWithAnyArgs().FinishAsync(default, default, default, default!, default);
+    }
+
+    [Fact]
     public async Task Execute_SelectionTerminalRecovery_AppliesCommittedCountsBeforeItsOutcome()
     {
         var f = new Fixture(MediaReconciliationOperation.Verify);
