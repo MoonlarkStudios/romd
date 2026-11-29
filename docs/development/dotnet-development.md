@@ -230,7 +230,9 @@ bundled console artwork and installation overrides. The additive
 controller artwork. The additive `20261127024621_PlayLaterEntries` migration
 stores account-owned title bookmarks. Migration `20261128152745_ProfileAppearance`
 adds the profile catalog, server defaults, and account-owned appearance.
-Current readiness is version 98.
+The additive `20261128200000_RomLookupIndexes` migration indexes ROM SHA-1
+lookups and logical ROM references on the SQL-owned media tables; SHA-1 stays
+non-unique. Current readiness is version 99.
 The SQL resources executed by the baseline are immutable and SHA-256 pinned by
 `FreshMediaBaselineResourceTests`;
 subsequent schema changes require a new migration. `RuntimeFactGrants.sql` is
