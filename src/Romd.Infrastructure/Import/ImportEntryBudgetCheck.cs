@@ -1,6 +1,8 @@
 using System.Collections.Frozen;
 using System.IO.Abstractions;
 using ErrorOr;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Romd.Admin.Application.Ingestion.Extraction;
 
 namespace Romd.Infrastructure.Import;
@@ -14,7 +16,8 @@ namespace Romd.Infrastructure.Import;
 ///     network mount without observing cancellation. A selection whose scan does not finish in time,
 ///     or that finds another scan still running, is accepted on its lower bound, and the worker's
 ///     check in <see cref="Jobs.Executors.ArchiveExtractionStep" /> still rejects it before any
-///     extraction.
+///     extraction. Abandoning a scan, skipping one, and an abandoned scan's end are logged, so a read
+///     that never returns shows up as a held gate rather than as silently skipped scans.
 /// </summary>
 public sealed class ImportEntryBudgetCheck
 {
@@ -24,31 +27,43 @@ public sealed class ImportEntryBudgetCheck
     /// </summary>
     public static readonly TimeSpan ScanDeadline = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    ///     How long one scan can hold the gate before a skipped request warns that it looks stuck.
+    ///     Any hold past <see cref="ScanDeadline" /> means a read is ignoring its cancellation.
+    /// </summary>
+    internal static readonly TimeSpan StuckScanWarningAfter = TimeSpan.FromMinutes(1);
+
     private readonly IArchiveExtractorResolver _archives;
     private readonly ArchiveExtractionLimits _limits;
     private readonly IFileSystem _fileSystem;
     private readonly ImportEntryScanGate _scanGate;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<ImportEntryBudgetCheck> _logger;
     private readonly TimeSpan _scanDeadline;
 
-    public ImportEntryBudgetCheck(
-        IArchiveExtractorResolver archives, ArchiveExtractionLimits limits, IFileSystem fileSystem, ImportEntryScanGate scanGate)
-        : this(archives, limits, fileSystem, scanGate, ScanDeadline)
+    public ImportEntryBudgetCheck(IArchiveExtractorResolver archives, ArchiveExtractionLimits limits, IFileSystem fileSystem,
+        ImportEntryScanGate scanGate, TimeProvider clock, ILogger<ImportEntryBudgetCheck> logger)
+        : this(archives, limits, fileSystem, scanGate, clock, logger, ScanDeadline)
     {
     }
 
     internal ImportEntryBudgetCheck(
-        IArchiveExtractorResolver archives, ArchiveExtractionLimits limits, IFileSystem fileSystem, TimeSpan scanDeadline)
-        : this(archives, limits, fileSystem, new ImportEntryScanGate(), scanDeadline)
+        IArchiveExtractorResolver archives, ArchiveExtractionLimits limits, IFileSystem fileSystem, TimeSpan scanDeadline,
+        ILogger<ImportEntryBudgetCheck>? logger = null, TimeProvider? clock = null)
+        : this(archives, limits, fileSystem, new ImportEntryScanGate(), clock ?? TimeProvider.System,
+            logger ?? NullLogger<ImportEntryBudgetCheck>.Instance, scanDeadline)
     {
     }
 
     private ImportEntryBudgetCheck(IArchiveExtractorResolver archives, ArchiveExtractionLimits limits, IFileSystem fileSystem,
-        ImportEntryScanGate scanGate, TimeSpan scanDeadline)
+        ImportEntryScanGate scanGate, TimeProvider clock, ILogger<ImportEntryBudgetCheck> logger, TimeSpan scanDeadline)
     {
         _archives = archives;
         _limits = limits;
         _fileSystem = fileSystem;
         _scanGate = scanGate;
+        _clock = clock;
+        _logger = logger;
         _scanDeadline = scanDeadline;
     }
 
@@ -67,24 +82,62 @@ public sealed class ImportEntryBudgetCheck
         ImportFile[] archives = SelectArchives(files);
         // Declared entries the selection can absorb before it provably overruns the budget.
         long allowance = _limits.MaxTotalEntries - CountStagedEntries(files) - archives.Length;
-        if (archives.Length == 0 || allowance < 0 || _scanDeadline <= TimeSpan.Zero || !_scanGate.TryEnter())
+        if (archives.Length == 0 || allowance < 0 || _scanDeadline <= TimeSpan.Zero)
             return FrozenDictionary<ImportFile, int>.Empty;
+        if (!_scanGate.TryEnter(_clock, out var heldFor))
+        {
+            LogSkippedScan(archives.Length, heldFor);
+            return FrozenDictionary<ImportFile, int>.Empty;
+        }
 
+        long startedAt = _clock.GetTimestamp();
         var scan = Task.Factory.StartNew(() => ScanAsync(archives, allowance), CancellationToken.None,
             TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
-        // A request that stops waiting abandons the scan; observing its fault keeps it off
-        // UnobservedTaskException. The worker reads the same archive and reports the failure.
-        _ = scan.ContinueWith(static task => task.Exception, CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         try
         {
             return await scan.WaitAsync(_scanDeadline, ct);
         }
         catch (TimeoutException)
         {
+            _logger.LogWarning(
+                "Stopped waiting for entry counts of {ArchiveCount} archives after {ScanDeadline}; accepting on the lower bound and leaving the entry check to the import job.",
+                archives.Length, _scanDeadline);
+            ObserveAbandonedScan(scan, archives.Length, startedAt);
             return FrozenDictionary<ImportFile, int>.Empty;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            ObserveAbandonedScan(scan, archives.Length, startedAt);
+            throw;
+        }
     }
+
+    private void LogSkippedScan(int archiveCount, TimeSpan heldFor)
+    {
+        if (heldFor >= StuckScanWarningAfter)
+            _logger.LogWarning(
+                "Skipped reading entry counts of {ArchiveCount} archives because an earlier archive scan has not returned after {HeldFor}; it may be blocked on the import source, and imports are accepted on the lower bound until it returns.",
+                archiveCount, heldFor);
+        else
+            _logger.LogDebug(
+                "Skipped reading entry counts of {ArchiveCount} archives because another archive scan has run for {HeldFor}.",
+                archiveCount, heldFor);
+    }
+
+    /// <summary>
+    ///     Reports how an abandoned scan ends. Observing its fault here also keeps it off
+    ///     UnobservedTaskException; the worker reads the same archive and reports the failure.
+    /// </summary>
+    private void ObserveAbandonedScan(Task scan, int archiveCount, long startedAt) =>
+        _ = scan.ContinueWith(task =>
+            {
+                if (task.Exception is { } error)
+                    _logger.LogWarning(error, "An abandoned scan of {ArchiveCount} archives failed after {Elapsed}.",
+                        archiveCount, _clock.GetElapsedTime(startedAt));
+                else
+                    _logger.LogInformation("An abandoned scan of {ArchiveCount} archives finished after {Elapsed}.",
+                        archiveCount, _clock.GetElapsedTime(startedAt));
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
     /// <summary>
     ///     Checks the selection against the budget using only counts already read; archives without

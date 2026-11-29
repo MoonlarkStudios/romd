@@ -75,7 +75,8 @@ public sealed class PathImportAcceptanceTests : IDisposable
 
     private PathImportPreparation Preparation(IPathValidator? validator = null, ArchiveExtractionLimits? limits = null) => new(
         _options, validator ?? new PathValidator(_options), _fileSystem,
-        new ImportEntryBudgetCheck(new ArchiveExtractorResolver([new ZipArchiveExtractor()]), limits ?? new(), _fileSystem, new ImportEntryScanGate()));
+        new ImportEntryBudgetCheck(new ArchiveExtractorResolver([new ZipArchiveExtractor()]), limits ?? new(), _fileSystem, new ImportEntryScanGate(),
+            TimeProvider.System, NullLogger<ImportEntryBudgetCheck>.Instance));
 
     [Fact]
     public async Task ReserveAsync_CreatesOnlyAnEmptyWorkspaceUnderTheLease()

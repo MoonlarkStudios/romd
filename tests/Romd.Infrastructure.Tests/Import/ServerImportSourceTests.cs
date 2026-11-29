@@ -1,4 +1,5 @@
 using System.IO.Abstractions;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Application.Common.Configuration;
@@ -82,6 +83,7 @@ public sealed class ServerImportSourceTests : IDisposable
         files.File.Returns(new FileSystem().File);
         return new ServerImportSource(options, new PathValidator(options), files, new ImportEntryBudgetCheck(
             new ArchiveExtractorResolver([new ZipArchiveExtractor()]),
-            new ArchiveExtractionLimits { MaxTotalEntries = maxTotalEntries }, files, new ImportEntryScanGate()));
+            new ArchiveExtractionLimits { MaxTotalEntries = maxTotalEntries }, files, new ImportEntryScanGate(),
+                TimeProvider.System, NullLogger<ImportEntryBudgetCheck>.Instance));
     }
 }

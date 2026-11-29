@@ -90,7 +90,10 @@ rejected the same way. If the five seconds run out first, the import is accepted
 and the worker's check rejects it before extraction; the abandoned read finishes
 on its own and its result is discarded. Each host runs one such read at a time,
 so a request that finds one still running skips the read and keeps only the
-lower bound. Server-folder checks read counts for the likely selection before
+lower bound. The host logs a warning when a request stops waiting, and when
+a request skips because a read has run for a minute or more, which usually
+means the import source is not responding. It also logs how an abandoned read
+ends. Server-folder checks read counts for the likely selection before
 taking the folder's acceptance lock; under the lock they reuse only counts for
 unchanged files and never read an archive.
 Enforcement remains live: every created file/directory (including implicit
