@@ -100,7 +100,6 @@ public sealed class EnrichmentAcceptanceAtomicityTests : IDisposable
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
-    [InlineData(true, true)]
     public async Task Handle_SuccessfulCoalescing_RollsBackUnrelatedStagingAndAmbientFenceTouch(bool bulk, bool enriching)
     {
         var existing = NewJob(bulk, scope: EnrichmentScope.Tracked);
@@ -141,6 +140,37 @@ public sealed class EnrichmentAcceptanceAtomicityTests : IDisposable
             row.CreatedByUserId.ShouldBe(actor);
             row.ToDomain().Scope.ShouldBe(EnrichmentScope.Tracked);
         }
+    }
+
+    [Fact]
+    public async Task Handle_BulkRequestWhilePlatformRunIsEnriching_QueuesPendingJobThatLaterRequestsCoalesceInto()
+    {
+        var running = NewJob(bulk: true, scope: EnrichmentScope.Tracked);
+        running.Start("running", Now);
+        await using (var seed = database.CreateContext())
+        {
+            seed.Add(Entity(running));
+            await seed.SaveChangesAsync();
+        }
+        await using var db = database.CreateContext();
+        var unit = new RecordingUnitOfWork(new EfUnitOfWork(db));
+
+        var queued = await HandleAsync(db, bulk: true, unit);
+        var coalesced = await HandleAsync(db, bulk: true, unit, createdBy: otherActor);
+
+        queued.IsError.ShouldBeFalse();
+        queued.Value.ShouldNotBe(running.Id);
+        coalesced.IsError.ShouldBeFalse();
+        coalesced.Value.ShouldBe(queued.Value);
+        unit.CommitCount.ShouldBe(1);
+        await using var read = database.CreateContext();
+        var pending = await read.Set<BulkEnrichmentJobEntity>().SingleAsync(job => job.Id != running.Id);
+        queued.Value.ShouldBe(pending.Id);
+        pending.Phase.ShouldBe(nameof(BulkEnrichmentPhase.Pending));
+        pending.CreatedByUserId.ShouldBe(actor);
+        (await read.Set<BulkEnrichmentJobEntity>().SingleAsync(job => job.Id == running.Id)).Phase
+            .ShouldBe(nameof(BulkEnrichmentPhase.Enriching));
+        (await read.JobDispatches.SingleAsync()).JobId.ShouldBe(pending.Id);
     }
 
     [Theory]
