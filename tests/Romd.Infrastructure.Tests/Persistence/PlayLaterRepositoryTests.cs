@@ -2,6 +2,8 @@ using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using Romd.Application.Common.Concurrency;
+using Romd.Application.Common.Errors;
 using Romd.Application.Common.Pagination;
 using Romd.Application.Common.Security;
 using Romd.Consumer.Application.Browse;
@@ -111,6 +113,33 @@ public sealed class PlayLaterRepositoryTests : IAsyncLifetime
         (await handler.HandleAsync(new(new(SourceTitleId)))).IsError.ShouldBeFalse();
         var saved = await observer.PlayLaterEntries.SingleAsync();
         (saved.UserId, saved.TitleId).ShouldBe((Account.UserId, SourceTitleId));
+    }
+
+    [Fact]
+    public async Task AddPlayLaterTitle_CatalogUpdateOutlastsTheFenceWait_AnswersRetryableBusyAndWritesNothing()
+    {
+        var user = Substitute.For<ICurrentUser>();
+        user.IsAuthenticated.Returns(true);
+        user.UserId.Returns(Account.UserId);
+        await using var admin = _database.CreateContext();
+        await using (await admin.Database.BeginTransactionAsync())
+        {
+            await CatalogTopologyFence.AcquireAsync(admin, CancellationToken.None);
+            await using var consumer = ConsumerContext();
+            var transaction = new PlayLaterTransaction(new EfUnitOfWork(consumer), NullLogger<PlayLaterTransaction>.Instance);
+            var handler = new AddPlayLaterTitleCommandHandler(user, Repository(consumer), transaction, TimeProvider.System);
+            var waitStarted = DateTimeOffset.UtcNow;
+
+            var result = await handler.HandleAsync(new(new(SourceTitleId)));
+
+            result.FirstError.Type.ShouldBe((ErrorType)503);
+            result.FirstError.Code.ShouldBe("Consumer.CatalogBusy");
+            RetryAfterMetadata.Of(result.FirstError).ShouldNotBeNull()
+                .ShouldBeGreaterThanOrEqualTo(waitStarted + CatalogTopologyFence.RequestWaitLimit + CatalogTopologyBusyException.RetryDelay);
+        }
+
+        await using var observer = _database.CreateContext();
+        (await observer.PlayLaterEntries.AnyAsync()).ShouldBeFalse();
     }
 
     [Fact]

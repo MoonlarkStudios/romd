@@ -112,7 +112,7 @@ public sealed partial class PlayActivityRepositoryTests
         var access = Substitute.For<IConsumerReleaseAccessRepository>();
         access.GetPlaySessionAccessAsync(Arg.Any<ConsumerReleaseAccessRequest>(), 101, Arg.Any<CancellationToken>())
             .Returns(new ConsumerLibraryReadResult<ConsumerReleaseAccessDecision>.Found(_libraryId, ConsumerReleaseAccessDecision.Allow(101)));
-        return new UpsertPlaySessionCommandHandler(user, access, repository, work, logger);
+        return new UpsertPlaySessionCommandHandler(user, access, repository, work, TimeProvider.System, logger);
     }
 
     private static UpsertPlaySessionCommand ActivityCommand() => new(Guid.NewGuid(), new UpsertPlaySessionRequest

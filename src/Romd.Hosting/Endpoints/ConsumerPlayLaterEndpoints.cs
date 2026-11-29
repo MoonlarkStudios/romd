@@ -46,14 +46,15 @@ public static class ConsumerPlayLaterEndpoints
             .WithDescription("Save a visible title for the caller. Repeated saves preserve its original position.")
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status401Unauthorized)
-            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound);
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound,
+                StatusCodes.Status503ServiceUnavailable);
 
         group.MapDelete("{titleId}", RemoveTitle)
             .WithName("DeleteConsumerPlayLaterTitle")
             .WithDescription("Remove a currently visible title from the caller's list. Unavailable titles and absent entries are left unchanged.")
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status401Unauthorized)
-            .ProducesProblems(StatusCodes.Status400BadRequest);
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status503ServiceUnavailable);
 
         return app;
     }

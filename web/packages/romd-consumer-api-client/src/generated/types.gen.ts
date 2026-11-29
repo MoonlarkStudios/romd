@@ -2639,6 +2639,10 @@ export type ReplaceConsumerPlaySessionErrors = {
      * Conflict
      */
     409: ProblemDetails;
+    /**
+     * Service Unavailable
+     */
+    503: ProblemDetails;
 };
 
 export type ReplaceConsumerPlaySessionError = ReplaceConsumerPlaySessionErrors[keyof ReplaceConsumerPlaySessionErrors];
@@ -2830,6 +2834,10 @@ export type DeleteConsumerPlayLaterTitleErrors = {
      * Unauthorized
      */
     401: unknown;
+    /**
+     * Service Unavailable
+     */
+    503: ProblemDetails;
 };
 
 export type DeleteConsumerPlayLaterTitleError = DeleteConsumerPlayLaterTitleErrors[keyof DeleteConsumerPlayLaterTitleErrors];
@@ -2865,6 +2873,10 @@ export type ReplaceConsumerPlayLaterTitleErrors = {
      * Not Found
      */
     404: ProblemDetails;
+    /**
+     * Service Unavailable
+     */
+    503: ProblemDetails;
 };
 
 export type ReplaceConsumerPlayLaterTitleError = ReplaceConsumerPlayLaterTitleErrors[keyof ReplaceConsumerPlayLaterTitleErrors];

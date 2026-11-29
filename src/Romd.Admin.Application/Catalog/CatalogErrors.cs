@@ -1,3 +1,4 @@
+using Romd.Application.Common.Errors;
 using Romd.Application.Common.Validation;
 using ErrorOr;
 using Romd.Domain.Catalog.Ratings;
@@ -53,6 +54,14 @@ public static class CatalogErrors
     public static Error TitlePreconditionFailed() =>
         Error.Custom(412, "Titles.PreconditionFailed",
             "The title changed since it was read. Reload it, then apply the change again.");
+
+    /// <summary>
+    ///     503: a running catalog update outlasted the write's wait for it. Nothing changed; the client sends the
+    ///     request again at <paramref name="retryAfter" />.
+    /// </summary>
+    public static Error CatalogBusy(DateTimeOffset retryAfter) =>
+        Error.Custom(503, "Catalog.Busy", "The catalog is being updated. Try again shortly.",
+            RetryAfterMetadata.For(retryAfter));
 
     public const string MergeSourceChangedCode = "Titles.MergeSourceChanged";
 

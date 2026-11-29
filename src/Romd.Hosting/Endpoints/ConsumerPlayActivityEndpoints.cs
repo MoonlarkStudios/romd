@@ -31,7 +31,8 @@ public static class ConsumerPlayActivityEndpoints
             .ProducesProblems(
                 StatusCodes.Status400BadRequest,
                 StatusCodes.Status404NotFound,
-                StatusCodes.Status409Conflict);
+                StatusCodes.Status409Conflict,
+                StatusCodes.Status503ServiceUnavailable);
 
         group.MapGet("play-sessions/{sessionId:guid}", GetSession)
             .WithName("GetConsumerPlaySession")

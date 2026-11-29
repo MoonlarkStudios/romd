@@ -1,4 +1,5 @@
 using ErrorOr;
+using Romd.Application.Common.Concurrency;
 using Romd.Application.Common.Cqrs;
 using Romd.Application.Common.Ids;
 using Romd.Application.Common.Security;
@@ -17,11 +18,18 @@ public sealed class AddPlayLaterTitleCommandHandler(
         if (!currentUser.IsAuthenticated || currentUser.UserId is not { } userId)
             return ConsumerErrors.CurrentUserRequired();
 
-        return await transaction.ExecuteAsync<Success>(async token =>
+        try
         {
-            bool available = await repository.StagePlayLaterMembershipAsync(
-                new(userId), command.TitleId, timeProvider.GetUtcNow(), token);
-            return available ? Result.Success : ConsumerErrors.TitleNotFound();
-        }, ct);
+            return await transaction.ExecuteAsync<Success>(async token =>
+            {
+                bool available = await repository.StagePlayLaterMembershipAsync(
+                    new(userId), command.TitleId, timeProvider.GetUtcNow(), token);
+                return available ? Result.Success : ConsumerErrors.TitleNotFound();
+            }, ct);
+        }
+        catch (CatalogTopologyBusyException)
+        {
+            return ConsumerErrors.CatalogBusy(timeProvider.GetUtcNow().Add(CatalogTopologyBusyException.RetryDelay));
+        }
     }
 }

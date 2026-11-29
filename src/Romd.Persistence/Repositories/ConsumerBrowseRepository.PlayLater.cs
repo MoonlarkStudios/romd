@@ -38,7 +38,7 @@ public sealed partial class ConsumerBrowseRepository
         // same title through a merge redirect. Read Committed sees the preceding holder's commit.
         string lockName = $"play-later:{scope.UserId}";
         await context.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({lockName}, 0))", ct);
-        await CatalogTopologyFence.AcquireSharedAsync(context, ct);
+        await CatalogTopologyFence.AcquireSharedAsync(context, CatalogTopologyFence.RequestWaitLimit, ct);
         var result = await _liveConsumerLibrary.ReadInTransactionAsync<int>(scope,
             (libraryId, token) => ResolveVisiblePlayLaterTitleAsync(scope.UserId, libraryId, titleId, token), ct);
         if (result is not ConsumerLibraryReadResult<int>.Found { Value: var canonicalTitleId })
