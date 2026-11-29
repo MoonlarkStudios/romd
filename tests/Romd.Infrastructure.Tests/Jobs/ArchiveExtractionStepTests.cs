@@ -452,6 +452,39 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         File.Exists(ArchiveExtractionJournal.PathFor(_workspace) + ".pending").ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Restart_ExistingCheckpointResumesWithoutRerunningWorkspaceEntryPreflight(bool versionOne)
+    {
+        // The previous attempt's output (a directory and three files) is staged content now:
+        // rescanning would need 5 staged + game.zip's directory and file = 7 of 6 entries. The
+        // checkpoint's own quota of 3 entries still fits game.zip, so resume must trust it.
+        var limits = _defaultLimits with { MaxTotalEntries = 6 };
+        Directory.CreateDirectory(Path.Combine(_workspace, "done"));
+        for (int i = 0; i < 3; i++)
+            await File.WriteAllTextAsync(Path.Combine(_workspace, "done", $"{i}.rom"), "done");
+        string game = Path.Combine(_workspace, "game.zip");
+        byte[] payload = IncompressibleBytes(128);
+        WriteZip(game, ("game.rom", payload));
+        if (versionOne)
+        {
+            await WriteVersionOneCheckpointAsync(new VersionOneCheckpoint(1, _workspace, limits, 3, 1_000_000,
+                [ArchiveExtractionWork.Create(_workspace, game, 1)], null));
+        }
+        else
+        {
+            using var created = await ArchiveExtractionJournal.CreateAsync(_workspace, limits,
+                new ExtractionBudget(limits, long.MaxValue, stagedEntryCount: 3), [game], recordArchiveRoots: false,
+                ArchiveExtractionJournal.DefaultMaxBytes, default);
+        }
+
+        await CreateStep(limits).ExtractRecursivelyAsync(_workspace, default);
+
+        File.ReadAllBytes(Path.Combine(_workspace, "game", "game.rom")).ShouldBe(payload);
+        File.Exists(game).ShouldBeFalse();
+    }
+
     [Fact]
     public async Task Extract_JournalReachingItsCap_CompactsAndCompletesWithPublishedRootsAndQuota()
     {
