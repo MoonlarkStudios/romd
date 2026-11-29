@@ -142,6 +142,11 @@ public sealed class MergeTitlesCommandHandler : ICommandHandler<MergeTitlesComma
         {
             merged = await MergeAsync(command, target, source, systemKeys, ct);
         }
+        catch (Exception error) when (_unitOfWork.ConflictOf(error) is TransactionConflict.LockTimeout)
+        {
+            // A running catalog update outlasted the merge's bounded fence or lock wait; nothing was written.
+            return CatalogErrors.CatalogBusy(_clock.GetUtcNow().Add(CatalogTopologyBusyException.RetryDelay));
+        }
         catch (PersistenceConflictException)
         {
             // One of the two snapshots changed after the checks above; report the one that did.

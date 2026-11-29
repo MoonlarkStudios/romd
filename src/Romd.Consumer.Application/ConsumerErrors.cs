@@ -1,4 +1,5 @@
 using ErrorOr;
+using Romd.Application.Common.Errors;
 using Romd.Application.Common.Validation;
 
 namespace Romd.Consumer.Application;
@@ -55,6 +56,14 @@ public static class ConsumerErrors
 
     public static Error PlaySessionNotFound() =>
         Error.NotFound("PlayActivity.SessionNotFound", "The requested play session was not found.");
+
+    /// <summary>
+    ///     503: a running catalog update outlasted the write's wait for it. Nothing changed; the client sends the
+    ///     request again at <paramref name="retryAfter" />.
+    /// </summary>
+    public static Error CatalogBusy(DateTimeOffset retryAfter) =>
+        Error.Custom(503, "Consumer.CatalogBusy", "The catalog is being updated. Try again shortly.",
+            RetryAfterMetadata.For(retryAfter));
 
     public static Error PlaySessionConflict() =>
         Error.Conflict("PlayActivity.SessionConflict", "The session snapshot conflicts with previously accepted activity.");

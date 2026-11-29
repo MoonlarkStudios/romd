@@ -192,7 +192,8 @@ public static class TitleEndpoints
                 "Merge a source title into this one. Source games move here, metadata is merged, the source is deleted.")
             .Produces<Models.TitleDetail>()
             .ConditionalWrite()
-            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict,
+                StatusCodes.Status503ServiceUnavailable)
             .RequireAuthorization(AuthorizationPolicies.RequireManager);
 
         // A move rewrites source assignments, not either title, so it is not a member of the title family.

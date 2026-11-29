@@ -1,5 +1,9 @@
+using ErrorOr;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
+using Romd.Application.Common.Concurrency;
+using Romd.Application.Common.Errors;
 using Romd.Application.Common.Ids;
 using Romd.Application.Common.Security;
 using Romd.Consumer.Application;
@@ -25,6 +29,7 @@ public sealed class PlayActivityHandlerTests
     private static readonly Guid UserId = Guid.Parse("11111111-1111-4111-8111-111111111111");
     private static readonly Guid SessionId = Guid.Parse("22222222-2222-4222-8222-222222222222");
     private static readonly DateTimeOffset StartedAt = DateTimeOffset.Parse("2026-09-14T10:00:00Z");
+    private static readonly DateTimeOffset Now = DateTimeOffset.Parse("2026-09-14T11:00:00Z");
 
     private readonly ICurrentUser _currentUser = Substitute.For<ICurrentUser>();
     private readonly IConsumerReleaseAccessRepository _access = Substitute.For<IConsumerReleaseAccessRepository>();
@@ -176,6 +181,21 @@ public sealed class PlayActivityHandlerTests
     }
 
     [Fact]
+    public async Task Upsert_CatalogUpdateOutlastsTheFenceWait_ReturnsRetryableBusyWithoutReadingOrWriting()
+    {
+        _unitOfWork.BeginAsync(UserId, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new CatalogTopologyBusyException(new TimeoutException()));
+
+        var result = await CreateUpsertHandler().HandleAsync(new UpsertPlaySessionCommand(SessionId, Request()));
+
+        result.FirstError.Type.ShouldBe((ErrorType)503);
+        result.FirstError.Code.ShouldBe("Consumer.CatalogBusy");
+        RetryAfterMetadata.Of(result.FirstError).ShouldBe(Now.AddSeconds(30));
+        await _access.DidNotReceiveWithAnyArgs().GetPlaySessionAccessAsync(default!, default, default);
+        await _activity.DidNotReceiveWithAnyArgs().UpsertAsync(default, default, default!, default);
+    }
+
+    [Fact]
     public async Task Delete_UsesAuthenticatedOwnershipWithoutRequiringCurrentTitleAccess()
     {
         var result = await new DeletePlaySessionCommandHandler(_currentUser, _activity)
@@ -187,7 +207,8 @@ public sealed class PlayActivityHandlerTests
     }
 
     private UpsertPlaySessionCommandHandler CreateUpsertHandler() =>
-        new(_currentUser, _access, _activity, _unitOfWork, NullLogger<UpsertPlaySessionCommandHandler>.Instance);
+        new(_currentUser, _access, _activity, _unitOfWork, new FixedClock(Now),
+            NullLogger<UpsertPlaySessionCommandHandler>.Instance);
 
     private static UpsertPlaySessionRequest Request(
         string clientId = "romd.web",
@@ -201,4 +222,9 @@ public sealed class PlayActivityHandlerTests
             EndedAt = endedAt,
             ActiveDurationSeconds = duration
         };
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
 }

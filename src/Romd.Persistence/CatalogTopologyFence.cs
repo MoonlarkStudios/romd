@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Romd.Admin.Application.Common.Persistence;
+using Romd.Application.Common.Concurrency;
 
 namespace Romd.Persistence;
 
@@ -12,6 +14,12 @@ public static class CatalogTopologyFence
 {
     private const string LockName = "romd.catalog-topology";
 
+    /// <summary>
+    ///     How long a request waits for the fence. A replacement ingest or rebuild can hold it for minutes; this is well
+    ///     under the 30-second command timeout, so a request queued behind one answers a retryable refusal instead.
+    /// </summary>
+    public static readonly TimeSpan RequestWaitLimit = TimeSpan.FromSeconds(10);
+
     public static Task AcquireAsync(DbContext context, CancellationToken cancellationToken)
     {
         RequireTransaction(context);
@@ -20,12 +28,39 @@ public static class CatalogTopologyFence
             cancellationToken);
     }
 
-    public static Task AcquireSharedAsync(DbContext context, CancellationToken cancellationToken)
-    {
-        RequireTransaction(context);
-        return context.Database.ExecuteSqlAsync(
+    /// <summary>
+    ///     Takes the fence exclusively, waiting at most <paramref name="waitLimit" />; see
+    ///     <see cref="AcquireSharedAsync" /> for the bound and its failure.
+    /// </summary>
+    public static Task AcquireAsync(DbContext context, TimeSpan waitLimit, CancellationToken cancellationToken) =>
+        AcquireWithinAsync(context, waitLimit, () => AcquireAsync(context, cancellationToken), cancellationToken);
+
+    /// <summary>
+    ///     Takes the fence in shared mode, waiting at most <paramref name="waitLimit" />. The limit is a transaction-local
+    ///     <c>lock_timeout</c>, so it also bounds the transaction's later lock waits. A wait for the fence that outlasts
+    ///     it throws <see cref="CatalogTopologyBusyException" /> and leaves the transaction aborted.
+    /// </summary>
+    public static Task AcquireSharedAsync(DbContext context, TimeSpan waitLimit, CancellationToken cancellationToken) =>
+        AcquireWithinAsync(context, waitLimit, () => context.Database.ExecuteSqlAsync(
             $"SELECT pg_advisory_xact_lock_shared(hashtext({LockName}))",
+            cancellationToken), cancellationToken);
+
+    private static async Task AcquireWithinAsync(DbContext context, TimeSpan waitLimit, Func<Task> acquire,
+        CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(waitLimit, TimeSpan.FromMilliseconds(1));
+        RequireTransaction(context);
+        await context.Database.ExecuteSqlAsync(
+            $"SELECT set_config('lock_timeout', {$"{(long)waitLimit.TotalMilliseconds}ms"}, true)",
             cancellationToken);
+        try
+        {
+            await acquire();
+        }
+        catch (Exception error) when (PostgreSqlTransactionConflicts.Classify(error) is TransactionConflict.LockTimeout)
+        {
+            throw new CatalogTopologyBusyException(error);
+        }
     }
 
     private static void RequireTransaction(DbContext context)

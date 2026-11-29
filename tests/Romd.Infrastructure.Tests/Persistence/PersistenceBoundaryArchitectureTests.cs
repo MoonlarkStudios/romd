@@ -156,6 +156,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireAsync", "ExecuteSqlAsync"),
         // Consumer play writes hold a shared topology fence through authorization and commit.
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireSharedAsync", "ExecuteSqlAsync"),
+        // Parameterized transaction-local lock_timeout that bounds a request's wait for the topology fence.
+        Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireWithinAsync", "ExecuteSqlAsync"),
         // Parameterized collection row lock serializes item mutations before membership is read.
         Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "LockForItemMutationStagedAsync", "SqlQuery"),
         // Parameterized visible-job root lock revalidates cancellation under the caller's transaction.

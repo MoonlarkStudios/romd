@@ -7826,6 +7826,10 @@ export type MergeTitlesErrors = {
      * Precondition Required
      */
     428: ProblemDetails;
+    /**
+     * Service Unavailable
+     */
+    503: ProblemDetails;
 };
 
 export type MergeTitlesError = MergeTitlesErrors[keyof MergeTitlesErrors];
