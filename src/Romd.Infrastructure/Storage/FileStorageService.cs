@@ -39,7 +39,7 @@ public sealed class FileStorageService : IFileStorageService
     }
 
     public Task<IStagedFile> StageAsync(Stream content, CancellationToken ct = default) =>
-        StageMeasuredAsync(content, expectedKey: null, ownedSource: null, requiresRaw: false, ct);
+        StageMeasuredAsync(new ArtifactHashReadStream(content), expectedKey: null, ownedSource: null, requiresRaw: false, ct);
 
     public Task<IStagedFile> StageAsync(ITempFile source, CancellationToken ct = default) =>
         StageTempFileAsync(source, requiresRaw: false, ct);
@@ -52,7 +52,12 @@ public sealed class FileStorageService : IFileStorageService
         var stream = source.OpenRead();
         try
         {
-            return await StageMeasuredAsync(stream, StorageKey.FromHash(source.FileSha256), stream, requiresRaw, ct);
+            // A staging copy measured its checksums in one pass with the SHA-256 that keys the stored object, so
+            // they describe its bytes. Encoder outputs and copies that measured only SHA-256 are measured here.
+            var measured = source is ICopyMeasuredTempFile { CopyHashes: { } copied }
+                ? new ArtifactHashReadStream(stream, copied, source.FileSize)
+                : new ArtifactHashReadStream(stream);
+            return await StageMeasuredAsync(measured, StorageKey.FromHash(source.FileSha256), stream, requiresRaw, ct);
         }
         catch
         {
@@ -61,10 +66,9 @@ public sealed class FileStorageService : IFileStorageService
         }
     }
 
-    private async Task<IStagedFile> StageMeasuredAsync(Stream content, StorageKey? expectedKey, Stream? ownedSource,
-        bool requiresRaw, CancellationToken ct)
+    private async Task<IStagedFile> StageMeasuredAsync(ArtifactHashReadStream measured, StorageKey? expectedKey,
+        Stream? ownedSource, bool requiresRaw, CancellationToken ct)
     {
-        var measured = new ArtifactHashReadStream(content);
         IStagedContent? staged = null;
         try
         {
