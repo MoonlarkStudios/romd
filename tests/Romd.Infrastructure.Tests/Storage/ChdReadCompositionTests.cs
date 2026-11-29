@@ -65,6 +65,25 @@ public sealed class ChdReadCompositionTests
             .Message.ShouldBe("CHD reading requires configured native assets.");
     }
 
+    [Theory]
+    [InlineData("3", true)]
+    [InlineData("4", false)]
+    public void HostReads_ConfiguredInteractiveReserve_BindsWithinTheSharedBudget(string reserve, bool valid)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Romd:MediaRead:InteractiveReserve"] = reserve
+        }).Build());
+        services.AddRomdReadOnlyStorage();
+        using var provider = services.BuildServiceProvider();
+
+        if (valid)
+            provider.GetRequiredService<ReadDecoderOptions>().InteractiveReserve.ShouldBe(3);
+        else
+            Should.Throw<InvalidOperationException>(() => provider.GetRequiredService<ReadDecoderOptions>());
+    }
+
     private static ServiceCollection Services(bool readOnly, long cacheBytes)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

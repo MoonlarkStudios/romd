@@ -146,7 +146,7 @@ public sealed partial class ConsumerDeliveryEndpointsTests
         bool full = false;
         byte[] logical = [1, 2, 3, 4];
         decoder.DecodeAsync(Arg.Any<RomRepresentationEncoding>(), Arg.Any<IRandomAccessContent>(),
-            Arg.Any<CancellationToken>(), Arg.Any<Sha256?>(), Arg.Any<TimeSpan?>())
+            Arg.Any<CancellationToken>(), Arg.Any<Sha256?>(), Arg.Any<TimeSpan?>(), Arg.Is(RomReadDemand.Bulk))
             .Returns(async call =>
             {
                 var source = call.Arg<IRandomAccessContent>();

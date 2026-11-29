@@ -593,10 +593,11 @@ internal static class RecipeChecks
         public int Opened;
         public bool CanDecode(RomRepresentationEncoding format) => decoder.CanDecode(format);
         public Task<IRandomAccessContent> DecodeAsync(RomRepresentationEncoding format, IRandomAccessContent source,
-            CancellationToken ct = default, Sha256? artifact = null, TimeSpan? admissionTimeout = null)
+            CancellationToken ct = default, Sha256? artifact = null, TimeSpan? admissionTimeout = null,
+            RomReadDemand demand = RomReadDemand.Interactive)
         {
             Interlocked.Increment(ref Opened);
-            return decoder.DecodeAsync(format, source, ct, artifact, admissionTimeout);
+            return decoder.DecodeAsync(format, source, ct, artifact, admissionTimeout, demand);
         }
         public Task<IRandomAccessContent> DecodeAsync(RomRepresentationEncoding format, RomArtifactSource source,
             RomMediaOpenContext context, CancellationToken ct = default)

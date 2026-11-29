@@ -135,8 +135,11 @@ rechecks retained evidence, the bound delivery target and current decoder capabi
 revocation or failed native readiness refuses the grant without another format.
 
 When original bytes are stored as RVZ or CHD, redemption uses the logical content reader.
-If the host's read decoder slots are occupied, redemption joins a bounded FIFO
-for up to 5 seconds by default. A full queue or expired admission wait returns
+Redemption is a bulk transfer: if the decoder slots bulk transfers may hold are
+occupied, it joins the bounded bulk queue for up to 5 seconds by default, behind
+any waiting interactive read. The
+[interactive reserve](../self-hosting/configuration.md#media-processing) keeps
+slots for VFS range reads. A full queue or expired admission wait returns
 `503` with `Retry-After: 15`. Retry while the grant remains valid, or request
 a fresh manifest after its expiry. RVZ and CHD delivery stream artifact bytes without
 using a decoder slot. Full sequential reads verify the delivered SHA-256 at EOF.

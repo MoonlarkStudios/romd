@@ -340,15 +340,19 @@ documents independent DAT binding and supervised real-disc measurements.
 ## Read capacity
 
 Read delivery uses the separate `Romd:MediaRead` capacity and cache settings.
-Decoded-reader admission uses one bounded FIFO across encodings, with four active
-readers, eight waiting artifact snapshots and a five-second default wait. Explicit
-caller timeouts still apply, including zero for fail-fast admission. Queue exhaustion
-and timeout refuse without opening a decoder; cancellation, failed opens and shutdown
-release queued source custody. Returning a slot grants it to the oldest waiter before
-new work can claim it. The shared cache remains 64 MiB and idle-reader limit remains two.
-The VFS HTTP admission queue remains separate; no priority depends on platform,
-encoding or requested range. FIFO does not preempt an already active whole-file stream,
-so long or slow transfers can still exhaust the bounded wait. See the
+Decoded-reader admission uses one bounded budget across encodings, with four active
+readers, a five-second default wait and up to eight waiting artifact snapshots in
+each of its interactive and bulk queues. Bulk transfers (whole-file downloads,
+content grants, export and disc-set ZIP entries) hold at most three slots, keeping
+one for VFS ranges and other short interactive reads. Explicit caller timeouts still
+apply, including zero for fail-fast admission. Queue exhaustion and timeout refuse
+without opening a decoder; cancellation, failed opens and shutdown release queued
+source custody. Returning a slot grants it to the oldest interactive waiter, then to
+the oldest bulk waiter under the bulk cap, before new work can claim it. The shared
+cache remains 64 MiB and idle-reader limit remains two. The VFS HTTP admission queue
+remains separate; no priority depends on platform, encoding or requested range.
+Admission does not preempt an already active stream, so slow bulk transfers can
+still exhaust the bounded wait of other bulk transfers. See the
 [read settings](configuration.md#media-processing) for limits and overrides.
 
 Imported Wii RVZ groups larger than 2 MiB share their unpacked payload and hash
