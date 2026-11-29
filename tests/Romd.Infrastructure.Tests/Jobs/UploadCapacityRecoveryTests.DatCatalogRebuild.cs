@@ -20,10 +20,17 @@ public sealed partial class UploadCapacityRecoveryTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task DatPhase_RoutedDats_RebuildsEachPlatformOnceBeforeRomIngestion(bool resumedAfterFirstDat)
+    public async Task DatPhase_RoutedDatsSharingAPlatform_RebuildsEachPlatformOnceBeforeRomIngestion(bool resumedAfterFirstDat)
     {
+        const int sharedPlatformId = 9;
+        const int otherPlatformId = 7;
         var job = await SeedAsync();
-        var platformByDat = new Dictionary<string, int> { ["a.dat"] = 9, ["b.dat"] = 8, ["c.dat"] = 7 };
+        var platformByDat = new Dictionary<string, int>
+        {
+            ["a.dat"] = sharedPlatformId,
+            ["b.dat"] = sharedPlatformId,
+            ["c.dat"] = otherPlatformId
+        };
         foreach (string datName in platformByDat.Keys)
             await File.WriteAllBytesAsync(Path.Combine(Workspace(job), datName), [3]);
         if (resumedAfterFirstDat)
@@ -52,21 +59,25 @@ public sealed partial class UploadCapacityRecoveryTests
             };
         });
         var projection = Substitute.For<ICatalogProjectionService>();
-        var romAttemptsAtRebuild = new List<int>();
+        var rebuilds = new List<(int PlatformId, int DatsHandled, int RomAttempts)>();
         projection.RebuildPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns(_ =>
+            .Returns(call =>
             {
-                romAttemptsAtRebuild.Add(_attempts.Count);
+                rebuilds.Add((call.Arg<int>(), deferred.Count, _attempts.Count));
                 return true;
             });
 
         await using (var host = Host(configure: services => services.AddSingleton(projection)))
             await Runner(host).RunAsync(job.Id, "dats", default);
 
-        deferred.ShouldBe(resumedAfterFirstDat ? [true, true] : [true, true, true]);
-        foreach (int platformId in platformByDat.Values)
-            await projection.Received(1).RebuildPlatformAsync(platformId, Arg.Any<CancellationToken>());
-        romAttemptsAtRebuild.ShouldBe([0, 0, 0]);
+        bool[] expectedDeferred = resumedAfterFirstDat ? [true, true] : [true, true, true];
+        deferred.ShouldBe(expectedDeferred);
+        // The shared platform is rebuilt once, every handled DAT precedes each rebuild, and no ROM has started.
+        rebuilds.ShouldBe([
+            (otherPlatformId, expectedDeferred.Length, 0),
+            (sharedPlatformId, expectedDeferred.Length, 0)
+        ]);
+        _attempts.Count.ShouldBe(2);
         await using var assertDb = _database.CreateContext();
         (await assertDb.Set<UploadJobEntity>().SingleAsync()).DatsSucceeded.ShouldBe(3);
     }
