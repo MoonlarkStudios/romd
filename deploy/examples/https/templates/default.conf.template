@@ -32,6 +32,7 @@ server {
     ssl_certificate /etc/romd/tls/fullchain.pem;
     ssl_certificate_key /etc/romd/tls/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
+    http2 on;
     server_name ${ROMD_ADMIN_HOST} ${ROMD_CONSUMER_HOST} ${ROMD_PLAYER_HOST};
     if ($romd_upstream = "") { return 421; }
     # Re-resolve often: an application's address changes when its container is recreated.
@@ -48,6 +49,15 @@ server {
     proxy_set_header X-Forwarded-Proto https;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $romd_connection_upgrade;
+    # Large downloads stream to the client instead of staging in nginx temporary files.
+    location /delivery/ {
+        proxy_buffering off;
+        proxy_pass $romd_upstream$request_uri;
+    }
+    location ~* ^/api/releases/[^/]+/cd-archive(/|$) {
+        proxy_buffering off;
+        proxy_pass $romd_upstream$request_uri;
+    }
     location /vfs/ {
         proxy_buffering off;
         proxy_pass $romd_upstream$request_uri;

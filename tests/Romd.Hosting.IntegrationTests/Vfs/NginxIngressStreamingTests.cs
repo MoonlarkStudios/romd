@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
@@ -29,14 +30,15 @@ public sealed class NginxIngressStreamingTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var ct = deadline.Token;
         // Larger than socket buffers: the buffered control must spill to disk,
-        // while a VFS response must leave the upstream waiting for its reader.
+        // while a streamed response must leave the upstream waiting for its reader.
         byte[] bytes = new byte[32 * 1024 * 1024];
         new Random(1729).NextBytes(bytes);
         byte[] expectedHash = SHA256.HashData(bytes);
         var etag = new Microsoft.Net.Http.Headers.EntityTagHeaderValue("\"streaming-probe\"");
         var lastModified = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
-        var bufferedComplete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var streamingComplete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completions = new ConcurrentDictionary<string, TaskCompletionSource>(StringComparer.Ordinal);
+        TaskCompletionSource Completion(string rawTarget) => completions.GetOrAdd(rawTarget,
+            _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
@@ -48,14 +50,15 @@ public sealed class NginxIngressStreamingTests
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 return;
             }
-            context.Response.Headers["X-Probe-Raw-Target"] = context.Features.Get<IHttpRequestFeature>()!.RawTarget;
+            string rawTarget = context.Features.Get<IHttpRequestFeature>()!.RawTarget;
+            context.Response.Headers["X-Probe-Raw-Target"] = rawTarget;
             context.Response.Headers["X-Probe-Forwarded-Host"] = context.Request.Headers["X-Forwarded-Host"];
             context.Response.Headers["X-Probe-Forwarded-Proto"] = context.Request.Headers["X-Forwarded-Proto"];
             context.Response.Headers["X-Probe-Forwarded-For"] = context.Request.Headers["X-Forwarded-For"];
             await Results.File(bytes, "application/octet-stream", lastModified: lastModified,
                 entityTag: etag, enableRangeProcessing: true).ExecuteAsync(context);
             if (context.Request.Method == "GET" && context.Response.StatusCode == StatusCodes.Status200OK)
-                (context.Request.Path.StartsWithSegments("/vfs") ? streamingComplete : bufferedComplete).TrySetResult();
+                Completion(rawTarget).TrySetResult();
         });
         await upstream.StartAsync(ct);
         var upstreamOrigin = new Uri(upstream.Services.GetRequiredService<IServer>()
@@ -105,27 +108,32 @@ public sealed class NginxIngressStreamingTests
         {
             control.StatusCode.ShouldBe(HttpStatusCode.OK);
             await WaitForAsync(() => proxy.TemporaryResponseFileCount > 0, ct);
-            await bufferedComplete.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            await Completion("/buffered-probe").Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
             await using var body = await control.Content.ReadAsStreamAsync(ct);
             (await SHA256.HashDataAsync(body, ct)).ShouldBe(expectedHash);
         }
         proxy.TemporaryResponseFileCount.ShouldBe(1);
 
         const string path = "/vfs/library/track%20100%25%20%231.bin";
-        using (var slow = await client.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, ct))
+        // VFS reads, grant downloads and the whole-disc archive all stream. ASP.NET Core
+        // routes without regard to case, so the archive location must too.
+        foreach (string streamedPath in new[] { path, "/delivery/content/streaming-probe", "/api/Releases/streaming-probe/CD-Archive" })
         {
-            slow.StatusCode.ShouldBe(HttpStatusCode.OK);
-            slow.Content.Headers.ContentLength.ShouldBe(bytes.Length);
-            slow.Headers.ETag!.Tag.ShouldBe(etag.Tag.ToString());
-            slow.Content.Headers.LastModified.ShouldBe(lastModified);
-            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            using (var slow = await client.GetAsync(streamedPath, HttpCompletionOption.ResponseHeadersRead, ct))
+            {
+                slow.StatusCode.ShouldBe(HttpStatusCode.OK);
+                slow.Content.Headers.ContentLength.ShouldBe(bytes.Length);
+                slow.Headers.ETag!.Tag.ShouldBe(etag.Tag.ToString());
+                slow.Content.Headers.LastModified.ShouldBe(lastModified);
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                proxy.TemporaryResponseFileCount.ShouldBe(1);
+                Completion(streamedPath).Task.IsCompleted.ShouldBeFalse($"the paused reader of {streamedPath} must exert upstream backpressure");
+                await using var body = await slow.Content.ReadAsStreamAsync(ct);
+                (await SHA256.HashDataAsync(body, ct)).ShouldBe(expectedHash);
+            }
+            await Completion(streamedPath).Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
             proxy.TemporaryResponseFileCount.ShouldBe(1);
-            streamingComplete.Task.IsCompleted.ShouldBeFalse("the paused reader must exert upstream backpressure");
-            await using var body = await slow.Content.ReadAsStreamAsync(ct);
-            (await SHA256.HashDataAsync(body, ct)).ShouldBe(expectedHash);
         }
-        await streamingComplete.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
-        proxy.TemporaryResponseFileCount.ShouldBe(1);
 
         using var rangeRequest = new HttpRequestMessage(HttpMethod.Get, path);
         rangeRequest.Headers.Range = new RangeHeaderValue(65530, 69625);
