@@ -6,6 +6,7 @@ using Npgsql;
 using Romd.Application.Common.Ids;
 using Romd.Consumer.Application.Libraries;
 using Romd.Consumer.Application.Vfs;
+using Romd.Domain.Vfs;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Repositories;
@@ -134,6 +135,30 @@ public sealed partial class ConsumerVfsRepositoryTests
         read.IsError.ShouldBeFalse();
         read.Value.Children.ShouldHaveSingleItem().Path.ShouldBe(platformPath + "/" + IdCoder.Encode(201) + " Release 201");
         cost.PathFactReads.Sum().ShouldBeLessThanOrEqualTo(4);
+    }
+
+    [Theory]
+    [InlineData("psx", VfsFormat.Stored, false)]
+    [InlineData("ps2", VfsFormat.Original, false)]
+    [InlineData("ps2", VfsFormat.Stored, true)]
+    public async Task ReadPlatformAsync_DepthOneListing_DescribesMembersOnlyWhenStoredProjectionCanRenameThem(
+        string systemKey, VfsFormat format, bool described)
+    {
+        await SeedPagedReleasesAsync(1, 1, 1);
+        await using (var seed = CreateDb())
+            await SetSystemKeyAsync(seed, systemKey);
+        var cost = new VfsQueryCost();
+        await using var db = ObservedDb(cost);
+        var repository = new ConsumerVfsRepository(db, DeliveryPolicy, MediaTestServices.CreateContentCatalog(db), new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null));
+
+        var platformPath = IdCoder.Encode(PlatformId) + " Sony PlayStation";
+        var read = await new DefaultLibraryLayout(repository).ReadAsync(new(UserId), platformPath, true, 10, default, format);
+
+        read.IsError.ShouldBeFalse();
+        read.Value.Children.Count.ShouldBe(3);
+        // Plain .bin members keep their names unless stored availability can rename them, so only that page reads descriptors.
+        cost.GraphBatchSizes.Count.ShouldBe(described ? 1 : 0);
+        cost.Commands.ShouldBe(described ? 30 : 9);
     }
 
     [Fact]
