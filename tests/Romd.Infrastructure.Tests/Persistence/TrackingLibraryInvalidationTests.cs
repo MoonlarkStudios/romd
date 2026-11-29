@@ -56,6 +56,46 @@ public sealed class TrackingLibraryInvalidationTests : IDisposable
     }
 
     [Fact]
+    public async Task MarkUpdatesAvailableByPlatform_CurrentConfigurations_FlagsOnlyValidLibrariesInScope()
+    {
+        await using var db = database.CreateContext();
+        await SeedAsync(db);
+        var now = DateTimeOffset.UtcNow;
+        db.Libraries.AddRange(
+            new LibraryEntity
+            {
+                Id = 6,
+                Name = "Invalid state",
+                ConfigurationJson = JsonSerializer.Serialize(new LibraryConfiguration()),
+                ConfigurationState = nameof(LibraryConfigurationState.Invalid),
+                CreatedAt = now,
+                LastMaterializedAt = now,
+                UpdatedAt = now
+            },
+            new LibraryEntity
+            {
+                Id = 7,
+                Name = "Unparseable",
+                ConfigurationJson = "{not json",
+                CreatedAt = now,
+                LastMaterializedAt = now,
+                UpdatedAt = now
+            });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var before = await db.Libraries.ToDictionaryAsync(l => l.Id, l => l.MaterializationRevision);
+
+        await new LibraryRepository(db).MarkUpdatesAvailableByPlatformAsync(1);
+
+        var flagged = (await db.Libraries.OrderBy(l => l.Id).ToListAsync())
+            .Where(l => l.MaterializationRevision != before[l.Id])
+            .ToList();
+        // Platform scope, empty scope, include-only and title exclusions match the domain read.
+        flagged.Select(l => l.Id).ShouldBe([1, 2, 3, 5]);
+        flagged.ShouldAllBe(l => l.ToDomain().NeedsRefresh && !l.NeedsMaterialization);
+    }
+
+    [Fact]
     public async Task Track_InCallerTransaction_RollbackRestoresMembershipFlagsAndJobs()
     {
         await using var db = database.CreateContext();

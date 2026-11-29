@@ -220,41 +220,35 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
 
     private async Task MarkPlatformChangedAsync(int platformId, bool revokePublishedAccess, CancellationToken ct)
     {
-        // Load libraries and filter in C# (configs are JSON — can't reliably filter in SQL).
-        // Library count is small (< 50 typically), so this is a single lightweight read + single batch write.
-        var candidates = await context.Libraries
-            .AsNoTracking()
-            .Select(l => new { l.Id, l.ConfigurationJson, l.ConfigurationState, l.ConfigurationError })
-            .ToListAsync(ct);
-
-        var affectedIds = candidates
-            .Where(l =>
-            {
-                var parsed = LibraryEntity.DeserializeConfig(
-                    l.ConfigurationJson,
-                    l.ConfigurationState,
-                    l.ConfigurationError);
-
-                return parsed.State == LibraryConfigurationState.Valid &&
-                       (parsed.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.IncludeOnly ||
-                        parsed.Configuration.AllowedPlatformIds.Count == 0 ||
-                        parsed.Configuration.AllowedPlatformIds.Contains(platformId));
-            })
-            .Select(l => l.Id)
-            .ToList();
-
-        if (affectedIds.Count > 0)
-        {
-            var now = DateTimeOffset.UtcNow;
-            var revision = Guid.NewGuid();
-            await context.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE romd."Libraries"
-                SET "NeedsMaterialization" = "NeedsMaterialization" OR {revokePublishedAccess},
-                    "MaterializationRevision" = {revision},
-                    "UpdatedAt" = GREATEST({now.ToUnixTimeMilliseconds()}, "LastMaterializedAt" + 1)
-                WHERE "Id" = ANY({affectedIds.ToArray()})
-                """, ct);
-        }
+        // SQL evaluates the current configuration while locking each library, so a concurrent
+        // configuration edit cannot be missed and no call reads or deserializes every library.
+        // Id-ordered locks keep parallel ingests touching several libraries from deadlocking.
+        // Unparseable JSON is skipped, matching the fail-closed configuration read.
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var revision = Guid.NewGuid();
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            WITH affected AS MATERIALIZED (
+                SELECT library."Id"
+                FROM romd."Libraries" library
+                CROSS JOIN LATERAL (
+                    SELECT CASE WHEN pg_input_is_valid(library."ConfigurationJson", 'jsonb')
+                        THEN library."ConfigurationJson"::jsonb END AS config
+                ) policy
+                WHERE library."ConfigurationState" = {ValidConfigurationState}
+                  AND policy.config IS NOT NULL
+                  AND (policy.config->'TitleSelectionMode' = '1'::jsonb
+                       OR COALESCE(policy.config->'AllowedPlatformIds', '[]'::jsonb) = '[]'::jsonb
+                       OR policy.config->'AllowedPlatformIds' @> jsonb_build_array({platformId}))
+                ORDER BY library."Id"
+                FOR UPDATE OF library
+            )
+            UPDATE romd."Libraries" library
+            SET "NeedsMaterialization" = library."NeedsMaterialization" OR {revokePublishedAccess},
+                "MaterializationRevision" = {revision},
+                "UpdatedAt" = GREATEST({now}, library."LastMaterializedAt" + 1)
+            FROM affected
+            WHERE library."Id" = affected."Id"
+            """, ct);
     }
 
     public async Task<IStagedLibraryPublication> StageMaterializedProjectionsAndActivateAsync(
