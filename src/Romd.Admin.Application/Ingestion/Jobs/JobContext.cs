@@ -45,8 +45,9 @@ public sealed class JobContext
     }
 
     /// <summary>
-    ///     Waiting for shared capacity is not a failure to make progress: it neither spends nor starts the
-    ///     retry budget. A budgeted deferral requested in the same attempt is still counted.
+    ///     Waiting for a slot held by a live run is not a failure to make progress: it neither spends nor starts the
+    ///     retry budget. Shortages that may persist, such as staging space or unresolved custody, use
+    ///     <see cref="RequestDeferral" />. A budgeted deferral requested in the same attempt is still counted.
     /// </summary>
     public void RequestCapacityDeferral(DateTimeOffset until, string reason)
     {

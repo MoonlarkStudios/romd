@@ -104,8 +104,9 @@ public sealed class MediaReconciliationJobExecutor : IResumableJobExecutor<Media
             }
             Defer(); // bounded work also bounds replanning while concurrent facts or demand keep changing
         }
-        catch (ResourceCapacityException capacity)
+        catch (ResourceCapacityException capacity) when (capacity.IsSlotContention)
         { context.RequestCapacityDeferral(_clock.GetUtcNow().Add(JobContext.CapacityRetryDelay()), capacity.Message); }
+        catch (ResourceCapacityException) { Defer(); } // Staging, disk or custody exhaustion may persist, so it stays bounded.
         catch (OperationCanceledException primary)
         {
             bool cancellationRequested = false;

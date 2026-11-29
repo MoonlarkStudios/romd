@@ -44,6 +44,7 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
         if (jobId == Guid.Empty || string.IsNullOrWhiteSpace(operation) || operation.Length > 64 || operation.Any(char.IsControl))
             throw new ArgumentException("Media processing reservation identity is invalid.");
         long started = Stopwatch.GetTimestamp();
+        bool onlyLiveOwners = false; // Classifies the last complete pass; no pass is not proof of contention.
         do
         {
             ct.ThrowIfCancellationRequested();
@@ -51,12 +52,14 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
             if (configuration is null)
             { await Task.Delay(25, ct); continue; }
             ValidateConfiguration();
+            onlyLiveOwners = true;
             for (int slot = 0; slot < _limits.MaxConcurrent; slot++)
             {
                 IDisposable? owner = TryLock(slot);
                 if (owner is null)
                 {
                     await TryStopOrphanAsync(slot, ct);
+                    onlyLiveOwners = onlyLiveOwners && HeldByLiveOwner(slot);
                     continue;
                 }
                 try
@@ -65,9 +68,9 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
                     MediaRunRecord? previous;
                     try
                     { previous = MediaRunRecord.Read(path, slot, _limits.MaxConcurrent); }
-                    catch (InvalidDataException) { continue; } // Unknown custody never becomes available capacity.
+                    catch (InvalidDataException) { onlyLiveOwners = false; continue; } // Unknown custody never becomes available capacity.
                     if (previous is not null && !await RecoverAsync(previous, path, owner, ct))
-                        continue;
+                    { onlyLiveOwners = false; continue; }
                     string nonce = Guid.NewGuid().ToString("N");
                     if (owner is NativeFileLease native)
                         native.Bind(nonce);
@@ -87,7 +90,32 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
             configuration.Dispose();
             await Task.Delay(25, ct);
         } while (Stopwatch.GetElapsedTime(started).TotalSeconds < _limits.AdmissionTimeoutSeconds);
-        throw new ResourceCapacityException("Media processing capacity or unresolved child custody is occupied; retry later.");
+        throw onlyLiveOwners
+            ? ResourceCapacityException.SlotContention("Media processing capacity is occupied by live runs; retry later.")
+            : new ResourceCapacityException("Media processing capacity or unresolved child custody is occupied; retry later.");
+    }
+
+    /// <summary>
+    ///     A held slot is ordinary contention only while its owner is a live, unretained reservation here or a
+    ///     parent observed alive in this namespace. Retained, orphaned or unobservable custody may never release.
+    /// </summary>
+    private bool HeldByLiveOwner(int slot)
+    {
+        string path = RecordPath(slot);
+        if (Retained.ContainsKey(path))
+            return false;
+        if (Owned.ContainsKey(path))
+            return true;
+        try
+        {
+            if (MediaRunRecord.Read(path, slot, _limits.MaxConcurrent) is not { } record)
+                return true; // An admitting owner holds the lease before writing its first record.
+            var here = _readSelfIdentity();
+            return here is not null && record.Parent.Platform == here.Platform && record.Parent.Boot == here.Boot &&
+                record.Parent.PidNamespace == here.PidNamespace &&
+                _observeIdentity(record.Parent.ProcessId) is { Presence: MediaProcessPresence.Known } parent && parent.Identity == record.Parent;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException) { return false; }
     }
 
     public async Task<ErrorOr<Success>> EnsureJobStoppedAsync(Guid jobId, CancellationToken ct = default)

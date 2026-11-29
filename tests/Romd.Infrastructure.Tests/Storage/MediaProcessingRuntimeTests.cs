@@ -168,12 +168,47 @@ public sealed class MediaProcessingRuntimeTests : IDisposable
         var runtime = new MediaProcessingRuntime(Options(), Limits());
         using var owner = await runtime.AcquireAsync(Job, "convergence");
         var other = new MediaProcessingRuntime(Options(), Limits());
-        await Should.ThrowAsync<ResourceCapacityException>(() => other.AcquireAsync(Guid.NewGuid(), "convergence"));
+        (await Should.ThrowAsync<ResourceCapacityException>(() => other.AcquireAsync(Guid.NewGuid(), "convergence")))
+            .IsSlotContention.ShouldBeTrue("a live owner releases its slot, so waiting for it is ordinary contention");
         MediaProcessIdentity.Read(Environment.ProcessId).ShouldNotBeNull();
         owner.JobId.ShouldBe(Job);
         (await runtime.EnsureJobStoppedAsync(Job)).IsError.ShouldBeFalse("an unstarted owned reservation is affirmative no-child proof");
         owner.Dispose();
         using var sibling = await other.AcquireAsync(Guid.NewGuid(), "convergence");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AcquireAsync_SlotHeldByAnotherProcess_IsSlotContentionOnlyWhileItsParentIsObservedLive(bool parentObservable)
+    {
+        if (OperatingSystem.IsWindows())
+            return; // Windows admission is an exclusive handle without a native lease identity.
+        string root = Path.GetDirectoryName(Record)!;
+        var runtime = new MediaProcessingRuntime(root, Limits(),
+            pid => parentObservable ? MediaProcessIdentity.Read(pid) : null);
+        (await runtime.EnsureJobStoppedAsync(Job)).IsError.ShouldBeFalse(); // records shared capacity before foreign custody exists
+        using var held = NativeFileLease.TryAcquire(Path.Combine(root, "processing-0.lease")).ShouldNotBeNull();
+        var parent = MediaProcessIdentity.Read(Environment.ProcessId).ShouldNotBeNull();
+        MediaRunRecord.Write(Record, new(MediaRunRecord.CurrentVersion, Guid.NewGuid().ToString("N"), 0, 1, Job, "convergence",
+            "prepared", parent, null, null, null, held.Identity, []));
+
+        var refused = await Should.ThrowAsync<ResourceCapacityException>(() => runtime.AcquireAsync(Guid.NewGuid(), "convergence"));
+
+        refused.IsSlotContention.ShouldBe(parentObservable);
+    }
+
+    [Fact]
+    public async Task AcquireAsync_SlotRetainedForUnconfirmedChild_IsNotSlotContention()
+    {
+        var runtime = new MediaProcessingRuntime(Options(), Limits());
+        var owner = await runtime.AcquireAsync(Job, "convergence");
+        owner.MarkLaunching();
+        owner.Dispose();
+
+        var refused = await Should.ThrowAsync<ResourceCapacityException>(() => new MediaProcessingRuntime(Options(), Limits()).AcquireAsync());
+
+        refused.IsSlotContention.ShouldBeFalse("a retained launch has unresolved custody even though its parent is alive");
     }
 
     [Fact]
@@ -210,7 +245,7 @@ public sealed class MediaProcessingRuntimeTests : IDisposable
             using (var independent = NativeFileLease.TryAcquire(Path.Combine(Path.GetDirectoryName(Record)!, "processing-0.lease")))
                 independent.ShouldNotBeNull("original OFD closure is not a no-child or reaping certificate");
         (await runtime.EnsureJobStoppedAsync(Job)).IsError.ShouldBeTrue();
-        await Should.ThrowAsync<ResourceCapacityException>(() => runtime.AcquireAsync());
+        (await Should.ThrowAsync<ResourceCapacityException>(() => runtime.AcquireAsync())).IsSlotContention.ShouldBeFalse();
         File.Exists(Record).ShouldBeTrue();
     }
 
@@ -279,7 +314,7 @@ public sealed class MediaProcessingRuntimeTests : IDisposable
         if (mutation == "oversized")
             changed = new string('x', MediaRunRecord.MaximumBytes + 1);
         File.WriteAllText(Record, changed);
-        await Should.ThrowAsync<ResourceCapacityException>(() => runtime.AcquireAsync());
+        (await Should.ThrowAsync<ResourceCapacityException>(() => runtime.AcquireAsync())).IsSlotContention.ShouldBeFalse();
         (await runtime.EnsureJobStoppedAsync(Job)).IsError.ShouldBeTrue();
         File.ReadAllText(Record).ShouldBe(changed);
     }
@@ -323,7 +358,8 @@ public sealed class MediaProcessingRuntimeTests : IDisposable
             var uncertain = new MediaProcessingRuntime(Path.GetDirectoryName(Record)!, Limits(child.Options.WorkerPath),
                 pid => pid == parent.Id ? foreignNamespace ? record.Parent with { PidNamespace = "pid:[1]" } : null : MediaProcessIdentity.Read(pid));
 
-            await Should.ThrowAsync<ResourceCapacityException>(() => uncertain.AcquireAsync(Guid.NewGuid(), "convergence", deadline.Token));
+            (await Should.ThrowAsync<ResourceCapacityException>(() => uncertain.AcquireAsync(Guid.NewGuid(), "convergence", deadline.Token)))
+                .IsSlotContention.ShouldBeFalse("custody whose parent cannot be observed alive may never release");
 
             MediaWorkerTestFixture.IsRunning(identity.ProcessId).ShouldBeTrue("an unreadable or foreign parent is not proof of orphaning");
             parent.HasExited.ShouldBeFalse();
