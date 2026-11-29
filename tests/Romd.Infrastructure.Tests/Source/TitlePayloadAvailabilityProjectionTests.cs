@@ -1,5 +1,9 @@
 using System.Collections.Immutable;
+using System.Data.Common;
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Romd.Admin.Application.Catalog;
 using Romd.Domain.Catalog;
@@ -479,6 +483,44 @@ public sealed class TitlePayloadAvailabilityProjectionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RefreshPayloadAssertions_DifferentRomIds_ShareCompiledQueriesWithoutLiteralIds()
+    {
+        var commands = new SqlCommandRecorder();
+        var compilations = new List<string>();
+        var options = new DbContextOptionsBuilder<RomdDbContext>()
+            .UseNpgsql(_connection.ConnectionString)
+            .AddInterceptors(commands)
+            .LogTo(compilations.Add, [CoreEventId.QueryCompilationStarting], LogLevel.Debug)
+            .Options;
+        await using var db = new RomdDbContext(options);
+        await SeedAsync(db);
+        (int EntryId, int TitleId)[] roms = [(40_011, 50_011), (40_022, 50_022), (40_033, 50_033)];
+        await AddDatRomsAsync(db, roms);
+        var projection = new TitlePayloadAvailabilityProjection(
+            db,
+            new CatalogPayloadAssertionReader(db, [new DatCatalogPayloadAssertionProvider(db)]));
+        commands.Statements.Clear();
+
+        await RefreshRomAsync(db, projection, roms[0]);
+        compilations.Clear();
+        foreach (var rom in roms.Skip(1))
+        {
+            await RefreshRomAsync(db, projection, rom);
+        }
+
+        compilations.ShouldBeEmpty();
+        string[] literalIds = roms
+            .SelectMany(rom => new[] { rom.EntryId, rom.TitleId })
+            .Select(id => id.ToString(CultureInfo.InvariantCulture))
+            .ToArray();
+        commands.Statements.Where(sql => literalIds.Any(id => sql.Contains(id))).ShouldBeEmpty();
+        commands.Statements.ShouldContain(sql => sql.Contains("= ANY ("));
+        int[] titleIds = roms.Select(rom => rom.TitleId).ToArray();
+        (await db.Titles.CountAsync(title => titleIds.Contains(title.Id) && title.HasLocalPayload))
+            .ShouldBe(roms.Length);
+    }
+
+    [Fact]
     public async Task RollupTitlesAsync_MixedActiveAndDormantSources_UsesPersistedFactsOnly()
     {
         await using var db = CreateDb();
@@ -613,6 +655,111 @@ public sealed class TitlePayloadAvailabilityProjectionTests : IAsyncLifetime
         await using var transaction = await db.Database.BeginTransactionAsync();
         await projection.RollupTitlesAsync([10]);
         await transaction.CommitAsync();
+    }
+
+    private static async Task RefreshRomAsync(
+        RomdDbContext db,
+        ITitlePayloadAvailabilityProjection projection,
+        (int EntryId, int TitleId) rom)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await projection.RefreshSourceEntryPayloadAssertionsAsync([rom.EntryId]);
+        await projection.RefreshPayloadAssertionsAsync([rom.TitleId]);
+        await transaction.CommitAsync();
+    }
+
+    // Each ROM is a linked DAT entry whose DAT rom references a local payload; FK checks are
+    // suspended only while seeding the DAT file and ROM file references.
+    private static async Task AddDatRomsAsync(RomdDbContext db, (int EntryId, int TitleId)[] roms)
+    {
+        var now = DateTimeOffset.UtcNow;
+        db.CatalogSources.Add(new CatalogSourceEntity
+        {
+            Id = 8,
+            Kind = nameof(CatalogSourceKind.Dat),
+            Status = nameof(CatalogSourceStatus.Active),
+            CreatedAt = now,
+            CreatedByUserId = SystemActor.UserId
+        });
+        foreach ((int entryId, int titleId) in roms)
+        {
+            db.SourceEntries.Add(new SourceEntryEntity
+            {
+                Id = entryId,
+                CatalogSourceId = 8,
+                EntryKey = $"dat:{entryId}",
+                Name = $"DAT {entryId}",
+                PlatformId = 3,
+                CreatedAt = now,
+                CreatedByUserId = SystemActor.UserId
+            });
+            db.Titles.Add(new TitleEntity
+            {
+                Id = titleId,
+                PlatformId = 3,
+                Name = $"DAT {titleId}",
+                NormalizedName = $"dat{titleId}",
+                EnrichmentStatus = nameof(EnrichmentStatus.None),
+                CreatedAt = now,
+                CreatedByUserId = SystemActor.UserId
+            });
+            db.TitleSourceLinks.Add(new TitleSourceLinkEntity
+            {
+                SourceEntryId = entryId,
+                TitleId = titleId,
+                CreatedAt = now,
+                CreatedByUserId = SystemActor.UserId
+            });
+            db.DatGames.Add(new DatGameEntity
+            {
+                Id = entryId,
+                DatFileId = entryId,
+                SourceEntryId = entryId,
+                Name = $"DAT {entryId}",
+                CreatedAt = now,
+                CreatedByUserId = SystemActor.UserId
+            });
+            db.DatRoms.Add(new DatRomEntity
+            {
+                Id = entryId,
+                DatGameId = entryId,
+                Name = $"{entryId}.rom",
+                Size = 1,
+                RomFileId = entryId,
+                CreatedAt = now,
+                CreatedByUserId = SystemActor.UserId
+            });
+        }
+
+        await db.Database.OpenConnectionAsync();
+        await db.Database.ExecuteSqlRawAsync("SET session_replication_role = replica;");
+        await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlRawAsync("SET session_replication_role = DEFAULT;");
+    }
+
+    private sealed class SqlCommandRecorder : DbCommandInterceptor
+    {
+        public List<string> Statements { get; } = [];
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            Statements.Add(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            Statements.Add(command.CommandText);
+            return ValueTask.FromResult(result);
+        }
     }
 
     private static async Task SeedAsync(RomdDbContext db)

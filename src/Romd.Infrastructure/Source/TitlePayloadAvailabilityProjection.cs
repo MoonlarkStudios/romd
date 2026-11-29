@@ -28,7 +28,7 @@ public sealed class TitlePayloadAvailabilityProjection(
             var ids = titleBatch.ToList();
             await RefreshAssertionsForTitlesAsync(ids, cancellationToken);
             await RollupAsync(
-                context.Titles.Where(IntegerKeyPredicate.Create<TitleEntity>(ids, title => title.Id)),
+                context.Titles.Where(title => ids.Contains(title.Id)),
                 cancellationToken);
         }
     }
@@ -44,7 +44,7 @@ public sealed class TitlePayloadAvailabilityProjection(
             var ids = entryBatch.ToList();
             await RefreshAssertionsAsync(ids, cancellationToken);
             var linkedTitleIds = context.TitleSourceLinks
-                .Where(IntegerKeyPredicate.Create<TitleSourceLinkEntity>(ids, link => link.SourceEntryId))
+                .Where(link => ids.Contains(link.SourceEntryId))
                 .Select(link => link.TitleId);
             await RollupAsync(
                 context.Titles.Where(title => linkedTitleIds.Contains(title.Id)),
@@ -129,7 +129,7 @@ public sealed class TitlePayloadAvailabilityProjection(
         {
             var ids = titleBatch.ToList();
             await RollupAsync(
-                context.Titles.Where(IntegerKeyPredicate.Create<TitleEntity>(ids, title => title.Id)),
+                context.Titles.Where(title => ids.Contains(title.Id)),
                 cancellationToken);
         }
     }
@@ -201,9 +201,10 @@ public sealed class TitlePayloadAvailabilityProjection(
         IReadOnlyCollection<int> titleIds,
         CancellationToken cancellationToken)
     {
+        int[] ids = [.. titleIds];
         var entryIds = await context.TitleSourceLinks
             .AsNoTracking()
-            .Where(IntegerKeyPredicate.Create<TitleSourceLinkEntity>(titleIds, link => link.TitleId))
+            .Where(link => ids.Contains(link.TitleId))
             .Select(link => link.SourceEntryId)
             .Distinct()
             .ToListAsync(cancellationToken);
@@ -225,9 +226,10 @@ public sealed class TitlePayloadAvailabilityProjection(
             .Select(assertion => assertion.SourceEntryId)
             .Distinct()
             .ToList();
+        int[] ids = [.. entryIds];
 
         await context.SourceEntries
-            .Where(IntegerKeyPredicate.Create<SourceEntryEntity>(entryIds, entry => entry.Id))
+            .Where(entry => ids.Contains(entry.Id))
             .Where(entry => entry.HasLocalPayload)
             .ExecuteUpdateAsync(
                 update => update.SetProperty(entry => entry.HasLocalPayload, false),
@@ -236,9 +238,7 @@ public sealed class TitlePayloadAvailabilityProjection(
         if (locallyAvailableEntryIds.Count > 0)
         {
             await context.SourceEntries
-                .Where(IntegerKeyPredicate.Create<SourceEntryEntity>(
-                    locallyAvailableEntryIds,
-                    entry => entry.Id))
+                .Where(entry => locallyAvailableEntryIds.Contains(entry.Id))
                 .Where(entry => !entry.HasLocalPayload)
                 .ExecuteUpdateAsync(
                     update => update.SetProperty(entry => entry.HasLocalPayload, true),
