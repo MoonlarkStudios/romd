@@ -468,6 +468,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         public RomdDbContext Context { get; }
         public InjectedCommitUnitOfWork UnitOfWork { get; }
         public AdminRealtimeOutbox Outbox { get; }
+        public string ConnectionString => _connection.ConnectionString;
 
         public RomdDbContext CreateReadContext() =>
             new(new DbContextOptionsBuilder<RomdDbContext>()

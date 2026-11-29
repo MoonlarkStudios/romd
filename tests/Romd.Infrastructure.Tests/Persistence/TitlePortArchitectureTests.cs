@@ -52,6 +52,11 @@ public sealed class TitlePortArchitectureTests
             "Task<Boolean> LockAsync(Int32 titleId, CancellationToken cancellationToken)",
             "Task<Nullable<Guid>> LockRevisionAsync(Int32 titleId, CancellationToken cancellationToken)"
         ],
+        [typeof(ITitleEnrichmentLock)] =
+        [
+            "Task<IAsyncDisposable> TryAcquireSessionAsync(Int32 titleId, TimeSpan wait, CancellationToken cancellationToken)",
+            "Task<Boolean> TryLockInTransactionAsync(Int32 titleId, CancellationToken cancellationToken)"
+        ],
         [typeof(ITitleLookupNameStore)] =
         [
             "Task<Int32> CountAsync(Int32 titleId, CancellationToken cancellationToken)",

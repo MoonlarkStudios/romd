@@ -79,6 +79,45 @@ public sealed class BulkEnrichmentJobExecutor(
             .ThenBy(t => t.Name)
             .ToList();
 
+        var unresolved = await EnrichAsync(job, context, platform, sortedTitles);
+        // A single-title job holding an item usually finishes long before the run does, so retry once in this run.
+        if (unresolved.Count > 0 && context.DeferredUntil is null)
+            unresolved = await EnrichAsync(job, context, platform, unresolved);
+        if (context.DeferredUntil is not null)
+            return;
+        if (unresolved.Count > 0)
+        {
+            // The next durable attempt selects the unresolved titles again; waiting on them spends no retry budget.
+            context.RequestCapacityDeferral(clock.GetUtcNow().Add(JobContext.CapacityRetryDelay()),
+                $"Single-title enrichment still holds {unresolved.Count} title(s) from this run.");
+            return;
+        }
+
+        logger.LogInformation(
+            "Bulk enrichment for platform {Platform} complete: {Enriched} enriched, {NotFound} not found, {Failed} failed, {Skipped} skipped",
+            platform.ShortName, job.EnrichedCount, job.NotFoundCount, job.FailedCount, job.SkippedCount);
+
+        // Flag affected libraries for rematerialization after enrichment (genre/rating may change)
+        if (job.EnrichedCount > 0)
+        {
+            // Enrichment downloaded/replaced media in CAS — refresh storage stats once for the whole job.
+            try
+            {
+                await statsNotifier.NotifyStorageChangedAsync(CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to send storage notification after bulk enrichment for platform {Platform}", platform.ShortName);
+            }
+        }
+    }
+
+    /// <summary>Streams candidates through the orchestrator and returns those left unresolved for a later retry.</summary>
+    private async Task<List<EnrichmentCandidate>> EnrichAsync(BulkEnrichmentJob job, JobContext context,
+        Platform platform, List<EnrichmentCandidate> candidates)
+    {
+        var ct = context.CancellationToken;
+        var unresolved = new List<EnrichmentCandidate>();
         // Keep only titles still awaiting a result from the orchestrator's current window.
         var pendingTitles = new Dictionary<int, (Title Title, HashSet<int> OriginalMediaFileIds)>();
 
@@ -86,7 +125,7 @@ public sealed class BulkEnrichmentJobExecutor(
 
         // Stream all titles through the orchestrator — each provider handles its own batching
         await foreach ((int titleId, var result) in orchestrator.EnrichStreamAsync(
-                           LoadAndFilterTitlesAsync(job, sortedTitles, platform, pendingTitles, ct), ct))
+                           LoadAndFilterTitlesAsync(job, candidates, platform, pendingTitles, ct), ct))
         {
             await using var ownedResult = result;
             // Transfer both the aggregate and cleanup snapshot out of the pending window before
@@ -102,11 +141,14 @@ public sealed class BulkEnrichmentJobExecutor(
 
             try
             {
+                bool resolved = true;
                 await InTitleScopeAsync(job, context,
-                    (processor, owned) => processor.ProcessResultAsync(job, owned, title, platform, result,
-                        pending.OriginalMediaFileIds));
+                    async (processor, owned) => resolved = await processor.ProcessResultAsync(job, owned, title, platform,
+                        result, pending.OriginalMediaFileIds));
                 if (context.DeferredUntil is not null)
-                    return;
+                    return unresolved;
+                if (!resolved)
+                    unresolved.Add(candidates.First(candidate => candidate.TitleId == title.Id));
             }
             catch (OperationCanceledException)
             {
@@ -146,34 +188,17 @@ public sealed class BulkEnrichmentJobExecutor(
         {
             await context.CheckpointAsync(CancellationToken.None);
         }
-
-        logger.LogInformation(
-            "Bulk enrichment for platform {Platform} complete: {Enriched} enriched, {NotFound} not found, {Failed} failed, {Skipped} skipped",
-            platform.ShortName, job.EnrichedCount, job.NotFoundCount, job.FailedCount, job.SkippedCount);
-
-        // Flag affected libraries for rematerialization after enrichment (genre/rating may change)
-        if (job.EnrichedCount > 0)
-        {
-            // Enrichment downloaded/replaced media in CAS — refresh storage stats once for the whole job.
-            try
-            {
-                await statsNotifier.NotifyStorageChangedAsync(CancellationToken.None);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Failed to send storage notification after bulk enrichment for platform {Platform}", platform.ShortName);
-            }
-        }
+        return unresolved;
     }
 
     private async IAsyncEnumerable<(Title Title, Platform Platform)> LoadAndFilterTitlesAsync(
         BulkEnrichmentJob job,
-        List<EnrichmentCandidate> sortedTitles,
+        List<EnrichmentCandidate> candidates,
         Platform platform,
         Dictionary<int, (Title Title, HashSet<int> OriginalMediaFileIds)> pendingTitles,
         [EnumeratorCancellation] CancellationToken ct)
     {
-        foreach (var candidate in sortedTitles)
+        foreach (var candidate in candidates)
         {
             job.SetCurrentItem(candidate.Name);
 

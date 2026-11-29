@@ -36,7 +36,7 @@ public sealed class ArtworkCompletionJobExecutor(IArtworkCompletionStore store, 
                     if (item.Mode == "Enrich")
                     {
                         enriching = true;
-                        await (enrichment ?? throw new InvalidOperationException("Enrichment pipeline is required.")).EnrichAsync(title.Id, title.PlatformId, context);
+                        await (enrichment ?? throw new InvalidOperationException("Enrichment pipeline is required.")).EnrichAsync(title.Id, title.PlatformId, context, TitleEnrichmentLockMode.Transaction);
                     }
                     else
                         await artwork.FillAsync(title, platform, context, ct);

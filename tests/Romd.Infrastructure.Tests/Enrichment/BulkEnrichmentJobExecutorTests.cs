@@ -18,6 +18,7 @@ using Romd.Domain.Catalog;
 using Romd.Domain.Jobs;
 using Romd.Domain.Source.Platform;
 using Romd.Infrastructure.Jobs.Executors;
+using Romd.Infrastructure.Tests.Enrichment.Helpers;
 using Shouldly;
 using Xunit;
 
@@ -63,7 +64,8 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
     {
         var services = new ServiceCollection()
             .AddScoped(_ => new BulkEnrichmentTitleProcessor(
-                aggregates ?? _titleRepoAggregates, metadata ?? _titleRepo, _titleLock, _platformRepo,
+                aggregates ?? _titleRepoAggregates, metadata ?? _titleRepo, _titleLock, new UncontendedTitleEnrichmentLock(),
+                Substitute.For<IEnrichmentJobRepository>(), _platformRepo,
                 _fileStorage, Substitute.For<IUnitOfWork>(), _notifier, _materializationService, Options.Create(_options),
                 NullLogger<BulkEnrichmentTitleProcessor>.Instance, artwork ?? _artwork, clock: TimeProvider.System))
             .BuildServiceProvider();

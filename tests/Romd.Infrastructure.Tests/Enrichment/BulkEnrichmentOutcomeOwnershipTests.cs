@@ -307,6 +307,7 @@ public sealed class BulkEnrichmentOutcomeOwnershipTests
                         Substitute.For<IMaterializationDataProvider>(), Substitute.For<ICatalogProjectionService>(),
                         Substitute.For<IAdminEventOutbox>(), work, NullLogger<LibraryMaterializationService>.Instance);
                     return new BulkEnrichmentTitleProcessor(titles, titles, titles,
+                        new TitleEnrichmentLock(db, TimeProvider.System), new EnrichmentJobRepository(db, TimeProvider.System),
                         new PlatformRepository(db), Substitute.For<IFileStorageService>(), work, notifier, materialization, options,
                         NullLogger<BulkEnrichmentTitleProcessor>.Instance, artwork ?? Substitute.For<IAutomaticArtworkService>(), TimeProvider.System);
                 }).BuildServiceProvider();

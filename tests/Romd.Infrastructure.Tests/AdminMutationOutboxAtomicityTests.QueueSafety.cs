@@ -120,9 +120,145 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task QueueSafety_SingleAndBulkEnrichmentShareTitle_RejectsStaleSnapshotAndPreservesWinningEvidence(bool overlap)
+    public async Task QueueSafety_SingleAndBulkEnrichmentShareTitle_BothSucceedAndPreserveWinningEvidence(bool overlap)
     {
         await using var database = await TestDatabase.CreateAsync();
+        var (single, bulk) = await SeedSharedEnrichmentTitleAsync(database);
+        var gates = new[] { new QueueOperationGate(), new QueueOperationGate() };
+        var options = Options.Create(new EnrichmentOptions());
+        var first = RunSingleEnrichmentAsync(database, single.Id, overlap ? gates[0] : null, options);
+        var bulkLog = new QueueExceptionLogger<BulkEnrichmentJobExecutor>();
+        await using var bulkServices = CreateBulkTitleServices(database, options);
+        Task<BulkEnrichmentJob> second;
+        if (overlap)
+        {
+            second = RunBulkEnrichmentAsync(database, bulk.Id, gates[1], options, bulkServices, bulkLog);
+            await Task.WhenAll(gates.Select(g => g.Entered.Task)).WaitAsync(TimeSpan.FromSeconds(20));
+            gates[0].Release.TrySetResult();
+            (await first).PhaseEnum.ShouldBe(EnrichmentJobPhase.Completed);
+            gates[1].Release.TrySetResult();
+        }
+        else
+        {
+            (await first).PhaseEnum.ShouldBe(EnrichmentJobPhase.Completed);
+            second = RunBulkEnrichmentAsync(database, bulk.Id, null, options, bulkServices, bulkLog);
+        }
+        var result = await second;
+        // The bulk snapshot went stale only because the single-title outcome committed first, so the item is superseded.
+        result.FailedCount.ShouldBe(0);
+        result.SkippedCount.ShouldBe(overlap ? 1 : 0);
+        result.PhaseEnum.ShouldBe(BulkEnrichmentPhase.Completed);
+        bulkLog.Exceptions.ShouldBeEmpty();
+        await AssertSharedTitleEvidenceAsync(database, "Single provider evidence");
+        await using var read = database.CreateReadContext();
+        (await read.Jobs.CountAsync()).ShouldBe(2);
+        (await read.JobDispatches.CountAsync()).ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueueSafety_SingleEnrichmentEndsBeforeCommitting_BulkItemStaysRetryableAndIsProcessed(bool dropsConnection)
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var (single, bulk) = await SeedSharedEnrichmentTitleAsync(database);
+        var holding = new QueueOperationGate();
+        var options = Options.Create(new EnrichmentOptions());
+        var interactive = RunSingleEnrichmentAsync(database, single.Id, holding, options);
+        await holding.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        var bulkLog = new QueueExceptionLogger<BulkEnrichmentJobExecutor>();
+        await using var bulkServices = CreateBulkTitleServices(database, options);
+
+        var deferred = await RunBulkEnrichmentAsync(database, bulk.Id, null, options, bulkServices, bulkLog);
+
+        AssertHeldItemDeferred(deferred);
+        if (dropsConnection)
+            await Persistence.TitleEnrichmentLockTests.TerminateHolderAsync(database.ConnectionString, 7);
+        else
+        {
+            holding.Release.TrySetException(new InvalidOperationException("Provider failed"));
+            (await interactive).PhaseEnum.ShouldBe(EnrichmentJobPhase.Failed);
+        }
+        var processed = await RunBulkEnrichmentAsync(database, bulk.Id, null, options, bulkServices, bulkLog);
+        processed.PhaseEnum.ShouldBe(BulkEnrichmentPhase.Completed);
+        processed.EnrichedCount.ShouldBe(1);
+        processed.FailedCount.ShouldBe(0);
+        bulkLog.Exceptions.ShouldBeEmpty();
+        if (dropsConnection)
+        {
+            // The interactive job lost its lock, so its stale snapshot cannot write the title a second time.
+            holding.Release.TrySetResult();
+            (await interactive).PhaseEnum.ShouldBe(EnrichmentJobPhase.Failed);
+        }
+        await AssertSharedTitleEvidenceAsync(database, "Bulk provider evidence");
+    }
+
+    [Fact]
+    public async Task QueueSafety_TitleRequeuedForSingleEnrichmentDuringBulk_BulkRetriesTheItemLaterInTheRun()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var (_, bulk) = await SeedSharedEnrichmentTitleAsync(database);
+        var provider = new QueueOperationGate();
+        var options = Options.Create(new EnrichmentOptions());
+        var bulkLog = new QueueExceptionLogger<BulkEnrichmentJobExecutor>();
+        await using var bulkServices = CreateBulkTitleServices(database, options);
+        var running = RunBulkEnrichmentAsync(database, bulk.Id, provider, options, bulkServices, bulkLog);
+        await provider.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+        // A curator's refresh rotates the revision and leaves the seeded single-title job active, with no outcome yet.
+        await database.Context.Titles.Where(title => title.Id == 7)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(title => title.Revision, Guid.NewGuid()));
+        provider.Release.TrySetResult();
+        var result = await running;
+
+        result.PhaseEnum.ShouldBe(BulkEnrichmentPhase.Completed);
+        result.EnrichedCount.ShouldBe(1);
+        result.FailedCount.ShouldBe(0);
+        bulkLog.Exceptions.ShouldBeEmpty();
+        await AssertSharedTitleEvidenceAsync(database, "Bulk provider evidence");
+    }
+
+    [Fact]
+    public async Task QueueSafety_SingleEnrichmentDropsConnectionAndWorkerRestarts_BulkItemIsProcessedOnNextAttempt()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var (single, bulk) = await SeedSharedEnrichmentTitleAsync(database);
+        var holding = new QueueOperationGate();
+        var options = Options.Create(new EnrichmentOptions());
+        using var shutdown = new CancellationTokenSource();
+        var interactive = RunSingleEnrichmentAsync(database, single.Id, holding, options, shutdown.Token);
+        await holding.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        var bulkLog = new QueueExceptionLogger<BulkEnrichmentJobExecutor>();
+        await using (var beforeRestart = CreateBulkTitleServices(database, options))
+            AssertHeldItemDeferred(await RunBulkEnrichmentAsync(database, bulk.Id, null, options, beforeRestart, bulkLog));
+
+        await Persistence.TitleEnrichmentLockTests.TerminateHolderAsync(database.ConnectionString, 7);
+        await shutdown.CancelAsync();
+        await Should.ThrowAsync<OperationCanceledException>(() => interactive);
+        await using var afterRestart = CreateBulkTitleServices(database, options);
+        var processed = await RunBulkEnrichmentAsync(database, bulk.Id, null, options, afterRestart, bulkLog);
+
+        processed.PhaseEnum.ShouldBe(BulkEnrichmentPhase.Completed);
+        processed.EnrichedCount.ShouldBe(1);
+        processed.FailedCount.ShouldBe(0);
+        bulkLog.Exceptions.ShouldBeEmpty();
+        await AssertSharedTitleEvidenceAsync(database, "Bulk provider evidence");
+        await using var read = database.CreateReadContext();
+        // The interrupted single-title job keeps its claim for redelivery; it no longer holds the title.
+        (await read.Jobs.SingleAsync(job => job.Id == single.Id)).Phase.ShouldBe(nameof(EnrichmentJobPhase.Enriching));
+    }
+
+    private static void AssertHeldItemDeferred(BulkEnrichmentJob job)
+    {
+        job.PhaseEnum.ShouldBe(BulkEnrichmentPhase.Enriching);
+        job.NextAttemptAt.ShouldNotBeNull();
+        job.ProcessedCount.ShouldBe(0);
+        job.FailedCount.ShouldBe(0);
+    }
+
+    private static async Task<(EnrichmentJob Single, BulkEnrichmentJob Bulk)> SeedSharedEnrichmentTitleAsync(
+        TestDatabase database)
+    {
         database.Context.Platforms.Add(new PlatformEntity
         {
             Id = 3,
@@ -152,63 +288,43 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         database.Context.ChangeTracker.Clear();
         await new BulkEnrichmentJobRepository(database.Context, TimeProvider.System).CommitCreationAsync(database.Context, bulk);
         database.Context.ChangeTracker.Clear();
-        var gates = new[] { new QueueOperationGate(), new QueueOperationGate() };
-        var options = Options.Create(new EnrichmentOptions());
-        var first = RunQueueOperationAsync(database, single.Id,
+        return (single, bulk);
+    }
+
+    private static Task<EnrichmentJob> RunSingleEnrichmentAsync(TestDatabase database, Guid id, QueueOperationGate? gate,
+        IOptions<EnrichmentOptions> options, CancellationToken executionToken = default) =>
+        RunQueueOperationAsync(database, id,
             db => new EnrichmentJobRepository(db, TimeProvider.System),
             db => new EnrichmentJobExecutor(new TitleEnrichmentPipeline(new TitleRepository(db), new TitleRepository(db), new TitleRepository(db), new PlatformRepository(db),
-                new QueueEvidenceOrchestrator(overlap ? gates[0] : null, "Single provider evidence"), Substitute.For<IFileStorageService>(), new EfUnitOfWork(db),
+                new QueueEvidenceOrchestrator(gate, "Single provider evidence"), Substitute.For<IFileStorageService>(), new EfUnitOfWork(db),
                 Substitute.For<IStatsNotifier>(), Substitute.For<ILibraryMaterializationService>(), options,
                 NullLogger<TitleEnrichmentPipeline>.Instance, Substitute.For<Romd.Admin.Application.Artwork.IAutomaticArtworkService>(),
-                Substitute.For<Romd.Admin.Application.Artwork.IArtworkCompletionStore>(), clock: TimeProvider.System)));
-        var bulkLog = new QueueExceptionLogger<BulkEnrichmentJobExecutor>();
-        await using var bulkServices = CreateBulkTitleServices(database, options);
-        Task<BulkEnrichmentJob> RunBulk() => RunQueueOperationAsync(database, bulk.Id,
+                Substitute.For<Romd.Admin.Application.Artwork.IArtworkCompletionStore>(), clock: TimeProvider.System,
+                enrichmentLock: new TitleEnrichmentLock(db, TimeProvider.System))), executionToken);
+
+    private static Task<BulkEnrichmentJob> RunBulkEnrichmentAsync(TestDatabase database, Guid id, QueueOperationGate? gate,
+        IOptions<EnrichmentOptions> options, ServiceProvider bulkServices, ILogger<BulkEnrichmentJobExecutor> log) =>
+        RunQueueOperationAsync(database, id,
             db => new BulkEnrichmentJobRepository(db, TimeProvider.System),
             db => new BulkEnrichmentJobExecutor(new TitleRepository(db), new TitleReadRepository(db), new PlatformRepository(db),
-                new QueueEvidenceOrchestrator(overlap ? gates[1] : null, "Bulk provider evidence"),
-                Substitute.For<IStatsNotifier>(), options, bulkLog,
+                new QueueEvidenceOrchestrator(gate, "Bulk provider evidence"),
+                Substitute.For<IStatsNotifier>(), options, log,
                 bulkServices.GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(), clock: TimeProvider.System));
-        Task<BulkEnrichmentJob> second;
-        if (overlap)
-        {
-            second = RunBulk();
-            await Task.WhenAll(gates.Select(g => g.Entered.Task)).WaitAsync(TimeSpan.FromSeconds(20));
-            gates[0].Release.TrySetResult();
-            (await first).PhaseEnum.ShouldBe(EnrichmentJobPhase.Completed);
-            gates[1].Release.TrySetResult();
-        }
-        else
-        {
-            (await first).PhaseEnum.ShouldBe(EnrichmentJobPhase.Completed);
-            second = RunBulk();
-        }
-        var result = await second;
-        result.FailedCount.ShouldBe(overlap ? 1 : 0);
-        result.PhaseEnum.ShouldBe(overlap ? BulkEnrichmentPhase.CompletedWithErrors : BulkEnrichmentPhase.Completed);
-        if (overlap)
-        {
-            var conflict = bulkLog.Exceptions.ShouldHaveSingleItem().ShouldBeOfType<PersistenceConflictException>();
-            conflict.InnerException.ShouldBeOfType<DbUpdateConcurrencyException>();
-        }
-        else
-        {
-            bulkLog.Exceptions.ShouldBeEmpty();
-        }
+
+    private static async Task AssertSharedTitleEvidenceAsync(TestDatabase database, string description)
+    {
         await using var read = database.CreateReadContext();
         var evidence = await read.TitleMetadataLayers.SingleAsync();
         evidence.SourceId.ShouldBe("igdb");
-        evidence.ToDomain().GetPayload()!.Description.ShouldBe("Single provider evidence");
+        evidence.ToDomain().GetPayload()!.Description.ShouldBe(description);
         (await read.Titles.SingleAsync()).EnrichmentStatus.ShouldBe(nameof(EnrichmentStatus.Completed));
-        (await read.Jobs.CountAsync()).ShouldBe(2);
-        (await read.JobDispatches.CountAsync()).ShouldBe(2);
     }
 
     // Run production executors/operations with separate persisted identities, claim/checkpoint
     // contexts and the production mutation fence. Transport scheduling is intentionally excluded.
     private static async Task<TJob> RunQueueOperationAsync<TJob>(TestDatabase database, Guid id,
         Func<RomdDbContext, IJobRepository<TJob>> repository,
-        Func<RomdDbContext, IJobExecutor<TJob>> executor) where TJob : DirectLifecycleJob
+        Func<RomdDbContext, IJobExecutor<TJob>> executor, CancellationToken executionToken = default) where TJob : DirectLifecycleJob
     {
         await using var claimDb = database.CreateReadContext();
         await using var operationDb = database.CreateReadContext();
@@ -223,12 +339,18 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         var context = new JobContext(null, async ct =>
         {
             (await claims.TryUpdateClaimedAsync(job, claim.FenceToken, ct)).ShouldBeTrue();
-        }, CancellationToken.None, ownedMutationDelegate: (mutation, ct) =>
+        }, executionToken, ownedMutationDelegate: (mutation, ct) =>
             guard.ExecuteAsync(id, claim.FenceToken, mutation, ct));
         var operation = executor(operationDb);
         try
         {
             await operation.ExecuteAsync(job, context);
+            if (context.DeferredUntil is not null)
+            {
+                // Stand in for the scheduler: the deferred job is due again as soon as the test runs it.
+                (await claims.TryDeferClaimedAsync(job, claim.FenceToken, DateTimeOffset.UtcNow)).ShouldBeTrue();
+                return job;
+            }
             if (job is MaterializationJob publication &&
                 await repository(claimDb).GetByIdAsync(job.Id) is MaterializationJob settled &&
                 publication.AdoptPublication(settled))
@@ -236,6 +358,8 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             job.Complete(completedAt: DateTimeOffset.UtcNow);
         }
         catch (JobExecutionOwnershipLostException) { throw; }
+        // Host shutdown preserves the claim for redelivery, as the runner does.
+        catch (OperationCanceledException) when (executionToken.IsCancellationRequested) { throw; }
         catch (Exception exception) when (operation is IResumableJobExecutor<TJob>)
         {
             // Match the runner's persisted attempt outcome. Return it for assertions instead

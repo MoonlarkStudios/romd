@@ -29,10 +29,12 @@ public class RematerializationServiceTests
     private readonly ITitleAggregateReader _titleRepoAggregates = Substitute.For<ITitleAggregateReader>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
     private readonly ITransaction _transaction = Substitute.For<ITransaction>();
+    private readonly ITitleEnrichmentLock _enrichmentLock = Substitute.For<ITitleEnrichmentLock>();
 
-    private RematerializationService CreateService()
+    private RematerializationService CreateService(bool titleHeld = false)
     {
         _unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(_transaction);
+        _enrichmentLock.TryLockInTransactionAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(!titleHeld);
         return new RematerializationService(
             _titleRepoAggregates,
             _titleRepo,
@@ -40,7 +42,8 @@ public class RematerializationServiceTests
             _materializationService,
             _unitOfWork,
             Options.Create(_options),
-            NullLogger<RematerializationService>.Instance);
+            NullLogger<RematerializationService>.Instance,
+            _enrichmentLock);
     }
 
     private static Title CreateTitle(
@@ -88,6 +91,18 @@ public class RematerializationServiceTests
 
         await _titleRepoAggregates.Received(1).GetAggregateAsync(1, Arg.Any<CancellationToken>());
         await _titleRepo.Received(1).UpdateMaterializedMetadataStagedAsync(title, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RematerializeTitleAsync_TitleHeldByEnrichment_FailsForRetryWithoutWriting()
+    {
+        var service = CreateService(titleHeld: true);
+
+        await Should.ThrowAsync<InvalidOperationException>(() => service.RematerializeTitleAsync(1));
+
+        await _titleRepoAggregates.DidNotReceiveWithAnyArgs().GetAggregateAsync(default);
+        await _titleRepo.DidNotReceiveWithAnyArgs().UpdateMaterializedMetadataStagedAsync(default!);
+        await _transaction.DidNotReceiveWithAnyArgs().CommitAsync(default);
     }
 
     [Fact]

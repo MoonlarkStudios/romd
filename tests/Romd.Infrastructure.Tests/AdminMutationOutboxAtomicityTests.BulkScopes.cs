@@ -32,7 +32,8 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             {
                 var db = services.GetRequiredService<RomdDbContext>();
                 var titles = new TitleRepository(db);
-                return new BulkEnrichmentTitleProcessor(titles, titles, titles, new PlatformRepository(db),
+                return new BulkEnrichmentTitleProcessor(titles, titles, titles, new TitleEnrichmentLock(db, TimeProvider.System),
+                    new EnrichmentJobRepository(db, TimeProvider.System), new PlatformRepository(db),
                     storage?.Invoke(db) ?? Substitute.For<IFileStorageService>(), services.GetRequiredService<IUnitOfWork>(), Substitute.For<IJobNotifier>(),
                     Substitute.For<ILibraryMaterializationService>(), options,
                     NullLogger<BulkEnrichmentTitleProcessor>.Instance, Substitute.For<IAutomaticArtworkService>(), clock: TimeProvider.System);

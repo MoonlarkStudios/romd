@@ -17,6 +17,7 @@ using Romd.Domain.Jobs;
 using Romd.Domain.Source.Platform;
 using Romd.Domain.Storage;
 using Romd.Infrastructure.Jobs.Executors;
+using Romd.Infrastructure.Tests.Enrichment.Helpers;
 using Shouldly;
 using Xunit;
 
@@ -242,13 +243,15 @@ public sealed class TitleMediaWorkerPublicationTests
             {
                 var pipeline = new TitleEnrichmentPipeline(_reader, _metadata, _titleLock, _platforms, _orchestrator,
                     Storage, Work, Substitute.For<IStatsNotifier>(), Substitute.For<ILibraryMaterializationService>(), options,
-                    NullLogger<TitleEnrichmentPipeline>.Instance, _artwork, Substitute.For<IArtworkCompletionStore>(), clock);
-                await pipeline.EnrichAsync(7, 3, context);
+                    NullLogger<TitleEnrichmentPipeline>.Instance, _artwork, Substitute.For<IArtworkCompletionStore>(), clock,
+                    new UncontendedTitleEnrichmentLock());
+                await pipeline.EnrichAsync(7, 3, context, TitleEnrichmentLockMode.Session);
             }
             else
             {
                 await using var result = _result;
-                var processor = new BulkEnrichmentTitleProcessor(_reader, _metadata, _titleLock, _platforms, Storage, Work,
+                var processor = new BulkEnrichmentTitleProcessor(_reader, _metadata, _titleLock,
+                    new UncontendedTitleEnrichmentLock(), Substitute.For<IEnrichmentJobRepository>(), _platforms, Storage, Work,
                     Substitute.For<IJobNotifier>(), Substitute.For<ILibraryMaterializationService>(), options,
                     NullLogger<BulkEnrichmentTitleProcessor>.Instance, _artwork, clock);
                 var job = BulkEnrichmentJob.Create(3, "snes", Now);

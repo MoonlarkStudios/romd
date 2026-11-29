@@ -17,7 +17,8 @@ public sealed class RematerializationService(
     ILibraryMaterializationService materializationService,
     IUnitOfWork unitOfWork,
     IOptions<EnrichmentOptions> options,
-    ILogger<RematerializationService> logger) : IRematerializationService
+    ILogger<RematerializationService> logger,
+    ITitleEnrichmentLock enrichmentLock) : IRematerializationService
 {
     private readonly EnrichmentOptions _options = options.Value;
 
@@ -26,6 +27,9 @@ public sealed class RematerializationService(
         ct.ThrowIfCancellationRequested();
         await unitOfWork.ExecuteInTransactionAsync<Success>(async token =>
         {
+            // A write here would stale a single-title job's snapshot. Both callers retain a failed title for retry.
+            if (!await enrichmentLock.TryLockInTransactionAsync(titleId, token))
+                throw new InvalidOperationException($"Title {titleId} is being enriched; rematerialization will retry.");
             var title = await titleAggregates.GetAggregateAsync(titleId, token);
             if (title is null)
             {

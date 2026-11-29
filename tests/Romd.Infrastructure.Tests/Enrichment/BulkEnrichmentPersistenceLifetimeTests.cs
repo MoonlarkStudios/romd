@@ -21,6 +21,7 @@ using Romd.Domain.Jobs;
 using Romd.Domain.Source.Platform;
 using Romd.Infrastructure.Jobs;
 using Romd.Infrastructure.Jobs.Executors;
+using Romd.Infrastructure.Tests.Enrichment.Helpers;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Shouldly;
@@ -63,7 +64,8 @@ public sealed class BulkEnrichmentPersistenceLifetimeTests
             .AddScoped<ITitleMetadataStore>(provider => new TrackingMetadataStore(provider.GetRequiredService<RomdDbContext>(),
                 provider.GetRequiredService<IAuditContext>(), provider.GetRequiredService<ScopeState>(), observations))
             .AddScoped(provider => new BulkEnrichmentTitleProcessor(reader,
-                provider.GetRequiredService<ITitleMetadataStore>(), Substitute.For<ITitleRowLock>(), platforms,
+                provider.GetRequiredService<ITitleMetadataStore>(), Substitute.For<ITitleRowLock>(),
+                new UncontendedTitleEnrichmentLock(), Substitute.For<IEnrichmentJobRepository>(), platforms,
                 Substitute.For<IFileStorageService>(), Substitute.For<IUnitOfWork>(), Substitute.For<IJobNotifier>(), Substitute.For<ILibraryMaterializationService>(),
                 options, NullLogger<BulkEnrichmentTitleProcessor>.Instance, Substitute.For<IAutomaticArtworkService>(), clock: TimeProvider.System))
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
