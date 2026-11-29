@@ -199,7 +199,10 @@ public sealed class JobRunner<TJob> where TJob : Job
             onDeferral: retryBudget is null
                 ? null
                 : (reason, madeProgress) => job.RecordDeferral(reason, _timeProvider.GetUtcNow(), madeProgress),
-            onUploadProgress: retryBudget is null ? null : job.ResetDeferralBudget);
+            onUploadProgress: retryBudget is null ? null : job.ResetDeferralBudget,
+            onCapacityDeferral: retryBudget is null
+                ? null
+                : reason => job.RecordCapacityDeferral(reason, _timeProvider.GetUtcNow()));
 
         try
         {

@@ -5,6 +5,7 @@ using NSubstitute;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Source.Rom.Reconciliation;
 using Romd.Application.Common.Configuration;
+using Romd.Application.Common.Content;
 using Romd.Application.Common.Security;
 using Romd.Domain.Jobs;
 using Romd.Domain.Source.Rom;
@@ -120,16 +121,55 @@ public sealed class JobRunnerMediaReconciliationTests
     {
         var job = NewJob(selection: false);
         for (int attempt = 0; attempt < JobContext.MaxUploadDeferrals; attempt++)
-            job.RecordDeferral("Decoder busy.", Now);
+            job.RecordDeferral("Reconciliation awaits current facts.", Now);
         await using var f = new Fixture(job);
         f.Executor.ExecuteAsync(job, Arg.Any<JobContext>()).Returns(call =>
-        { call.Arg<JobContext>().RequestDeferral(Now.AddMinutes(1), "Decoder busy."); return Task.CompletedTask; });
+        { call.Arg<JobContext>().RequestDeferral(Now.AddMinutes(1), "Reconciliation awaits current facts."); return Task.CompletedTask; });
         await f.Runner.RunAsync(job.Id, "delivery", CancellationToken.None);
         job.PhaseEnum.ShouldBe(MediaReconciliationPhase.Failed);
         job.OutcomeCode.ShouldBe("retry-budget-exhausted");
         job.Errors.ShouldBeEmpty("the family reports its exact durable outcome code; the runner must not add a competing terminal error");
         await f.Execution.Received(1).FinishAsync(job.Id, 1, MediaReconciliationOutcomeKind.Failed, "retry-budget-exhausted", true, Arg.Any<CancellationToken>());
         await f.Repository.DidNotReceiveWithAnyArgs().TryDeferClaimedAsync(default!, default, default, default);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(JobContext.MaxUploadDeferrals)]
+    public async Task Run_SubjectWaitingOnlyForMediaCapacity_NeverSpendsNoProgressRetryBudget(int priorNoProgressDeferrals)
+    {
+        var job = NewJob(selection: false);
+        for (int attempt = 0; attempt < priorNoProgressDeferrals; attempt++)
+            job.RecordDeferral("Reconciliation awaits current facts.", Now);
+        var firstDeferral = job.FirstDeferralAt;
+        await using var f = new Fixture(job);
+        var runner = RunnerWhosePlanningThrows(f, job, ResourceCapacityException.SlotContention("Decoder busy."));
+        const int runs = 2 * JobContext.MaxUploadDeferrals + 1;
+        for (int run = 0; run < runs; run++)
+            await runner.RunAsync(job.Id, "delivery", CancellationToken.None);
+        job.IsTerminal.ShouldBeFalse();
+        job.DeferralCount.ShouldBe(priorNoProgressDeferrals);
+        job.FirstDeferralAt.ShouldBe(firstDeferral, "waiting for capacity must not start the retry age budget either");
+        job.LastDeferralError.ShouldBe("Decoder busy.");
+        await f.Repository.Received(runs).TryDeferClaimedAsync(job, f.Fence,
+            Arg.Is<DateTimeOffset>(due => due >= Now.AddSeconds(60) && due <= Now.AddSeconds(120)), Arg.Any<CancellationToken>());
+        await f.Execution.DidNotReceiveWithAnyArgs().FinishAsync(default, default, default, default!, default, default);
+    }
+
+    [Fact]
+    public async Task Run_SubjectRepeatedlyFindsStagingExhausted_ExhaustsNoProgressRetryBudget()
+    {
+        var job = NewJob(selection: false);
+        await using var f = new Fixture(job);
+        var runner = RunnerWhosePlanningThrows(f, job,
+            new ResourceCapacityException("Temporary staging capacity or free disk space is exhausted; retry later."));
+        for (int run = 0; run <= JobContext.MaxUploadDeferrals; run++)
+            await runner.RunAsync(job.Id, "delivery", CancellationToken.None);
+        job.PhaseEnum.ShouldBe(MediaReconciliationPhase.Failed);
+        job.OutcomeCode.ShouldBe("retry-budget-exhausted");
+        job.DeferralCount.ShouldBe(JobContext.MaxUploadDeferrals + 1, "staging exhaustion is a budgeted deferral, not a neutral capacity wait");
+        await f.Repository.Received(JobContext.MaxUploadDeferrals).TryDeferClaimedAsync(job, f.Fence, Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
+        await f.Execution.Received(1).FinishAsync(job.Id, 1, MediaReconciliationOutcomeKind.Failed, "retry-budget-exhausted", true, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -257,6 +297,16 @@ public sealed class JobRunnerMediaReconciliationTests
         await fixture.Selections.DidNotReceiveWithAnyArgs().StopOwnedAsync(default, default);
         await fixture.Repository.DidNotReceiveWithAnyArgs().TryDeferClaimedAsync(default!, default, default, default);
         await fixture.Repository.DidNotReceiveWithAnyArgs().TryUpdateClaimedAsync(default!, default, default);
+    }
+
+    private static JobRunner<MediaReconciliationJob> RunnerWhosePlanningThrows(Fixture f, MediaReconciliationJob job, Exception failure)
+    {
+        var planning = Substitute.For<IMediaReconciliationPlanning>();
+        planning.NextAsync(job.Id, Arg.Any<MediaReconciliationDemandState>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<ErrorOr<MediaReconciliationDirective>>(failure));
+        return f.CreateRunner(new MediaReconciliationJobExecutor(f.Execution, planning, f.Selections,
+            Substitute.For<IRomOriginalMediaInspection>(), Substitute.For<IRomMediaVerification>(), Substitute.For<IMediaReconciliationEncoding>(),
+            Substitute.For<IMediaReconciliationAdoption>(), Substitute.For<IMediaReconciliationPublication>(), new ManualTimeProvider(Now)));
     }
 
     private static MediaReconciliationJob NewJob(bool selection)

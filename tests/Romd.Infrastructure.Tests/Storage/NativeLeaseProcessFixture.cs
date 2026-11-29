@@ -107,6 +107,10 @@ internal sealed class NativeLeaseProcessFixture : IDisposable
                     using (var runtime = new MediaProcessingRuntimeTests())
                         await runtime.AcquireAsync_LaunchRecordWithoutIdentity_RemainsPinnedWhenOriginalLeaseCanBeAcquired();
                     break;
+                case nameof(MediaProcessingRuntimeTests.AcquireAsync_SlotHeldByAnotherLiveProcess_IsSlotContentionOnlyWhileItsOwnerIsUnretained):
+                    using (var runtime = new MediaProcessingRuntimeTests())
+                        await runtime.AcquireAsync_SlotHeldByAnotherLiveProcess_IsSlotContentionOnlyWhileItsOwnerIsUnretained(bool.Parse(arguments[0]), arguments[1]);
+                    break;
                 case nameof(MediaProcessingRuntimeTests.EnsureJobStoppedAsync_IndependentlyAcquiredLease_ReapsOnlyMatchedAdoptedZombie):
                     using (var runtime = new MediaProcessingRuntimeTests())
                         await runtime.EnsureJobStoppedAsync_IndependentlyAcquiredLease_ReapsOnlyMatchedAdoptedZombie(arguments.Single());

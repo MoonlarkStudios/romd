@@ -469,6 +469,45 @@ public sealed class MediaReconciliationJobExecutorTests
     }
 
     [Fact]
+    public async Task Execute_MediaCapacityOccupied_RequestsFixedCapacityDeferralWithoutSpendingRetryBudget()
+    {
+        var f = new Fixture(MediaReconciliationOperation.Verify);
+        f.Media.AcquireAsync(f.Job.Id, Arg.Any<RomMediaVerificationSource>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<ErrorOr<IRomMediaVerificationLease>>(ResourceCapacityException.SlotContention("Media processing capacity is occupied.")));
+        string? capacityReason = null;
+        bool budgeted = false;
+        var context = new JobContext(null, _ => Task.CompletedTask, CancellationToken.None, jobId: f.Job.Id,
+            onDeferral: (_, _) => budgeted = true, onCapacityDeferral: reason => capacityReason = reason);
+        var before = DateTimeOffset.UtcNow;
+        await f.Executor.ExecuteAsync(f.Job, context);
+        var after = DateTimeOffset.UtcNow;
+        f.Job.IsTerminal.ShouldBeFalse();
+        budgeted.ShouldBeFalse();
+        capacityReason.ShouldBe("Media processing capacity is occupied.");
+        context.DeferredUntil.ShouldNotBeNull().ShouldBeInRange(before.AddSeconds(60), after.AddSeconds(120));
+        await f.Execution.DidNotReceiveWithAnyArgs().FailAttemptAsync(default!, default!, default, default);
+        await f.Execution.DidNotReceiveWithAnyArgs().FinishAsync(default, default, default, default!, default);
+    }
+
+    [Theory]
+    [InlineData("Temporary staging capacity or free disk space is exhausted; retry later.")]
+    [InlineData("Media processing capacity or unresolved child custody is occupied; retry later.")]
+    public async Task Execute_StagingOrCustodyCapacityExhausted_SpendsBoundedRetryBudget(string message)
+    {
+        var f = new Fixture(MediaReconciliationOperation.Verify);
+        f.Media.AcquireAsync(f.Job.Id, Arg.Any<RomMediaVerificationSource>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<ErrorOr<IRomMediaVerificationLease>>(new ResourceCapacityException(message)));
+        bool budgeted = false, capacity = false;
+        var context = new JobContext(null, _ => Task.CompletedTask, CancellationToken.None, jobId: f.Job.Id,
+            onDeferral: (_, madeProgress) => budgeted = !madeProgress, onCapacityDeferral: _ => capacity = true);
+        await f.Executor.ExecuteAsync(f.Job, context);
+        f.Job.IsTerminal.ShouldBeFalse();
+        budgeted.ShouldBeTrue("persistent staging or custody exhaustion must not escape the retry budget");
+        capacity.ShouldBeFalse();
+        context.DeferredUntil.ShouldNotBeNull();
+    }
+
+    [Fact]
     public async Task Execute_SelectionTerminalRecovery_AppliesCommittedCountsBeforeItsOutcome()
     {
         var f = new Fixture(MediaReconciliationOperation.Verify);
