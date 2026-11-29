@@ -9,8 +9,8 @@ public interface ITitleMergeStore
     ///     Stages a merge target after <see cref="Title.Absorb" />: verifies and locks both snapshot
     ///     revisions in ID order, then writes the target additively, as an enrichment result is written.
     ///     Deleting the source remains a separate step. The caller owns the flush and commit. A bounded wait for the
-    ///     catalog topology fence that times out throws <see cref="Application.Common.Concurrency.CatalogTopologyBusyException" />,
-    ///     and the transaction's later lock waits share that bound.
+    ///     catalog topology fence that times out throws <see cref="Application.Common.Concurrency.CatalogTopologyBusyException" />;
+    ///     the bound ends once the fence is held, so the transaction's later lock waits are not cut short by it.
     /// </summary>
     Task ApplyMergeStagedAsync(Title target, Title source, CancellationToken cancellationToken = default);
 

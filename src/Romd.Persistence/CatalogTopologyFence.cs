@@ -37,8 +37,9 @@ public static class CatalogTopologyFence
 
     /// <summary>
     ///     Takes the fence in shared mode, waiting at most <paramref name="waitLimit" />. The limit is a transaction-local
-    ///     <c>lock_timeout</c>, so it also bounds the transaction's later lock waits. A wait for the fence that outlasts
-    ///     it throws <see cref="CatalogTopologyBusyException" /> and leaves the transaction aborted.
+    ///     <c>lock_timeout</c> that applies only to the fence wait: once the fence is held, the transaction's prior
+    ///     <c>lock_timeout</c> is restored for its later lock waits. A wait for the fence that outlasts the limit throws
+    ///     <see cref="CatalogTopologyBusyException" /> and leaves the transaction aborted.
     /// </summary>
     public static Task AcquireSharedAsync(DbContext context, TimeSpan waitLimit, CancellationToken cancellationToken) =>
         AcquireWithinAsync(context, waitLimit, () => context.Database.ExecuteSqlAsync(
@@ -50,6 +51,9 @@ public static class CatalogTopologyFence
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(waitLimit, TimeSpan.FromMilliseconds(1));
         RequireTransaction(context);
+        var priorLockTimeout = await context.Database
+            .SqlQuery<string>($"SELECT current_setting('lock_timeout') AS \"Value\"")
+            .SingleAsync(cancellationToken);
         await context.Database.ExecuteSqlAsync(
             $"SELECT set_config('lock_timeout', {$"{(long)waitLimit.TotalMilliseconds}ms"}, true)",
             cancellationToken);
@@ -61,6 +65,10 @@ public static class CatalogTopologyFence
         {
             throw new CatalogTopologyBusyException(error);
         }
+
+        await context.Database.ExecuteSqlAsync(
+            $"SELECT set_config('lock_timeout', {priorLockTimeout}, true)",
+            cancellationToken);
     }
 
     private static void RequireTransaction(DbContext context)
