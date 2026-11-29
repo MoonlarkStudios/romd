@@ -49,6 +49,7 @@ public sealed class IngestDatAutoRouteTests
     private readonly IStagedFilePublication _publication = Substitute.For<IStagedFilePublication>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
     private readonly ITransaction _transaction = Substitute.For<ITransaction>();
+    private readonly ICatalogProjectionService _catalogProjection = Substitute.For<ICatalogProjectionService>();
 
     private DatFile? _capturedDatFile;
     private DatSource? _capturedDatSource;
@@ -98,8 +99,7 @@ public sealed class IngestDatAutoRouteTests
         _headerResolver.ResolvePlatformIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(resolvedPlatformId);
 
-        var catalogProjection = Substitute.For<ICatalogProjectionService>();
-        catalogProjection.RebuildPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
+        _catalogProjection.RebuildPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
 
         return new IngestDatCommandHandler(
             _datReader,
@@ -113,7 +113,7 @@ public sealed class IngestDatAutoRouteTests
             libraryRepository,
             _regionResolver,
             _languageResolver,
-            catalogProjection,
+            _catalogProjection,
             _headerResolver,
             NullLogger<IngestDatCommandHandler>.Instance,
             Substitute.For<ISourceLifecycle>(), _clock);
@@ -228,6 +228,22 @@ public sealed class IngestDatAutoRouteTests
         _capturedDatFile.PlatformId.ShouldBe(7);
         await _headerResolver.DidNotReceive()
             .ResolvePlatformIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HandleAsync_RoutedDat_RebuildsCatalogUnlessCallerDefersIt(bool deferred)
+    {
+        var handler = CreateHandler(resolvedPlatformId: null);
+
+        var result = await handler.HandleAsync(CreateCommand(platformId: 7) with { DeferCatalogRebuild = deferred });
+
+        result.IsError.ShouldBeFalse();
+        await _catalogProjection.Received(1)
+            .MarkPlatformDirtyAsync(7, Arg.Any<CancellationToken>(), Arg.Any<IReadOnlyCollection<int>?>());
+        await _catalogProjection.Received(deferred ? 0 : 1)
+            .RebuildPlatformAsync(7, Arg.Any<CancellationToken>());
     }
 
     [Fact]

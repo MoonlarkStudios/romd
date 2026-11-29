@@ -54,6 +54,12 @@ public sealed record IngestDatCommand : ICommand<DatIngestResult>
     public int? ExpectedActiveDatId { get; init; }
 
     /// <summary>
+    ///     When set, the caller owns the post-commit catalog rebuild: an upload rebuilds each routed
+    ///     platform once after its DAT phase. The Dirty marker still commits with the source mutation.
+    /// </summary>
+    public bool DeferCatalogRebuild { get; init; }
+
+    /// <summary>
     ///     Creates a validated command.
     /// </summary>
     public static ErrorOr<IngestDatCommand> Create(
@@ -338,7 +344,7 @@ public sealed class IngestDatCommandHandler : ICommandHandler<IngestDatCommand, 
 
                     // Rebuild the canonical catalog from the now-committed source as best-effort
                     // acceleration. Dirty state and library scheduling are already durable.
-                    if (platformId.HasValue)
+                    if (platformId.HasValue && !command.DeferCatalogRebuild)
                     {
                         await TryRebuildCatalogAsync(platformId.Value, ct);
                     }
