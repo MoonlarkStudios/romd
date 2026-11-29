@@ -78,6 +78,7 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
                         jobId, operation, "prepared", MediaProcessIdentity.Read(Environment.ProcessId)
                             ?? throw new IOException("The parent process identity cannot be established."), null, null, null,
                         owner is NativeFileLease held ? held.Identity : null, []);
+                    MediaRunRecord.MarkReleasable(path, nonce);
                     MediaRunRecord.Write(path, record);
                     var result = new MediaProcessingReservation(this, owner, path, record);
                     Owned[path] = result;
@@ -96,8 +97,9 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
     }
 
     /// <summary>
-    ///     A held slot is ordinary contention only while its owner is a live, unretained reservation here or a
-    ///     parent observed alive in this namespace. Retained, orphaned or unobservable custody may never release.
+    ///     A held slot is ordinary contention only while its owner is a live, unretained reservation here, or its
+    ///     record is still certified releasable and its parent is observed alive in this namespace. Retained,
+    ///     uncertified, orphaned or unobservable custody may never release.
     /// </summary>
     private bool HeldByLiveOwner(int slot)
     {
@@ -112,7 +114,7 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
                 return true; // An admitting owner holds the lease before writing its first record.
             var here = _readSelfIdentity();
             return here is not null && record.Parent.Platform == here.Platform && record.Parent.Boot == here.Boot &&
-                record.Parent.PidNamespace == here.PidNamespace &&
+                record.Parent.PidNamespace == here.PidNamespace && MediaRunRecord.IsReleasable(path, record.RunId) &&
                 _observeIdentity(record.Parent.ProcessId) is { Presence: MediaProcessPresence.Known } parent && parent.Identity == record.Parent;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException) { return false; }
@@ -246,6 +248,7 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
                 if (!await TempFilePool.RecoverChildHoldAsync(binding, record.RunId, path, ct))
                     return false;
             }
+            MediaRunRecord.WithdrawReleasable(path);
             File.Delete(path + ".identity");
             File.Delete(path);
             return true;
@@ -521,7 +524,14 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
             File.Delete(RecordPath + ".identity");
             _stopProof = true;
         }
-        internal void Retain() { _retained = true; Retained.TryAdd(RecordPath, this); }
+        internal void Retain()
+        {
+            _retained = true;
+            Retained.TryAdd(RecordPath, this);
+            try
+            { MediaRunRecord.WithdrawReleasable(RecordPath); } // Other processes cannot see this process-local retention.
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { /* Retention itself cannot fail. */ }
+        }
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0 || _retained)
@@ -530,6 +540,7 @@ public sealed class MediaProcessingRuntime : IMediaRunCustody
             {
                 if (!_stopProof || _childActive || _record.Phase is not ("prepared" or "stopped"))
                 { Retain(); return; }
+                MediaRunRecord.WithdrawReleasable(RecordPath);
                 File.Delete(RecordPath + ".identity");
                 File.Delete(RecordPath);
             }

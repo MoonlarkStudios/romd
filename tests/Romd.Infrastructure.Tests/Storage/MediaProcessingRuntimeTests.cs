@@ -178,9 +178,10 @@ public sealed class MediaProcessingRuntimeTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AcquireAsync_SlotHeldByAnotherProcess_IsSlotContentionOnlyWhileItsParentIsObservedLive(bool parentObservable)
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task AcquireAsync_SlotHeldByAnotherProcess_IsSlotContentionOnlyWhileReleasableAndItsParentIsObservedLive(bool parentObservable, bool releasable)
     {
         if (OperatingSystem.IsWindows())
             return; // Windows admission is an exclusive handle without a native lease identity.
@@ -190,12 +191,41 @@ public sealed class MediaProcessingRuntimeTests : IDisposable
         (await runtime.EnsureJobStoppedAsync(Job)).IsError.ShouldBeFalse(); // records shared capacity before foreign custody exists
         using var held = NativeFileLease.TryAcquire(Path.Combine(root, "processing-0.lease")).ShouldNotBeNull();
         var parent = MediaProcessIdentity.Read(Environment.ProcessId).ShouldNotBeNull();
-        MediaRunRecord.Write(Record, new(MediaRunRecord.CurrentVersion, Guid.NewGuid().ToString("N"), 0, 1, Job, "convergence",
+        string runId = Guid.NewGuid().ToString("N");
+        if (releasable)
+            MediaRunRecord.MarkReleasable(Record, runId); // An earlier host's record carries no releasable certificate.
+        MediaRunRecord.Write(Record, new(MediaRunRecord.CurrentVersion, runId, 0, 1, Job, "convergence",
             "prepared", parent, null, null, null, held.Identity, []));
 
         var refused = await Should.ThrowAsync<ResourceCapacityException>(() => runtime.AcquireAsync(Guid.NewGuid(), "convergence"));
 
-        refused.IsSlotContention.ShouldBe(parentObservable);
+        refused.IsSlotContention.ShouldBe(parentObservable && releasable);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AcquireAsync_SlotHeldByAnotherLiveProcess_IsSlotContentionOnlyWhileItsOwnerIsUnretained(bool retained, string? observedRoot = null)
+    {
+        if (NativeLeaseProcessFixture.IsChild)
+        {
+            // This observer shares none of the owner's process-local reservation state.
+            var refused = await Should.ThrowAsync<ResourceCapacityException>(() =>
+                new MediaProcessingRuntime(observedRoot.ShouldNotBeNull(), Limits()).AcquireAsync(Guid.NewGuid(), "convergence"));
+            refused.IsSlotContention.ShouldBe(!retained, "retained custody of a live process may never release its slot");
+            return;
+        }
+        var runtime = new MediaProcessingRuntime(Options(), Limits());
+        using var owner = await runtime.AcquireAsync(Job, "convergence");
+        if (retained)
+        {
+            owner.MarkLaunching();
+            owner.Dispose();
+        }
+        using var observer = new NativeLeaseProcessFixture();
+
+        await observer.RunAsync(nameof(AcquireAsync_SlotHeldByAnotherLiveProcess_IsSlotContentionOnlyWhileItsOwnerIsUnretained),
+            retained.ToString(CultureInfo.InvariantCulture), Path.GetDirectoryName(Record)!);
     }
 
     [Fact]

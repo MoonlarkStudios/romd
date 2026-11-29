@@ -45,10 +45,12 @@ and bounded run records live in `temp/media-runs-v1`; keep that directory on the
 same durable volume as staging. Conflicting concurrency settings fail closed
 while a live or unresolved run exists. An admission shortage defers the file
 through the durable upload job. A reconciliation job that finds every media slot
-held by a live run retries after a fixed 60 to 120 seconds; that wait neither
-spends nor starts its retry budget. Exhausted staging or free disk space and
-unresolved child custody still spend the retry budget, so a persistent shortage
-ends the job as `retry-budget-exhausted`.
+held by a live run that will release it retries after a fixed 60 to 120 seconds;
+that wait neither spends nor starts its retry budget. Exhausted staging or free
+disk space and unresolved child custody, including a slot that a live worker
+process retains for an unconfirmed child, still spend the retry budget, so a
+persistent shortage ends the job as `retry-budget-exhausted`. A slot held by a
+host that predates this distinction also spends the budget.
 Once admitted, malformed media, child crashes, invalid output, memory exhaustion
 and inspection deadlines fail that file. Sibling files and later jobs remain
 eligible to run. Caller cancellation retains its cancellation semantics.
