@@ -673,6 +673,25 @@ the matching previous release. Keep the failed installation stopped and preserve
 for diagnosis. Never expose source and restored copies with the same server
 identity simultaneously.
 
+### Returning to a worker without the media queue
+
+Media reconciliation runs on its own `media` Hangfire queue. Work an older
+worker left on `default` still runs after an upgrade, and deferred work is
+routed again when it next becomes due. An older worker does not listen on
+`media`, so before you start a worker image from a release without that queue,
+stop the current worker and move the queued deliveries back to `default`:
+
+```bash
+scripts/deployment/compose.sh stop romd-worker
+scripts/deployment/compose.sh exec -T postgres psql -v ON_ERROR_STOP=1 -U romd_bootstrap -d romd \
+  -c "UPDATE hangfire.jobqueue SET queue = 'default' WHERE queue = 'media'"
+```
+
+Then start the older worker. The statement only changes queue rows; jobs, their
+history and the ROMD schema are untouched. Deliveries the stopped worker had
+fetched become visible again after the five-minute invisibility timeout. The
+general rollback rules above still apply.
+
 ## Backup and restore
 
 A backup is a quiesced set of PostgreSQL application/Hangfire schemas plus the

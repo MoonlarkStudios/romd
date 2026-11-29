@@ -191,7 +191,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Romd.Admin.Host.Prog
             services.AddHostedService<Romd.Infrastructure.Jobs.JobDispatchWorker>();
             services.AddHangfireServer(options =>
             {
-                options.Queues = ["default", "upload", "enrichment"];
+                options.Queues = ["default", "upload", "enrichment", "media"];
                 options.WorkerCount = 1;
             });
 

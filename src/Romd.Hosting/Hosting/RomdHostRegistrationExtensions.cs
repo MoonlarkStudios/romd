@@ -42,6 +42,7 @@ using Romd.Hosting.Security;
 using Romd.Infrastructure.Identity;
 using Romd.Infrastructure.Jobs;
 using Romd.Infrastructure.Realtime;
+using Romd.Infrastructure.Storage;
 using Romd.Persistence;
 using Romd.Persistence.Identity;
 using Romd.Storage;
@@ -1018,6 +1019,15 @@ public static class RomdHostRegistrationExtensions
             // projection publication, cancellation handoff and reflagging. Two workers improved
             // measured warm rebuild throughput; the active-library index and fences stay required.
             options.WorkerCount = 2;
+        });
+
+        // One worker per host-local media slot, so jobs waiting for a slot queue in Hangfire instead
+        // of repeatedly taking default workers to poll admission and defer again.
+        services.AddHangfireServer((serviceProvider, options) =>
+        {
+            options.ServerName = "media-worker";
+            options.Queues = ["media"];
+            options.WorkerCount = serviceProvider.GetRequiredService<MediaProcessingOptions>().MaxConcurrent;
         });
 
         return services;

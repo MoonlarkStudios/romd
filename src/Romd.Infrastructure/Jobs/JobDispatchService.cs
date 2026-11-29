@@ -52,7 +52,7 @@ public sealed class JobDispatchService(
         "metadata-rematerialization" => (Job.FromExpression<MetadataRematerializationJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Enrichment),
         "artwork-completion" => (Job.FromExpression<ArtworkCompletionJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Enrichment),
         "artwork-import" => (Job.FromExpression<ArtworkImportJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Enrichment),
-        "media-reconciliation" => (Job.FromExpression<MediaReconciliationJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!, CancellationToken.None)), JobQueues.Default),
+        "media-reconciliation" => (Job.FromExpression<MediaReconciliationJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!, CancellationToken.None)), JobQueues.Media),
         _ => throw new InvalidOperationException($"Unknown job dispatch type '{jobType}'.")
     };
 }

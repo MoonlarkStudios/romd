@@ -34,6 +34,33 @@ public sealed class DurableJobDispatchTests
         { "materialization", false }, { "materialization", true }
     };
 
+    public static TheoryData<string, string> DispatchRoutes => new()
+    {
+        { "upload", "upload" }, { "replace_dat", "upload" }, { "export", "default" },
+        { "enrichment", "enrichment" }, { "bulk_enrichment", "enrichment" }, { "metadata-rematerialization", "enrichment" },
+        { "artwork-completion", "enrichment" }, { "artwork-import", "enrichment" },
+        { "materialization", "materialization" }, { "media-reconciliation", "media" }
+    };
+
+    [Fact]
+    public void DispatchRoutes_EveryJobType_HasAnExpectedQueue() =>
+        DispatchRoutes.Select(route => (string)route[0]).Order().ShouldBe(JobFilters.Types.Order());
+
+    [Theory]
+    [MemberData(nameof(DispatchRoutes))]
+    public void CreateInvocation_EveryJobType_RoutesDeliveryAndRetriesToTheSameQueue(string jobType, string expectedQueue)
+    {
+        var jobId = Guid.NewGuid();
+
+        var (invocation, queue) = JobDispatchService.CreateInvocation(jobType, jobId);
+
+        queue.ShouldBe(expectedQueue);
+        invocation.Args[0].ShouldBe(jobId);
+        // Hangfire re-elects the queue from this attribute on retries and rescheduled enqueues.
+        invocation.Method.GetCustomAttributes(typeof(QueueAttribute), false)
+            .Cast<QueueAttribute>().Single().Queue.ShouldBe(queue);
+    }
+
     [Theory]
     [MemberData(nameof(CheckpointCases))]
     public async Task Checkpoint_StagingRequiresOwner_OnlyCallerFlushAndCommitPersistState(string family, bool generic)

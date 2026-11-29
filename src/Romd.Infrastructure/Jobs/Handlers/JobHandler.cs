@@ -120,6 +120,6 @@ public sealed class MediaReconciliationJobHangfireHandler
     private readonly IServiceProvider _services;
     public MediaReconciliationJobHangfireHandler(IServiceProvider services) => this._services = services;
     [AutomaticRetry(Attempts = 2, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
-    [Queue(JobQueues.Default)]
+    [Queue(JobQueues.Media)]
     public Task ExecuteAsync(Guid jobId, PerformContext context, CancellationToken ct) => new JobHandler<MediaReconciliationJob>(_services).ExecuteAsync(jobId, context, ct);
 }
