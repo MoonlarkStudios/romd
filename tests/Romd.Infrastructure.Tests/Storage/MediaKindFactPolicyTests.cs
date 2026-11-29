@@ -37,6 +37,7 @@ public sealed class MediaKindFactPolicyTests
         capabilities.ManagedDecoderBuild.Returns("decoder");
         var profile = Substitute.For<IMediaReconciliationMediaProfile>();
         profile.LimitsFingerprint.Returns(Hash('e'));
+        profile.OriginalInspectionDecoder.Returns(new RomDecoderIdentity.Managed("inspector"));
         profile.Encoder("other-chd-disc").Returns(new MediaReconciliationEncoder("other-encoder", RomIsoDiscKind.GameCube));
         var decision = new MediaReconciliationDecision(composition.Kinds, composition.Reconciliation, capabilities, profile);
 

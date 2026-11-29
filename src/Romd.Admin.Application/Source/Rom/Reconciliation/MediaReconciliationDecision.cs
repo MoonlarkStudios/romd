@@ -144,12 +144,15 @@ public sealed class MediaReconciliationDecision
                     var releaseSources = IncludeHoldings(sources, actual.Representations, release.CanonicalRepresentationId, release.VerificationId);
                     return new MediaReconciliationDirective.Release(Capture(MediaReconciliationOperation.Release, releaseSources, decoder, policy.Kind.Kind, policy, null), release.CanonicalRepresentationId, release.VerificationId);
                 case MediaReconciliationPlan.Encode:
-                    // An older structural observation can classify the disc, but a new encoding must first
-                    // retain the current raw decoder's measurement even if the subsequent encoder fails.
-                    if (singleton is not null && sources.Inputs.OfType<MediaReconciliationInput.Logical>().Single() is { Graph.Container: RomContainerFacts.Identity } original &&
-                        !original.Graph.Verifications.Any(proof => proof.Decoder.Equals(_media.OriginalInspectionDecoder)))
+                    // An older structural observation can classify the disc, but a new encoding must first retain the current
+                    // decoder's measurement and inspection even if the subsequent encoder fails. Prescreen rows never carry that build.
+                    if (singleton is not null && sources.Inputs.OfType<MediaReconciliationInput.Logical>().Single() is { } source && !HasCurrentInspection(source.Graph, singleton))
+                    {
+                        if (Decoder(source.Graph.Container.Encoding, null) is not { } inspector)
+                            return new MediaReconciliationDirective.Unavailable("decoder-unavailable");
                         return new MediaReconciliationDirective.Inspect(Capture(MediaReconciliationOperation.Inspect,
-                            new([original], null, sources.LogicalInspectionIds, sources.ReferenceFingerprint), _media.OriginalInspectionDecoder, null, null, null), original);
+                            new([source], null, sources.LogicalInspectionIds, sources.ReferenceFingerprint), inspector, null, null, null), source);
+                    }
                     var resident = Decoder(policy.Kind.StoredEncoding, policy.Kind.Kind);
                     var encoder = _media.Encoder(policy.Kind.Kind);
                     if (resident is null || encoder is null)
@@ -191,6 +194,9 @@ public sealed class MediaReconciliationDecision
             adopted.Measured.Container.Fingerprint == retained.Container.Fingerprint && policy.MatchesParameters(adopted.Measured.Container) &&
             retained.CdBootInspections.All(observation => observation.Boot == adopted.Measurement.Boot);
     }
+    private bool HasCurrentInspection(RomRepresentationFacts source, RomContentDescriptor content) =>
+        (source.Container is not RomContainerFacts.Identity || source.Verifications.Any(proof => proof.Decoder.Equals(_media.OriginalInspectionDecoder))) &&
+        content.Inspections.Any(row => row.InspectorBuild == _media.OriginalInspectionDecoder.Build);
     private static MediaReconciliationSources IncludeHoldings(MediaReconciliationSources source, IReadOnlyList<RomRepresentationFacts> holdings, int? canonical, Guid? proof)
     {
         var inputs = source.Inputs.Select(input => input switch

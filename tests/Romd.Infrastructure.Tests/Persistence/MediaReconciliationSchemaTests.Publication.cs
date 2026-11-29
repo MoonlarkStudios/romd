@@ -181,7 +181,7 @@ public sealed partial class MediaReconciliationSchemaTests
             int rom = await publisher.CreateLogicalAsync("disc.iso", identity, Guid.Empty, DateTimeOffset.UnixEpoch);
             source = await publisher.PublishAsync(1, RomContainerFacts.Identity.Instance, RomReconstructionManifest.WholeFile.Instance, originalProof, [new(RomOutputSelector.Whole.Instance, rom, true)], []);
             (await publisher.AppendVerificationAsync(source.Id, currentSourceProof)).ShouldBeTrue();
-            var observed = new RomLogicalInspection(Guid.NewGuid(), identity, "logical/v1", "fixture-source-inspector", currentSourceProof.ObservedAt, raw.AsSpan(0, 32), new RomNintendoLayoutFacts(0, 0, 0));
+            var observed = new RomLogicalInspection(Guid.NewGuid(), identity, "logical/v1", inspector.Build, currentSourceProof.ObservedAt, raw.AsSpan(0, 32), new RomNintendoLayoutFacts(0, 0, 0));
             var inspection = await new LogicalInspectionFactWriter(db).StageAsync(rom, new(source.Id, source.Outputs.Single().Id, 1, currentSourceProof.Id), observed, default);
             inspection.IsError.ShouldBeFalse();
             sourceInspection = inspection.Value.Id;
@@ -204,7 +204,7 @@ public sealed partial class MediaReconciliationSchemaTests
         var container = MediaFactFixtures.Rvz(identity.Size, 1, 5, wrongParameters ? 18 : 19, 131072, false);
         var targetProof = MediaFactFixtures.WholeMeasurement(Guid.NewGuid(), physical.Sha256, physical.Size, identity, container,
             directive.Capture.Decoder, "complete-rvz/v1", "fixture-verifier", DateTimeOffset.UnixEpoch.AddTicks(20), null, null);
-        var sourceObservation = new RomLogicalInspection(Guid.NewGuid(), identity, "logical/v1", "fixture-source-inspector", DateTimeOffset.UnixEpoch.AddTicks(20), raw.AsSpan(0, 32), new RomNintendoLayoutFacts(0, 0, 0));
+        var sourceObservation = new RomLogicalInspection(Guid.NewGuid(), identity, "logical/v1", inspector.Build, DateTimeOffset.UnixEpoch.AddTicks(20), raw.AsSpan(0, 32), new RomNintendoLayoutFacts(0, 0, 0));
         var targetObservation = new RomLogicalInspection(Guid.NewGuid(), identity, "logical/v1", "fixture-target-inspector", DateTimeOffset.UnixEpoch.AddTicks(20), raw.AsSpan(0, 32), new RomNintendoLayoutFacts(0, 0, 0));
         var sourceMeasured = new RomMediaVerificationMeasurement.Whole(new(RomContainerFacts.Identity.Instance, source.Manifest, currentSourceProof), sourceObservation,
             new(identity.Sha256, identity.Md5, identity.Sha1, identity.Size));
