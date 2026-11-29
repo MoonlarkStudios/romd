@@ -149,7 +149,7 @@ public sealed class RomContentReaderTests : IAsyncLifetime
         var decoded = new Bytes([1, 2, 3, 4]);
         _catalog.FindByRomIdAsync(2, Arg.Any<CancellationToken>()).Returns(RvzContent(Logical, 4, Artifact, 2));
         _cas.OpenRandomAccessAsync(StorageKey.FromHash(Artifact), Arg.Any<CancellationToken>()).Returns(source);
-        _decoder.DecodeAsync(RomRepresentationEncoding.Rvz, source, default, Artifact).Returns(decoded);
+        _decoder.DecodeAsync(RomRepresentationEncoding.Rvz, source, default, Artifact, null, RomReadDemand.Bulk).Returns(decoded);
         await using var stream = (await Reader().OpenVerifiedByRomIdAsync(2)).ShouldNotBeNull();
         await Should.ThrowAsync<ContentCorruptedException>(() => stream.CopyToAsync(Stream.Null));
     }
@@ -165,7 +165,7 @@ public sealed class RomContentReaderTests : IAsyncLifetime
         var source = new Bytes([7, 8]);
         var decoded = new Bytes(logicalBytes);
         _cas.OpenRandomAccessAsync(StorageKey.FromHash(Artifact), Arg.Any<CancellationToken>()).Returns(source);
-        _decoder.DecodeAsync(RomRepresentationEncoding.Rvz, source, default, Artifact).Returns(decoded);
+        _decoder.DecodeAsync(RomRepresentationEncoding.Rvz, source, default, Artifact, null, RomReadDemand.Bulk).Returns(decoded);
         (await Reader().OpenAsync(Target(original, RomDeliveryFormat.Original))).ShouldBeNull();
         _cas.ReceivedCalls().ShouldBeEmpty();
         await using var stream = (await Reader().OpenAsync(Target(current, RomDeliveryFormat.Original))).ShouldNotBeNull();
@@ -396,6 +396,40 @@ public sealed class RomContentReaderTests : IAsyncLifetime
         using var copy = new MemoryStream();
         await verified.CopyToAsync(copy);
         copy.ToArray().ShouldBe(disc.ExpectedDisc);
+    }
+
+    [Fact]
+    public async Task OpenAsync_DefaultLimitsWithOpenDecodedDownloads_RefusesExtraDownloadAndAdmitsRangeRead()
+    {
+        var disc = new SyntheticRvzBuilder(0x300000, 0x20000).Padding(0x18000, 0x8000, new byte[68]).Build();
+        var artifact = Sha256.FromSpan(SHA256.HashData(disc.File));
+        var logical = Sha256.FromSpan(SHA256.HashData(disc.ExpectedDisc));
+        var descriptor = await MeasuredRvzAsync(disc.File, disc.ExpectedDisc);
+        _catalog.FindAsync(logical, Arg.Any<CancellationToken>()).Returns(descriptor);
+        _catalog.FindByRomIdAsync(1, Arg.Any<CancellationToken>()).Returns(descriptor);
+        _cas.OpenRandomAccessAsync(StorageKey.FromHash(artifact), Arg.Any<CancellationToken>()).Returns(_ => new MemoryContent(disc.File));
+        await using var pool = new RomRepresentationDecoder();
+        var reader = new RomContentReader(_catalog, _cas, pool, ManagedAdmission());
+        var original = Target(descriptor, RomDeliveryFormat.Original);
+        var downloads = new List<Stream>();
+        try
+        {
+            downloads.Add((await reader.OpenAsync(original)).ShouldNotBeNull());
+            downloads.Add((await reader.OpenAsync(original)).ShouldNotBeNull());
+            downloads.Add((await reader.OpenVerifiedByRomIdAsync(1)).ShouldNotBeNull());
+
+            await Should.ThrowAsync<ResourceCapacityException>(() => reader.OpenAsync(original, admissionTimeout: TimeSpan.Zero));
+            await using var ranged = (await reader.OpenAsync(logical).WaitAsync(TimeSpan.FromSeconds(1))).ShouldNotBeNull();
+            ranged.Seek(0x2A0000, SeekOrigin.Begin);
+            byte[] range = new byte[0x1000];
+            await ranged.ReadExactlyAsync(range);
+            range.ShouldBe(disc.ExpectedDisc.AsSpan(0x2A0000, 0x1000).ToArray());
+        }
+        finally
+        {
+            foreach (var download in downloads)
+                await download.DisposeAsync();
+        }
     }
 
     [Theory]

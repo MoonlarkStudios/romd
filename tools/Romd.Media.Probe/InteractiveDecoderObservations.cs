@@ -21,8 +21,8 @@ internal sealed class InteractiveDecoderObservations : IRomRepresentationDecoder
     public bool CanDecode(RomRepresentationEncoding format) => _inner.CanDecode(format);
 
     public Task<IRandomAccessContent> DecodeAsync(RomRepresentationEncoding format, IRandomAccessContent source,
-        CancellationToken ct, Sha256? artifact, TimeSpan? admissionTimeout) =>
-        ObserveAsync(() => _inner.DecodeAsync(format, source, ct, artifact, admissionTimeout));
+        CancellationToken ct, Sha256? artifact, TimeSpan? admissionTimeout, RomReadDemand demand) =>
+        ObserveAsync(() => _inner.DecodeAsync(format, source, ct, artifact, admissionTimeout, demand));
 
     public Task<IRandomAccessContent> DecodeAsync(RomRepresentationEncoding format, RomArtifactSource source,
         RomMediaOpenContext context, CancellationToken ct) =>

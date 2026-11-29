@@ -1258,7 +1258,8 @@ internal static class ConvergedReadChecks
         public bool CanDecode(RomRepresentationEncoding encoding) => inner.CanDecode(encoding);
 
         public async Task<IRandomAccessContent> DecodeAsync(RomRepresentationEncoding encoding, IRandomAccessContent source,
-            CancellationToken ct = default, Sha256? artifact = null, TimeSpan? admissionTimeout = null)
+            CancellationToken ct = default, Sha256? artifact = null, TimeSpan? admissionTimeout = null,
+            RomReadDemand demand = RomReadDemand.Interactive)
         {
             Interlocked.Increment(ref state.DecoderOpens);
             if (Marked(accessor))
@@ -1266,7 +1267,7 @@ internal static class ConvergedReadChecks
             long started = Stopwatch.GetTimestamp();
             try
             {
-                var content = await inner.DecodeAsync(encoding, source, ct, artifact, admissionTimeout);
+                var content = await inner.DecodeAsync(encoding, source, ct, artifact, admissionTimeout, demand);
                 if (encoding == RomRepresentationEncoding.Identity)
                     return content;
                 state.DecoderLeaseDelta(1);

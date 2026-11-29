@@ -184,10 +184,13 @@ all three choices and links the queued job.
 Collection scope, advanced export settings, resumable/range delivery and durable
 multi-host ticket storage are separate changes.
 
-Logical ROM downloads and single-file ticket redemptions join the host's bounded
-decoder FIFO when all slots are occupied, waiting up to 5 seconds by default.
+Logical ROM downloads and single-file ticket redemptions are bulk transfers. They
+join the host's bounded bulk decoder queue when every slot outside the
+[interactive reserve](../self-hosting/configuration.md#media-processing) is occupied
+(the admin host and worker reserve none by default, so that is every slot),
+waiting up to 5 seconds by default behind any waiting interactive read.
 A full queue or expired admission wait returns `503` with `Retry-After: 15`. ZIP exports
-wait up to 30 seconds per logical file for a slot and honor cancellation. A wait
+wait up to 30 seconds per logical file for a bulk slot and honor cancellation. A wait
 that expires during a streaming ZIP aborts that download; a failed background
 export removes its partial artifact. Original byte representations and raw RVZ
 delivery need no decoder slot. The delivery formats are defined in the

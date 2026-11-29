@@ -194,6 +194,19 @@ public interface IRomContentCatalog
         IReadOnlyCollection<int> romIds, CancellationToken ct = default);
 }
 
+/// <summary>How long a decoded read holds its decoder slot, which decides the share of read capacity it may use.</summary>
+public enum RomReadDemand
+{
+    /// <summary>A short or per-range read, such as a VFS range or a bounded descriptor; it may use every decoder slot.</summary>
+    Interactive,
+
+    /// <summary>
+    ///     A whole-file transfer paced by its client, such as a download or an archive entry. It never holds the slots
+    ///     reserved for interactive reads and never queues ahead of an interactive read.
+    /// </summary>
+    Bulk
+}
+
 /// <summary>
 /// Reads bound format targets or logical bytes after the caller has authorized access. Generic file storage reads artifact bytes.
 /// No encoding or temporary disc creation occurs here. The caller owns the returned stream.
@@ -201,12 +214,14 @@ public interface IRomContentCatalog
 public interface IRomContentReader
 {
     /// <summary>Opens the exact target; consuming to EOF verifies its delivered SHA-256.</summary>
-    Task<Stream?> OpenAsync(RomDeliveryTarget target, CancellationToken ct = default, TimeSpan? admissionTimeout = null);
-    /// <summary>Seekable exact-target reader; individual ranges are not cryptographically authenticated.</summary>
+    /// <param name="demand">A whole-target read is a bulk transfer unless the caller reads a bounded prefix and closes it.</param>
+    Task<Stream?> OpenAsync(RomDeliveryTarget target, CancellationToken ct = default, TimeSpan? admissionTimeout = null,
+        RomReadDemand demand = RomReadDemand.Bulk);
+    /// <summary>Seekable exact-target reader for interactive ranges; individual ranges are not cryptographically authenticated.</summary>
     Task<Stream?> OpenSeekableAsync(RomDeliveryTarget target, CancellationToken ct = default);
-    /// <summary>Seekable range reader; individual ranges are not cryptographically authenticated.</summary>
+    /// <summary>Seekable range reader for interactive ranges; individual ranges are not cryptographically authenticated.</summary>
     Task<Stream?> OpenAsync(Sha256 contentSha256, CancellationToken ct = default);
-    /// <summary>Sequential reader; consuming to EOF verifies the logical SHA-256.</summary>
+    /// <summary>Sequential bulk reader; consuming to EOF verifies the logical SHA-256.</summary>
     /// <param name="admissionTimeout">Maximum wait for shared decoder capacity; null uses its bounded default, zero rejects immediately.</param>
     Task<Stream?> OpenVerifiedByRomIdAsync(int romId, CancellationToken ct = default, TimeSpan? admissionTimeout = null);
 }

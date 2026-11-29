@@ -1,3 +1,4 @@
+using Romd.Application.Common.Content;
 using Romd.Domain.Hashing;
 using Romd.Domain.Source.Rom;
 using Romd.Media;
@@ -6,9 +7,9 @@ using Romd.Storage;
 namespace Romd.Infrastructure.Storage;
 
 /// <summary>
-/// Bounded read-time decoding. One admission caps concurrently open decoded readers of every format; images of
-/// recently read artifacts stay idle for reuse where their adapter allows it; decoded blocks share one
-/// byte-budgeted cache per host.
+/// Bounded read-time decoding. One admission caps concurrently open decoded readers of every format and reserves
+/// slots bulk transfers cannot hold; images of recently read artifacts stay idle for reuse where their adapter
+/// allows it; decoded blocks share one byte-budgeted cache per host.
 /// Cached images and blocks never carry an authorization decision.
 /// </summary>
 public sealed class RomRepresentationDecoder : IRomRepresentationDecoder, IAsyncDisposable
@@ -33,19 +34,21 @@ public sealed class RomRepresentationDecoder : IRomRepresentationDecoder, IAsync
             MaxConcurrent = options.MaxConcurrent,
             MaxQueued = options.MaxQueued,
             AdmissionTimeoutMilliseconds = options.AdmissionTimeoutMilliseconds,
+            InteractiveReserve = options.InteractiveReserve,
             MaxIdle = options.MaxIdle,
             CacheBytes = options.CacheBytes
         };
         _cache = cache ?? new MediaBlockCache(_options.CacheBytes);
-        _admission = new(_options.MaxConcurrent, _options.MaxQueued);
+        _admission = new(_options.MaxConcurrent, _options.MaxQueued, _options.ResolvedInteractiveReserve);
     }
 
     public bool CanDecode(RomRepresentationEncoding format) => _adapters.Supports(format);
 
     public Task<IRandomAccessContent> DecodeAsync(RomRepresentationEncoding format, IRandomAccessContent source,
-        CancellationToken ct = default, Sha256? artifact = null, TimeSpan? admissionTimeout = null) =>
+        CancellationToken ct = default, Sha256? artifact = null, TimeSpan? admissionTimeout = null,
+        RomReadDemand demand = RomReadDemand.Interactive) =>
         DecodeAsync(format, RomArtifactSource.FromRandomAccess(source), new RomMediaOpenContext(artifact,
-            admissionTimeout: admissionTimeout), ct);
+            admissionTimeout: admissionTimeout, demand: demand), ct);
 
     public async Task<IRandomAccessContent> DecodeAsync(RomRepresentationEncoding format, RomArtifactSource source,
         RomMediaOpenContext context, CancellationToken ct = default)
@@ -64,7 +67,7 @@ public sealed class RomRepresentationDecoder : IRomRepresentationDecoder, IAsync
             var adapter = _adapters.For(format);
             if (format == RomRepresentationEncoding.Identity)
                 return await source.OpenRandomAccessAsync(ct);
-            admission = await _admission.EnterAsync(context.AdmissionTimeout ??
+            admission = await _admission.EnterAsync(context.Demand, context.AdmissionTimeout ??
                 TimeSpan.FromMilliseconds(_options.AdmissionTimeoutMilliseconds), ct);
             ct.ThrowIfCancellationRequested();
             // An adapter that rechecks admitted facts on every open never parks, so reuse cannot skip those checks.

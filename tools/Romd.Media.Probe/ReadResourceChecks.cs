@@ -66,7 +66,7 @@ internal sealed class ReadResourceChecks
             admission!.GetValue(decoder) is not ReadDecoderAdmission)
             return Failure("Shape", "The exact decoder assembly shape is not observable.");
         if (actual.MaxConcurrent != 4 || actual.MaxQueued != 8 || actual.AdmissionTimeoutMilliseconds != 5000 ||
-            actual.MaxIdle != 2 || actual.CacheBytes != 64L << 20)
+            actual.ResolvedInteractiveReserve != 1 || actual.MaxIdle != 2 || actual.CacheBytes != 64L << 20)
             return Failure("Defaults", "The observed decoder is not using the required production defaults.");
         if (staging is not null && (!Path.IsPathFullyQualified(staging.PoolRoot) ||
             Path.GetFullPath(staging.PoolRoot) != staging.PoolRoot || staging.MaximumFiles is < 1 or > 256 ||
@@ -79,6 +79,7 @@ internal sealed class ReadResourceChecks
                 MaxConcurrent = actual.MaxConcurrent,
                 MaxQueued = actual.MaxQueued,
                 AdmissionTimeoutMilliseconds = actual.AdmissionTimeoutMilliseconds,
+                InteractiveReserve = actual.ResolvedInteractiveReserve,
                 MaxIdle = actual.MaxIdle,
                 CacheBytes = actual.CacheBytes
             }, staging);
@@ -112,19 +113,23 @@ internal sealed class ReadResourceChecks
             try
             {
                 int active, idle, queued, peakQueued;
+                ReadAdmissionSnapshot admission;
                 MediaBlockCache cache;
                 lock (_decoderGate.GetValue(_decoder)!)
                 {
                     cache = (MediaBlockCache)_cache.GetValue(_decoder)!;
                     idle = ((List<(Sha256, IRandomAccessContent)>)_idle.GetValue(_decoder)!).Count;
-                    var admission = ((ReadDecoderAdmission)_admission.GetValue(_decoder)!).Observe();
+                    admission = ((ReadDecoderAdmission)_admission.GetValue(_decoder)!).Observe();
                     active = admission.Active;
                     queued = admission.Queued;
                     peakQueued = admission.PeakQueued;
                 }
                 long cacheBytes = cache.UsedBytes;
+                // MaxQueued bounds the interactive and bulk queues separately, so together they may hold twice as many waiters.
                 if (cache.BudgetBytes != _limits.CacheBytes || active < 0 || active > _limits.MaxConcurrent ||
-                    queued < 0 || queued > _limits.MaxQueued || peakQueued < queued || peakQueued > _limits.MaxQueued ||
+                    admission.InteractiveQueued < 0 || admission.BulkQueued < 0 ||
+                    admission.PeakQueuedPerLane < Math.Max(admission.InteractiveQueued, admission.BulkQueued) ||
+                    admission.PeakQueuedPerLane > _limits.MaxQueued || peakQueued < queued || peakQueued > 2 * _limits.MaxQueued ||
                     idle < 0 || idle > _limits.MaxIdle || cacheBytes < 0 || cacheBytes > cache.BudgetBytes)
                     return Fail(Failure("Bounds", "Observed cache or decoder admission exceeds its actual configured limit."));
                 StagingSnapshot? staged = null;

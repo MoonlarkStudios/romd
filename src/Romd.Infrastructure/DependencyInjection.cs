@@ -270,7 +270,8 @@ public static class DependencyInjection
         services.AddScoped<IDerivedDescriptorReader, DerivedDescriptorReader>();
         services.AddScoped<IRomCdArchiveDownloadCatalog, RomCdArchiveDownloadCatalog>();
         services.AddScoped<IRomCdArchiveDownloadReader, RomCdArchiveDownloadReader>();
-        services.AddRomdMediaReads();
+        // Admin and worker decode only bulk transfers (downloads, exports, reconciliation), so no slot is reserved by default.
+        services.AddRomdMediaReads(servesInteractiveReads: false);
         services.AddSingleton<IFileSystem, FileSystem>();
         services.AddSingleton(sp =>
         {
@@ -404,13 +405,14 @@ public static class DependencyInjection
         return services;
     }
 
-    private static IServiceCollection AddRomdMediaReads(this IServiceCollection services)
+    private static IServiceCollection AddRomdMediaReads(this IServiceCollection services, bool servesInteractiveReads)
     {
         services.TryAddSingleton(sp =>
         {
             var limits = new ReadDecoderOptions();
             sp.GetService<IConfiguration>()?.GetSection("Romd:MediaRead").Bind(limits);
             limits.Validate();
+            limits.ResolveHostInteractiveReserve(servesInteractiveReads);
             return limits;
         });
         services.TryAddSingleton(sp => new MediaBlockCache(sp.GetRequiredService<ReadDecoderOptions>().CacheBytes));
@@ -442,7 +444,8 @@ public static class DependencyInjection
         services.AddScoped<IDerivedDescriptorReader, DerivedDescriptorReader>();
         services.AddScoped<IRomCdArchiveDownloadCatalog, RomCdArchiveDownloadCatalog>();
         services.AddScoped<IRomCdArchiveDownloadReader, RomCdArchiveDownloadReader>();
-        services.AddRomdMediaReads();
+        // The consumer host maps VFS, whose range reads keep the default interactive reserve from bulk transfers.
+        services.AddRomdMediaReads(servesInteractiveReads: true);
         services.AddScoped<IConsumerDerivedDescriptorSource, ConsumerDerivedDescriptorSource>();
         services.AddScoped<IConsumerVfsContentResolver, ConsumerVfsContentResolver>();
         services.AddScoped<IConsumerContentArtifactResolver, ConsumerContentArtifactResolver>();
