@@ -52,4 +52,13 @@ public interface ICatalogProjectionService
 
     /// <summary>Gets platform IDs whose catalog projection is Dirty or Failed.</summary>
     Task<IReadOnlyList<int>> GetPlatformIdsNeedingRebuildAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Gets the platforms whose catalog projection is Dirty or Failed, in ID order, each Failed one with when its last
+    ///     rebuild failed. A Dirty platform carries no failure time, even when an earlier rebuild of it failed.
+    /// </summary>
+    Task<IReadOnlyList<CatalogRebuildCandidate>> GetRebuildCandidatesAsync(CancellationToken cancellationToken = default);
 }
+
+/// <summary>A platform whose catalog projection needs a rebuild; <paramref name="FailedAtUtc" /> is set only when it is Failed.</summary>
+public sealed record CatalogRebuildCandidate(int PlatformId, DateTimeOffset? FailedAtUtc);

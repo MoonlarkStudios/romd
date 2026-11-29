@@ -750,6 +750,9 @@ public sealed class DatReplacementConvergenceSweepJobTests : IDisposable
 
         public Task<IReadOnlyList<int>> GetPlatformIdsNeedingRebuildAsync(
             CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<CatalogRebuildCandidate>> GetRebuildCandidatesAsync(
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class SweepLibraryMaterializationService(RomdDbContext context) : ILibraryMaterializationService

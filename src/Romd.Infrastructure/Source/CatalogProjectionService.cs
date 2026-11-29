@@ -183,6 +183,17 @@ public sealed class CatalogProjectionService(
             .Select(p => p.Id)
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<CatalogRebuildCandidate>> GetRebuildCandidatesAsync(
+        CancellationToken cancellationToken = default) =>
+        await context.Platforms
+            .AsNoTracking()
+            .Where(p => p.CatalogRebuildState != CatalogRebuildState.Clean)
+            .OrderBy(p => p.Id)
+            .Select(p => new CatalogRebuildCandidate(
+                p.Id,
+                p.CatalogRebuildState == CatalogRebuildState.Failed ? p.CatalogRebuildFailedAtUtc : null))
+            .ToListAsync(cancellationToken);
+
     private async Task MarkStateAsync(
         int platformId,
         CatalogRebuildState state,

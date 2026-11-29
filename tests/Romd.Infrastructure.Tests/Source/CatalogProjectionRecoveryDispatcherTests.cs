@@ -75,8 +75,8 @@ public sealed class CatalogProjectionRecoveryDispatcherTests
     public async Task RecoverPendingAsync_RebuildFails_DoesNotFlagLibrariesAndContinuesWithNextPlatform()
     {
         var catalogProjection = Substitute.For<ICatalogProjectionService>();
-        catalogProjection.GetPlatformIdsNeedingRebuildAsync(Arg.Any<CancellationToken>())
-            .Returns(new[] { 10, 11 });
+        catalogProjection.GetRebuildCandidatesAsync(Arg.Any<CancellationToken>())
+            .Returns([new CatalogRebuildCandidate(10, null), new CatalogRebuildCandidate(11, null)]);
         catalogProjection.RebuildPlatformAsync(10, Arg.Any<CancellationToken>()).Returns(false);
         catalogProjection.RebuildPlatformAsync(11, Arg.Any<CancellationToken>()).Returns(true);
         var libraries = Substitute.For<ILibraryRepository>();
@@ -89,17 +89,118 @@ public sealed class CatalogProjectionRecoveryDispatcherTests
             .FlagForRematerializationByPlatformAsync(11, Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task GetRebuildCandidatesAsync_FailedAndDirtyPlatforms_CarriesTheFailureTimeOnlyWhileFailed()
+    {
+        var failedAt = new DateTimeOffset(2026, 11, 28, 8, 0, 0, TimeSpan.Zero);
+        await using var database = await TestDatabase.CreateAsync();
+        SeedPlatform(database.Context, platformId: 10, CatalogRebuildState.Failed, failedAt);
+        // New input marked an earlier failure Dirty; the failure time stays for diagnostics.
+        SeedPlatform(database.Context, platformId: 11, CatalogRebuildState.Dirty, failedAt);
+        SeedPlatform(database.Context, platformId: 12, CatalogRebuildState.Clean);
+        await database.Context.SaveChangesAsync();
+
+        var candidates = await database.RealProjectionService().GetRebuildCandidatesAsync();
+
+        candidates.ShouldBe([new CatalogRebuildCandidate(10, failedAt), new CatalogRebuildCandidate(11, null)]);
+    }
+
+    [Theory]
+    [InlineData(0, 30)]
+    [InlineData(1, 60)]
+    [InlineData(2, 120)]
+    [InlineData(6, 1920)]
+    [InlineData(7, 3600)]
+    [InlineData(1000, 3600)]
+    public void CatalogRebuildBackoff_ConsecutiveFailures_DoublesUpToOneHour(int failures, int expectedSeconds) =>
+        CatalogRebuildBackoff.Delay(failures).ShouldBe(TimeSpan.FromSeconds(expectedSeconds));
+
+    [Fact]
+    public async Task RecoverPendingAsync_FailingPlatform_WaitsOutABackoffFromEachRecordedFailure()
+    {
+        var start = new DateTimeOffset(2026, 11, 28, 8, 0, 0, TimeSpan.Zero);
+        var clock = new ManualClock(start);
+        var failedAt = start;
+        var catalogProjection = Substitute.For<ICatalogProjectionService>();
+        catalogProjection.GetRebuildCandidatesAsync(Arg.Any<CancellationToken>())
+            .Returns(_ => [new CatalogRebuildCandidate(10, failedAt), new CatalogRebuildCandidate(11, null)]);
+        catalogProjection.RebuildPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(false);
+        catalogProjection.When(projection => projection.RebuildPlatformAsync(10, Arg.Any<CancellationToken>()))
+            .Do(_ => failedAt = clock.Now);
+        using var services = Services(catalogProjection, Substitute.For<ILibraryRepository>());
+        var dispatcher = Dispatcher(services, clock);
+        var attempts = new List<TimeSpan>();
+
+        // Passes every 30 seconds for 7.5 minutes; the Dirty platform is attempted on every one.
+        for (int pass = 0; pass < 16; pass++)
+        {
+            clock.Now = start + TimeSpan.FromSeconds(30 * pass);
+            catalogProjection.ClearReceivedCalls();
+            await RecoverPendingAsync(dispatcher);
+            if (catalogProjection.ReceivedCalls().Any(call =>
+                    call.GetMethodInfo().Name == nameof(ICatalogProjectionService.RebuildPlatformAsync) &&
+                    (int)call.GetArguments()[0]! == 10))
+                attempts.Add(clock.Now - start);
+            await catalogProjection.Received(1).RebuildPlatformAsync(11, Arg.Any<CancellationToken>());
+        }
+
+        // Failed at 0: the first retry waits 30 s, then 60 s, 120 s and 240 s after each recorded failure.
+        attempts.ShouldBe(new[] { 30, 90, 210, 450 }.Select(seconds => TimeSpan.FromSeconds(seconds)).ToList());
+    }
+
+    [Fact]
+    public async Task RecoverPendingAsync_FailedPlatformMarkedDirty_IsRebuiltPromptlyAndStartsItsBackoffOver()
+    {
+        var start = new DateTimeOffset(2026, 11, 28, 8, 0, 0, TimeSpan.Zero);
+        var clock = new ManualClock(start);
+        DateTimeOffset? failedAt = start;
+        var catalogProjection = Substitute.For<ICatalogProjectionService>();
+        catalogProjection.GetRebuildCandidatesAsync(Arg.Any<CancellationToken>())
+            .Returns(_ => [new CatalogRebuildCandidate(10, failedAt)]);
+        catalogProjection.RebuildPlatformAsync(10, Arg.Any<CancellationToken>()).Returns(false);
+        catalogProjection.When(projection => projection.RebuildPlatformAsync(10, Arg.Any<CancellationToken>()))
+            .Do(_ => failedAt = clock.Now);
+        using var services = Services(catalogProjection, Substitute.For<ILibraryRepository>());
+        var dispatcher = Dispatcher(services, clock);
+        // Two backed-off failures, at 30 s and 90 s.
+        foreach (int seconds in new[] { 30, 90 })
+        {
+            clock.Now = start + TimeSpan.FromSeconds(seconds);
+            await RecoverPendingAsync(dispatcher);
+        }
+
+        // New input marks it Dirty: rebuilt on the next pass, and its failure there is the first of a new run.
+        failedAt = null;
+        clock.Now = start + TimeSpan.FromSeconds(91);
+        await RecoverPendingAsync(dispatcher);
+        clock.Now = start + TimeSpan.FromSeconds(150);
+        await RecoverPendingAsync(dispatcher);
+        clock.Now = start + TimeSpan.FromSeconds(151);
+        await RecoverPendingAsync(dispatcher);
+
+        // The last attempt came 60 s after the failure at 91 s; three consecutive failures would have waited 240 s.
+        await catalogProjection.Received(4).RebuildPlatformAsync(10, Arg.Any<CancellationToken>());
+    }
+
     private static async Task RecoverPendingAsync(
         ICatalogProjectionService catalogProjection,
         ILibraryRepository libraryRepository)
     {
-        using var services = new ServiceCollection()
+        using var services = Services(catalogProjection, libraryRepository);
+        await RecoverPendingAsync(Dispatcher(services, TimeProvider.System));
+    }
+
+    private static ServiceProvider Services(ICatalogProjectionService catalogProjection, ILibraryRepository libraryRepository) =>
+        new ServiceCollection()
             .AddSingleton(catalogProjection)
             .AddSingleton(libraryRepository)
             .BuildServiceProvider();
-        var dispatcher = new CatalogProjectionRecoveryDispatcher(
-            services.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<CatalogProjectionRecoveryDispatcher>.Instance);
+
+    private static CatalogProjectionRecoveryDispatcher Dispatcher(ServiceProvider services, TimeProvider clock) =>
+        new(services.GetRequiredService<IServiceScopeFactory>(), clock, NullLogger<CatalogProjectionRecoveryDispatcher>.Instance);
+
+    private static async Task RecoverPendingAsync(CatalogProjectionRecoveryDispatcher dispatcher)
+    {
         var recoverPending = typeof(CatalogProjectionRecoveryDispatcher).GetMethod(
             "RecoverPendingAsync",
             BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -107,13 +208,22 @@ public sealed class CatalogProjectionRecoveryDispatcherTests
         await (Task)recoverPending.Invoke(dispatcher, [CancellationToken.None])!;
     }
 
-    private static void SeedPlatform(RomdDbContext context, int platformId, CatalogRebuildState state) =>
+    private sealed class ManualClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private static void SeedPlatform(RomdDbContext context, int platformId, CatalogRebuildState state,
+        DateTimeOffset? failedAt = null) =>
         context.Platforms.Add(new PlatformEntity
         {
             Id = platformId,
             Name = $"Platform {platformId}",
             ShortName = $"p{platformId}",
             CatalogRebuildState = state,
+            CatalogRebuildFailedAtUtc = failedAt,
             CreatedAt = DateTimeOffset.UtcNow
         });
 
