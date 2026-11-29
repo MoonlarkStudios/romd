@@ -692,6 +692,16 @@ history and the ROMD schema are untouched. Deliveries the stopped worker had
 fetched become visible again after the five-minute invisibility timeout. The
 general rollback rules above still apply.
 
+### Returning to a worker without import manifest version 3
+
+Path and server-folder imports write a version 3 import manifest. An older
+worker only reads version 2, so let running path imports finish before you
+start an older worker image. If an older worker finishes a move import from a
+version 3 manifest, it keeps every original in place and the manifest ages out
+after four hours; remove those originals yourself once you have checked the
+import. Copy-mode imports are unaffected. The general rollback rules above
+still apply.
+
 ## Backup and restore
 
 A backup is a quiesced set of PostgreSQL application/Hangfire schemas plus the

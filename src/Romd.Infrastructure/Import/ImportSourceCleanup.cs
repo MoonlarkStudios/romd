@@ -45,7 +45,7 @@ public sealed class ImportSourceCleanup
             var manifest = await ImportManifest.ReadAsync(manifestPath, ct);
             if (manifest is null)
                 return true;
-            if (manifest.Version == ImportManifest.CurrentVersion && !manifest.Move)
+            if (manifest.IsSupportedVersion && !manifest.Move)
                 return false;
             if (job.PhaseEnum == UploadPhase.CompletedWithErrors && !manifest.ServerFolder)
                 return false;
@@ -61,7 +61,7 @@ public sealed class ImportSourceCleanup
 
     private async Task DeleteEligibleSourcesAsync(UploadJob job, string manifestPath, ImportManifest manifest, CancellationToken ct)
     {
-        if (manifest.Version != ImportManifest.CurrentVersion || manifest.Entries is null)
+        if (!manifest.IsSupportedVersion || manifest.Entries is null)
         {
             _logger.LogWarning(
                 "Import job {JobId} manifest {ManifestPath} has unsupported version {Version}; all source files retained",

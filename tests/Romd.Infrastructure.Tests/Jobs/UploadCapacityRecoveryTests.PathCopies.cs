@@ -1,4 +1,5 @@
 using System.IO.Abstractions;
+using System.IO.Compression;
 using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,10 +8,13 @@ using NSubstitute;
 using Romd.Admin.Application.Ingestion.Extraction;
 using Romd.Admin.Application.Ingestion.Import.Commands.ImportFromPath;
 using Romd.Admin.Application.Ingestion.Jobs;
+using Romd.Admin.Application.Source.Dat;
+using Romd.Admin.Application.Source.Dat.Commands.IngestDat;
 using Romd.Admin.Application.Titles;
 using Romd.Application.Common.ReferenceCatalog;
 using Romd.Application.Common.Security;
 using Romd.Domain.Jobs;
+using Romd.Domain.Source.Dat;
 using Romd.Infrastructure.Import;
 using Romd.Infrastructure.Jobs;
 using Romd.Infrastructure.Jobs.Lifecycle;
@@ -200,5 +204,69 @@ public sealed partial class UploadCapacityRecoveryTests
         {
             Directory.Delete(source, recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task ServerFolderMove_InFlightManifestFromEitherVersion_ResumesExtractionAndCleansUpTheArchive(int version)
+    {
+        // A version 2 manifest written before the upgrade still records archive members when
+        // extraction is redelivered, so completion cleanup can remove the original archive.
+        var job = await SeedAsync();
+        foreach (string path in Directory.GetFiles(Workspace(job)))
+            File.Delete(path);
+        string source = Directory.CreateDirectory(Path.Combine(_root, "server-folder")).FullName;
+        _options.AllowedImportPaths.Returns([source]);
+        string archive = Path.Combine(source, "game.zip");
+        using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+        using (var entry = zip.CreateEntry("catalog.dat").Open())
+            entry.Write([1]);
+        File.Copy(archive, Path.Combine(Workspace(job), "game.zip"));
+        var info = new FileInfo(archive);
+        job.SetImportSource(source, move: true);
+        CompleteWorkerCopy(job);
+        await using (var db = _database.CreateContext())
+            await new UploadJobRepository(db, _clock).CommitCheckpointAsync(db, job);
+        string manifestPath = ImportManifest.PathFor(_root, job.Id);
+        await ImportManifest.WriteAsync(manifestPath,
+            new(version, source, ".", true, [new("game.zip", "game.zip", info.Length, info.LastWriteTimeUtc)]) { ServerFolder = true },
+            default);
+        _datHandler.HandleAsync(Arg.Any<IngestDatCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var command = call.Arg<IngestDatCommand>();
+            await using (var db = _database.CreateContext())
+            {
+                db.JobItems.Add(JobItemEntity.FromDomain(JobItem.ForDat(job.Id, command.UploadItem!.RelativePath, 1, success: true,
+                    routed: false, platformId: null, datFileId: null, gameCount: 0, error: null, _clock.GetUtcNow()).WithUploadIdentity()));
+                await db.SaveChangesAsync();
+            }
+            return (ErrorOr<DatIngestResult>)new DatIngestResult
+            {
+                DatFile = DatFile.CreateNew("Fixture", "Fixture", DatType.NoIntro, command.OriginalFilename, 1, _clock.GetUtcNow()),
+                Warnings = []
+            };
+        });
+        string? recordedMembers = null;
+        var cleanup = Substitute.For<IJobCompletionCleanup<UploadJob>>();
+        cleanup.RunAfterCompletionPersistedAsync(Arg.Any<UploadJob>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var recorded = (await ImportManifest.ReadAsync(manifestPath, default)).ShouldNotBeNull();
+            recorded.Version.ShouldBe(version);
+            recordedMembers = string.Join(",", recorded.Entries.ShouldHaveSingleItem().ArchiveMembers ?? []);
+            await using var read = _database.CreateContext();
+            await new MoveImportCompletionCleanup(new ImportSourceCleanup(_options, new PathValidator(_options),
+                    new JobItemRepository(read), NullLogger<ImportSourceCleanup>.Instance))
+                .RunAfterCompletionPersistedAsync(call.Arg<UploadJob>(), call.Arg<CancellationToken>());
+        });
+
+        await using (var host = Host(configure: services => services.AddSingleton(cleanup)))
+            await Runner(host, new ArchiveExtractorResolver([new ZipArchiveExtractor()])).RunAsync(job.Id, "upgraded", default);
+
+        await using var observed = _database.CreateContext();
+        (await observed.Jobs.OfType<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+        recordedMembers.ShouldBe("game/catalog.dat");
+        File.Exists(archive).ShouldBeFalse();
+        File.Exists(manifestPath).ShouldBeFalse();
     }
 }

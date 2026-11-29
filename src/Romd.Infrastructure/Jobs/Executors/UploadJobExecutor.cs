@@ -146,7 +146,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 {
                     string manifestPath = ImportManifest.PathForWorkspace(workDirectory);
                     var manifest = job.ImportMove ? await ImportManifest.ReadAsync(manifestPath, token) : null;
-                    bool serverMove = manifest is { Version: ImportManifest.CurrentVersion, ServerFolder: true };
+                    bool serverMove = manifest is { IsSupportedVersion: true, ServerFolder: true };
                     int archivesStarted = 0;
                     var sinceSave = Stopwatch.StartNew();
                     var archiveRoots = await _extraction.ExtractRecursivelyAsync(workDirectory, token, async (path, updateToken) =>

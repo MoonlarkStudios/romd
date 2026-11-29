@@ -572,9 +572,13 @@ worker's own allowlist, revalidates each file immediately before opening it, and
 copies it; progress names the current file. Only copies whose owned streams finish
 successfully stay in the workspace. A failed copy is removed before another file
 is copied; inability to prove that removal aborts the attempt and preserves the
-original failure. Move mode then writes its fingerprint manifest beside the
-workspace; source originals stay untouched until the successful worker cleanup
-protocol permits removal. Skipped and failed sources are recorded in the same
+original failure. Staging then writes its fingerprint manifest (version 3)
+beside the workspace in copy and move mode; every entry is a workspace copy.
+Move-mode originals stay untouched until the successful worker cleanup protocol
+permits removal. Cleanup, the orphaned-job sweep and the server-folder archive
+record also accept version 2 manifests from imports in flight across an
+upgrade. Copy-mode manifests are discarded by the sweep once the job is
+terminal. Skipped and failed sources are recorded in the same
 transition to `Extracting`, so one checkpoint persists both. Recovery preserves
 these copy warnings separately from file outcomes recorded during ingestion.
 If no copy succeeds, the job reports the copy errors and stops before extraction.

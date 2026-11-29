@@ -74,7 +74,7 @@ public sealed class PathImportStaging(
         return new StagedSource(true, issues.ToImmutable());
     }
 
-    /// <summary>Empties the workspace, keeping the directory the runner located, and drops any move manifest.</summary>
+    /// <summary>Empties the workspace, keeping the directory the runner located, and drops any manifest.</summary>
     private static void Reset(string dataDirectory, Guid jobId, string workspace)
     {
         if (Directory.Exists(workspace))

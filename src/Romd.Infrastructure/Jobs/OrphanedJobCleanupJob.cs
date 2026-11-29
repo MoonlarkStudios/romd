@@ -209,7 +209,7 @@ public sealed class OrphanedJobCleanupJob
             else if (job is { IsTerminal: true })
             {
                 _logger.LogInformation(
-                    "Import job {JobId} is terminal as {Phase}; deleting its move manifest, source files retained",
+                    "Import job {JobId} is terminal as {Phase}; deleting its import manifest, source files retained",
                     job.Id, job.Phase);
                 File.Delete(manifestPath + ".pending");
                 File.Delete(manifestPath);

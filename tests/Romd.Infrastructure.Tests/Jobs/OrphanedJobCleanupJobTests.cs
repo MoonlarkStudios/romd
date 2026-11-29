@@ -97,7 +97,8 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
         return job;
     }
 
-    private async Task<(string SourceFile, string ManifestPath)> StageManifestAsync(Guid jobId)
+    private async Task<(string SourceFile, string ManifestPath)> StageManifestAsync(
+        Guid jobId, int version = ImportManifest.CurrentVersion)
     {
         string sourceFile = Path.Combine(_sourceRoot, "game.rom");
         await File.WriteAllTextAsync(sourceFile, "content");
@@ -106,7 +107,7 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
         await ImportManifest.WriteAsync(
             manifestPath,
             new ImportManifest(
-                ImportManifest.CurrentVersion, _allowedRoot, "source", true,
+                version, _allowedRoot, "source", true,
                 [new ImportManifestEntry("source/game.rom", "game.rom", info.Length, info.LastWriteTimeUtc)]),
             CancellationToken.None);
         return (sourceFile, manifestPath);
@@ -130,13 +131,16 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
             ]);
     }
 
-    [Fact]
-    public async Task Execute_ManifestForPersistedCompletedJob_RunsCleanupOnSweep()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task Execute_ManifestForPersistedCompletedJob_RunsCleanupOnSweep(int version)
     {
         // Durable backstop: a crash after the Completed save but before cleanup leaves the
-        // manifest behind; the sweep must finish the job's move by re-reading persisted state.
+        // manifest behind; the sweep must finish the job's move by re-reading persisted state,
+        // including a version 2 manifest written before the upgrade.
         Guid jobId = Guid.NewGuid();
-        var (sourceFile, manifestPath) = await StageManifestAsync(jobId);
+        var (sourceFile, manifestPath) = await StageManifestAsync(jobId, version);
         StubJob(jobId, UploadPhase.Completed);
         SetIngestedJobItem(jobId);
 
