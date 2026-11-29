@@ -47,7 +47,7 @@ public sealed class RomContentPublicationReaderTests : IDisposable
                 new RomDecoderIdentity.Managed("fixture-rvz"), "whole-output/v1", "fixture-verifier", DateTimeOffset.UnixEpoch, null, null);
             target = await db.StageMeasuredWholeAsync(file.Id, container, proof, new(RomOutputSelector.Whole.Instance, original.RomId, true), CancellationToken.None);
             var receipt = new Romd.Admin.Application.Source.Rom.RomRetainedMeasurement(target.Id, target.Outputs.Single().Id, target.FileId, proof.Id);
-            (await MediaTestServices.CreateObservationStore(db, TimeProvider.System).StageAsync(original.RomId, receipt, inspection)).IsError.ShouldBeFalse();
+            (await MediaTestServices.CreateObservationStore(db).StageAsync(original.RomId, receipt, inspection)).IsError.ShouldBeFalse();
             var catalog = MediaTestServices.CreateContentCatalog(db);
             var publication = (await catalog.ReadLockedPublicationAsync([original.RomId], CancellationToken.None))[original.RomId];
             publication.RepresentationId.ShouldBe(target.Id);
@@ -95,7 +95,7 @@ public sealed class RomContentPublicationReaderTests : IDisposable
             var boot = MediaFactFixtures.Ps2Boot(identity.Size, "fixture-boot");
             var observation = MediaFactFixtures.ObservePs2(Guid.NewGuid(), identity, bytes.AsSpan(0, 32), boot,
                 "raw-boot/v1", boot.InspectorBuild, DateTimeOffset.UnixEpoch.AddTicks(31));
-            (await MediaTestServices.CreateObservationStore(db, TimeProvider.System).StageAsync(original.RomId,
+            (await MediaTestServices.CreateObservationStore(db).StageAsync(original.RomId,
                 original.Measurement(original.Graph.Verifications.Single().Id), observation)).IsError.ShouldBeFalse();
             byte[] body = [1];
             var reference = new RomDiscMediaReferenceRecord(Guid.NewGuid(), RomDiscReferenceSystem.PlayStation2, RomDiscReferenceMedia.Dvd5, 1,

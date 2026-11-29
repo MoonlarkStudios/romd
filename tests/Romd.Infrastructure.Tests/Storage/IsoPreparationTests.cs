@@ -608,6 +608,56 @@ public sealed class IsoPreparationTests
         prepared.Eligibility.ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData(129)]
+    [InlineData(17 * 2048 + 3)]
+    [InlineData(1 << 20)]
+    public async Task PrepareAsync_IdentityWithoutLayoutSignal_RecordsNullLayoutPrescreenInspection(int length)
+    {
+        using var fixture = new MediaWorkerTestFixture();
+        byte[] bytes = Enumerable.Range(0, length).Select(index => (byte)(index * 7 + 1)).ToArray();
+        await using var source = fixture.Source(bytes);
+
+        await using var prepared = (await IdentityOnlyPreparation().PrepareAsync(source, "cartridge.bin")).Value.ShouldBeOfType<PreparedRom.WholeFile>();
+
+        var inspection = prepared.Inspection.ShouldNotBeNull();
+        inspection.Profile.ShouldBe("identity-prescreen/v1");
+        inspection.InspectorBuild.ShouldBe("identity-prescreen/v1");
+        inspection.Layout.ShouldBeNull();
+        inspection.Prefix.ToArray().ShouldBe(bytes[..32]);
+        inspection.Identity.ShouldBe(prepared.Measurement.Outputs.Single().Identity);
+        prepared.Eligibility.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("gamecube")]
+    [InlineData("wii")]
+    [InlineData("descriptor")]
+    [InlineData("below-minimum")]
+    public async Task PrepareAsync_IdentityWithLayoutSignalOrBelowMinimum_KeepsUninspectedPath(string input)
+    {
+        using var fixture = new MediaWorkerTestFixture();
+        byte[] bytes = input switch
+        {
+            "gamecube" => SyntheticNintendoIso.GameCube(),
+            "wii" => SyntheticNintendoIso.Wii(0),
+            "descriptor" => [.. new byte[16 * 2048], 1, .. "CD001"u8, 1, .. new byte[2048]],
+            _ => Enumerable.Repeat((byte)0x5A, 128).ToArray()
+        };
+        await using var source = fixture.Source(bytes);
+
+        await using var prepared = (await IdentityOnlyPreparation().PrepareAsync(source, "cartridge.bin")).Value.ShouldBeOfType<PreparedRom.WholeFile>();
+
+        prepared.Encoding.ShouldBe(RomRepresentationEncoding.Identity);
+        prepared.Inspection.ShouldBeNull();
+    }
+
+    private static RomPreparationService IdentityOnlyPreparation() => new(new RomPreparationAdapterRegistry(new HashingService(),
+        () => throw new InvalidOperationException("Identity preparation must not resolve media processing."),
+        () => throw new InvalidOperationException("Identity preparation must not resolve original identification."),
+        () => throw new NotSupportedException("This fixture has no native DVD inspection."),
+        () => throw new NotSupportedException("This fixture has no raw CD inspection.")), new Romd.Admin.Application.Source.Rom.RomPs2DvdEligibilityResolver(new MediaInfrastructureTestServices.EmptyReferences()));
+
     [Fact]
     public async Task PrepareAsync_RecognizedNintendoIso_StillEnforcesMediaLimits()
     {

@@ -62,7 +62,7 @@ public sealed class PspLogicalObservationTests : IDisposable
             DateTimeOffset.UnixEpoch, new byte[32], layout: facts);
         await using (var transaction = await db.Database.BeginTransactionAsync())
         {
-            var store = new RomMediaObservationStore(db, new Romd.Persistence.Repositories.Reconciliation.MediaReconciliationRequests(db, TimeProvider.System));
+            var store = new RomMediaObservationStore(db);
             (await store.StageAsync(seed.RomId, LogicalInspectionFixture.Receipt(source), observation)).IsError.ShouldBeFalse();
             await db.SaveChangesAsync();
             await transaction.CommitAsync();

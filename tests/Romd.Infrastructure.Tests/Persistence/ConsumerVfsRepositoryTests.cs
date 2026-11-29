@@ -72,7 +72,7 @@ public sealed partial class ConsumerVfsRepositoryTests : IDisposable
         var source = content.Preferred;
         await using (var transaction = await db.Database.BeginTransactionAsync())
         {
-            (await MediaTestServices.CreateObservationStore(db, TimeProvider.System).StageAsync(content.RomId,
+            (await MediaTestServices.CreateObservationStore(db).StageAsync(content.RomId,
                 new(source.RepresentationId, source.OutputId, source.FileId, source.Facts.Verifications.Single().Id), observation)).IsError.ShouldBeFalse();
             await db.SaveChangesAsync();
             await transaction.CommitAsync();

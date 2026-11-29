@@ -43,7 +43,7 @@ internal sealed record LogicalInspectionFixture(int RomId, RomRepresentationFact
             [new(RomOutputSelector.Whole.Instance, romId, false)], []);
         var observation = Observe(time, "fixture-inspector");
         if (retain)
-            (await new RomMediaObservationStore(db, new Romd.Persistence.Repositories.Reconciliation.MediaReconciliationRequests(db, TimeProvider.System))
+            (await new RomMediaObservationStore(db)
             .StageAsync(romId, Receipt(original), observation)).IsError.ShouldBeFalse();
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
