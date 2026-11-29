@@ -57,7 +57,7 @@ public interface IServerImportSource
     ErrorOr<ServerImportScan> Scan(string directory, DateTimeOffset now, CancellationToken ct);
     ErrorOr<IReadOnlyList<ServerImportRetryFile>> ObserveRetry(
         string directory, ServerImportSelection selection, DateTimeOffset now, CancellationToken ct);
-    ErrorOr<Success> ValidateCapacity(IReadOnlyList<ServerImportFile> files);
+    Task<ErrorOr<Success>> ValidateCapacityAsync(string directory, IReadOnlyList<ServerImportFile> files, CancellationToken ct);
 }
 
 public interface IServerImportStore

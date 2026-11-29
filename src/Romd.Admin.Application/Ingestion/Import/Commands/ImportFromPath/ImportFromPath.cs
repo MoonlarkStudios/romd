@@ -58,10 +58,11 @@ public sealed class ImportFromPathCommandHandler(ITrackedTitleReader trackedTitl
             }
 
             var actor = user.UserId;
-            // Inspection validates the source, file count and workspace capacity so the request fails
-            // fast. The worker re-inspects and copies it during the job's Copying phase: acceptance
-            // never waits for the bytes, which can take far longer than a proxy allows a request.
-            var inspected = preparation.Inspect(command.Path, ct);
+            // Inspection validates the source, file count, workspace capacity and extraction entry
+            // budget so the request fails fast. The worker re-inspects and copies it during the job's
+            // Copying phase: acceptance never waits for the bytes, which can take far longer than a
+            // proxy allows a request.
+            var inspected = await preparation.InspectAsync(command.Path, ct);
             if (inspected.IsError)
                 return outcome = inspected.Errors;
             var plan = inspected.Value;

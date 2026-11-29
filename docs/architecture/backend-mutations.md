@@ -513,9 +513,11 @@ before inspecting the source, so acceptance can be recovered after move cleanup.
 A different actor or intent receives a conflict. New requests check again under
 the workspace lease before reserving storage or staging a dispatch.
 
-Inspection validates the source, file count and workspace capacity so the request
-fails fast, but acceptance copies no bytes: copying a large library can outlast any
-proxy's request timeout (Cloudflare closes origin responses after 100 seconds).
+Inspection validates the source, file count, workspace capacity and
+[extraction entry budget](../features/archive-imports.md#7z-support-and-limits)
+so the request fails fast, but acceptance copies no bytes: copying a large
+library can outlast any proxy's request timeout (Cloudflare closes origin
+responses after 100 seconds).
 Under the worker/orphan workspace lease, acceptance reserves the job's empty
 workspace, then stages the upload and commits its dispatch in one transaction.
 GUID acceptance requires no intermediate identity flush.

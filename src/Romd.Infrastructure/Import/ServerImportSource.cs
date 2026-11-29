@@ -6,7 +6,8 @@ using Romd.Domain.Jobs;
 
 namespace Romd.Infrastructure.Import;
 
-public sealed class ServerImportSource(IRomdOptions options, IPathValidator validator, IFileSystem fileSystem) : IServerImportSource
+public sealed class ServerImportSource(
+    IRomdOptions options, IPathValidator validator, IFileSystem fileSystem, ImportEntryBudgetCheck entryBudget) : IServerImportSource
 {
     private static readonly TimeSpan _settleTime = TimeSpan.FromSeconds(60);
     private static readonly HashSet<string> _temporaryExtensions =
@@ -106,6 +107,11 @@ public sealed class ServerImportSource(IRomdOptions options, IPathValidator vali
         }
     }
 
-    public ErrorOr<Success> ValidateCapacity(IReadOnlyList<ServerImportFile> files) =>
-        PathImportFiles.CheckCapacity(options.DataDirectory, fileSystem, files.Count, files.Sum(file => file.Bytes));
+    public async Task<ErrorOr<Success>> ValidateCapacityAsync(
+        string directory, IReadOnlyList<ServerImportFile> files, CancellationToken ct)
+    {
+        var inspected = PathImportFiles.InspectSelection(
+            options.DataDirectory, directory, new ServerImportSelection(files), validator, fileSystem);
+        return inspected.IsError ? inspected.Errors : await entryBudget.ValidateAsync(inspected.Value.Files, ct);
+    }
 }

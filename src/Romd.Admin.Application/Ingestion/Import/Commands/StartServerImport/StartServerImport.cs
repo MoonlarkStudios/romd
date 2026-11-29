@@ -107,7 +107,7 @@ public sealed class StartServerImportCommandHandler(
                 }
             }
 
-            var capacity = source.ValidateCapacity(candidates);
+            var capacity = await source.ValidateCapacityAsync(directory, candidates, ct);
             if (capacity.IsError)
                 return command.RetryJobId.HasValue
                     ? capacity.Errors

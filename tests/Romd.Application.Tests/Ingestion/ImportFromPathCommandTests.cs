@@ -251,10 +251,10 @@ public sealed class ImportFromPathCommandTests
             _systems.ResolveSystemIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call =>
             { Phase("system", call.Arg<CancellationToken>()); return Task.FromResult(ResolvedSystem); });
             _user.UserId.Returns(_ => { Phase("actor"); return Actor; });
-            _preparation.Inspect(Source, Arg.Any<CancellationToken>()).Returns(call =>
+            _preparation.InspectAsync(Source, Arg.Any<CancellationToken>()).Returns(call =>
             {
                 Phase("inspect", call.Arg<CancellationToken>());
-                return InspectionError is { } error ? error : new Plan();
+                return Task.FromResult(InspectionError is { } error ? error : (ErrorOr<IPathImportPlan>)new Plan());
             });
             _exclusion.AcquireAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(call =>
             {
