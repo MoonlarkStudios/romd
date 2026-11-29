@@ -74,9 +74,16 @@ cancellation is checked between bounded reads.
 
 Declared sizes/counts feed expansion and budget preflight; the compressed size is
 the source archive's physical length, because solid 7z entries have no individual
-compressed size. Enforcement remains live: every created file/directory (including
-implicit parents) charges an entry, and each write chunk charges bytes before it
-reaches disk. Single-entry extraction returns a delete-on-dispose temporary file
+compressed size. Before the first archive is extracted, the worker checks the
+whole workspace against the job-wide entry budget (by default the 100,000-file
+import limit): staged files and folders, plus each archive's extraction folder
+and declared entries, must fit. A one-game ZIP therefore needs three entries, so
+a workspace that cannot fit fails permanently before any output is created.
+Enforcement remains live: every created file/directory (including implicit
+parents) charges an entry, and each write chunk charges bytes before it reaches
+disk. An entry or byte budget overrun that still happens mid-job, such as from a
+nested archive, is a permanent failure because the journaled budget never grows
+on retry. Single-entry extraction returns a delete-on-dispose temporary file
 rather than buffering the member in memory. Neither extractor's single-entry API
 has a production caller or a quota parameter; production import uses the
 quota-enforcing whole-archive operation.
