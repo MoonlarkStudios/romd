@@ -326,7 +326,10 @@ sweep until its manifest ages out.
 
 Managers can call `POST /api/upload/from-path` with a JSON body containing an
 absolute `path` under an allowed import root. Copy mode is the default and
-works with a read-only source. This request imports ROMs for tracked titles
+works with a read-only source. It copies only archives into the job workspace
+and reads every other file in place, so keep the source mounted and unchanged
+until the job finishes: a file that changes fails its item, and an unmounted
+source folder pauses the job until it returns. This request imports ROMs for tracked titles
 and processes any DAT catalogs in the source.
 
 ```json

@@ -1,0 +1,239 @@
+using System.IO.Abstractions;
+using System.IO.Compression;
+using ErrorOr;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using Romd.Admin.Application.Ingestion.Import.Commands.ImportFromPath;
+using Romd.Admin.Application.Ingestion.Jobs;
+using Romd.Admin.Application.Source.Rom;
+using Romd.Admin.Application.Source.Rom.Commands.IngestRom;
+using Romd.Admin.Application.Titles;
+using Romd.Application.Common.ReferenceCatalog;
+using Romd.Application.Common.Security;
+using Romd.Domain.Jobs;
+using Romd.Infrastructure.Import;
+using Romd.Infrastructure.Jobs;
+using Romd.Infrastructure.Jobs.Lifecycle;
+using Romd.Infrastructure.Storage;
+using Romd.Infrastructure.Tests.Helpers;
+using Romd.Persistence;
+using Romd.Persistence.Entities;
+using Romd.Persistence.Repositories;
+using Shouldly;
+using Xunit;
+
+namespace Romd.Infrastructure.Tests.Jobs;
+
+/// <summary>Copy-mode path imports copy only archives and read every other file in place.</summary>
+public sealed partial class UploadCapacityRecoveryTests
+{
+    private static readonly byte[] OriginalRom = [1, 2, 3, 4, 5, 6, 7, 8];
+    private static readonly DateTime PreservedMtime = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+    [Fact]
+    public async Task PathImport_CopyMode_WorkspaceHoldsOnlyArchivesAndOriginalsAreReadInPlace()
+    {
+        string source = Directory.CreateDirectory(Path.Combine(_root, "allowed", "copy-originals")).FullName;
+        _options.AllowedImportPaths.Returns([Path.GetDirectoryName(source)!]);
+        await File.WriteAllBytesAsync(Path.Combine(source, "a.rom"), [1]);
+        Directory.CreateDirectory(Path.Combine(source, "game"));
+        await File.WriteAllBytesAsync(Path.Combine(source, "game", "c.rom"), [3]);
+        // Named like the source folder game/, so it must extract into game.extracted.
+        using (var zip = ZipFile.Open(Path.Combine(source, "game.zip"), ZipArchiveMode.Create))
+        using (var member = zip.CreateEntry("inner.rom").Open())
+            member.Write([4]);
+        var resolver = new ArchiveExtractorResolver([new ZipArchiveExtractor()]);
+        string[]? workspaceAtIngest = null;
+        var read = new Dictionary<string, byte[]>();
+        _handler.HandleAsync(Arg.Any<IngestRomCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var command = call.Arg<IngestRomCommand>();
+            using var copy = new MemoryStream();
+            await command.FileStream.CopyToAsync(copy, call.Arg<CancellationToken>());
+            read[command.UploadItem!.RelativePath] = copy.ToArray();
+            workspaceAtIngest ??= Directory.GetFiles(WorkspaceOf(command.UploadItem.JobId), "*", SearchOption.AllDirectories)
+                .Select(path => ImportManifest.NormalizeRelativePath(Path.GetRelativePath(WorkspaceOf(command.UploadItem.JobId), path)))
+                .ToArray();
+            return (ErrorOr<RomIngestResult>)Error.Validation("Library.UnidentifiedRom", "No match");
+        });
+
+        Guid id = await AcceptPathImportAsync(source, move: false, resolver);
+        await using (var host = Host(configure: AddMoveCleanup))
+            await Runner(host, resolver).RunAsync(id, "copy-in-place", default);
+
+        workspaceAtIngest.ShouldBe(["game.extracted/inner.rom"]);
+        read.Keys.Select(ImportManifest.NormalizeRelativePath)
+            .ShouldBe(["a.rom", "game/c.rom", "game.extracted/inner.rom"], ignoreOrder: true);
+        read[Path.Combine("game", "c.rom")].ShouldBe(new byte[] { 3 });
+        await using (var observed = _database.CreateContext())
+        {
+            (await observed.Jobs.OfType<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+            (await observed.JobItems.Select(item => item.FileName).ToListAsync()).Select(ImportManifest.NormalizeRelativePath)
+                .ShouldBe(["a.rom", "game/c.rom", "game.extracted/inner.rom"], ignoreOrder: true);
+        }
+        File.Exists(Path.Combine(source, "a.rom")).ShouldBeTrue();
+        File.Exists(Path.Combine(source, "game", "c.rom")).ShouldBeTrue();
+        File.Exists(Path.Combine(source, "game.zip")).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("in-place", "sequential")]
+    [InlineData("in-place", "seekable")]
+    [InlineData("rename", "sequential")]
+    [InlineData("rename", "seekable")]
+    public async Task PathImport_CopyMode_SameSizeReplacementDuringIngest_FailsItsItemWithoutPublishing(
+        string replacement, string reader)
+    {
+        string source = Directory.CreateDirectory(Path.Combine(_root, "allowed", "changing-originals")).FullName;
+        _options.AllowedImportPaths.Returns([Path.GetDirectoryName(source)!]);
+        string changing = Path.Combine(source, "a.rom");
+        await File.WriteAllBytesAsync(changing, OriginalRom);
+        File.SetLastWriteTimeUtc(changing, PreservedMtime);
+        await File.WriteAllBytesAsync(Path.Combine(source, "z.rom"), [2]);
+        if (SourceFileIdentity.Of(changing).Inode is null)
+            return; // Only size and mtime are reported here, and they are preserved by design.
+        bool published = false;
+        _handler.HandleAsync(Arg.Any<IngestRomCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var command = call.Arg<IngestRomCommand>();
+            var stream = command.FileStream;
+            if (command.OriginalFilename == "a.rom")
+            {
+                // A seekable reader (CUE intake) finishes one pass before it rewinds.
+                if (reader == "seekable")
+                    await stream.CopyToAsync(Stream.Null);
+                else
+                    (await stream.ReadAsync(new byte[2])).ShouldBe(2);
+                await ReplaceWithSameSizeAsync(changing, replacement);
+                if (reader == "seekable")
+                    stream.Position = 0;
+            }
+            await stream.CopyToAsync(Stream.Null);
+            published |= command.OriginalFilename == "a.rom";
+            return (ErrorOr<RomIngestResult>)Error.Validation("Library.UnidentifiedRom", "No match");
+        });
+
+        Guid id = await AcceptPathImportAsync(source, move: false, Substitute.For<Romd.Admin.Application.Ingestion.Extraction.IArchiveExtractorResolver>());
+        await using (var host = Host(configure: AddMoveCleanup))
+            await Runner(host).RunAsync(id, "changed-original", default);
+
+        published.ShouldBeFalse();
+        await using var observed = _database.CreateContext();
+        var job = await observed.Jobs.OfType<UploadJobEntity>().SingleAsync();
+        job.Phase.ShouldBe("CompletedWithErrors");
+        job.RomsProcessed.ShouldBe(2);
+        var failed = await observed.JobItems.SingleAsync(item => item.FileName == "a.rom");
+        ((JobItemOutcome)failed.Outcome).ShouldBe(JobItemOutcome.Failed);
+        failed.Error.ShouldNotBeNull().ShouldContain("changed while it was being read");
+        failed.RomFileId.ShouldBeNull();
+        ((JobItemOutcome)(await observed.JobItems.SingleAsync(item => item.FileName == "z.rom")).Outcome)
+            .ShouldBe(JobItemOutcome.Rejected);
+        (await File.ReadAllBytesAsync(changing)).Length.ShouldBe(OriginalRom.Length);
+    }
+
+    [Fact]
+    public async Task PathImport_CopyMode_UnmountedImportRoot_DefersThenCompletesAfterRemount()
+    {
+        string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
+        string source = Directory.CreateDirectory(Path.Combine(allowed, "nas")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(source, "a.rom"), [1]);
+        await File.WriteAllBytesAsync(Path.Combine(source, "z.rom"), [2]);
+        var job = UploadJob.Create("nas/", createdAt: _clock.GetUtcNow());
+        job.SetMaxParallelRoms(1);
+        job.SetImportSource(source, move: false);
+        Directory.CreateDirectory(Workspace(job));
+        await using (var db = _database.CreateContext())
+        await using (var acceptance = await new EfUnitOfWork(db).BeginTransactionAsync())
+        {
+            await new UploadJobRepository(db, _clock).AddStagedAsync(job);
+            await acceptance.CommitAsync();
+        }
+        CompleteWorkerCopy(job);
+        await using (var db = _database.CreateContext())
+            await new UploadJobRepository(db, _clock).CommitCheckpointAsync(db, job);
+        await ImportManifest.WriteAsync(ImportManifest.PathFor(_root, job.Id), new(ImportManifest.CurrentVersion, allowed, "nas",
+            false, new[] { "a.rom", "z.rom" }.Select(name => SourceEntry(allowed, "nas/" + name, name)).ToList()), default);
+        string unmounted = source + ".unmounted";
+        Directory.Move(source, unmounted);
+
+        await using (var host = Host())
+            await Runner(host).RunAsync(job.Id, "unmounted", default);
+
+        DateTimeOffset due;
+        await using (var db = _database.CreateContext())
+        {
+            var row = await db.Set<UploadJobEntity>().SingleAsync();
+            row.Phase.ShouldBe("Classifying");
+            row.GetErrors().ShouldBeEmpty();
+            row.NextAttemptAtUtc.ShouldNotBeNull();
+            due = row.NextAttemptAtUtc.Value;
+            (await db.JobItems.CountAsync()).ShouldBe(0);
+        }
+        _attempts.ShouldBeEmpty();
+
+        Directory.Move(unmounted, source);
+        _clock.SetUtcNow(due);
+        await using (var host = Host())
+            await Runner(host).RunAsync(job.Id, "remounted", default);
+
+        await using (var db = _database.CreateContext())
+        {
+            (await db.Set<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+            (await db.JobItems.Select(item => item.FileName).ToListAsync()).ShouldBe(["a.rom", "z.rom"], ignoreOrder: true);
+        }
+        _attempts.ShouldBe(["a.rom", "z.rom"], ignoreOrder: true);
+    }
+
+    private static ImportManifestEntry SourceEntry(string allowedRoot, string sourceRelative, string workspaceRelative)
+    {
+        var identity = SourceFileIdentity.Of(Path.Combine(allowedRoot, sourceRelative));
+        return new(sourceRelative, workspaceRelative, identity.SizeBytes, identity.LastWriteTimeUtc)
+        {
+            Kind = ImportManifestEntryKind.Source,
+            Identity = identity
+        };
+    }
+
+    private async Task<Guid> AcceptPathImportAsync(
+        string source, bool move, Romd.Admin.Application.Ingestion.Extraction.IArchiveExtractorResolver resolver)
+    {
+        var files = new FileSystem();
+        var preparation = new PathImportPreparation(_options, new PathValidator(_options), files,
+            new ImportEntryBudgetCheck(resolver, new ArchiveExtractionLimits(), files, ImportEntryBudgetCheck.ScanDeadline), resolver);
+        await using var db = _database.CreateContext();
+        var accepted = await new ImportFromPathCommandHandler(Substitute.For<ITrackedTitleReader>(),
+            Substitute.For<IReferenceCatalogService>(), Substitute.For<ICurrentUser>(), preparation,
+            new JobWorkspaceExclusion(_options), new UploadJobRepository(db, _clock), new EfUnitOfWork(db),
+            _clock, NullLogger<ImportFromPathCommandHandler>.Instance, new JobRepository(db, _clock))
+            .HandleAsync(new(source, MaxParallelRoms: 1, Move: move));
+        return accepted.Value;
+    }
+
+    private void AddMoveCleanup(IServiceCollection services) =>
+        services.AddScoped<IJobCompletionCleanup<UploadJob>>(provider =>
+            new MoveImportCompletionCleanup(new ImportSourceCleanup(_options, new PathValidator(_options),
+                provider.GetRequiredService<IJobItemRepository>(), NullLogger<ImportSourceCleanup>.Instance)));
+
+    private string WorkspaceOf(Guid jobId) => Path.Combine(_root, "temp", "jobs", jobId.ToString("N"));
+
+    /// <summary>Writes same-size bytes and restores the mtime, so only inode or change time can show it.</summary>
+    private static async Task ReplaceWithSameSizeAsync(string path, string replacement)
+    {
+        // Change time can be as coarse as a scheduler tick; let the clock move past the staged one.
+        await Task.Delay(TimeSpan.FromMilliseconds(50));
+        byte[] bytes = OriginalRom.Reverse().ToArray();
+        if (replacement == "in-place")
+        {
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+            await stream.WriteAsync(bytes);
+        }
+        else
+        {
+            await File.WriteAllBytesAsync(path + ".next", bytes);
+            File.Move(path + ".next", path, overwrite: true);
+        }
+        File.SetLastWriteTimeUtc(path, PreservedMtime);
+    }
+}

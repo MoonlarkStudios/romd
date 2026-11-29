@@ -6,6 +6,7 @@ using Romd.Application.Common.Configuration;
 using Romd.Domain.Jobs;
 using Romd.Infrastructure.Import;
 using Romd.Infrastructure.Jobs;
+using Romd.Infrastructure.Storage;
 using Shouldly;
 using Xunit;
 
@@ -55,8 +56,16 @@ public sealed class PathImportStagingTests : IDisposable
 
         result.Value.Issues.ShouldBeEmpty();
         reported.ShouldBe(["bad.rom", "good.rom", Path.Combine("nested", "deep", "leaf.rom")], ignoreOrder: true);
-        File.ReadAllBytes(Path.Combine(Workspace(job.Id), "good.rom")).ShouldBe(Good);
-        File.ReadAllBytes(Path.Combine(Workspace(job.Id), "nested", "deep", "leaf.rom")).ShouldBe(new byte[] { 9 });
+        if (move)
+        {
+            File.ReadAllBytes(Path.Combine(Workspace(job.Id), "good.rom")).ShouldBe(Good);
+            File.ReadAllBytes(Path.Combine(Workspace(job.Id), "nested", "deep", "leaf.rom")).ShouldBe(new byte[] { 9 });
+        }
+        else
+        {
+            // Copy mode reads ROMs in place from the source.
+            Directory.EnumerateFileSystemEntries(Workspace(job.Id)).ShouldBeEmpty();
+        }
         File.Exists(ImportManifest.PathFor(DataRoot, job.Id)).ShouldBeTrue();
         AssertOriginals();
     }
@@ -64,7 +73,7 @@ public sealed class PathImportStagingTests : IDisposable
     [Fact]
     public async Task Stage_SavedServerSelection_CopiesOnlyTheUnchangedSelectedFiles()
     {
-        var (job, lease) = await AcceptedAsync(move: false);
+        var (job, lease) = await AcceptedAsync(move: true);
         await using var owned = lease;
         var selection = Substitute.For<IServerImportStore>();
         selection.ReadSelectionAsync(job.Id, Arg.Any<CancellationToken>()).Returns(
@@ -72,7 +81,7 @@ public sealed class PathImportStagingTests : IDisposable
         await File.WriteAllBytesAsync(Path.Combine(SourceRoot, "bad.rom"), [1, 2, 3]);
         await File.WriteAllBytesAsync(Path.Combine(SourceRoot, "arrived-later.rom"), [4]);
         var staging = new PathImportStaging(options, new PathValidator(options), new System.IO.Abstractions.FileSystem(),
-            new FixedClock(), NullLogger<PathImportStaging>.Instance, selection);
+            new FixedClock(), NullLogger<PathImportStaging>.Instance, selection, Archives);
 
         var result = (await staging.StageAsync(job, Workspace(job.Id), NoProgress, default)).Value;
 
@@ -108,12 +117,14 @@ public sealed class PathImportStagingTests : IDisposable
         manifest.Entries.Count.ShouldBe(2);
         foreach (var entry in manifest.Entries)
         {
-            // Staging still copies every file, in copy mode too.
-            entry.Kind.ShouldBe(ImportManifestEntryKind.Workspace);
+            // Move mode copies every file; copy mode fences each ROM it will read in place.
+            entry.Kind.ShouldBe(move ? ImportManifestEntryKind.Workspace : ImportManifestEntryKind.Source);
             entry.SourceRelativePath.ShouldBe("originals/" + entry.WorkspaceRelativePath);
-            var original = new FileInfo(Path.Combine(AllowedRoot, entry.SourceRelativePath));
+            string originalPath = Path.Combine(AllowedRoot, entry.SourceRelativePath);
+            var original = new FileInfo(originalPath);
             entry.SizeBytes.ShouldBe(original.Length);
             entry.LastWriteTimeUtc.ShouldBe(original.LastWriteTimeUtc);
+            entry.Identity.ShouldBe(move ? null : SourceFileIdentity.Of(originalPath));
         }
         // THE move-mode safety invariant: the workspace holds only copies, so deleting it never
         // destroys an original and never removes the manifest that fences later source deletion.
@@ -122,11 +133,10 @@ public sealed class PathImportStagingTests : IDisposable
         File.Exists(manifestPath).ShouldBeTrue();
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Stage_MixedSuccessAndPartialCopyFailure_AdmitsOnlyCompleteFileAndMoveEntry(bool move)
+    [Fact]
+    public async Task Stage_MixedSuccessAndPartialCopyFailure_AdmitsOnlyCompleteFileAndMoveEntry()
     {
+        const bool move = true;
         files.CopyFailures["bad.rom"] = new IOException("source failed after its prefix");
         var (job, lease) = await AcceptedAsync(move);
         await using var _ = lease;
@@ -142,6 +152,31 @@ public sealed class PathImportStagingTests : IDisposable
         AssertOnlyGoodWorkspace(job.Id);
         await AssertManifestAsync(job.Id, move);
         AssertOriginalsAndDisposedStreams();
+    }
+
+    [Fact]
+    public async Task Stage_CopyMode_WorkspaceHoldsOnlyArchivesAndEveryOtherFileIsFencedInPlace()
+    {
+        string archive = Path.Combine(SourceRoot, "nested", "game.zip");
+        Directory.CreateDirectory(Path.GetDirectoryName(archive)!);
+        using (var zip = System.IO.Compression.ZipFile.Open(archive, System.IO.Compression.ZipArchiveMode.Create))
+        using (var member = zip.CreateEntry("inner.rom").Open())
+            member.Write(Good);
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+
+        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+
+        Directory.GetFiles(Workspace(job.Id), "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(Workspace(job.Id), path)).ShouldBe([Path.Combine("nested", "game.zip")]);
+        File.ReadAllBytes(Path.Combine(Workspace(job.Id), "nested", "game.zip")).ShouldBe(File.ReadAllBytes(archive));
+        var manifest = (await ImportManifest.ReadAsync(ImportManifest.PathFor(DataRoot, job.Id), default)).ShouldNotBeNull();
+        manifest.Entries.Select(entry => (entry.WorkspaceRelativePath, entry.Kind)).ShouldBe([
+            ("bad.rom", ImportManifestEntryKind.Source),
+            ("good.rom", ImportManifestEntryKind.Source),
+            ("nested/game.zip", ImportManifestEntryKind.Workspace)], ignoreOrder: true);
+        manifest.Entries.Single(entry => entry.Kind == ImportManifestEntryKind.Workspace).Identity.ShouldBeNull();
+        AssertOriginals();
     }
 
     [Fact]
@@ -270,7 +305,7 @@ public sealed class PathImportStagingTests : IDisposable
         {
             return; // Symlink creation is not permitted on this platform.
         }
-        var (job, lease) = await AcceptedAsync(move: false);
+        var (job, lease) = await AcceptedAsync(move: true);
         await using var _ = lease;
 
         var result = await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default);
@@ -310,9 +345,11 @@ public sealed class PathImportStagingTests : IDisposable
             Staging().StageAsync(job, Workspace(Guid.NewGuid()), NoProgress, default));
     }
 
+    private static readonly ArchiveExtractorResolver Archives = new([new ZipArchiveExtractor()]);
+
     private PathImportStaging Staging(IPathValidator? validator = null) => new(options,
         validator ?? new PathValidator(options), files.FileSystem, new FixedClock(), NullLogger<PathImportStaging>.Instance,
-        Substitute.For<IServerImportStore>());
+        Substitute.For<IServerImportStore>(), Archives);
 
     /// <summary>Mirrors acceptance plus the runner: a reserved, empty workspace under the job's lock.</summary>
     private async Task<(UploadJob Job, IAsyncDisposable Lease)> AcceptedAsync(bool move)

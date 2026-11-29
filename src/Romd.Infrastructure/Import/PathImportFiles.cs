@@ -3,6 +3,7 @@ using System.IO.Abstractions;
 using System.Runtime.ExceptionServices;
 using ErrorOr;
 using Microsoft.Extensions.Logging;
+using Romd.Admin.Application.Ingestion.Extraction;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Preparation;
 using Romd.Domain.Jobs;
@@ -17,13 +18,19 @@ internal sealed record InspectedPathImport(
 /// <summary>
 ///     Shared source inspection and copying; it never saves jobs or deletes source originals.
 ///     Admin acceptance inspects; the worker's <see cref="PathImportStaging" /> inspects again and copies.
+///     Move mode copies every file. Copy mode copies only archives, decided by filename, and
+///     ingestion reads every other file in place from the source.
 /// </summary>
 internal static class PathImportFiles
 {
     internal const string TargetCleanupFailureKey = "Romd.PathImport.TargetCleanupFailure";
 
+    internal static bool CopiesIntoWorkspace(ImportFile file, bool move, IArchiveExtractorResolver archives) =>
+        move || archives.IsArchive(Path.GetFileName(file.AbsolutePath));
+
     internal static ErrorOr<InspectedPathImport> Inspect(
-        string dataDirectory, string sourcePath, IPathValidator validator, IFileSystem fileSystem, CancellationToken ct)
+        string dataDirectory, string sourcePath, bool move, IArchiveExtractorResolver archives, IPathValidator validator,
+        IFileSystem fileSystem, CancellationToken ct)
     {
         var rootValidation = validator.ValidateImportRoot(sourcePath);
         if (rootValidation.IsError)
@@ -37,7 +44,8 @@ internal static class PathImportFiles
             return ImportErrors.NoFilesFound(sourcePath);
         if (files.Any(file => file.RelativePath.Length > JobItem.MaxFileNameLength))
             return Error.Validation("Import.PathTooLong", "Upload relative paths must fit the 1000-character outcome journal.");
-        var preflight = CheckCapacity(dataDirectory, fileSystem, files.Count, files.Sum(file => file.SizeBytes));
+        var preflight = CheckCapacity(dataDirectory, fileSystem, files.Count,
+            files.Where(file => CopiesIntoWorkspace(file, move, archives)).Sum(file => file.SizeBytes));
         if (preflight.IsError)
             return preflight.Errors;
         return new InspectedPathImport(Path.GetFullPath(dataDirectory), sourcePath, rootValidation.Value, files.ToImmutableArray(),
@@ -92,8 +100,9 @@ internal static class PathImportFiles
     }
 
     internal static async Task<List<ImportManifestEntry>> PopulateAsync(
-        InspectedPathImport plan, Guid jobId, IPathValidator validator, IFileSystem fileSystem, TimeProvider clock,
-        Action<ImportCopyIssue> recordIssue, CancellationToken ct, Func<ImportFile, CancellationToken, Task>? beforeCopy = null)
+        InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, IPathValidator validator,
+        IFileSystem fileSystem, TimeProvider clock, Action<ImportCopyIssue> recordIssue, CancellationToken ct,
+        Func<ImportFile, CancellationToken, Task>? beforeCopy = null)
     {
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
         Directory.CreateDirectory(workDirectory);
@@ -109,6 +118,12 @@ internal static class PathImportFiles
             }
             if (beforeCopy is not null)
                 await beforeCopy(file, ct);
+            if (!CopiesIntoWorkspace(file, move, archives))
+            {
+                if (ReadInPlace(plan, file, recordIssue, clock) is { } source)
+                    copied.Add(source);
+                continue;
+            }
             string targetPath = Path.Combine(workDirectory, file.RelativePath);
             try
             {
@@ -150,6 +165,30 @@ internal static class PathImportFiles
             }
         }
         return copied;
+    }
+
+    /// <summary>Records the source's full identity; ingestion reads it in place behind that fence.</summary>
+    private static ImportManifestEntry? ReadInPlace(
+        InspectedPathImport plan, ImportFile file, Action<ImportCopyIssue> recordIssue, TimeProvider clock)
+    {
+        try
+        {
+            var identity = SourceFileIdentity.Of(file.AbsolutePath);
+            if (plan.VerifyFileVersions && (identity.SizeBytes != file.SizeBytes || identity.LastWriteTimeUtc != file.LastWriteTimeUtc))
+                throw new IOException("The source file changed after the folder was checked.");
+            return new ImportManifestEntry(
+                ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath)),
+                ImportManifest.NormalizeRelativePath(file.RelativePath), identity.SizeBytes, identity.LastWriteTimeUtc)
+            {
+                Kind = ImportManifestEntryKind.Source,
+                Identity = identity
+            };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            recordIssue(new(file.AbsolutePath, $"Failed to read the source file: {ex.Message}", clock.GetUtcNow()));
+            return null;
+        }
     }
 
     private static bool MatchesVersion(FileInfo info, ImportFile file) =>

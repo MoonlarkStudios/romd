@@ -8,6 +8,7 @@ using Romd.Application.Common.Cqrs;
 using Romd.Admin.Application.Resilience;
 using Romd.Admin.Application.Source.Dat;
 using Romd.Admin.Application.Source.Dat.Commands.IngestDat;
+using Romd.Infrastructure.Import;
 
 namespace Romd.Infrastructure.Jobs.Processors;
 
@@ -31,7 +32,8 @@ public sealed class DatProcessor
         string path,
         int? platformId,
         CancellationToken ct,
-        UploadItemContext? uploadItem = null)
+        UploadItemContext? uploadItem = null,
+        SourceFileFence? source = null)
     {
         var policy = _resilience.GetPipeline(ResiliencePolicyKey.TransientFault);
         long sizeBytes = TryGetSize(path);
@@ -39,9 +41,9 @@ public sealed class DatProcessor
         try
         {
             if (uploadItem is not null)
-                return await ProcessCoreAsync(path, sizeBytes, platformId, uploadItem, ct);
+                return await ProcessCoreAsync(path, sizeBytes, platformId, uploadItem, source, ct);
             return await policy.ExecuteAsync(
-                async token => await ProcessCoreAsync(path, sizeBytes, platformId, uploadItem, token),
+                async token => await ProcessCoreAsync(path, sizeBytes, platformId, uploadItem, source, token),
                 ct);
         }
         catch (Exception ex) when (IngestionFailure.Classify(ex) is IngestionFailureKind.Permanent or IngestionFailureKind.Uncertain)
@@ -61,6 +63,7 @@ public sealed class DatProcessor
         long sizeBytes,
         int? platformId,
         UploadItemContext? uploadItem,
+        SourceFileFence? source,
         CancellationToken ct)
     {
         var prior = await UploadOutcomeRecovery.ReadAsync(_serviceProvider, uploadItem, JobItemKind.Dat, ct);
@@ -69,7 +72,7 @@ public sealed class DatProcessor
         using var scope = _serviceProvider.CreateScope();
         var handler = scope.ServiceProvider.GetRequiredService<ICommandHandler<IngestDatCommand, DatIngestResult>>();
 
-        await using var stream = File.OpenRead(path);
+        await using var stream = source?.Open(path) ?? File.OpenRead(path);
         var commandResult = IngestDatCommand.Create(stream, Path.GetFileName(path), platformId);
 
         if (commandResult.IsError)

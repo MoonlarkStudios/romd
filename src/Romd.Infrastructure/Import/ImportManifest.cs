@@ -37,6 +37,9 @@ public sealed record ImportManifestEntry(
     ///     <see cref="ImportManifestEntryKind.Workspace" />, the copy every version 2 import made.
     /// </summary>
     public ImportManifestEntryKind Kind { get; init; }
+
+    /// <summary>The full source identity a <see cref="ImportManifestEntryKind.Source" /> read is fenced against.</summary>
+    public SourceFileIdentity? Identity { get; init; }
 }
 
 /// <summary>
@@ -63,6 +66,15 @@ public sealed record ImportManifest(
     public bool IsSupportedVersion => Version is WorkspaceOnlyVersion or CurrentVersion;
 
     public bool ServerFolder { get; init; }
+
+    /// <summary>The import's source folder; while it is missing, reads in place defer instead of failing.</summary>
+    internal string SourceDirectory() => Path.GetFullPath(Path.Combine(AllowedRoot, SourceRoot));
+
+    /// <summary>Entries ingestion reads in place from the source rather than from the workspace.</summary>
+    internal IEnumerable<ImportManifestEntry> SourceEntries() =>
+        IsSupportedVersion ? Entries.Where(entry => entry.Kind == ImportManifestEntryKind.Source) : [];
+
+    internal string SourcePathOf(ImportManifestEntry entry) => Path.GetFullPath(Path.Combine(AllowedRoot, entry.SourceRelativePath));
 
     public static string PathFor(string dataDirectory, Guid jobId) =>
         PathForWorkspace(Path.Combine(dataDirectory, "temp", "jobs", jobId.ToString("N")));

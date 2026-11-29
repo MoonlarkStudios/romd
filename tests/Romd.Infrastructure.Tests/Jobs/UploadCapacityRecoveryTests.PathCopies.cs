@@ -78,11 +78,11 @@ public sealed partial class UploadCapacityRecoveryTests
         (await File.ReadAllBytesAsync(bad)).ShouldBe([2]);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task PathImport_WorkerCopyAdmitsOnlyCompleteFilesToEnumerationAndDurableOutcome(bool move)
+    [Fact]
+    public async Task PathImport_WorkerCopyAdmitsOnlyCompleteFilesToEnumerationAndDurableOutcome()
     {
+        // Move mode copies every file; copy mode reads these ROMs in place instead.
+        const bool move = true;
         string source = Directory.CreateTempSubdirectory("romd-worker-copy-source-").FullName;
         try
         {
@@ -95,7 +95,7 @@ public sealed partial class UploadCapacityRecoveryTests
             files.CopyFailures["z-bad.rom"] = new IOException("source failed after two bytes");
             var preparation = new PathImportPreparation(_options, new PathValidator(_options), files.FileSystem,
                 new ImportEntryBudgetCheck(Substitute.For<IArchiveExtractorResolver>(), new ArchiveExtractionLimits(), files.FileSystem, new ImportEntryScanGate(),
-                    TimeProvider.System, NullLogger<ImportEntryBudgetCheck>.Instance));
+                    TimeProvider.System, NullLogger<ImportEntryBudgetCheck>.Instance), Substitute.For<IArchiveExtractorResolver>());
             Guid id;
             await using (var db = _database.CreateContext())
             {
@@ -170,7 +170,7 @@ public sealed partial class UploadCapacityRecoveryTests
             var files = new FileSystem();
             var preparation = new PathImportPreparation(_options, new PathValidator(_options), files,
                 new ImportEntryBudgetCheck(resolver, limits, files,
-                    scanDeadlinePassed ? TimeSpan.Zero : ImportEntryBudgetCheck.ScanDeadline));
+                    scanDeadlinePassed ? TimeSpan.Zero : ImportEntryBudgetCheck.ScanDeadline), resolver);
             ErrorOr<Guid> accepted;
             await using (var db = _database.CreateContext())
                 accepted = await new ImportFromPathCommandHandler(Substitute.For<ITrackedTitleReader>(),

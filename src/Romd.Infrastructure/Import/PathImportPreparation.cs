@@ -1,5 +1,6 @@
 using System.IO.Abstractions;
 using ErrorOr;
+using Romd.Admin.Application.Ingestion.Extraction;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Preparation;
 using Romd.Application.Common.Configuration;
@@ -8,12 +9,13 @@ using Romd.Infrastructure.Jobs;
 namespace Romd.Infrastructure.Import;
 
 public sealed class PathImportPreparation(
-    IRomdOptions options, IPathValidator validator, IFileSystem fileSystem, ImportEntryBudgetCheck entryBudget)
+    IRomdOptions options, IPathValidator validator, IFileSystem fileSystem, ImportEntryBudgetCheck entryBudget,
+    IArchiveExtractorResolver archives)
     : IPathImportPreparation
 {
-    public async Task<ErrorOr<IPathImportPlan>> InspectAsync(string sourcePath, CancellationToken ct = default)
+    public async Task<ErrorOr<IPathImportPlan>> InspectAsync(string sourcePath, bool move, CancellationToken ct = default)
     {
-        var inspected = PathImportFiles.Inspect(options.DataDirectory, sourcePath, validator, fileSystem, ct);
+        var inspected = PathImportFiles.Inspect(options.DataDirectory, sourcePath, move, archives, validator, fileSystem, ct);
         if (inspected.IsError)
             return inspected.Errors;
         var fits = await entryBudget.ValidateAsync(inspected.Value.Files, ct);

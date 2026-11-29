@@ -240,7 +240,7 @@ public sealed class PathImportAcceptanceOwnershipTests : IDisposable
         var files = new FileSystem();
         var preparation = new PathImportPreparation(options, new PathValidator(options), files,
             new ImportEntryBudgetCheck(Substitute.For<IArchiveExtractorResolver>(), new ArchiveExtractionLimits(), files, new ImportEntryScanGate(),
-                TimeProvider.System, NullLogger<ImportEntryBudgetCheck>.Instance));
+                TimeProvider.System, NullLogger<ImportEntryBudgetCheck>.Instance), Substitute.For<IArchiveExtractorResolver>());
         return new(tracked, reference, user, new ObservedPreparation(preparation, work), new JobWorkspaceExclusion(options),
             acceptance ?? new UploadJobRepository(db, new FixedClock()), work, new FixedClock(),
             NullLogger<ImportFromPathCommandHandler>.Instance, new JobRepository(db, new FixedClock()));
@@ -334,8 +334,8 @@ public sealed class PathImportAcceptanceOwnershipTests : IDisposable
 
     private sealed class ObservedPreparation(IPathImportPreparation inner, ObservedWork work) : IPathImportPreparation
     {
-        public Task<ErrorOr<IPathImportPlan>> InspectAsync(string sourcePath, CancellationToken ct = default) =>
-            inner.InspectAsync(sourcePath, ct);
+        public Task<ErrorOr<IPathImportPlan>> InspectAsync(string sourcePath, bool move, CancellationToken ct = default) =>
+            inner.InspectAsync(sourcePath, move, ct);
         public async Task<IPreparedJobWorkspace> ReserveAsync(Guid jobId, IJobWorkspaceLease lease, CancellationToken ct = default)
         {
             work.JobId = jobId;

@@ -67,6 +67,21 @@ public sealed class ImportFromPathCommandTests
         fixture.Events.ShouldBe(string.IsNullOrWhiteSpace(key) ? ["tracked"] : ["tracked", "system"]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Handle_InspectsCapacityForTheRequestedMode(bool move)
+    {
+        // Copy mode reads non-archives in place, so only move mode sizes every file as a copy.
+        var fixture = new Fixture();
+
+        var result = await fixture.Handler.HandleAsync(new(Source, Move: move));
+
+        result.IsError.ShouldBeFalse();
+        fixture.InspectedMove.ShouldBe(move);
+        fixture.Job.ShouldNotBeNull().ImportMove.ShouldBe(move);
+    }
+
     [Fact]
     public async Task Handle_InspectionRejected_PreservesErrorBeforeClockLeaseOrTransaction()
     {
@@ -251,8 +266,9 @@ public sealed class ImportFromPathCommandTests
             _systems.ResolveSystemIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call =>
             { Phase("system", call.Arg<CancellationToken>()); return Task.FromResult(ResolvedSystem); });
             _user.UserId.Returns(_ => { Phase("actor"); return Actor; });
-            _preparation.InspectAsync(Source, Arg.Any<CancellationToken>()).Returns(call =>
+            _preparation.InspectAsync(Source, Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(call =>
             {
+                InspectedMove = call.Arg<bool>();
                 Phase("inspect", call.Arg<CancellationToken>());
                 return Task.FromResult(InspectionError is { } error ? error : (ErrorOr<IPathImportPlan>)new Plan());
             });
@@ -309,6 +325,7 @@ public sealed class ImportFromPathCommandTests
         public int? ResolvedSystem { get; init; } = 7;
         public Guid? Actor { get; init; } = Guid.NewGuid();
         public Error? InspectionError { get; init; }
+        public bool? InspectedMove { get; private set; }
         public string? FaultAt { get; init; }
         public Exception Fault { get; init; } = new IOException("Path import failed.");
         public bool CleanupFaults { get; init; }

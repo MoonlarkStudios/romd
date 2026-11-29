@@ -1106,7 +1106,7 @@ public sealed partial class UploadCapacityRecoveryTests : IDisposable
         var resilience = host.GetRequiredService<ResiliencePipelineProvider<string>>();
         var scopes = host.GetRequiredService<IServiceScopeFactory>();
         var staging = new PathImportStaging(_options, new PathValidator(_options), sourceFiles ?? new FileSystem(),
-            _clock, NullLogger<PathImportStaging>.Instance, Substitute.For<IServerImportStore>());
+            _clock, NullLogger<PathImportStaging>.Instance, Substitute.For<IServerImportStore>(), resolver);
         var executor = new UploadJobExecutor(extraction, staging, classifier,
             new DatProcessor(host, resilience, NullLogger<DatProcessor>.Instance),
             new RomProcessor(host, resilience, NullLogger<RomProcessor>.Instance),

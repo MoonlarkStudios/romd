@@ -1,0 +1,155 @@
+using Romd.Admin.Application.Ingestion.Jobs;
+using Romd.Infrastructure.Import;
+using Shouldly;
+using Xunit;
+
+namespace Romd.Infrastructure.Tests.Import;
+
+/// <summary>
+///     Copy-mode imports read originals in place. Every read is fenced against the identity staged
+///     for the file, and a change makes the read fail before anything can be published.
+/// </summary>
+public sealed class SourceFileFenceTests : IDisposable
+{
+    private static readonly byte[] Original = [1, 2, 3, 4, 5, 6, 7, 8];
+    private static readonly byte[] SameSize = [8, 7, 6, 5, 4, 3, 2, 1];
+    private static readonly DateTime PreservedMtime = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+    private readonly string _root = Directory.CreateTempSubdirectory("romd-source-fence-").FullName;
+    private string OriginalPath => Path.Combine(_root, "game.rom");
+
+    public SourceFileFenceTests()
+    {
+        File.WriteAllBytes(OriginalPath, Original);
+        File.SetLastWriteTimeUtc(OriginalPath, PreservedMtime);
+    }
+
+    [Fact]
+    public void Identity_MatchesFileInfoAndCarriesInodeAndChangeTimeWhereReported()
+    {
+        var identity = SourceFileIdentity.Of(OriginalPath);
+
+        identity.SizeBytes.ShouldBe(Original.Length);
+        identity.LastWriteTimeUtc.ShouldBe(new FileInfo(OriginalPath).LastWriteTimeUtc);
+        using (var stream = File.OpenRead(OriginalPath))
+            SourceFileIdentity.Of(stream.SafeFileHandle).ShouldBe(identity);
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            identity.Device.ShouldNotBeNull();
+            identity.Inode.ShouldNotBeNull().ShouldNotBe(0UL);
+            identity.ChangeTimeNanoseconds.ShouldNotBeNull();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Read_UnchangedSource_PassesSequentialAndRewoundReads(bool rewind)
+    {
+        await using var stream = Fence().Open(OriginalPath);
+
+        stream.Length.ShouldBe(Original.Length);
+        (await ReadToEndAsync(stream)).ShouldBe(Original);
+        if (rewind)
+        {
+            stream.Position = 0;
+            (await ReadToEndAsync(stream)).ShouldBe(Original);
+        }
+    }
+
+    [Theory]
+    [InlineData("in-place", "sequential")]
+    [InlineData("in-place", "seekable")]
+    [InlineData("rename", "sequential")]
+    [InlineData("rename", "seekable")]
+    public async Task Read_SameSizeReplacementWithPreservedMtime_FailsBeforeTheReaderFinishes(string replacement, string reader)
+    {
+        var staged = Fence();
+        if (staged.Staged.Inode is null)
+            return; // Only size and mtime are reported here, and they are preserved by design.
+        await using var stream = staged.Open(OriginalPath);
+        // The first read reaches the end of this small file (the change is not visible yet),
+        // which a seekable reader passes before it rewinds.
+        if (reader == "seekable")
+            (await ReadToEndAsync(stream)).ShouldBe(Original);
+        else
+            (await stream.ReadAsync(new byte[2])).ShouldBe(2);
+
+        await ReplaceAsync(replacement);
+        if (reader == "seekable")
+            stream.Seek(0, SeekOrigin.Begin);
+
+        var error = await Should.ThrowAsync<InvalidDataException>(() => ReadToEndAsync(stream));
+        error.Message.ShouldContain("changed while it was being read");
+        IngestionFailure.Classify(error).ShouldBe(IngestionFailureKind.Permanent);
+        new FileInfo(OriginalPath).Length.ShouldBe(Original.Length);
+        File.GetLastWriteTimeUtc(OriginalPath).ShouldBe(PreservedMtime);
+    }
+
+    [Theory]
+    [InlineData("in-place")]
+    [InlineData("rename")]
+    public async Task Open_ReplacedAfterStaging_FailsBeforeReading(string replacement)
+    {
+        var staged = Fence();
+        if (staged.Staged.Inode is null)
+            return;
+        await ReplaceAsync(replacement);
+
+        Should.Throw<InvalidDataException>(() => staged.Open(OriginalPath)).Message.ShouldContain("changed after it was staged");
+    }
+
+    [Fact]
+    public async Task Read_SourceGrowsWhileRead_FailsOnTheExtraBytes()
+    {
+        await using var stream = Fence().Open(OriginalPath);
+        await using (var append = new FileStream(OriginalPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+            append.Write([9, 9, 9]);
+
+        await Should.ThrowAsync<InvalidDataException>(() => ReadToEndAsync(stream));
+    }
+
+    [Fact]
+    public void Open_MissingFileFailsItsItem_MissingRootDefersTheJob()
+    {
+        var fence = Fence();
+        File.Delete(OriginalPath);
+
+        var missingFile = Should.Throw<FileNotFoundException>(() => fence.Open(OriginalPath));
+        IngestionFailure.Classify(missingFile).ShouldBe(IngestionFailureKind.Permanent);
+
+        var unmounted = fence with { ImportRoot = Path.Combine(_root, "unmounted") };
+        var missingRoot = Should.Throw<IOException>(() => unmounted.Open(Path.Combine(unmounted.ImportRoot, "game.rom")));
+        IngestionFailure.Classify(missingRoot).ShouldBe(IngestionFailureKind.Capacity);
+    }
+
+    private SourceFileFence Fence() => new(_root, SourceFileIdentity.Of(OriginalPath));
+
+    /// <summary>Writes same-size bytes and restores the mtime, so only inode or change time can show it.</summary>
+    private async Task ReplaceAsync(string replacement)
+    {
+        // Change time can be as coarse as a scheduler tick; let the clock move past the staged one.
+        await Task.Delay(TimeSpan.FromMilliseconds(50));
+        if (replacement == "in-place")
+        {
+            await using (var stream = new FileStream(OriginalPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+                await stream.WriteAsync(SameSize);
+        }
+        else
+        {
+            string next = OriginalPath + ".next";
+            await File.WriteAllBytesAsync(next, SameSize);
+            File.SetLastWriteTimeUtc(next, PreservedMtime);
+            File.Move(next, OriginalPath, overwrite: true);
+        }
+        File.SetLastWriteTimeUtc(OriginalPath, PreservedMtime);
+    }
+
+    private static async Task<byte[]> ReadToEndAsync(Stream stream)
+    {
+        using var copy = new MemoryStream();
+        await stream.CopyToAsync(copy);
+        return copy.ToArray();
+    }
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+}

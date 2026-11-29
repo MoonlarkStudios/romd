@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.IO.Abstractions;
 using ErrorOr;
 using Microsoft.Extensions.Logging;
+using Romd.Admin.Application.Ingestion.Extraction;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Application.Common.Configuration;
 using Romd.Domain.Jobs;
@@ -10,14 +11,16 @@ using Romd.Infrastructure.Jobs;
 namespace Romd.Infrastructure.Import;
 
 /// <summary>
-///     Worker-side copy of a path-import source into its job workspace, run in the job's Copying
-///     phase. Every attempt starts from an empty workspace and re-inspects the source under the
-///     worker's own allowlist, so a redelivered copy never mixes bytes from different attempts.
-///     Sources are only read; move-mode deletion stays with completion cleanup.
+///     Worker-side staging of a path-import source, run in the job's Copying phase. Move mode
+///     copies every file into the job workspace; copy mode copies only archives and records the
+///     identity of every other file, which ingestion reads in place. Every attempt starts from an
+///     empty workspace and re-inspects the source under the worker's own allowlist, so a
+///     redelivered copy never mixes bytes from different attempts. Sources are only read;
+///     move-mode deletion stays with completion cleanup.
 /// </summary>
 public sealed class PathImportStaging(
     IRomdOptions options, IPathValidator validator, IFileSystem fileSystem,
-    TimeProvider clock, ILogger<PathImportStaging> logger, IServerImportStore serverImports)
+    TimeProvider clock, ILogger<PathImportStaging> logger, IServerImportStore serverImports, IArchiveExtractorResolver archives)
 {
     /// <summary>Issues to record on the job, in source order: skipped entries, then failed copies.</summary>
     public sealed record StagedSource(bool HasFiles, ImmutableArray<JobError> Issues);
@@ -34,7 +37,7 @@ public sealed class PathImportStaging(
         Reset(dataDirectory, job.Id, workspace);
         var selection = await serverImports.ReadSelectionAsync(job.Id, ct);
         var inspected = selection is null
-            ? PathImportFiles.Inspect(dataDirectory, sourcePath, validator, fileSystem, ct)
+            ? PathImportFiles.Inspect(dataDirectory, sourcePath, job.ImportMove, archives, validator, fileSystem, ct)
             : PathImportFiles.InspectSelection(dataDirectory, sourcePath, selection, validator, fileSystem);
         if (inspected.IsError)
             return inspected.Errors;
@@ -44,7 +47,7 @@ public sealed class PathImportStaging(
             issues.Add(new JobError(skipped.Path, skipped.Message, clock.GetUtcNow()));
         try
         {
-            var copied = await PathImportFiles.PopulateAsync(plan, job.Id, validator, fileSystem, clock,
+            var copied = await PathImportFiles.PopulateAsync(plan, job.Id, job.ImportMove, archives, validator, fileSystem, clock,
                 issue => issues.Add(new JobError(issue.Path, issue.Message, issue.OccurredAt)), ct,
                 (file, token) => onFile(file.RelativePath, token));
             if (copied.Count == 0)
@@ -69,7 +72,7 @@ public sealed class PathImportStaging(
             }
             throw;
         }
-        logger.LogInformation("Path import {JobId} copied its source into the workspace with {IssueCount} issue(s)",
+        logger.LogInformation("Path import {JobId} staged its source with {IssueCount} issue(s)",
             job.Id, issues.Count);
         return new StagedSource(true, issues.ToImmutable());
     }
