@@ -58,7 +58,7 @@ internal sealed class RomCdReconciliationSources : IAsyncDisposable
         var logical = (MediaReconciliationInput.Logical)input;
         var artifact = new RomContentArtifact(logical.Graph, logical.Output.Id, true);
         var content = new RomContentDescriptor(logical.Output.RomId!.Value, logical.Output.Id, logical.Output.Identity, logical.Path!, [artifact], [], []);
-        return await reader.OpenLogicalAsync(content, ct);
+        return await reader.OpenLogicalAsync(content, RomReadDemand.Bulk, ct);
     }
     internal void Quarantine()
     { foreach (var file in _files) try { file.Quarantine(); } catch (Exception) { } }

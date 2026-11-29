@@ -567,6 +567,14 @@ class BuiltInIngressTlsTests(unittest.TestCase):
             with self.subTest(host=host):
                 self.assertEqual(421, self.status(host)[0])
 
+    def test_tls_listener_negotiates_http2(self):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+        context.set_alpn_protocols(['h2', 'http/1.1'])
+        with context.wrap_socket(socket.create_connection(('127.0.0.1', self.port), timeout=5),
+                                 server_hostname='nas.example.test') as connection:
+            self.assertEqual('h2', connection.selected_alpn_protocol())
+
     def test_plain_http_is_redirected_to_https_on_the_published_port(self):
         self.assertEqual((308, 'https://NAS.example.test:7663/x'), self.status('nas.example.test', plain=True))
 

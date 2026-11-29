@@ -131,7 +131,7 @@ public sealed partial class LocalTempFileFactory : ITempFileFactory, IAggregateT
             deadline.Token.ThrowIfCancellationRequested();
             var hashes = hashed.GetComputedHashes();
             return new LocalTempFile(new TempFileCustody(lease, _fileSystem, _logger), hashes.Sha256, fileSize,
-                datHashes ? new(hashes.Sha1, hashes.Md5, hashes.Crc32, fileSize) : null);
+                datHashes ? new(hashes.Sha1, hashes.Md5, hashes.Crc32, fileSize) : null, datHashes ? hashes : null);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && deadline.IsCancellationRequested)
         {
@@ -160,9 +160,11 @@ public sealed partial class LocalTempFileFactory : ITempFileFactory, IAggregateT
         }
     }
 
-    private sealed class LocalTempFile(TempFileCustody custody, Sha256 hash, long size, DatHashResult? datHashes) : ITempFile, IMediaStagingBinding
+    private sealed class LocalTempFile(TempFileCustody custody, Sha256 hash, long size, DatHashResult? datHashes,
+        ContentHash? copyHashes = null) : ITempFile, IMediaStagingBinding, ICopyMeasuredTempFile
     {
         public DatHashResult? DatHashes { get; } = datHashes;
+        public ContentHash? CopyHashes { get; } = copyHashes;
         public string Path => custody.Path;
         public Sha256 FileSha256 { get; } = hash;
         public long FileSize { get; } = size;

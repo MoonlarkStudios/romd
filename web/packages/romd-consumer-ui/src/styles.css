@@ -3,6 +3,7 @@
 @import './components/title-detail/GameDetailHero.css';
 @import './components/metadata/GameMetadata.css';
 @import './components/spotlight/GameSpotlight.css';
+@import './components/profile/ProfileArt.css';
 
 .romd-game-poster-surface { position: relative; aspect-ratio: var(--romd-poster-aspect, 3 / 4); overflow: hidden; border-radius: inherit; }
 .romd-game-poster-surface > :first-child { width: 100%; height: 100%; }

@@ -379,6 +379,7 @@ public sealed partial class CatalogProjectionServiceTests : IDisposable
         var release = await db.CatalogReleases.AsNoTracking().SingleAsync();
         release.Id.ShouldBe(releaseId);
         release.CatalogTitleId.ShouldBe(20);
+        release.UpdatedAt.ShouldBe(rebuiltAt);
         var tracked = await db.TrackedTitles.AsNoTracking().SingleAsync(row => row.TitleId == 10);
         tracked.PinnedCatalogReleaseId.ShouldBeNull();
         tracked.UpdatedAt.ShouldBe(rebuiltAt);

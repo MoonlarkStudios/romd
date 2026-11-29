@@ -141,14 +141,14 @@ public sealed partial class CdArchivePublicationTests
 
         foreach (var format in formats)
         {
-            // Listings evaluate current member admission for both formats while preserving every catalog path as an original.
+            // Listings preserve every catalog path as an original for both formats.
             (await vfs.ListReleasesAsync(new(actor), 1, format: format)).ShouldBeOfType<ListingRead.Found>().Value.ReleasePaths[1]
                 .ShouldBe(["catalog-track.bin", "catalog-audio.bin", "catalog.cue"], ignoreOrder: true);
             // The DAT CUE template matches no stored ROM, so the tree and every file read are unavailable before planning.
             (await vfs.GetReleaseAsync(new(actor), 1, default, format)).ShouldBeOfType<ReleaseRead.ItemNotFound>();
             (await vfs.GetFileAsync(new(actor), 1, "catalog-track.bin", default, format)).ShouldBeOfType<FileRead.ItemNotFound>();
         }
-        resident.Verified.ShouldBe(admitted ? 4 : 0); // Two BIN bindings per listing, on each of the two format requests.
+        resident.Verified.ShouldBe(0); // Catalog names on a CD-track platform cannot depend on a descriptor, so listings never plan.
 
         // Variant: a DAT that lists only the BINs (Decide("confirm") removes the same template row) reaches the planner.
         await db.CatalogReleaseFiles.Where(row => row.Name == "catalog.cue").ExecuteDeleteAsync();

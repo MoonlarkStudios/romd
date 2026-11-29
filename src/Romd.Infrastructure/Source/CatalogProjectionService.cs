@@ -50,7 +50,7 @@ public sealed class CatalogProjectionService(
                 var desired = await BuildDesiredReleasesAsync(platformId, cancellationToken);
                 await DeletePlatformChildRowsAsync(platformId, cancellationToken);
                 await UpsertReleasesAsync(platformId, desired, cancellationToken);
-                await ClearInvalidTrackedTitlePinsAsync(cancellationToken);
+                await ClearInvalidTrackedTitlePinsAsync(platformId, cancellationToken);
                 await InsertChildRowsAsync(platformId, desired, cancellationToken);
                 await UpdateTitleStatesAsync(platformId, cancellationToken);
                 var discClaims = await discSets.ReadClaimsAsync(platformId, cancellationToken);
@@ -181,6 +181,17 @@ public sealed class CatalogProjectionService(
             .Where(p => p.CatalogRebuildState != CatalogRebuildState.Clean)
             .OrderBy(p => p.Id)
             .Select(p => p.Id)
+            .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<CatalogRebuildCandidate>> GetRebuildCandidatesAsync(
+        CancellationToken cancellationToken = default) =>
+        await context.Platforms
+            .AsNoTracking()
+            .Where(p => p.CatalogRebuildState != CatalogRebuildState.Clean)
+            .OrderBy(p => p.Id)
+            .Select(p => new CatalogRebuildCandidate(
+                p.Id,
+                p.CatalogRebuildState == CatalogRebuildState.Failed ? p.CatalogRebuildFailedAtUtc : null))
             .ToListAsync(cancellationToken);
 
     private async Task MarkStateAsync(
@@ -404,7 +415,10 @@ public sealed class CatalogProjectionService(
                 entity.HasTitleConflict = release.HasTitleConflict;
                 entity.SizeBytes = sizeBytes;
                 entity.FileCount = fileCount;
-                entity.UpdatedAt = now;
+                if (context.Entry(entity).State == EntityState.Modified)
+                {
+                    entity.UpdatedAt = now;
+                }
             }
             else
             {
@@ -520,13 +534,15 @@ public sealed class CatalogProjectionService(
         await context.SaveChangesAsync(cancellationToken);
     }
 
-    private Task ClearInvalidTrackedTitlePinsAsync(CancellationToken cancellationToken)
+    private Task ClearInvalidTrackedTitlePinsAsync(int platformId, CancellationToken cancellationToken)
     {
+        // Only this platform's releases change in this pass, so only pins to them can become invalid.
         var now = timeProvider.GetUtcNow();
         return context.TrackedTitles
             .Where(tracked => tracked.PinnedCatalogReleaseId != null
                               && context.CatalogReleases.Any(release =>
                                   release.Id == tracked.PinnedCatalogReleaseId
+                                  && release.PlatformId == platformId
                                   && release.CatalogTitleId != tracked.TitleId))
             .ExecuteUpdateAsync(
                 setters => setters
@@ -538,11 +554,15 @@ public sealed class CatalogProjectionService(
     private async Task UpdateTitleStatesAsync(int platformId, CancellationToken cancellationToken)
     {
         await context.Titles
-            .Where(t => t.PlatformId == platformId && context.CatalogReleases.Any(r => r.CatalogTitleId == t.Id))
+            .Where(t => t.PlatformId == platformId
+                        && t.CatalogState != TitleCatalogState.Active
+                        && context.CatalogReleases.Any(r => r.CatalogTitleId == t.Id))
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.CatalogState, TitleCatalogState.Active), cancellationToken);
 
         await context.Titles
-            .Where(t => t.PlatformId == platformId && !context.CatalogReleases.Any(r => r.CatalogTitleId == t.Id))
+            .Where(t => t.PlatformId == platformId
+                        && t.CatalogState != TitleCatalogState.UserOnly
+                        && !context.CatalogReleases.Any(r => r.CatalogTitleId == t.Id))
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.CatalogState, TitleCatalogState.UserOnly), cancellationToken);
     }
 

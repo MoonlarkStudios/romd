@@ -14,7 +14,8 @@ public sealed partial class ReferenceCatalogService
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockAsync(db, ct);
         var count = await db.ReferenceAssets.Where(asset => asset.ReservedUntil < now &&
-            !db.ReferenceAssetOwners.Any(owner => owner.Hash == asset.Hash)).ExecuteDeleteAsync(ct);
+            !db.ReferenceAssetOwners.Any(owner => owner.Hash == asset.Hash) &&
+            !db.ProfileAppearanceOptions.Any(option => option.AssetHash == asset.Hash)).ExecuteDeleteAsync(ct);
         await tx.CommitAsync(ct);
         return count;
     }

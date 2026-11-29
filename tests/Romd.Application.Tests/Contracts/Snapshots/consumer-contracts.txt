@@ -6,6 +6,11 @@ Romd.Contracts.Consumer.Account.ChangePasswordRequest
   CurrentPassword: string
   NewPassword: string
 
+Romd.Contracts.Consumer.Account.ConsumerProfile
+  Customized: bool
+  Look: ProfileAppearanceLook
+  Revision: Guid
+
 Romd.Contracts.Consumer.Account.ConsumerReleasePreference
   PreferredLanguageKeys: IReadOnlyList<string>
   PreferredRegionKeys: IReadOnlyList<string>

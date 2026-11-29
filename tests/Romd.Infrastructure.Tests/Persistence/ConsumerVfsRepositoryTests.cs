@@ -921,6 +921,20 @@ public sealed partial class ConsumerVfsRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task ListReleasesAsync_OriginalListingOfChdNamedHeldChd_StillDescribesItToRestoreOriginalExtension()
+    {
+        await SeedPs2ChdAsync();
+        await using var db = CreateDb();
+        await db.CatalogReleaseFiles.ExecuteUpdateAsync(setters => setters.SetProperty(file => file.Name, "folder/disc.chd"));
+        var repository = new ConsumerVfsRepository(db, DeliveryPolicy, MediaTestServices.CreateContentCatalog(db), new SyntheticChdAdmission(NativeDecoder));
+
+        var page = (await repository.ListReleasesAsync(new(UserId), PlatformId, format: VfsFormat.Original))
+            .ShouldBeOfType<ConsumerLibraryReadResult<ConsumerVfsReleasePage>.Found>().Value;
+
+        page.ReleasePaths[ReleaseId].ShouldBe(["folder/disc.iso"]);
+    }
+
+    [Fact]
     public async Task Ps2Chd_NoncanonicalCapturedParameters_ProjectTheAdmittedOriginal()
     {
         var artifact = await SeedPs2ChdAsync(canonical: false);

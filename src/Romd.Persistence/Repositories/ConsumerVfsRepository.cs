@@ -146,7 +146,9 @@ public sealed class ConsumerVfsRepository : IConsumerVfsRepository
             var listed = summaries.Where(summary => fileCounts.GetValueOrDefault(summary.Id) is > 0 and <= ConsumerVfsReleaseTree.MaximumFiles)
                 .Select(summary => summary.Id).ToArray();
             var facts = await PathFacts().Where(file => listed.Contains(file.ReleaseId)).ToListAsync(ct);
-            var chdDescriptors = await DescribePathFactsAsync(facts, ct);
+            // Platform pages only validate projected names; describe just the members whose names a descriptor can change.
+            var chdDescriptors = await DescribePathFactsAsync(
+                facts.Where(fact => NameMayDependOnDescriptor(fact, format, platform!.CanonicalKey)).ToArray(), ct);
             var factsByRelease = facts.ToLookup(file => file.ReleaseId);
             var paths = new Dictionary<int, IReadOnlyList<string>>();
             foreach (var summary in summaries)
@@ -298,8 +300,8 @@ public sealed class ConsumerVfsRepository : IConsumerVfsRepository
             var candidate = candidates[0];
             if (candidate.Content.ContentSize != candidate.CatalogSize)
                 throw new InvalidDataException("VFS catalog length disagrees with stored content metadata.");
-            var descriptors = await DescribeAsync([candidate.Content], token);
-            if (!descriptors.TryGetValue(candidate.Content.RomId, out var descriptor))
+            // The snapshot already described every path's content; reuse it only for the exact owned row selected here.
+            if (!chdDescriptors.TryGetValue(candidate.Content.Sha1, out var descriptor) || !MatchesOwnedRow(descriptor, candidate.Content))
                 return new ConsumerLibraryProjectionResult<ConsumerVfsResolvedFile>.ProjectionInconsistent();
             var resolved = ResolveFile(candidate.Content, descriptor, selected[0], found.Value.SystemKey);
             return resolved is null ? new ConsumerLibraryProjectionResult<ConsumerVfsResolvedFile>.ProjectionInconsistent()
@@ -315,6 +317,7 @@ public sealed class ConsumerVfsRepository : IConsumerVfsRepository
         Size = file.Size,
         Stored = file.Sha1 != null && _context.RomFiles.Any(rom => (Sha1?)rom.Sha1 == file.Sha1),
         OriginalIsRvz = file.Sha1 != null && _context.RomContent().Any(rom => (Sha1?)rom.Sha1 == file.Sha1 && rom.Encoding == RomRepresentationEncoding.Rvz),
+        HoldsChd = file.Sha1 != null && _context.RomContent().Any(rom => (Sha1?)rom.Sha1 == file.Sha1 && rom.Encoding == RomRepresentationEncoding.Chd),
         RvzAvailable = file.Sha1 != null && _context.RomArtifacts().Any(artifact =>
             artifact.Encoding == RomRepresentationEncoding.Rvz && artifact.HasMeasuredEvidence &&
             _context.RomFiles.Any(rom => rom.Id == artifact.RomId && (Sha1?)rom.Sha1 == file.Sha1))
@@ -333,11 +336,22 @@ public sealed class ConsumerVfsRepository : IConsumerVfsRepository
     private async Task<Dictionary<Sha1, RomContentDescriptor>> DescribePathFactsAsync(IReadOnlyList<PathFact> facts, CancellationToken ct)
     {
         var hashes = facts.Where(fact => fact.Sha1 != null).Select(fact => fact.Sha1!.Value).Distinct().ToArray();
+        if (hashes.Length == 0)
+            return [];
         var rows = await _context.RomContent().Where(row => hashes.Contains(row.Sha1)).ToListAsync(ct);
         var descriptors = await DescribeAsync(rows, ct);
         return rows.Where(row => descriptors.ContainsKey(row.RomId))
             .ToDictionary(row => row.Sha1, row => descriptors[row.RomId]);
     }
+
+    /// <summary>
+    ///     Stored availability renames members only where the platform's runtimes read its stored format natively, as in
+    ///     <see cref="VfsFormatProjection" />. Otherwise only a held CHD named <c>.chd</c> needs its descriptor, to decide its
+    ///     original-extension rename; the RVZ rename reads <see cref="PathFact.OriginalIsRvz" />, which the descriptor agrees with.
+    /// </summary>
+    private bool NameMayDependOnDescriptor(PathFact fact, VfsFormat format, string? systemKey) =>
+        (format == VfsFormat.Stored && _deliveryPolicy.For(systemKey) is { NativeRuntimes.Count: > 0 })
+        || (fact.HoldsChd && fact.Name.EndsWith(_deliveryPolicy.Formats.FileExtension(RomDeliveryFormat.Chd), StringComparison.OrdinalIgnoreCase));
 
     private VfsReleaseMember Member(PathFact fact, IReadOnlyDictionary<Sha1, RomContentDescriptor> descriptors, string? systemKey) =>
         fact.Sha1 is { } hash && descriptors.TryGetValue(hash, out var content) && content.ContentSize == fact.Size
@@ -390,6 +404,7 @@ public sealed class ConsumerVfsRepository : IConsumerVfsRepository
         public long Size { get; init; }
         public bool Stored { get; init; }
         public bool OriginalIsRvz { get; init; }
+        public bool HoldsChd { get; init; }
         public bool RvzAvailable { get; init; }
         public VfsReleaseMember Member => new(Name, OriginalIsRvz, RvzAvailable);
     }

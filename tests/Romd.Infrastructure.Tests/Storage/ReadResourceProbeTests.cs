@@ -54,8 +54,46 @@ public sealed class ReadResourceProbeTests
             report.RootElement.GetProperty("Phases").GetProperty("metadata-and-capacity")
                 .GetProperty("SampledPeakChargedStagingBytes").ValueKind.ShouldBe(JsonValueKind.Null);
             report.RootElement.GetProperty("CacheAssemblyMvid").GetGuid().ShouldBe(typeof(MediaBlockCache).Module.ModuleVersionId);
+            report.RootElement.GetProperty("ObservedConfiguredDecoderLimits").GetProperty("InteractiveReserve").GetInt32().ShouldBe(1);
         }
         finally { foreach (var lease in leases) await lease.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task Sample_BothQueuesFull_AcceptsEachQueueAtItsOwnBound()
+    {
+        await using var decoder = new RomRepresentationDecoder(new RomMediaAdapterRegistry(new PassThroughAdapter()), new());
+        var resources = ReadResourceChecks.Create(decoder).Value;
+        var held = new List<IRandomAccessContent>();
+        var waiting = new List<Task<IRandomAccessContent>>();
+        using var cancellation = new CancellationTokenSource();
+        try
+        {
+            for (int index = 0; index < 4; index++)
+                held.Add(await decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new EmptyContent()));
+            foreach (var demand in new[] { RomReadDemand.Interactive, RomReadDemand.Bulk })
+                for (int index = 0; index < 8; index++)
+                    waiting.Add(decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new EmptyContent(), cancellation.Token,
+                        admissionTimeout: TimeSpan.FromMinutes(5), demand: demand));
+
+            var full = resources.Sample("sustained-load");
+
+            full.IsError.ShouldBeFalse();
+            full.Value.QueuedDecoderReaders.ShouldBe(16);
+            full.Value.LifetimePeakQueuedDecoderReaders.ShouldBe(16);
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+            foreach (var queued in waiting)
+            {
+                try
+                { await (await queued).DisposeAsync(); }
+                catch (OperationCanceledException) { }
+            }
+            foreach (var lease in held)
+                await lease.DisposeAsync();
+        }
     }
 
     [Fact]
@@ -99,12 +137,20 @@ public sealed class ReadResourceProbeTests
     }
 
     [Theory]
-    [InlineData(2, 8, 5000)]
-    [InlineData(4, 9, 5000)]
-    [InlineData(4, 8, 1000)]
-    public async Task Create_NonDefaultDecoder_FailsQualificationInsteadOfReportingDefaults(int active, int queued, int timeout)
+    [InlineData(2, 8, 5000, null)]
+    [InlineData(4, 9, 5000, null)]
+    [InlineData(4, 8, 1000, null)]
+    [InlineData(4, 8, 5000, 0)]
+    [InlineData(4, 8, 5000, 2)]
+    public async Task Create_NonDefaultDecoder_FailsQualificationInsteadOfReportingDefaults(int active, int queued, int timeout, int? reserve)
     {
-        await using var decoder = new RomRepresentationDecoder(new RomMediaAdapterRegistry(), new() { MaxConcurrent = active, MaxQueued = queued, AdmissionTimeoutMilliseconds = timeout });
+        await using var decoder = new RomRepresentationDecoder(new RomMediaAdapterRegistry(), new()
+        {
+            MaxConcurrent = active,
+            MaxQueued = queued,
+            AdmissionTimeoutMilliseconds = timeout,
+            InteractiveReserve = reserve
+        });
 
         var result = ReadResourceChecks.Create(decoder);
 

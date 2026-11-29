@@ -2,6 +2,8 @@ using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using Romd.Application.Common.Concurrency;
+using Romd.Application.Common.Errors;
 using Romd.Application.Common.Ids;
 using Romd.Application.Common.Security;
 using Romd.Consumer.Application;
@@ -156,6 +158,29 @@ public sealed partial class PlayActivityRepositoryTests
         }
     }
 
+    [Fact]
+    public async Task Upsert_CatalogUpdateOutlastsTheFenceWait_AnswersRetryableBusyAndWritesNothing()
+    {
+        var command = ActivityCommand();
+        await using var writer = _database.CreateContext();
+        await SeedGroupingCatalogAsync(writer, command.Request.StartedAt);
+        await using (await writer.Database.BeginTransactionAsync())
+        {
+            await CatalogTopologyFence.AcquireAsync(writer, CancellationToken.None);
+            var waitStarted = DateTimeOffset.UtcNow;
+
+            var result = await SubmitAsync(command);
+
+            result.FirstError.Type.ShouldBe((ErrorType)503);
+            result.FirstError.Code.ShouldBe("Consumer.CatalogBusy");
+            RetryAfterMetadata.Of(result.FirstError).ShouldNotBeNull()
+                .ShouldBeGreaterThanOrEqualTo(waitStarted + CatalogTopologyFence.RequestWaitLimit + CatalogTopologyBusyException.RetryDelay);
+        }
+
+        await using var observer = _database.CreateContext();
+        (await observer.PlaySessions.AnyAsync()).ShouldBeFalse();
+    }
+
     private async Task<ErrorOr<PlaySession>> SubmitAsync(UpsertPlaySessionCommand command)
     {
         await using var context = _database.CreateContext();
@@ -168,7 +193,7 @@ public sealed partial class PlayActivityRepositoryTests
         user.IsAuthenticated.Returns(true);
         user.UserId.Returns(UserId);
         return new(user, new ConsumerReleaseAccessRepository(context), Repository(context), new PlayActivityUnitOfWork(context),
-            NullLogger<UpsertPlaySessionCommandHandler>.Instance);
+            TimeProvider.System, NullLogger<UpsertPlaySessionCommandHandler>.Instance);
     }
 
     private async Task SeedGroupingCatalogAsync(RomdDbContext context, DateTimeOffset now)

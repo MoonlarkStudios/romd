@@ -688,6 +688,10 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         public Task<IReadOnlyList<int>> GetPlatformIdsNeedingRebuildAsync(
             CancellationToken cancellationToken = default) =>
             inner.GetPlatformIdsNeedingRebuildAsync(cancellationToken);
+
+        public Task<IReadOnlyList<CatalogRebuildCandidate>> GetRebuildCandidatesAsync(
+            CancellationToken cancellationToken = default) =>
+            inner.GetRebuildCandidatesAsync(cancellationToken);
     }
 
     private sealed class CancelAfterSuccessfulCommitUnitOfWork(

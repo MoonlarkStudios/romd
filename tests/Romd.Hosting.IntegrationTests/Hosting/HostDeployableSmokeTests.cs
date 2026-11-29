@@ -76,6 +76,8 @@ public sealed class HostDeployableSmokeTests
         "/api/me/sessions",
         "/api/me/sessions/{sessionId:guid}",
         "/api/me/settings",
+        "/api/me/profile",
+        "/api/profile-appearance",
         "/api/server/identity",
         "/api/me",
         "/api/me/activity/play-sessions",
@@ -639,6 +641,7 @@ public sealed class HostDeployableSmokeTests
         foreach (var route in consumerApiRoutes.Where(route =>
                      !route.Pattern.StartsWith("/api/me/connections", StringComparison.Ordinal) &&
                      route.Pattern != "/api/me/password" && route.Pattern != "/api/me/settings" &&
+                     route.Pattern != "/api/me/profile" &&
                      route.Pattern != "/api/me/sessions/{sessionId:guid}" &&
                      !route.Pattern.StartsWith("/api/me/activity", StringComparison.Ordinal) &&
                      route.Pattern != "/api/me/play-later/{titleId}" &&
@@ -666,6 +669,11 @@ public sealed class HostDeployableSmokeTests
             .SelectMany(route => route.Methods)
             .Order(StringComparer.Ordinal)
             .ShouldBe(["GET", "PATCH"]);
+        routes
+            .Where(route => route.Pattern == "/api/me/profile")
+            .SelectMany(route => route.Methods)
+            .Order(StringComparer.Ordinal)
+            .ShouldBe(["GET", "PUT"]);
         routes.Single(route => route.Pattern == "/api/releases/{releaseId}/manifest")
             .Methods.ShouldBe(["POST"]);
         routes.Single(route => route.Pattern == "/api/disc-sets/{discSetId}/manifest")

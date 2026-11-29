@@ -78,7 +78,9 @@ public sealed class DatProcessor
             return new DatProcessingResult(false, commandResult.FirstError.Description, sizeBytes);
         }
 
-        var result = await handler.HandleAsync(commandResult.Value with { UploadItem = uploadItem }, ct);
+        // An upload rebuilds each routed platform once after its DAT phase, not once per DAT.
+        var result = await handler.HandleAsync(
+            commandResult.Value with { UploadItem = uploadItem, DeferCatalogRebuild = uploadItem is not null }, ct);
         var committed = await UploadOutcomeRecovery.ReadAsync(_serviceProvider, uploadItem, JobItemKind.Dat, CancellationToken.None);
         if (committed is not null)
             return FromOutcome(committed);

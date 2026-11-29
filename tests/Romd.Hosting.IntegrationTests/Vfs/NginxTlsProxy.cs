@@ -53,7 +53,7 @@ internal sealed class NginxTlsProxy : IAsyncDisposable
             File.SetUnixFileMode(Path.Combine(directory, "privkey.pem"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
             string template = await File.ReadAllTextAsync(Path.Combine(HangfirePostgreSqlTestSupport.RepositoryRoot,
                 $"deploy/examples/{(tls ? "https" : "cloudflare")}/templates/default.conf.template"));
-            // Only topology/certificate substitutions: retain shipped forwarding,
+            // Only topology/certificate/HTTP/2 substitutions: retain shipped forwarding,
             // routing, buffering, URI and timeout directives unchanged.
             string configuration = template
                 .Replace("${ROMD_ADMIN_HOST}", "admin.invalid", StringComparison.Ordinal)
@@ -63,7 +63,10 @@ internal sealed class NginxTlsProxy : IAsyncDisposable
                 .Replace("listen 443 ssl default_server;", $"listen 127.0.0.1:{port} ssl default_server;", StringComparison.Ordinal)
                 .Replace("listen ${ROMD_TUNNEL_ADDRESS}:80 default_server;", $"listen 127.0.0.1:{port} default_server;", StringComparison.Ordinal)
                 .Replace("/etc/romd/tls/fullchain.pem", Quote(Path.Combine(directory, "fullchain.pem")), StringComparison.Ordinal)
-                .Replace("/etc/romd/tls/privkey.pem", Quote(Path.Combine(directory, "privkey.pem")), StringComparison.Ordinal);
+                .Replace("/etc/romd/tls/privkey.pem", Quote(Path.Combine(directory, "privkey.pem")), StringComparison.Ordinal)
+                // The probes speak HTTP/1.1, and the CI runner's distribution nginx predates the
+                // http2 directive (1.25.1). The pinned image's HTTP/2 is covered by test_ingress.py.
+                .Replace("    http2 on;\n", "", StringComparison.Ordinal);
             // Synthetic streaming tests need warn-level disk-spooling telemetry. The
             // shipped templates deliberately suppress raw request errors for privacy.
             if (observeBuffering)

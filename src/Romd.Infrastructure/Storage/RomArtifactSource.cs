@@ -46,12 +46,13 @@ public sealed class RomArtifactSource : IAsyncDisposable
 /// admission; the properties are get-only so a <c>with</c> expression cannot rewrite them either.</remarks>
 public sealed record RomMediaOpenContext
 {
-    internal RomMediaOpenContext(
-        Sha256? artifact = null, RomChdDeliveryEvidence? chdEvidence = null, TimeSpan? admissionTimeout = null)
+    internal RomMediaOpenContext(Sha256? artifact = null, RomChdDeliveryEvidence? chdEvidence = null,
+        TimeSpan? admissionTimeout = null, RomReadDemand demand = RomReadDemand.Interactive)
     {
         Artifact = artifact;
         Evidence = chdEvidence is null ? null : new ChdOpenEvidence.Dvd(chdEvidence);
         AdmissionTimeout = admissionTimeout;
+        Demand = demand;
     }
 
     /// <summary>Expected artifact SHA-256 and shared block-cache identity; null isolates the open.</summary>
@@ -61,12 +62,16 @@ public sealed record RomMediaOpenContext
     public RomChdDeliveryEvidence? ChdEvidence => (Evidence as ChdOpenEvidence.Dvd)?.Measurement;
     internal ChdOpenEvidence? Evidence { get; }
 
-    private RomMediaOpenContext(Sha256 artifact, RomReconstruction.CdMember member, TimeSpan? timeout)
-    { Artifact = artifact; Evidence = new ChdOpenEvidence.Cd(member); AdmissionTimeout = timeout; }
-    internal static RomMediaOpenContext ForCd(Sha256 artifact, RomReconstruction.CdMember member, TimeSpan? timeout) => new(artifact, member, timeout);
+    private RomMediaOpenContext(Sha256 artifact, RomReconstruction.CdMember member, TimeSpan? timeout, RomReadDemand demand)
+    { Artifact = artifact; Evidence = new ChdOpenEvidence.Cd(member); AdmissionTimeout = timeout; Demand = demand; }
+    internal static RomMediaOpenContext ForCd(Sha256 artifact, RomReconstruction.CdMember member, TimeSpan? timeout,
+        RomReadDemand demand) => new(artifact, member, timeout, demand);
 
     /// <summary>Caller override for bounded read-capacity admission; null uses the configured default and zero rejects immediately.</summary>
     public TimeSpan? AdmissionTimeout { get; }
+
+    /// <summary>The share of read capacity this open may use; bulk transfers never hold the interactive reserve.</summary>
+    public RomReadDemand Demand { get; }
 }
 
 /// <summary>Exactly one admitted format proof; CD member recipes cannot be treated as singleton DVD hashes.</summary>

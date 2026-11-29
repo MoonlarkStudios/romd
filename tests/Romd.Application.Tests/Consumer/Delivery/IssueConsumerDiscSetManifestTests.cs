@@ -44,7 +44,7 @@ public sealed partial class IssueConsumerDiscSetManifestTests
         SetPlan(plan);
         issuer.IssueDownloadGrant(Arg.Any<ConsumerContentGrant>()).Returns(call =>
         { var grant = call.Arg<ConsumerContentGrant>(); grants.Add(grant); return new("/content/" + grant.Target.FileId, DateTimeOffset.UtcNow.AddMinutes(10)); });
-        reader.OpenAsync(Arg.Any<RomDeliveryTarget>(), Arg.Any<CancellationToken>(), Arg.Any<TimeSpan?>())
+        reader.OpenAsync(Arg.Any<RomDeliveryTarget>(), Arg.Any<CancellationToken>(), Arg.Any<TimeSpan?>(), Arg.Is(RomReadDemand.Interactive))
             .Returns(call => Task.FromResult<Stream?>(new MemoryStream(bytes[call.Arg<RomDeliveryTarget>().FileId])));
     }
     // Application fixtures declare a synthetic CRC; these bytes exercise SHA-256/dependency checks, not decoder qualification.

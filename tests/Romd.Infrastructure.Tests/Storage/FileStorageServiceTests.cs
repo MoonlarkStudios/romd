@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -6,6 +7,7 @@ using NSubstitute;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
 using Romd.Admin.Application.Storage.Files;
+using Romd.Application.Common.Configuration;
 using Romd.Domain.Hashing;
 using Romd.Domain.Storage;
 using Romd.Infrastructure.Storage;
@@ -300,6 +302,107 @@ public sealed class FileStorageServiceTests
     }
 
     [Fact]
+    public async Task StageAsync_CasDeduplicatedCreatedTempFile_RecordsCopyHashesWithoutRereading()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "romd-ledger", Guid.NewGuid().ToString("N"));
+        try
+        {
+            byte[] bytes = [1, 3, 5, 7];
+            ConfigureSkippedCopy(bytes);
+            await using var source = await TempFiles(root).CreateAsync(new MemoryStream(bytes), includeDatHashes: _ => true);
+            // A second measurement would read these bytes, whose SHA-256 is not the content key.
+            await File.WriteAllBytesAsync(source.Path, [0, 0, 0, 0]);
+
+            await using var staged = await CreateService().StageAsync(source);
+
+            staged.ArtifactMd5.ShouldBe(Md5.FromSpan(MD5.HashData(bytes)));
+            staged.ArtifactSha1.ShouldBe(Sha1.FromSpan(SHA1.HashData(bytes)));
+            var result = await PublishAndFlushAsync(CreateService(), staged);
+            result.WasDeduplicated.ShouldBeTrue();
+            result.File.ArtifactMd5.ShouldBe(staged.ArtifactMd5);
+            result.File.ArtifactSha1.ShouldBe(staged.ArtifactSha1);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StageAsync_CasDeduplicatedSha256OnlyCopyOrEncoderOutput_RereadsArtifactBytes(bool encoderOutput)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "romd-ledger", Guid.NewGuid().ToString("N"));
+        try
+        {
+            byte[] bytes = [2, 4, 6, 8];
+            ConfigureSkippedCopy(bytes);
+            var temps = TempFiles(root);
+            await using var source = encoderOutput
+                ? await SealedOutputAsync(temps, bytes)
+                : await temps.CreateAsync(new MemoryStream(bytes));
+            await File.WriteAllBytesAsync(source.Path, [0, 0, 0, 0]);
+
+            // Only a reread sees the replaced bytes, which no longer match the content key.
+            await Should.ThrowAsync<InvalidDataException>(() => CreateService().StageAsync(source));
+
+            _events.ShouldBeEmpty();
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StageAsync_CopyMeasuredTempFile_StoresBytesWithCopyHashesInsteadOfRehashing()
+    {
+        byte[] bytes = [9, 8, 7, 6];
+        // Checksums unlike the bytes' own show which measurement staging kept.
+        var copied = new Romd.Admin.Application.Hashing.ContentHash
+        {
+            Sha256 = Sha256.FromSpan(SHA256.HashData(bytes)),
+            Md5 = Md5.FromSpan(MD5.HashData([0])),
+            Sha1 = Sha1.FromSpan(SHA1.HashData([0]))
+        };
+        await using var source = new CopyMeasuredTempFile(bytes, copied, bytes.Length);
+
+        await using var staged = await CreateService().StageAsync(source);
+
+        source.Opened!.BytesRead.ShouldBe(bytes.Length);
+        staged.Sha256.ShouldBe(source.FileSha256);
+        staged.ArtifactMd5.ShouldBe(copied.Md5);
+        staged.ArtifactSha1.ShouldBe(copied.Sha1);
+        var result = await PublishAndFlushAsync(CreateService(), staged);
+        result.File.ArtifactMd5.ShouldBe(copied.Md5);
+        result.File.ArtifactSha1.ShouldBe(copied.Sha1);
+    }
+
+    [Theory]
+    [InlineData("sha256")]
+    [InlineData("size")]
+    public async Task StageAsync_CopyHashesDisagreeWithStagedIdentity_RejectsBeforePublication(string mismatch)
+    {
+        byte[] bytes = [9, 8, 7, 6];
+        var copied = new Romd.Admin.Application.Hashing.ContentHash
+        {
+            Sha256 = Sha256.FromSpan(SHA256.HashData(mismatch == "sha256" ? [0] : bytes)),
+            Md5 = Md5.FromSpan(MD5.HashData(bytes)),
+            Sha1 = Sha1.FromSpan(SHA1.HashData(bytes))
+        };
+        await using var source = new CopyMeasuredTempFile(bytes, copied, mismatch == "size" ? bytes.Length + 1 : bytes.Length);
+
+        await Should.ThrowAsync<InvalidDataException>(() => CreateService().StageAsync(source));
+
+        source.Opened!.IsDisposed.ShouldBeTrue();
+        _events.ShouldBeEmpty();
+        await _locks.DidNotReceiveWithAnyArgs().AcquireAsync(default, default);
+    }
+
+    [Fact]
     public async Task StageRawAsync_TempArtifact_UsesRawCasAndPreservesMeasuredArtifactOwnership()
     {
         byte[] bytes = [77, 67, 111, 109, 112, 114, 72, 68, 7, 8, 9];
@@ -539,6 +642,22 @@ public sealed class FileStorageServiceTests
     private FileStorageService CreateService() => new(_cas, _files, _owner, _locks,
         Substitute.For<IAdminEventOutbox>(), NullLogger<FileStorageService>.Instance, new ManualTimeProvider(Now));
 
+    private static LocalTempFileFactory TempFiles(string root)
+    {
+        var options = Substitute.For<IRomdOptions>();
+        options.DataDirectory.Returns(root);
+        options.MaxUploadBytes.Returns(64);
+        return new(options, new FileSystem(), new TempStorageOptions { MaximumBytes = 256, MinimumFreeBytes = 0 });
+    }
+
+    private static async Task<ITempFile> SealedOutputAsync(LocalTempFileFactory temps, byte[] bytes)
+    {
+        var output = (await temps.ReserveOutputAsync(bytes.Length)).Value;
+        await File.WriteAllBytesAsync(output.Path, bytes);
+        return (await output.SealAsync(new(Sha256.FromSpan(SHA256.HashData(bytes)), Md5.FromSpan(MD5.HashData(bytes)),
+            Sha1.FromSpan(SHA1.HashData(bytes)), bytes.Length))).Value;
+    }
+
     private static Stream StreamFor(byte first) => new MemoryStream([first]);
 
     private void ConfigureSkippedCopy(byte[] bytes)
@@ -580,6 +699,21 @@ public sealed class FileStorageServiceTests
             IsDisposed = true;
             return ValueTask.CompletedTask;
         }
+    }
+
+    private sealed class CopyMeasuredTempFile(byte[] bytes, Romd.Admin.Application.Hashing.ContentHash copied, long size)
+        : ITempFile, ICopyMeasuredTempFile
+    {
+        public bool TryBeginChildUse() => true;
+        public bool TryEndChildUse() => true;
+        public bool Quarantine() => true;
+        public string Path => "unused";
+        public Sha256 FileSha256 => Sha256.FromSpan(SHA256.HashData(bytes));
+        public long FileSize => size;
+        public Romd.Admin.Application.Hashing.ContentHash? CopyHashes => copied;
+        public CountingStream? Opened { get; private set; }
+        public Stream OpenRead() => Opened = new(bytes);
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     /// <summary>A staged artifact whose read faults once <paramref name="faultAt" /> bytes have been delivered.</summary>

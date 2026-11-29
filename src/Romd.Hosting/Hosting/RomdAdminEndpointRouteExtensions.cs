@@ -41,6 +41,7 @@ public static class RomdAdminEndpointRouteExtensions
         api.MapDashboardEndpoints();
         api.MapServerInfoEndpoint(serverInfo);
         api.MapSignInMessageEndpoints();
+        api.MapAdminProfileAppearanceEndpoints();
         api.MapSystemEndpoints();
         api.MapDiagnosticsEndpoints();
 

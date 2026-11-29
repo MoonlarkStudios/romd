@@ -1,3 +1,4 @@
+using Romd.Persistence.Profiles;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -105,6 +106,10 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
     public DbSet<LibraryEntity> Libraries => Set<LibraryEntity>();
     public DbSet<MaterializedLibraryTitleEntity> MaterializedLibraryTitles => Set<MaterializedLibraryTitleEntity>();
     public DbSet<MaterializedLibraryReleaseEntity> MaterializedLibraryReleases => Set<MaterializedLibraryReleaseEntity>();
+    internal DbSet<ProfileOptionEntity> ProfileAppearanceOptions => Set<ProfileOptionEntity>();
+    internal DbSet<ProfileDefaultsEntity> ProfileAppearanceDefaults => Set<ProfileDefaultsEntity>();
+    internal DbSet<ConsumerProfileEntity> ConsumerProfiles => Set<ConsumerProfileEntity>();
+
     public DbSet<ConsumerUserSettingsEntity> ConsumerUserSettings => Set<ConsumerUserSettingsEntity>();
     public DbSet<PlaySessionEntity> PlaySessions => Set<PlaySessionEntity>();
     internal DbSet<PlayLaterEntryEntity> PlayLaterEntries => Set<PlayLaterEntryEntity>();
@@ -232,6 +237,9 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
         MaterializedLibraryTitleEntity.Configure(modelBuilder.Entity<MaterializedLibraryTitleEntity>());
         MaterializedLibraryDiscSetEntity.Configure(modelBuilder.Entity<MaterializedLibraryDiscSetEntity>());
         MaterializedLibraryReleaseEntity.Configure(modelBuilder.Entity<MaterializedLibraryReleaseEntity>());
+        ProfileOptionEntity.Configure(modelBuilder.Entity<ProfileOptionEntity>());
+        ProfileDefaultsEntity.Configure(modelBuilder.Entity<ProfileDefaultsEntity>());
+        ConsumerProfileEntity.Configure(modelBuilder.Entity<ConsumerProfileEntity>());
         ConsumerUserSettingsEntity.Configure(modelBuilder.Entity<ConsumerUserSettingsEntity>());
         PlaySessionEntity.Configure(modelBuilder.Entity<PlaySessionEntity>());
         PlayLaterEntryEntity.Configure(modelBuilder.Entity<PlayLaterEntryEntity>());

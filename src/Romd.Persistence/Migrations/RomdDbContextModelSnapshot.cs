@@ -5034,6 +5034,373 @@ namespace Romd.Persistence.Migrations
                     b.ToSqlQuery("SELECT * FROM romd.presented_title_ratings('provider-identity-5', 'igdb-metadata-1')");
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Profiles.ConsumerProfileEntity", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("AccentId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("AvatarId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("BackdropId")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("Revision")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("AccentId");
+
+                    b.HasIndex("AvatarId");
+
+                    b.HasIndex("BackdropId");
+
+                    b.ToTable("ConsumerProfiles", "romd");
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Profiles.ProfileDefaultsEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("AccentId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("AvatarId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("BackdropId")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("Revision")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccentId");
+
+                    b.HasIndex("AvatarId");
+
+                    b.HasIndex("BackdropId");
+
+                    b.ToTable("ProfileAppearanceDefaults", "romd", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProfileAppearanceDefaults_Singleton", " \"Id\" = 1 ");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            AccentId = 201,
+                            AvatarId = 101,
+                            BackdropId = 301,
+                            Revision = new Guid("c46e2c64-edfe-41ae-9887-8b0dddfda9c8")
+                        });
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Profiles.ProfileOptionEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.HasIdentityOptions(b.Property<int>("Id"), 1000L, null, null, null, null, null);
+
+                    b.Property<string>("AssetHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("BuiltInKey")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Color")
+                        .HasMaxLength(7)
+                        .HasColumnType("character varying(7)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(48)
+                        .HasColumnType("character varying(48)");
+
+                    b.Property<Guid>("Revision")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssetHash");
+
+                    b.HasIndex("Kind", "BuiltInKey")
+                        .IsUnique();
+
+                    b.ToTable("ProfileAppearanceOptions", "romd", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProfileAppearanceOptions_Content", "(\"Kind\" = 'Accent' AND \"Color\" IS NOT NULL AND \"Color\" ~ '^#[0-9A-F]{6}$' AND \"AssetHash\" IS NULL)\nOR (\"Kind\" IN ('Avatar', 'Backdrop') AND \"Color\" IS NULL\n    AND ((\"AssetHash\" IS NULL) <> (\"BuiltInKey\" IS NULL)))");
+
+                            t.HasCheckConstraint("CK_ProfileAppearanceOptions_State", " \"State\" IN ('Draft', 'Published', 'Retired') AND (\"BuiltInKey\" IS NULL OR \"State\" = 'Published') ");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 101,
+                            BuiltInKey = "otter",
+                            Kind = "Avatar",
+                            Name = "Otter",
+                            Revision = new Guid("00000065-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 102,
+                            BuiltInKey = "pilot",
+                            Kind = "Avatar",
+                            Name = "Pilot",
+                            Revision = new Guid("00000066-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 103,
+                            BuiltInKey = "pocket",
+                            Kind = "Avatar",
+                            Name = "Pocket",
+                            Revision = new Guid("00000067-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 104,
+                            BuiltInKey = "ghost",
+                            Kind = "Avatar",
+                            Name = "Ghost",
+                            Revision = new Guid("00000068-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 105,
+                            BuiltInKey = "cabinet",
+                            Kind = "Avatar",
+                            Name = "Cabinet",
+                            Revision = new Guid("00000069-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 106,
+                            BuiltInKey = "joystick",
+                            Kind = "Avatar",
+                            Name = "Joystick",
+                            Revision = new Guid("0000006a-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 107,
+                            BuiltInKey = "token",
+                            Kind = "Avatar",
+                            Name = "Token",
+                            Revision = new Guid("0000006b-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 108,
+                            BuiltInKey = "cartridge",
+                            Kind = "Avatar",
+                            Name = "Cartridge",
+                            Revision = new Guid("0000006c-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 109,
+                            BuiltInKey = "mini",
+                            Kind = "Avatar",
+                            Name = "Mini",
+                            Revision = new Guid("0000006d-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 110,
+                            BuiltInKey = "moon",
+                            Kind = "Avatar",
+                            Name = "Moon",
+                            Revision = new Guid("0000006e-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 111,
+                            BuiltInKey = "ufo",
+                            Kind = "Avatar",
+                            Name = "UFO",
+                            Revision = new Guid("0000006f-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 112,
+                            BuiltInKey = "robot",
+                            Kind = "Avatar",
+                            Name = "Robot",
+                            Revision = new Guid("00000070-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 201,
+                            BuiltInKey = "mint",
+                            Color = "#88C9B9",
+                            Kind = "Accent",
+                            Name = "Mint",
+                            Revision = new Guid("000000c9-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 202,
+                            BuiltInKey = "amber",
+                            Color = "#E6C074",
+                            Kind = "Accent",
+                            Name = "Amber",
+                            Revision = new Guid("000000ca-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 203,
+                            BuiltInKey = "violet",
+                            Color = "#AAA2CC",
+                            Kind = "Accent",
+                            Name = "Violet",
+                            Revision = new Guid("000000cb-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 204,
+                            BuiltInKey = "rose",
+                            Color = "#F09A90",
+                            Kind = "Accent",
+                            Name = "Rose",
+                            Revision = new Guid("000000cc-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 205,
+                            BuiltInKey = "sky",
+                            Color = "#86B6C5",
+                            Kind = "Accent",
+                            Name = "Sky",
+                            Revision = new Guid("000000cd-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 206,
+                            BuiltInKey = "lime",
+                            Color = "#BDD078",
+                            Kind = "Accent",
+                            Name = "Lime",
+                            Revision = new Guid("000000ce-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 207,
+                            BuiltInKey = "coral",
+                            Color = "#EF9871",
+                            Kind = "Accent",
+                            Name = "Coral",
+                            Revision = new Guid("000000cf-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 208,
+                            BuiltInKey = "pearl",
+                            Color = "#DACED8",
+                            Kind = "Accent",
+                            Name = "Pearl",
+                            Revision = new Guid("000000d0-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 301,
+                            BuiltInKey = "marquee",
+                            Kind = "Backdrop",
+                            Name = "Marquee",
+                            Revision = new Guid("0000012d-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 302,
+                            BuiltInKey = "stars",
+                            Kind = "Backdrop",
+                            Name = "Starfield",
+                            Revision = new Guid("0000012e-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 303,
+                            BuiltInKey = "cartridge",
+                            Kind = "Backdrop",
+                            Name = "Cartridge",
+                            Revision = new Guid("0000012f-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 304,
+                            BuiltInKey = "dot-matrix",
+                            Kind = "Backdrop",
+                            Name = "Dot Matrix",
+                            Revision = new Guid("00000130-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 305,
+                            BuiltInKey = "grid",
+                            Kind = "Backdrop",
+                            Name = "Grid",
+                            Revision = new Guid("00000131-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        },
+                        new
+                        {
+                            Id = 306,
+                            BuiltInKey = "afterglow",
+                            Kind = "Backdrop",
+                            Name = "Afterglow",
+                            Revision = new Guid("00000132-0000-0000-0000-000000000000"),
+                            State = "Published"
+                        });
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.ArtworkCompletionJobEntity", b =>
                 {
                     b.HasBaseType("Romd.Persistence.Entities.JobEntity");
@@ -6344,6 +6711,62 @@ namespace Romd.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("LibraryId")
                         .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Profiles.ConsumerProfileEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Profiles.ProfileOptionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("AccentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Profiles.ProfileOptionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("AvatarId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Profiles.ProfileOptionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("BackdropId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Identity.RomdUser", null)
+                        .WithOne()
+                        .HasForeignKey("Romd.Persistence.Profiles.ConsumerProfileEntity", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Profiles.ProfileDefaultsEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Profiles.ProfileOptionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("AccentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Profiles.ProfileOptionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("AvatarId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Profiles.ProfileOptionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("BackdropId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Profiles.ProfileOptionEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.ReferenceAssetEntity", null)
+                        .WithMany()
+                        .HasForeignKey("AssetHash")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Romd.Persistence.Entities.EnrichmentJobEntity", b =>

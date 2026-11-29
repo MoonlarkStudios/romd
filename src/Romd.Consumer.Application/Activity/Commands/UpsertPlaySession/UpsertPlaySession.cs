@@ -1,5 +1,6 @@
 using ErrorOr;
 using Microsoft.Extensions.Logging;
+using Romd.Application.Common.Concurrency;
 using Romd.Application.Common.Cqrs;
 using Romd.Application.Common.Ids;
 using Romd.Application.Common.Security;
@@ -22,6 +23,7 @@ public sealed class UpsertPlaySessionCommandHandler(
     IConsumerReleaseAccessRepository accessRepository,
     IPlayActivityRepository activityRepository,
     IPlayActivityUnitOfWork unitOfWork,
+    TimeProvider timeProvider,
     ILogger<UpsertPlaySessionCommandHandler> logger)
     : ICommandHandler<UpsertPlaySessionCommand, ContractPlaySession>
 {
@@ -62,7 +64,16 @@ public sealed class UpsertPlaySessionCommandHandler(
                 $"activeDurationSeconds must be between 0 and {PlaySession.MaximumActiveDurationSeconds}.");
         }
 
-        var transaction = await unitOfWork.BeginAsync(userId, ct);
+        IPlayActivityTransaction transaction;
+        try
+        {
+            transaction = await unitOfWork.BeginAsync(userId, ct);
+        }
+        catch (CatalogTopologyBusyException)
+        {
+            return ConsumerErrors.CatalogBusy(timeProvider.GetUtcNow().Add(CatalogTopologyBusyException.RetryDelay));
+        }
+
         bool committed = false;
         bool failed = false;
         try

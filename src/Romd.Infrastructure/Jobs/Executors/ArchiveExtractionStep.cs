@@ -11,9 +11,11 @@ namespace Romd.Infrastructure.Jobs.Executors;
 /// <summary>
 ///     Recursively extracts archives inside an upload workspace under a job-wide
 ///     <see cref="ExtractionBudget" />. The workspace root is scanned once; that scan counts
-///     every staged entry so the entry budget opens at the ceiling minus staged content, and
-///     each round then scans only the extraction directories created by the previous round, so
-///     nested archives are re-checked without whole-workspace rescans. Before extracting each
+///     every staged entry so the entry budget opens at the ceiling minus staged content, and a
+///     workspace whose staged entries plus top-level archives' declared output cannot fit that
+///     ceiling is rejected via <see cref="ImportPreflight.ValidateExtractionEntries" /> before any
+///     archive is extracted. Each round then scans only the extraction directories created by the
+///     previous round, so nested archives are re-checked without whole-workspace rescans. Before extracting each
 ///     archive the workspace volume's free space is compared against the extraction floor and
 ///     the byte budget is re-clamped to it, the archive's declared shape is validated via
 ///     <see cref="ImportPreflight.ValidateArchiveExpansion" />, and its declared totals are
@@ -21,7 +23,8 @@ namespace Romd.Infrastructure.Jobs.Executors;
 ///     for every created file, directory, and write chunk, so declared lies are stopped at the
 ///     budget boundary mid-write. Extraction always targets a fresh, collision-free directory —
 ///     staged files are never overwritten — and archives whose entries collide on one extracted
-///     path are rejected outright. Violations throw and fail the job with the named error.
+///     path are rejected outright. Violations throw and fail the job with the named error; budget
+///     overruns are permanent failures because the journaled budget never grows on retry.
 /// </summary>
 public sealed class ArchiveExtractionStep
 {
@@ -29,45 +32,47 @@ public sealed class ArchiveExtractionStep
     private readonly IFileSystem _fileSystem;
     private readonly ArchiveExtractionLimits _limits;
     private readonly ILogger<ArchiveExtractionStep> _logger;
+    private readonly long _maxJournalBytes;
 
     public ArchiveExtractionStep(
         IArchiveExtractorResolver archiveResolver,
         IFileSystem fileSystem,
         ArchiveExtractionLimits limits,
         ILogger<ArchiveExtractionStep> logger)
+        : this(archiveResolver, fileSystem, limits, logger, ArchiveExtractionJournal.DefaultMaxBytes)
+    {
+    }
+
+    internal ArchiveExtractionStep(
+        IArchiveExtractorResolver archiveResolver,
+        IFileSystem fileSystem,
+        ArchiveExtractionLimits limits,
+        ILogger<ArchiveExtractionStep> logger,
+        long maxJournalBytes)
     {
         _archiveResolver = archiveResolver;
         _fileSystem = fileSystem;
         _limits = limits;
         _logger = logger;
+        _maxJournalBytes = maxJournalBytes;
     }
 
     public async Task<IReadOnlyDictionary<string, string>> ExtractRecursivelyAsync(string directory, CancellationToken ct,
         Func<string, CancellationToken, Task>? onArchive = null, bool recordArchiveRoots = false)
     {
         directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-        var state = await ArchiveExtractionJournal.ReadAsync(directory, _limits, ct);
         long availableBytes = _fileSystem.DriveInfo.New(directory).AvailableFreeSpace;
-        if (state is null)
-        {
-            (long stagedEntryCount, List<string> archives) = ScanStagedWorkspace(directory);
-            var initialBudget = new ExtractionBudget(_limits, availableBytes, stagedEntryCount);
-            state = ArchiveExtractionJournal.Create(directory, _limits, initialBudget, archives);
-            if (recordArchiveRoots)
-                state = state with { PublishedRoots = new Dictionary<string, string>(StringComparer.Ordinal) };
-            await state.SaveAsync(ct);
-        }
+        using var journal = await ArchiveExtractionJournal.OpenAsync(directory, _limits, _maxJournalBytes, ct)
+            ?? await CreateJournalAsync(directory, availableBytes, recordArchiveRoots, ct);
 
         // Publication was recorded before unlinking the source. Finish an interrupted unlink
         // before touching nested archives or admitting the workspace to classification.
-        state.FinishSourceCleanup();
-        state = state with { Cleanup = null };
-        var budget = ExtractionBudget.Restore(_limits, availableBytes, state.RemainingEntries, state.RemainingBytes);
+        journal.FinishSourceCleanup();
+        var budget = ExtractionBudget.Restore(_limits, availableBytes, journal.RemainingEntries, journal.RemainingBytes);
 
-        while (state.Pending.Count > 0)
+        while (journal.Next is { } archive)
         {
             ct.ThrowIfCancellationRequested();
-            var archive = state.Pending[0];
             if (archive.Depth > _limits.MaxNestingDepth)
                 throw new InvalidOperationException($"Archive nesting exceeds the limit of {_limits.MaxNestingDepth} levels.");
             archive.ValidateSource(directory);
@@ -75,14 +80,12 @@ public sealed class ArchiveExtractionStep
             if (onArchive is not null)
                 await onArchive(archive.Source, ct);
 
+            // The chosen name precedes every output mutation; the last completion holds the
+            // pre-attempt quota.
             if (archive.Target is null)
-            {
-                archive = archive with { Target = Path.GetRelativePath(directory, ChooseExtractionDirectory(source, directory)) };
-                state.Pending[0] = archive;
-                // The chosen name and pre-attempt quota precede every output mutation.
-                await state.SaveAsync(ct);
-            }
-            string target = ArchiveExtractionJournal.Resolve(directory, archive.Target);
+                archive = await journal.RecordTargetAsync(
+                    Path.GetRelativePath(directory, ChooseExtractionDirectory(source, directory)), ct);
+            string target = ArchiveExtractionJournal.Resolve(directory, archive.Target!);
             if (Directory.Exists(target))
                 Directory.Delete(target, recursive: true);
             if (File.Exists(target))
@@ -92,25 +95,24 @@ public sealed class ArchiveExtractionStep
             foreach (string output in Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories))
                 if (Path.GetRelativePath(directory, output).Length > Romd.Domain.Jobs.JobItem.MaxFileNameLength)
                     throw new JobPermanentFailureException("An extracted upload path exceeds the 1000-character journal limit.");
-            var pending = state.Pending.Skip(1).ToList();
-            pending.AddRange(FindArchives(target).Select(path => ArchiveExtractionWork.Create(directory, path, archive.Depth + 1)));
-            state = state with
-            {
-                Pending = pending,
-                Cleanup = archive,
-                RemainingEntries = budget.RemainingEntries,
-                RemainingBytes = budget.RemainingBytes
-            };
-            if (archive.Depth == 1)
-                state.PublishedRoots?.Add(archive.Source, archive.Target);
-            await state.SaveAsync(ct);
-            state.FinishSourceCleanup();
-            state = state with { Cleanup = null };
+            var nested = FindArchives(target).Select(path => ArchiveExtractionWork.Create(directory, path, archive.Depth + 1)).ToList();
+            await journal.RecordCompletionAsync(budget.RemainingEntries, budget.RemainingBytes, nested, ct);
+            journal.FinishSourceCleanup();
         }
-        // Empty queue is also a checkpoint: a crash before the DB phase transition must not
+        // A drained queue is also a checkpoint: a crash before the DB phase transition must not
         // rescan extracted archives as new inputs or reset cumulative quotas/depth.
-        await state.SaveAsync(ct);
-        return state.PublishedRoots ?? [];
+        journal.Sync();
+        return journal.PublishedRoots ?? new Dictionary<string, string>();
+    }
+
+    private async Task<ArchiveExtractionJournal> CreateJournalAsync(
+        string directory, long availableBytes, bool recordArchiveRoots, CancellationToken ct)
+    {
+        (long stagedEntryCount, List<string> archives) = ScanStagedWorkspace(directory);
+        await ValidateWorkspaceFitsEntryBudgetAsync(stagedEntryCount, archives, ct);
+        var initialBudget = new ExtractionBudget(_limits, availableBytes, stagedEntryCount);
+        return await ArchiveExtractionJournal.CreateAsync(
+            directory, _limits, initialBudget, archives, recordArchiveRoots, _maxJournalBytes, ct);
     }
 
     private async Task ExtractArchiveAsync(
@@ -122,8 +124,7 @@ public sealed class ArchiveExtractionStep
         CancellationToken ct)
     {
         string archiveName = Path.GetFileName(file);
-        var extractor = _archiveResolver.GetExtractor(archiveName)
-            ?? throw new InvalidOperationException($"No archive extractor available for '{archiveName}'.");
+        var extractor = GetExtractor(archiveName);
 
         // Compressed inputs can expand well past the preflight estimate, so re-check free space
         // on the workspace volume before extracting each archive.
@@ -143,7 +144,7 @@ public sealed class ArchiveExtractionStep
         var declared = await ReadDeclaredTotalsAsync(extractor, file, ct);
         ThrowIfError(ImportPreflight.ValidateArchiveExpansion(
             archiveName, declared.EntryCount, declared.UncompressedBytes, declared.CompressedBytes, _limits));
-        ThrowIfError(budget.ValidateDeclared(archiveName, declared.EntryCount, declared.UncompressedBytes));
+        ThrowIfBudgetError(budget.ValidateDeclared(archiveName, declared.EntryCount, declared.UncompressedBytes));
 
         try
         {
@@ -162,7 +163,7 @@ public sealed class ArchiveExtractionStep
         }
         catch (ExtractionQuotaExceededException)
         {
-            throw new InvalidOperationException(ImportErrors.ExtractionBudgetExceededDuringExtraction(
+            throw new JobPermanentFailureException(ImportErrors.ExtractionBudgetExceededDuringExtraction(
                 archiveName, budget.RemainingEntries, budget.RemainingBytes).Description);
         }
         catch (ArchiveEntryCollisionException ex)
@@ -212,11 +213,43 @@ public sealed class ArchiveExtractionStep
 
     private List<string> FindArchives(string root) => ScanStagedWorkspace(root).Archives;
 
+    /// <summary>
+    ///     Rejects a workspace that cannot fit the entry budget before any archive output exists,
+    ///     instead of failing partway through extraction.
+    /// </summary>
+    private async Task ValidateWorkspaceFitsEntryBudgetAsync(
+        long stagedEntryCount,
+        List<string> archives,
+        CancellationToken ct)
+    {
+        var declaredEntryCounts = new List<int>(archives.Count);
+        foreach (string archive in archives)
+        {
+            var declared = await ReadDeclaredTotalsAsync(GetExtractor(Path.GetFileName(archive)), archive, ct);
+            declaredEntryCounts.Add(declared.EntryCount);
+        }
+
+        ThrowIfBudgetError(ImportPreflight.ValidateExtractionEntries(stagedEntryCount, declaredEntryCounts, _limits));
+    }
+
+    private IArchiveExtractor GetExtractor(string archiveName) =>
+        _archiveResolver.GetExtractor(archiveName)
+        ?? throw new InvalidOperationException($"No archive extractor available for '{archiveName}'.");
+
     private static void ThrowIfError(ErrorOr<Success> result)
     {
         if (result.IsError)
         {
             throw new InvalidOperationException(result.FirstError.Description);
+        }
+    }
+
+    /// <summary>The budget is journaled and never grows, so a retry cannot fit an overrun.</summary>
+    private static void ThrowIfBudgetError(ErrorOr<Success> result)
+    {
+        if (result.IsError)
+        {
+            throw new JobPermanentFailureException(result.FirstError.Description);
         }
     }
 

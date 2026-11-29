@@ -343,6 +343,15 @@ Concurrent first saves cannot race into duplicate rows. Later saves preserve
 `CreatedAt`; raw SQL supplies timestamps in the same Unix-millisecond format as
 the EF converters.
 
+Spotlight stores each account's avatar, accent, and backdrop as one revisioned
+selection. Consumer saves share the profile catalog's advisory lock and use a
+compare-and-set upsert so concurrent browsers cannot overwrite an accepted
+save with a stale revision. Admin publishing, retirement, and default changes
+hold the exclusive catalog lock. Retired options remain resolvable by accounts
+that selected them. The reference asset reservation lock protects uploaded art
+until its option has a durable reference, which keeps the asset out of the
+expiry sweep.
+
 Play-session upserts use Read Committed under their per-user transaction-scoped
 advisory lock. The lookup after a lock wait sees the preceding owner's commit;
 concurrent first deliveries reconcile the same client-generated session identity.

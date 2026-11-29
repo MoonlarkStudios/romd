@@ -36,6 +36,13 @@ public sealed record IngestRomCommand(
 
 public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, RomIngestResult>
 {
+    private static readonly string[] StatsChangedEventTypes =
+    [
+        AdminRealtimeEventTypes.StorageStatsChanged,
+        AdminRealtimeEventTypes.CoverageStatsChanged,
+        AdminRealtimeEventTypes.HealthStatsChanged
+    ];
+
     private readonly IDatRepository _datRepository;
     private readonly ILibraryRepository _libraryRepository;
     private readonly ILogger<IngestRomCommandHandler> _logger;
@@ -282,10 +289,6 @@ public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, 
         return linkedCount;
     }
 
-    private async Task EnqueueStatsChangedAsync(CancellationToken ct)
-    {
-        await _outbox.EnqueueAsync(AdminRealtimeEventTypes.StorageStatsChanged, ct);
-        await _outbox.EnqueueAsync(AdminRealtimeEventTypes.CoverageStatsChanged, ct);
-        await _outbox.EnqueueAsync(AdminRealtimeEventTypes.HealthStatsChanged, ct);
-    }
+    private Task EnqueueStatsChangedAsync(CancellationToken ct) =>
+        _outbox.EnqueueCoalescedAsync(StatsChangedEventTypes, ct);
 }

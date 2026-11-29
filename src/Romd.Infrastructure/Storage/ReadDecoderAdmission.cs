@@ -2,44 +2,81 @@ using Romd.Application.Common.Content;
 
 namespace Romd.Infrastructure.Storage;
 
-internal readonly record struct ReadAdmissionSnapshot(int Active, int Queued, int PeakQueued);
+/// <param name="PeakQueued">Lifetime peak of both queues together.</param>
+/// <param name="PeakQueuedPerLane">Lifetime peak of either queue alone, which <c>maximumQueued</c> bounds.</param>
+internal readonly record struct ReadAdmissionSnapshot(int Active, int InteractiveQueued, int BulkQueued, int PeakQueued,
+    int PeakQueuedPerLane)
+{
+    internal int Queued => InteractiveQueued + BulkQueued;
+}
 
-/// <summary>One bounded FIFO for every decoded reader; a returned lease transfers its slot to the oldest waiter.</summary>
+/// <summary>
+///     One bounded admission for every decoded reader; a returned lease transfers its slot to the oldest eligible waiter.
+///     Interactive reads queue FIFO and may use every slot. Bulk reads queue FIFO in their own lane, hold at most
+///     <c>maximumConcurrent - interactiveReserve</c> slots and receive a slot only while no interactive read waits.
+/// </summary>
 internal sealed class ReadDecoderAdmission : IDisposable
 {
     private readonly object _gate = new();
     private readonly int _maximumConcurrent;
+    private readonly int _maximumBulk;
     private readonly int _maximumQueued;
-    private readonly LinkedList<Waiter> _waiting = [];
+    private readonly LinkedList<Waiter> _interactive = [];
+    private readonly LinkedList<Waiter> _bulk = [];
     private int _active;
+    private int _activeBulk;
     private int _peakQueued;
+    private int _peakQueuedPerLane;
     private bool _disposed;
 
-    internal ReadDecoderAdmission(int maximumConcurrent, int maximumQueued)
+    /// <param name="maximumQueued">The waiter bound of each lane, so waiting bulk transfers never refuse an interactive read.</param>
+    internal ReadDecoderAdmission(int maximumConcurrent, int maximumQueued, int interactiveReserve)
     {
         _maximumConcurrent = maximumConcurrent;
         _maximumQueued = maximumQueued;
+        _maximumBulk = maximumConcurrent - interactiveReserve;
     }
 
-    internal ValueTask<Lease> EnterAsync(TimeSpan timeout, CancellationToken ct)
+    internal ValueTask<Lease> EnterAsync(RomReadDemand demand, TimeSpan timeout, CancellationToken ct)
     {
+        bool bulk = demand == RomReadDemand.Bulk;
         Waiter waiter;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             ct.ThrowIfCancellationRequested();
-            if (_active < _maximumConcurrent && _waiting.Count == 0)
-            {
-                _active++;
-                return ValueTask.FromResult(new Lease(this));
-            }
-            if (timeout == TimeSpan.Zero || _waiting.Count >= _maximumQueued)
+            var lane = bulk ? _bulk : _interactive;
+            if (lane.Count == 0 && CanGrant(bulk))
+                return ValueTask.FromResult(Grant(bulk));
+            if (timeout == TimeSpan.Zero || lane.Count >= _maximumQueued)
                 throw CapacityUnavailable();
-            waiter = new Waiter();
-            waiter.Node = _waiting.AddLast(waiter);
-            _peakQueued = Math.Max(_peakQueued, _waiting.Count);
+            waiter = new Waiter(bulk);
+            waiter.Node = lane.AddLast(waiter);
+            _peakQueued = Math.Max(_peakQueued, _interactive.Count + _bulk.Count);
+            _peakQueuedPerLane = Math.Max(_peakQueuedPerLane, lane.Count);
         }
         return WaitAsync(waiter, timeout, ct);
+    }
+
+    // Bulk never takes a reserved slot or a slot an interactive waiter is owed.
+    private bool CanGrant(bool bulk) =>
+        _active < _maximumConcurrent && (!bulk || (_activeBulk < _maximumBulk && _interactive.Count == 0));
+
+    private Lease Grant(bool bulk)
+    {
+        _active++;
+        if (bulk)
+            _activeBulk++;
+        return new Lease(this, bulk);
+    }
+
+    private void GrantWaiters()
+    {
+        while (!_disposed && (_interactive.First ?? _bulk.First) is { } next && CanGrant(next.Value.Bulk))
+        {
+            next.List!.Remove(next);
+            next.Value.Completion.SetResult(Grant(next.Value.Bulk));
+        }
     }
 
     private async ValueTask<Lease> WaitAsync(Waiter waiter, TimeSpan timeout, CancellationToken ct)
@@ -53,10 +90,11 @@ internal sealed class ReadDecoderAdmission : IDisposable
             Lease? granted = null;
             lock (_gate)
             {
-                if (waiter.Node!.List is not null)
+                if (waiter.Node!.List is { } lane)
                 {
-                    _waiting.Remove(waiter.Node);
+                    lane.Remove(waiter.Node);
                     waiter.Completion.TrySetCanceled();
+                    GrantWaiters();
                 }
                 else if (waiter.Completion.Task.IsCompletedSuccessfully)
                 {
@@ -79,22 +117,19 @@ internal sealed class ReadDecoderAdmission : IDisposable
     internal ReadAdmissionSnapshot Observe()
     {
         lock (_gate)
-            return new(_active, _waiting.Count, _peakQueued);
+            return new(_active, _interactive.Count, _bulk.Count, _peakQueued, _peakQueuedPerLane);
     }
 
-    private void Release()
+    private void Release(bool bulk)
     {
         lock (_gate)
         {
             _active--;
-            if (_active < 0)
+            if (bulk)
+                _activeBulk--;
+            if (_active < 0 || _activeBulk < 0)
                 throw new InvalidOperationException("Decoded reader capacity was returned twice.");
-            if (!_disposed && _waiting.First is { } next)
-            {
-                _waiting.RemoveFirst();
-                _active++;
-                next.Value.Completion.SetResult(new Lease(this));
-            }
+            GrantWaiters();
         }
     }
 
@@ -105,29 +140,32 @@ internal sealed class ReadDecoderAdmission : IDisposable
             if (_disposed)
                 return;
             _disposed = true;
-            while (_waiting.First is { } waiter)
-            {
-                _waiting.RemoveFirst();
-                waiter.Value.Completion.SetException(new ObjectDisposedException(nameof(RomRepresentationDecoder)));
-            }
+            foreach (var lane in (LinkedList<Waiter>[])[_interactive, _bulk])
+                while (lane.First is { } waiter)
+                {
+                    lane.RemoveFirst();
+                    waiter.Value.Completion.SetException(new ObjectDisposedException(nameof(RomRepresentationDecoder)));
+                }
         }
     }
 
     private static ResourceCapacityException CapacityUnavailable() =>
         new("Media read capacity is occupied; retry later.");
 
-    private sealed class Waiter
+    private sealed class Waiter(bool bulk)
     {
+        internal bool Bulk { get; } = bulk;
         internal LinkedListNode<Waiter>? Node;
         internal TaskCompletionSource<Lease> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     internal sealed class Lease : IDisposable
     {
+        private readonly bool _bulk;
         private ReadDecoderAdmission? _owner;
 
-        internal Lease(ReadDecoderAdmission owner) => _owner = owner;
+        internal Lease(ReadDecoderAdmission owner, bool bulk) => (_owner, _bulk) = (owner, bulk);
 
-        public void Dispose() => Interlocked.Exchange(ref _owner, null)?.Release();
+        public void Dispose() => Interlocked.Exchange(ref _owner, null)?.Release(_bulk);
     }
 }

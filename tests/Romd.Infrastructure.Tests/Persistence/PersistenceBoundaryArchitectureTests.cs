@@ -96,6 +96,9 @@ public sealed class PersistenceBoundaryArchitectureTests
     [
         // Parameterized atomic upsert prevents competing first settings saves from racing on UserId.
         Sql(Persistence + "Identity/ConsumerUserSettingsStore.cs", "ConsumerUserSettingsStore", "SaveSettingsAsync", "ExecuteSqlInterpolatedAsync"),
+        // Profile mutations use one PostgreSQL compare-and-set upsert and shared/exclusive catalog locks.
+        Sql(Persistence + "Profiles/ConsumerProfileStore.cs", "ConsumerProfileStore", "StageSaveAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Profiles/ProfileAppearanceReader.cs", "ProfileAppearanceReader", "AcquireCatalogLockAsync", "ExecuteSqlInterpolatedAsync", 2),
         // Reviewed run projection: parameterized continuation traversal and shared recorded predicates for pages,
         // retry membership and counts. Counts and the Review page compose EF-generated assessment SQL as one
         // command. Filters come from a closed vocabulary; no user text is composed.
@@ -153,6 +156,10 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireAsync", "ExecuteSqlAsync"),
         // Consumer play writes hold a shared topology fence through authorization and commit.
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireSharedAsync", "ExecuteSqlAsync"),
+        // Parameterized transaction-local lock_timeout that bounds a request's wait for the topology fence, then
+        // restores the lock_timeout it read before the wait.
+        Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireWithinAsync", "SqlQuery"),
+        Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireWithinAsync", "ExecuteSqlAsync", 2),
         // Parameterized collection row lock serializes item mutations before membership is read.
         Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "LockForItemMutationStagedAsync", "SqlQuery"),
         // Parameterized visible-job root lock revalidates cancellation under the caller's transaction.
@@ -198,6 +205,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/LibraryRepository.cs", "LibraryRepository", "FlagPublicationRequestAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/LibraryRepository.cs", "LibraryRepository", "MarkPlatformChangedAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/TrackingLibraryInvalidation.cs", "TrackingLibraryInvalidation", "ApplyAsync", "SqlQueryRaw"),
+        // Parameterized conditional insert locks a reusable pending signal with SKIP LOCKED until the caller commits.
+        Sql(Persistence + "Realtime/AdminRealtimeSignalCoalescing.cs", "AdminRealtimeSignalCoalescing", "StageAsync", "ExecuteSqlInterpolatedAsync"),
         // Serializes per-account VFS credential changes and enforces the active-connection cap.
         Sql(Persistence + "Identity/VfsConnectionStore.cs", "VfsConnectionStore", "LockUserAsync", "ExecuteSqlInterpolatedAsync"),
         // Local operator admission checks the connected runtime role; no provisioning credential is used.

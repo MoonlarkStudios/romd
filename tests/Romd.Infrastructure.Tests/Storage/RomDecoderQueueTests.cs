@@ -313,6 +313,186 @@ public sealed class RomDecoderQueueTests
         refused.Disposals.ShouldBe(1);
     }
 
+    [Fact]
+    public async Task DecodeAsync_DefaultLimitsWithFourBulkOpens_AdmitsInteractiveImmediately()
+    {
+        await using var decoder = new RomRepresentationDecoder(new RomMediaAdapterRegistry(new Adapter()), new());
+        using var cancellation = new CancellationTokenSource();
+        var bulk = Enumerable.Range(0, 4).Select(_ => decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(),
+            cancellation.Token, demand: RomReadDemand.Bulk)).ToArray();
+        try
+        {
+            foreach (var admitted in bulk.Take(3))
+                await admitted.WaitAsync(TimeSpan.FromSeconds(5));
+            bulk[3].IsCompleted.ShouldBeFalse("bulk transfers must never hold the interactive reserve");
+            var interactive = await decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(),
+                admissionTimeout: TimeSpan.Zero);
+            await interactive.DisposeAsync();
+            bulk[3].IsCompleted.ShouldBeFalse("a returned interactive slot stays reserved");
+            await (await bulk[0]).DisposeAsync();
+            await using var fourth = await bulk[3].WaitAsync(TimeSpan.FromSeconds(5));
+            fourth.Length.ShouldBe(4);
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+            foreach (var open in bulk)
+                await JoinAsync(open);
+        }
+    }
+
+    [Fact]
+    public async Task DecodeAsync_BulkOpenOverTheCap_RefusesWithCapacityErrorWhileInteractiveIsAdmitted()
+    {
+        await using var decoder = new RomRepresentationDecoder(new RomMediaAdapterRegistry(new Adapter()), new());
+        var held = new List<IRandomAccessContent>();
+        try
+        {
+            for (int index = 0; index < 3; index++)
+                held.Add(await decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(), demand: RomReadDemand.Bulk));
+            var refused = new Source();
+            await Should.ThrowAsync<ResourceCapacityException>(() => decoder.DecodeAsync(RomRepresentationEncoding.Rvz, refused,
+                admissionTimeout: TimeSpan.FromMilliseconds(25), demand: RomReadDemand.Bulk));
+            refused.Disposals.ShouldBe(1);
+            await using (await decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(), admissionTimeout: TimeSpan.Zero))
+            { }
+            await held[0].DisposeAsync();
+            held[0] = await decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(), admissionTimeout: TimeSpan.Zero,
+                demand: RomReadDemand.Bulk);
+        }
+        finally
+        {
+            foreach (var lease in held)
+                await lease.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task DecodeAsync_ReturnedSlot_GoesToInteractiveWaiterBeforeOlderBulkWaiter()
+    {
+        await using var decoder = new RomRepresentationDecoder(new RomMediaAdapterRegistry(new Adapter()),
+            new() { MaxConcurrent = 2, InteractiveReserve = 0, MaxIdle = 0 });
+        await using var bulkHeld = await decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(), demand: RomReadDemand.Bulk);
+        await using var interactiveHeld = await decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source());
+        using var cancellation = new CancellationTokenSource();
+        var bulkWaiter = decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(), cancellation.Token,
+            demand: RomReadDemand.Bulk);
+        var interactiveWaiter = decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(), cancellation.Token);
+        try
+        {
+            await interactiveHeld.DisposeAsync();
+            await using var interactiveLease = await interactiveWaiter.WaitAsync(TimeSpan.FromSeconds(5));
+            bulkWaiter.IsCompleted.ShouldBeFalse();
+            await interactiveLease.DisposeAsync();
+            await using var bulkLease = await bulkWaiter.WaitAsync(TimeSpan.FromSeconds(5));
+            bulkLease.Length.ShouldBe(4);
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+            await JoinAsync(bulkWaiter);
+            await JoinAsync(interactiveWaiter);
+        }
+    }
+
+    [Fact]
+    public async Task DecodeAsync_BulkQueueFull_StillQueuesInteractiveRead()
+    {
+        await using var decoder = new RomRepresentationDecoder(new RomMediaAdapterRegistry(new Adapter()),
+            new() { MaxQueued = 1, MaxIdle = 0 });
+        var held = new List<IRandomAccessContent>();
+        using var cancellation = new CancellationTokenSource();
+        Task<IRandomAccessContent>? bulkWaiter = null, interactiveWaiter = null;
+        try
+        {
+            for (int index = 0; index < 3; index++)
+                held.Add(await decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(), demand: RomReadDemand.Bulk));
+            held.Add(await decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source()));
+            bulkWaiter = decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(), cancellation.Token, demand: RomReadDemand.Bulk);
+            await Should.ThrowAsync<ResourceCapacityException>(() => decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(),
+                demand: RomReadDemand.Bulk));
+            interactiveWaiter = decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(), cancellation.Token);
+            interactiveWaiter.IsCompleted.ShouldBeFalse("waiting bulk transfers must not exhaust the interactive queue");
+            await held[3].DisposeAsync();
+            await using var interactiveLease = await interactiveWaiter.WaitAsync(TimeSpan.FromSeconds(5));
+            bulkWaiter.IsCompleted.ShouldBeFalse();
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+            foreach (var lease in held)
+                await lease.DisposeAsync();
+            if (bulkWaiter is not null)
+                await JoinAsync(bulkWaiter);
+            if (interactiveWaiter is not null)
+                await JoinAsync(interactiveWaiter);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DecodeAsync_BulkOpenOrDisposalFails_ReturnsTheBulkSlot(bool disposal)
+    {
+        var adapter = new Adapter();
+        await using var decoder = new RomRepresentationDecoder(new RomMediaAdapterRegistry(adapter), new() { MaxIdle = 0 });
+        var held = new List<IRandomAccessContent>();
+        try
+        {
+            for (int index = 0; index < 2; index++)
+                held.Add(await decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(), demand: RomReadDemand.Bulk));
+            var failedSource = new Source { FailDispose = disposal };
+            if (disposal)
+            {
+                var failing = await decoder.DecodeAsync(RomRepresentationEncoding.Rvz, failedSource, demand: RomReadDemand.Bulk);
+                await Should.ThrowAsync<IOException>(() => failing.DisposeAsync().AsTask());
+            }
+            else
+            {
+                adapter.FailNextOpen = 1;
+                await Should.ThrowAsync<InvalidDataException>(() => decoder.DecodeAsync(RomRepresentationEncoding.Rvz, failedSource,
+                    demand: RomReadDemand.Bulk));
+            }
+            failedSource.Disposals.ShouldBe(1);
+            held.Add(await decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(), admissionTimeout: TimeSpan.Zero,
+                demand: RomReadDemand.Bulk));
+            await Should.ThrowAsync<ResourceCapacityException>(() => decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(),
+                admissionTimeout: TimeSpan.Zero, demand: RomReadDemand.Bulk));
+        }
+        finally
+        {
+            foreach (var lease in held)
+                await lease.DisposeAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    public async Task DecodeAsync_SingleSlotWithoutReserve_AdmitsBulkUnderTheSharedBudget(int? reserve)
+    {
+        await using var decoder = new RomRepresentationDecoder(new RomMediaAdapterRegistry(new Adapter()),
+            new() { MaxConcurrent = 1, InteractiveReserve = reserve, MaxIdle = 0 });
+        await using (await decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(), admissionTimeout: TimeSpan.Zero,
+            demand: RomReadDemand.Bulk))
+        {
+            await Should.ThrowAsync<ResourceCapacityException>(() => decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(),
+                admissionTimeout: TimeSpan.Zero));
+        }
+        await using var interactive = await decoder.DecodeAsync(RomRepresentationEncoding.Rvz, new Source(),
+            admissionTimeout: TimeSpan.Zero);
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(4, 4)]
+    [InlineData(4, -1)]
+    public void Constructor_InteractiveReserveOutsideSharedBudget_Refuses(int concurrent, int reserve)
+    {
+        Should.Throw<InvalidOperationException>(() => new RomRepresentationDecoder(new RomMediaAdapterRegistry(new Adapter()),
+            new() { MaxConcurrent = concurrent, InteractiveReserve = reserve, MaxIdle = 0 }));
+    }
+
     private static async Task JoinAsync(Task<IRandomAccessContent> task)
     {
         try

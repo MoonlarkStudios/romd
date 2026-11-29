@@ -39,10 +39,10 @@ public sealed class DatCatalogPayloadAssertionProvider(RomdDbContext context)
             return ImmutableArray<CatalogPayloadAssertion>.Empty;
         }
 
-        var ids = sourceEntryIds.Distinct().ToList();
+        int[] ids = [.. sourceEntryIds.Distinct()];
         var assertedEntryIds = await (
                 from game in context.DatGames.AsNoTracking()
-                    .Where(IntegerKeyPredicate.Create<DatGameEntity>(ids, row => row.SourceEntryId))
+                    .Where(row => ids.Contains(row.SourceEntryId))
                 join entry in context.SourceEntries.AsNoTracking()
                     on game.SourceEntryId equals entry.Id
                 join source in context.CatalogSources.AsNoTracking()
@@ -60,9 +60,7 @@ public sealed class DatCatalogPayloadAssertionProvider(RomdDbContext context)
 
         var assertedTitles = await context.TitleSourceLinks
             .AsNoTracking()
-            .Where(IntegerKeyPredicate.Create<TitleSourceLinkEntity>(
-                assertedEntryIds,
-                link => link.SourceEntryId))
+            .Where(link => assertedEntryIds.Contains(link.SourceEntryId))
             .ToDictionaryAsync(link => link.SourceEntryId, link => link.TitleId, cancellationToken);
 
         return assertedEntryIds

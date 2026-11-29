@@ -131,7 +131,7 @@ public sealed class IssueConsumerDiscSetManifestCommandHandler(ICurrentUser curr
                 if (descriptorFiles.Length != 1 || descriptorFiles[0].SizeBytes > ConsumerDerivedDescriptors.MaximumBytes)
                     return Conflict("Descriptor", "A single bounded CUE descriptor is required.");
                 var cue = descriptorFiles[0];
-                await using var stream = cue.Source is FileSource.Original original ? await reader.OpenAsync(original.Target, ct) : await artifacts.ResolveAsync(cue.Sha256, ct);
+                await using var stream = cue.Source is FileSource.Original original ? await reader.OpenAsync(original.Target, ct, demand: RomReadDemand.Interactive) : await artifacts.ResolveAsync(cue.Sha256, ct);
                 if (stream is null)
                     return Conflict("Descriptor", "CUE descriptor is unavailable.");
                 using var buffer = new MemoryStream();

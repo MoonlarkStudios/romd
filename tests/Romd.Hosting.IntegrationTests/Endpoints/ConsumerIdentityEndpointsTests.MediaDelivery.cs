@@ -405,11 +405,11 @@ public sealed partial class ConsumerIdentityEndpointsTests
         public bool CanDecode(RomRepresentationEncoding format) => inner.CanDecode(format);
         public async Task<IRandomAccessContent> DecodeAsync(RomRepresentationEncoding format,
             IRandomAccessContent source, CancellationToken ct = default, Sha256? artifact = null,
-            TimeSpan? admissionTimeout = null)
+            TimeSpan? admissionTimeout = null, RomReadDemand demand = RomReadDemand.Interactive)
         {
             counters.Decode();
             return new MediaQualificationCountedContent(
-                await inner.DecodeAsync(format, source, ct, artifact, admissionTimeout), counters, decoded: true);
+                await inner.DecodeAsync(format, source, ct, artifact, admissionTimeout, demand), counters, decoded: true);
         }
         public async Task<IRandomAccessContent> DecodeAsync(RomRepresentationEncoding format,
             RomArtifactSource source, RomMediaOpenContext context, CancellationToken ct = default)

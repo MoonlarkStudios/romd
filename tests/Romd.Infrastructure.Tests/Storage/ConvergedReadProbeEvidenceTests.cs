@@ -947,7 +947,8 @@ public sealed class ConvergedReadProbeEvidenceTests
         public int DisposedCount => _leases.Count(lease => lease.Disposed);
         public bool CanDecode(RomRepresentationEncoding format) => format != RomRepresentationEncoding.Chd;
         public async Task<IRandomAccessContent> DecodeAsync(RomRepresentationEncoding format, IRandomAccessContent source,
-            CancellationToken ct = default, Sha256? artifact = null, TimeSpan? admissionTimeout = null)
+            CancellationToken ct = default, Sha256? artifact = null, TimeSpan? admissionTimeout = null,
+            RomReadDemand demand = RomReadDemand.Interactive)
         {
             ObserveAdmission();
             int attempt = ++_attempts;
@@ -971,7 +972,8 @@ public sealed class ConvergedReadProbeEvidenceTests
             RomMediaOpenContext context, CancellationToken ct = default)
         {
             await using (source)
-                return await DecodeAsync(format, await source.OpenRandomAccessAsync(ct), ct, context.Artifact, context.AdmissionTimeout);
+                return await DecodeAsync(format, await source.OpenRandomAccessAsync(ct), ct, context.Artifact, context.AdmissionTimeout,
+                    context.Demand);
         }
         public async ValueTask DisposeAsync()
         {

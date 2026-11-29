@@ -401,7 +401,9 @@ transaction; no catalog rebuild or stored-file deletion happens in the request.
 `CatalogProjectionRecoveryDispatcher` runs only in `Romd.Worker.Host`; it
 rebuilds Dirty/Failed platform projections at least once (Clean state commits
 atomically with the rebuilt rows) and flags affected libraries after each
-successful rebuild. Library materialization execution is gated while any dependent
+successful rebuild. It retries a Failed platform after a backoff from its
+recorded failure time that doubles from 30 seconds to at most one hour with each
+consecutive failure; a Dirty platform is rebuilt on the next 30-second pass. Library materialization execution is gated while any dependent
 platform projection is non-Clean, so a stale catalog is never materialized. An admin
 refreshes the flagged library after the projection returns to Clean. Orphaned stored files left behind by a
 deleted DAT are reclaimed by the recurring unreferenced-file cleanup.

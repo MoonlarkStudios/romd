@@ -1,3 +1,6 @@
+using Romd.Admin.Application.Profiles;
+using Romd.Consumer.Application.Profiles;
+using Romd.Persistence.Profiles;
 using Romd.Admin.Application.ConsumerApps;
 // src/Romd.Infrastructure/DependencyInjection.cs
 
@@ -267,7 +270,8 @@ public static class DependencyInjection
         services.AddScoped<IDerivedDescriptorReader, DerivedDescriptorReader>();
         services.AddScoped<IRomCdArchiveDownloadCatalog, RomCdArchiveDownloadCatalog>();
         services.AddScoped<IRomCdArchiveDownloadReader, RomCdArchiveDownloadReader>();
-        services.AddRomdMediaReads();
+        // Admin and worker decode only bulk transfers (downloads, exports, reconciliation), so no slot is reserved by default.
+        services.AddRomdMediaReads(servesInteractiveReads: false);
         services.AddSingleton<IFileSystem, FileSystem>();
         services.AddSingleton(sp =>
         {
@@ -401,13 +405,14 @@ public static class DependencyInjection
         return services;
     }
 
-    private static IServiceCollection AddRomdMediaReads(this IServiceCollection services)
+    private static IServiceCollection AddRomdMediaReads(this IServiceCollection services, bool servesInteractiveReads)
     {
         services.TryAddSingleton(sp =>
         {
             var limits = new ReadDecoderOptions();
             sp.GetService<IConfiguration>()?.GetSection("Romd:MediaRead").Bind(limits);
             limits.Validate();
+            limits.ResolveHostInteractiveReserve(servesInteractiveReads);
             return limits;
         });
         services.TryAddSingleton(sp => new MediaBlockCache(sp.GetRequiredService<ReadDecoderOptions>().CacheBytes));
@@ -439,7 +444,8 @@ public static class DependencyInjection
         services.AddScoped<IDerivedDescriptorReader, DerivedDescriptorReader>();
         services.AddScoped<IRomCdArchiveDownloadCatalog, RomCdArchiveDownloadCatalog>();
         services.AddScoped<IRomCdArchiveDownloadReader, RomCdArchiveDownloadReader>();
-        services.AddRomdMediaReads();
+        // The consumer host maps VFS, whose range reads keep the default interactive reserve from bulk transfers.
+        services.AddRomdMediaReads(servesInteractiveReads: true);
         services.AddScoped<IConsumerDerivedDescriptorSource, ConsumerDerivedDescriptorSource>();
         services.AddScoped<IConsumerVfsContentResolver, ConsumerVfsContentResolver>();
         services.AddScoped<IConsumerContentArtifactResolver, ConsumerContentArtifactResolver>();
@@ -1065,6 +1071,7 @@ public static class DependencyInjection
     private static IServiceCollection AddRomdPersistenceRepositories(this IServiceCollection services)
     {
         services.AddScoped<ISignInMessageStore, Romd.Persistence.Identity.SignInMessageStore>();
+        services.AddScoped<IAdminProfileAppearanceStore, AdminProfileAppearanceStore>();
         services.AddScoped<JobDispatchRepository>();
         services.AddScoped<JobDispatchService>();
         services.TryAddSingleton(new JobExecutionClaimOptions());
@@ -1180,6 +1187,7 @@ public static class DependencyInjection
         services.AddScoped<ConsumerAccountService>();
         services.AddScoped<IConsumerPasswordChanger>(sp => sp.GetRequiredService<ConsumerAccountService>());
         services.AddScoped<IConsumerUserSettingsStore, Romd.Persistence.Identity.ConsumerUserSettingsStore>();
+        services.AddScoped<IConsumerProfileStore, ConsumerProfileStore>();
         services.AddScoped<IConsumerTaxonomyKeys, ConsumerTaxonomyKeys>();
         services.AddScoped<IPlatformFieldDefaultRepository, PlatformFieldDefaultRepository>();
         services.AddScoped<AdminRealtimeOutbox>();
@@ -1241,6 +1249,7 @@ public static class DependencyInjection
         services.AddScoped<ConsumerAccountService>();
         services.AddScoped<IConsumerPasswordChanger>(sp => sp.GetRequiredService<ConsumerAccountService>());
         services.AddScoped<IConsumerUserSettingsStore, Romd.Persistence.Identity.ConsumerUserSettingsStore>();
+        services.AddScoped<IConsumerProfileStore, ConsumerProfileStore>();
         services.AddScoped<IConsumerTaxonomyKeys, ConsumerTaxonomyKeys>();
         services.AddScoped<IPlayActivityRepository, PlayActivityRepository>();
         services.AddScoped<IPlayActivityUnitOfWork, PlayActivityUnitOfWork>();

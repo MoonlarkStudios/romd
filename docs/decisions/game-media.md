@@ -235,9 +235,13 @@ row for another decoder never overwrites the row used by an existing host:
 - Decoded readers are pooled per host under bounded admission, with a shared,
   byte-budgeted block cache keyed by artifact SHA-256. Cached images and blocks
   carry no authorization decision. A failed read discards its pooled image.
-- When read capacity is full, interactive reads (VFS, consumer content, admin
-  downloads and single-file tickets) join a bounded FIFO, waiting up to 5 seconds
-  by default. A full queue or expired admission wait returns `503` with `Retry-After`. Archive
+- Whole-file transfers (consumer content, admin downloads, single-file tickets,
+  archive and disc-set entries) are bulk reads that never hold the read capacity
+  reserved for interactive reads such as VFS ranges, because a slow client holds
+  its slot for the whole transfer and would otherwise starve range reads. When
+  their capacity is full, reads join a bounded queue, waiting up to 5 seconds by
+  default, and a waiting interactive read is served before a waiting bulk read.
+  A full queue or expired admission wait returns `503` with `Retry-After`. Archive
   exports wait a bounded time per file and honor cancellation.
 - Every `original` read of an encoded ROM decodes, so read capacity is sized and
   qualified for fully converged libraries. Stored-format and derived-format reads

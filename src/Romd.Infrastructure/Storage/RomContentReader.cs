@@ -32,20 +32,21 @@ public sealed class RomContentReader : IRomContentReader
     public async Task<Stream?> OpenAsync(Sha256 contentSha256, CancellationToken ct = default)
     {
         var content = await _catalog.FindAsync(contentSha256, ct);
-        return content is null ? null : await OpenLogicalAsync(content, ct);
+        return content is null ? null : await OpenLogicalAsync(content, RomReadDemand.Interactive, ct);
     }
 
     public async Task<Stream?> OpenAsync(RomDeliveryTarget target, CancellationToken ct = default,
-        TimeSpan? admissionTimeout = null)
+        TimeSpan? admissionTimeout = null, RomReadDemand demand = RomReadDemand.Bulk)
     {
-        var stream = await OpenTargetAsync(target, ct, admissionTimeout);
+        var stream = await OpenTargetAsync(target, demand, ct, admissionTimeout);
         return stream is null ? null : new HashVerifyingStream(stream, StorageKey.FromHash(target.Sha256));
     }
 
     public Task<Stream?> OpenSeekableAsync(RomDeliveryTarget target, CancellationToken ct = default) =>
-        OpenTargetAsync(target, ct, null);
+        OpenTargetAsync(target, RomReadDemand.Interactive, ct, null);
 
-    private async Task<Stream?> OpenTargetAsync(RomDeliveryTarget target, CancellationToken ct, TimeSpan? admissionTimeout)
+    private async Task<Stream?> OpenTargetAsync(RomDeliveryTarget target, RomReadDemand demand, CancellationToken ct,
+        TimeSpan? admissionTimeout)
     {
         if (!RomDeliveryTargets.IsValid(target))
             return null;
@@ -73,7 +74,7 @@ public sealed class RomContentReader : IRomContentReader
             }
             else if (target.ReadBinding is not null || target.ArtifactSha256 != current.ArtifactSha256 || target.FileId != current.FileId)
                 return null;
-            stream = await OpenLogicalAsync(current, ct, admissionTimeout);
+            stream = await OpenLogicalAsync(current, demand, ct, admissionTimeout);
         }
         else
         {
@@ -103,7 +104,7 @@ public sealed class RomContentReader : IRomContentReader
         var content = await _catalog.FindByRomIdAsync(romId, ct);
         if (content is null)
             return null;
-        var stream = await OpenLogicalAsync(content, ct, admissionTimeout);
+        var stream = await OpenLogicalAsync(content, RomReadDemand.Bulk, ct, admissionTimeout);
         return stream is null ? null : new HashVerifyingStream(stream, StorageKey.FromHash(content.ContentSha256));
     }
 
@@ -112,7 +113,8 @@ public sealed class RomContentReader : IRomContentReader
         throw new NotSupportedException($"Unsupported ROM representation: {encoding}.");
 
     /// <summary>Project this exact already-bound descriptor; worker source pins may retain a non-preferred output.</summary>
-    internal async Task<Stream?> OpenLogicalAsync(RomContentDescriptor content, CancellationToken ct, TimeSpan? admissionTimeout = null)
+    internal async Task<Stream?> OpenLogicalAsync(RomContentDescriptor content, RomReadDemand demand, CancellationToken ct,
+        TimeSpan? admissionTimeout = null)
     {
         // Refusing an encoding the decoder cannot read leaves storage and that encoding's admission untouched.
         if (!_decoder.CanDecode(content.Encoding))
@@ -126,7 +128,7 @@ public sealed class RomContentReader : IRomContentReader
             if (raw is null)
                 return null;
             var projected = await _decoder.DecodeAsync(RomRepresentationEncoding.Chd, RomArtifactSource.FromSynchronousRaw(raw),
-                RomMediaOpenContext.ForCd(content.ArtifactSha256, member, admissionTimeout), ct);
+                RomMediaOpenContext.ForCd(content.ArtifactSha256, member, admissionTimeout, demand), ct);
             if (projected.Length != content.ContentSize)
             { await projected.DisposeAsync(); throw new InvalidDataException("CD member length disagrees with logical metadata."); }
             return projected.AsStream();
@@ -140,8 +142,8 @@ public sealed class RomContentReader : IRomContentReader
             return null;
 
         var decoded = admitted.Access == RomArtifactAccess.SynchronousRaw
-            ? await DecodeSynchronousRawAsync(content, admitted, ct, admissionTimeout)
-            : await DecodeRandomAccessAsync(content, ct, admissionTimeout);
+            ? await DecodeSynchronousRawAsync(content, admitted, demand, ct, admissionTimeout)
+            : await DecodeRandomAccessAsync(content, demand, ct, admissionTimeout);
         if (decoded is null)
             return null;
         if (decoded.Length != content.ContentSize)
@@ -152,8 +154,8 @@ public sealed class RomContentReader : IRomContentReader
         return decoded.AsStream();
     }
 
-    private async Task<IRandomAccessContent?> DecodeRandomAccessAsync(RomContentDescriptor content, CancellationToken ct,
-        TimeSpan? admissionTimeout)
+    private async Task<IRandomAccessContent?> DecodeRandomAccessAsync(RomContentDescriptor content, RomReadDemand demand,
+        CancellationToken ct, TimeSpan? admissionTimeout)
     {
         var reader = await _cas.OpenRandomAccessAsync(StorageKey.FromHash(content.ArtifactSha256), ct);
         if (reader is null)
@@ -165,12 +167,12 @@ public sealed class RomContentReader : IRomContentReader
         }
 
         // Decoder owns the source even if construction fails.
-        return await _decoder.DecodeAsync(content.Encoding, reader, ct, content.ArtifactSha256, admissionTimeout);
+        return await _decoder.DecodeAsync(content.Encoding, reader, ct, content.ArtifactSha256, admissionTimeout, demand);
     }
 
     // A synchronous raw snapshot never converts, so this read cannot fall back to compressed random access.
     private async Task<IRandomAccessContent?> DecodeSynchronousRawAsync(RomContentDescriptor content,
-        RomOriginalReadDecision admitted, CancellationToken ct, TimeSpan? admissionTimeout)
+        RomOriginalReadDecision admitted, RomReadDemand demand, CancellationToken ct, TimeSpan? admissionTimeout)
     {
         ct.ThrowIfCancellationRequested();
         var source = _cas.OpenSynchronousRaw(StorageKey.FromHash(content.ArtifactSha256));
@@ -185,6 +187,6 @@ public sealed class RomContentReader : IRomContentReader
         catch { source.Dispose(); throw; }
         // The decoder owns this raw snapshot, including on refused admission or failed open.
         return await _decoder.DecodeAsync(content.Encoding, RomArtifactSource.FromSynchronousRaw(source),
-            new RomMediaOpenContext(content.ArtifactSha256, admitted.ChdEvidence, admissionTimeout), ct);
+            new RomMediaOpenContext(content.ArtifactSha256, admitted.ChdEvidence, admissionTimeout, demand), ct);
     }
 }

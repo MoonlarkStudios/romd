@@ -62,6 +62,18 @@ export type AdminDownloadTicket = {
     expiresAt: string;
 };
 
+export type AdminProfileAppearance = {
+    options: Array<AdminProfileOption>;
+    defaults: ProfileAppearanceDefaults;
+    starterPacks: Array<ProfileStarterPack>;
+};
+
+export type AdminProfileOption = {
+    option: ProfileAppearanceOption;
+    state: ProfileOptionState;
+    revision: string;
+};
+
 export type AliasResource = {
     ownership: string;
     id: string;
@@ -489,6 +501,13 @@ export type CreateManagedSystemRequest = {
     generation?: null | number;
     releaseYear?: null | number;
     nameAliases?: null | Array<string>;
+};
+
+export type CreateProfileOptionRequest = {
+    kind: null | ProfileOptionKind;
+    name: string;
+    color?: null | string;
+    assetHash?: null | string;
 };
 
 export type CreateSystem = {
@@ -2009,6 +2028,41 @@ export type ProblemDetails = {
     traceId: string;
 };
 
+export type ProfileAppearanceDefaults = {
+    revision: string;
+    look: ProfileAppearanceLook;
+};
+
+export type ProfileAppearanceLook = {
+    avatar: ProfileAppearanceOption;
+    accent: ProfileAppearanceOption;
+    backdrop: ProfileAppearanceOption;
+};
+
+export type ProfileAppearanceOption = {
+    id: string;
+    kind: ProfileOptionKind;
+    name: string;
+    builtInKey: null | string;
+    color: null | string;
+    assetHash: null | string;
+};
+
+export type ProfileAppearanceSelection = {
+    avatarId: string;
+    accentId: string;
+    backdropId: string;
+};
+
+export type ProfileOptionKind = 'Avatar' | 'Accent' | 'Backdrop';
+
+export type ProfileOptionState = 'Draft' | 'Published' | 'Retired';
+
+export type ProfileStarterPack = {
+    name: string;
+    look: ProfileAppearanceSelection;
+};
+
 export type ProviderExternalId = {
     provider: string;
     externalId: string;
@@ -2874,6 +2928,10 @@ export type UpdateLibraryRequest = {
     name: string;
     configuration?: null | LibraryConfiguration;
     isDefault?: null | boolean;
+};
+
+export type UpdateProfileOptionRequest = {
+    state: null | ProfileOptionState;
 };
 
 export type UpdateSteamGridDbSettingsRequest = {
@@ -7768,6 +7826,10 @@ export type MergeTitlesErrors = {
      * Precondition Required
      */
     428: ProblemDetails;
+    /**
+     * Service Unavailable
+     */
+    503: ProblemDetails;
 };
 
 export type MergeTitlesError = MergeTitlesErrors[keyof MergeTitlesErrors];
@@ -10776,6 +10838,204 @@ export type ReplaceSignInMessageResponses = {
 };
 
 export type ReplaceSignInMessageResponse = ReplaceSignInMessageResponses[keyof ReplaceSignInMessageResponses];
+
+export type GetAdminProfileAppearanceData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/server/profile-appearance';
+};
+
+export type GetAdminProfileAppearanceErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+};
+
+export type GetAdminProfileAppearanceError = GetAdminProfileAppearanceErrors[keyof GetAdminProfileAppearanceErrors];
+
+export type GetAdminProfileAppearanceResponses = {
+    /**
+     * OK
+     */
+    200: AdminProfileAppearance;
+};
+
+export type GetAdminProfileAppearanceResponse = GetAdminProfileAppearanceResponses[keyof GetAdminProfileAppearanceResponses];
+
+export type GetProfileAppearanceOptionData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/server/profile-appearance/options/{id}';
+};
+
+export type GetProfileAppearanceOptionErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type GetProfileAppearanceOptionError = GetProfileAppearanceOptionErrors[keyof GetProfileAppearanceOptionErrors];
+
+export type GetProfileAppearanceOptionResponses = {
+    /**
+     * OK
+     */
+    200: AdminProfileOption;
+};
+
+export type GetProfileAppearanceOptionResponse = GetProfileAppearanceOptionResponses[keyof GetProfileAppearanceOptionResponses];
+
+export type UpdateProfileAppearanceOptionData = {
+    body: UpdateProfileOptionRequest;
+    headers: {
+        /**
+         * One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.
+         */
+        'If-Match': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/server/profile-appearance/options/{id}';
+};
+
+export type UpdateProfileAppearanceOptionErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+    /**
+     * Precondition Failed
+     */
+    412: ProblemDetails;
+    /**
+     * Precondition Required
+     */
+    428: ProblemDetails;
+};
+
+export type UpdateProfileAppearanceOptionError = UpdateProfileAppearanceOptionErrors[keyof UpdateProfileAppearanceOptionErrors];
+
+export type UpdateProfileAppearanceOptionResponses = {
+    /**
+     * OK
+     */
+    200: AdminProfileOption;
+};
+
+export type UpdateProfileAppearanceOptionResponse = UpdateProfileAppearanceOptionResponses[keyof UpdateProfileAppearanceOptionResponses];
+
+export type CreateProfileAppearanceOptionData = {
+    body: CreateProfileOptionRequest;
+    path?: never;
+    query?: never;
+    url: '/api/server/profile-appearance/options';
+};
+
+export type CreateProfileAppearanceOptionErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type CreateProfileAppearanceOptionError = CreateProfileAppearanceOptionErrors[keyof CreateProfileAppearanceOptionErrors];
+
+export type CreateProfileAppearanceOptionResponses = {
+    /**
+     * Created
+     */
+    201: AdminProfileOption;
+};
+
+export type CreateProfileAppearanceOptionResponse = CreateProfileAppearanceOptionResponses[keyof CreateProfileAppearanceOptionResponses];
+
+export type GetProfileAppearanceDefaultsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/server/profile-appearance/defaults';
+};
+
+export type GetProfileAppearanceDefaultsErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+};
+
+export type GetProfileAppearanceDefaultsError = GetProfileAppearanceDefaultsErrors[keyof GetProfileAppearanceDefaultsErrors];
+
+export type GetProfileAppearanceDefaultsResponses = {
+    /**
+     * OK
+     */
+    200: ProfileAppearanceDefaults;
+};
+
+export type GetProfileAppearanceDefaultsResponse = GetProfileAppearanceDefaultsResponses[keyof GetProfileAppearanceDefaultsResponses];
+
+export type ReplaceProfileAppearanceDefaultsData = {
+    body: ProfileAppearanceSelection;
+    headers: {
+        /**
+         * One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.
+         */
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/server/profile-appearance/defaults';
+};
+
+export type ReplaceProfileAppearanceDefaultsErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Precondition Failed
+     */
+    412: ProblemDetails;
+    /**
+     * Precondition Required
+     */
+    428: ProblemDetails;
+};
+
+export type ReplaceProfileAppearanceDefaultsError = ReplaceProfileAppearanceDefaultsErrors[keyof ReplaceProfileAppearanceDefaultsErrors];
+
+export type ReplaceProfileAppearanceDefaultsResponses = {
+    /**
+     * OK
+     */
+    200: ProfileAppearanceDefaults;
+};
+
+export type ReplaceProfileAppearanceDefaultsResponse = ReplaceProfileAppearanceDefaultsResponses[keyof ReplaceProfileAppearanceDefaultsResponses];
 
 export type GetServerDiagnosticsData = {
     body?: never;

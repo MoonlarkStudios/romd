@@ -1,3 +1,4 @@
+using ErrorOr;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -11,6 +12,7 @@ using Romd.Admin.Application.Titles.Commands.MergeTitles;
 using Romd.Admin.Application.Titles.Enrichment;
 using Romd.Admin.Application.Titles.ReadModels;
 using Romd.Application.Common.Concurrency;
+using Romd.Application.Common.Errors;
 using Romd.Domain.Catalog;
 using Shouldly;
 using Xunit;
@@ -254,6 +256,30 @@ public sealed partial class MergeTitlesCommandHandlerTests
             new MergeTitlesCommand(101, 202, Current, Guid.Empty.ToString()), request.Token);
 
         result.FirstError.Code.ShouldBe(expectedCode);
+    }
+
+    [Fact]
+    public async Task HandleAsync_CatalogUpdateOutlastsTheMergeLockWait_ReturnsRetryableBusy()
+    {
+        var now = new DateTimeOffset(2026, 11, 28, 9, 0, 0, TimeSpan.Zero);
+        var unitOfWork = Substitute.For<IUnitOfWork>();
+        var busy = new CatalogTopologyBusyException(new TimeoutException());
+        unitOfWork.ConflictOf(busy).Returns(TransactionConflict.LockTimeout);
+        var target = NewTitle(202, 7, "Target");
+        var (handler, merge, _) = CreateHandler(NewTitle(101, 7, "Source"), target, unitOfWork, new FixedClock(now));
+        merge.ApplyMergeStagedAsync(target, Arg.Any<Title>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(busy));
+
+        var result = await handler.HandleAsync(new MergeTitlesCommand(101, 202, Current, Guid.Empty.ToString()));
+
+        result.FirstError.Type.ShouldBe((ErrorType)503);
+        result.FirstError.Code.ShouldBe("Catalog.Busy");
+        RetryAfterMetadata.Of(result.FirstError).ShouldBe(now.AddSeconds(30));
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 
     /// <summary>The revision of a title rehydrated without one.</summary>

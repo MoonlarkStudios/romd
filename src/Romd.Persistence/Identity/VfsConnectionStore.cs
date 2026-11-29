@@ -146,8 +146,10 @@ public sealed class VfsConnectionStore : IVfsConnections
             return null;
         var now = clock.GetUtcNow();
         var before = now.AddMinutes(-5);
-        await db.VfsConnections.Where(item => item.Id == id && (item.LastUsedAt == null || item.LastUsedAt < before))
-            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.LastUsedAt, now), ct);
+        // The selected row already shows a recent use; the SQL predicate still guards concurrent authentications.
+        if (match.LastUsedAt is null || match.LastUsedAt < before)
+            await db.VfsConnections.Where(item => item.Id == id && (item.LastUsedAt == null || item.LastUsedAt < before))
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.LastUsedAt, now), ct);
         return new(match.UserId, match.Id, format.Value);
     }
 

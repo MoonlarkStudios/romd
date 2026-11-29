@@ -7,6 +7,7 @@ using Romd.Application.Common.Content;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Ingestion.Classification;
 using Romd.Admin.Application.Ingestion.Extraction;
 using Romd.Admin.Application.Ingestion.Import;
@@ -146,11 +147,20 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                     string manifestPath = ImportManifest.PathForWorkspace(workDirectory);
                     var manifest = job.ImportMove ? await ImportManifest.ReadAsync(manifestPath, token) : null;
                     bool serverMove = manifest is { Version: ImportManifest.CurrentVersion, ServerFolder: true };
+                    int archivesStarted = 0;
+                    var sinceSave = Stopwatch.StartNew();
                     var archiveRoots = await _extraction.ExtractRecursivelyAsync(workDirectory, token, async (path, updateToken) =>
                     {
                         await extractionGate.WaitAsync(updateToken);
                         try
-                        { job.SetCurrentItem(path); await CheckpointExtractionAsync(updateToken); }
+                        {
+                            job.SetCurrentItem(path);
+                            if (++archivesStarted % _progressSaveInterval == 0 || sinceSave.Elapsed >= TimeSpan.FromSeconds(1))
+                            {
+                                await CheckpointExtractionAsync(updateToken);
+                                sinceSave.Restart();
+                            }
+                        }
                         finally { extractionGate.Release(); }
                     }, recordArchiveRoots: serverMove);
                     if (serverMove)
@@ -240,8 +250,12 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             {
                 if (job.PhaseEnum is UploadPhase.Classifying or UploadPhase.IngestingDats)
                 {
-                    await ProcessDatsAsync(job, dats, workDirectory, context, sink);
+                    var routedPlatformIds = await ProcessDatsAsync(job, dats, workDirectory, context, sink);
                     await sink.FlushAsync(ct);
+                    routedPlatformIds.UnionWith(outcomes
+                        .Where(item => item.Outcome == JobItemOutcome.DatRouted && item.PlatformId.HasValue)
+                        .Select(item => item.PlatformId!.Value));
+                    await RebuildRoutedCatalogsAsync(routedPlatformIds, context);
                 }
                 matchedPlatformIds.UnionWith(await ProcessRomsAsync(
                     job, roms, workDirectory, job.MaxParallelRoms, allowUnidentified, context, sink, unsupportedArchives));
@@ -343,7 +357,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         }
     }
 
-    private async Task ProcessDatsAsync(
+    private async Task<HashSet<int>> ProcessDatsAsync(
         UploadJob job,
         List<string> dats,
         string workDirectory,
@@ -357,6 +371,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             await context.CheckpointAsync(ct);
         }
 
+        var routedPlatformIds = new HashSet<int>();
         foreach (string datPath in dats.OrderBy(Path.GetFileName))
         {
             ct.ThrowIfCancellationRequested();
@@ -378,9 +393,39 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 job.Id, Path.GetRelativePath(workDirectory, datPath), result.SizeBytes,
                 result.Success, result.Routed,
                 result.PlatformId, result.DatFileId, result.GameCount, result.Error, createdAt: occurredAt));
+            if (result.Routed && result.PlatformId is int platformId)
+                routedPlatformIds.Add(platformId);
 
             await context.CheckpointAsync(ct);
         }
+
+        return routedPlatformIds;
+    }
+
+    // DAT ingestion leaves the post-commit rebuild to the upload, so each routed platform is rebuilt
+    // once after the DAT phase rather than once per DAT. Best-effort acceleration: Dirty state is
+    // already durable and the recovery dispatcher converges if this never runs.
+    private async Task RebuildRoutedCatalogsAsync(IReadOnlyCollection<int> platformIds, JobContext context)
+    {
+        if (platformIds.Count == 0)
+            return;
+        using var scope = _scopeFactory.CreateScope();
+        var projection = scope.ServiceProvider.GetRequiredService<ICatalogProjectionService>();
+        await WithHeartbeatAsync(async token =>
+        {
+            foreach (int platformId in platformIds.Order())
+            {
+                try
+                {
+                    await projection.RebuildPlatformAsync(platformId, token);
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested && ex is not JobExecutionOwnershipLostException)
+                {
+                    _logger.LogWarning(ex,
+                        "Catalog rebuild after the DAT phase failed for platform {PlatformId}; recovery will retry", platformId);
+                }
+            }
+        }, context.CheckpointAsync, context.CancellationToken);
     }
 
     private async Task<HashSet<int>> ProcessRomsAsync(
