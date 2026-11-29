@@ -204,11 +204,16 @@ protocol. Successful upload ingestion now commits its member outcome in the
 content transaction; a redelivery reads that outcome before opening the input.
 Archive extraction has separate worker-owned recovery checkpoints
 (`{jobId}.extraction.json` beside the workspace), with source retention until
-output publication and guarded workspace cleanup. A checkpoint records the
+output publication and guarded workspace cleanup. The checkpoint is an
+append-only JSON Lines log: a header with the policy, opening quota and staged
+archives, then pending work as that set minus completions. It appends the
 chosen output path before extraction and the completed output, remaining quota
 and nested queue before the source is unlinked; a retry rebuilds only its own
-partial output. It covers worker/process interruption, not power-loss
-durability, and a changed extraction policy or workspace location fails closed.
+partial output. Each record reaches the OS before its effect, and fsync runs
+about once a second and when the queue drains. It covers worker/process
+interruption, not power-loss durability, and a changed extraction policy,
+workspace location or checkpoint format fails closed. Extraction progress
+checkpoints are throttled like ROM ingestion (every second or 50 archives).
 ZIP/7z support, decoder memory limits and move-source retention are described in
 [archive uploads and path imports](../features/archive-imports.md).
 No atomic provenance is invented for imports completed by older binaries.

@@ -479,6 +479,57 @@ public sealed partial class UploadCapacityRecoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task Extraction_ManyArchives_ThrottlesJobCheckpoints()
+    {
+        const int archiveCount = 120;
+        var job = await SeedAsync();
+        for (int index = 0; index < archiveCount; index++)
+        {
+            using var zip = ZipFile.Open(Path.Combine(Workspace(job), $"game{index:D3}.zip"), ZipArchiveMode.Create);
+            using var output = zip.CreateEntry($"game{index:D3}.rom").Open();
+            output.WriteByte((byte)index);
+        }
+        var checkpoints = new CountExtractingCheckpoints();
+
+        await using (var host = Host(checkpoints))
+            await Runner(host, new ArchiveExtractorResolver([new ZipArchiveExtractor()])).RunAsync(job.Id, "many-archives", default);
+
+        await using var db = _database.CreateContext();
+        (await db.Set<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+        _attempts.Count.ShouldBe(archiveCount + 2);
+        checkpoints.Count.ShouldBeLessThan(archiveCount / 2);
+    }
+
+    private sealed class CountExtractingCheckpoints : DbCommandInterceptor
+    {
+        private int _count;
+        public int Count => _count;
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            CountIfExtractingCheckpoint(command);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            CountIfExtractingCheckpoint(command);
+            return ValueTask.FromResult(result);
+        }
+
+        private void CountIfExtractingCheckpoint(DbCommand command)
+        {
+            if (command.CommandText.StartsWith("UPDATE", StringComparison.Ordinal)
+                && command.Parameters.Cast<DbParameter>().Any(parameter => parameter.Value is "Extracting"))
+                Interlocked.Increment(ref _count);
+        }
+    }
+
+    [Fact]
     public async Task ExtractionPhaseSaveFails_CompletedFilesystemCheckpointSurvivesRedelivery()
     {
         var job = await SeedAsync();

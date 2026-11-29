@@ -46,28 +46,18 @@ public sealed class ArchiveExtractionStep
         Func<string, CancellationToken, Task>? onArchive = null, bool recordArchiveRoots = false)
     {
         directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-        var state = await ArchiveExtractionJournal.ReadAsync(directory, _limits, ct);
         long availableBytes = _fileSystem.DriveInfo.New(directory).AvailableFreeSpace;
-        if (state is null)
-        {
-            (long stagedEntryCount, List<string> archives) = ScanStagedWorkspace(directory);
-            var initialBudget = new ExtractionBudget(_limits, availableBytes, stagedEntryCount);
-            state = ArchiveExtractionJournal.Create(directory, _limits, initialBudget, archives);
-            if (recordArchiveRoots)
-                state = state with { PublishedRoots = new Dictionary<string, string>(StringComparer.Ordinal) };
-            await state.SaveAsync(ct);
-        }
+        using var journal = await ArchiveExtractionJournal.OpenAsync(directory, _limits, ct)
+            ?? await CreateJournalAsync(directory, availableBytes, recordArchiveRoots, ct);
 
         // Publication was recorded before unlinking the source. Finish an interrupted unlink
         // before touching nested archives or admitting the workspace to classification.
-        state.FinishSourceCleanup();
-        state = state with { Cleanup = null };
-        var budget = ExtractionBudget.Restore(_limits, availableBytes, state.RemainingEntries, state.RemainingBytes);
+        journal.FinishSourceCleanup();
+        var budget = ExtractionBudget.Restore(_limits, availableBytes, journal.RemainingEntries, journal.RemainingBytes);
 
-        while (state.Pending.Count > 0)
+        while (journal.Next is { } archive)
         {
             ct.ThrowIfCancellationRequested();
-            var archive = state.Pending[0];
             if (archive.Depth > _limits.MaxNestingDepth)
                 throw new InvalidOperationException($"Archive nesting exceeds the limit of {_limits.MaxNestingDepth} levels.");
             archive.ValidateSource(directory);
@@ -75,14 +65,12 @@ public sealed class ArchiveExtractionStep
             if (onArchive is not null)
                 await onArchive(archive.Source, ct);
 
+            // The chosen name precedes every output mutation; the last completion holds the
+            // pre-attempt quota.
             if (archive.Target is null)
-            {
-                archive = archive with { Target = Path.GetRelativePath(directory, ChooseExtractionDirectory(source, directory)) };
-                state.Pending[0] = archive;
-                // The chosen name and pre-attempt quota precede every output mutation.
-                await state.SaveAsync(ct);
-            }
-            string target = ArchiveExtractionJournal.Resolve(directory, archive.Target);
+                archive = await journal.RecordTargetAsync(
+                    Path.GetRelativePath(directory, ChooseExtractionDirectory(source, directory)), ct);
+            string target = ArchiveExtractionJournal.Resolve(directory, archive.Target!);
             if (Directory.Exists(target))
                 Directory.Delete(target, recursive: true);
             if (File.Exists(target))
@@ -92,25 +80,22 @@ public sealed class ArchiveExtractionStep
             foreach (string output in Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories))
                 if (Path.GetRelativePath(directory, output).Length > Romd.Domain.Jobs.JobItem.MaxFileNameLength)
                     throw new JobPermanentFailureException("An extracted upload path exceeds the 1000-character journal limit.");
-            var pending = state.Pending.Skip(1).ToList();
-            pending.AddRange(FindArchives(target).Select(path => ArchiveExtractionWork.Create(directory, path, archive.Depth + 1)));
-            state = state with
-            {
-                Pending = pending,
-                Cleanup = archive,
-                RemainingEntries = budget.RemainingEntries,
-                RemainingBytes = budget.RemainingBytes
-            };
-            if (archive.Depth == 1)
-                state.PublishedRoots?.Add(archive.Source, archive.Target);
-            await state.SaveAsync(ct);
-            state.FinishSourceCleanup();
-            state = state with { Cleanup = null };
+            var nested = FindArchives(target).Select(path => ArchiveExtractionWork.Create(directory, path, archive.Depth + 1)).ToList();
+            await journal.RecordCompletionAsync(budget.RemainingEntries, budget.RemainingBytes, nested, ct);
+            journal.FinishSourceCleanup();
         }
-        // Empty queue is also a checkpoint: a crash before the DB phase transition must not
+        // A drained queue is also a checkpoint: a crash before the DB phase transition must not
         // rescan extracted archives as new inputs or reset cumulative quotas/depth.
-        await state.SaveAsync(ct);
-        return state.PublishedRoots ?? [];
+        journal.Sync();
+        return journal.PublishedRoots ?? new Dictionary<string, string>();
+    }
+
+    private Task<ArchiveExtractionJournal> CreateJournalAsync(
+        string directory, long availableBytes, bool recordArchiveRoots, CancellationToken ct)
+    {
+        (long stagedEntryCount, List<string> archives) = ScanStagedWorkspace(directory);
+        var initialBudget = new ExtractionBudget(_limits, availableBytes, stagedEntryCount);
+        return ArchiveExtractionJournal.CreateAsync(directory, _limits, initialBudget, archives, recordArchiveRoots, ct);
     }
 
     private async Task ExtractArchiveAsync(

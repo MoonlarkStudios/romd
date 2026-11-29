@@ -82,8 +82,8 @@ public sealed class ArchiveExtractionStepTests : IDisposable
 
         error.Message.ShouldContain("could not be safely extracted");
         File.Exists(source).ShouldBeTrue();
-        (await ArchiveExtractionJournal.ReadAsync(_workspace, _defaultLimits, default)).ShouldNotBeNull()
-            .PublishedRoots.ShouldNotBeNull().ShouldBeEmpty();
+        using var journal = await ArchiveExtractionJournal.OpenAsync(_workspace, _defaultLimits, default);
+        journal.ShouldNotBeNull().PublishedRoots.ShouldNotBeNull().ShouldBeEmpty();
     }
 
     [Theory]
@@ -94,13 +94,9 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         string source = Path.Combine(_workspace, "game.zip");
         byte[] payload = IncompressibleBytes(512);
         WriteZip(source, ("game.rom", payload));
-        var work = ArchiveExtractionWork.Create(_workspace, source, 1) with { Target = "game" };
         Directory.CreateDirectory(Path.Combine(_workspace, "game"));
         await File.WriteAllBytesAsync(Path.Combine(_workspace, "game", "game.rom"), payload);
-        var state = ArchiveExtractionJournal.Create(_workspace, _defaultLimits,
-            new ExtractionBudget(_defaultLimits, long.MaxValue, 3), []) with
-        { Cleanup = work };
-        await state.SaveAsync(default);
+        await JournalCompletionAsync(source, "game");
         if (sourceAlreadyDeleted)
             File.Delete(source);
 
@@ -116,10 +112,7 @@ public sealed class ArchiveExtractionStepTests : IDisposable
     {
         string source = Path.Combine(_workspace, "game.zip");
         WriteZip(source, ("game.rom", IncompressibleBytes(128)));
-        var state = ArchiveExtractionJournal.Create(_workspace, _defaultLimits,
-            new ExtractionBudget(_defaultLimits, long.MaxValue, 1), []) with
-        { Cleanup = ArchiveExtractionWork.Create(_workspace, source, 1) with { Target = "game" } };
-        await state.SaveAsync(default);
+        await JournalCompletionAsync(source, "game");
         await Should.ThrowAsync<JobPermanentFailureException>(() => CreateStep().ExtractRecursivelyAsync(_workspace, default));
         File.Exists(source).ShouldBeTrue();
     }
@@ -297,17 +290,75 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         Directory.Exists(Path.Combine(_workspace, "b")).ShouldBeFalse();
     }
 
-    [Fact]
-    public async Task Restart_CheckpointPathTraversalIsRejectedBeforeCleanup()
+    [Theory]
+    [InlineData("""{"Kind":"Target","Target":"../outside"}""")]
+    [InlineData("""{"Kind":"Target","Target":"nested/game"}""")]
+    [InlineData("""{"Kind":"Completed","RemainingEntries":1,"RemainingBytes":1,"Nested":[]}""")]
+    [InlineData("""{"Kind":"Unknown"}""")]
+    [InlineData("not json")]
+    public async Task Restart_InvalidJournalRecordIsRejectedBeforeCleanup(string record)
     {
         string source = Path.Combine(_workspace, "game.zip");
         WriteZip(source, ("game.rom", IncompressibleBytes(128)));
-        var state = ArchiveExtractionJournal.Create(_workspace, _defaultLimits,
-            new ExtractionBudget(_defaultLimits, long.MaxValue, 1), [source]);
-        state.Pending[0] = state.Pending[0] with { Target = "../outside" };
-        await state.SaveAsync(default);
+        (await ArchiveExtractionJournal.CreateAsync(_workspace, _defaultLimits,
+            new ExtractionBudget(_defaultLimits, long.MaxValue, 1), [source], recordArchiveRoots: false, default)).Dispose();
+        await File.AppendAllTextAsync(ArchiveExtractionJournal.PathFor(_workspace), record + "\n");
         await Should.ThrowAsync<JobPermanentFailureException>(() => CreateStep().ExtractRecursivelyAsync(_workspace, default));
         File.Exists(source).ShouldBeTrue();
+        Directory.GetDirectories(_workspace).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Extract_ManyArchives_AppendsToJournalWithoutRewritingRecordedTransitions()
+    {
+        for (int index = 0; index < 5; index++)
+            WriteZip(Path.Combine(_workspace, $"game{index}.zip"), ($"game{index}.rom", IncompressibleBytes(64, index)));
+        var snapshots = new List<byte[]>();
+
+        await CreateStep().ExtractRecursivelyAsync(_workspace, default,
+            async (_, token) => snapshots.Add(await File.ReadAllBytesAsync(ArchiveExtractionJournal.PathFor(_workspace), token)));
+        snapshots.Add(await File.ReadAllBytesAsync(ArchiveExtractionJournal.PathFor(_workspace)));
+
+        snapshots.Count.ShouldBe(6);
+        for (int index = 1; index < snapshots.Count; index++)
+        {
+            snapshots[index].Length.ShouldBeGreaterThan(snapshots[index - 1].Length);
+            snapshots[index].AsSpan(0, snapshots[index - 1].Length).SequenceEqual(snapshots[index - 1]).ShouldBeTrue();
+        }
+        // One header plus a chosen-target and a completion record per archive.
+        snapshots[^1].Count(value => value == (byte)'\n').ShouldBe(1 + 2 * 5);
+        Directory.EnumerateFiles(_workspace, "*.zip").ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Restart_TornFinalRecordIsDiscardedAndExtractionResumesInJournaledTarget()
+    {
+        byte[] payload = IncompressibleBytes(512);
+        string source = Path.Combine(_workspace, "game.zip");
+        WriteZip(source, ("game.rom", payload));
+        var interrupted = new ArchiveExtractionStep(new ArchiveExtractorResolver([new InterruptingZipExtractor()]),
+            _fileSystem, _defaultLimits, NullLogger<ArchiveExtractionStep>.Instance);
+        await Should.ThrowAsync<IOException>(() => interrupted.ExtractRecursivelyAsync(_workspace, default));
+        string journalPath = ArchiveExtractionJournal.PathFor(_workspace);
+        await File.AppendAllTextAsync(journalPath, """{"Kind":"Completed","RemainingEnt""");
+
+        await CreateStep().ExtractRecursivelyAsync(_workspace, default);
+
+        File.ReadAllBytes(Path.Combine(_workspace, "game", "game.rom")).ShouldBe(payload);
+        File.Exists(Path.Combine(_workspace, "game", "partial.rom")).ShouldBeFalse();
+        Directory.GetDirectories(_workspace).ShouldHaveSingleItem();
+        File.Exists(source).ShouldBeFalse();
+        // The torn bytes were truncated, so the completion is its own line and replays cleanly.
+        File.ReadAllLines(journalPath).Length.ShouldBe(3);
+        await CreateStep().ExtractRecursivelyAsync(_workspace, default);
+    }
+
+    private async Task JournalCompletionAsync(string source, string target)
+    {
+        using var journal = await ArchiveExtractionJournal.CreateAsync(_workspace, _defaultLimits,
+            new ExtractionBudget(_defaultLimits, long.MaxValue, 3), [source], recordArchiveRoots: false, default);
+        await journal.RecordTargetAsync(target, default);
+        await journal.RecordCompletionAsync(journal.RemainingEntries, journal.RemainingBytes, [], default);
     }
 
     [Fact]
