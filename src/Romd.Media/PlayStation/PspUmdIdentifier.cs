@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using Romd.Media.Inspection;
 using Romd.Storage;
 
 namespace Romd.Media.PlayStation;
@@ -13,7 +14,7 @@ public static class PspUmdIdentifier
     public const string Profile = "psp-iso-umd-game/v1";
     public const long MaximumLogicalBytes = 2L << 30;
     public const int MaximumDirectoryBytes = 256 << 10, MaximumSfoBytes = 64 << 10;
-    private const int _sector = 2048;
+    private const int _sector = Iso9660VolumeDescriptor.BlockBytes;
 
     public static bool ValidFacts(PspUmdObservedFacts facts) =>
         facts.LogicalBytes is >= 18 * _sector and <= MaximumLogicalBytes && facts.LogicalBytes % _sector == 0 &&
@@ -47,10 +48,10 @@ public static class PspUmdIdentifier
     {
         byte[]? primary = null;
         uint descriptorEnd = 0;
-        for (uint block = 16; block < 80 && (long)(block + 1) * _sector <= length; block++)
+        for (uint block = Iso9660VolumeDescriptor.FirstBlock; block < 80 && (long)(block + 1) * _sector <= length; block++)
         {
             byte[] descriptor = await ReadAsync(source, (long)block * _sector, _sector, ct);
-            if (!descriptor.AsSpan(1, 5).SequenceEqual("CD001"u8) || descriptor[6] != 1)
+            if (!Iso9660VolumeDescriptor.HasSignature(descriptor))
                 return null;
             if (descriptor[0] == 1)
             {

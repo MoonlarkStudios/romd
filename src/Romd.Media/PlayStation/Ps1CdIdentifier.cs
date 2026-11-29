@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Moonlark.Libchdr;
 using Romd.Media.Cd;
+using Romd.Media.Inspection;
 using Romd.Storage;
 
 namespace Romd.Media.PlayStation;
@@ -16,7 +17,7 @@ public sealed record Ps1CdObservedFacts(string Profile, long FirstTrackIndex01, 
 public static class Ps1CdIdentifier
 {
     public const string Profile = "ps1-cd-root-exe/v1";
-    private const int _blockBytes = 2048, _maximumRootBytes = 256 << 10;
+    private const int _blockBytes = Iso9660VolumeDescriptor.BlockBytes, _maximumRootBytes = 256 << 10;
 
     public static Ps1CdObservedFacts? Inspect(ISynchronousRawContent bin, ChdCdTrackType firstTrackType,
         long firstTrackIndex01, long discFrames, CancellationToken ct = default)
@@ -34,10 +35,10 @@ public static class Ps1CdIdentifier
         {
             byte[]? primary = null;
             uint descriptorEnd = 0;
-            for (uint block = 16; block < 80 && block < blocks.Length / _blockBytes; block++)
+            for (uint block = Iso9660VolumeDescriptor.FirstBlock; block < 80 && block < blocks.Length / _blockBytes; block++)
             {
                 byte[] bytes = blocks.Read(block, _blockBytes, ct);
-                if (!bytes.AsSpan(1, 5).SequenceEqual("CD001"u8) || bytes[6] != 1)
+                if (!Iso9660VolumeDescriptor.HasSignature(bytes))
                     return null;
                 if (bytes[0] == 1)
                 { if (primary is not null) return null; primary = bytes; }

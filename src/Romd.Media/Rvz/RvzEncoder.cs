@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using Romd.Media.Nintendo;
 using Romd.Storage;
 using ZstdSharp;
 
@@ -13,7 +14,7 @@ namespace Romd.Media.Rvz;
 public sealed class RvzEncoder
 {
     private const int HeadBytes = 0x48, DiscBytes = 0xDC, HeaderBytes = HeadBytes + DiscBytes;
-    private const uint Version = 0x01000000, GameCubeMagic = 0xC2339F3D;
+    private const uint Version = 0x01000000;
     public static string EncoderBuild { get; } = "romd-media-encoder/mvid:" + typeof(RvzEncoder).Module.ModuleVersionId +
         ";zstdsharp/mvid:" + typeof(Compressor).Module.ModuleVersionId;
 
@@ -43,8 +44,7 @@ public sealed class RvzEncoder
             byte[] discHeader = new byte[0x80];
             if (!await ReadAsync(source, 0, discHeader, ct))
                 return new RvzEncodeResult.Failure(RvzEncodeFailureKind.InvalidSource, "Invalid or truncated GameCube disc header.");
-            if (BinaryPrimitives.ReadUInt32BigEndian(discHeader.AsSpan(0x1C)) != GameCubeMagic ||
-                BinaryPrimitives.ReadUInt32BigEndian(discHeader.AsSpan(0x18)) == 0x5D1C9EA3)
+            if (!NintendoDiscHeader.HasGameCubeMagic(discHeader) || NintendoDiscHeader.HasWiiMagic(discHeader))
                 return new RvzEncodeResult.Failure(RvzEncodeFailureKind.UnsupportedMedia, "Input is not a GameCube disc.");
 
             int groups = checked((int)((length + options.ChunkBytes - 1) / options.ChunkBytes));

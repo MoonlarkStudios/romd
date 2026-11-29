@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using Romd.Media.Nintendo;
 using Romd.Storage;
 
@@ -38,8 +37,8 @@ public abstract class RvzCodecFamily
         public override string EncoderBuild => RvzEncoder.EncoderBuild;
         public override uint ContainerDiscType => 1;
         public override bool HasWiiPartitions => false;
-        public override bool MatchesHeader(ReadOnlySpan<byte> prefix) => prefix.Length == 32 &&
-            BinaryPrimitives.ReadUInt32BigEndian(prefix[0x1c..]) == 0xc2339f3dU;
+        public override bool MatchesHeader(ReadOnlySpan<byte> prefix) =>
+            prefix.Length == NintendoDiscHeader.SignaturePrefixBytes && NintendoDiscHeader.HasGameCubeMagic(prefix);
         public override bool MatchesLayout(int partitions) => partitions == 0;
         public override RvzCanonicalOutputBound GetOutputBound(long logicalBytes, long maxLogicalBytes, CancellationToken ct = default) =>
             RvzCanonicalBounds.GetGameCubeOutputBound(logicalBytes, maxLogicalBytes, ct);
@@ -55,8 +54,8 @@ public abstract class RvzCodecFamily
         public override string EncoderBuild => RvzWiiEncoder.EncoderBuild;
         public override uint ContainerDiscType => 2;
         public override bool HasWiiPartitions => true;
-        public override bool MatchesHeader(ReadOnlySpan<byte> prefix) => prefix.Length == 32 &&
-            BinaryPrimitives.ReadUInt32BigEndian(prefix[0x18..]) == 0x5d1c9ea3U;
+        public override bool MatchesHeader(ReadOnlySpan<byte> prefix) =>
+            prefix.Length == NintendoDiscHeader.SignaturePrefixBytes && NintendoDiscHeader.HasWiiMagic(prefix);
         public override bool MatchesLayout(int partitions) => partitions > 0;
         public override RvzCanonicalOutputBound GetOutputBound(long logicalBytes, long maxLogicalBytes, CancellationToken ct = default) =>
             RvzCanonicalBounds.GetWiiOutputBound(logicalBytes, maxLogicalBytes, ct);

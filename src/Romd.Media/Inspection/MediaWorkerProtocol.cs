@@ -553,9 +553,10 @@ public static partial class MediaWorkerProtocol
                 if (measuredKind is { } logicalKind)
                 {
                     byte[] rawPrefix = Convert.FromHexString(prefix!);
-                    int offset = logicalKind == NintendoDiscKind.GameCube ? 0x1c : 0x18;
-                    uint magic = logicalKind == NintendoDiscKind.GameCube ? 0xc2339f3d : 0x5d1c9ea3;
-                    if (rawPrefix.Length != 32 || System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(rawPrefix.AsSpan(offset)) != magic ||
+                    bool validMagic = logicalKind == NintendoDiscKind.GameCube
+                        ? NintendoDiscHeader.HasGameCubeMagic(rawPrefix)
+                        : NintendoDiscHeader.HasWiiMagic(rawPrefix);
+                    if (rawPrefix.Length != NintendoDiscHeader.SignaturePrefixBytes || !validMagic ||
                         logicalKind == NintendoDiscKind.GameCube && nintendo!.Partitions != 0 ||
                         logicalKind == NintendoDiscKind.Wii && nintendo!.Partitions == 0)
                         return false;
