@@ -63,7 +63,8 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
             .Returns(call => titles
                 .Where(title => title.EnrichmentStatus is EnrichmentStatus.None or EnrichmentStatus.Pending or EnrichmentStatus.LowConfidence
                     || call.ArgAt<IReadOnlyCollection<int>>(2).Contains(title.Id))
-                .Select(title => new EnrichmentCandidate(title.Id, title.Name, false, title.LastEnrichedAt))
+                .Select(title => new EnrichmentCandidate(title.Id, title.Name, false, title.LastEnrichedAt,
+                    title.EnrichmentStatus == EnrichmentStatus.Failed))
                 .ToList());
 
     private readonly IAutomaticArtworkService _artwork = Substitute.For<IAutomaticArtworkService>();
@@ -609,6 +610,44 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
         job.ProcessedCount.ShouldBe(2);
         job.EnrichedCount.ShouldBe(2);
         job.FailedCount.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_HeldTitleGetsNewerResultFromSingleTitleJob_NextAttemptReleasesItWithoutSending()
+    {
+        var held = CreateTitle(1, "Alpha");
+        Title[] titles = [held];
+        _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
+        SelectCandidatesLikeTheDatabase(titles);
+        _titleRepoAggregates.GetAggregateAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => titles.Single(title => title.Id == call.ArgAt<int>(0)));
+        var sent = new List<int>();
+        SetupStreamOrchestrator(items =>
+        {
+            sent.AddRange(items.Select(item => item.Item1.Id));
+            return items.ToDictionary(item => item.Item1.Id, _ => OrchestrationResult.Found(0.3f));
+        });
+        var enrichmentLock = new SingleHeldTitleEnrichmentLock(held.Id);
+        var executor = CreateExecutor(enrichmentLock: enrichmentLock);
+        var job = CreateJob();
+
+        var firstAttempt = CreateJobContext();
+        await executor.ExecuteAsync(job, firstAttempt);
+        firstAttempt.DeferredUntil.ShouldNotBeNull();
+        job.UnresolvedTitleIds.ShouldBe([held.Id]);
+
+        // The single-title job holding the title commits a LowConfidence result after the run started.
+        held.MarkEnrichmentLowConfidence(DateTimeOffset.UtcNow);
+        enrichmentLock.Release();
+        sent.Clear();
+        var secondAttempt = CreateJobContext();
+        await executor.ExecuteAsync(job, secondAttempt);
+
+        secondAttempt.DeferredUntil.ShouldBeNull();
+        sent.ShouldBeEmpty();
+        job.UnresolvedTitleIds.ShouldBeEmpty();
+        job.TotalTitles.ShouldBe(0);
+        job.ProcessedCount.ShouldBe(0);
     }
 
     [Fact]

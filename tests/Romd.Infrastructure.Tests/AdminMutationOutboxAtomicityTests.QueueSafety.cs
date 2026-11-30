@@ -311,6 +311,39 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     }
 
     [Fact]
+    public async Task QueueSafety_BulkWorkerStopsRightAfterHoldingTitle_RedeliveryProcessesTheTitleAfterSingleFailure()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var (single, bulk) = await SeedSharedEnrichmentTitleAsync(database);
+        var holding = new QueueOperationGate();
+        var options = Options.Create(new EnrichmentOptions());
+        var interactive = RunSingleEnrichmentAsync(database, single.Id, holding, options, providersFail: true);
+        await holding.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        var bulkLog = new QueueExceptionLogger<BulkEnrichmentJobExecutor>();
+        await using var bulkServices = CreateBulkTitleServices(database, options);
+        using var shutdown = new CancellationTokenSource();
+
+        // The host shuts down as soon as the held item's result is processed, before any batch checkpoint.
+        await Should.ThrowAsync<OperationCanceledException>(() => RunBulkEnrichmentAsync(database, bulk.Id, null,
+            options, bulkServices, bulkLog, orchestrator: inner => new ShutdownAfterFirstResult(inner, shutdown),
+            executionToken: shutdown.Token));
+        await database.Context.Jobs.Where(job => job.Id == bulk.Id).ExecuteUpdateAsync(setters =>
+            setters.SetProperty(job => job.ExecutionLeaseExpiresAtUtc, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        holding.Release.TrySetResult();
+        (await interactive).PhaseEnum.ShouldBe(EnrichmentJobPhase.Completed);
+        await AssertSharedTitleStatusAsync(database, EnrichmentStatus.Failed);
+        var processed = await RunBulkEnrichmentAsync(database, bulk.Id, null, options, bulkServices, bulkLog);
+
+        processed.PhaseEnum.ShouldBe(BulkEnrichmentPhase.Completed);
+        processed.TotalTitles.ShouldBe(1);
+        processed.ProcessedCount.ShouldBe(1);
+        processed.EnrichedCount.ShouldBe(1);
+        processed.FailedCount.ShouldBe(0);
+        bulkLog.Exceptions.ShouldBeEmpty();
+        await AssertSharedTitleEvidenceAsync(database, "Bulk provider evidence");
+    }
+
+    [Fact]
     public async Task QueueSafety_SingleEnrichmentDropsConnectionAndWorkerRestarts_BulkItemIsProcessedOnNextAttempt()
     {
         await using var database = await TestDatabase.CreateAsync();
@@ -396,14 +429,18 @@ public sealed partial class AdminMutationOutboxAtomicityTests
 
     private static Task<BulkEnrichmentJob> RunBulkEnrichmentAsync(TestDatabase database, Guid id, QueueOperationGate? gate,
         IOptions<EnrichmentOptions> options, ServiceProvider bulkServices, ILogger<BulkEnrichmentJobExecutor> log,
-        Func<ITitleEnrichmentStatusReader, ITitleEnrichmentStatusReader>? candidates = null) =>
+        Func<ITitleEnrichmentStatusReader, ITitleEnrichmentStatusReader>? candidates = null,
+        Func<IEnrichmentOrchestrator, IEnrichmentOrchestrator>? orchestrator = null,
+        CancellationToken executionToken = default) =>
         RunQueueOperationAsync(database, id,
             db => new BulkEnrichmentJobRepository(db, TimeProvider.System),
             db => new BulkEnrichmentJobExecutor(new TitleRepository(db),
                 candidates?.Invoke(new TitleReadRepository(db)) ?? new TitleReadRepository(db), new PlatformRepository(db),
-                new QueueEvidenceOrchestrator(gate, "Bulk provider evidence"),
+                orchestrator?.Invoke(new QueueEvidenceOrchestrator(gate, "Bulk provider evidence"))
+                    ?? new QueueEvidenceOrchestrator(gate, "Bulk provider evidence"),
                 Substitute.For<IStatsNotifier>(), options, log,
-                bulkServices.GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(), clock: TimeProvider.System));
+                bulkServices.GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(), clock: TimeProvider.System),
+            executionToken);
 
     private static async Task AssertSharedTitleStatusAsync(TestDatabase database, EnrichmentStatus status)
     {
@@ -532,6 +569,26 @@ public sealed partial class AdminMutationOutboxAtomicityTests
                 await afterRead();
             }
             return read;
+        }
+    }
+
+    /// <summary>Shuts the host down when the run asks for the next result after the first one was processed.</summary>
+    private sealed class ShutdownAfterFirstResult(IEnrichmentOrchestrator inner, CancellationTokenSource shutdown)
+        : IEnrichmentOrchestrator
+    {
+        public Task<OrchestrationResult> EnrichTitleAsync(Title title, Platform platform,
+            CancellationToken cancellationToken = default) => inner.EnrichTitleAsync(title, platform, cancellationToken);
+
+        public async IAsyncEnumerable<(int TitleId, OrchestrationResult Result)> EnrichStreamAsync(
+            IAsyncEnumerable<(Title Title, Platform Platform)> titles,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await foreach (var result in inner.EnrichStreamAsync(titles, cancellationToken))
+            {
+                yield return result;
+                await shutdown.CancelAsync();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
         }
     }
 

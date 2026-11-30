@@ -71,6 +71,7 @@ public sealed class TitleReadRepository(RomdDbContext context)
         string noneStatus = EnrichmentStatus.None.ToString();
         string pendingStatus = EnrichmentStatus.Pending.ToString();
         string lowConfidenceStatus = EnrichmentStatus.LowConfidence.ToString();
+        string failedStatus = EnrichmentStatus.Failed.ToString();
 
         var query = context.Titles
             .AsNoTracking()
@@ -87,7 +88,8 @@ public sealed class TitleReadRepository(RomdDbContext context)
 
         return await query
             .OrderBy(title => title.Name)
-            .Select(title => new EnrichmentCandidate(title.Id, title.Name, title.HasLocalPayload, title.LastEnrichedAt))
+            .Select(title => new EnrichmentCandidate(title.Id, title.Name, title.HasLocalPayload, title.LastEnrichedAt,
+                title.EnrichmentStatus == failedStatus))
             .ToListAsync(cancellationToken);
     }
 

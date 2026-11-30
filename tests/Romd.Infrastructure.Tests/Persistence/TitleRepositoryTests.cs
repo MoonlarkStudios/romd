@@ -1005,8 +1005,8 @@ public sealed partial class TitleRepositoryTests : IDisposable
         var tracked = await repository.GetCandidatesAsync(PlatformId, EnrichmentScope.Tracked, [1, 2, 3, 5]);
         var all = await repository.GetCandidatesAsync(PlatformId, EnrichmentScope.All, [1, 5]);
 
-        tracked.Select(t => t.TitleId).ShouldBe([3, 2, 1]);
-        all.Select(t => t.TitleId).ShouldBe([3, 1, 5]);
+        tracked.Select(t => (t.TitleId, t.IsFailed)).ShouldBe([(3, false), (2, false), (1, true)]);
+        all.Select(t => (t.TitleId, t.IsFailed)).ShouldBe([(3, false), (1, true), (5, true)]);
     }
 
     [Fact]

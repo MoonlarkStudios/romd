@@ -56,16 +56,20 @@ public sealed class BulkEnrichmentJobExecutor(
             throw new InvalidOperationException($"Platform {job.PlatformId} not found");
         }
 
-        // A deferred run starts again here. A title whose outcome committed since the run started, by this run or a
-        // single-title job, or whose failure this run recorded is not sent again. A title this run left unresolved is
-        // selected in the same read whatever its status, so it is sent again even after a single-title attempt failed
-        // it. The total is what this run has counted plus what remains, so progress never exceeds it.
+        // A deferred run starts again here. A title whose failure this run recorded is not sent again. Nor is a title
+        // whose outcome committed since the run started, by this run or a single-title job, unless this run left it
+        // unresolved and its latest outcome is a failed attempt. Held titles are selected in the same read whatever
+        // their status, so a single-title failure cannot drop one, and a newer result of any other kind supersedes it.
+        // A held title not sent again is released. The total is what this run has counted plus what remains, so
+        // progress never exceeds it.
         var failedTitleIds = job.Errors.Select(error => error.EntityId).OfType<int>().ToHashSet();
         var heldTitleIds = job.UnresolvedTitleIds;
         var titles = (await enrichmentStatus.GetCandidatesAsync(platform.Id, job.Scope, heldTitleIds, ct))
-            .Where(title => heldTitleIds.Contains(title.TitleId) || !(title.LastEnrichedAt >= job.StartedAt))
+            .Where(title => (heldTitleIds.Contains(title.TitleId) && title.IsFailed)
+                || !(title.LastEnrichedAt >= job.StartedAt))
             .Where(title => !failedTitleIds.Contains(title.TitleId))
             .ToList();
+        job.RetainUnresolved(titles.Select(title => title.TitleId));
 
         job.SetTotalTitles(job.ProcessedCount + titles.Count);
         await context.CheckpointAsync(ct);
@@ -148,6 +152,7 @@ public sealed class BulkEnrichmentJobExecutor(
             // Results are processed sequentially. A later scope cleanup failure must not
             // count an acknowledged result a second time as a processing failure.
             int processedBefore = job.ProcessedCount;
+            bool newlyHeld = false;
 
             try
             {
@@ -161,6 +166,7 @@ public sealed class BulkEnrichmentJobExecutor(
                 {
                     // Hold the title now so any deferral that ends this run, including a later item's artwork
                     // deferral, sends it again.
+                    newlyHeld = !job.UnresolvedTitleIds.Contains(title.Id);
                     job.HoldUnresolved([title.Id]);
                     unresolved.Add(candidates.First(candidate => candidate.TitleId == title.Id));
                 }
@@ -193,7 +199,15 @@ public sealed class BulkEnrichmentJobExecutor(
             }
 
             processedSinceCheckpoint++;
-            if (processedSinceCheckpoint >= _options.PersistenceBatchSize)
+            // Save a new hold at once, even while stopping: a stop before the batch checkpoint would lose it, and a
+            // failed attempt the holder commits next would then drop the title from the redelivered run. A release
+            // waits for the batch checkpoint, since a hold that outlives it at most sends the title once more.
+            if (newlyHeld)
+            {
+                await context.CheckpointAsync(CancellationToken.None);
+                processedSinceCheckpoint = 0;
+            }
+            else if (processedSinceCheckpoint >= _options.PersistenceBatchSize)
             {
                 await context.CheckpointAsync(ct);
                 processedSinceCheckpoint = 0;

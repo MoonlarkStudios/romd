@@ -51,14 +51,18 @@ public sealed class BulkEnrichmentJob : CancellableJob
     }
 
     /// <summary>
-    ///     Titles another enrichment writer left unresolved when this run deferred. A later attempt sends them again,
-    ///     even after a single-title attempt marked them Failed, until this run records their outcome.
+    ///     Titles another enrichment writer left unresolved in this run. A later attempt sends them again while their
+    ///     latest outcome is a failed attempt, even one a single-title job committed, and releases them once this run
+    ///     records their outcome or a newer result commits.
     /// </summary>
     public IReadOnlySet<int> UnresolvedTitleIds => _unresolvedTitleIdsView;
 
     public void HoldUnresolved(IEnumerable<int> titleIds) => _unresolvedTitleIds.UnionWith(titleIds);
 
     public void ReleaseUnresolved(int titleId) => _unresolvedTitleIds.Remove(titleId);
+
+    /// <summary>Releases every held title except <paramref name="titleIds" />.</summary>
+    public void RetainUnresolved(IEnumerable<int> titleIds) => _unresolvedTitleIds.IntersectWith(titleIds);
 
     public int TotalTitles { get; private set; }
     public int ProcessedCount { get; private set; }
