@@ -1092,7 +1092,8 @@ public sealed partial class UploadCapacityRecoveryTests : IDisposable
     private JobRunner<UploadJob> Runner(ServiceProvider host, IArchiveExtractorResolver? resolver = null,
         Action<Exception>? onExecutorFailure = null, JobExecutionClaimOptions? claimOptions = null,
         IFileSystem? sourceFiles = null, ArchiveExtractionLimits? extractionLimits = null, IFileClassifier? classifier = null,
-        Action<string>? beforeSourceOpen = null)
+        Action<string>? beforeSourceOpen = null,
+        Func<(ulong? Device, ulong? Inode), (ulong? Device, ulong? Inode)>? measuredRoot = null)
     {
         if (classifier is null)
         {
@@ -1112,7 +1113,8 @@ public sealed partial class UploadCapacityRecoveryTests : IDisposable
         var staging = new PathImportStaging(_options, new PathValidator(_options), sourceFiles ?? new FileSystem(),
             _clock, NullLogger<PathImportStaging>.Instance, Substitute.For<IServerImportStore>(), resolver, classifier)
         {
-            BeforeSourceOpen = beforeSourceOpen
+            BeforeSourceOpen = beforeSourceOpen,
+            MeasuredRoot = measuredRoot ?? (static root => root)
         };
         var executor = new UploadJobExecutor(extraction, staging, classifier,
             new DatProcessor(host, resilience, NullLogger<DatProcessor>.Instance),

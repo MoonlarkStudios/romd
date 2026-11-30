@@ -108,7 +108,7 @@ internal static class PathImportFiles
 
     /// <summary>
     ///     Copies or records each file. Before it records the first original read in place it measures the
-    ///     import folder's device and inode, so every recorded identity is from no later than that
+    ///     import folder's device and inode, so every recorded identity is from no earlier than that
     ///     measurement. Staging that reads nothing in place never measures the folder.
     /// </summary>
     internal static async Task<StagedEntries> PopulateAsync(
@@ -134,7 +134,7 @@ internal static class PathImportFiles
                 await beforeCopy(file, ct);
             if (!CopiesIntoWorkspace(file, move, archives))
             {
-                root ??= measuredRoot(SourceFileIdentity.DirectoryOf(plan.Facts.SourceRoot));
+                root ??= MeasureRoot(plan, measuredRoot);
                 if (await ReadInPlaceAsync(plan, file, classifier, fileSystem, recordIssue, clock, beforeSourceOpen, ct) is { } source)
                     copied.Add(source);
                 continue;
@@ -280,7 +280,7 @@ internal static class PathImportFiles
         Func<(ulong? Device, ulong? Inode), (ulong? Device, ulong? Inode)> measuredRoot, CancellationToken ct)
     {
         var root = staged.Entries.Any(entry => entry.Kind == ImportManifestEntryKind.Source) ? staged.Root : null;
-        if (root is { } recorded && measuredRoot(SourceFileIdentity.DirectoryOf(plan.Facts.SourceRoot)) != recorded)
+        if (root is { } recorded && MeasureRoot(plan, measuredRoot) != recorded)
             throw new IOException("The import source folder changed while it was being staged.");
         var (rootDevice, rootInode) = root ?? (null, null);
         var manifest = new ImportManifest(ImportManifest.CurrentVersion, plan.AllowedRoot,
@@ -291,6 +291,23 @@ internal static class PathImportFiles
             SourceRootInode = rootInode
         };
         return ImportManifest.WriteAsync(ImportManifest.PathFor(plan.DataDirectory, jobId), manifest, ct);
+    }
+
+    /// <summary>
+    ///     Measures the import folder. One that is gone reports the folder as unavailable, as the
+    ///     delivery fence does, and stays retryable I/O so the job defers.
+    /// </summary>
+    private static (ulong? Device, ulong? Inode) MeasureRoot(
+        InspectedPathImport plan, Func<(ulong? Device, ulong? Inode), (ulong? Device, ulong? Inode)> measuredRoot)
+    {
+        try
+        {
+            return measuredRoot(SourceFileIdentity.DirectoryOf(plan.Facts.SourceRoot));
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw SourceFileFence.Unavailable(error);
+        }
     }
 
     internal static void DeleteWorkspaceAndManifest(string dataDirectory, Guid jobId, ILogger logger)

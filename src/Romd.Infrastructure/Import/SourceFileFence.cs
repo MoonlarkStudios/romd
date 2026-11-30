@@ -97,7 +97,7 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
         }
     }
 
-    private static IOException Unavailable(Exception error) => new("The import source folder is not available.", error);
+    internal static IOException Unavailable(Exception error) => new("The import source folder is not available.", error);
 
     private bool RootRemounted()
     {

@@ -325,6 +325,53 @@ public sealed partial class UploadCapacityRecoveryTests
     }
 
     [Fact]
+    public async Task PathImport_CopyMode_ImportFolderGoneBeforeTheFirstOriginalIsRecorded_DefersThenCompletesAfterRemount()
+    {
+        string source = Directory.CreateDirectory(Path.Combine(_root, "allowed", "nas")).FullName;
+        _options.AllowedImportPaths.Returns([Path.GetDirectoryName(source)!]);
+        if (SourceFileIdentity.DirectoryOf(source).Device is null)
+            return; // Staging measures no folder here, so it cannot find the folder gone.
+        await File.WriteAllBytesAsync(Path.Combine(source, "a.rom"), [1]);
+        await File.WriteAllBytesAsync(Path.Combine(source, "z.rom"), [2]);
+        Guid id = await AcceptPathImportAsync(source, move: false,
+            Substitute.For<Romd.Admin.Application.Ingestion.Extraction.IArchiveExtractorResolver>());
+        string unmounted = source + ".unmounted";
+        bool unmount = true;
+
+        // The first original passed its checks; the folder goes before staging measures it.
+        (ulong? Device, ulong? Inode) UnmountOnce((ulong? Device, ulong? Inode) root)
+        {
+            if (!unmount)
+                return root;
+            unmount = false;
+            Directory.Move(source, unmounted);
+            return SourceFileIdentity.DirectoryOf(source);
+        }
+
+        await using (var host = Host())
+            await Runner(host, measuredRoot: UnmountOnce).RunAsync(id, "unmounted-at-staging", default);
+
+        _attempts.ShouldBeEmpty();
+        await using (var db = _database.CreateContext())
+        {
+            var row = await db.Set<UploadJobEntity>().SingleAsync();
+            row.Phase.ShouldBe("Copying");
+            row.GetErrors().ShouldBeEmpty();
+            row.LastDeferralError.ShouldBe("The import source folder is not available.");
+            _clock.SetUtcNow(row.NextAttemptAtUtc.ShouldNotBeNull());
+            (await db.JobItems.CountAsync()).ShouldBe(0);
+        }
+
+        Directory.Move(unmounted, source);
+        await using (var host = Host())
+            await Runner(host, measuredRoot: UnmountOnce).RunAsync(id, "remounted", default);
+
+        _attempts.ShouldBe(["a.rom", "z.rom"], ignoreOrder: true);
+        await using var observed = _database.CreateContext();
+        (await observed.Set<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+    }
+
+    [Fact]
     public async Task PathImport_CopyMode_UnreadableOriginalAtStaging_RecordsIssueAndIngestsSiblings()
     {
         string source = Directory.CreateDirectory(Path.Combine(_root, "allowed", "unreadable-originals")).FullName;

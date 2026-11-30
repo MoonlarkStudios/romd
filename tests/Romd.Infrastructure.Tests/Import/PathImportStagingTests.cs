@@ -227,6 +227,32 @@ public sealed class PathImportStagingTests : IDisposable
     }
 
     [Fact]
+    public async Task Stage_CopyMode_ImportFolderGoneBeforeTheManifestIsWritten_ThrowsRetryableAndEmptiesWorkspace()
+    {
+        if (SourceFileIdentity.DirectoryOf(SourceRoot).Device is null)
+            return; // Staging measures no folder here, so it cannot find the folder gone.
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+        string unmounted = SourceRoot + ".unmounted";
+        int reported = 0;
+
+        // The first original is recorded before the folder goes, so the measurement before the
+        // manifest write is the first to miss it.
+        var observed = await CaptureAsync(() => Staging().StageAsync(job, Workspace(job.Id), (_, _) =>
+        {
+            if (++reported == 2)
+                Directory.Move(SourceRoot, unmounted);
+            return Task.CompletedTask;
+        }, default));
+
+        reported.ShouldBe(2);
+        observed.ShouldBeAssignableTo<IOException>().ShouldNotBeNull().Message.ShouldBe("The import source folder is not available.");
+        AssertEmptyWorkspace(job.Id);
+        Directory.Move(unmounted, SourceRoot);
+        AssertOriginals();
+    }
+
+    [Fact]
     public async Task Stage_CopyMode_FifoInSource_IsRecordedWithoutBlocking()
     {
         if (OperatingSystem.IsWindows())
