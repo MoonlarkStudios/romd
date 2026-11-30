@@ -1,9 +1,21 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Romd.Infrastructure.Import;
 
+/// <summary>Where ingestion reads a staged entry's bytes.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ImportManifestEntryKind>))]
+public enum ImportManifestEntryKind
+{
+    /// <summary>Copied into the job workspace. Version 2 entries carry no kind and are all copies.</summary>
+    Workspace,
+
+    /// <summary>Read in place from the source.</summary>
+    Source
+}
+
 /// <summary>
-///     One staged source file in a move-mode manifest. Paths are stored root-relative (never
+///     One staged source file in an import manifest. Paths are stored root-relative (never
 ///     absolute) with '/' separators: <paramref name="SourceRelativePath" /> is relative to the
 ///     manifest's allowed root and is recombined with it at delete time;
 ///     <paramref name="WorkspaceRelativePath" /> joins the entry to the job's per-file
@@ -19,14 +31,21 @@ public sealed record ImportManifestEntry(
 {
     /// <summary>All leaf files from a fully extracted server-folder archive.</summary>
     public IReadOnlyList<string>? ArchiveMembers { get; init; }
+
+    /// <summary>
+    ///     Where ingestion reads this entry. A version 2 entry has no kind and deserializes as
+    ///     <see cref="ImportManifestEntryKind.Workspace" />, the copy every version 2 import made.
+    /// </summary>
+    public ImportManifestEntryKind Kind { get; init; }
 }
 
 /// <summary>
-///     Move-mode source manifest (version 2). Lives outside the job workspace (a
-///     "{jobId:N}.import.json" sibling under temp/jobs) so workspace cleanup can never delete it
-///     and the classifier never ingests it. <see cref="AllowedRoot" /> is the configured allowed
-///     import root that contained the source at staging time; every entry path is stored relative
-///     to it. Orphaned manifests are resolved or aged out by the orphaned-job cleanup.
+///     Path-import source manifest (version 3), written in copy and move mode. Lives outside the
+///     job workspace (a "{jobId:N}.import.json" sibling under temp/jobs) so workspace cleanup can
+///     never delete it and the classifier never ingests it. <see cref="AllowedRoot" /> is the
+///     configured allowed import root that contained the source at staging time; every entry path
+///     is stored relative to it. Orphaned manifests are resolved or aged out by the orphaned-job
+///     cleanup.
 /// </summary>
 public sealed record ImportManifest(
     int Version,
@@ -35,7 +54,13 @@ public sealed record ImportManifest(
     bool Move,
     IReadOnlyList<ImportManifestEntry> Entries)
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
+
+    /// <summary>Written before entry kinds; imports in flight across the upgrade still resume and clean up.</summary>
+    private const int WorkspaceOnlyVersion = 2;
+
+    [JsonIgnore]
+    public bool IsSupportedVersion => Version is WorkspaceOnlyVersion or CurrentVersion;
 
     public bool ServerFolder { get; init; }
 

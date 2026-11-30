@@ -14,7 +14,7 @@ namespace Romd.Infrastructure.Tests.Import;
 /// <summary>
 ///     The worker's Copying phase: it re-inspects the accepted source under its own allowlist and
 ///     copies it into the job workspace. A failed or cancelled attempt leaves an empty workspace
-///     and no move manifest, so redelivery starts over and extraction never sees a partial copy.
+///     and no manifest, so redelivery starts over and extraction never sees a partial copy.
 /// </summary>
 public sealed class PathImportStagingTests : IDisposable
 {
@@ -57,7 +57,7 @@ public sealed class PathImportStagingTests : IDisposable
         reported.ShouldBe(["bad.rom", "good.rom", Path.Combine("nested", "deep", "leaf.rom")], ignoreOrder: true);
         File.ReadAllBytes(Path.Combine(Workspace(job.Id), "good.rom")).ShouldBe(Good);
         File.ReadAllBytes(Path.Combine(Workspace(job.Id), "nested", "deep", "leaf.rom")).ShouldBe(new byte[] { 9 });
-        File.Exists(ImportManifest.PathFor(DataRoot, job.Id)).ShouldBe(move);
+        File.Exists(ImportManifest.PathFor(DataRoot, job.Id)).ShouldBeTrue();
         AssertOriginals();
     }
 
@@ -88,10 +88,12 @@ public sealed class PathImportStagingTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task Stage_MoveManifestRecordsRootRelativeFingerprintsOutsideTheWorkspace()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stage_ManifestRecordsRootRelativeWorkspaceCopiesOutsideTheWorkspace(bool move)
     {
-        var (job, lease) = await AcceptedAsync(move: true);
+        var (job, lease) = await AcceptedAsync(move);
         await using var _ = lease;
 
         (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).IsError.ShouldBeFalse();
@@ -99,12 +101,15 @@ public sealed class PathImportStagingTests : IDisposable
         string manifestPath = ImportManifest.PathFor(DataRoot, job.Id);
         Path.GetDirectoryName(manifestPath).ShouldNotBe(Workspace(job.Id));
         var manifest = (await ImportManifest.ReadAsync(manifestPath, default)).ShouldNotBeNull();
-        manifest.Version.ShouldBe(ImportManifest.CurrentVersion);
+        manifest.Version.ShouldBe(3);
         manifest.AllowedRoot.ShouldBe(AllowedRoot);
         manifest.SourceRoot.ShouldBe("originals");
-        manifest.Move.ShouldBeTrue();
+        manifest.Move.ShouldBe(move);
+        manifest.Entries.Count.ShouldBe(2);
         foreach (var entry in manifest.Entries)
         {
+            // Staging still copies every file, in copy mode too.
+            entry.Kind.ShouldBe(ImportManifestEntryKind.Workspace);
             entry.SourceRelativePath.ShouldBe("originals/" + entry.WorkspaceRelativePath);
             var original = new FileInfo(Path.Combine(AllowedRoot, entry.SourceRelativePath));
             entry.SizeBytes.ShouldBe(original.Length);
@@ -344,12 +349,10 @@ public sealed class PathImportStagingTests : IDisposable
 
     private async Task AssertManifestAsync(Guid id, bool move)
     {
-        string path = ImportManifest.PathFor(DataRoot, id);
-        File.Exists(path).ShouldBe(move);
-        if (!move)
-            return;
-        var manifest = (await ImportManifest.ReadAsync(path, default)).ShouldNotBeNull();
+        var manifest = (await ImportManifest.ReadAsync(ImportManifest.PathFor(DataRoot, id), default)).ShouldNotBeNull();
+        manifest.Move.ShouldBe(move);
         var entry = manifest.Entries.ShouldHaveSingleItem();
+        entry.Kind.ShouldBe(ImportManifestEntryKind.Workspace);
         entry.WorkspaceRelativePath.ShouldBe("good.rom");
         entry.SourceRelativePath.ShouldBe("originals/good.rom");
         entry.SizeBytes.ShouldBe(Good.Length);

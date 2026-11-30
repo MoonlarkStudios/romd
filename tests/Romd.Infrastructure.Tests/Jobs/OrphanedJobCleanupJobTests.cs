@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using Hangfire;
 using Hangfire.Server;
 using Hangfire.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Romd.Admin.Application.Ingestion.Jobs;
@@ -26,6 +28,7 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
     private readonly string _sourceRoot;
     private readonly string _tempRoot;
     private readonly MutableTimeProvider _timeProvider = new();
+    private readonly RecordingLogger _sweepLogger = new();
 
     public OrphanedJobCleanupJobTests()
     {
@@ -64,7 +67,7 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
         var provider = services.BuildServiceProvider();
 
         return new OrphanedJobCleanupJob(
-            _options, provider, _timeProvider, NullLogger<OrphanedJobCleanupJob>.Instance);
+            _options, provider, _timeProvider, _sweepLogger);
     }
 
     private static PerformContext CreatePerformContext()
@@ -97,7 +100,8 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
         return job;
     }
 
-    private async Task<(string SourceFile, string ManifestPath)> StageManifestAsync(Guid jobId)
+    private async Task<(string SourceFile, string ManifestPath)> StageManifestAsync(
+        Guid jobId, int version = ImportManifest.CurrentVersion, bool move = true)
     {
         string sourceFile = Path.Combine(_sourceRoot, "game.rom");
         await File.WriteAllTextAsync(sourceFile, "content");
@@ -106,7 +110,7 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
         await ImportManifest.WriteAsync(
             manifestPath,
             new ImportManifest(
-                ImportManifest.CurrentVersion, _allowedRoot, "source", true,
+                version, _allowedRoot, "source", move,
                 [new ImportManifestEntry("source/game.rom", "game.rom", info.Length, info.LastWriteTimeUtc)]),
             CancellationToken.None);
         return (sourceFile, manifestPath);
@@ -130,13 +134,16 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
             ]);
     }
 
-    [Fact]
-    public async Task Execute_ManifestForPersistedCompletedJob_RunsCleanupOnSweep()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task Execute_ManifestForPersistedCompletedJob_RunsCleanupOnSweep(int version)
     {
         // Durable backstop: a crash after the Completed save but before cleanup leaves the
-        // manifest behind; the sweep must finish the job's move by re-reading persisted state.
+        // manifest behind; the sweep must finish the job's move by re-reading persisted state,
+        // including a version 2 manifest written before the upgrade.
         Guid jobId = Guid.NewGuid();
-        var (sourceFile, manifestPath) = await StageManifestAsync(jobId);
+        var (sourceFile, manifestPath) = await StageManifestAsync(jobId, version);
         StubJob(jobId, UploadPhase.Completed);
         SetIngestedJobItem(jobId);
 
@@ -227,6 +234,24 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
         File.Exists(manifestPath).ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData(true, "must be removed manually")]
+    [InlineData(false, "copy imports leave source files in place")]
+    public async Task Execute_AgedOutManifestWithoutJob_WarnsForItsImportMode(bool move, string expected)
+    {
+        // A manifest whose job row is gone ages out; only a move import leaves originals to remove.
+        Guid jobId = Guid.NewGuid();
+        var (sourceFile, manifestPath) = await StageManifestAsync(jobId, move: move);
+        _timeProvider.UtcNow = DateTimeOffset.UtcNow.AddHours(5);
+
+        await CreateSweep().ExecuteAsync(CreatePerformContext());
+
+        File.Exists(manifestPath).ShouldBeFalse();
+        File.Exists(sourceFile).ShouldBeTrue();
+        string warning = _sweepLogger.Entries.Where(entry => entry.Contains("Aging out")).ShouldHaveSingleItem();
+        warning.ShouldContain(expected);
+        warning.Contains("must be removed manually").ShouldBe(move);
+    }
 
     [Theory]
     [InlineData(UploadPhase.Extracting)]
@@ -274,5 +299,19 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
         public DateTimeOffset UtcNow { get; set; } = DateTimeOffset.UtcNow;
 
         public override DateTimeOffset GetUtcNow() => UtcNow;
+    }
+
+    private sealed class RecordingLogger : ILogger<OrphanedJobCleanupJob>
+    {
+        private readonly ConcurrentQueue<string> _entries = new();
+
+        public IReadOnlyCollection<string> Entries => _entries.ToArray();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => _entries.Enqueue(formatter(state, exception));
     }
 }

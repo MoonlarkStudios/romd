@@ -196,6 +196,29 @@ public sealed class ImportSourceCleanupTests : IDisposable
         File.Exists(source).ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task RunCompleted_ServerFolderManifestFromEitherVersion_DeletesStoredSourcesAndArchives(int version)
+    {
+        // Version 2 manifests from imports in flight across the upgrade keep their move cleanup.
+        Guid jobId = Guid.NewGuid();
+        var (rom, romEntry) = await StageSourceFileAsync("game.rom");
+        var (archive, archiveEntry) = await StageSourceFileAsync("set.zip");
+        string manifestPath = ImportManifest.PathFor(_dataDirectory, jobId);
+        await ImportManifest.WriteAsync(manifestPath,
+            new ImportManifest(version, _allowedRoot, "source", true, [romEntry, archiveEntry with { ArchiveMembers = ["set/a.rom"] }])
+            { ServerFolder = true }, CancellationToken.None);
+        SetJobItems(jobId, ("game.rom", JobItemOutcome.Ingested), ("set/a.rom", JobItemOutcome.Deduplicated));
+        var job = CreateTerminalImportJob(jobId, UploadPhase.Completed, _sourceRoot, move: true);
+
+        await CreateCleanup().RunCompletedAsync(job, CancellationToken.None);
+
+        File.Exists(rom).ShouldBeFalse();
+        File.Exists(archive).ShouldBeFalse();
+        File.Exists(manifestPath).ShouldBeFalse();
+    }
+
     [Fact]
     public async Task RunCompleted_ParentSwappedToSymlinkBeforeCleanup_RetainsTarget()
     {
