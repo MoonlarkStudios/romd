@@ -557,6 +557,68 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_HeldItemThenArtworkDeferral_NextAttemptSendsTheHeldTitleAfterItFailed()
+    {
+        var held = CreateTitle(1, "Alpha");
+        var deferring = CreateTitle(2, "Beta");
+        Title[] titles = [held, deferring];
+        _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
+        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+            .Returns(_ => titles
+                .Where(title => title.EnrichmentStatus is EnrichmentStatus.None or EnrichmentStatus.LowConfidence)
+                .Select(title => new EnrichmentCandidate(title.Id, title.Name, false, title.LastEnrichedAt))
+                .ToList());
+        _enrichmentStatus.GetFailedCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(call => titles
+                .Where(title => title.EnrichmentStatus == EnrichmentStatus.Failed
+                    && call.ArgAt<IReadOnlyCollection<int>>(2).Contains(title.Id))
+                .Select(title => new EnrichmentCandidate(title.Id, title.Name, false, title.LastEnrichedAt))
+                .ToList());
+        _titleRepoAggregates.GetAggregateAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => titles.Single(title => title.Id == call.ArgAt<int>(0)));
+        var sent = new List<int>();
+        SetupStreamOrchestrator(items =>
+        {
+            sent.AddRange(items.Select(item => item.Item1.Id));
+            return items.ToDictionary(item => item.Item1.Id, _ => OrchestrationResult.Found(0.3f));
+        });
+        bool deferArtwork = true;
+        _artwork.FillAsync(Arg.Any<Title>(), Arg.Any<Platform>(), Arg.Any<JobContext>(),
+                Arg.Any<CancellationToken>(), Arg.Any<IReadOnlyList<ProviderArtworkResult>?>())
+            .Returns(call =>
+            {
+                if (deferArtwork && call.ArgAt<Title>(0).Id == deferring.Id)
+                    call.ArgAt<JobContext>(2).RequestDeferral(DateTimeOffset.UtcNow.AddMinutes(1));
+                return Task.CompletedTask;
+            });
+        var enrichmentLock = new SingleHeldTitleEnrichmentLock(held.Id);
+        var executor = CreateExecutor(enrichmentLock: enrichmentLock);
+        var job = CreateJob();
+
+        var firstAttempt = CreateJobContext();
+        await executor.ExecuteAsync(job, firstAttempt);
+        firstAttempt.DeferredUntil.ShouldNotBeNull();
+        job.UnresolvedTitleIds.ShouldBe([held.Id]);
+
+        held.MarkEnrichmentFailed(DateTimeOffset.UtcNow);
+        enrichmentLock.Release();
+        deferArtwork = false;
+        sent.Clear();
+        var secondAttempt = CreateJobContext();
+        await executor.ExecuteAsync(job, secondAttempt);
+
+        secondAttempt.DeferredUntil.ShouldBeNull();
+        sent.ShouldBe([1, 2]);
+        held.EnrichmentStatus.ShouldBe(EnrichmentStatus.LowConfidence);
+        job.UnresolvedTitleIds.ShouldBeEmpty();
+        job.TotalTitles.ShouldBe(2);
+        job.ProcessedCount.ShouldBe(2);
+        job.EnrichedCount.ShouldBe(2);
+        job.FailedCount.ShouldBe(0);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_ReplacementMedia_UsesOriginalSnapshotAfterReload()
     {
         _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());

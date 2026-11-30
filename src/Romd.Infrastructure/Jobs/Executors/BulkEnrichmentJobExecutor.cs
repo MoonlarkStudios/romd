@@ -100,8 +100,7 @@ public sealed class BulkEnrichmentJobExecutor(
             return;
         if (unresolved.Count > 0)
         {
-            // The next durable attempt selects the unresolved titles again; waiting on them spends no retry budget.
-            job.HoldUnresolved(unresolved.Select(candidate => candidate.TitleId));
+            // The next durable attempt selects the held titles again; waiting on them spends no retry budget.
             context.RequestCapacityDeferral(clock.GetUtcNow().Add(JobContext.CapacityRetryDelay()),
                 $"Single-title enrichment left {unresolved.Count} title(s) from this run unresolved.");
             return;
@@ -162,7 +161,12 @@ public sealed class BulkEnrichmentJobExecutor(
                 if (context.DeferredUntil is not null)
                     return unresolved;
                 if (!resolved)
+                {
+                    // Hold the title now so any deferral that ends this run, including a later item's artwork
+                    // deferral, sends it again.
+                    job.HoldUnresolved([title.Id]);
                     unresolved.Add(candidates.First(candidate => candidate.TitleId == title.Id));
+                }
                 else
                     job.ReleaseUnresolved(title.Id);
             }
