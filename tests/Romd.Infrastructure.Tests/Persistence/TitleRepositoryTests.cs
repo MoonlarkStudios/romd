@@ -1123,17 +1123,19 @@ public sealed partial class TitleRepositoryTests : IDisposable
     }
 
     [Fact]
-    public async Task GetCandidatesAsync_CarriesProjectionOwnedPayloadFact()
+    public async Task GetCandidatesAsync_CarriesProjectionOwnedPayloadFactAndLastOutcomeTime()
     {
         using var db = CreateDb();
         await AddTitleAsync(db, id: 1, isTracked: true, name: "Beta");
         await AddTitleAsync(db, id: 2, isTracked: true, name: "Alpha");
+        var enrichedAt = new DateTimeOffset(2026, 11, 29, 12, 0, 0, TimeSpan.Zero);
         await db.Titles.Where(title => title.Id == 1)
-            .ExecuteUpdateAsync(update => update.SetProperty(title => title.HasLocalPayload, true));
+            .ExecuteUpdateAsync(update => update.SetProperty(title => title.HasLocalPayload, true)
+                .SetProperty(title => title.LastEnrichedAt, enrichedAt));
 
         var candidates = await new TitleReadRepository(db).GetCandidatesAsync(PlatformId, EnrichmentScope.Tracked);
 
-        candidates.ShouldBe([new EnrichmentCandidate(2, "Alpha", false), new EnrichmentCandidate(1, "Beta", true)]);
+        candidates.ShouldBe([new EnrichmentCandidate(2, "Alpha", false), new EnrichmentCandidate(1, "Beta", true, enrichedAt)]);
     }
 
     [Fact]

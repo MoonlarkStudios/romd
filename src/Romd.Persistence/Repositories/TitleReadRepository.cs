@@ -85,7 +85,7 @@ public sealed class TitleReadRepository(RomdDbContext context)
 
         return await query
             .OrderBy(title => title.Name)
-            .Select(title => new EnrichmentCandidate(title.Id, title.Name, title.HasLocalPayload))
+            .Select(title => new EnrichmentCandidate(title.Id, title.Name, title.HasLocalPayload, title.LastEnrichedAt))
             .ToListAsync(cancellationToken);
     }
 

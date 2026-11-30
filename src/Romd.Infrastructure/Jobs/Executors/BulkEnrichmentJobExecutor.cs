@@ -56,9 +56,15 @@ public sealed class BulkEnrichmentJobExecutor(
             throw new InvalidOperationException($"Platform {job.PlatformId} not found");
         }
 
-        var titles = await enrichmentStatus.GetCandidatesAsync(platform.Id, job.Scope, ct);
+        // A deferred run starts again here. A title whose outcome committed since the run started, by this run or a
+        // single-title job, or whose failure this run recorded is not sent again. The total is what this run has
+        // counted plus what remains, so progress never exceeds it.
+        var failedTitleIds = job.Errors.Select(error => error.EntityId).OfType<int>().ToHashSet();
+        var titles = (await enrichmentStatus.GetCandidatesAsync(platform.Id, job.Scope, ct))
+            .Where(title => !(title.LastEnrichedAt >= job.StartedAt) && !failedTitleIds.Contains(title.TitleId))
+            .ToList();
 
-        job.SetTotalTitles(titles.Count);
+        job.SetTotalTitles(job.ProcessedCount + titles.Count);
         await context.CheckpointAsync(ct);
 
         if (titles.Count == 0)
