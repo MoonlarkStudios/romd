@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 from assert_failure import assert_injected_failure
 from qualify import argument_parser, image_map, qualify, validate_arguments, verify_bundle, verify_publisher
+from ottercade_client import read_pin
 
 
 CASES = ('positive', 'portal-asset', 'player-startup')
@@ -88,12 +89,11 @@ def verify_suite(root, args):
                 or (identity is not None and identity != state)):
             raise ValueError('Positive suite did not prove browser playback and persistent identity')
         identity = state
-    if evidence_type(args) == 'disposable-release':
-        expected_ottercade = dict(result='passed', sourceCommit=args.expected_revision,
-                                  clientCommit=args.expected_revision, consumerImage=expected['ROMD_CONSUMER_IMAGE'],
-                                  fixtureSha256=identity['contentSha256'])
-        if positive.get('ottercade') != expected_ottercade:
-            raise ValueError('Positive packaged suite lacks matching Ottercade smoke evidence')
+    expected_ottercade = dict(result='passed', sourceCommit=args.expected_revision,
+                              clientCommit=read_pin()['commit'], consumerImage=expected['ROMD_CONSUMER_IMAGE'],
+                              fixtureSha256=identity['contentSha256'])
+    if positive.get('ottercade') != expected_ottercade:
+        raise ValueError('Positive packaged suite lacks matching Ottercade smoke evidence')
     for fault in CASES[1:]:
         assert_injected_failure(root / fault, fault, evidence_type=evidence_type(args))
         negative = read_report(root, f'{fault}/qualification.json')

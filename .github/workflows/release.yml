@@ -7,6 +7,9 @@ on:
 permissions:
   contents: read
 
+env:
+  OTTERCADE_PROBE_CHECKOUT: ${{ github.workspace }}/.artifacts/ottercade-client
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -100,6 +103,15 @@ jobs:
       - name: Build and verify the exact candidate images
         if: ${{ needs.preflight.outputs.mode == 'candidate' }}
         run: python3 scripts/deployment/smoke.py --build --vfs --source-revision "$SOURCE_REVISION" --release-tag "$RELEASE_TAG"
+      - name: Setup pinned Flutter for the Ottercade smoke
+        if: ${{ needs.preflight.outputs.mode == 'candidate' }}
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+      - name: Prepare independently pinned Ottercade client
+        if: ${{ needs.preflight.outputs.mode == 'candidate' }}
+        run: python3 scripts/deployment/ottercade_client.py
       - name: Rehearse the exact candidate before any public writes
         if: ${{ needs.preflight.outputs.mode == 'candidate' }}
         run: python3 scripts/release/rehearsal.py --revision "$SOURCE_REVISION" --tag "$RELEASE_TAG" --output release-rehearsal
@@ -187,9 +199,8 @@ jobs:
         with:
           flutter-version: '3.47.7'
           channel: stable
-      - name: Restore locked Ottercade smoke dependencies
-        working-directory: clients/romd_console
-        run: flutter pub get --enforce-lockfile
+      - name: Prepare independently pinned Ottercade client
+        run: python3 scripts/deployment/ottercade_client.py
       - name: Install the locked qualification browser on this runner
         run: |
           npm ci --ignore-scripts --prefix scripts/release/browser

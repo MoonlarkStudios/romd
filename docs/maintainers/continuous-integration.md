@@ -128,11 +128,11 @@ for a pull request from its changed-path inventory:
   `scripts/validation/` select all three.
 - The **Ottercade smoke** runs for Consumer API contract and implementation
   changes, including shared authentication, library persistence and delivery,
-  plus deployment, console API client and console dependency changes. The source Compose
-  job installs pinned Flutter only when the smoke is selected. The probe reuses
+  plus DAT import, deployment, and updates to the Ottercade client pin. The source Compose
+  job prepares the pinned Flutter client only when the smoke is selected. The probe reuses
   the published synthetic VFS fixture and the first HTTPS installation, so it
   adds no image build, stack startup or browser session. With Docker and the pinned
-  Flutter SDK on your path, restore the locked console dependencies, then run
+  Flutter SDK on your path, [prepare the independently pinned client](packaged-release-qualification.md#packaged-release-qualification), then run
   `python3 scripts/deployment/smoke.py --build --vfs --ottercade-smoke` from the
   repository root.
 

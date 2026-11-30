@@ -277,6 +277,13 @@ def release_gate_errors(text, name):
         for step in steps[:names.index(required[1])]:
             if re.search(r'\bgh release\b|\bdocker push\b|scripts/release/(?:publication|promotion)\.py', step.get('run', '')):
                 return ['release.yml/publish: public writes before rehearsal are prohibited']
+        setup = next((step for step in steps if step.get('name') == 'Setup pinned Flutter for the Ottercade smoke'), {})
+        restore = next((step for step in steps if step.get('name') == 'Prepare independently pinned Ottercade client'), {})
+        if (not setup.get('uses', '').startswith('subosito/flutter-action@')
+                or restore.get('run') != 'python3 scripts/deployment/ottercade_client.py'
+                or not all(required_step(step, CANDIDATE_MODE) for step in (setup, restore))
+                or not steps.index(setup) < steps.index(restore) < names.index(required[1])):
+            return ['release.yml/publish: candidate rehearsal requires the pinned Ottercade checkout']
         qualify = jobs.get('qualify', {})
         runtime = next((step for step in qualify.get('steps', [])
                         if step.get('name') == 'Qualify the downloaded deployment and prove browser failures block it'), {})
@@ -287,10 +294,9 @@ def release_gate_errors(text, name):
             return ['release.yml/qualify: published inputs require the full non-rehearsal packaged suite']
         steps = qualify['steps']
         setup = next((step for step in steps if step.get('name') == 'Setup pinned Flutter for the Ottercade smoke'), {})
-        restore = next((step for step in steps if step.get('name') == 'Restore locked Ottercade smoke dependencies'), {})
+        restore = next((step for step in steps if step.get('name') == 'Prepare independently pinned Ottercade client'), {})
         if (not setup.get('uses', '').startswith('subosito/flutter-action@')
-                or restore.get('run') != 'flutter pub get --enforce-lockfile'
-                or restore.get('working-directory') != 'clients/romd_console'
+                or restore.get('run') != 'python3 scripts/deployment/ottercade_client.py'
                 or not all(required_step(step) for step in (setup, restore))
                 or not steps.index(setup) < steps.index(restore) < steps.index(runtime)):
             return ['release.yml/qualify: packaged Ottercade smoke requires the pinned Flutter and locked dependencies']
@@ -316,7 +322,7 @@ def production_drill_errors(build, drills):
     export = source_steps['Export the verified source drill images']
     upload = source_steps['Upload the production drill images']
     setup = source_steps.get('Setup pinned Flutter for the Ottercade smoke', {})
-    restore = source_steps.get('Restore locked Ottercade smoke dependencies', {})
+    restore = source_steps.get('Prepare independently pinned Ottercade client', {})
     smoke_command = smoke.get('run', '')
     if (not required_step(smoke) or 'python3 scripts/deployment/smoke.py --build --vfs' not in smoke_command
             or not all(required_step(step, DRILL_EXPORT) for step in (reclaim, export, upload))
@@ -328,8 +334,7 @@ def production_drill_errors(build, drills):
         errors.append('ci.yml/production-compose: source smoke must precede the scope-bound image handoff')
     if (not all(required_step(step, OTTERCADE_SELECTED) for step in (setup, restore))
             or not setup.get('uses', '').startswith('subosito/flutter-action@')
-            or restore.get('run') != 'flutter pub get --enforce-lockfile'
-            or restore.get('working-directory') != 'clients/romd_console'
+            or restore.get('run') != 'python3 scripts/deployment/ottercade_client.py'
             or smoke.get('env') != {'OTTERCADE_SELECTED': '${{ needs.source-checks.outputs.ottercade }}'}
             or 'case "$OTTERCADE_SELECTED" in' not in smoke_command
             or 'true) args=(--ottercade-smoke)' not in smoke_command
@@ -348,6 +353,12 @@ def production_drill_errors(build, drills):
     load = named['Load and verify the production drill images']
     browser = named['Install the locked packaged rehearsal browser']
     packaged = named['Rehearse the extracted package before publication']
+    probe_setup = named['Setup pinned Flutter for the Ottercade smoke']
+    probe_prepare = named['Prepare independently pinned Ottercade client']
+    if (not all(required_step(step, PACKAGED_CONDITION) for step in (probe_setup, probe_prepare))
+            or probe_prepare.get('run') != 'python3 scripts/deployment/ottercade_client.py'
+            or not steps.index(probe_setup) < steps.index(probe_prepare) < steps.index(packaged)):
+        errors.append('ci.yml/production-drills: packaged rehearsal requires the pinned Ottercade checkout')
     chd = named['Synthetic PS2 DVD CHD end to end']
     node = next(step for step in steps if step.get('uses', '').startswith('actions/setup-node@'))
     ordered = (selection, download, load, node, browser, packaged, chd)

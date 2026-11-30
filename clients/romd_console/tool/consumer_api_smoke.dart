@@ -18,11 +18,22 @@ import 'package:romd_console/src/play/content/data/download_client.dart';
 const _requestTimeout = Duration(seconds: 15);
 const _maximumFixtureBytes = 16 * 1024 * 1024;
 
-Future<void> main() async {
+// The parent ROMD fixture runner owns the interactive verification form.
+Future<void> main(List<String> args) async {
   final _Inputs inputs;
   final _SmokeHttpOverrides http;
+  final Map<String, Object?> message;
   try {
-    inputs = _Inputs.parse(await stdin.transform(utf8.decoder).join());
+    if (args.length != 1 ||
+        (args.single != 'begin' && args.single != 'verify')) {
+      throw const FormatException('Expected begin or verify');
+    }
+    final decoded = jsonDecode(await stdin.transform(utf8.decoder).join());
+    if (decoded is! Map<String, Object?>) {
+      throw const FormatException('Expected object');
+    }
+    message = decoded;
+    inputs = _Inputs.parse(message);
     http = _SmokeHttpOverrides(inputs);
   } on Object {
     stderr.writeln('Invalid smoke input. See docs/development.md.');
@@ -30,17 +41,23 @@ Future<void> main() async {
     return;
   }
 
-  await HttpOverrides.runWithHttpOverrides(() => _smoke(inputs), http);
+  await HttpOverrides.runWithHttpOverrides(
+    () => _smoke(inputs, begin: args.single == 'begin', message: message),
+    http,
+  );
 }
 
-Future<void> _smoke(_Inputs inputs) async {
+Future<void> _smoke(
+  _Inputs inputs, {
+  required bool begin,
+  required Map<String, Object?> message,
+}) async {
   final origin = inputs.origin;
   final discovery = HttpServerDiscoveryApiClient(consumerApiOrigin: origin);
   final consumer = RomdConsumerApiClient(consumerApiOrigin: origin);
   final access = HttpReleaseAccessApiClient(consumerApiOrigin: origin);
   final manifests = HttpReleaseManifestApiClient(consumerApiOrigin: origin);
   final downloads = HttpDownloadClient();
-  final browser = HttpClient();
 
   var stage = 'discovery';
   try {
@@ -50,22 +67,31 @@ Future<void> _smoke(_Inputs inputs) async {
     }
     final instance = discovered.serverInstanceId;
 
-    stage = 'device authorization';
-    final device = await consumer.requestDeviceAuthorization();
-    if (device is! DeviceAuthorizationSuccess) {
-      throw const _SmokeFailure();
+    if (begin) {
+      stage = 'device authorization';
+      final device = await consumer.requestDeviceAuthorization();
+      if (device is! DeviceAuthorizationSuccess ||
+          device.authorization.verificationUri !=
+              origin.resolve('/connect/verify')) {
+        throw const _SmokeFailure();
+      }
+      // This record goes to the parent harness's private pipe.
+      stdout.writeln(
+        jsonEncode({
+          'serverInstanceId': instance.value,
+          'deviceCode': device.authorization.deviceCode,
+          'userCode': device.authorization.userCode,
+        }),
+      );
+      return;
     }
 
-    stage = 'device approval';
-    await _approveDevice(
-      browser,
-      inputs,
-      device.authorization,
-    ).timeout(_requestTimeout);
-
+    if (message['serverInstanceId'] != instance.value) {
+      throw const _SmokeFailure();
+    }
     stage = 'device redemption';
     final redeemed = await consumer.redeemDeviceCode(
-      deviceCode: device.authorization.deviceCode,
+      deviceCode: message['deviceCode'] as String,
     );
     if (redeemed is! DeviceTokenSuccess) {
       throw const _SmokeFailure();
@@ -190,69 +216,7 @@ Future<void> _smoke(_Inputs inputs) async {
     access.close();
     manifests.close();
     downloads.close();
-    browser.close(force: true);
   }
-}
-
-Future<void> _approveDevice(
-  HttpClient browser,
-  _Inputs inputs,
-  DeviceAuthorization device,
-) async {
-  final verify = inputs.origin.resolve('/connect/verify');
-  final advertised = device.verificationUri;
-  if (advertised != verify) {
-    throw const _SmokeFailure();
-  }
-
-  // Drive the disposable user's verification form with a separate cookie jar.
-  // The app's production clients still own every device-side protocol request.
-  final get = await browser.getUrl(
-    verify.replace(queryParameters: {'user_code': device.userCode}),
-  );
-  get.followRedirects = false;
-  final form = await get.close();
-  if (form.statusCode != HttpStatus.ok) {
-    throw const _SmokeFailure();
-  }
-  final cookies = form.cookies;
-  final markup = await form.transform(utf8.decoder).join();
-  final post = await browser.postUrl(verify);
-  post.followRedirects = false;
-  post.cookies.addAll(cookies);
-  post.headers.set(
-    HttpHeaders.contentTypeHeader,
-    'application/x-www-form-urlencoded',
-  );
-  post.write(
-    Uri(
-      queryParameters: {
-        'user_code': device.userCode,
-        '__RequestVerificationToken': _formToken(
-          markup,
-          '__RequestVerificationToken',
-        ),
-        'pairing_confirmation': _formToken(markup, 'pairing_confirmation'),
-        'login': inputs.login,
-        'password': inputs.password,
-      },
-    ).query,
-  );
-  final approved = await post.close();
-  if (approved.statusCode != HttpStatus.ok &&
-      approved.statusCode != HttpStatus.found &&
-      approved.statusCode != HttpStatus.seeOther) {
-    throw const _SmokeFailure();
-  }
-  await approved.drain<void>();
-}
-
-String _formToken(String markup, String name) {
-  final value = RegExp(
-    '<input type="hidden" name="$name" value="([A-Za-z0-9_-]+)">',
-  ).firstMatch(markup)?.group(1);
-  if (value == null) throw const _SmokeFailure();
-  return value;
 }
 
 final class _SmokeFailure implements Exception {
@@ -304,8 +268,6 @@ final class _SmokeHttpOverrides extends HttpOverrides {
 final class _Inputs {
   const _Inputs({
     required this.origin,
-    required this.login,
-    required this.password,
     required this.title,
     required this.systemKey,
     required this.expectedHash,
@@ -315,8 +277,6 @@ final class _Inputs {
   });
 
   final Uri origin;
-  final String login;
-  final String password;
   final String title;
   final String systemKey;
   final String expectedHash;
@@ -324,21 +284,15 @@ final class _Inputs {
   final InternetAddress? connectAddress;
   final int? connectPort;
 
-  factory _Inputs.parse(String json) {
-    final value = jsonDecode(json);
-    if (value
-        case final Map<String, Object?> fields &&
-            {
-              'origin': final String origin,
-              'login': final String login,
-              'password': final String password,
-              'title': final String title,
-              'systemKey': final String systemKey,
-              'sha256': final String hash,
-            }
-        when login.isNotEmpty &&
-            password.isNotEmpty &&
-            title.trim().isNotEmpty &&
+  factory _Inputs.parse(Map<String, Object?> fields) {
+    if (fields
+        case {
+          'origin': final String origin,
+          'title': final String title,
+          'systemKey': final String systemKey,
+          'sha256': final String hash,
+        }
+        when title.trim().isNotEmpty &&
             isSystemKey(systemKey) &&
             RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) {
       final uri = Uri.parse(origin);
@@ -373,8 +327,6 @@ final class _Inputs {
       }
       return _Inputs(
         origin: uri,
-        login: login,
-        password: password,
         title: title,
         systemKey: systemKey,
         expectedHash: hash,

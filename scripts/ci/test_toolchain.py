@@ -16,7 +16,7 @@ class ToolchainTests(unittest.TestCase):
         for name in ('.mise.toml', 'global.json', 'web/package.json', '.github/workflows/ci.yml',
                      '.github/workflows/dependencies.yml', '.github/workflows/release.yml',
                      '.github/workflows/security-maintenance.yml',
-                     'clients/romd_console/.mise.toml', 'Dockerfile'):
+                     'clients/romd_console/.mise.toml', 'scripts/deployment/ottercade-client.json', 'Dockerfile'):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
@@ -63,16 +63,17 @@ class ToolchainTests(unittest.TestCase):
         console.write_text(console.read_text().replace(f'flutter = "{flutter}"', 'flutter = "0.0.1"'))
         self.assertIn('CI Flutter disagrees with the console mise pin', check(self.root, runtime=False))
 
-    def test_release_flutter_must_also_match_the_console_pin(self):
+    def test_release_flutter_must_match_the_independent_probe_pin(self):
         workflow = self.root / '.github/workflows/release.yml'
-        flutter = tomllib.loads((self.root / 'clients/romd_console/.mise.toml').read_text())['tools']['flutter']
+        flutter = json.loads((self.root / 'scripts/deployment/ottercade-client.json').read_text())['flutterVersion']
         original = workflow.read_text()
         for selector in ("flutter-version: '0.0.1'", ""):
             with self.subTest(selector=selector):
                 stale = original.replace(f"flutter-version: '{flutter}'", selector)
                 self.assertNotEqual(original, stale)
                 workflow.write_text(stale)
-                self.assertIn('CI Flutter disagrees with the console mise pin', check(self.root, runtime=False))
+                self.assertIn('CI Flutter disagrees with the independent Ottercade probe pin',
+                              check(self.root, runtime=False))
 
     def test_actionlint_url_directory_and_filename_must_both_match(self):
         version = tomllib.loads((self.root / '.mise.toml').read_text())['tools']['actionlint']

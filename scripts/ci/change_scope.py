@@ -31,15 +31,9 @@ ALL_DRILLS = ('chd', 'packaged', 'ottercade')
 OTTERCADE = ('src/Romd.Consumer.', 'src/Romd.Contracts.Consumer/', 'src/Romd.Contracts.Common/',
              'src/Romd.Hosting/', 'src/Romd.Application.Common/', 'src/Romd.Domain/',
              'src/Romd.Persistence/', 'src/Romd.Infrastructure/', 'src/Romd.Storage/',
-             'src/Romd.Media', 'src/Moonlark.', 'src/Romd.Worker.Host/', 'native/', 'reference-data/',
-             'deploy/', 'scripts/deployment/', 'scripts/containers/',
-             'clients/romd_console/lib/src/data/', 'clients/romd_console/lib/src/domain/',
-             'clients/romd_console/lib/src/play/session/domain/', 'clients/romd_console/lib/src/play/emulator/domain/',
-             'tools/Romd.ReferenceData.')
-OTTERCADE_FILES = {'web/schemas/consumer-v1.json', 'clients/romd_console/pubspec.lock',
-                   'clients/romd_console/pubspec.yaml', 'clients/romd_console/.mise.toml',
-                   'clients/romd_console/tool/consumer_api_smoke.dart',
-                   'clients/romd_console/lib/src/play/content/data/download_client.dart',
+             'src/Romd.Dat/', 'src/Romd.Media', 'src/Moonlark.', 'src/Romd.Worker.Host/', 'native/', 'reference-data/',
+             'deploy/', 'scripts/deployment/', 'scripts/containers/', 'tools/Romd.ReferenceData.')
+OTTERCADE_FILES = {'web/schemas/consumer-v1.json',
                    'compose.build.yaml', 'Directory.Build.props', 'Directory.Build.targets',
                    'Directory.Packages.props', 'global.json'}
 

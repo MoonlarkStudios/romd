@@ -59,11 +59,18 @@ def check(root, runtime=True):
         errors.append('CI Node disagrees with mise')
     if 'dotnet-quality: preview' in workflows:
         errors.append('CI selects a preview SDK')
-    flutter = tomllib.loads((root / 'clients/romd_console/.mise.toml').read_text())['tools']['flutter']
-    flutter_setups = len(re.findall(r'uses:\s*subosito/flutter-action@', workflows))
-    flutter_versions = re.findall(r'^\s*flutter-version:\s*[\'"]?([^\'"\s]+)', workflows, re.MULTILINE)
-    if len(flutter_versions) != flutter_setups or set(flutter_versions) != {flutter}:
-        errors.append('CI Flutter disagrees with the console mise pin')
+    probe_pin = json.loads((root / 'scripts/deployment/ottercade-client.json').read_text())['flutterVersion']
+    for setup in re.split(r'(?m)^      - ', workflows)[1:]:
+        if not re.search(r'(?m)^        uses: subosito/flutter-action@', setup):
+            continue
+        versions = re.findall(r"(?m)^          flutter-version: ['\"]?([^'\"\s]+)", setup)
+        if setup.startswith('name: Setup pinned Flutter for the Ottercade smoke\n'):
+            if versions != [probe_pin]:
+                errors.append('CI Flutter disagrees with the independent Ottercade probe pin')
+        else:
+            flutter = tomllib.loads((root / 'clients/romd_console/.mise.toml').read_text())['tools']['flutter']
+            if versions != [flutter]:
+                errors.append('CI Flutter disagrees with the console mise pin')
     actionlint = re.findall(r'actionlint/releases/download/v([^/]+)/actionlint_([^_]+)_linux_amd64\.tar\.gz', workflow)
     if not actionlint or set(actionlint) != {(tools['actionlint'], tools['actionlint'])}:
         errors.append('CI actionlint download disagrees with mise')

@@ -1199,30 +1199,62 @@ else:
             finally:
                 os.umask(old_mask)
 
-    def test_ottercade_runner_binds_success_to_the_digest_and_keeps_input_private(self):
+    def test_ottercade_runner_keeps_the_approval_password_out_of_the_dart_subprocess(self):
         from ottercade_smoke import run_smoke
         fixture_hash = 'a' * 64
-        arguments = dict(origin='https://console.example.test', address='127.0.0.2', port=12345,
-                         ca_file=Path('/tmp/fixture.pem'), login='disposable-user', password='private-fixture-password',
-                         title='Synthetic fixture', system_key='nes', fixture_sha256=fixture_hash)
-        with patch('ottercade_smoke.subprocess.run') as process:
-            process.return_value = subprocess.CompletedProcess([], 0, f'Ottercade smoke passed. Fixture SHA-256 {fixture_hash}\n', '')
+        device = dict(serverInstanceId='fixture-instance', deviceCode='private-code', userCode='user-code')
+        arguments = dict(client_dir=Path('/tmp/pinned-ottercade'), origin='https://console.example.test',
+                         address='127.0.0.2', port=12345, ca_file=Path('/tmp/fixture.pem'),
+                         login='disposable-user', password='private-fixture-password', title='Synthetic fixture',
+                         system_key='nes', fixture_sha256=fixture_hash)
+        with patch('ottercade_smoke.subprocess.run') as process, patch('ottercade_smoke.approve_device') as approve:
+            process.side_effect = [
+                subprocess.CompletedProcess([], 0, json.dumps(device), ''),
+                subprocess.CompletedProcess([], 0, f'Ottercade smoke passed. Fixture SHA-256 {fixture_hash}\n', ''),
+            ]
             self.assertEqual(fixture_hash, run_smoke(**arguments))
-            argv, options = process.call_args
-            self.assertNotIn(arguments['password'], ' '.join(argv[0]))
-            self.assertEqual(arguments['password'], json.loads(options['input'])['password'])
-            self.assertEqual(arguments['address'], json.loads(options['input'])['connectAddress'])
-            self.assertEqual(arguments['port'], json.loads(options['input'])['connectPort'])
-            for status, output, error, failure in (
-                (1, '', 'Ottercade smoke failed during fixture SHA-256.', 'fixture SHA-256'),
-                (1, '', arguments['password'], 'exit 1'),
-                (0, 'unrelated success', '', 'did not confirm the original fixture SHA-256'),
-            ):
-                with self.subTest(status=status, output=output, failure=failure):
-                    process.return_value = subprocess.CompletedProcess([], status, output, error)
-                    with self.assertRaisesRegex(RuntimeError, failure) as raised:
-                        run_smoke(**arguments)
-                    self.assertNotIn(arguments['password'], str(raised.exception))
+            self.assertEqual(['begin', 'verify'], [call.args[0][-1] for call in process.call_args_list])
+            self.assertEqual('user-code', approve.call_args.args[1])
+            for call in process.call_args_list:
+                self.assertEqual(arguments['client_dir'], call.kwargs['cwd'])
+                self.assertNotIn(arguments['password'], ' '.join(call.args[0]))
+                self.assertNotIn('password', json.loads(call.kwargs['input']))
+            self.assertEqual(device['deviceCode'], json.loads(process.call_args.kwargs['input'])['deviceCode'])
+
+    def test_ottercade_driver_accepts_the_success_redirect_and_rejects_a_returned_form(self):
+        from ottercade_smoke import approve_device
+        markup = (b'<input value="antiforgery" type="hidden" name="__RequestVerificationToken">'
+                  b'<input name="pairing_confirmation" value="confirmed" type="hidden">')
+        for status in (200, 302):
+            with self.subTest(status=status), patch('ottercade_smoke.http.client.HTTPConnection') as connect:
+                connection = connect.return_value
+                get = unittest.mock.Mock(status=200)
+                get.getheaders.return_value = [('Set-Cookie', 'fixture=token')]
+                get.read.return_value = markup
+                post = unittest.mock.Mock(status=status)
+                post.getheader.return_value = '/'
+                connection.getresponse.side_effect = [get, post]
+                arguments = ({'origin': 'http://localhost:12345'}, 'user-code', 'test', 'private-fixture-password')
+                if status == 302:
+                    approve_device(*arguments)
+                    self.assertIn('pairing_confirmation=confirmed', connection.request.call_args.kwargs['body'])
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'device approval'):
+                        approve_device(*arguments)
+                connection.close.assert_called_once()
+
+    def test_pinned_client_rejects_the_wrong_commit_and_a_dirty_checkout(self):
+        from ottercade_client import verify_client
+        with patch('ottercade_client.subprocess.run') as process:
+            process.side_effect = [
+                subprocess.CompletedProcess([], 0, 'b' * 40 + '\n', ''),
+                subprocess.CompletedProcess([], 0, 'a' * 40 + '\n', ''),
+                subprocess.CompletedProcess([], 0, ' M tool/consumer_api_smoke.dart\n', ''),
+            ]
+            with self.assertRaisesRegex(RuntimeError, 'pinned client commit'):
+                verify_client(Path('/tmp/pinned-ottercade'), 'a' * 40)
+            with self.assertRaisesRegex(RuntimeError, 'clean client checkout'):
+                verify_client(Path('/tmp/pinned-ottercade'), 'a' * 40)
 
     def test_smoke_system_lookup_follows_reference_pages(self):
         from smoke import find_system_key

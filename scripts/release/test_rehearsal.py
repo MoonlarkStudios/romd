@@ -13,6 +13,7 @@ from unittest.mock import patch
 from datetime import datetime, timezone
 
 from qualify import verify_bundle
+from ottercade_client import read_pin
 import compose_images
 from publication import publish
 from rehearsal import Commands, candidate_images, cleanup_registry, local_json, rehearse
@@ -120,6 +121,8 @@ def fixture(root):
                              commands=[dict(stage='cleanup-disposable-project', exitCode=0)])
         if positive:
             qualification['restoredRunningImages'] = running
+            qualification['ottercade'] = dict(result='passed', sourceCommit=REVISION, clientCommit=read_pin()['commit'],
+                                              consumerImage=images['ROMD_CONSUMER_IMAGE'], fixtureSha256='d' * 64)
             for phase in ('after-restart', 'after-restore'):
                 reports[f'positive/browser-{phase}/browser-diagnostics.json'] = copy.deepcopy(browser)
         else:
@@ -210,12 +213,13 @@ class RehearsalEvidenceTests(unittest.TestCase):
             summary['files'][name] = digest(packaged / name)
         name = 'positive/qualification.json'
         positive = json.loads((packaged / name).read_text())
-        valid = dict(result='passed', sourceCommit=REVISION, clientCommit=REVISION,
+        valid = dict(result='passed', sourceCommit=REVISION, clientCommit=read_pin()['commit'],
                      consumerImage=self.receipt['images']['ROMD_CONSUMER_IMAGE'], fixtureSha256='d' * 64)
         for receipt in (None, dict(valid, result='failed'), dict(valid, clientCommit='b' * 40),
                    dict(valid, sourceCommit='b' * 40), dict(valid, consumerImage='wrong'),
                    dict(valid, fixtureSha256='a' * 64), valid):
             with self.subTest(ottercade=receipt):
+                positive.pop('ottercade', None)
                 if receipt is not None:
                     positive['ottercade'] = receipt
                 write_json(packaged / name, positive)

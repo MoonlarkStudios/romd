@@ -22,6 +22,9 @@ on:
 permissions:
   contents: read
 
+env:
+  OTTERCADE_PROBE_CHECKOUT: ${{ github.workspace }}/.artifacts/ottercade-client
+
 concurrency:
   group: readiness-${{ github.run_id }}
   cancel-in-progress: false
@@ -47,6 +50,13 @@ jobs:
         run: |
           npm ci --ignore-scripts --prefix scripts/release/browser
           scripts/release/browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Setup pinned Flutter for the Ottercade smoke
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+      - name: Prepare independently pinned Ottercade client
+        run: python3 scripts/deployment/ottercade_client.py
       - name: Build and run the common rehearsal gates
         run: >-
           python3 scripts/release/readiness.py --revision "$SOURCE_REVISION"

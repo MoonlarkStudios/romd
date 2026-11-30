@@ -22,7 +22,7 @@ from urllib.parse import urlencode, urlsplit, parse_qs
 from test_contract import ROOT, test_environment
 from container_lifecycle import ContainerLifecycle
 from recovery import RecoverySequence
-from ottercade_smoke import run_smoke
+from ottercade_client import run_pinned_smoke
 
 
 VFS_FIXTURE_TITLE = 'ROMD VFS Smoke'
@@ -41,11 +41,12 @@ def create_tls_fixture(work, env):
         extensions = Path(temporary) / 'ingress.ext'
         extensions.write_text(
             'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n'
-            'extendedKeyUsage=serverAuth\n'
+            'extendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid:always\n'
             'subjectAltName=DNS:admin.example.test,DNS:console.example.test,DNS:play.example.test,DNS:unknown.example.test\n')
         run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', ca_key,
              '-out', work / 'ca.pem', '-days', '1', '-subj', '/CN=ROMD smoke test authority',
-             '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign'], env, capture=True)
+             '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign',
+             '-addext', 'subjectKeyIdentifier=hash'], env, capture=True)
         run(['openssl', 'req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', work / 'privkey.pem',
              '-out', csr, '-subj', '/CN=ROMD smoke test ingress'], env, capture=True)
         run(['openssl', 'x509', '-req', '-in', csr, '-CA', work / 'ca.pem', '-CAkey', ca_key, '-set_serial', '1',
@@ -486,11 +487,11 @@ def main():
                 if address != args.https_bind or not port.isdecimal() or not 1 <= int(port) <= 65535:
                     raise RuntimeError('Ottercade smoke could not determine the disposable HTTPS port')
                 assert fixture_system is not None
-                digest = run_smoke(origin='https://console.example.test', address=address, port=int(port),
+                client_commit, digest = run_pinned_smoke(origin='https://console.example.test', address=address, port=int(port),
                                    ca_file=work / 'ca.pem', login=env['ROMD_DEFAULT_ADMIN_EMAIL'],
                                    password=env['ROMD_DEFAULT_ADMIN_PASSWORD'], title=VFS_FIXTURE_TITLE,
                                    system_key=fixture_system, fixture_sha256=fixture_hashes['sha256'].hexdigest())
-                (evidence / 'ottercade.json').write_text(json.dumps(dict(result='passed', fixtureSha256=digest)) + '\n')
+                (evidence / 'ottercade.json').write_text(json.dumps(dict(result='passed', clientCommit=client_commit, fixtureSha256=digest)) + '\n')
                 print('Ottercade Consumer API smoke passed.', flush=True)
             run([compose, 'exec', '-T', 'romd-worker', 'sh', '-c',
                  'mkdir -p /var/lib/romd/content/smoke && printf restore-proof > /var/lib/romd/content/smoke/proof'], env)

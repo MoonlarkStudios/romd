@@ -60,13 +60,13 @@ the synthetic account and writes the original fixture hashes to its
 its exact title as displayed by ROMD and the SHA-256 of the original generated
 file. [Development demo data](../../../docs/development/demo-data.md)
 
-From `clients/romd_console/`, restore the pinned Flutter dependencies and
-pass the input as JSON on stdin. Keep the input private and out of version
+Restore the pinned Flutter dependencies from `clients/romd_console/`. Run the
+ROMD fixture driver from the repository root and pass JSON on stdin. Keep the input private and out of version
 control.
 
 ```sh
-mise exec -- flutter pub get --enforce-lockfile
-mise exec -- dart --packages=.dart_tool/package_config.json tool/consumer_api_smoke.dart < /path/to/private-input.json
+(cd clients/romd_console && mise exec -- flutter pub get --enforce-lockfile)
+python3 scripts/deployment/ottercade_smoke.py < /path/to/private-input.json
 ```
 
 ```json
@@ -84,7 +84,9 @@ Use the actual Consumer API origin from `mise run dev:status`. HTTP is allowed
 for loopback development origins. For an HTTPS test deployment with a private
 CA, set the optional `caFile` field to the path of its PEM certificate.
 
-The test drives the server's device approval form with the fixture account.
+The ROMD fixture driver submits the device approval form with the fixture account.
+Use `--client-dir` to select a separate Ottercade checkout with the Flutter
+dependencies restored. The Dart probe receives the device code over stdin.
 Ottercade's production clients discover the server, pair, refresh, browse,
 check release access, parse the manifest and download the file. The command
 checks the downloaded size and compares its SHA-256 with both the supplied

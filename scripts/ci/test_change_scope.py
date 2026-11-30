@@ -55,10 +55,17 @@ class ChangeScopeTests(unittest.TestCase):
                      'src/Romd.Hosting/Endpoints/OpenIddictEndpoints.cs',
                      'src/Romd.Persistence/Repositories/ConsumerReleaseManifestRepository.cs',
                      'src/Romd.Worker.Host/Program.cs', 'reference-data/catalog/systems.json',
-                     'clients/romd_console/lib/src/play/content/data/download_client.dart',
-                     'clients/romd_console/pubspec.lock', 'clients/romd_console/tool/consumer_api_smoke.dart'):
+                     'src/Romd.Dat/Logiqx/LogiqxReader.cs'):
             with self.subTest(path=path):
                 self.assertEqual({'ottercade'}, required_drills('pull_request', [path]))
+
+    def test_ottercade_probe_selection_follows_the_separate_pin(self):
+        self.assertEqual({'packaged', 'ottercade'},
+                         required_drills('pull_request', ['scripts/deployment/ottercade-client.json']))
+        self.assertEqual(set(), required_drills('pull_request', [
+            'clients/romd_console/lib/src/play/disc_sets/domain/disc_set_models.dart',
+            'clients/romd_console/tool/consumer_api_smoke.dart',
+        ]))
 
     def test_rename_out_of_a_drill_path_and_bad_history_cannot_hide_relevant_changes(self):
         with tempfile.TemporaryDirectory() as temporary:

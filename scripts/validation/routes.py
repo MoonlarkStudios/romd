@@ -103,8 +103,10 @@ CI_ONLY_STEPS = {
         dict(command='dotnet build -c Release -m:1', local='build:prebuilt'),
     ('web', 'Verify current frontend publication bindings'):
         dict(command='python3 scripts/ci/frontend_assets.py', local='build:prebuilt'),
-    ('production-compose', 'Restore locked Ottercade smoke dependencies'):
-        dict(command='flutter pub get --enforce-lockfile', reason='locked dependency setup for the selected smoke'),
+    **{(job, 'Prepare independently pinned Ottercade client'):
+       dict(command='python3 scripts/deployment/ottercade_client.py',
+            reason='fetch the exact external client and restore its locked dependencies')
+       for job in ('production-compose', 'production-drills')},
     ('production-compose', 'Build images and exercise production deployment'):
         dict(command='case "$OTTERCADE_SELECTED" in',
              reason='read the workflow selector, then run the Docker-only smoke.py recovery drill in the same job'),
