@@ -73,6 +73,16 @@ class ToolchainTests(unittest.TestCase):
                 workflow.write_text(original.replace(old, new))
                 self.assertIn('CI actionlint download disagrees with mise', check(self.root, runtime=False))
 
+    def test_oasdiff_url_directory_and_filename_must_both_match(self):
+        version = tomllib.loads((self.root / '.mise.toml').read_text())['tools']['github:oasdiff/oasdiff']
+        workflow = self.root / '.github/workflows/ci.yml'
+        original = workflow.read_text()
+        for old, new in ((f'/download/v{version}/oasdiff_', '/download/v0.0.1/oasdiff_'),
+                         (f'/oasdiff_{version}_linux', '/oasdiff_0.0.1_linux')):
+            with self.subTest(part=old):
+                workflow.write_text(original.replace(old, new))
+                self.assertIn('CI oasdiff download disagrees with mise', check(self.root, runtime=False))
+
     def test_native_sdk_archive_directory_and_filename_must_both_match(self):
         dockerfile = self.root / 'Dockerfile'
         original = dockerfile.read_text()

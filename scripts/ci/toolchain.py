@@ -65,6 +65,9 @@ def check(root, runtime=True):
     actionlint = re.findall(r'actionlint/releases/download/v([^/]+)/actionlint_([^_]+)_linux_amd64\.tar\.gz', workflow)
     if not actionlint or set(actionlint) != {(tools['actionlint'], tools['actionlint'])}:
         errors.append('CI actionlint download disagrees with mise')
+    oasdiff = re.findall(r'oasdiff/releases/download/v([^/]+)/oasdiff_([^_]+)_linux_amd64\.tar\.gz', workflow)
+    if not oasdiff or set(oasdiff) != {(tools['github:oasdiff/oasdiff'], tools['github:oasdiff/oasdiff'])}:
+        errors.append('CI oasdiff download disagrees with mise')
     dockerfile = (root / 'Dockerfile').read_text()
     if f'FROM mcr.microsoft.com/dotnet/sdk:{tools["dotnet"]}-' not in dockerfile:
         errors.append('release container SDK disagrees with strict global.json selection')

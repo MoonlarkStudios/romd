@@ -13,8 +13,9 @@ advisories**; see [repository settings](repository-settings.md).
 
 The early `source-checks` job verifies workflow policy, the checksum-pinned
 Gitleaks installation and its positive/negative controls, new commit secrets,
-portable and both Linux NuGet graphs, and registered C# style checks. Builds
-wait for this job. Each backend runner still restores its own portable locked
+portable and both Linux NuGet graphs, registered C# style checks, and the
+[consumer API compatibility gate](../decisions/consumer-api-stability.md#guardrails)
+with checksum-pinned `oasdiff`. Builds wait for this job. Each backend runner still restores its own portable locked
 assets before building. NuGet cache keys include the SDK, package/project inputs
 and every lockfile; locked restore remains authoritative.
 
