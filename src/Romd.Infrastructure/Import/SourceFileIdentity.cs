@@ -25,6 +25,8 @@ public sealed record SourceFileIdentity(
     private const uint Smb2Magic = 0xFE534D42;
     private const uint SmbMagic = 0x517B;
     private const uint FuseMagic = 0x65735546;
+    private const uint MsdosMagic = 0x4D44;
+    private const uint ExfatMagic = 0x2011BAB0;
 
     private static int ELoop => OperatingSystem.IsMacOS() ? 62 : 40;
     private static int EOpNotSupp => OperatingSystem.IsMacOS() ? 102 : 95;
@@ -72,9 +74,11 @@ public sealed record SourceFileIdentity(
     ///     also turns on when the server hands out no inode numbers, and FUSE does without
     ///     <c>use_ino</c>. Either can give an unchanged file a new inode once it leaves the client's
     ///     inode cache. Neither mount option shows in the filesystem type, so every such mount counts.
+    ///     FAT (<c>vfat</c>, <c>msdos</c>) and exFAT number each inode from <c>iunique()</c> as it
+    ///     enters the inode cache, so they renumber the same way.
     /// </summary>
     internal static bool LinuxFilesystemKeepsInodes(uint type) =>
-        type is not (CifsMagic or Smb2Magic or SmbMagic or FuseMagic);
+        type is not (CifsMagic or Smb2Magic or SmbMagic or FuseMagic or MsdosMagic or ExfatMagic);
 
     /// <summary>Darwin's SMB and WebDAV clients and FUSE filesystems (macFUSE, osxfuse) number inodes themselves.</summary>
     internal static bool DarwinFilesystemKeepsInodes(string type) =>

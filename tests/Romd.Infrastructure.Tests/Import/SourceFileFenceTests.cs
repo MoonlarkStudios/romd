@@ -159,6 +159,8 @@ public sealed class SourceFileFenceTests : IDisposable
     [InlineData(0xFE534D42u, false)] // SMB2/SMB3
     [InlineData(0x517Bu, false)] // smbfs
     [InlineData(0x65735546u, false)] // FUSE: rclone, sshfs, ...
+    [InlineData(0x4D44u, false)] // vfat, msdos
+    [InlineData(0x2011BAB0u, false)] // exFAT
     [InlineData(0xEF53u, true)] // ext4
     [InlineData(0x6969u, true)] // NFS
     [InlineData(0x01021994u, true)] // tmpfs
