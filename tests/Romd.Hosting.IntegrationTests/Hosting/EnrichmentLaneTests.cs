@@ -1,6 +1,8 @@
 using Hangfire;
 using Hangfire.InMemory;
+using Hangfire.Logging;
 using Hangfire.States;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -40,6 +42,7 @@ public sealed class EnrichmentLaneTests
         var singleExecutor = Substitute.For<IJobExecutor<EnrichmentJob>>();
         singleExecutor.ExecuteAsync(single, Arg.Any<JobContext>()).Returns(Task.CompletedTask);
 
+        using var hangfireGlobals = new HangfireGlobalsScope();
         using var host = new HostBuilder()
             .UseEnvironment(Environments.Production)
             .ConfigureServices((context, services) =>
@@ -81,6 +84,32 @@ public sealed class EnrichmentLaneTests
         }
     }
 
+    [Fact]
+    public async Task WorkerServers_AfterHostStops_LeaveHangfireGlobalsUsableForSchemaProvisioning()
+    {
+        JobActivator activatorBefore = JobActivator.Current;
+        JobStorage? storageBefore = CurrentStorageOrNull();
+
+        await WorkerServers_BulkEnrichmentMidWindow_SingleTitleJobFinishesFirst();
+
+        await using RomdPostgreSqlContainer postgres = await RomdPostgreSqlContainer.StartWithRomdRolesAsync();
+        var provisioning = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [$"ConnectionStrings:{HangfirePostgreSqlConfiguration.ProvisioningConnectionName}"] =
+                    postgres.ProvisionerConnectionString
+            })
+            .Build();
+        await new HangfireSchemaProvisioner(provisioning, NullLogger<HangfireSchemaProvisioner>.Instance)
+            .StartAsync(CancellationToken.None);
+
+        // The installer's type initializer runs once per process, so provisioning only reproduces when it
+        // comes first; resolving a logger is what that initializer does, and fails whenever the provider is stale.
+        Should.NotThrow(() => LogProvider.GetLogger(typeof(EnrichmentLaneTests)));
+        JobActivator.Current.ShouldBeSameAs(activatorBefore);
+        CurrentStorageOrNull().ShouldBeSameAs(storageBefore);
+    }
+
     private static string Enqueue(IBackgroundJobClient client, string jobType, Guid jobId)
     {
         var (invocation, queue) = JobDispatchService.CreateInvocation(jobType, jobId);
@@ -90,11 +119,41 @@ public sealed class EnrichmentLaneTests
     private static string? CurrentState(JobStorage storage, string deliveryId) =>
         storage.GetMonitoringApi().JobDetails(deliveryId)?.History.FirstOrDefault()?.StateName;
 
+    private static JobStorage? CurrentStorageOrNull()
+    {
+        try
+        {
+            return JobStorage.Current;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     private static async Task WaitForStateAsync(JobStorage storage, string deliveryId, string expected)
     {
         using var budget = new CancellationTokenSource(Budget);
         while (CurrentState(storage, deliveryId) != expected)
             await Task.Delay(25, budget.Token);
+    }
+
+    /// <summary>
+    ///     Restores what <c>AddHangfire</c> and <c>UseInMemoryStorage</c> set process-wide once the host is disposed,
+    ///     so a later test never logs or activates through this host's disposed services.
+    /// </summary>
+    private sealed class HangfireGlobalsScope : IDisposable
+    {
+        private readonly JobActivator _activator = JobActivator.Current;
+        private readonly JobStorage? _storage = CurrentStorageOrNull();
+
+        public void Dispose()
+        {
+            JobActivator.Current = _activator;
+            JobStorage.Current = _storage;
+            // Hangfire cannot read back its log provider; null restores its default resolution.
+            LogProvider.SetCurrentLogProvider(null);
+        }
     }
 
     /// <summary>The real runner over a claim repository that hands out this job and accepts its writes.</summary>
