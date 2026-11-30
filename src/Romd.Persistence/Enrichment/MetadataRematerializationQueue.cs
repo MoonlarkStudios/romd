@@ -33,4 +33,8 @@ public sealed class MetadataRematerializationQueue : IMetadataRematerializationQ
                 .SetProperty(row => row.Attempts, row => row.Attempts + 1)
                 .SetProperty(row => row.AvailableAtUtc, retryAt), ct);
 
+    public Task PostponeAsync(Guid requestId, DateTimeOffset retryAt, CancellationToken ct = default) =>
+        _context.MetadataRematerializationRequests.Where(row => row.Id == requestId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.AvailableAtUtc, retryAt), ct);
+
 }

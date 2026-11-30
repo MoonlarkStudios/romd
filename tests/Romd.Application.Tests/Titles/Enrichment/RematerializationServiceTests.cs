@@ -87,18 +87,18 @@ public class RematerializationServiceTests
             .Returns(new Dictionary<string, string>());
 
         var service = CreateService();
-        await service.RematerializeTitleAsync(1);
+        (await service.RematerializeTitleAsync(1)).ShouldBe(RematerializationOutcome.Completed);
 
         await _titleRepoAggregates.Received(1).GetAggregateAsync(1, Arg.Any<CancellationToken>());
         await _titleRepo.Received(1).UpdateMaterializedMetadataStagedAsync(title, Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task RematerializeTitleAsync_TitleHeldByEnrichment_FailsForRetryWithoutWriting()
+    public async Task RematerializeTitleAsync_TitleHeldByEnrichment_ReportsHeldWithoutWriting()
     {
         var service = CreateService(titleHeld: true);
 
-        await Should.ThrowAsync<InvalidOperationException>(() => service.RematerializeTitleAsync(1));
+        (await service.RematerializeTitleAsync(1)).ShouldBe(RematerializationOutcome.TitleHeld);
 
         await _titleRepoAggregates.DidNotReceiveWithAnyArgs().GetAggregateAsync(default);
         await _titleRepo.DidNotReceiveWithAnyArgs().UpdateMaterializedMetadataStagedAsync(default!);

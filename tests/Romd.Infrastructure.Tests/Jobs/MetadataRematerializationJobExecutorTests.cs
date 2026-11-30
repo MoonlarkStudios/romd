@@ -18,7 +18,7 @@ public sealed class MetadataRematerializationJobExecutorTests : IDisposable
 {
     private readonly PostgreSqlTestDatabase database = PostgreSqlTestDatabase.Create();
     public void Dispose() => database.Dispose();
-    private ServiceProvider Provider(Func<Guid, int, Task> action, bool failFallback = false)
+    private ServiceProvider Provider(Func<Guid, int, Task> action, bool failFallback = false, int? heldTitleId = null)
     {
         var services = new ServiceCollection();
         services.AddScoped(_ => database.CreateContext());
@@ -26,7 +26,7 @@ public sealed class MetadataRematerializationJobExecutorTests : IDisposable
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IRematerializationScheduler>(sp => failFallback ? new FailingScheduler() :
             new RematerializationScheduler(sp.GetRequiredService<RomdDbContext>(), TimeProvider.System));
-        services.AddScoped<IRematerializationService>(_ => new Work(action));
+        services.AddScoped<IRematerializationService>(_ => new Work(action, heldTitleId));
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
     [Fact]
@@ -60,6 +60,25 @@ public sealed class MetadataRematerializationJobExecutorTests : IDisposable
         job.Phase.ShouldBe("CompletedWithErrors");
         job.Errors.Count.ShouldBe(3);
         checkpoints.ShouldBe(Enumerable.Range(0, 1002));
+    }
+    [Fact]
+    public async Task Execute_TitleHeldByEnrichment_PersistsItsIntentWithoutRecordingAFailure()
+    {
+        using var provider = Provider((_, _) => Task.CompletedTask, heldTitleId: 2);
+        var job = MetadataRematerializationJob.Create(1, "system", null, createdAt: DateTimeOffset.UtcNow);
+        job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
+
+        await new MetadataRematerializationJobExecutor(new Titles(3), provider.GetRequiredService<IServiceScopeFactory>(), clock: TimeProvider.System)
+            .ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
+        job.Complete(completedAt: DateTimeOffset.UtcNow);
+
+        job.CursorTitleId.ShouldBe(3);
+        job.ProcessedCount.ShouldBe(3);
+        job.DeferredCount.ShouldBe(0);
+        job.Errors.ShouldBeEmpty();
+        job.Phase.ShouldBe("Completed");
+        await using var db = database.CreateContext();
+        (await db.MetadataRematerializationRequests.SingleAsync()).TitleId.ShouldBe(2);
     }
     [Theory]
     [InlineData("count")]
@@ -142,10 +161,14 @@ public sealed class MetadataRematerializationJobExecutorTests : IDisposable
 
     private sealed class FailingScheduler : IRematerializationScheduler
     { public Task EnqueueTitleAsync(int titleId, CancellationToken ct = default) => throw new IOException("fallback persistence"); }
-    private sealed class Work(Func<Guid, int, Task> action) : IRematerializationService
+    private sealed class Work(Func<Guid, int, Task> action, int? heldTitleId) : IRematerializationService
     {
         private readonly Guid scope = Guid.NewGuid();
-        public Task RematerializeTitleAsync(int titleId, CancellationToken ct = default) => action(scope, titleId);
+        public async Task<RematerializationOutcome> RematerializeTitleAsync(int titleId, CancellationToken ct = default)
+        {
+            await action(scope, titleId);
+            return titleId == heldTitleId ? RematerializationOutcome.TitleHeld : RematerializationOutcome.Completed;
+        }
     }
     private sealed class Titles(int count) : IMetadataRematerializationTitles
     {

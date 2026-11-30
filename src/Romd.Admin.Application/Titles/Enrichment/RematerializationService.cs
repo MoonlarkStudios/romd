@@ -20,16 +20,19 @@ public sealed class RematerializationService(
     ILogger<RematerializationService> logger,
     ITitleEnrichmentLock enrichmentLock) : IRematerializationService
 {
+    private static readonly Error TitleHeld =
+        Error.Conflict("Rematerialization.TitleHeld", "Another enrichment writer holds the title.");
+
     private readonly EnrichmentOptions _options = options.Value;
 
-    public async Task RematerializeTitleAsync(int titleId, CancellationToken ct = default)
+    public async Task<RematerializationOutcome> RematerializeTitleAsync(int titleId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        await unitOfWork.ExecuteInTransactionAsync<Success>(async token =>
+        var result = await unitOfWork.ExecuteInTransactionAsync<Success>(async token =>
         {
-            // A write here would stale a single-title job's snapshot. Both callers retain a failed title for retry.
+            // A write here would stale a single-title job's snapshot, so a held title rolls back for a later retry.
             if (!await enrichmentLock.TryLockInTransactionAsync(titleId, token))
-                throw new InvalidOperationException($"Title {titleId} is being enriched; rematerialization will retry.");
+                return TitleHeld;
             var title = await titleAggregates.GetAggregateAsync(titleId, token);
             if (title is null)
             {
@@ -47,5 +50,6 @@ public sealed class RematerializationService(
             await titleMetadata.UpdateMaterializedMetadataStagedAsync(title, token);
             return Result.Success;
         }, logger, ct);
+        return result.IsError ? RematerializationOutcome.TitleHeld : RematerializationOutcome.Completed;
     }
 }

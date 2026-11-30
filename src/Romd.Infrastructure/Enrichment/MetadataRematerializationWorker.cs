@@ -11,6 +11,7 @@ namespace Romd.Infrastructure.Enrichment;
 /// </summary>
 public sealed class MetadataRematerializationWorker : BackgroundService
 {
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
     private readonly IServiceScopeFactory _scopes;
     private readonly TimeProvider _clock;
     private readonly ILogger<MetadataRematerializationWorker> _logger;
@@ -50,7 +51,14 @@ public sealed class MetadataRematerializationWorker : BackgroundService
             {
                 using var workScope = _scopes.CreateScope();
                 var service = workScope.ServiceProvider.GetRequiredService<IRematerializationService>();
-                await service.RematerializeTitleAsync(request.TitleId, ct);
+                if (await service.RematerializeTitleAsync(request.TitleId, ct) == RematerializationOutcome.TitleHeld)
+                {
+                    // A single-title enrichment job holds the title; waiting for it is not a failed attempt.
+                    _logger.LogDebug("Metadata request {RequestId} waits for enrichment of title {TitleId}; retained for retry",
+                        request.Id, request.TitleId);
+                    await queue.PostponeAsync(request.Id, _clock.GetUtcNow().Add(RetryDelay), ct);
+                    continue;
+                }
 
                 await queue.AcknowledgeAsync(request.Id, ct);
             }
@@ -59,7 +67,7 @@ public sealed class MetadataRematerializationWorker : BackgroundService
             {
                 _logger.LogError(exception, "Metadata request {RequestId} failed on attempt {Attempt}; retained for retry",
                     request.Id, request.Attempts + 1);
-                var retryAt = _clock.GetUtcNow().AddSeconds(30);
+                var retryAt = _clock.GetUtcNow().Add(RetryDelay);
                 await queue.RetryAsync(request.Id, retryAt, ct);
             }
         }
