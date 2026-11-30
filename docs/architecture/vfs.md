@@ -166,7 +166,9 @@ A GET that serves every byte of a decoded file (no `Range`, a `Range` that
 whole-file copies of RVZ, CHD or CD-member originals hold at most the bulk share of
 the [decoder slots](../self-hosting/configuration.md#media-processing) and leave the
 interactive reserve to range reads. Any bounded range, including rclone's 128 MiB
-chunks, stays interactive. Both open the same seekable stream; stored-format files
+chunks and other multi-thread chunks, stays interactive, as does an open-ended
+resume range (`bytes=N-` with `N` above `0`, as `curl -C -`, `wget -c` and resumed
+transfers send), so those copies can still use the reserve. Both open the same seekable stream; stored-format files
 read the CAS and take no decoder slot. Clients that fetch whole files for
 interactive use, such as macOS Finder mounts, share the bulk lane with copies and
 can receive a bodyless `503` with `Retry-After: 15` while copies hold it.

@@ -368,7 +368,10 @@ source custody. Returning a slot grants it to the oldest interactive waiter, the
 the oldest bulk waiter under the bulk cap, before new work can claim it. The shared
 cache remains 64 MiB and idle-reader limit remains two. The VFS HTTP admission queue
 remains separate; no priority depends on platform or encoding. A VFS GET is bulk only
-when it serves every byte, so any bounded range, however large, stays interactive.
+when it serves every byte, so any bounded range, however large, stays interactive,
+as does an open-ended resume range (`bytes=N-` with `N` above `0`, as `curl -C -`,
+`wget -c` and resumed transfers send); resumed and multi-thread copies can still
+use the reserve.
 Some WebDAV clients, macOS Finder mounts in particular, fetch whole files for
 interactive use; those plays share the bulk lane and can receive a `503` behind
 copies. Admission does not preempt an already active stream, so slow bulk transfers
