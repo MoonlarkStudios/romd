@@ -134,7 +134,6 @@ jobs:
         with:
           flutter-version: '3.47.7'
           channel: stable
-          cache: true
       - name: Restore committed console dependencies
         working-directory: clients/romd_console
         run: |

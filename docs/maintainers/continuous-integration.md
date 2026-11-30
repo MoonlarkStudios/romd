@@ -16,9 +16,7 @@ Gitleaks installation and its positive/negative controls, new commit secrets,
 portable and both Linux NuGet graphs, and registered C# style checks. Builds
 wait for this job. Each backend runner still restores its own portable locked
 assets before building. NuGet cache keys include the SDK, package/project inputs
-and every lockfile; locked restore remains authoritative. The console job
-caches the pinned Flutter SDK under the setup action's version, channel and
-runner key.
+and every lockfile; locked restore remains authoritative.
 
 Checks are displayed as `Area / what`, for example `Backend / integration
 (hosting)`. Job ids stay as they are: validation routing, the workflow policy
