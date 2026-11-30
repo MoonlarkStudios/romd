@@ -56,7 +56,8 @@ public sealed record IngestDatCommand : ICommand<DatIngestResult>
     /// <summary>
     ///     When set, the caller owns the post-commit catalog rebuild: an upload rebuilds each routed
     ///     platform once after its DAT phase, and the replace saga rebuilds once after activation.
-    ///     The Dirty marker still commits with the source mutation.
+    ///     The Dirty marker still commits with the source mutation, so catalog recovery can also
+    ///     rebuild the platform before or after the caller's rebuild.
     /// </summary>
     public bool DeferCatalogRebuild { get; init; }
 

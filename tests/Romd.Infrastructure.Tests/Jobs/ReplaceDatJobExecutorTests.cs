@@ -118,6 +118,62 @@ public sealed class ReplaceDatJobExecutorTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_ActivationCleanupBrokeItsScope_RebuildsEachPlatformInAFreshScope()
+    {
+        // An acknowledged commit whose transaction cleanup failed returns the dirtied platforms
+        // but can leave the activation scope's context unusable for the rebuilds.
+        var rebuilt = new List<int>();
+        var services = new ServiceCollection();
+        services.AddScoped<ScopeHealth>();
+        services.AddScoped(provider =>
+        {
+            var health = provider.GetRequiredService<ScopeHealth>();
+            var handler = Substitute.For<ICommandHandler<ActivateDatVersionCommand, DatActivationResult>>();
+            handler.HandleAsync(Arg.Any<ActivateDatVersionCommand>(), Arg.Any<CancellationToken>())
+                .Returns(_ =>
+                {
+                    health.Broken = true;
+                    return Activation(PlatformId, RoutedPlatformId);
+                });
+            return handler;
+        });
+        services.AddScoped(provider =>
+        {
+            var health = provider.GetRequiredService<ScopeHealth>();
+            var projection = Substitute.For<ICatalogProjectionService>();
+            projection.RebuildPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    if (health.Broken)
+                        throw new ObjectDisposedException("activation context");
+                    rebuilt.Add(call.Arg<int>());
+                    return true;
+                });
+            return projection;
+        });
+        var job = NewStartedJob();
+        job.SetNewDatId(NewDatId);
+        job.BeginReplacing();
+        var checkpointedItems = new List<string?>();
+        await using var provider = services.BuildServiceProvider();
+
+        await new ReplaceDatJobExecutor(provider, NullLogger<ReplaceDatJobExecutor>.Instance).ExecuteAsync(
+            job,
+            new JobContext(null, _ =>
+            {
+                checkpointedItems.Add(job.CurrentItem);
+                return Task.CompletedTask;
+            }, CancellationToken.None));
+
+        rebuilt.ShouldBe([PlatformId, RoutedPlatformId]);
+        checkpointedItems.ShouldBe([
+            $"Activating replacement DAT (ID: {NewDatId})",
+            $"Rebuilding catalog for activated DAT (ID: {NewDatId})"
+        ]);
+        job.HasErrors.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task ExecuteAsync_ActivationConvergedOnEarlierCommit_LeavesRebuildToRecovery()
     {
         _activateHandler.HandleAsync(Arg.Any<ActivateDatVersionCommand>(), Arg.Any<CancellationToken>())
@@ -250,6 +306,11 @@ public sealed class ReplaceDatJobExecutorTests : IDisposable
         NewDatId, "Replacement DAT", "Replacement DAT", null, null, null, DatType.NoIntro,
         PlatformId, "replacement.dat", 51, DateTimeOffset.UtcNow, null, 1, 1, 0,
         SourceId, DatFileLifecycle.PendingActivation, null);
+
+    private sealed class ScopeHealth
+    {
+        public bool Broken { get; set; }
+    }
 
     private static DatActivationResult Activation(params int[] dirtiedPlatformIds) => new()
     {

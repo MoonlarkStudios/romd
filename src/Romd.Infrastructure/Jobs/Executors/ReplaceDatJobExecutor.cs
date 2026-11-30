@@ -16,9 +16,10 @@ namespace Romd.Infrastructure.Jobs.Executors;
 ///     existing source (idempotent: a redelivery that finds its committed pending version
 ///     skips re-ingest). Phase 2 is the single atomic activate/supersede commit owned by
 ///     <see cref="ActivateDatVersionCommandHandler" />, including N=1 superseded retention.
-///     Pending ingest defers its catalog rebuild, so each platform the activation commit marks
-///     Dirty is rebuilt once, after activation, as best-effort acceleration; both commits keep
-///     Dirty durable for the recovery dispatcher. The recurring convergence sweep is the
+///     Pending ingest defers its catalog rebuild, so the job itself rebuilds each platform the
+///     activation commit marks Dirty once, after activation, as best-effort acceleration. Both
+///     commits keep Dirty durable, so the recovery dispatcher can still rebuild a Dirty platform
+///     before activation or again after the job. The recurring convergence sweep is the
 ///     crash/race backstop.
 /// </summary>
 public sealed class ReplaceDatJobExecutor : IResumableJobExecutor<ReplaceDatJob>
@@ -76,27 +77,37 @@ public sealed class ReplaceDatJobExecutor : IResumableJobExecutor<ReplaceDatJob>
             "Replace DAT job {Id}: activated DAT {NewId}, superseding the previous version of source {SourceId}",
             job.Id, newDatId, activation.Value.DatFile.DatSourceId);
 
-        await RebuildDirtiedCatalogsAsync(activation.Value.DirtiedPlatformIds, scope.ServiceProvider, ct);
+        await RebuildDirtiedCatalogsAsync(job, newDatId, activation.Value.DirtiedPlatformIds, context);
     }
 
     // Best-effort acceleration after the activation commit. A redelivery that converged on an
     // earlier activation dirtied nothing here; that commit's Dirty state is the recovery input.
+    // Each rebuild gets a fresh scope: an acknowledged commit whose transaction cleanup failed
+    // can leave the activation scope's context unusable, and one failed rebuild must not
+    // poison the next.
     private async Task RebuildDirtiedCatalogsAsync(
+        ReplaceDatJob job,
+        int newDatId,
         IReadOnlyList<int> platformIds,
-        IServiceProvider services,
-        CancellationToken ct)
+        JobContext context)
     {
         if (platformIds.Count == 0)
         {
             return;
         }
 
-        var projection = services.GetRequiredService<ICatalogProjectionService>();
+        var ct = context.CancellationToken;
+        job.SetCurrentItem($"Rebuilding catalog for activated DAT (ID: {newDatId})");
+        await context.CheckpointAsync(ct);
+
         foreach (int platformId in platformIds)
         {
             try
             {
-                await projection.RebuildPlatformAsync(platformId, ct);
+                using var scope = _serviceProvider.CreateScope();
+                await scope.ServiceProvider
+                    .GetRequiredService<ICatalogProjectionService>()
+                    .RebuildPlatformAsync(platformId, ct);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {

@@ -46,8 +46,9 @@ public sealed record ActivateDatVersionCommand : ICommand<DatActivationResult>
 ///     stats outbox events. The partial unique Active index makes double-activation impossible at
 ///     the database; a redelivery that observes an already-active version converges as a
 ///     no-op, and a loser converges or reports an opaque failure. The result names the platforms
-///     this commit marked Dirty so the caller can rebuild them once after it; downstream recovery
-///     is the worker catalog projection recovery dispatcher plus the materialization gate.
+///     this commit marked Dirty so the caller can run its own single rebuild of each after it;
+///     downstream recovery, which may also rebuild them, is the worker catalog projection recovery
+///     dispatcher plus the materialization gate.
 /// </summary>
 public sealed class ActivateDatVersionCommandHandler : ICommandHandler<ActivateDatVersionCommand, DatActivationResult>
 {

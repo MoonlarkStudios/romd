@@ -103,12 +103,14 @@ is the persisted baseline version. Both pending ingestion and activation take th
 fence and reject a different active version, including a change while queued.
 A replay of an already-active candidate remains a no-op.
 Pending ingestion marks the routed platform's catalog Dirty without rebuilding
-it. After activation commits, the job rebuilds each platform that activation
-marked Dirty once: the new and previous versions' platforms and, when retention
-prunes an older version, every platform the source was routed to. A failed
-rebuild doesn't fail the job, and a redelivery after activation doesn't repeat
-it. Dirty state is durable in both commits, so the worker's catalog recovery
-rebuilds any platform the job missed.
+it. After activation commits, the job runs its own rebuild of each platform that
+activation marked Dirty, once: the new and previous versions' platforms and,
+when retention prunes an older version, every platform the source was routed
+to. A failed rebuild doesn't fail the job, and a redelivery after activation
+doesn't repeat it. Dirty state is durable in both commits, so the worker's
+catalog recovery rebuilds any platform the job missed. Recovery runs
+independently, as it does for uploads, so it can also rebuild a Dirty platform
+before activation or again after the job.
 
 Approval starts a replacement job, not an instantaneous declaration that library
 publication is complete. Check the job outcome before refreshing affected

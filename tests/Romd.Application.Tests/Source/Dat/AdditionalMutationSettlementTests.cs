@@ -48,14 +48,17 @@ public sealed class AdditionalMutationSettlementTests
     }
 
     [Fact]
-    public async Task Activate_AcknowledgedCommitAndCleanupFail_ReturnsActiveVersion()
+    public async Task Activate_AcknowledgedCommitAndCleanupFail_ReturnsActiveVersionAndDirtiedPlatforms()
     {
         var rig = new Activation();
+        rig.Repository.GetByIdAsync(7, Arg.Any<CancellationToken>()).Returns(_ => Version(DatFileLifecycle.PendingActivation, platformId: 10));
+        rig.Repository.GetActiveBySourceIdAsync(11, Arg.Any<CancellationToken>()).Returns(Version(DatFileLifecycle.Active, id: 6, platformId: 12));
         rig.Transaction.DisposeAsync().Returns(_ => ValueTask.FromException(new IOException("secondary cleanup")));
 
         var result = await rig.Handler.HandleAsync(ActivateDatVersionCommand.Create(7).Value);
 
         result.Value.DatFile.Lifecycle.ShouldBe(DatFileLifecycle.Active);
+        result.Value.DirtiedPlatformIds.ShouldBe([10, 12]);
         await rig.Transaction.Received(1).CommitAsync(Arg.Any<CancellationToken>());
         await rig.Transaction.Received(1).DisposeAsync();
     }
@@ -64,14 +67,35 @@ public sealed class AdditionalMutationSettlementTests
     public async Task Activate_ActiveReplayUnderLock_KeepsConvergedIdentityWithoutFlushingOrCommitting()
     {
         var rig = new Activation();
-        rig.Repository.GetByIdAsync(7, Arg.Any<CancellationToken>()).Returns(Version(DatFileLifecycle.PendingActivation), Version(DatFileLifecycle.Active));
+        rig.Repository.GetByIdAsync(7, Arg.Any<CancellationToken>()).Returns(
+            Version(DatFileLifecycle.PendingActivation, platformId: 10), Version(DatFileLifecycle.Active, platformId: 10));
         rig.Transaction.DisposeAsync().Returns(_ => ValueTask.FromException(new IOException("uncommitted replay cleanup")));
 
         var result = await rig.Handler.HandleAsync(ActivateDatVersionCommand.Create(7).Value);
 
         result.Value.DatFile.Lifecycle.ShouldBe(DatFileLifecycle.Active);
+        result.Value.DirtiedPlatformIds.ShouldBeEmpty();
         await rig.Transaction.DidNotReceiveWithAnyArgs().CommitAsync();
         await rig.Work.DidNotReceiveWithAnyArgs().FlushAsync();
+    }
+
+    [Fact]
+    public async Task Activate_LostRaceConvergesOnActiveVersion_ReturnsNoDirtiedPlatforms()
+    {
+        // The losing commit rolls back its Dirty marks; the winner's commit owns them.
+        var rig = new Activation();
+        rig.Repository.GetByIdAsync(7, Arg.Any<CancellationToken>()).Returns(
+            Version(DatFileLifecycle.PendingActivation, platformId: 10),
+            Version(DatFileLifecycle.PendingActivation, platformId: 10),
+            Version(DatFileLifecycle.Active, platformId: 10));
+        rig.Transaction.When(value => value.CommitAsync(Arg.Any<CancellationToken>()))
+            .Do(_ => throw new IOException("unique active version violation"));
+
+        var result = await rig.Handler.HandleAsync(ActivateDatVersionCommand.Create(7).Value);
+
+        result.Value.DatFile.Lifecycle.ShouldBe(DatFileLifecycle.Active);
+        result.Value.DirtiedPlatformIds.ShouldBeEmpty();
+        await rig.Projection.Received(1).MarkPlatformDirtyAsync(10, Arg.Any<CancellationToken>(), Arg.Any<IReadOnlyCollection<int>?>());
     }
 
     [Theory]
@@ -140,6 +164,7 @@ public sealed class AdditionalMutationSettlementTests
         public IDatRepository Repository { get; } = Substitute.For<IDatRepository>();
         public IUnitOfWork Work { get; } = Substitute.For<IUnitOfWork>();
         public ITransaction Transaction { get; } = Substitute.For<ITransaction>();
+        public ICatalogProjectionService Projection { get; } = Substitute.For<ICatalogProjectionService>();
         public ActivateDatVersionCommandHandler Handler { get; }
         public Activation()
         {
@@ -148,7 +173,7 @@ public sealed class AdditionalMutationSettlementTests
             Repository.GetRoutedPlatformIdsBySourceIdAsync(11, Arg.Any<CancellationToken>()).Returns([]);
             var source = Substitute.For<ISourceLifecycle>();
             source.GetLinkedTitleIdsAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns([]);
-            Handler = new(Repository, Substitute.For<ICatalogProjectionService>(), Substitute.For<ILibraryRepository>(),
+            Handler = new(Repository, Projection, Substitute.For<ILibraryRepository>(),
                 Substitute.For<IAdminEventOutbox>(), Work, TimeProvider.System, NullLogger<ActivateDatVersionCommandHandler>.Instance, source);
         }
     }
@@ -168,7 +193,7 @@ public sealed class AdditionalMutationSettlementTests
         }
     }
 
-    private static DatFile Version(DatFileLifecycle lifecycle) => DatFile.Rehydrate(
-        7, "DAT", "DAT", null, null, null, DatType.NoIntro, null, "test.dat", 1,
+    private static DatFile Version(DatFileLifecycle lifecycle, int id = 7, int? platformId = null) => DatFile.Rehydrate(
+        id, "DAT", "DAT", null, null, null, DatType.NoIntro, platformId, "test.dat", 1,
         DateTimeOffset.UnixEpoch, null, 0, 0, 0, 11, lifecycle, null);
 }
