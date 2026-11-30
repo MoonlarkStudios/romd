@@ -567,10 +567,17 @@ payload. The orphaned-job sweep can resume interrupted cleanup.
 ### Worker copy
 
 A path-import job starts in the `Copying` phase instead of `Extracting`.
-`PathImportStaging` empties the workspace, re-inspects the source under the
-worker's own allowlist, revalidates each file immediately before opening it, and
-copies it; progress names the current file. Copy mode copies only archives and
-records every other file for ingestion to read in place, as described in
+`PathImportStaging` drops any manifest and extraction checkpoint, re-inspects
+the source under the worker's own allowlist, revalidates each file immediately
+before opening it, and copies it; progress names the current file. Copies resume
+per file: staging keeps a copy that the `{jobId}.copies.json` journal records
+while both the original's and the copy's full identities still match, checks
+the original again just before adopting the copy, and removes partial copies,
+unrecorded copies and anything the plan does not include before copying. Each
+copy is written in the job-owned `{jobId}.partials` directory beside the
+workspace and renamed into the workspace only once it is complete. Copy
+mode copies only archives and records every other file for ingestion to read in
+place, as described in
 [temporary staging](temporary-staging.md#path-import-workspaces). Only copies whose owned streams finish
 successfully stay in the workspace. A failed copy is removed before another file
 is copied; inability to prove that removal aborts the attempt and preserves the
@@ -587,11 +594,13 @@ transition to `Extracting`, so one checkpoint persists both. Recovery preserves
 these copy warnings separately from file outcomes recorded during ingestion.
 If no copy succeeds, the job reports the copy errors and stops before extraction.
 
-Any fault or cancellation empties the workspace and removes the manifest, so
-extraction never sees a partial copy and redelivery restarts the copy from the
-source. Recoverable I/O failures use the bounded upload retry protocol; a source
-that is missing, disallowed or empty on the worker fails the job permanently with
-the validation message.
+Any fault or cancellation removes the manifest and extraction checkpoint. The
+next attempt keeps only recorded copies that, like their originals, are
+unchanged and copies the rest again. A partial copy is never renamed into
+place, so extraction never sees one; see [temporary staging](temporary-staging.md#path-import-workspaces).
+Recoverable I/O failures use the bounded upload retry protocol; a source that is
+missing, disallowed or empty on the worker fails the job permanently with the
+validation message.
 
 ## Search continuations
 

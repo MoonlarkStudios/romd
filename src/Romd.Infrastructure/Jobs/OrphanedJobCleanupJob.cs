@@ -87,6 +87,10 @@ public sealed class OrphanedJobCleanupJob
                 string directoryName = Path.GetFileName(directory);
                 if (!Guid.TryParseExact(directoryName, "N", out var jobId))
                 {
+                    // A job's partial copies are swept with its journals below.
+                    if (Path.GetExtension(directoryName) == PathImportCopyJournal.PartialCopiesExtension &&
+                        Guid.TryParseExact(Path.GetFileNameWithoutExtension(directoryName), "N", out _))
+                        continue;
                     // Not a valid job directory name, clean it up
                     DeleteDirectory(directory);
                     cleanedCount++;
@@ -110,7 +114,10 @@ public sealed class OrphanedJobCleanupJob
                         directoryName, age.TotalHours);
                     DeleteDirectory(directory);
                     if (!Directory.Exists(directory))
+                    {
                         JobWorkspace.DeleteExtractionCheckpoint(directory);
+                        PathImportCopyJournal.Delete(directory);
+                    }
                     cleanedCount++;
                 }
             }
@@ -125,14 +132,15 @@ public sealed class OrphanedJobCleanupJob
             _logger.LogInformation("Cleaned up {Count} orphaned job workspace(s)", cleanedCount);
         }
 
-        // A process can die after deleting the workspace but before deleting its journal.
+        // A process can die after deleting the workspace but before deleting its journals or partial copies.
         // Unavailable persistence or active ownership always leaves recovery metadata intact.
-        foreach (string path in Directory.EnumerateFiles(WorkspacesBasePath, "*.extraction.json*"))
+        foreach (string path in Directory.EnumerateFileSystemEntries(WorkspacesBasePath, "*.*"))
         {
             string name = Path.GetFileName(path);
             if (!Guid.TryParseExact(name.Split('.')[0], "N", out var jobId))
                 continue;
-            if (name != $"{jobId:N}.extraction.json" && name != $"{jobId:N}.extraction.json.pending")
+            if (name[32..] is not (".extraction.json" or ".extraction.json.pending" or ".copies.json" or ".copies.json.pending" or
+                PathImportCopyJournal.PartialCopiesExtension))
                 continue;
             string workspace = Path.Combine(WorkspacesBasePath, jobId.ToString("N"));
             try
@@ -147,10 +155,11 @@ public sealed class OrphanedJobCleanupJob
                 if (job is null && _timeProvider.GetUtcNow().UtcDateTime - File.GetCreationTimeUtc(path) <= MaxWorkspaceAge)
                     continue;
                 JobWorkspace.DeleteExtractionCheckpoint(workspace);
+                PathImportCopyJournal.Delete(workspace);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Failed to clean extraction checkpoint {Checkpoint}", path);
+                _logger.LogWarning(ex, "Failed to clean recovery journal {Journal}", path);
             }
         }
     }

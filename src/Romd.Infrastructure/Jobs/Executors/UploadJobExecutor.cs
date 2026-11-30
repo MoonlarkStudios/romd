@@ -78,7 +78,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         }
 
         // Re-entry dispatches on the durable phase. A path import is accepted with an empty
-        // workspace: the worker copies its source here, restarting the copy on redelivery.
+        // workspace: the worker copies its source here, keeping recorded copies of unchanged sources on redelivery.
         if (job.PhaseEnum == UploadPhase.Copying)
         {
             _logger.LogInformation("Job {Id}: Copying the server-local import source", job.Id);
@@ -105,7 +105,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             }
             catch (IOException ex) when (ex is not PathTooLongException)
             {
-                // The workspace was emptied; the source is only read. Retry the whole copy later.
+                // Only recorded copies stay; the source is only read. Retry the remaining copies later.
                 ct.ThrowIfCancellationRequested();
                 context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)), ex.Message);
                 _logger.LogWarning(ex, "Job {Id} deferred after copying its import source failed", job.Id);

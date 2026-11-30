@@ -51,6 +51,7 @@ public sealed class JobWorkspace : IAsyncDisposable
             if (Directory.Exists(Path))
                 Directory.Delete(Path, recursive: true);
             DeleteExtractionCheckpoint(Path);
+            Import.PathImportCopyJournal.Delete(Path);
         }
         catch
         {

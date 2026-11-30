@@ -266,6 +266,9 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
         Directory.CreateDirectory(workspace);
         await File.WriteAllTextAsync(Path.Combine(workspace, "source.zip"), "retained");
         await File.WriteAllTextAsync(workspace + ".extraction.json", "checkpoint");
+        await File.WriteAllTextAsync(workspace + ".copies.json", "copy journal");
+        Directory.CreateDirectory(workspace + ".partials");
+        await File.WriteAllTextAsync(Path.Combine(workspace + ".partials", "copy"), "partial copy");
         _timeProvider.UtcNow = DateTimeOffset.UtcNow.AddHours(5);
         var sweep = CreateSweep();
         await using (var executionLock = await JobWorkspace.AcquireExecutionLockAsync(_dataDirectory, jobId, default))
@@ -273,10 +276,27 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
             await sweep.ExecuteAsync(CreatePerformContext());
             Directory.Exists(workspace).ShouldBeTrue();
             File.Exists(workspace + ".extraction.json").ShouldBeTrue();
+            Directory.Exists(workspace + ".partials").ShouldBeTrue();
         }
         await sweep.ExecuteAsync(CreatePerformContext());
         Directory.Exists(workspace).ShouldBe(phase != UploadPhase.Completed);
         File.Exists(workspace + ".extraction.json").ShouldBe(phase != UploadPhase.Completed);
+        File.Exists(workspace + ".copies.json").ShouldBe(phase != UploadPhase.Completed);
+        Directory.Exists(workspace + ".partials").ShouldBe(phase != UploadPhase.Completed);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Execute_PartialCopiesWithoutWorkspace_RetainsActiveAndCleansTerminal(bool terminal)
+    {
+        var id = Guid.NewGuid();
+        StubJob(id, terminal ? UploadPhase.Completed : UploadPhase.Copying, move: true);
+        string partials = Path.Combine(_dataDirectory, "temp", "jobs", id.ToString("N") + ".partials");
+        Directory.CreateDirectory(partials);
+        await File.WriteAllTextAsync(Path.Combine(partials, "copy"), "partial copy");
+        await CreateSweep().ExecuteAsync(CreatePerformContext());
+        Directory.Exists(partials).ShouldBe(!terminal);
     }
 
     [Theory]
@@ -289,9 +309,13 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
         string workspace = Path.Combine(_dataDirectory, "temp", "jobs", id.ToString("N"));
         await File.WriteAllTextAsync(workspace + ".extraction.json", "checkpoint");
         await File.WriteAllTextAsync(workspace + ".extraction.json.pending", "partial checkpoint");
+        await File.WriteAllTextAsync(workspace + ".copies.json", "copy journal");
+        await File.WriteAllTextAsync(workspace + ".copies.json.pending", "partial copy journal");
         await CreateSweep().ExecuteAsync(CreatePerformContext());
         File.Exists(workspace + ".extraction.json").ShouldBe(!terminal);
         File.Exists(workspace + ".extraction.json.pending").ShouldBe(!terminal);
+        File.Exists(workspace + ".copies.json").ShouldBe(!terminal);
+        File.Exists(workspace + ".copies.json.pending").ShouldBe(!terminal);
     }
 
     private sealed class MutableTimeProvider : TimeProvider

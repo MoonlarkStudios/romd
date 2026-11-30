@@ -129,8 +129,12 @@ depth and cumulative quotas survive replay. Policy/corruption failures are
 permanent; recoverable I/O failures use the existing bounded retry protocol.
 
 Path imports stage a copy even in move mode. The worker makes that copy in the
-job's Copying phase, after the request has returned, and restarts it from the
-source if the attempt is interrupted. Cleanup checks that originals are
+job's Copying phase, after the request has returned, and resumes it file by
+file if the attempt is interrupted. It keeps a finished copy only while the
+copy and its original are both unchanged, and copies the in-flight file, any changed original and
+anything else it cannot vouch for again, as
+[path-import workspaces](../architecture/temporary-staging.md#path-import-workspaces)
+describes. Cleanup checks that originals are
 unchanged and still inside the allowed source. For the configured drop folder,
 a completed import removes each source whose payloads are all stored. This
 includes ZIP and 7z files whose complete extraction and every extracted file's

@@ -362,6 +362,7 @@ public sealed partial class UploadCapacityRecoveryTests
         string offline = source + ".offline";
         var files = new PathCopyFailureFileSystem
         {
+            SourceDirectory = source,
             BeforeCopyFailure = () =>
             {
                 if (Directory.Exists(source))
