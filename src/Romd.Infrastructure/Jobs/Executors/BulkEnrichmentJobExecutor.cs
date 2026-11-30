@@ -200,8 +200,11 @@ public sealed class BulkEnrichmentJobExecutor(
 
             processedSinceCheckpoint++;
             // Save a new hold at once, even while stopping: a stop before the batch checkpoint would lose it, and a
-            // failed attempt the holder commits next would then drop the title from the redelivered run. A release
-            // waits for the batch checkpoint, since a hold that outlives it at most sends the title once more.
+            // failed attempt the holder commits next would then drop the title from the redelivered run. This closes
+            // that window only after the hold write. It follows the commit that left the title unresolved, so a stop
+            // between the two still drops the title, as for one the run never reached. A release waits for the batch
+            // checkpoint: redelivery releases a stale hold, or sends its title once more if its latest outcome is a
+            // failed attempt.
             if (newlyHeld)
             {
                 await context.CheckpointAsync(CancellationToken.None);
