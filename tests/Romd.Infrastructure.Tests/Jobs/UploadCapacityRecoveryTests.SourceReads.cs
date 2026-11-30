@@ -782,10 +782,11 @@ public sealed partial class UploadCapacityRecoveryTests
         CompleteWorkerCopy(job);
         await using (var db = _database.CreateContext())
             await new UploadJobRepository(db, _clock).CommitCheckpointAsync(db, job);
+        var root = SourceFileIdentity.DirectoryOf(source);
         await ImportManifest.WriteAsync(ImportManifest.PathFor(_root, job.Id), new(ImportManifest.CurrentVersion, allowed, "nas",
             false, files.Select(file => SourceEntry(allowed, "nas/" + file.Name, file.Name, file.Type)).ToList())
         {
-            StagedRoot = new(SourceFileIdentity.DeviceOf(source) + (remounted ? 1UL : 0UL), null)
+            StagedRoot = remounted ? root with { Device = root.Device + 1 } : root
         }, default);
         return (job, source);
     }

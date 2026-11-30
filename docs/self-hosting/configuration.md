@@ -335,10 +335,17 @@ within the upload retry budget (one day, or eight deferrals without progress).
 The job resumes if the folder returns in time and fails if the retry budget runs
 out. Before staging records the source identity, an accepted copy-mode job treats
 an empty source folder as temporarily unavailable under the same budget. A share
-remounted on another device still matches its files, unless the mount does not keep inode numbers
-across remounts (for example CIFS with `noserverino`): then every remaining file
-fails and the import must be run again. This request imports ROMs for tracked titles
-and processes any DAT catalogs in the source.
+remounted on another device still matches its files. SMB/CIFS and FUSE mounts
+(on macOS, also WebDAV and macFUSE) can give an unchanged file a new inode
+without any remount: CIFS with `noserverino`, which the kernel also turns on by
+itself when the server hands out no inode numbers, and FUSE without `use_ino`
+(rclone or sshfs, for example) renumber a file once it leaves the client's inode
+cache, and staging and ingestion can be hours apart. On those mounts files are
+matched by size, mtime and change time without the inode, so a replacement
+renamed into place with the same size, mtime and change time is not caught
+there. On any other mount a file whose inode changes fails its item, including
+after a remount that renumbers inodes; run such an import again. This request
+imports ROMs for tracked titles and processes any DAT catalogs in the source.
 
 ```json
 {

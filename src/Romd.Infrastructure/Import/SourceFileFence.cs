@@ -11,7 +11,9 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
     ///     The import root's device and inode at staging. A network share can come back on another
     ///     device after a remount; then the file's size, mtime, inode and change time must still
     ///     match. The inode tells the root itself, emptied by deleting its originals, apart from an
-    ///     empty mount point that is another directory.
+    ///     empty mount point that is another directory. A root staged without an inode is on a
+    ///     filesystem that does not keep inode numbers stable, and then no file's inode is compared:
+    ///     staging decided that once, so a later remount cannot turn the inode check off.
     /// </summary>
     public SourceRootIdentity? StagedRoot { get; init; }
 
@@ -51,7 +53,8 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
         try
         {
             var opened = Measured(SourceFileIdentity.Of(stream.SafeFileHandle));
-            if (opened != Staged && !(opened with { Device = Staged.Device } == Staged && RootRemounted()))
+            var (current, staged) = (Comparable(opened), Comparable(Staged));
+            if (current != staged && !(current with { Device = staged.Device } == staged && RootRemounted()))
                 throw new InvalidDataException("The source file changed after it was staged.");
             return new FencedStream(this, stream, path, opened);
         }
@@ -113,6 +116,10 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
     }
 
     internal static IOException Unavailable(Exception? error = null) => new("The import source folder is not available.", error);
+
+    /// <summary>The identity a file is compared by: without its inode where the root does not keep inodes.</summary>
+    private SourceFileIdentity Comparable(SourceFileIdentity identity) =>
+        StagedRoot is { KeepsInodes: false } ? identity with { Inode = null } : identity;
 
     private bool RootRemounted()
     {
@@ -188,7 +195,7 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
         {
             try
             {
-                return fence.Measured(SourceFileIdentity.Of(path)) == opened;
+                return fence.Comparable(fence.Measured(SourceFileIdentity.Of(path))) == fence.Comparable(opened);
             }
             catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
             {

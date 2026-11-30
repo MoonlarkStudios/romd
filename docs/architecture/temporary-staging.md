@@ -295,10 +295,22 @@ to ingest. Move mode still returns to the folder at completion to delete the
 originals it ingested, as [recovery and move mode](../features/archive-imports.md#recovery-and-move-mode)
 describes. A network share can come back on another device after a
 remount; while the folder's device differs from the recorded one, an original still matches
-when its size, mtime, inode and change time do. A mount that does not keep inode
-numbers across a remount, such as CIFS with `noserverino`, fails every remaining
-item after one, and the import must be run again; an emptied folder on such a
-remount also looks unmounted. A mismatch fails that file's
+when its size, mtime, inode and change time do. Staging records the folder
+without an inode when the folder's filesystem does not keep inode numbers
+stable: SMB/CIFS (`cifs`, `smb3`, `smbfs`) and FUSE on Linux, and `smbfs`,
+`webdav` and FUSE (macFUSE, osxfuse) on macOS. CIFS with `noserverino`, which
+the kernel also turns on when the server hands out no inode numbers, and FUSE
+without `use_ino` (rclone, sshfs) give an unchanged file a new inode once it
+leaves the client's inode cache, with no remount, and staging and ingestion can
+be hours apart. Neither option shows in the filesystem type, so every such
+mount counts. There originals are compared by size, mtime and change time
+without the inode, which gives up catching a replacement renamed into place
+with the same size, mtime and change time, and an emptied folder looks
+unmounted, as on a platform that reports no inode. The decision is made once,
+at staging, from the folder's filesystem: a folder staged with an inode keeps
+the inode check even if it is later remounted from another filesystem type,
+where a renumbered file fails its item and the import must be run again. A
+mismatch fails that file's
 item before anything is published, and the original stays in place. A missing original, or
 one that became unreadable after staging, fails its item, unless the import
 folder looks unmounted. Access denied anywhere on the way to an original, as

@@ -196,6 +196,24 @@ public sealed class PathImportStagingTests : IDisposable
         AssertOriginals();
     }
 
+    [Fact]
+    public async Task Stage_CopyMode_FolderWithoutStableInodes_RecordsItsDeviceWithoutAnInode()
+    {
+        // Staging decides once, from the folder's filesystem, whether inodes identify the originals.
+        if (SourceFileIdentity.DirectoryOf(SourceRoot).Device is null)
+            return; // No device or inode is reported here.
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+
+        var staged = await Staging(measuredRoot: root => root with { Inode = null })
+            .StageAsync(job, Workspace(job.Id), NoProgress, default);
+
+        staged.IsError.ShouldBeFalse();
+        var manifest = (await ImportManifest.ReadAsync(ImportManifest.PathFor(DataRoot, job.Id), default)).ShouldNotBeNull();
+        manifest.StagedRoot.ShouldBe(new SourceRootIdentity(SourceFileIdentity.DeviceOf(SourceRoot), null));
+        manifest.StagedRoot.ShouldNotBeNull().KeepsInodes.ShouldBeFalse();
+    }
+
     [Theory]
     [InlineData("remounted")]
     [InlineData("replaced")]

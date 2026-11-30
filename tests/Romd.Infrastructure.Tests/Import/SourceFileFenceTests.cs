@@ -101,6 +101,83 @@ public sealed class SourceFileFenceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Open_FileWithANewInode_FailsOnlyWhereTheRootKeepsInodes(bool keepsInodes)
+    {
+        // CIFS with noserverino, or FUSE without use_ino, gives an unchanged file a new inode once
+        // it leaves the client's inode cache. Staging recorded such a root without an inode.
+        var root = SourceFileIdentity.DirectoryOf(_root);
+        if (root.Inode is null)
+            return; // No inode is reported here, so none can change.
+        var fence = Fence() with
+        {
+            StagedRoot = keepsInodes ? root : root with { Inode = null },
+            Measured = identity => identity with { Inode = identity.Inode + 1 }
+        };
+
+        if (keepsInodes)
+        {
+            Should.Throw<InvalidDataException>(() => fence.Open(OriginalPath)).Message.ShouldContain("changed after it was staged");
+            return;
+        }
+        await using (var stream = fence.Open(OriginalPath))
+            (await ReadToEndAsync(stream)).ShouldBe(Original);
+
+        // A same-size rewrite that keeps mtime still changes the change time.
+        await ReplaceAsync("in-place");
+        Should.Throw<InvalidDataException>(() => fence.Open(OriginalPath)).Message.ShouldContain("changed after it was staged");
+    }
+
+    [Fact]
+    public async Task Read_RewriteWhileReadUnderARootWithoutStableInodes_FailsBeforeTheReaderFinishes()
+    {
+        var root = SourceFileIdentity.DirectoryOf(_root);
+        if (root.Inode is null)
+            return;
+        var fence = Fence() with { StagedRoot = root with { Inode = null } };
+        await using var stream = fence.Open(OriginalPath);
+        (await stream.ReadAsync(new byte[2])).ShouldBe(2);
+
+        await ReplaceAsync("in-place");
+
+        (await Should.ThrowAsync<InvalidDataException>(() => ReadToEndAsync(stream))).Message.ShouldContain("changed while it was being read");
+    }
+
+    [Fact]
+    public void DirectoryOf_LocalFolder_KeepsItsInode()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+            return;
+        var root = SourceFileIdentity.DirectoryOf(_root);
+        root.Device.ShouldNotBeNull();
+        root.Inode.ShouldNotBeNull();
+    }
+
+    [Theory]
+    [InlineData(0xFF534D42u, false)] // CIFS
+    [InlineData(0xFE534D42u, false)] // SMB2/SMB3
+    [InlineData(0x517Bu, false)] // smbfs
+    [InlineData(0x65735546u, false)] // FUSE: rclone, sshfs, ...
+    [InlineData(0xEF53u, true)] // ext4
+    [InlineData(0x6969u, true)] // NFS
+    [InlineData(0x01021994u, true)] // tmpfs
+    [InlineData(0x794C7630u, true)] // overlayfs
+    public void LinuxFilesystemKeepsInodes_OnlyWhereInodeNumbersSurviveTheClientCache(uint type, bool keeps) =>
+        SourceFileIdentity.LinuxFilesystemKeepsInodes(type).ShouldBe(keeps);
+
+    [Theory]
+    [InlineData("smbfs", false)]
+    [InlineData("webdav", false)]
+    [InlineData("macfuse", false)]
+    [InlineData("osxfuse", false)]
+    [InlineData("apfs", true)]
+    [InlineData("hfs", true)]
+    [InlineData("nfs", true)]
+    public void DarwinFilesystemKeepsInodes_OnlyWhereInodeNumbersSurviveTheClientCache(string type, bool keeps) =>
+        SourceFileIdentity.DarwinFilesystemKeepsInodes(type).ShouldBe(keeps);
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Open_RootRemountedOnAnotherDevice_ComparesEverythingButTheDevice(bool replaced)
@@ -111,7 +188,7 @@ public sealed class SourceFileFenceTests : IDisposable
         // A remount moves the root and every file under it to a new device number.
         var remounted = fence with
         {
-            StagedRoot = new(SourceFileIdentity.DeviceOf(_root), null),
+            StagedRoot = SourceFileIdentity.DirectoryOf(_root),
             Measured = identity => identity with { Device = identity.Device + 1 }
         };
         if (replaced)
@@ -133,7 +210,7 @@ public sealed class SourceFileFenceTests : IDisposable
             return;
         var moved = new SourceFileFence(_root, staged.Staged with { Device = staged.Staged.Device + 1 })
         {
-            StagedRoot = new(SourceFileIdentity.DeviceOf(_root), null)
+            StagedRoot = SourceFileIdentity.DirectoryOf(_root)
         };
 
         Should.Throw<InvalidDataException>(() => moved.Open(OriginalPath)).Message.ShouldContain("changed after it was staged");
@@ -235,7 +312,7 @@ public sealed class SourceFileFenceTests : IDisposable
     {
         var fence = Fence() with
         {
-            StagedRoot = new(SourceFileIdentity.DeviceOf(_root), null),
+            StagedRoot = SourceFileIdentity.DirectoryOf(_root),
             Measured = identity => identity with { Device = identity.Device + 1 }
         };
         if (fence.StagedRoot.Device is null)

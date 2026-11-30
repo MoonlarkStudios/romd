@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace Romd.Infrastructure.Import;
@@ -20,6 +21,10 @@ public sealed record SourceFileIdentity(
     private const int ENoDev = 19;
     private const int EnoTDir = 20;
     private const uint FileTypeMask = 0xF000;
+    private const uint CifsMagic = 0xFF534D42;
+    private const uint Smb2Magic = 0xFE534D42;
+    private const uint SmbMagic = 0x517B;
+    private const uint FuseMagic = 0x65735546;
 
     private static int ELoop => OperatingSystem.IsMacOS() ? 62 : 40;
     private static int EOpNotSupp => OperatingSystem.IsMacOS() ? 102 : 95;
@@ -48,15 +53,45 @@ public sealed record SourceFileIdentity(
     }
 
     /// <summary>The device a directory is on now, where the platform reports one.</summary>
-    internal static ulong? DeviceOf(string directory) => DirectoryOf(directory).Device;
+    internal static ulong? DeviceOf(string directory) => NativeStat ? Parse(StatPath(directory)).Device : null;
 
-    /// <summary>A directory's device and inode now, from one stat, where the platform reports them.</summary>
+    /// <summary>
+    ///     A directory's device and inode now, where the platform reports them. The inode is left out
+    ///     where the directory's filesystem does not keep inode numbers stable.
+    /// </summary>
     internal static SourceRootIdentity DirectoryOf(string directory)
     {
         if (!NativeStat)
             return new(null, null);
         var identity = Parse(StatPath(directory));
-        return new(identity.Device, identity.Inode);
+        return new(identity.Device, KeepsInodes(directory) ? identity.Inode : null);
+    }
+
+    /// <summary>
+    ///     Linux SMB/CIFS clients number inodes themselves with <c>noserverino</c>, which the kernel
+    ///     also turns on when the server hands out no inode numbers, and FUSE does without
+    ///     <c>use_ino</c>. Either can give an unchanged file a new inode once it leaves the client's
+    ///     inode cache. Neither mount option shows in the filesystem type, so every such mount counts.
+    /// </summary>
+    internal static bool LinuxFilesystemKeepsInodes(uint type) =>
+        type is not (CifsMagic or Smb2Magic or SmbMagic or FuseMagic);
+
+    /// <summary>Darwin's SMB and WebDAV clients and FUSE filesystems (macFUSE, osxfuse) number inodes themselves.</summary>
+    internal static bool DarwinFilesystemKeepsInodes(string type) =>
+        type is not ("smbfs" or "webdav") && !type.Contains("fuse", StringComparison.Ordinal);
+
+    // f_type is the first, word-sized field of Linux's statfs. Darwin's 64-bit-inode statfs has
+    // its 16-byte, NUL-terminated f_fstypename at 72.
+    private static bool KeepsInodes(string directory)
+    {
+        byte[] statfs = new byte[4096];
+        if ((DarwinX64 ? StatFsDarwin64(directory, statfs) : StatFs(directory, statfs)) != 0)
+            throw StatFailure(Marshal.GetLastPInvokeError(), directory);
+        if (!OperatingSystem.IsMacOS())
+            return LinuxFilesystemKeepsInodes((uint)BitConverter.ToUInt64(statfs, 0));
+        var name = statfs.AsSpan(72, 16);
+        int end = name.IndexOf((byte)0);
+        return DarwinFilesystemKeepsInodes(Encoding.ASCII.GetString(end < 0 ? name : name[..end]));
     }
 
     /// <summary>Stats the regular file a path names now; a FIFO, device or directory is not a source file.</summary>
@@ -197,6 +232,12 @@ public sealed record SourceFileIdentity(
 
     [DllImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)]
     private static extern int FstatDarwin64(int descriptor, [Out] byte[] stat);
+
+    [DllImport("libc", EntryPoint = "statfs", SetLastError = true)]
+    private static extern int StatFs([MarshalAs(UnmanagedType.LPUTF8Str)] string path, [Out] byte[] statfs);
+
+    [DllImport("libc", EntryPoint = "statfs$INODE64", SetLastError = true)]
+    private static extern int StatFsDarwin64([MarshalAs(UnmanagedType.LPUTF8Str)] string path, [Out] byte[] statfs);
 
     [DllImport("libc", EntryPoint = "open", SetLastError = true)]
     private static extern int OpenNative([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
