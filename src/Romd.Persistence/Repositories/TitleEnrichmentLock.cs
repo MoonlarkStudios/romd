@@ -5,9 +5,9 @@ using Romd.Admin.Application.Titles;
 namespace Romd.Persistence.Repositories;
 
 /// <summary>
-///     Advisory lock family 12904 keyed by title ID. Session leases hold it on their own pooled connection, separate
+///     Advisory lock family 12904 keyed by title ID. Session leases hold it on their own unpooled connection, separate
 ///     from the scoped context, so the holder's own transactions never wait on it. PostgreSQL releases it when that
-///     connection ends.
+///     connection ends, and closing the lease ends it.
 /// </summary>
 public sealed class TitleEnrichmentLock(RomdDbContext context, TimeProvider clock) : ITitleEnrichmentLock
 {
@@ -17,8 +17,12 @@ public sealed class TitleEnrichmentLock(RomdDbContext context, TimeProvider cloc
     public async Task<IAsyncDisposable?> TryAcquireSessionAsync(int titleId, TimeSpan wait,
         CancellationToken cancellationToken = default)
     {
-        var connection = new NpgsqlConnection(context.Database.GetConnectionString()
-            ?? throw new InvalidOperationException("A session enrichment lock requires a connection string."));
+        // Unpooled, so no later borrower can inherit a lock and a failed unlock never touches the context's pool.
+        var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(context.Database.GetConnectionString()
+            ?? throw new InvalidOperationException("A session enrichment lock requires a connection string."))
+        {
+            Pooling = false
+        }.ConnectionString);
         try
         {
             await connection.OpenAsync(cancellationToken);
@@ -71,8 +75,7 @@ public sealed class TitleEnrichmentLock(RomdDbContext context, TimeProvider cloc
             }
             catch (Exception error) when (error is NpgsqlException or InvalidOperationException)
             {
-                // A pooled session keeps its advisory locks until reused, so retire it instead of returning it.
-                NpgsqlConnection.ClearPool(connection);
+                // Disposing this unpooled connection ends its session, which releases the lock.
             }
             finally
             {

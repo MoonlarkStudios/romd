@@ -64,6 +64,29 @@ public sealed class TitleEnrichmentLockTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TryAcquireSession_UnlockFailsAfterDroppedConnection_KeepsTheContextPool()
+    {
+        await using var holderContext = _database.CreateContext();
+        await using var pooled = new NpgsqlConnection(holderContext.Database.GetConnectionString());
+        await pooled.OpenAsync();
+        int pooledBackend = await BackendIdAsync(pooled);
+        var lease = (await new TitleEnrichmentLock(holderContext, TimeProvider.System)
+            .TryAcquireSessionAsync(7, ShortWait)).ShouldNotBeNull();
+        await using (var terminate = new NpgsqlCommand(
+                         "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' " +
+                         "AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) " +
+                         "AND classid = 12904 AND objid = 7 AND objsubid = 2 AND granted", pooled))
+            (await terminate.ExecuteScalarAsync()).ShouldBe(true);
+        await pooled.CloseAsync();
+
+        await lease.DisposeAsync();
+
+        // The idle connection the scoped context shares survives the lock connection's failed unlock.
+        await pooled.OpenAsync();
+        (await BackendIdAsync(pooled)).ShouldBe(pooledBackend);
+    }
+
+    [Fact]
     public async Task TryLockInTransaction_WithoutTransaction_IsAProgrammingError()
     {
         await using var context = _database.CreateContext();
@@ -85,6 +108,12 @@ public sealed class TitleEnrichmentLockTests : IAsyncLifetime
             """, connection);
         command.Parameters.AddWithValue("title", titleId);
         (await command.ExecuteScalarAsync()).ShouldBe(true);
+    }
+
+    private static async Task<int> BackendIdAsync(NpgsqlConnection connection)
+    {
+        await using var command = new NpgsqlCommand("SELECT pg_backend_pid()", connection);
+        return (int)(await command.ExecuteScalarAsync())!;
     }
 
     private async Task<bool> TryLockInTransactionAsync(int titleId)
