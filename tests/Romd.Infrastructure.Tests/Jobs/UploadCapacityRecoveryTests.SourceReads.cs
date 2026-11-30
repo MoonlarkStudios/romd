@@ -437,6 +437,49 @@ public sealed partial class UploadCapacityRecoveryTests
             .ShouldBe([JobItemOutcome.Failed, JobItemOutcome.Failed]);
     }
 
+    [Fact]
+    public async Task PathImport_CopyMode_OriginalSwappedForAFifoWhileStaged_IsRefusedWithoutBlocking()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        string source = Directory.CreateDirectory(Path.Combine(_root, "allowed", "swapped-originals")).FullName;
+        _options.AllowedImportPaths.Returns([Path.GetDirectoryName(source)!]);
+        string swapped = Path.Combine(source, "a.rom");
+        string aside = Path.Combine(_root, "a.rom.aside");
+        await File.WriteAllBytesAsync(swapped, [1]);
+        await File.WriteAllBytesAsync(Path.Combine(source, "z.rom"), [2]);
+        var files = new PathCopyFailureFileSystem { SourceDirectory = source };
+        // As staging reads a.rom, its path becomes a FIFO without a writer, which a pathname open
+        // of the file staging checked would block on.
+        files.BeforeSourceRead = path =>
+        {
+            if (Path.GetFileName(path) != "a.rom" || File.Exists(aside))
+                return;
+            File.Move(swapped, aside);
+            using var mkfifo = System.Diagnostics.Process.Start("mkfifo", swapped).ShouldNotBeNull();
+            mkfifo.WaitForExit();
+            mkfifo.ExitCode.ShouldBe(0);
+        };
+        Guid id = await AcceptPathImportAsync(source, move: false,
+            Substitute.For<Romd.Admin.Application.Ingestion.Extraction.IArchiveExtractorResolver>());
+
+        await using (var host = Host())
+            await Runner(host, sourceFiles: files.FileSystem).RunAsync(id, "swapped-while-staged", default)
+                .WaitAsync(TimeSpan.FromSeconds(10));
+
+        File.Exists(aside).ShouldBeTrue();
+        _attempts.ShouldBe(["z.rom"]);
+        await using var observed = _database.CreateContext();
+        var job = await observed.Jobs.OfType<UploadJobEntity>().SingleAsync();
+        job.Phase.ShouldBe("CompletedWithErrors");
+        job.RomsDiscovered.ShouldBe(1);
+        var error = job.GetErrors().ShouldHaveSingleItem();
+        error.Item.ShouldEndWith("a.rom");
+        error.Message.ShouldContain("Failed to read the source file");
+        (await observed.JobItems.Select(item => item.FileName).ToListAsync()).ShouldBe(["z.rom"]);
+        (await File.ReadAllBytesAsync(aside)).ShouldBe(new byte[] { 1 });
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

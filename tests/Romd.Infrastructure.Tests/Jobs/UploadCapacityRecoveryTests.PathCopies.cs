@@ -93,7 +93,7 @@ public sealed partial class UploadCapacityRecoveryTests
             await File.WriteAllBytesAsync(Path.Combine(source, "a-good.rom"), good);
             await File.WriteAllBytesAsync(Path.Combine(source, "z-bad.rom"), bad);
             _options.AllowedImportPaths.Returns([source]);
-            var files = new PathCopyFailureFileSystem();
+            var files = new PathCopyFailureFileSystem { SourceDirectory = source };
             files.CopyFailures["z-bad.rom"] = new IOException("source failed after two bytes");
             var preparation = new PathImportPreparation(_options, new PathValidator(_options), files.FileSystem,
                 new ImportEntryBudgetCheck(Substitute.For<IArchiveExtractorResolver>(), new ArchiveExtractionLimits(), files.FileSystem, new ImportEntryScanGate(),

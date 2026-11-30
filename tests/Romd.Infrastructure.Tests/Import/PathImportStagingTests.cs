@@ -41,6 +41,7 @@ public sealed class PathImportStagingTests : IDisposable
         File.WriteAllBytes(Path.Combine(SourceRoot, "bad.rom"), Bad);
         options.DataDirectory.Returns(DataRoot);
         options.AllowedImportPaths.Returns([AllowedRoot]);
+        files.SourceDirectory = SourceRoot;
     }
 
     [Theory]
