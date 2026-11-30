@@ -95,14 +95,17 @@ public sealed class TitleEnrichmentLockTests : IAsyncLifetime
             new TitleEnrichmentLock(context, TimeProvider.System).TryLockInTransactionAsync(7));
     }
 
-    /// <summary>Ends the session holding a title's enrichment lock, as a dropped worker connection would.</summary>
+    /// <summary>
+    /// Ends the session holding a title's enrichment lock, as a dropped worker connection would, and waits for its
+    /// backend to exit so the lock is already released on return.
+    /// </summary>
     internal static async Task TerminateHolderAsync(string connectionString, int titleId)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(
             """
-            SELECT pg_terminate_backend(pid) FROM pg_locks
+            SELECT pg_terminate_backend(pid, 20000) FROM pg_locks
             WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
               AND classid = 12904 AND objid = @title::oid AND objsubid = 2 AND granted
             """, connection);
