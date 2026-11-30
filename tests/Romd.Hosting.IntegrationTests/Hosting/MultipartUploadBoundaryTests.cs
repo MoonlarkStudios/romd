@@ -230,6 +230,47 @@ public sealed class MultipartUploadBoundaryTests : IDisposable
         Workspaces().ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task Upload_FieldsAndFileTogetherOverTheValueCountLimit_IsAnInvalidBodyWithoutJob()
+    {
+        // Form binding counts every section, fields and files alike, against the one value count limit.
+        await using var app = await StartAppAsync(classification: FileType.Dat, form: options => options.ValueCountLimit = 2);
+        using var client = CreateClient(app);
+        using var form = new MultipartFormDataContent
+        {
+            { new StringContent("1"), "first" },
+            { new StringContent("2"), "second" },
+            { new ByteArrayContent([1, 2, 3]), "file", "game.dat" }
+        };
+
+        using var response = await client.PostAsync("/api/upload/dat", form);
+
+        using var body = await ProblemEnvelope.ReadAsync(response, 400, "Request.InvalidBody");
+        await app.Services.GetRequiredService<IUploadJobAcceptance>().DidNotReceiveWithAnyArgs().AddStagedAsync(default!, default);
+        await app.Services.GetRequiredService<IUnitOfWork>().DidNotReceiveWithAnyArgs().BeginTransactionAsync(default);
+        Workspaces().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"game.rom\"\r\n\r\nabc\r\n"
+        + "--x\r\nContent-Type: text/plain\r\n\r\nafter\r\n--x--\r\n")]
+    [InlineData("--x\r\nContent-Type: text/plain\r\n\r\nbefore\r\n"
+        + "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"game.rom\"\r\n\r\nabc\r\n--x--\r\n")]
+    public async Task Upload_SectionWithoutContentDisposition_IsAnInvalidBodyWithoutJob(string payload)
+    {
+        await using var app = await StartAppAsync();
+        using var client = CreateClient(app);
+        using var content = new StringContent(payload);
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=x");
+
+        using var response = await client.PostAsync("/api/upload", content);
+
+        using var body = await ProblemEnvelope.ReadAsync(response, 400, "Request.InvalidBody");
+        await app.Services.GetRequiredService<IUploadJobAcceptance>().DidNotReceiveWithAnyArgs().AddStagedAsync(default!, default);
+        await app.Services.GetRequiredService<IUnitOfWork>().DidNotReceiveWithAnyArgs().BeginTransactionAsync(default);
+        Workspaces().ShouldBeEmpty();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

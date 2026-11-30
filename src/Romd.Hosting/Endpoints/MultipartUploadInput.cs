@@ -22,8 +22,7 @@ internal sealed class MultipartUploadInput : IUploadInput
     private readonly MultipartReader _reader;
     private readonly int _partLimit;
     private MultipartSection? _file;
-    private int _values;
-    private int _files;
+    private int _sections;
     private bool _opened;
 
     private MultipartUploadInput(MultipartReader reader, int partLimit)
@@ -73,20 +72,22 @@ internal sealed class MultipartUploadInput : IUploadInput
     }
 
     /// <summary>
-    ///     The next part, counted like form binding counts values and files. The reader skips any
-    ///     unread rest of the previous part, bounded by the per-part body limit.
+    ///     The next part, checked like form binding checks sections: every part counts toward the value
+    ///     count limit, and a part without a parseable content disposition is malformed. The reader skips
+    ///     any unread rest of the previous part, bounded by the per-part body limit.
     /// </summary>
     private async Task<(MultipartSection Section, string Name, string? FileName)?> NextPartAsync(CancellationToken ct)
     {
         if (await _reader.ReadNextSectionAsync(ct) is not { } section)
             return null;
-        var disposition = section.GetContentDispositionHeader();
-        string? fileName = disposition?.IsFileDisposition() == true
+        if (++_sections > _partLimit)
+            throw new InvalidDataException($"Form value count limit {_partLimit} exceeded.");
+        if (section.GetContentDispositionHeader() is not { } disposition)
+            throw new InvalidDataException("Form section has invalid Content-Disposition value.");
+        string? fileName = disposition.IsFileDisposition()
             ? new FileMultipartSection(section, disposition).FileName
             : null;
-        if ((fileName is null ? ++_values : ++_files) > _partLimit)
-            throw new InvalidDataException($"Form value count limit {_partLimit} exceeded.");
-        return (section, HeaderUtilities.RemoveQuotes(disposition?.Name ?? StringSegment.Empty).ToString(), fileName);
+        return (section, HeaderUtilities.RemoveQuotes(disposition.Name).ToString(), fileName);
     }
 
     /// <summary>Reads past the parts after the file, so a malformed or over-limit remainder still fails.</summary>
