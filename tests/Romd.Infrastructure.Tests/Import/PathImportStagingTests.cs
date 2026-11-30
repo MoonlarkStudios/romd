@@ -642,6 +642,46 @@ public sealed class PathImportStagingTests : IDisposable
         await AssertManifestEntriesAsync(job.Id, "bad.rom", "good.rom");
     }
 
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("empty mount point")]
+    public async Task Stage_CopyModeRedeliveryWhileTheSourceIsOffline_DefersAndKeepsTheRecordedArchive(string offline)
+    {
+        WriteArchive(Path.Combine(SourceRoot, "game.zip"), Good);
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+        string copy = Path.Combine(Workspace(job.Id), "game.zip");
+        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+        string journal = PathImportCopyJournal.PathFor(Workspace(job.Id));
+        byte[] records = File.ReadAllBytes(journal);
+        var copied = SourceFileIdentity.Of(copy);
+        string aside = SourceRoot + ".offline";
+        Directory.Move(SourceRoot, aside);
+        if (offline == "empty mount point")
+            Directory.CreateDirectory(SourceRoot);
+        files.Streams.Clear();
+
+        var observed = await CaptureAsync(() => Staging().StageAsync(job, Workspace(job.Id), NoProgress, default));
+
+        // The job defers on this retryable fault; the recorded archive copy and its record wait for the source.
+        observed.ShouldBeOfType<IOException>().Message.ShouldBe(SourceFileFence.Unavailable().Message);
+        File.Exists(ImportManifest.PathFor(DataRoot, job.Id)).ShouldBeFalse();
+        File.ReadAllBytes(journal).ShouldBe(records);
+        SourceFileIdentity.Of(copy).ShouldBe(copied);
+        TargetsWritten().ShouldBeEmpty();
+        if (offline == "empty mount point")
+            Directory.Delete(SourceRoot);
+        Directory.Move(aside, SourceRoot);
+
+        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+
+        // Without change time the identity cannot vouch for the copy, so it is made again.
+        TargetsWritten().ShouldBe(TracksChanges ? Array.Empty<string>() : ["game.zip"]);
+        if (TracksChanges)
+            SourceFileIdentity.Of(copy).ShouldBe(copied);
+        await AssertManifestEntriesAsync(job.Id, "bad.rom", "game.zip", "good.rom");
+    }
+
     [Fact]
     public async Task Stage_RedeliveryWithUnchangedSources_KeepsEveryRecordedCopy()
     {
