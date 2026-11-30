@@ -26,18 +26,21 @@ internal sealed record InspectedPathImport(
 ///     Shared source inspection and copying; it never saves jobs or deletes source originals.
 ///     Admin acceptance inspects; the worker's <see cref="PathImportStaging" /> inspects again and copies.
 ///     Move mode copies every file. Copy mode copies only archives, decided by filename, and
-///     ingestion reads every other file in place from the source.
+///     ingestion reads every other file in place from the source. Each copy is written beside its
+///     target with <see cref="PartialCopySuffix" />, renamed into place and recorded in the
+///     <see cref="PathImportCopyJournal" />, so a redelivered attempt keeps it while its source is unchanged.
 /// </summary>
 internal static class PathImportFiles
 {
     internal const string TargetCleanupFailureKey = "Romd.PathImport.TargetCleanupFailure";
+    internal const string PartialCopySuffix = ".romd-partial";
 
     internal static bool CopiesIntoWorkspace(ImportFile file, bool move, IArchiveExtractorResolver archives) =>
         move || archives.IsArchive(Path.GetFileName(file.AbsolutePath));
 
     internal static ErrorOr<InspectedPathImport> Inspect(
         string dataDirectory, string sourcePath, bool move, IArchiveExtractorResolver archives, IPathValidator validator,
-        IFileSystem fileSystem, CancellationToken ct, bool deferOfflineSource = false)
+        IFileSystem fileSystem, CancellationToken ct, bool deferOfflineSource = false, long workspaceBytes = 0)
     {
         var rootValidation = validator.ValidateImportRoot(sourcePath);
         if (rootValidation.IsError)
@@ -57,7 +60,7 @@ internal static class PathImportFiles
         if (files.Any(file => file.RelativePath.Length > JobItem.MaxFileNameLength))
             return Error.Validation("Import.PathTooLong", "Upload relative paths must fit the 1000-character outcome journal.");
         var preflight = CheckCapacity(dataDirectory, fileSystem, files.Count,
-            files.Where(file => CopiesIntoWorkspace(file, move, archives)).Sum(file => file.SizeBytes));
+            files.Where(file => CopiesIntoWorkspace(file, move, archives)).Sum(file => file.SizeBytes), workspaceBytes);
         if (preflight.IsError)
             return preflight.Errors;
         return new InspectedPathImport(Path.GetFullPath(dataDirectory), sourcePath, rootValidation.Value, files.ToImmutableArray(),
@@ -66,7 +69,8 @@ internal static class PathImportFiles
     }
 
     internal static ErrorOr<InspectedPathImport> InspectSelection(
-        string dataDirectory, string sourcePath, ServerImportSelection selection, IPathValidator validator, IFileSystem fileSystem)
+        string dataDirectory, string sourcePath, ServerImportSelection selection, IPathValidator validator, IFileSystem fileSystem,
+        long workspaceBytes = 0)
     {
         var allowed = validator.ValidateImportRoot(sourcePath);
         if (allowed.IsError)
@@ -83,7 +87,7 @@ internal static class PathImportFiles
             files.Add(new ImportFile(path, file.RelativePath, file.Bytes) { LastWriteTimeUtc = file.LastWriteUtc });
         }
 
-        var capacity = CheckCapacity(dataDirectory, fileSystem, files.Count, files.Sum(file => file.SizeBytes));
+        var capacity = CheckCapacity(dataDirectory, fileSystem, files.Count, files.Sum(file => file.SizeBytes), workspaceBytes);
         if (capacity.IsError)
             return capacity.Errors;
 
@@ -104,23 +108,106 @@ internal static class PathImportFiles
             : path;
     }
 
-    internal static ErrorOr<Success> CheckCapacity(string dataDirectory, IFileSystem fileSystem, int count, long bytes)
+    /// <summary>
+    ///     Sizes the workspace for the bytes to copy. <paramref name="workspaceBytes" /> already in the
+    ///     workspace count as free: staging either keeps them as copies the plan needs or removes them.
+    /// </summary>
+    internal static ErrorOr<Success> CheckCapacity(string dataDirectory, IFileSystem fileSystem, int count, long bytes, long workspaceBytes)
     {
         string jobs = Path.Combine(dataDirectory, "temp", "jobs");
         Directory.CreateDirectory(jobs);
-        return ImportPreflight.Validate(count, bytes, fileSystem.DriveInfo.New(jobs).AvailableFreeSpace);
+        long available = fileSystem.DriveInfo.New(jobs).AvailableFreeSpace;
+        return ImportPreflight.Validate(count, bytes, available > long.MaxValue - workspaceBytes ? long.MaxValue : available + workspaceBytes);
+    }
+
+    /// <summary>The bytes of the regular files a workspace holds, never following a link.</summary>
+    internal static long WorkspaceBytes(string workspace) =>
+        new DirectoryInfo(workspace).EnumerateFiles("*",
+                new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint })
+            .Sum(file => file.Length);
+
+    /// <summary>
+    ///     Prepares the workspace for this attempt's copies. A completed copy is kept only when the
+    ///     journal records it for the same source, it is still a regular file of the recorded size,
+    ///     and its source's identity is unchanged in every field, plus, for a saved selection, the
+    ///     selected size and mtime. Every other file, directory and link the plan does not keep is
+    ///     removed, never followed, so partial copies, unrecorded copies and an earlier attempt's
+    ///     extraction output are gone before any copy starts.
+    /// </summary>
+    internal static async Task<PathImportCopyJournal> ResumeCopiesAsync(
+        InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, CancellationToken ct)
+    {
+        string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
+        var planned = plan.Files.Where(file => CopiesIntoWorkspace(file, move, archives))
+            .ToDictionary(file => ImportManifest.NormalizeRelativePath(file.RelativePath), StringComparer.Ordinal);
+        var directories = planned.Keys.SelectMany(AncestorsOf).ToHashSet(StringComparer.Ordinal);
+        var records = await PathImportCopyJournal.ReadAsync(workDirectory, ct);
+        var kept = new List<PathImportCopyJournal.CompletedCopy>();
+        Prune(new DirectoryInfo(workDirectory), "");
+        return await PathImportCopyJournal.StartAsync(workDirectory, kept, ct);
+
+        void Prune(DirectoryInfo directory, string prefix)
+        {
+            foreach (var entry in directory.GetFileSystemInfos())
+            {
+                string relative = prefix + entry.Name;
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 || entry is DirectoryInfo && !directories.Contains(relative))
+                    DeleteEntry(entry);
+                else if (entry is DirectoryInfo child)
+                    Prune(child, relative + "/");
+                else if (records.TryGetValue(relative, out var copy) && planned.TryGetValue(relative, out var file) &&
+                    StillCopied(plan, file, copy, (FileInfo)entry))
+                    kept.Add(copy);
+                else
+                    entry.Delete();
+            }
+        }
+
+        static IEnumerable<string> AncestorsOf(string path)
+        {
+            for (int end = path.IndexOf('/'); end >= 0; end = path.IndexOf('/', end + 1))
+                yield return path[..end];
+        }
+    }
+
+    // A link is removed itself; its target is never touched.
+    private static void DeleteEntry(FileSystemInfo entry)
+    {
+        if (entry is DirectoryInfo directory && (entry.Attributes & FileAttributes.ReparsePoint) == 0)
+            directory.Delete(recursive: true);
+        else if (entry is DirectoryInfo && OperatingSystem.IsWindows())
+            Directory.Delete(entry.FullName);
+        else
+            File.Delete(entry.FullName);
+    }
+
+    private static bool StillCopied(InspectedPathImport plan, ImportFile file, PathImportCopyJournal.CompletedCopy copy, FileInfo target)
+    {
+        if (copy.SourceRelativePath != ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath)) ||
+            target.Length != copy.Identity.SizeBytes || plan.VerifyFileVersions && !MatchesVersion(copy.Identity, file))
+            return false;
+        try
+        {
+            return PathImportCopyJournal.StillMatches(copy.Identity, SourceFileIdentity.OfRegularFile(file.AbsolutePath));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
     ///     Copies or records each file. Staging that reads any file in place measures the source
     ///     folder before it copies or records anything, so it can detect a replacement even before
-    ///     the first original is opened. Staging that only copies never measures the folder.
+    ///     the first original is opened. Staging that only copies never measures the folder. A copy
+    ///     the journal kept is reused without reading its source again.
     /// </summary>
     internal static async Task<StagedEntries> PopulateAsync(
         InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, IFileClassifier classifier,
-        IPathValidator validator, IFileSystem fileSystem, TimeProvider clock, Action<ImportCopyIssue> recordIssue,
-        Func<SourceRootIdentity, SourceRootIdentity> measuredRoot, CancellationToken ct,
-        Func<ImportFile, CancellationToken, Task>? beforeCopy = null, Action<string>? beforeSourceOpen = null)
+        IPathValidator validator, IFileSystem fileSystem, TimeProvider clock, PathImportCopyJournal copies,
+        Action<ImportCopyIssue> recordIssue, Func<SourceRootIdentity, SourceRootIdentity> measuredRoot, CancellationToken ct,
+        Func<ImportFile, CancellationToken, Task>? beforeCopy = null, Action<string>? beforeSourceOpen = null,
+        Action<string>? beforeCopyRecorded = null)
     {
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
         Directory.CreateDirectory(workDirectory);
@@ -130,9 +217,13 @@ internal static class PathImportFiles
         foreach (var file in plan.Files)
         {
             ct.ThrowIfCancellationRequested();
+            string workspacePath = ImportManifest.NormalizeRelativePath(file.RelativePath);
+            string targetPath = Path.Combine(workDirectory, file.RelativePath);
             var revalidation = validator.ValidateImportFile(file.AbsolutePath);
             if (revalidation.IsError)
             {
+                if (copies.Find(workspacePath) is not null)
+                    File.Delete(targetPath);
                 recordIssue(new(file.AbsolutePath, revalidation.FirstError.Description, clock.GetUtcNow()));
                 continue;
             }
@@ -144,35 +235,52 @@ internal static class PathImportFiles
                     copied.Add(source);
                 continue;
             }
-            string targetPath = Path.Combine(workDirectory, file.RelativePath);
+            string sourcePath = ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath));
+            if (copies.Find(workspacePath) is { } kept)
+            {
+                copied.Add(new ImportManifestEntry(sourcePath, workspacePath, kept.Identity.SizeBytes, kept.Identity.LastWriteTimeUtc));
+                continue;
+            }
+            string partialPath = targetPath + PartialCopySuffix;
             try
             {
+                // A copy named like another one's partial could overwrite that copy once it was kept.
+                if (workspacePath.EndsWith(PartialCopySuffix, StringComparison.Ordinal))
+                    throw new IOException($"The file name ends in '{PartialCopySuffix}', which staging reserves for partial copies.");
+
                 // The original size+mtime fence remains authoritative for later move-mode deletion.
-                var info = new FileInfo(file.AbsolutePath);
-                if (plan.VerifyFileVersions && !MatchesVersion(info, file))
+                await using var opened = SourceFileIdentity.OpenRegularFile(file.AbsolutePath);
+                var identity = SourceFileIdentity.Of(opened.SafeFileHandle);
+                if (plan.VerifyFileVersions && !MatchesVersion(identity, file))
                     throw new IOException("The source file changed after the folder was checked.");
 
-                var entry = new ImportManifestEntry(
-                    ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath)),
-                    ImportManifest.NormalizeRelativePath(file.RelativePath), info.Length, info.LastWriteTimeUtc);
                 Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
-                await CopyOwnedAsync(
-                    () => fileSystem.File.Open(file.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read),
-                    () => fileSystem.File.Create(targetPath), ct);
-                if (plan.VerifyFileVersions &&
-                    (!MatchesVersion(new FileInfo(file.AbsolutePath), file) || fileSystem.FileInfo.New(targetPath).Length != file.SizeBytes))
-                    throw new IOException("The source file changed while it was being copied.");
+                FileSystemStream? partial = null;
+                await CopyOwnedAsync(() => fileSystem.FileStream.Wrap(opened), () => partial = fileSystem.File.Create(partialPath), ct, () =>
+                {
+                    // The copy holds exactly the version the handle measured at open, and it is on
+                    // disk before its rename lets a record vouch for it.
+                    if (partial!.Length != identity.SizeBytes || SourceFileIdentity.Of(opened.SafeFileHandle) != identity)
+                        throw new IOException("The source file changed while it was being copied.");
+                    partial.Flush(flushToDisk: true);
+                });
 
                 // A buffered target can still fail while disposing. Admit only fully settled copies.
-                copied.Add(entry);
+                File.Move(partialPath, targetPath);
+                beforeCopyRecorded?.Invoke(workspacePath);
+                await copies.RecordAsync(new(workspacePath, sourcePath, identity), ct);
+                copied.Add(new ImportManifestEntry(sourcePath, workspacePath, identity.SizeBytes, identity.LastWriteTimeUtc));
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 try
                 {
-                    fileSystem.File.Delete(targetPath);
-                    if (fileSystem.File.Exists(targetPath))
-                        throw new IOException("The failed copy remains in the import workspace.");
+                    foreach (string path in new[] { partialPath, targetPath }.Where(fileSystem.File.Exists))
+                    {
+                        fileSystem.File.Delete(path);
+                        if (fileSystem.File.Exists(path))
+                            throw new IOException("The failed copy remains in the import workspace.");
+                    }
                 }
                 catch (Exception cleanup)
                 {
@@ -231,10 +339,12 @@ internal static class PathImportFiles
         }
     }
 
-    private static bool MatchesVersion(FileInfo info, ImportFile file) =>
-        info.Exists && info.Length == file.SizeBytes && info.LastWriteTimeUtc == file.LastWriteTimeUtc;
+    private static bool MatchesVersion(SourceFileIdentity identity, ImportFile file) =>
+        identity.SizeBytes == file.SizeBytes && identity.LastWriteTimeUtc == file.LastWriteTimeUtc;
 
-    internal static async Task CopyOwnedAsync(Func<Stream> openSource, Func<Stream> openTarget, CancellationToken ct)
+    /// <summary>Copies one stream to another; <paramref name="beforeClose" /> runs after the copy, before either is disposed.</summary>
+    internal static async Task CopyOwnedAsync(
+        Func<Stream> openSource, Func<Stream> openTarget, CancellationToken ct, Action? beforeClose = null)
     {
         Stream? source = null;
         Stream? target = null;
@@ -245,6 +355,7 @@ internal static class PathImportFiles
             source = openSource();
             target = openTarget();
             await source.CopyToAsync(target, ct);
+            beforeClose?.Invoke();
         }
         catch (Exception error)
         {

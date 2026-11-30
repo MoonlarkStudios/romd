@@ -14,10 +14,12 @@ namespace Romd.Infrastructure.Import;
 /// <summary>
 ///     Worker-side staging of a path-import source, run in the job's Copying phase. Move mode
 ///     copies every file into the job workspace; copy mode copies only archives and records the
-///     identity and classification of every other file, which ingestion reads in place. Every attempt starts from an
-///     empty workspace and re-inspects the source under the worker's own allowlist, so a
-///     redelivered copy never mixes bytes from different attempts. Sources are only read;
-///     move-mode deletion stays with completion cleanup.
+///     identity and classification of every other file, which ingestion reads in place. Every attempt
+///     re-inspects the source under the worker's own allowlist and drops any manifest an earlier
+///     attempt wrote. It keeps an earlier attempt's copy only while the copy journal records it and
+///     its source's full identity is unchanged, copies everything else again and removes whatever
+///     else the workspace holds, so a redelivered copy never mixes bytes from different source
+///     versions. Sources are only read; move-mode deletion stays with completion cleanup.
 /// </summary>
 public sealed class PathImportStaging(
     IRomdOptions options, IPathValidator validator, IFileSystem fileSystem,
@@ -39,6 +41,12 @@ public sealed class PathImportStaging(
     /// </summary>
     internal Func<SourceRootIdentity, SourceRootIdentity> MeasuredRoot { get; init; } = static root => root;
 
+    /// <summary>
+    ///     Runs with a copy's workspace-relative path once it is renamed into place and before the
+    ///     journal records it, so tests can stop the worker in that window.
+    /// </summary>
+    internal Action<string>? BeforeCopyRecorded { get; init; }
+
     public async Task<ErrorOr<StagedSource>> StageAsync(
         UploadJob job, string workspace, Func<string, CancellationToken, Task> onFile, CancellationToken ct)
     {
@@ -48,28 +56,33 @@ public sealed class PathImportStaging(
         if (Path.GetFullPath(workspace) != Path.GetFullPath(WorkspaceInputCopies.DirectoryFor(dataDirectory, job.Id)))
             throw new ArgumentException("The workspace does not belong to this job.", nameof(workspace));
 
-        Reset(dataDirectory, job.Id, workspace);
+        DiscardPublished(dataDirectory, job.Id, workspace);
         var selection = await serverImports.ReadSelectionAsync(job.Id, ct);
         bool deferOfflineSource = selection is null && !job.ImportMove;
+        // An earlier attempt's files are kept as copies or removed, so preflight counts their space as free.
+        long workspaceBytes = PathImportFiles.WorkspaceBytes(workspace);
         var inspected = selection is null
-            ? PathImportFiles.Inspect(dataDirectory, sourcePath, job.ImportMove, archives, validator, fileSystem, ct, deferOfflineSource)
-            : PathImportFiles.InspectSelection(dataDirectory, sourcePath, selection, validator, fileSystem);
+            ? PathImportFiles.Inspect(dataDirectory, sourcePath, job.ImportMove, archives, validator, fileSystem, ct, deferOfflineSource,
+                workspaceBytes)
+            : PathImportFiles.InspectSelection(dataDirectory, sourcePath, selection, validator, fileSystem, workspaceBytes);
         if (inspected.IsError)
         {
             // An accepted copy-mode path import may be redelivered while its source is still offline.
             if (deferOfflineSource && inspected.FirstError.Code == ImportErrors.PathNotFoundCode)
                 throw SourceFileFence.Unavailable(new DirectoryNotFoundException(inspected.FirstError.Description));
+            Reset(dataDirectory, job.Id, workspace);
             return inspected.Errors;
         }
         var plan = inspected.Value;
         var issues = ImmutableArray.CreateBuilder<JobError>();
         foreach (var skipped in plan.Facts.Skipped)
             issues.Add(new JobError(skipped.Path, skipped.Message, clock.GetUtcNow()));
+        using var copies = await PathImportFiles.ResumeCopiesAsync(plan, job.Id, job.ImportMove, archives, ct);
         try
         {
             var staged = await PathImportFiles.PopulateAsync(plan, job.Id, job.ImportMove, archives, classifier, validator, fileSystem, clock,
-                issue => issues.Add(new JobError(issue.Path, issue.Message, issue.OccurredAt)), MeasuredRoot, ct,
-                (file, token) => onFile(file.RelativePath, token), BeforeSourceOpen);
+                copies, issue => issues.Add(new JobError(issue.Path, issue.Message, issue.OccurredAt)), MeasuredRoot, ct,
+                (file, token) => onFile(file.RelativePath, token), BeforeSourceOpen, BeforeCopyRecorded);
             bool incomplete = staged.Entries.Count < plan.Files.Length;
             var sourceRoot = staged.Entries.Any(entry => entry.Kind == ImportManifestEntryKind.Source) ? staged.Root : null;
             // An incomplete import that reads in place still needs its source. Workspace copies can
@@ -83,6 +96,7 @@ public sealed class PathImportStaging(
 
             if (staged.Entries.Count == 0)
             {
+                copies.Dispose();
                 Reset(dataDirectory, job.Id, workspace);
                 return new StagedSource(false, issues.ToImmutable());
             }
@@ -90,15 +104,15 @@ public sealed class PathImportStaging(
         }
         catch (Exception primary)
         {
-            // A partial copy or manifest must never reach extraction; the next attempt starts over
-            // from an empty workspace anyway, so a cleanup fault here cannot replace the cause.
+            // A manifest must never outlive a failed attempt. Recorded copies stay for the next
+            // attempt, which removes anything else first, so a cleanup fault here cannot replace the cause.
             try
             {
-                Reset(dataDirectory, job.Id, workspace);
+                DiscardPublished(dataDirectory, job.Id, workspace);
             }
             catch (Exception cleanup)
             {
-                logger.LogWarning(cleanup, "Path import {JobId} could not empty its workspace after {Fault}",
+                logger.LogWarning(cleanup, "Path import {JobId} could not discard its manifest after {Fault}",
                     job.Id, primary.GetType().Name);
             }
             throw;
@@ -108,7 +122,7 @@ public sealed class PathImportStaging(
         return new StagedSource(true, issues.ToImmutable());
     }
 
-    /// <summary>Empties the workspace, keeping the directory the runner located, and drops any manifest.</summary>
+    /// <summary>Empties the workspace, keeping the directory the runner located, and drops the copy journal and any manifest.</summary>
     private static void Reset(string dataDirectory, Guid jobId, string workspace)
     {
         if (Directory.Exists(workspace))
@@ -118,10 +132,14 @@ public sealed class PathImportStaging(
             foreach (string file in Directory.EnumerateFiles(workspace))
                 File.Delete(file);
         }
-        else
-        {
-            Directory.CreateDirectory(workspace);
-        }
+        PathImportCopyJournal.Delete(workspace);
+        DiscardPublished(dataDirectory, jobId, workspace);
+    }
+
+    /// <summary>Drops any manifest and extraction checkpoint, keeping the workspace and its copies.</summary>
+    private static void DiscardPublished(string dataDirectory, Guid jobId, string workspace)
+    {
+        Directory.CreateDirectory(workspace);
         JobWorkspace.DeleteExtractionCheckpoint(workspace);
         string manifest = ImportManifest.PathFor(dataDirectory, jobId);
         File.Delete(manifest);

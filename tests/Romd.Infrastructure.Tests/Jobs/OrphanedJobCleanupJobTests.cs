@@ -266,6 +266,7 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
         Directory.CreateDirectory(workspace);
         await File.WriteAllTextAsync(Path.Combine(workspace, "source.zip"), "retained");
         await File.WriteAllTextAsync(workspace + ".extraction.json", "checkpoint");
+        await File.WriteAllTextAsync(workspace + ".copies.json", "copy journal");
         _timeProvider.UtcNow = DateTimeOffset.UtcNow.AddHours(5);
         var sweep = CreateSweep();
         await using (var executionLock = await JobWorkspace.AcquireExecutionLockAsync(_dataDirectory, jobId, default))
@@ -277,6 +278,7 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
         await sweep.ExecuteAsync(CreatePerformContext());
         Directory.Exists(workspace).ShouldBe(phase != UploadPhase.Completed);
         File.Exists(workspace + ".extraction.json").ShouldBe(phase != UploadPhase.Completed);
+        File.Exists(workspace + ".copies.json").ShouldBe(phase != UploadPhase.Completed);
     }
 
     [Theory]
@@ -289,9 +291,13 @@ public sealed class OrphanedJobCleanupJobTests : IDisposable
         string workspace = Path.Combine(_dataDirectory, "temp", "jobs", id.ToString("N"));
         await File.WriteAllTextAsync(workspace + ".extraction.json", "checkpoint");
         await File.WriteAllTextAsync(workspace + ".extraction.json.pending", "partial checkpoint");
+        await File.WriteAllTextAsync(workspace + ".copies.json", "copy journal");
+        await File.WriteAllTextAsync(workspace + ".copies.json.pending", "partial copy journal");
         await CreateSweep().ExecuteAsync(CreatePerformContext());
         File.Exists(workspace + ".extraction.json").ShouldBe(!terminal);
         File.Exists(workspace + ".extraction.json.pending").ShouldBe(!terminal);
+        File.Exists(workspace + ".copies.json").ShouldBe(!terminal);
+        File.Exists(workspace + ".copies.json.pending").ShouldBe(!terminal);
     }
 
     private sealed class MutableTimeProvider : TimeProvider

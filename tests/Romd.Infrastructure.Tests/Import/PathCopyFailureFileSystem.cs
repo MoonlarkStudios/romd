@@ -19,6 +19,7 @@ internal sealed class PathCopyFailureFileSystem
     internal bool IgnoreDelete { get; set; }
     internal Action? BeforeCopyFailure { get; set; }
     internal Action<string>? BeforeDelete { get; set; }
+    internal long AvailableFreeSpace { get; set; } = long.MaxValue;
 
     /// <summary>Runs with a workspace target's path once it is disposed without a fault.</summary>
     internal Action<string>? AfterTargetSettled { get; set; }
@@ -32,7 +33,7 @@ internal sealed class PathCopyFailureFileSystem
     internal PathCopyFailureFileSystem()
     {
         var drive = Substitute.For<IDriveInfo>();
-        drive.AvailableFreeSpace.Returns(long.MaxValue);
+        drive.AvailableFreeSpace.Returns(_ => AvailableFreeSpace);
         FileSystem.DriveInfo.New(Arg.Any<string>()).Returns(drive);
         var files = Substitute.For<IFile>();
         FileSystem.File.Returns(files);
@@ -71,7 +72,8 @@ internal sealed class PathCopyFailureFileSystem
 
     private ObservedFileStream OpenTarget(string path)
     {
-        TargetDisposalFailures.TryGetValue(Path.GetFileName(path), out var failure);
+        // Staging writes each copy beside its target first; faults still find it by the target's name.
+        TargetDisposalFailures.TryGetValue(Path.GetFileName(path).Replace(PathImportFiles.PartialCopySuffix, ""), out var failure);
         var stream = new ObservedFileStream(File.Create(path), source: false, null, failure, null,
             () => AfterTargetSettled?.Invoke(path));
         Streams.Add(stream);
