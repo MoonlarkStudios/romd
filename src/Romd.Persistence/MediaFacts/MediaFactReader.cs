@@ -138,8 +138,8 @@ public sealed class MediaFactReader(RomdDbContext context) : IMediaFactReader
         return result;
     }
 
-    // One statement per result set, in the order ReadCoreAsync reads them (missing, extra or misplaced sets are refused);
-    // each gets its own snapshot under ReadCommitted.
+    // One statement per result set, in the order ReadCoreAsync reads them. Missing or extra sets, and sets that lack
+    // their row type's columns, are refused. Under ReadCommitted each statement gets its own snapshot.
     private const string GraphSql = """
         SELECT r."Id",r."FileId",r."Encoding",f."Sha256" AS "ArtifactSha256",f."Size" AS "ArtifactSize"
             FROM romd."Representations" r JOIN romd."Files" f ON f."Id" = r."FileId" WHERE r."Id" = ANY (@ids);

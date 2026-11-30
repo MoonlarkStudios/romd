@@ -676,7 +676,7 @@ public sealed class MediaFactSchemaTests : IAsyncLifetime
     [InlineData(System.Data.IsolationLevel.ReadCommitted)]
     [InlineData(System.Data.IsolationLevel.RepeatableRead)]
     [InlineData(System.Data.IsolationLevel.Serializable)]
-    public async Task FactReader_AmbientTransaction_ReadsCompleteGraphInOneCommandLeavingTransactionWritable(System.Data.IsolationLevel isolation)
+    public async Task FactReader_AmbientTransaction_ReadsCompleteGraphInOneCommand(System.Data.IsolationLevel isolation)
     {
         await SeedCdAsync();
         var statements = new StatementCounter();
@@ -698,14 +698,16 @@ public sealed class MediaFactSchemaTests : IAsyncLifetime
 
     [Theory]
     [InlineData("""romd."CdEncodingObservations" WHERE "RepresentationId" = ANY (@ids)""",
-        """romd."CdEncodingObservations" WHERE "RepresentationId" = ANY (@ids);SELECT 1 AS "Unread" """)]
-    [InlineData("""romd."RvzContainerParameters" """, """romd."ChdContainerParameters" """)]
-    public async Task FactReader_GraphStatementsDriftFromReads_RefusesGraph(string statement, string drifted)
+        """romd."CdEncodingObservations" WHERE "RepresentationId" = ANY (@ids);SELECT 1 AS "Unread" """,
+        "more result sets than it reads")]
+    [InlineData("""romd."RvzContainerParameters" """, """romd."ChdContainerParameters" """, "GraphSql is out of read order")]
+    public async Task FactReader_GraphStatementsDriftFromReads_RefusesGraph(string statement, string drifted, string refusal)
     {
         await SeedCdAsync();
         await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(new RewriteGraph(statement, drifted))));
 
-        await Should.ThrowAsync<InvalidOperationException>(() => new MediaFactReader(db).ReadAsync([1]));
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => new MediaFactReader(db).ReadAsync([1]));
+        error.Message.ShouldContain(refusal);
     }
 
     // Edits the graph command as a GraphSql change without a matching read would: an extra or misplaced statement.
