@@ -654,10 +654,11 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             await using var stream = File.OpenRead(input.Path);
             return await _classifier.ClassifyAsync(stream, Path.GetFileName(input.Path), ct);
         }
-        catch (Exception ex) when (input.Source is not null && ex is FileNotFoundException or DirectoryNotFoundException &&
+        catch (Exception ex) when (input.Source is not null &&
+            ex is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException &&
             Directory.Exists(input.Source.ImportRoot))
         {
-            // A missing original fails its own item when ingestion opens it.
+            // A missing or unreadable original fails its own item when ingestion opens it.
             return new FileClassification(FileType.Rom, null, 0);
         }
     }

@@ -122,6 +122,40 @@ public sealed class SourceFileFenceTests : IDisposable
         IngestionFailure.Classify(missingRoot).ShouldBe(IngestionFailureKind.Capacity);
     }
 
+    [Fact]
+    public void Open_UnreadableFile_FailsItsItem()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var fence = Fence();
+        File.SetUnixFileMode(OriginalPath, UnixFileMode.None);
+        try
+        {
+            if (CanOpen(OriginalPath))
+                return; // Permissions do not restrict this process, so no file can be unreadable.
+
+            var unreadable = Should.Throw<UnauthorizedAccessException>(() => fence.Open(OriginalPath));
+            IngestionFailure.Classify(unreadable).ShouldBe(IngestionFailureKind.Permanent);
+        }
+        finally
+        {
+            File.SetUnixFileMode(OriginalPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    private static bool CanOpen(string path)
+    {
+        try
+        {
+            File.OpenRead(path).Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     private SourceFileFence Fence() => new(_root, SourceFileIdentity.Of(OriginalPath));
 
     /// <summary>Writes same-size bytes and restores the mtime, so only inode or change time can show it.</summary>

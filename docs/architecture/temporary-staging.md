@@ -258,7 +258,9 @@ filename with the registered extractors, plus their extraction output. Every
 other file stays where it is: staging records its size and mtime, plus device,
 inode and change time where the platform reports them, as a `Source` entry in
 the import manifest (`{jobId}.import.json`), and ingestion reads the original in
-place. Acceptance and the worker size the workspace for the bytes they copy, plus
+place. Staging opens each such file to record it, so an unreadable file is
+reported as a job issue, like a failed copy, and the rest of the import goes on.
+Acceptance and the worker size the workspace for the bytes they copy, plus
 max(1 GiB, 10%) headroom; this pool and extraction keep their own space checks.
 An archive named like a folder that is read in place extracts into a
 `.extracted` directory, so each workspace-relative path still names one file.
@@ -269,10 +271,11 @@ end, including a reader that rewinds such as CUE descriptor intake, the path is
 measured again and must still name the unchanged file that was opened. Inode and
 change time catch a same-size replacement that preserves mtime, whether it was
 renamed into place or overwritten. A mismatch fails that file's item before
-anything is published, and the original stays in place. A missing original fails
-its item. A missing import folder, such as an unmounted share, defers the job
-with the bounded upload retry, and it resumes once the folder is back. Ingestion
-reads up to `MaxParallelRoms` originals at once.
+anything is published, and the original stays in place. A missing original, or
+one that became unreadable after staging, fails its item. A missing import
+folder, such as an unmounted share, defers the job with the bounded upload
+retry, and it resumes once the folder is back. Ingestion reads up to
+`MaxParallelRoms` originals at once.
 
 ## Verification
 

@@ -167,13 +167,17 @@ internal static class PathImportFiles
         return copied;
     }
 
-    /// <summary>Records the source's full identity; ingestion reads it in place behind that fence.</summary>
+    /// <summary>
+    ///     Records the source's full identity; ingestion reads it in place behind that fence.
+    ///     Opening it proves it is readable, so an unreadable file is a staging issue like a failed copy.
+    /// </summary>
     private static ImportManifestEntry? ReadInPlace(
         InspectedPathImport plan, ImportFile file, Action<ImportCopyIssue> recordIssue, TimeProvider clock)
     {
         try
         {
-            var identity = SourceFileIdentity.Of(file.AbsolutePath);
+            using var opened = new FileStream(file.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var identity = SourceFileIdentity.Of(opened.SafeFileHandle);
             if (plan.VerifyFileVersions && (identity.SizeBytes != file.SizeBytes || identity.LastWriteTimeUtc != file.LastWriteTimeUtc))
                 throw new IOException("The source file changed after the folder was checked.");
             return new ImportManifestEntry(

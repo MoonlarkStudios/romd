@@ -8,8 +8,8 @@ namespace Romd.Infrastructure.Import;
 public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Staged)
 {
     /// <summary>
-    ///     Opens the original for reading. A missing file fails its item; a missing import root is
-    ///     retryable I/O, so an unmounted share defers the job instead of failing every item.
+    ///     Opens the original for reading. A missing or unreadable file fails its item; a missing import
+    ///     root is retryable I/O, so an unmounted share defers the job instead of failing every item.
     /// </summary>
     public Stream Open(string path)
     {
@@ -21,6 +21,12 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
         catch (Exception error) when (RootUnavailable(error))
         {
             throw new IOException("The import source folder is not available.", error);
+        }
+        catch (UnauthorizedAccessException error)
+        {
+            // The runtime wraps EACCES around an IOException, which would defer the job on every
+            // attempt. Drop the inner fault so an unreadable original fails only its own item.
+            throw new UnauthorizedAccessException($"The source file is not readable: {error.Message}");
         }
 
         try

@@ -186,6 +186,105 @@ public sealed partial class UploadCapacityRecoveryTests
         _attempts.ShouldBe(["a.rom", "z.rom"], ignoreOrder: true);
     }
 
+    [Fact]
+    public async Task PathImport_CopyMode_UnreadableOriginalAtStaging_RecordsIssueAndIngestsSiblings()
+    {
+        string source = Directory.CreateDirectory(Path.Combine(_root, "allowed", "unreadable-originals")).FullName;
+        _options.AllowedImportPaths.Returns([Path.GetDirectoryName(source)!]);
+        string unreadable = Path.Combine(source, "a.rom");
+        await File.WriteAllBytesAsync(unreadable, [1]);
+        await File.WriteAllBytesAsync(Path.Combine(source, "z.rom"), [2]);
+        if (!TryMakeUnreadable(unreadable))
+            return; // Permissions do not restrict this process, so no file can be unreadable.
+        try
+        {
+            Guid id = await AcceptPathImportAsync(source, move: false,
+                Substitute.For<Romd.Admin.Application.Ingestion.Extraction.IArchiveExtractorResolver>());
+            await using (var host = Host(configure: AddMoveCleanup))
+                await Runner(host).RunAsync(id, "unreadable-at-staging", default);
+        }
+        finally
+        {
+            File.SetUnixFileMode(unreadable, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        _attempts.ShouldBe(["z.rom"]);
+        await using var observed = _database.CreateContext();
+        var job = await observed.Jobs.OfType<UploadJobEntity>().SingleAsync();
+        job.Phase.ShouldBe("CompletedWithErrors");
+        job.RomsDiscovered.ShouldBe(1);
+        job.GetErrors().ShouldHaveSingleItem().Message.ShouldContain("Failed to read the source file");
+        (await observed.JobItems.Select(item => item.FileName).ToListAsync()).ShouldBe(["z.rom"]);
+        (await File.ReadAllBytesAsync(unreadable)).ShouldBe(new byte[] { 1 });
+    }
+
+    [Fact]
+    public async Task PathImport_CopyMode_OriginalUnreadableAfterStaging_FailsOnlyItsItem()
+    {
+        string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
+        string source = Directory.CreateDirectory(Path.Combine(allowed, "nas")).FullName;
+        string unreadable = Path.Combine(source, "a.rom");
+        await File.WriteAllBytesAsync(unreadable, [1]);
+        await File.WriteAllBytesAsync(Path.Combine(source, "z.rom"), [2]);
+        var job = UploadJob.Create("nas/", createdAt: _clock.GetUtcNow());
+        job.SetMaxParallelRoms(1);
+        job.SetImportSource(source, move: false);
+        Directory.CreateDirectory(Workspace(job));
+        await using (var db = _database.CreateContext())
+        await using (var acceptance = await new EfUnitOfWork(db).BeginTransactionAsync())
+        {
+            await new UploadJobRepository(db, _clock).AddStagedAsync(job);
+            await acceptance.CommitAsync();
+        }
+        CompleteWorkerCopy(job);
+        await using (var db = _database.CreateContext())
+            await new UploadJobRepository(db, _clock).CommitCheckpointAsync(db, job);
+        await ImportManifest.WriteAsync(ImportManifest.PathFor(_root, job.Id), new(ImportManifest.CurrentVersion, allowed, "nas",
+            false, new[] { "a.rom", "z.rom" }.Select(name => SourceEntry(allowed, "nas/" + name, name)).ToList()), default);
+        if (!TryMakeUnreadable(unreadable))
+            return; // Permissions do not restrict this process, so no file can be unreadable.
+        try
+        {
+            await using var host = Host();
+            await Runner(host).RunAsync(job.Id, "unreadable-after-staging", default);
+        }
+        finally
+        {
+            File.SetUnixFileMode(unreadable, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        _attempts.ShouldBe(["z.rom"]);
+        await using var observed = _database.CreateContext();
+        var row = await observed.Set<UploadJobEntity>().SingleAsync();
+        row.Phase.ShouldBe("CompletedWithErrors");
+        row.RomsProcessed.ShouldBe(2);
+        var failed = await observed.JobItems.SingleAsync(item => item.FileName == "a.rom");
+        ((JobItemOutcome)failed.Outcome).ShouldBe(JobItemOutcome.Failed);
+        failed.Error.ShouldNotBeNull().ShouldContain("not readable");
+        failed.RomFileId.ShouldBeNull();
+        ((JobItemOutcome)(await observed.JobItems.SingleAsync(item => item.FileName == "z.rom")).Outcome)
+            .ShouldBe(JobItemOutcome.Rejected);
+        (await File.ReadAllBytesAsync(unreadable)).ShouldBe(new byte[] { 1 });
+    }
+
+    /// <summary>Removes every permission; false where that leaves the file readable (Windows, root).</summary>
+    private static bool TryMakeUnreadable(string path)
+    {
+        if (OperatingSystem.IsWindows())
+            return false;
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        try
+        {
+            File.OpenRead(path).Dispose();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        return false;
+    }
+
     private static ImportManifestEntry SourceEntry(string allowedRoot, string sourceRelative, string workspaceRelative)
     {
         var identity = SourceFileIdentity.Of(Path.Combine(allowedRoot, sourceRelative));
