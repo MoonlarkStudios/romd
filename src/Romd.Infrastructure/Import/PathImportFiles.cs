@@ -200,8 +200,6 @@ internal static class PathImportFiles
         try
         {
             var identity = SourceFileIdentity.OfRegularFile(file.AbsolutePath);
-            if (plan.VerifyFileVersions && (identity.SizeBytes != file.SizeBytes || identity.LastWriteTimeUtc != file.LastWriteTimeUtc))
-                throw new IOException("The source file changed after the folder was checked.");
             beforeSourceOpen?.Invoke(file.AbsolutePath);
             await using var opened = SourceFileIdentity.OpenRegularFile(file.AbsolutePath);
             if (SourceFileIdentity.Of(opened.SafeFileHandle) != identity)
