@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Romd.Admin.Application.Titles.Enrichment;
 using Romd.Infrastructure.Enrichment;
@@ -132,6 +133,33 @@ public sealed class RematerializationSchedulerTests : IDisposable
     }
 
     [Fact]
+    public async Task ProcessPendingAsync_TitleHeldByEnrichment_PostponesWithoutAFailedAttemptOrErrorLog()
+    {
+        await EnqueueAsync(scheduler => scheduler.EnqueueTitleAsync(12));
+        var log = new LevelRecordingLogger();
+        using (var heldProvider = CreateProvider((_, _, _, _) => Task.CompletedTask, RematerializationOutcome.TitleHeld))
+        using (var heldWorker = CreateWorker(heldProvider, log))
+        {
+            await heldWorker.ProcessPendingAsync();
+        }
+        log.Levels.ShouldBe([LogLevel.Debug]);
+        await using (var assertion = _database.CreateContext())
+        {
+            var request = await assertion.MetadataRematerializationRequests.SingleAsync();
+            request.Attempts.ShouldBe(0);
+            request.AvailableAtUtc.ShouldBe(_clock.GetUtcNow().AddSeconds(30));
+        }
+
+        _clock.Advance(TimeSpan.FromSeconds(30));
+        using var releasedProvider = CreateProvider((_, _, _, _) => Task.CompletedTask);
+        using var releasedWorker = CreateWorker(releasedProvider);
+        await releasedWorker.ProcessPendingAsync();
+
+        await using var finalAssertion = _database.CreateContext();
+        (await finalAssertion.MetadataRematerializationRequests.CountAsync()).ShouldBe(0);
+    }
+
+    [Fact]
     public async Task ProcessPendingAsync_CancelledAfterWorkBeforeAcknowledgement_NewWorkerRepeatsRequest()
     {
         await EnqueueAsync(scheduler => scheduler.EnqueueTitleAsync(12));
@@ -203,25 +231,40 @@ public sealed class RematerializationSchedulerTests : IDisposable
 
     private ServiceProvider CreateProvider(
         Func<Guid, string, int?, CancellationToken, Task> execute,
+        RematerializationOutcome outcome = RematerializationOutcome.Completed,
         IInterceptor? interceptor = null) =>
         new ServiceCollection()
             .AddScoped(_ => interceptor is null
                 ? _database.CreateContext()
                 : new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(interceptor))))
             .AddScoped<IMetadataRematerializationQueue, MetadataRematerializationQueue>()
-            .AddScoped<IRematerializationService>(_ => new RecordingRematerializationService(execute))
+            .AddScoped<IRematerializationService>(_ => new RecordingRematerializationService(execute, outcome))
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
-    private MetadataRematerializationWorker CreateWorker(ServiceProvider provider) => new(
+    private MetadataRematerializationWorker CreateWorker(ServiceProvider provider,
+        ILogger<MetadataRematerializationWorker>? logger = null) => new(
         provider.GetRequiredService<IServiceScopeFactory>(), _clock,
-        NullLogger<MetadataRematerializationWorker>.Instance);
+        logger ?? NullLogger<MetadataRematerializationWorker>.Instance);
 
     private sealed class RecordingRematerializationService(
-        Func<Guid, string, int?, CancellationToken, Task> execute) : IRematerializationService
+        Func<Guid, string, int?, CancellationToken, Task> execute,
+        RematerializationOutcome outcome) : IRematerializationService
     {
         private readonly Guid _scope = Guid.NewGuid();
-        public Task RematerializeTitleAsync(int titleId, CancellationToken ct = default) =>
-            execute(_scope, "title", titleId, ct);
+        public async Task<RematerializationOutcome> RematerializeTitleAsync(int titleId, CancellationToken ct = default)
+        {
+            await execute(_scope, "title", titleId, ct);
+            return outcome;
+        }
+    }
+
+    private sealed class LevelRecordingLogger : ILogger<MetadataRematerializationWorker>
+    {
+        public List<LogLevel> Levels { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Levels.Add(logLevel);
     }
 
     public void Dispose() => _database.Dispose();

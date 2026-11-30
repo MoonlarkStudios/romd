@@ -344,14 +344,44 @@ public sealed class ArtworkCompletionRunFeedbackTests : IDisposable
         JobContext Owned(Guid fence) => new(null, _ => Task.CompletedTask, CancellationToken.None, ownedMutationDelegate: (mutation, ct) =>
             new JobExecutionMutationGuard(db, new EfUnitOfWork(db), clock, ClaimOptions).ExecuteAsync(run, fence, mutation, ct), jobId: run);
 
-        await Should.ThrowAsync<JobExecutionOwnershipLostException>(() => pipeline.EnrichAsync(1, 1, Owned(stale.FenceToken)));
+        await Should.ThrowAsync<JobExecutionOwnershipLostException>(() => pipeline.EnrichAsync(1, 1, Owned(stale.FenceToken), TitleEnrichmentLockMode.Transaction));
         await Should.ThrowAsync<JobExecutionOwnershipLostException>(() => store.CompleteAsync(run, 1,
             AllUpdated.ToDictionary(x => x.Role, _ => ArtworkCompletionOutcome.Failed), MetadataExecutionOutcome.Failed, Owned(stale.FenceToken), default));
 
         (await Outcome(run, 1)).ShouldBeNull();
         (await db.Set<ArtworkCompletionItemEntity>().SingleAsync(x => x.JobId == run)).CompletedAt.ShouldBeNull();
         (await db.Titles.SingleAsync(x => x.Id == 1)).EnrichmentStatus.ShouldBe("None");
-        await pipeline.EnrichAsync(1, 1, Owned(current.FenceToken));
+        await pipeline.EnrichAsync(1, 1, Owned(current.FenceToken), TitleEnrichmentLockMode.Transaction);
+        (await Outcome(run, 1)).ShouldBe(MetadataExecutionOutcome.Succeeded);
+    }
+
+    [Fact]
+    public async Task MetadataOutcome_TitleHeldBySingleTitleEnrichment_DefersWithoutWritingUntilReleased()
+    {
+        await SeedAsync([1]);
+        var run = await AcceptAsync([1]);
+        await using var claimDb = database.CreateContext();
+        var claims = new ClaimedJobRepository<ArtworkCompletionJob, ArtworkCompletionJobRepository>(new(claimDb), claimDb, clock, ClaimOptions);
+        var claim = (await claims.TryClaimExecutionAsync(run, "current")).ShouldNotBeNull();
+        await using var holderDb = database.CreateContext();
+        var lease = (await new TitleEnrichmentLock(holderDb, TimeProvider.System).TryAcquireSessionAsync(1, TimeSpan.Zero))
+            .ShouldNotBeNull();
+        await using var db = database.CreateContext();
+        var store = new ArtworkCompletionStore(db, clock: TimeProvider.System);
+        var pipeline = Pipeline(db, store, _ => OrchestrationResult.Found(1), Substitute.For<IAutomaticArtworkService>());
+        JobContext Owned() => new(null, _ => Task.CompletedTask, CancellationToken.None, ownedMutationDelegate: (mutation, ct) =>
+            new JobExecutionMutationGuard(db, new EfUnitOfWork(db), clock, ClaimOptions).ExecuteAsync(run, claim.FenceToken, mutation, ct), jobId: run);
+
+        var held = Owned();
+        await pipeline.EnrichAsync(1, 1, held, TitleEnrichmentLockMode.Transaction);
+
+        held.DeferredUntil.ShouldNotBeNull();
+        (await Outcome(run, 1)).ShouldBeNull();
+        (await db.Titles.SingleAsync(x => x.Id == 1)).EnrichmentStatus.ShouldBe("None");
+        await lease.DisposeAsync();
+        var released = Owned();
+        await pipeline.EnrichAsync(1, 1, released, TitleEnrichmentLockMode.Transaction);
+        released.DeferredUntil.ShouldBeNull();
         (await Outcome(run, 1)).ShouldBe(MetadataExecutionOutcome.Succeeded);
     }
 
@@ -610,7 +640,8 @@ public sealed class ArtworkCompletionRunFeedbackTests : IDisposable
         orchestrator.EnrichTitleAsync(default!, default!, default).ReturnsForAnyArgs(call => Task.FromResult(metadata(call.Arg<Title>())));
         return new TitleEnrichmentPipeline(new TitleRepository(db), new TitleRepository(db), new TitleRepository(db), new PlatformRepository(db), orchestrator, Substitute.For<IFileStorageService>(), new EfUnitOfWork(db),
             Substitute.For<IStatsNotifier>(), Substitute.For<ILibraryMaterializationService>(), Options.Create(new EnrichmentOptions()),
-            NullLogger<TitleEnrichmentPipeline>.Instance, artwork, store, clock: TimeProvider.System);
+            NullLogger<TitleEnrichmentPipeline>.Instance, artwork, store, clock: TimeProvider.System,
+            enrichmentLock: new TitleEnrichmentLock(db, TimeProvider.System));
     }
 
     // One delivery through the production runner, claim, fence and owned mutations, with scripted providers.

@@ -21,6 +21,7 @@ using Romd.Domain.Jobs;
 using Romd.Domain.Source.Platform;
 using Romd.Infrastructure.Jobs;
 using Romd.Infrastructure.Jobs.Executors;
+using Romd.Infrastructure.Tests.Enrichment.Helpers;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Shouldly;
@@ -52,7 +53,7 @@ public sealed class BulkEnrichmentPersistenceLifetimeTests
         platforms.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(
             Platform.Rehydrate(10, "Super Nintendo", "snes", "Nintendo", DateTimeOffset.UtcNow));
         var candidates = Substitute.For<ITitleEnrichmentStatusReader>();
-        candidates.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+        candidates.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
             .Returns(Enumerable.Range(1, titleCount).Select(id => new EnrichmentCandidate(id, $"Title{id:D4}", true)).ToArray());
         var options = Options.Create(new EnrichmentOptions());
         await using var services = new ServiceCollection()
@@ -63,7 +64,8 @@ public sealed class BulkEnrichmentPersistenceLifetimeTests
             .AddScoped<ITitleMetadataStore>(provider => new TrackingMetadataStore(provider.GetRequiredService<RomdDbContext>(),
                 provider.GetRequiredService<IAuditContext>(), provider.GetRequiredService<ScopeState>(), observations))
             .AddScoped(provider => new BulkEnrichmentTitleProcessor(reader,
-                provider.GetRequiredService<ITitleMetadataStore>(), Substitute.For<ITitleRowLock>(), platforms,
+                provider.GetRequiredService<ITitleMetadataStore>(), Substitute.For<ITitleRowLock>(),
+                new UncontendedTitleEnrichmentLock(), Substitute.For<IEnrichmentJobRepository>(), platforms,
                 Substitute.For<IFileStorageService>(), Substitute.For<IUnitOfWork>(), Substitute.For<IJobNotifier>(), Substitute.For<ILibraryMaterializationService>(),
                 options, NullLogger<BulkEnrichmentTitleProcessor>.Instance, Substitute.For<IAutomaticArtworkService>(), clock: TimeProvider.System))
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });

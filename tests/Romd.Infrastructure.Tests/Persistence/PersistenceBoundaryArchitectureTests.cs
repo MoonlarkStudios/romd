@@ -191,6 +191,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/RomDiscMediaReferenceImportStore.cs", "RomDiscMediaReferenceImportStore", "GetRuntimeRoleAsync", "SqlQueryRaw"),
         // Durable reevaluation uses parameterized caller-owned wakeups and a short SKIP LOCKED claim.
         Sql(Persistence + "Repositories/JobAcceptanceLock.cs", "JobAcceptanceLock", "AcquireAsync", "ExecuteSqlInterpolatedAsync"),
+        // Parameterized per-title enrichment try-lock held until the caller's transaction ends.
+        Sql(Persistence + "Repositories/TitleEnrichmentLock.cs", "TitleEnrichmentLock", "TryLockInTransactionAsync", "SqlQuery"),
         // Fresh baseline runtime grants and readiness publication remain fixed provider-owned statements.
         // Unknown or unversioned application schemas are refused before any schema writes.
         Sql(

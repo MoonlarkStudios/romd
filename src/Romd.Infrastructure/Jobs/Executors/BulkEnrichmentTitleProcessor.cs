@@ -23,6 +23,8 @@ public sealed class BulkEnrichmentTitleProcessor(
     ITitleAggregateReader titleAggregates,
     ITitleMetadataStore titleMetadata,
     ITitleRowLock titleLock,
+    ITitleEnrichmentLock enrichmentLock,
+    IEnrichmentJobRepository enrichmentJobs,
     IPlatformRepository platformRepo,
     IFileStorageService fileStorage,
     IUnitOfWork unitOfWork,
@@ -59,16 +61,22 @@ public sealed class BulkEnrichmentTitleProcessor(
         job.RecordEnriched();
     }
 
-    public async Task ProcessResultAsync(BulkEnrichmentJob job, JobContext context, Title title,
+    /// <summary>
+    ///     Records the item's outcome and returns true, or returns false without recording when another enrichment
+    ///     writer holds the title, a single-title job may still produce its outcome, or a newer attempt failed after
+    ///     this snapshot loaded, leaving the item retryable.
+    /// </summary>
+    public async Task<bool> ProcessResultAsync(BulkEnrichmentJob job, JobContext context, Title title,
         Platform platform, OrchestrationResult result, IReadOnlySet<int> originalMediaFileIds)
     {
         var ct = context.CancellationToken;
+        var snapshotOutcomeAt = title.LastEnrichedAt;
         bool hasProviderMetadata = result.Enriched || result.ProvisionalMetadata.Count > 0;
         // Persist provider contributions before artwork acquisition can defer. Keep the title
         // nonterminal until artwork finishes so crash recovery revisits this title.
         if (hasProviderMetadata)
         {
-            await context.ExecuteOwnedMutationAsync(async token =>
+            var contribution = await CommitTitleAsync(context, title.Id, snapshotOutcomeAt, async token =>
             {
                 if (result.StagedMedia.Count > 0)
                 {
@@ -85,15 +93,28 @@ public sealed class BulkEnrichmentTitleProcessor(
                 if (result.Enriched)
                     await materializationService.FlagAffectedLibrariesAsync(platform.Id, token);
             }, ct);
+            if (contribution != TitleCommit.Written)
+                return Settle(job, contribution);
             title = await titleAggregates.GetAggregateAsync(title.Id, ct)
                 ?? throw new InvalidOperationException("Title was removed during enrichment.");
+
+            // The contribution commit releases the enrichment lock. Reload for its revision, but retain
+            // the original outcome timestamp so an interactive commit in that gap wins or is retried.
+            switch (BulkEnrichmentStaleSnapshotPolicy.ResolveNewerOutcome(snapshotOutcomeAt, title.LastEnrichedAt,
+                title.EnrichmentStatus == EnrichmentStatus.Failed))
+            {
+                case BulkEnrichmentStaleSnapshotResolution.Superseded:
+                    return Settle(job, TitleCommit.Superseded);
+                case BulkEnrichmentStaleSnapshotResolution.Unresolved:
+                    return false;
+            }
         }
         await artwork.FillAsync(title, platform, context, ct, result.ArtworkResults);
         if (context.DeferredUntil is not null)
-            return;
+            return true;
         var occurredAt = clock.GetUtcNow();
         ApplyTitleResult(title, result, occurredAt);
-        await context.ExecuteOwnedMutationAsync(async mutationCt =>
+        var outcome = await CommitTitleAsync(context, title.Id, snapshotOutcomeAt, async mutationCt =>
         {
             if (hasProviderMetadata)
                 await titleMetadata.UpdateMaterializedMetadataStagedAsync(title, mutationCt);
@@ -111,6 +132,8 @@ public sealed class BulkEnrichmentTitleProcessor(
                 await titleMetadata.ApplyEnrichmentStagedAsync(title, mutationCt);
             }
         }, ct);
+        if (outcome != TitleCommit.Written)
+            return Settle(job, outcome);
         // An unacknowledged final write is a processing failure, not an enriched/not-found
         // outcome. The executor records that failure once; only this successful await advances progress.
         RecordResult(job, title, result, occurredAt);
@@ -148,6 +171,74 @@ public sealed class BulkEnrichmentTitleProcessor(
                     fileId, title.Id);
             }
         }
+        return true;
+    }
+
+    /// <summary>
+    ///     Writes the title only while no other enrichment writer holds it. A stale snapshot is superseded once a
+    ///     newer result has committed and unresolved after a newer failed attempt or while a single-title job is
+    ///     active; otherwise it fails.
+    /// </summary>
+    private async Task<TitleCommit> CommitTitleAsync(JobContext context, int titleId, DateTimeOffset? snapshotOutcomeAt,
+        Func<CancellationToken, Task> write, CancellationToken ct)
+    {
+        bool held = false;
+        try
+        {
+            await context.ExecuteOwnedMutationAsync(async token =>
+            {
+                held = !await enrichmentLock.TryLockInTransactionAsync(titleId, token);
+                if (!held)
+                    await write(token);
+            }, ct);
+        }
+        catch (PersistenceConflictException)
+        {
+            switch (await ResolveStaleSnapshotAsync(titleId, snapshotOutcomeAt, ct))
+            {
+                case BulkEnrichmentStaleSnapshotResolution.Superseded:
+                    return TitleCommit.Superseded;
+                case BulkEnrichmentStaleSnapshotResolution.Unresolved:
+                    return TitleCommit.Unresolved;
+                default:
+                    throw;
+            }
+        }
+        return held ? TitleCommit.Unresolved : TitleCommit.Written;
+    }
+
+    /// <summary>Classifies a stale snapshot; a failed follow-up read keeps the original conflict as the outcome.</summary>
+    private async Task<BulkEnrichmentStaleSnapshotResolution> ResolveStaleSnapshotAsync(int titleId,
+        DateTimeOffset? snapshotOutcomeAt, CancellationToken ct)
+    {
+        try
+        {
+            var current = await titleAggregates.GetAggregateAsync(titleId, ct);
+            bool singleTitleJobActive = await enrichmentJobs.GetActiveForTitleAsync(titleId, ct) is not null;
+            return BulkEnrichmentStaleSnapshotPolicy.Resolve(snapshotOutcomeAt, current?.LastEnrichedAt,
+                current?.EnrichmentStatus == EnrichmentStatus.Failed, singleTitleJobActive);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            logger.LogWarning(error,
+                "Could not classify the stale enrichment snapshot of title {TitleId}; recording the conflict", titleId);
+            return BulkEnrichmentStaleSnapshotResolution.Conflict;
+        }
+    }
+
+    private static bool Settle(BulkEnrichmentJob job, TitleCommit commit)
+    {
+        if (commit == TitleCommit.Unresolved)
+            return false;
+        job.RecordSkipped();
+        return true;
+    }
+
+    private enum TitleCommit
+    {
+        Written,
+        Superseded,
+        Unresolved
     }
 
     private void ApplyTitleResult(Title title, OrchestrationResult result, DateTimeOffset occurredAt)

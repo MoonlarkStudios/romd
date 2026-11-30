@@ -29,6 +29,24 @@ public class BulkEnrichmentJobEntityTests
     }
 
     [Fact]
+    public void FromDomain_ToDomain_UnresolvedTitlesSurviveUntilReleased()
+    {
+        var domain = BulkEnrichmentJob.Create(platformId: 42, platformName: "SNES", createdAt: DateTimeOffset.UtcNow);
+        domain.HoldUnresolved([9, 4]);
+        domain.HoldUnresolved([4]);
+
+        var entity = BulkEnrichmentJobEntity.FromDomain(domain);
+        var restored = entity.ToDomain();
+        restored.ReleaseUnresolved(9);
+
+        entity.UnresolvedTitleIdsJson.ShouldBe("[4,9]");
+        restored.UnresolvedTitleIds.ShouldBe([4]);
+        domain.UnresolvedTitleIds.ShouldBe([4, 9]);
+        BulkEnrichmentJobEntity.FromDomain(BulkEnrichmentJob.Create(42, "SNES", DateTimeOffset.UtcNow)).ToDomain()
+            .UnresolvedTitleIds.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void FromDomain_ToDomain_RoundTrip()
     {
         var domain = BulkEnrichmentJob.Create(platformId: 42, platformName: "SNES", createdAt: DateTimeOffset.UtcNow, scope: EnrichmentScope.All);

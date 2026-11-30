@@ -158,7 +158,8 @@ public sealed partial class ProviderMatchPersistenceTests : IDisposable
             Microsoft.Extensions.Options.Options.Create(new Romd.Admin.Application.Configuration.EnrichmentOptions()),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<Romd.Infrastructure.Jobs.Executors.TitleEnrichmentPipeline>.Instance,
             Substitute.For<Romd.Admin.Application.Artwork.IAutomaticArtworkService>(),
-            Substitute.For<Romd.Admin.Application.Artwork.IArtworkCompletionStore>(), TimeProvider.System);
+            Substitute.For<Romd.Admin.Application.Artwork.IArtworkCompletionStore>(), TimeProvider.System,
+            new Romd.Persistence.Repositories.TitleEnrichmentLock(db, TimeProvider.System));
 
         await new Romd.Infrastructure.Jobs.Executors.EnrichmentJobExecutor(pipeline).ExecuteAsync(claim.Job, context);
 
