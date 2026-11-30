@@ -166,10 +166,7 @@ public sealed class ReplaceDatJobExecutorTests : IDisposable
             }, CancellationToken.None));
 
         rebuilt.ShouldBe([PlatformId, RoutedPlatformId]);
-        checkpointedItems.ShouldBe([
-            $"Activating replacement DAT (ID: {NewDatId})",
-            $"Rebuilding catalog for activated DAT (ID: {NewDatId})"
-        ]);
+        checkpointedItems.ShouldBe([$"Activating replacement DAT (ID: {NewDatId})"]);
         job.HasErrors.ShouldBeFalse();
     }
 

@@ -77,7 +77,7 @@ public sealed class ReplaceDatJobExecutor : IResumableJobExecutor<ReplaceDatJob>
             "Replace DAT job {Id}: activated DAT {NewId}, superseding the previous version of source {SourceId}",
             job.Id, newDatId, activation.Value.DatFile.DatSourceId);
 
-        await RebuildDirtiedCatalogsAsync(job, newDatId, activation.Value.DirtiedPlatformIds, context);
+        await RebuildDirtiedCatalogsAsync(activation.Value.DirtiedPlatformIds, ct);
     }
 
     // Best-effort acceleration after the activation commit. A redelivery that converged on an
@@ -85,20 +85,12 @@ public sealed class ReplaceDatJobExecutor : IResumableJobExecutor<ReplaceDatJob>
     // Each rebuild gets a fresh scope: an acknowledged commit whose transaction cleanup failed
     // can leave the activation scope's context unusable, and one failed rebuild must not
     // poison the next.
-    private async Task RebuildDirtiedCatalogsAsync(
-        ReplaceDatJob job,
-        int newDatId,
-        IReadOnlyList<int> platformIds,
-        JobContext context)
+    private async Task RebuildDirtiedCatalogsAsync(IReadOnlyList<int> platformIds, CancellationToken ct)
     {
         if (platformIds.Count == 0)
         {
             return;
         }
-
-        var ct = context.CancellationToken;
-        job.SetCurrentItem($"Rebuilding catalog for activated DAT (ID: {newDatId})");
-        await context.CheckpointAsync(ct);
 
         foreach (int platformId in platformIds)
         {
