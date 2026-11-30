@@ -1,12 +1,12 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Romd.Admin.Application.Catalog;
 using Romd.Application.Common.Cqrs;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Source.Dat;
 using Romd.Admin.Application.Source.Dat.Commands.ActivateDatVersion;
 using Romd.Admin.Application.Source.Dat.Commands.IngestDat;
 using Romd.Domain.Jobs;
-using Romd.Domain.Source.Dat;
 
 namespace Romd.Infrastructure.Jobs.Executors;
 
@@ -16,7 +16,11 @@ namespace Romd.Infrastructure.Jobs.Executors;
 ///     existing source (idempotent: a redelivery that finds its committed pending version
 ///     skips re-ingest). Phase 2 is the single atomic activate/supersede commit owned by
 ///     <see cref="ActivateDatVersionCommandHandler" />, including N=1 superseded retention.
-///     The recurring convergence sweep is the crash/race backstop.
+///     Pending ingest defers its catalog rebuild, so the job itself rebuilds each platform the
+///     activation commit marks Dirty once, after activation, as best-effort acceleration. Both
+///     commits keep Dirty durable, so the recovery dispatcher can still rebuild a Dirty platform
+///     before activation or again after the job. The recurring convergence sweep is the
+///     crash/race backstop.
 /// </summary>
 public sealed class ReplaceDatJobExecutor : IResumableJobExecutor<ReplaceDatJob>
 {
@@ -55,7 +59,7 @@ public sealed class ReplaceDatJobExecutor : IResumableJobExecutor<ReplaceDatJob>
         await context.CheckpointAsync(ct);
 
         var activateHandler = scope.ServiceProvider
-            .GetRequiredService<ICommandHandler<ActivateDatVersionCommand, DatFile>>();
+            .GetRequiredService<ICommandHandler<ActivateDatVersionCommand, DatActivationResult>>();
 
         var activateCommandResult = ActivateDatVersionCommand.Create(newDatId, job.ExistingDatId);
         if (activateCommandResult.IsError)
@@ -71,8 +75,39 @@ public sealed class ReplaceDatJobExecutor : IResumableJobExecutor<ReplaceDatJob>
 
         _logger.LogInformation(
             "Replace DAT job {Id}: activated DAT {NewId}, superseding the previous version of source {SourceId}",
-            job.Id, newDatId, activation.Value.DatSourceId);
+            job.Id, newDatId, activation.Value.DatFile.DatSourceId);
 
+        await RebuildDirtiedCatalogsAsync(activation.Value.DirtiedPlatformIds, ct);
+    }
+
+    // Best-effort acceleration after the activation commit. A redelivery that converged on an
+    // earlier activation dirtied nothing here; that commit's Dirty state is the recovery input.
+    // Each rebuild gets a fresh scope: an acknowledged commit whose transaction cleanup failed
+    // can leave the activation scope's context unusable, and one failed rebuild must not
+    // poison the next.
+    private async Task RebuildDirtiedCatalogsAsync(IReadOnlyList<int> platformIds, CancellationToken ct)
+    {
+        if (platformIds.Count == 0)
+        {
+            return;
+        }
+
+        foreach (int platformId in platformIds)
+        {
+            try
+            {
+                using var scope = _serviceProvider.CreateScope();
+                await scope.ServiceProvider
+                    .GetRequiredService<ICatalogProjectionService>()
+                    .RebuildPlatformAsync(platformId, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex,
+                    "Catalog rebuild after DAT activation failed for platform {PlatformId}; recovery will retry",
+                    platformId);
+            }
+        }
     }
 
     private async Task IngestReplacementAsync(
@@ -128,7 +163,9 @@ public sealed class ReplaceDatJobExecutor : IResumableJobExecutor<ReplaceDatJob>
             throw new InvalidOperationException(commandResult.FirstError.Description);
         }
 
-        var ingestResult = await ingestHandler.HandleAsync(commandResult.Value, ct);
+        // Activation marks the platform Dirty again, so a rebuild here would be discarded.
+        var ingestResult = await ingestHandler.HandleAsync(
+            commandResult.Value with { DeferCatalogRebuild = true }, ct);
         if (ingestResult.IsError)
         {
             throw new InvalidOperationException(ingestResult.FirstError.Description);
