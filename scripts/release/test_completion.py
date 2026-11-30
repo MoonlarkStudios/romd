@@ -82,6 +82,11 @@ if script.endswith('suite.py'):
         sys.exit(1)
     if args[args.index('--publisher-state') + 1] != 'release-inputs/release-files/candidate.json':
         sys.exit('Runtime evidence must be checked against the same-run publisher state')
+elif script.endswith('consumer_openapi.py'):
+    if fault == 'schema' or args[args.index('--schema') + 1] != 'release-inputs/release-files/consumer-v1.json':
+        sys.exit(1)
+    if args[args.index('--publisher-state') + 1] != 'release-inputs/release-files/candidate.json':
+        sys.exit('Schema must be checked against the same-run publisher state')
 elif script.endswith('attestation_files.py'):
     if fault == 'merge':
         sys.exit(1)
@@ -127,13 +132,14 @@ else:
         result, calls = self.execute()
         self.assertEqual(0, result.returncode, result.stderr)
         suite = self.index(calls, lambda command: 'scripts/release/suite.py' in command)
+        schema = self.index(calls, lambda command: 'scripts/release/consumer_openapi.py' in command)
         merge = self.index(calls, lambda command: 'scripts/release/attestation_files.py' in command)
         verify = self.index(calls, lambda command: 'scripts/release/verify_release.py' in command)
         tag = self.index(calls, lambda command: 'scripts/release/tag_images.py' in command)
         upload = self.index(calls, lambda command: command[:3] == ['gh', 'release', 'upload'])
         edit = self.index(calls, lambda command: command[:3] == ['gh', 'release', 'edit'])
         confirm = self.index(calls, lambda command: 'scripts/release/confirm_publication.py' in command)
-        order = [suite, merge, verify, tag, upload, edit, confirm]
+        order = [suite, schema, merge, verify, tag, upload, edit, confirm]
         self.assertEqual(sorted(order), order)
         self.assertEqual('v1.2.3-rc.1', calls[tag][calls[tag].index('--tag') + 1])
         self.assertEqual(['romd-v1.2.3-rc.1-attestations.jsonl'], [part for part in calls[upload] if part.endswith('.jsonl')])
@@ -143,17 +149,19 @@ else:
         verified = calls[verify]
         self.assertEqual('romd-v1.2.3-rc.1-attestations.jsonl', verified[verified.index('--attestations') + 1])
         confirmed = calls[confirm]
-        self.assertEqual(3, confirmed.count('--asset'))
+        self.assertEqual(4, confirmed.count('--asset'))
+        self.assertIn('release-inputs/release-files/consumer-v1.json',
+                      [confirmed[i + 1] for i, arg in enumerate(confirmed) if arg == '--asset'])
         self.assertEqual('mame0289.tar.gz', confirmed[confirmed.index('--source-name') + 1])
         self.assertFalse(any('--clobber' in command for command in calls))
 
     def test_failed_evidence_verification_tagging_or_upload_never_publishes(self):
-        for fault in ('runtime-suite', 'merge', 'verify-release', 'tag-images', 'upload', 'qualification-notes'):
+        for fault in ('runtime-suite', 'schema', 'merge', 'verify-release', 'tag-images', 'upload', 'qualification-notes'):
             with self.subTest(fault=fault):
                 result, calls = self.execute(fault)
                 self.assertNotEqual(0, result.returncode)
                 self.assertFalse(any(command[:3] == ['gh', 'release', 'edit'] for command in calls))
-                if fault in ('runtime-suite', 'merge', 'verify-release'):
+                if fault in ('runtime-suite', 'schema', 'merge', 'verify-release'):
                     self.assertFalse(any('scripts/release/tag_images.py' in command for command in calls))
 
     def test_unconfirmed_publication_fails_the_release(self):

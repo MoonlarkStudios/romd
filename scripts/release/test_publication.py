@@ -157,7 +157,9 @@ class ReleasePolicyTests(unittest.TestCase):
             # The pushed staging tags resolve to the rehearsed digest; no version tag exists yet.
             crane = MemoryCrane({(f'owner/romd-{role}', f'sha-{args.revision}'): 'sha256:' + 'b' * 64
                                  for role in ('admin', 'consumer', 'worker', 'player')})
+            schema_bytes = b'{"openapi":"3.1.1"}\n'
             with patch('publication.ROOT', root), patch('publication.release_metadata', return_value=None), \
+                    patch('publication.committed_schema', return_value=schema_bytes) as read_schema, \
                     patch('publication.Crane', return_value=crane), patch('publication.run', side_effect=execute), \
                     patch('publication.verify_rehearsal', return_value={'images': {key: ('postgres' if key == 'ROMD_POSTGRES_IMAGE' else 'example') + '@sha256:' + 'b' * 64 for key in IMAGE_KEYS}}), \
                     patch('publication.verify_published_bundle'):
@@ -187,6 +189,12 @@ class ReleasePolicyTests(unittest.TestCase):
             self.assertEqual([str(output / 'romd-v1.2.3-deployment.tar.gz'),
                               str(output / 'romd-v1.2.3-deployment.tar.gz.sha256')],
                              [part for part in installation_upload if part.endswith(('.tar.gz', '.tar.gz.sha256'))])
+            schema = output / 'consumer-v1.json'
+            read_schema.assert_called_with(args.revision)
+            self.assertIn(str(schema), installation_upload)
+            self.assertEqual(schema_bytes, schema.read_bytes())
+            self.assertEqual(hashlib.sha256(schema_bytes).hexdigest(),
+                             json.loads((output / 'candidate.json').read_text())['consumerOpenApiSha256'])
             self.assertNotIn(str(output / 'images.env'), installation_upload)
             self.assertNotIn(str(output / 'candidate.json'), installation_upload)
             self.assertTrue((output / 'candidate.json').is_file())

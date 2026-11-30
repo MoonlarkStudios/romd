@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import promotion
+from consumer_openapi import ASSET_NAME, committed_schema
 from test_crane import MemoryCrane
 from promotion import (COMPLETION_JOB, check_candidate_release, compare_bundles, image_repositories,
                        qualified_candidate_run)
@@ -38,7 +39,7 @@ def release_run(run_id, **changes):
 
 def candidate_release(**changes):
     names = ['romd-v1.2.3-rc.2-deployment.tar.gz', 'romd-v1.2.3-rc.2-deployment.tar.gz.sha256',
-             'romd-v1.2.3-rc.2-attestations.jsonl', SOURCE_NAME]
+             'romd-v1.2.3-rc.2-attestations.jsonl', SOURCE_NAME, ASSET_NAME]
     item = dict(draft=False, immutable=True, prerelease=True, target_commitish=REVISION,
                 assets=[dict(name=name) for name in names])
     item.update(changes)
@@ -120,7 +121,7 @@ class CandidateEvidenceTests(unittest.TestCase):
 
 
 class CandidateVerificationTests(unittest.TestCase):
-    def test_candidate_is_verified_as_its_own_immutable_release_and_tag(self):
+    def verify_candidate(self, schema_bytes):
         commands = []
         args = SimpleNamespace(repository=REPOSITORY, candidate='v1.2.3-rc.2', revision=REVISION)
         def run(command, capture=False):
@@ -129,6 +130,7 @@ class CandidateVerificationTests(unittest.TestCase):
             if command[:3] == ['gh', 'release', 'download']:
                 directory = Path(command[command.index('--dir') + 1])
                 directory.mkdir()
+                (directory / ASSET_NAME).write_bytes(schema_bytes)
                 images = directory.parent / 'source-images.env'
                 images.write_text(image_lines())
                 subprocess.run([ROOT / 'scripts/deployment/bundle.sh', images,
@@ -139,17 +141,28 @@ class CandidateVerificationTests(unittest.TestCase):
                 patch('promotion.release_metadata', return_value=candidate_release()), \
                 patch('promotion.verify_release') as verify, patch('promotion.run', side_effect=run):
             work = Path(temporary)
-            run_id, bundle, images = promotion.verify_candidate(args, SOURCE_NAME, work)
+            run_id, bundle, images, verified_schema = promotion.verify_candidate(args, SOURCE_NAME, work)
             self.assertEqual(image_lines(), images.read_text())
+            self.assertEqual(schema_bytes, verified_schema)
         run_lookup.assert_called_once_with(REPOSITORY, 'v1.2.3-rc.2', REVISION)
         self.assertEqual((9, 'romd-v1.2.3-rc.2-deployment.tar.gz'), (run_id, bundle.name))
-        download, verify_asset = commands
+        return commands, verify.call_args.args
+
+    def test_candidate_is_verified_as_its_own_immutable_release_and_tag(self):
+        commands, call = self.verify_candidate(committed_schema(REVISION))
+        download, verify_asset, verify_schema = commands
         self.assertEqual(['gh', 'release', 'download', 'v1.2.3-rc.2'], download[:4])
         self.assertIn('romd-v1.2.3-rc.2-attestations.jsonl', download)
         self.assertEqual(['gh', 'release', 'verify-asset', 'v1.2.3-rc.2'], verify_asset[:4])
-        call = verify.call_args.args
+        self.assertIn(ASSET_NAME, download)
+        self.assertEqual(verify_asset[:4], verify_schema[:4])
+        self.assertEqual(ASSET_NAME, Path(verify_schema[4]).name)
         self.assertEqual('romd-v1.2.3-rc.2-attestations.jsonl', call[3].name)
         self.assertEqual((REPOSITORY, REVISION, 'v1.2.3-rc.2', REPOSITORY + '/.github/workflows/release.yml'), call[4:])
+
+    def test_candidate_schema_attested_bytes_must_also_match_commit(self):
+        with self.assertRaisesRegex(ValueError, 'differs from the release commit'):
+            self.verify_candidate(b'{"openapi":"3.1.1"}\n')
 
     def test_unqualified_candidate_is_rejected_before_any_download(self):
         args = SimpleNamespace(repository=REPOSITORY, candidate='v1.2.3-rc.2', revision=REVISION)
@@ -249,6 +262,8 @@ class PromotionOrderTests(unittest.TestCase):
         subprocess.run([ROOT / 'scripts/deployment/bundle.sh', images, self.bundle, REVISION, 'v1.2.3-rc.2'],
                        cwd=ROOT, check=True, capture_output=True)
         self.publisher_images = images
+        self.schema = self.bundle.parent / ASSET_NAME
+        self.schema.write_bytes(committed_schema(REVISION))
 
     def promote(self, crane, metadata=None, **changes):
         commands = self.commands = []
@@ -262,7 +277,7 @@ class PromotionOrderTests(unittest.TestCase):
         vars(args).update(changes)
         args.output.mkdir(exist_ok=True)
         with patch('promotion.run', run), patch('promotion.check_source_archive'), \
-                patch('promotion.verify_candidate', return_value=(77, self.bundle, self.publisher_images)), \
+                patch('promotion.verify_candidate', return_value=(77, self.bundle, self.publisher_images, self.schema.read_bytes())), \
                 patch('promotion.release_metadata', return_value=metadata), \
                 patch('promotion.Crane', return_value=crane):
             promotion.promote(args)
@@ -289,6 +304,10 @@ class PromotionOrderTests(unittest.TestCase):
         self.assertEqual(('v1.2.3', 'v1.2.3-rc.2', 'draft-unqualified'),
                          (state['releaseTag'], state['promotedFrom'], state['result']))
         self.assertEqual((args.output / 'images.env').read_text(), self.publisher_images.read_text())
+        schema = args.output / ASSET_NAME
+        self.assertIn(str(schema), commands[-1])
+        self.assertEqual(self.schema.read_bytes(), schema.read_bytes())
+        self.assertEqual(hashlib.sha256(self.schema.read_bytes()).hexdigest(), state['consumerOpenApiSha256'])
         self.assertEqual(hashlib.sha256((args.output / 'romd-v1.2.3-deployment.tar.gz').read_bytes()).hexdigest(),
                          state['bundleSha256'])
 

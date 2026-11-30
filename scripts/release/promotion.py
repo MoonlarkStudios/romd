@@ -7,14 +7,15 @@ digests. Before any public write this tool proves that:
 - the candidate's release workflow run on the same commit succeeded, including
   public-evidence completion;
 - the candidate is a published, immutable GitHub release whose bundle matches
-  GitHub's release attestation;
+  GitHub's release attestation, and whose Consumer API spec matches both the
+  attestation and the shared source commit;
 - the candidate's bundle and every image it selects verify with
   `gh attestation verify` against the release workflow, its commit and its tag;
 - a bundle rebuilt from the same commit for the stable tag differs from the
   candidate bundle only in its manifest's `releaseTag`.
 
-It then creates a draft prerelease with the GPL source and the promoted bundle,
-making no registry writes. The draft passes the same qualification,
+It then creates a draft prerelease with the GPL source, the promoted bundle and
+the candidate's Consumer API spec. The draft passes the same qualification,
 final-digest security metadata, attestation and publication gates as a built
 candidate; completion adds the stable version tag to the existing image
 manifests (same digests) just before publishing. Marking it the latest full
@@ -35,6 +36,7 @@ import urllib.request
 
 import publication
 from publication import NoRedirect, allow_retry, release_metadata, run
+from consumer_openapi import ASSET_NAME, verify_commit
 from crane import Crane, image_repositories
 from verify_release import attestations_name, verify_release
 from preflight import CANDIDATE, stable_tag, valid_tag
@@ -88,7 +90,7 @@ def qualified_candidate_run(repository, candidate, revision, get=api_get):
 
 def candidate_assets(candidate, source_name):
     bundle = f'romd-{candidate}-deployment.tar.gz'
-    return {bundle, bundle + '.sha256', attestations_name(candidate), source_name}
+    return {bundle, bundle + '.sha256', attestations_name(candidate), source_name, ASSET_NAME}
 
 
 def check_candidate_release(metadata, candidate, revision, source_name):
@@ -138,13 +140,17 @@ def verify_candidate(args, source_name, work):
     bundle = f'romd-{args.candidate}-deployment.tar.gz'
     attestations = attestations_name(args.candidate)
     run(['gh', 'release', 'download', args.candidate, '--repo', args.repository, '--dir', download,
-         '--pattern', bundle, '--pattern', bundle + '.sha256', '--pattern', attestations])
+         '--pattern', bundle, '--pattern', bundle + '.sha256', '--pattern', attestations, '--pattern', ASSET_NAME])
     # GitHub's immutable-release attestation binds these bytes to the candidate release.
     run(['gh', 'release', 'verify-asset', args.candidate, download / bundle, '--repo', args.repository])
+    schema = download / ASSET_NAME
+    run(['gh', 'release', 'verify-asset', args.candidate, schema, '--repo', args.repository])
+    schema_bytes = schema.read_bytes()
+    verify_commit(schema_bytes, args.revision)
     images = bundle_images(download / bundle, args.candidate, work / 'candidate-images.env')
     verify_release(download / bundle, download / (bundle + '.sha256'), images, download / attestations,
                    args.repository, args.revision, args.candidate, f'{args.repository}/.github/workflows/release.yml')
-    return run_id, download / bundle, images
+    return run_id, download / bundle, images, schema_bytes
 
 
 def check_source_archive(path):
@@ -166,7 +172,9 @@ def promote(args):
     check_source_archive(args.source_archive)
     with tempfile.TemporaryDirectory(prefix='romd-promotion-') as temporary:
         work = Path(temporary)
-        run_id, candidate_bundle, candidate_images = verify_candidate(args, args.source_archive.name, work)
+        run_id, candidate_bundle, candidate_images, schema_bytes = verify_candidate(args, args.source_archive.name, work)
+        schema = args.output / ASSET_NAME
+        schema.write_bytes(schema_bytes)
         # Reuse the verified candidate bundle's own image map byte-for-byte.
         verify_bundle(candidate_bundle, Path(str(candidate_bundle) + '.sha256'), candidate_images,
                       work / 'candidate-source', args.revision, args.candidate)
@@ -196,11 +204,11 @@ def promote(args):
     (args.output / 'candidate.json').write_text(json.dumps(dict(
         sourceCommit=args.revision, releaseTag=args.tag, images=images,
         bundleSha256=hashlib.sha256(bundle.read_bytes()).hexdigest(), result='draft-unqualified',
-        promotedFrom=args.candidate,
+        consumerOpenApiSha256=hashlib.sha256(schema_bytes).hexdigest(), promotedFrom=args.candidate,
         candidateRun=f'https://github.com/{args.repository}/actions/runs/{run_id}'), indent=2) + '\n')
     # The release stays a draft until every downstream gate passes, then
     # completion publishes it once, immutably.
-    run(['gh', 'release', 'upload', args.tag, bundle, str(bundle) + '.sha256', '--repo', args.repository])
+    run(['gh', 'release', 'upload', args.tag, bundle, str(bundle) + '.sha256', schema, '--repo', args.repository])
 
 
 def main():

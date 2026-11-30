@@ -109,7 +109,7 @@ class ConfirmPublicationTests(unittest.TestCase):
         work = Path(temporary.name)
         self.assets = []
         for name, data in (('romd-v1.2.3-deployment.tar.gz', b'bundle'), ('romd-v1.2.3-deployment.tar.gz.sha256', b'sum'),
-                           ('romd-v1.2.3-attestations.jsonl', b'{}\n')):
+                           ('romd-v1.2.3-attestations.jsonl', b'{}\n'), ('consumer-v1.json', b'{}\n')):
             (work / name).write_bytes(data)
             self.assets.append(work / name)
 
@@ -144,7 +144,7 @@ class ConfirmPublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'attestation not found'):
             self.confirm(GhDouble(self.state(), verify_failures=99))
         with self.assertRaisesRegex(ValueError, 'digest mismatch'):
-            self.confirm(GhDouble(self.state(), asset_failure='attestations.jsonl'))
+            self.confirm(GhDouble(self.state(), asset_failure='consumer-v1.json'))
 
 
 if __name__ == '__main__':

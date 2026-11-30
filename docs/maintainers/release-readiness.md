@@ -77,13 +77,14 @@ than dated receipts or agent transcripts.
 
 ## Public downloads and release page
 
-A qualified release has four uploaded assets:
+A qualified release has five uploaded assets:
 
 | Download | Purpose |
 | --- | --- |
 | `romd-vX.Y.Z-deployment.tar.gz` | Operator installation: Compose, pinned images and operational tools |
 | `romd-vX.Y.Z-deployment.tar.gz.sha256` | Deployment archive integrity |
 | `romd-vX.Y.Z-attestations.jsonl` | Signed provenance and SBOM attestations for the bundle and every image, for `gh attestation verify --bundle` |
+| `consumer-v1.json` | [Consumer API OpenAPI spec](release-metadata.md#consumer-api-spec) for the release tag |
 | Reviewed MAME source archive | Corresponding GPL source for the worker's CHD tooling |
 
 GitHub also provides its automatic source-code downloads and, because releases
