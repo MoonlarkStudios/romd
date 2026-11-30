@@ -1,7 +1,7 @@
 from pathlib import Path
 import unittest
 import yaml
-from lint_workflows import GATE_CHECK, NETWORK_SETUP, NETWORK_VERIFY, concurrency_errors, environment_errors, gate_errors, policy_errors, release_gate_errors, early_errors, maintenance_errors, network_probe_errors
+from lint_workflows import GATE_CHECK, NETWORK_SETUP, NETWORK_VERIFY, concurrency_errors, environment_errors, gate_errors, partition_errors, policy_errors, release_gate_errors, early_errors, maintenance_errors, network_probe_errors
 
 HEADER = 'permissions:\n  contents: read\njobs:\n  test:\n    steps:\n'
 
@@ -28,6 +28,22 @@ class WorkflowPolicyTests(unittest.TestCase):
         verify = next(i for i, step in enumerate(steps) if step.get('run') == NETWORK_VERIFY)
         steps[prepare], steps[verify] = steps[verify], steps[prepare]
         self.assertTrue(network_probe_errors(yaml.safe_dump(workflow), 'ci.yml'))
+
+    def test_partition_filters_cannot_leave_a_test_outside_every_part(self):
+        text = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text()
+        self.assertEqual([], partition_errors(text, 'ci.yml'))
+        self.assertEqual([], partition_errors(text, 'release.yml'))
+        for changed in (text.replace('|FullyQualifiedName~Romd.Infrastructure.Tests.ReferenceData.', ''),
+                        text.replace('FullyQualifiedName~Romd.Infrastructure.Tests.Persistence.',
+                                     'FullyQualifiedName~Romd.Infrastructure.Tests.Jobs.'),
+                        text.replace('|FullyQualifiedName~Romd.Hosting.IntegrationTests.Endpoints.D', ''),
+                        text.replace('            filter: FullyQualifiedName!~Romd.Hosting.IntegrationTests.Endpoints.\n',
+                                     '            filter: FullyQualifiedName~Romd.Hosting.IntegrationTests.Hosting.\n'),
+                        text.replace('FullyQualifiedName~Romd.Infrastructure.Tests.Storage.',
+                                     'Category=Storage|FullyQualifiedName~Romd.Infrastructure.Tests.Storage.')):
+            with self.subTest(changed=changed):
+                self.assertNotEqual(text, changed)
+                self.assertTrue(partition_errors(changed, 'ci.yml'))
 
     def test_early_checks_and_expensive_chd_conditions_cannot_be_bypassed(self):
         text = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text()

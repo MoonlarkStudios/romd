@@ -24,9 +24,33 @@ every job to succeed. A drill outside the selected scope records that decision
 without loading images or installing tools. A failed or skipped job cannot
 produce a passing gate.
 
+## Backend test partitions
+
+The infrastructure and integration suites each run as a matrix of `dotnet test`
+filters so that no single runner carries a whole suite:
+
+| Job | Part | Selects |
+| --- | --- | --- |
+| `infrastructure` | `storage` | `Romd.Infrastructure.Tests.Storage.` |
+| `infrastructure` | `persistence` | `Romd.Infrastructure.Tests.Persistence.` |
+| `infrastructure` | `enrichment-reference` | the `Enrichment.` and `ReferenceData.` namespaces |
+| `infrastructure` | `remaining` | everything the other three parts exclude |
+| `integration` | `endpoints-a-d` | `Endpoints` classes whose names start with A to D |
+| `integration` | `endpoints-e-z` | every other `Endpoints` class |
+| `integration` | `hosting` | everything outside the `Endpoints` namespace |
+
+A new namespace or class needs no workflow change: it lands in `remaining`,
+`hosting` or the `Endpoints` part its name selects. The workflow policy rejects
+a set of filters that could leave a test outside every part. Each part keeps
+the 20-minute budget, hang guard and coverage collection. The integration
+suite runs serially, so rebalance its parts from the per-class wall time in a
+hosted run's log; the infrastructure suite runs in parallel, so rebalance it
+from summed test durations. Local `mise run test` and
+`mise run test:integration` run each suite unfiltered.
+
 ## Network qualification probes
 
-The two existing integration partitions install Ubuntu's nginx package and
+Every integration partition installs Ubuntu's nginx package and
 checksum-verified Linux x64 rclone 1.75.1. The rclone version matches the existing
 qualification baseline; its versioned GitHub release asset and archive digest
 are pinned in `scripts/ci/network_probes.py`, matching the publisher checksum.
@@ -78,7 +102,7 @@ To verify an existing partition receipt locally:
 
 ```bash
 mise run ci:network-probes -- hosting PATH_TO_RESULTS
-mise run ci:network-probes -- endpoints PATH_TO_RESULTS
+mise run ci:network-probes -- endpoints-a-d PATH_TO_RESULTS
 ```
 
 Create receipts with `dotnet test --logger 'trx;LogFileName=integration.trx'`

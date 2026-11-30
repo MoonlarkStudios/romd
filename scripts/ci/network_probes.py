@@ -26,13 +26,15 @@ PROBES = {
     'hosting': [STREAMING + name for name in (
         'HttpsTemplate_SlowVfsRead_AppliesBackpressureWithoutTemporaryFiles',
         'TunnelTemplate_SlowVfsRead_AppliesBackpressureWithoutTemporaryFiles')],
-    'endpoints': [ENDPOINT + name for name in (
+    'endpoints-a-d': [ENDPOINT + name for name in (
         'Vfs_NginxHttps_DeploymentTemplateServesRevocableAuthenticatedRanges',
         'Vfs_NginxHttps_RcloneReadsThroughDeploymentTemplate',
         'Vfs_Https_RcloneValidatesCertificatesAndReadsAuthenticatedContent',
         'Vfs_Https_RcloneRegisteredConnections_UseExportAndEnforceLifecycle',
         'Vfs_Rclone_RealNetworkDeviceLoginListingRangesAndRevocation',
         'Vfs_RcloneTokenCommand_RefreshesAfterUnauthorizedAndFailsAfterRefreshRevocation')],
+    # No probe lives here; the part still has to produce its one report.
+    'endpoints-e-z': [],
 }
 TRX = '{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}'
 
