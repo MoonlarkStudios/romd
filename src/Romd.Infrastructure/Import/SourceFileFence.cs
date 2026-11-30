@@ -67,14 +67,13 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
     ///     for its parent's device, as a share's mount point does once the share is unmounted, or it
     ///     is an empty directory other than the staged one. The staged root itself (its inode, on
     ///     the staged device or remounted on another device of its own) is available even when
-    ///     empty, so a file deleted from it fails only its own item.
+    ///     empty, so a file deleted from it fails only its own item. A root that cannot be looked
+    ///     up or listed because access is denied is there: each original under it fails as denied.
     /// </summary>
     internal bool RootUnavailable()
     {
         try
         {
-            if (!Directory.Exists(ImportRoot))
-                return true;
             if (StagedRoot is { Device: { } staged } recorded)
             {
                 var root = Measured(SourceFileIdentity.Of(ImportRoot));
@@ -85,11 +84,19 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
                 if (recorded.Inode is { } inode && root.Inode == inode)
                     return false;
             }
+            else if (!Directory.Exists(ImportRoot))
+            {
+                return true;
+            }
             return IsMissingOrEmpty(ImportRoot);
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
             return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 

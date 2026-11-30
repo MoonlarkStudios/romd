@@ -15,9 +15,14 @@ public sealed record SourceFileIdentity(
 {
     private const int EPerm = 1;
     private const int EnoEnt = 2;
+    private const int ENxio = 6;
     private const int EAccess = 13;
+    private const int ENoDev = 19;
     private const int EnoTDir = 20;
     private const uint FileTypeMask = 0xF000;
+
+    private static int ELoop => OperatingSystem.IsMacOS() ? 62 : 40;
+    private static int EOpNotSupp => OperatingSystem.IsMacOS() ? 102 : 95;
     private const uint RegularFileType = 0x8000;
 
     private static bool NativeStat => (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) &&
@@ -105,14 +110,17 @@ public sealed record SourceFileIdentity(
         byte[] stat = new byte[256];
         if ((DarwinX64 ? StatDarwin64(path, stat) : Stat(path, stat)) == 0)
             return stat;
-        int error = Marshal.GetLastPInvokeError();
-        throw error switch
-        {
-            EnoEnt => new FileNotFoundException("The source file does not exist.", path),
-            EnoTDir => new DirectoryNotFoundException($"A directory of '{path}' does not exist."),
-            _ => new IOException($"The source file '{path}' could not be measured.", new Win32Exception(error))
-        };
+        throw StatFailure(Marshal.GetLastPInvokeError(), path);
     }
+
+    // A folder above the file that lost search permission denies the lookup; that fails the item.
+    internal static Exception StatFailure(int error, string path) => error switch
+    {
+        EnoEnt => new FileNotFoundException("The source file does not exist.", path),
+        EnoTDir => new DirectoryNotFoundException($"A directory of '{path}' does not exist."),
+        EAccess or EPerm => Denied(path),
+        _ => new IOException($"The source file '{path}' could not be measured.", new Win32Exception(error))
+    };
 
     private static byte[] StatHandle(SafeFileHandle handle)
     {
@@ -133,15 +141,19 @@ public sealed record SourceFileIdentity(
         }
     }
 
-    // A symbolic link the path ends in fails with ELOOP, which differs by platform.
-    private static Exception OpenFailure(int error, string path) => error switch
+    // A symbolic link the path ends in fails with ELOOP. A socket fails with ENXIO on Linux and
+    // EOPNOTSUPP on Darwin, and a device without a driver with ENXIO or ENODEV.
+    internal static Exception OpenFailure(int error, string path) => error switch
     {
         EnoEnt => new FileNotFoundException("The source file does not exist.", path),
         EnoTDir => new DirectoryNotFoundException($"A directory of '{path}' does not exist."),
-        EAccess or EPerm => new UnauthorizedAccessException($"Access to the source file '{path}' is denied."),
-        _ when error == (OperatingSystem.IsMacOS() ? 62 : 40) => NotRegular(),
+        EAccess or EPerm => Denied(path),
+        ENxio or ENoDev => NotRegular(),
+        _ when error == ELoop || error == EOpNotSupp => NotRegular(),
         _ => new IOException($"The source file '{path}' could not be opened.", new Win32Exception(error))
     };
+
+    private static UnauthorizedAccessException Denied(string path) => new($"Access to the source file '{path}' is denied.");
 
     private static bool IsLinkOrDirectory(string path) =>
         (File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0;

@@ -271,8 +271,8 @@ An archive named like a folder that is read in place extracts into a
 `.extracted` directory, so each workspace-relative path still names one file.
 
 Reads in place are fenced. Staging and ingestion open only a regular file: a
-symbolic link is never followed, and a FIFO or device is rejected without
-waiting on it. Staging classifies through that open handle, which must hold the
+symbolic link is never followed, and a FIFO, socket or device is rejected
+without waiting on it. Staging classifies through that open handle, which must hold the
 recorded file before and after the read. Opening an original at ingestion
 compares it with the recorded identity, and a read past the recorded size
 fails. Each time a reader reaches the end, including a reader that rewinds such
@@ -301,7 +301,10 @@ item after one, and the import must be run again; an emptied folder on such a
 remount also looks unmounted. A mismatch fails that file's
 item before anything is published, and the original stays in place. A missing original, or
 one that became unreadable after staging, fails its item, unless the import
-folder looks unmounted. That is when the folder is missing, when it left the
+folder looks unmounted. Access denied anywhere on the way to an original, as
+when a folder above it loses search permission, also fails only the items
+under that folder; even the import folder's own parent losing it is a
+permission problem, not an unmounted share. That is when the folder is missing, when it left the
 device staging recorded for its parent's device, as an unmounted share's mount
 point does, or when it is empty and is not the staged folder (its inode differs),
 as an empty mount point is. Then the job defers with the bounded upload retry,

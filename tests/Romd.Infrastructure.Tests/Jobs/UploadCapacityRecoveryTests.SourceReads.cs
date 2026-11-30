@@ -1,5 +1,6 @@
 using System.IO.Abstractions;
 using System.IO.Compression;
+using System.Net.Sockets;
 using System.Runtime.Versioning;
 using ErrorOr;
 using Microsoft.EntityFrameworkCore;
@@ -452,6 +453,91 @@ public sealed partial class UploadCapacityRecoveryTests
         (await File.ReadAllBytesAsync(unreadable)).ShouldBe(new byte[] { 1 });
     }
 
+    [Fact]
+    public async Task PathImport_CopyMode_SocketSwappedInAfterStaging_FailsOnlyItsItem()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var (job, source) = await StagedInPlaceAsync(false, ("a.rom", [1], FileType.Rom), ("z.rom", [2], FileType.Rom));
+        string swapped = Path.Combine(source, "a.rom");
+        File.Delete(swapped);
+        // Opening a Unix socket fails with ENXIO on Linux and EOPNOTSUPP on macOS.
+        using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        socket.Bind(new UnixDomainSocketEndPoint(swapped));
+
+        await using (var host = Host())
+            await Runner(host).RunAsync(job.Id, "socket-after-staging", default);
+
+        _attempts.ShouldBe(["z.rom"]);
+        await using var observed = _database.CreateContext();
+        var row = await observed.Set<UploadJobEntity>().SingleAsync();
+        row.Phase.ShouldBe("CompletedWithErrors");
+        row.NextAttemptAtUtc.ShouldBeNull();
+        var failed = await observed.JobItems.SingleAsync(item => item.FileName == "a.rom");
+        ((JobItemOutcome)failed.Outcome).ShouldBe(JobItemOutcome.Failed);
+        failed.Error.ShouldNotBeNull().ShouldContain("not a regular file");
+    }
+
+    [Theory]
+    [InlineData("subfolder-mid-read")]
+    [InlineData("import-folder-parent")]
+    public async Task PathImport_CopyMode_FolderLosesSearchPermission_FailsOnlyTheItemsUnderIt(string folder)
+    {
+        // A folder that loses search permission (EACCES on every lookup through it) denies access
+        // to the originals under it. That fails those items; it is neither a change nor an outage.
+        if (OperatingSystem.IsWindows())
+            return;
+        var (job, source) = await StagedInPlaceAsync(false, ("sub/a.rom", [1], FileType.Rom), ("z.rom", [2], FileType.Rom));
+        string denied = folder == "subfolder-mid-read" ? Path.Combine(source, "sub") : Path.GetDirectoryName(source)!;
+        if (!TryRemoveSearchPermission(denied, Path.Combine(source, "sub", "a.rom")))
+            return; // Permissions do not restrict this process, so no folder can deny it.
+        if (folder == "subfolder-mid-read")
+        {
+            // The original is open when its folder is locked, so the re-check at the end is denied.
+            _handler.HandleAsync(Arg.Any<IngestRomCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
+            {
+                var command = call.Arg<IngestRomCommand>();
+                _attempts.Add(command.OriginalFilename);
+                if (!OperatingSystem.IsWindows() && command.OriginalFilename == "a.rom")
+                    File.SetUnixFileMode(denied, UnixFileMode.None);
+                await command.FileStream.CopyToAsync(Stream.Null, call.Arg<CancellationToken>());
+                return (ErrorOr<RomIngestResult>)Error.Validation("Library.UnidentifiedRom", "No match");
+            });
+        }
+        else
+        {
+            File.SetUnixFileMode(denied, UnixFileMode.None);
+        }
+        try
+        {
+            await using var host = Host();
+            await Runner(host).RunAsync(job.Id, "search-permission-lost", default);
+        }
+        finally
+        {
+            File.SetUnixFileMode(denied, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        await using var observed = _database.CreateContext();
+        var row = await observed.Set<UploadJobEntity>().SingleAsync();
+        row.NextAttemptAtUtc.ShouldBeNull();
+        var items = await observed.JobItems.ToListAsync();
+        var failed = items.Single(item => ImportManifest.NormalizeRelativePath(item.FileName) == "sub/a.rom");
+        ((JobItemOutcome)failed.Outcome).ShouldBe(JobItemOutcome.Failed);
+        failed.Error.ShouldNotBeNull().ShouldContain("denied");
+        var sibling = items.Single(item => item.FileName == "z.rom");
+        if (folder == "subfolder-mid-read")
+        {
+            row.Phase.ShouldBe("CompletedWithErrors");
+            ((JobItemOutcome)sibling.Outcome).ShouldBe(JobItemOutcome.Rejected);
+        }
+        else
+        {
+            // Every original is under the locked parent, so every item fails.
+            ((JobItemOutcome)sibling.Outcome).ShouldBe(JobItemOutcome.Failed);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -679,7 +765,10 @@ public sealed partial class UploadCapacityRecoveryTests
         string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
         string source = Directory.CreateDirectory(Path.Combine(allowed, "nas")).FullName;
         foreach (var (name, bytes, _) in files)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(source, name))!);
             await File.WriteAllBytesAsync(Path.Combine(source, name), bytes);
+        }
         var job = UploadJob.Create("nas/", createdAt: _clock.GetUtcNow());
         job.SetMaxParallelRoms(1);
         job.SetImportSource(source, move: false);
@@ -716,6 +805,16 @@ public sealed partial class UploadCapacityRecoveryTests
         }
         File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         return false;
+    }
+
+    /// <summary>Removes every permission from a folder; false where that still finds the file under it (root).</summary>
+    [UnsupportedOSPlatform("windows")]
+    private static bool TryRemoveSearchPermission(string directory, string fileUnderIt)
+    {
+        File.SetUnixFileMode(directory, UnixFileMode.None);
+        bool denied = !File.Exists(fileUnderIt);
+        File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return denied;
     }
 
     private static ImportManifestEntry SourceEntry(

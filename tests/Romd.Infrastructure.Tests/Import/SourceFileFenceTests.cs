@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Sockets;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Infrastructure.Import;
 using Shouldly;
@@ -249,6 +250,7 @@ public sealed class SourceFileFenceTests : IDisposable
     [Theory]
     [InlineData("fifo")]
     [InlineData("symlink")]
+    [InlineData("socket")]
     public async Task Open_NonRegularFileSwappedInAfterStaging_FailsItsItemWithoutBlockingOrFollowing(string swap)
     {
         if (OperatingSystem.IsWindows())
@@ -256,11 +258,16 @@ public sealed class SourceFileFenceTests : IDisposable
         var fence = Fence();
         string target = Path.Combine(_root, "elsewhere.rom");
         File.Move(OriginalPath, target);
+        using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         if (swap == "fifo")
         {
             using var mkfifo = Process.Start("mkfifo", OriginalPath).ShouldNotBeNull();
             await mkfifo.WaitForExitAsync();
             mkfifo.ExitCode.ShouldBe(0);
+        }
+        else if (swap == "socket")
+        {
+            socket.Bind(new UnixDomainSocketEndPoint(OriginalPath));
         }
         else
         {
@@ -273,6 +280,38 @@ public sealed class SourceFileFenceTests : IDisposable
 
         error.Message.ShouldContain("not a regular file");
         IngestionFailure.Classify(error).ShouldBe(IngestionFailureKind.Permanent);
+    }
+
+    [Theory]
+    [InlineData("ENXIO")]
+    [InlineData("ENODEV")]
+    [InlineData("EOPNOTSUPP")]
+    public void OpenFailure_SocketOrDeviceWithoutADriver_IsNotARegularFile(string name)
+    {
+        // Linux and Darwin share ENXIO and ENODEV; EOPNOTSUPP differs.
+        int error = name switch
+        {
+            "ENXIO" => 6,
+            "ENODEV" => 19,
+            _ => OperatingSystem.IsMacOS() ? 102 : 95
+        };
+
+        var failure = SourceFileIdentity.OpenFailure(error, OriginalPath);
+
+        failure.ShouldBeOfType<InvalidDataException>().Message.ShouldContain("not a regular file");
+        IngestionFailure.Classify(failure).ShouldBe(IngestionFailureKind.Permanent);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(13)]
+    public void StatFailure_PermissionDenied_FailsTheItem(int error)
+    {
+        // EPERM and EACCES, as when a folder above the file loses search permission.
+        var failure = SourceFileIdentity.StatFailure(error, OriginalPath);
+
+        failure.ShouldBeOfType<UnauthorizedAccessException>();
+        IngestionFailure.Classify(failure).ShouldBe(IngestionFailureKind.Permanent);
     }
 
     [Fact]
