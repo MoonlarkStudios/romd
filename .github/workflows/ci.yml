@@ -210,15 +210,19 @@ jobs:
     needs: [source-checks, native-artifact]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # The suite is split by namespace; the two filters are exact complements.
+    # The suite is split by namespace; `remaining` excludes exactly what the other parts select.
     strategy:
       fail-fast: false
       matrix:
         include:
           - part: storage
             filter: FullyQualifiedName~Romd.Infrastructure.Tests.Storage.
-          - part: other
-            filter: FullyQualifiedName!~Romd.Infrastructure.Tests.Storage.
+          - part: persistence
+            filter: FullyQualifiedName~Romd.Infrastructure.Tests.Persistence.
+          - part: enrichment-reference
+            filter: FullyQualifiedName~Romd.Infrastructure.Tests.Enrichment.|FullyQualifiedName~Romd.Infrastructure.Tests.ReferenceData.
+          - part: remaining
+            filter: FullyQualifiedName!~Romd.Infrastructure.Tests.Storage.&FullyQualifiedName!~Romd.Infrastructure.Tests.Persistence.&FullyQualifiedName!~Romd.Infrastructure.Tests.Enrichment.&FullyQualifiedName!~Romd.Infrastructure.Tests.ReferenceData.
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -410,13 +414,16 @@ jobs:
     needs: [source-checks, native-artifact]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # The serial suite is split by namespace; the two filters are exact complements.
+    # The serial suite is split by namespace, and its Endpoints classes by first letter;
+    # `endpoints-e-z` excludes exactly what `endpoints-a-d` selects.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - part: endpoints
-            filter: FullyQualifiedName~Romd.Hosting.IntegrationTests.Endpoints.
+          - part: endpoints-a-d
+            filter: FullyQualifiedName~Romd.Hosting.IntegrationTests.Endpoints.A|FullyQualifiedName~Romd.Hosting.IntegrationTests.Endpoints.B|FullyQualifiedName~Romd.Hosting.IntegrationTests.Endpoints.C|FullyQualifiedName~Romd.Hosting.IntegrationTests.Endpoints.D
+          - part: endpoints-e-z
+            filter: FullyQualifiedName~Romd.Hosting.IntegrationTests.Endpoints.&FullyQualifiedName!~Romd.Hosting.IntegrationTests.Endpoints.A&FullyQualifiedName!~Romd.Hosting.IntegrationTests.Endpoints.B&FullyQualifiedName!~Romd.Hosting.IntegrationTests.Endpoints.C&FullyQualifiedName!~Romd.Hosting.IntegrationTests.Endpoints.D
           - part: hosting
             filter: FullyQualifiedName!~Romd.Hosting.IntegrationTests.Endpoints.
 
