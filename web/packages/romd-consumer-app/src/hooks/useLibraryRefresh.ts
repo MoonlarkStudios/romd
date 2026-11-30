@@ -7,12 +7,16 @@ import { playLaterAccountKey } from './playLaterQueryKeys';
 export function refreshLibraryQueries(cache: QueryClient) {
   // Reset infinite queries as well as single pages so cursors from an older publication
   // cannot keep old games in a later page or be sent with the new library.
+  // Playback capability describes the deployment, not the library. Resetting it
+  // would abort a discovery transfer that is still in flight.
   return cache.resetQueries({
     queryKey: [
       'consumer',
     ],
     predicate: (query) =>
-      query.queryKey[1] !== 'currentUser' && query.queryKey[1] !== 'playbackTitle',
+      query.queryKey[1] !== 'currentUser' &&
+      query.queryKey[1] !== 'playbackTitle' &&
+      query.queryKey[1] !== 'browser-playback-capability',
   });
 }
 

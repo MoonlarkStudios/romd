@@ -76,7 +76,7 @@ class NetworkProbeTests(unittest.TestCase):
         ET.SubElement(root, probes.TRX + 'StdOut').text = 'private transcript must not be retained'
         ET.ElementTree(root).write(self.directory / 'integration.trx')
 
-    def test_both_partitions_require_every_selected_probe_to_have_passed(self):
+    def test_every_partition_requires_each_selected_probe_to_have_passed(self):
         for part in probes.PROBES:
             self.report(part)
             with contextlib.redirect_stdout(io.StringIO()):
@@ -86,7 +86,7 @@ class NetworkProbeTests(unittest.TestCase):
             self.assertNotIn('private transcript', receipt.read_text())
 
     def test_skipped_failed_missing_or_duplicate_probes_cannot_qualify(self):
-        for part in probes.PROBES:
+        for part in filter(probes.PROBES.get, probes.PROBES):
             for outcome in ('NotExecuted', 'Failed'):
                 self.report(part, outcome=outcome)
                 with self.assertRaisesRegex(ValueError, 'Required network probe'):
@@ -99,8 +99,9 @@ class NetworkProbeTests(unittest.TestCase):
                 probes.verify(part, self.directory)
 
     def test_missing_or_multiple_reports_cannot_qualify(self):
-        with self.assertRaisesRegex(ValueError, 'exactly one'):
-            probes.verify('hosting', self.directory)
+        for part in probes.PROBES:
+            with self.assertRaisesRegex(ValueError, 'exactly one'):
+                probes.verify(part, self.directory)
         self.report('hosting')
         nested = self.directory / 'stale'
         nested.mkdir()

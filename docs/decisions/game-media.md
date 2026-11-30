@@ -236,8 +236,9 @@ row for another decoder never overwrites the row used by an existing host:
   byte-budgeted block cache keyed by artifact SHA-256. Cached images and blocks
   carry no authorization decision. A failed read discards its pooled image.
 - Whole-file transfers (consumer content, admin downloads, single-file tickets,
-  archive and disc-set entries) are bulk reads that never hold the read capacity
-  reserved for interactive reads such as VFS ranges, because a slow client holds
+  archive and disc-set entries, and VFS GETs that serve every byte) are bulk reads
+  that never hold the read capacity reserved for interactive reads such as bounded
+  VFS ranges, because a slow client holds
   its slot for the whole transfer and would otherwise starve range reads. When
   their capacity is full, reads join a bounded queue, waiting up to 5 seconds by
   default, and a waiting interactive read is served before a waiting bulk read.
@@ -346,6 +347,10 @@ DeliveryPlan(authorized set, requested format, runtime) -> delivered files + ent
   change, stay unavailable until measured.
 - **Fixed policy.** Administrators cannot choose a different stored format or
   recipe for their installation.
+- **VFS bulk by served bytes.** WebDAV clients that fetch whole files for
+  interactive use, such as macOS Finder mounts, read in the bulk lane and can
+  receive `503` behind copies. Copies that resume with an open-ended range or
+  split into bounded chunks stay interactive and can still use the reserve.
 
 ## Rejected Alternatives
 
@@ -368,6 +373,13 @@ DeliveryPlan(authorized set, requested format, runtime) -> delivered files + ent
   span tracks, so multi-file media need explicit manifests and recipes.
 - **Repairing an artifact in place.** Rejected: artifacts are immutable, so a
   repaired file is a new artifact with its own evidence.
+- **Classifying VFS reads as bulk above a byte threshold.** Rejected: rclone
+  mounts read in bounded 128 MiB chunks, so any threshold that catches copies
+  also moves interactive mount reads to the bulk lane.
+- **Admitting each VFS read call instead of holding a slot per stream.**
+  Rejected: the slot bounds concurrently open decoded readers (RVZ readers and
+  open CHD devices with their CAS snapshots), so releasing it between reads would
+  need a separate open-reader cap. Native CHD handles keep their own pool bound.
 
 ## Guardrails
 

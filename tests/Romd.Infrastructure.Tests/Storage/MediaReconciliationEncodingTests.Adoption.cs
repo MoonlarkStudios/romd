@@ -24,7 +24,7 @@ public sealed partial class MediaReconciliationEncodingTests
     [InlineData("deadline")]
     public async Task Adopt_CanonicalRetainedArchive_ComparesAuthenticOriginalsWithoutResolvingAnEncoder(string outcome)
     {
-        await using var f = CreateFixture(true, null, null);
+        await using var f = CreateFixture(true, null);
         var bin = f.Original(SyntheticPs1Cd.ToRaw(SyntheticPs1Cd.CodecImage()), "data.bin", MediaReconciliationSourceRole.Bin, 1);
         var cue = f.Stored(Encoding.UTF8.GetBytes("FILE \"data.bin\" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n"), "disc.cue", MediaReconciliationSourceRole.Cue, 2);
         var sidecar = f.Stored([0x53, 0x42, 0x49, 0, 0xfe], "disc.sbi", MediaReconciliationSourceRole.Sidecar, 3);

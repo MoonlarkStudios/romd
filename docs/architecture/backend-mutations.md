@@ -693,6 +693,8 @@ title intent. Count, enumeration, checkpoint, and fallback persistence failures
 preserve unfinished work for retry. Cancellation and lost ownership are not
 per-title failures. Deferred titles make the completed pass
 `CompletedWithErrors`; their internal intents continue retrying independently.
+A title held by single-title enrichment gets the same fallback intent without
+counting as a deferred failure.
 The policy job cannot be cancelled or manually retried through retry-failed.
 
 After the two Hangfire retries exhaust, the sync filter uses its existing durable
@@ -714,7 +716,9 @@ There is no title foreign key: deletion before processing is a successful no-op.
 Only `Romd.Worker.Host` runs `MetadataRematerializationWorker`, after provisioning.
 It reads up to 25 due intents per pass, uses a fresh service scope for each title,
 and acknowledges only successful work. Failures increment `Attempts` and become
-eligible after 30 seconds; the worker checks every two seconds. Delivery is at
+eligible after 30 seconds; the worker checks every two seconds. A title held by
+single-title enrichment is postponed for the same 30 seconds without counting an
+attempt and is logged at Debug, not Error. Delivery is at
 least once, so a crash after title work but before acknowledgement repeats it.
 Each intent has its own ID, so acknowledging one leaves later work for that title
 intact. Run exactly one worker host; this internal reconciler has no distributed

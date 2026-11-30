@@ -1769,6 +1769,8 @@ and `hosting` selects its exact complement. Each part keeps the unchanged
 The registered check takes the partition through `--filter {filter}`; route
 validation now requires `--filter` for any check whose CI command uses it.
 Local `mise run test:integration` still runs the whole suite unfiltered.
+`endpoints` has since been split again by class initial; the current parts are
+listed under [backend test partitions](../maintainers/continuous-integration.md#backend-test-partitions).
 
 Agent guidance: a cancelled integration part is a budget failure to diagnose
 from its recorded durations. Do not raise the budget, drop coverage or the hang

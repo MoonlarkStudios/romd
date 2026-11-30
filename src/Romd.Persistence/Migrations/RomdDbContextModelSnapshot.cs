@@ -5528,6 +5528,9 @@ namespace Romd.Persistence.Migrations
                     b.Property<int>("TotalTitles")
                         .HasColumnType("integer");
 
+                    b.Property<string>("UnresolvedTitleIdsJson")
+                        .HasColumnType("text");
+
                     b.HasDiscriminator().HasValue("bulk_enrichment");
                 });
 

@@ -155,6 +155,7 @@ public sealed class BulkEnrichmentJobRepository : IBulkEnrichmentJobRepository, 
         DateTimeOffset? nextLease = job.IsTerminal ? null : now + _claimOptions.LeaseDuration;
         string errorsJson = JsonSerializer.Serialize(job.Errors.ToList());
         string artworkOutcomesJson = JsonSerializer.Serialize(job.ArtworkOutcomes);
+        string unresolvedTitleIdsJson = JsonSerializer.Serialize(job.UnresolvedTitleIds);
         int updated = await _context.Jobs
             .OfType<BulkEnrichmentJobEntity>()
             .Where(entity => entity.Id == job.Id
@@ -166,6 +167,7 @@ public sealed class BulkEnrichmentJobRepository : IBulkEnrichmentJobRepository, 
                 .SetProperty(entity => entity.CurrentItem, job.CurrentItem)
                 .SetProperty(entity => entity.ErrorsJson, errorsJson)
                 .SetProperty(entity => entity.ArtworkOutcomesJson, artworkOutcomesJson)
+                .SetProperty(entity => entity.UnresolvedTitleIdsJson, unresolvedTitleIdsJson)
                 .SetProperty(entity => entity.StartedAt, job.StartedAt)
                 .SetProperty(entity => entity.CompletedAt, job.CompletedAt)
                 .SetProperty(entity => entity.IsArchived, job.IsArchived)

@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using ErrorOr;
 using NSubstitute;
 using Romd.Admin.Application.Source.Rom.Reconciliation;
+using Romd.Admin.Application.Storage.Files;
 using Romd.Application.Common.Content;
 using Romd.Domain.Jobs;
 using Romd.Domain.Source.Rom;
@@ -37,12 +38,16 @@ public sealed class MediaReconciliationPlanningTests
         var snapshots = Substitute.For<IMediaReconciliationSnapshotReader>();
         snapshots.ReadAsync(Arg.Any<MediaReconciliationSubject>(), Arg.Any<CancellationToken>())
             .Returns((ErrorOr<MediaReconciliationFacts>)facts);
+        return new(snapshots, Decision(kinds, caps, profile));
+    }
+    private static MediaReconciliationDecision Decision(MediaKindCatalog kinds, IMediaHostCapabilities caps, IMediaReconciliationMediaProfile profile)
+    {
         var policies = kinds.Kinds.ToDictionary(kind => kind.Kind, kind => new MediaReconciliationPolicy(kind,
             container => container is RomContainerFacts.Rvz { CompressionLevel: 19 } || container is RomContainerFacts.Chd { HunkBytes: 9792 }, MediaRecipeRebuild.MatchingParameters,
             (_, ct) => { ct.ThrowIfCancellationRequested(); return kind.Kind != "ps2-dvd"; },
             kind.ManifestType == MediaManifestType.CdTracks ? graph => graph.Manifest is RomReconstructionManifest.CdTracks && graph.Verifications.Count > 0 : null,
             kind.ManifestType == MediaManifestType.CdTracks ? kind.ProfileVersions[0] : null));
-        return new(snapshots, new(kinds, policies, caps, profile));
+        return new(kinds, policies, caps, profile);
     }
     private static MediaReconciliationDemandState Demand(MediaReconciliationSubject subject, bool conversion) => new(subject, 7, conversion, false);
     private static RomRepresentationFacts Withdrawn(RomRepresentationFacts graph) => new(graph.Id, graph.FileId, graph.ArtifactSha256, graph.ArtifactSize, graph.Container, graph.Manifest,
@@ -212,6 +217,107 @@ public sealed class MediaReconciliationPlanningTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClassifiedOriginal_OnlyOlderBuildInspections_InspectsBeforeEncodingThenEncodesWithTheCurrentInspection(bool requested)
+    {
+        var content = ObservedOriginal(true, "original-inspector", "older-original-inspector");
+        var caps = Caps(true, true, true, Resident, "managed-current");
+        var profile = Profile(new("actual-gc-encoder", RomIsoDiscKind.GameCube));
+        var subject = new MediaReconciliationSubject.LogicalRom(1);
+
+        var first = await Planner(TestMediaKinds.Production, new MediaReconciliationFacts.Logical(content, ["gc"]), caps, profile).NextAsync(Job, Demand(subject, requested));
+        var inspected = WithInspections(content, Inspection(content.Identity, true, "original-inspector"));
+        var second = await Planner(TestMediaKinds.Production, new MediaReconciliationFacts.Logical(inspected, ["gc"]), caps, profile).NextAsync(Job, Demand(subject, requested));
+
+        var inspect = first.Value.ShouldBeOfType<MediaReconciliationDirective.Inspect>();
+        inspect.Capture.Decoder.ShouldBe(new RomDecoderIdentity.Managed("original-inspector"));
+        inspect.Source.Graph.Id.ShouldBe(content.RepresentationId);
+        inspect.Capture.Sources.LogicalInspectionIds.ShouldBe(content.Inspections.Select(row => row.Id));
+        var encode = second.Value.ShouldBeOfType<MediaReconciliationDirective.Encode>();
+        encode.Capture.KindId.ShouldBe("gamecube-disc");
+        encode.Capture.Sources.LogicalInspectionIds.ShouldBe(inspected.Inspections.Select(row => row.Id), ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task UpgradedOriginal_OlderAndCurrentBuildProofs_CapturesTheCurrentDecoderProofForTheStagedSource()
+    {
+        var inspected = UpgradedOriginal();
+        var current = inspected.Preferred.Facts.Verifications.Single(proof => proof.Decoder.Equals(new RomDecoderIdentity.Managed("original-inspector")));
+
+        var result = await Planner(TestMediaKinds.Production, new MediaReconciliationFacts.Logical(inspected, ["gc"]), Caps(true, true, true, Resident, "managed-current"),
+            Profile(new("actual-gc-encoder", RomIsoDiscKind.GameCube))).NextAsync(Job, Demand(new MediaReconciliationSubject.LogicalRom(1), true));
+
+        var encode = result.Value.ShouldBeOfType<MediaReconciliationDirective.Encode>();
+        encode.Capture.Sources.Inputs.OfType<MediaReconciliationInput.Logical>().Single().VerificationId.ShouldBe(current.Id);
+        encode.Capture.Sources.LogicalInspectionIds.ShouldBe(inspected.Inspections.Select(row => row.Id), ignoreOrder: true);
+    }
+
+    [Theory]
+    [InlineData("current", true)]
+    [InlineData("older-build-inspection", false)]
+    [InlineData("older-build-proof", false)]
+    public void AcceptsEncoding_UpgradedOriginal_AcceptsOnlyTheCurrentBuildsInspectionAndCitedProof(string cited, bool accepted)
+    {
+        var content = UpgradedOriginal();
+        var decision = Decision(TestMediaKinds.Production, Caps(true, true, true, Resident, "managed-current"), Profile(new("actual-gc-encoder", RomIsoDiscKind.GameCube)));
+        var capture = decision.Decide(Job, Demand(new MediaReconciliationSubject.LogicalRom(1), true), new MediaReconciliationFacts.Logical(content, ["gc"]))
+            .Value.ShouldBeOfType<MediaReconciliationDirective.Encode>().Capture;
+        if (cited == "older-build-proof")
+        {
+            // The planner's fallback when no proof is from the current decoder: an older build's proof must never be published as the creation source.
+            var source = capture.Sources.Inputs.OfType<MediaReconciliationInput.Logical>().Single();
+            var older = source.Graph.Verifications.Single(proof => proof.Decoder.Equals(new RomDecoderIdentity.Managed("older-original-inspector")));
+            var sources = new MediaReconciliationSources([new MediaReconciliationInput.Logical(source.Role, source.Path!, source.Graph, source.Output.Id, older.Id),
+                .. capture.Sources.Inputs.Where(input => input != source)], capture.Sources.Layout, capture.Sources.LogicalInspectionIds, capture.Sources.ReferenceFingerprint);
+            capture = new(capture.JobId, capture.RequestedVersion, sources, MediaReconciliationOperation.Encode, capture.Identity.Recipe, DeliveryFacts.Hash('c'),
+                capture.Identity.LimitsFingerprint, capture.Decoder, capture.KindId, capture.EncoderBuild, capture.DiscKind);
+        }
+        var inspection = content.Inspections.Single(row => row.InspectorBuild == (cited == "older-build-inspection" ? "older-original-inspector" : "original-inspector"));
+
+        decision.AcceptsEncoding(capture, Encoded(capture, content.Identity, inspection)).ShouldBe(accepted);
+    }
+
+    [Fact]
+    public async Task MeasuredRvzSource_OnlyOlderBuildInspections_InspectsThroughItsResidentDecoderBeforeEncoding()
+    {
+        var identity = DeliveryFacts.Identity(8192);
+        var container = new RomContainerFacts.Rvz(0x01000000, 1, 5, 18, 131072, false, identity.Size);
+        var proof = new RomRepresentationVerification(Guid.NewGuid(), DeliveryFacts.Hash('b'), 4096, new RomDecoderIdentity.Managed("managed-current"),
+            "complete-output/v1", "fixture-verifier", DateTimeOffset.UnixEpoch, [new(RomOutputSelector.Whole.Instance, identity)], container);
+        var graph = new RomRepresentationFacts(2, 2, DeliveryFacts.Hash('b'), 4096, container, RomReconstructionManifest.WholeFile.Instance,
+            [new(2, 1, RomOutputSelector.Whole.Instance, identity)], [proof], []);
+        var content = new RomContentDescriptor(1, 2, identity, "disc.rvz", [new(graph, 2, true, null, null)], [Inspection(identity, true, "older-original-inspector")], []);
+        var caps = Caps(true, true, true, Resident, "managed-current");
+        var profile = Profile(new("actual-gc-encoder", RomIsoDiscKind.GameCube));
+        var subject = new MediaReconciliationSubject.LogicalRom(1);
+
+        var first = await Planner(TestMediaKinds.Production, new MediaReconciliationFacts.Logical(content, ["gc"]), caps, profile).NextAsync(Job, Demand(subject, true));
+        var inspected = WithInspections(content, Inspection(identity, true, "original-inspector"));
+        var second = await Planner(TestMediaKinds.Production, new MediaReconciliationFacts.Logical(inspected, ["gc"]), caps, profile).NextAsync(Job, Demand(subject, true));
+
+        var inspect = first.Value.ShouldBeOfType<MediaReconciliationDirective.Inspect>();
+        inspect.Capture.Decoder.ShouldBe(new RomDecoderIdentity.Managed("managed-current"));
+        inspect.Source.Graph.ShouldBeSameAs(graph);
+        inspect.Source.VerificationId.ShouldBe(proof.Id);
+        second.Value.ShouldBeOfType<MediaReconciliationDirective.Encode>().Capture.Sources.LogicalInspectionIds.ShouldBe(inspected.Inspections.Select(row => row.Id), ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task PrescreenOnlyOriginal_StillSettlesKindIneligibleWithoutInspectingOrEncoding()
+    {
+        var original = DeliveryFacts.OriginalContent(1, 1, 8192);
+        var prescreen = Inspection(original.Identity, false, "identity-prescreen/v1", "identity-prescreen/v1");
+        var content = WithInspections(original, prescreen);
+        var profile = Profile(new("actual-gc-encoder", RomIsoDiscKind.GameCube));
+        var result = await Planner(TestMediaKinds.Production, new MediaReconciliationFacts.Logical(content, ["gc"]), Caps(true, true, true, Resident, "managed-current"), profile)
+            .NextAsync(Job, Demand(new MediaReconciliationSubject.LogicalRom(1), true));
+
+        result.Value.ShouldBeOfType<MediaReconciliationDirective.Settle>().Code.ShouldBe("kind-ineligible");
+        profile.DidNotReceive().Encoder(Arg.Any<string>());
+    }
+
+    [Theory]
     [InlineData(18, false)]
     [InlineData(19, true)]
     public async Task OriginalWithMeasuredRvz_ReinspectsOnlyWhenEncodingAndKeepsInspectionCaptureToOnePhysicalGraph(int level, bool canonical)
@@ -371,14 +477,10 @@ public sealed class MediaReconciliationPlanningTests
             new MediaReconciliationInput.Stored(MediaReconciliationSourceRole.Cue,"disc.cue",backing.Descriptors.Single().FileId,cue.Identity)], new MediaReconciliationLayout.Original(1, Guid.NewGuid(), 1, 1, "catalog", "disc.cue"), [], null);
         return new("ps1-cd-set", sources, archives, owner, align, null);
     }
-    private static RomContentDescriptor ObservedOriginal(bool gamecube, string decoderBuild)
+    private static RomContentDescriptor ObservedOriginal(bool gamecube, string decoderBuild, string? inspectorBuild = null)
     {
         var content = DeliveryFacts.OriginalContent(1, 1, 8192);
-        byte[] prefix = new byte[32];
-        if (gamecube)
-            BinaryPrimitives.WriteUInt32BigEndian(prefix.AsSpan(28), 0xc2339f3d);
-        var inspection = new RomLogicalInspection(Guid.NewGuid(), content.Identity, "logical/v1", "inspector", DateTimeOffset.UnixEpoch, prefix,
-            gamecube ? new RomNintendoLayoutFacts(0, 0, 0) : null);
+        var inspection = Inspection(content.Identity, gamecube, inspectorBuild ?? decoderBuild);
         var graph = content.Preferred.Facts;
         var prior = graph.Verifications.Single();
         var measured = new RomRepresentationVerification(Guid.NewGuid(), graph.ArtifactSha256, graph.ArtifactSize, new RomDecoderIdentity.Managed(decoderBuild),
@@ -387,4 +489,39 @@ public sealed class MediaReconciliationPlanningTests
             graph.Outputs, [prior, measured], graph.Descriptors);
         return new(content.RomId, content.OutputId, content.Identity, content.OriginalFilename, [new(retained, content.OutputId, true, content.Identity.Md5, content.Identity.Sha1)], [inspection], []);
     }
+    /// <summary>A worker upgrade: the older original inspector's proof and observation stay retained beside the current build's.</summary>
+    private static RomContentDescriptor UpgradedOriginal()
+    {
+        var content = ObservedOriginal(true, "older-original-inspector");
+        var graph = content.Preferred.Facts;
+        var older = graph.Verifications.Single(proof => proof.Decoder.Equals(new RomDecoderIdentity.Managed("older-original-inspector")));
+        var current = new RomRepresentationVerification(Guid.NewGuid(), graph.ArtifactSha256, graph.ArtifactSize, new RomDecoderIdentity.Managed("original-inspector"),
+            older.CheckedProfile, older.VerifierBuild, older.ObservedAt.AddTicks(1), older.Outputs, graph.Container, null, null);
+        var upgraded = new RomRepresentationFacts(graph.Id, graph.FileId, graph.ArtifactSha256, graph.ArtifactSize, graph.Container, graph.Manifest,
+            graph.Outputs, [.. graph.Verifications, current], graph.Descriptors);
+        return new(content.RomId, content.OutputId, content.Identity, content.OriginalFilename,
+            [new(upgraded, content.OutputId, true, content.Identity.Md5, content.Identity.Sha1)], [.. content.Inspections, Inspection(content.Identity, true, "original-inspector")], []);
+    }
+    private static MediaReconciliationEncoded.Whole Encoded(MediaReconciliationCapture capture, RomLogicalIdentity identity, RomLogicalInspection source)
+    {
+        var container = new RomContainerFacts.Rvz(0x01000000, 1, 5, 19, 131072, false, identity.Size);
+        var proof = new RomRepresentationVerification(Guid.NewGuid(), DeliveryFacts.Hash('e'), 4096, capture.Decoder, "complete-output/v1", "delivery-fixture-verifier",
+            DeliveryFacts.ObservedAt, [new(RomOutputSelector.Whole.Instance, identity)], container, null, null);
+        var artifact = Substitute.For<ITempFile>();
+        artifact.FileSha256.Returns(proof.ArtifactSha256);
+        artifact.FileSize.Returns(proof.ArtifactSize);
+        var measured = new RomMediaVerificationMeasurement.Whole(new(container, RomReconstructionManifest.WholeFile.Instance, proof), source,
+            new(proof.ArtifactSha256, DeliveryFacts.Md5Value('e'), DeliveryFacts.Short('e'), proof.ArtifactSize));
+        return new(artifact, source, new(identity.Sha256, identity.Md5, identity.Sha1, identity.Size), measured, capture.Identity.Recipe!, capture.EncoderBuild!, null,
+            DeliveryFacts.ObservedAt);
+    }
+    private static RomLogicalInspection Inspection(RomLogicalIdentity identity, bool gamecube, string inspectorBuild, string profile = "logical/v1")
+    {
+        byte[] prefix = new byte[32];
+        if (gamecube)
+            BinaryPrimitives.WriteUInt32BigEndian(prefix.AsSpan(28), 0xc2339f3d);
+        return new(Guid.NewGuid(), identity, profile, inspectorBuild, DateTimeOffset.UnixEpoch, prefix, gamecube ? new RomNintendoLayoutFacts(0, 0, 0) : null);
+    }
+    private static RomContentDescriptor WithInspections(RomContentDescriptor content, params RomLogicalInspection[] added) =>
+        new(content.RomId, content.OutputId, content.Identity, content.OriginalFilename, content.Artifacts, [.. content.Inspections, .. added], content.References);
 }

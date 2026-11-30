@@ -1243,12 +1243,13 @@ internal static class ConvergedReadChecks
     private sealed class CountingResolver(ConsumerVfsContentResolver inner, ReadState state, IHttpContextAccessor accessor)
         : IConsumerVfsContentResolver
     {
-        public Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default)
+        public Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default,
+            RomReadDemand demand = RomReadDemand.Interactive)
         {
             Interlocked.Increment(ref state.ResolverOpens);
             if (Marked(accessor))
                 Interlocked.Increment(ref state.MetadataResolverOpens);
-            return inner.OpenAsync(file, ct);
+            return inner.OpenAsync(file, ct, demand);
         }
     }
 

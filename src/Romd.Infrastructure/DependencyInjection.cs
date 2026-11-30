@@ -379,7 +379,7 @@ public static class DependencyInjection
         services.AddScoped<IMediaReconciliationPlanning, MediaReconciliationPlanning>();
         services.AddScoped<IRomOriginalMediaInspection, RomOriginalMediaInspection>();
         services.AddScoped<RomWholeReconciliationEncoding>(sp => new(sp.GetRequiredService<IAggregateTempFileFactory>(), sp.GetRequiredService<IFileStorageService>(),
-            sp.GetRequiredService<MediaProcessingRuntime>(), sp.GetRequiredService<MediaProcessingOptions>(), sp.GetRequiredService<IRomOriginalMediaIdentifier>(),
+            sp.GetRequiredService<MediaProcessingRuntime>(), sp.GetRequiredService<MediaProcessingOptions>(), sp.GetRequiredService<IRomRetainedLogicalInspectionReader>(),
             () => sp.GetRequiredService<RvzVerifier>(), () => sp.GetRequiredService<ChdVerifier>(), () => sp.GetRequiredService<ChdArtifactEncoder>(),
             sp.GetRequiredService<IMediaReconciliationMediaProfile>(), sp.GetRequiredService<TimeProvider>()));
         services.AddScoped<RomCdReconciliationEncoding>();
@@ -1106,6 +1106,7 @@ public static class DependencyInjection
         services.AddScoped<ITitleAggregateReader>(sp => sp.GetRequiredService<TitleRepository>());
         services.AddScoped<ITitleMetadataStore>(sp => sp.GetRequiredService<TitleRepository>());
         services.AddScoped<ITitleRowLock>(sp => sp.GetRequiredService<TitleRepository>());
+        services.AddScoped<ITitleEnrichmentLock, TitleEnrichmentLock>();
         services.AddScoped<ITitleMediaStore>(sp => sp.GetRequiredService<TitleRepository>());
         services.AddScoped<ITitleMergeStore>(sp => sp.GetRequiredService<TitleRepository>());
         services.AddScoped<ITitleLookupNameStore, TitleLookupNameStore>();

@@ -50,7 +50,7 @@ public sealed class ConsumerVfsEndpointTests
     public async Task Get_NativeReadAdmissionFull_Returns503AndClearsFileHeaders_HeadRemainsAvailable()
     {
         var content = Substitute.For<IConsumerVfsContentResolver>();
-        content.OpenAsync(Arg.Any<ConsumerVfsFile>(), Arg.Any<CancellationToken>())
+        content.OpenAsync(Arg.Any<ConsumerVfsFile>(), Arg.Any<CancellationToken>(), Arg.Any<RomReadDemand>())
             .Returns(Task.FromException<Stream?>(new Romd.Application.Common.Content.ResourceCapacityException("native capacity")));
         await using var host = await Harness.Start(content: content);
         using var response = await host.Client.GetAsync(host.FileUrl);
@@ -136,7 +136,7 @@ public sealed class ConsumerVfsEndpointTests
     public async Task Get_StorageIntegrityFailure_ReturnsServerError()
     {
         var resolver = Substitute.For<IConsumerVfsContentResolver>();
-        resolver.OpenAsync(Arg.Any<ConsumerVfsFile>(), Arg.Any<CancellationToken>())
+        resolver.OpenAsync(Arg.Any<ConsumerVfsFile>(), Arg.Any<CancellationToken>(), Arg.Any<RomReadDemand>())
             .Returns<Stream?>(_ => throw new InvalidDataException("Stored length mismatch"));
         await using var host = await Harness.Start(content: resolver);
         using var response = await host.Client.GetAsync(host.FileUrl);
@@ -469,7 +469,8 @@ public sealed class ConsumerVfsEndpointTests
             return Task.FromResult<AuthenticatedVfsConnection?>(new(userId, connectionId, (VfsFormat)Volatile.Read(ref selection)));
         });
         var resolver = Substitute.For<IConsumerVfsContentResolver>();
-        resolver.OpenAsync(files.Original, Arg.Any<CancellationToken>()).Returns(_ => new MemoryStream(files.OriginalBytes));
+        resolver.OpenAsync(files.Original, Arg.Any<CancellationToken>(), Arg.Any<RomReadDemand>())
+            .Returns(_ => new MemoryStream(files.OriginalBytes));
         await using var host = await Harness.Start(connections: connections, content: resolver);
         ConfigureFormatRepository(host, files.Original, files.Stored);
         UseBasic(host, username);
@@ -492,7 +493,7 @@ public sealed class ConsumerVfsEndpointTests
         checks.ShouldBe(2);
         await host.Repository.Received(1).GetFileAsync(Arg.Any<ConsumerLibraryScope>(), 1, files.Original.RelativePath,
             Arg.Any<CancellationToken>(), VfsFormat.Original);
-        await resolver.Received(1).OpenAsync(files.Original, Arg.Any<CancellationToken>());
+        await resolver.Received(1).OpenAsync(files.Original, Arg.Any<CancellationToken>(), RomReadDemand.Bulk);
         using var oldStored = await host.Client.GetAsync(FormatUrl(host, files.Stored));
         oldStored.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         resolver.ReceivedCalls().Count().ShouldBe(1);
@@ -529,8 +530,9 @@ public sealed class ConsumerVfsEndpointTests
         var roms = Substitute.For<IRomContentReader>();
         var native = new ConsumerVfsContentResolver(cas, roms);
         var resolver = Substitute.For<IConsumerVfsContentResolver>();
-        resolver.OpenAsync(Arg.Any<ConsumerVfsFile>(), Arg.Any<CancellationToken>())
-            .Returns(call => native.OpenAsync(call.ArgAt<ConsumerVfsFile>(0), call.ArgAt<CancellationToken>(1)));
+        resolver.OpenAsync(Arg.Any<ConsumerVfsFile>(), Arg.Any<CancellationToken>(), Arg.Any<RomReadDemand>())
+            .Returns(call => native.OpenAsync(call.ArgAt<ConsumerVfsFile>(0), call.ArgAt<CancellationToken>(1),
+                call.ArgAt<RomReadDemand>(2)));
         await using var host = await Harness.Start(connections: connections, content: resolver);
         ConfigureFormatRepository(host, files.Original, files.Stored);
         UseBasic(host, username);
@@ -612,7 +614,7 @@ public sealed class ConsumerVfsEndpointTests
                 .Returns<Task<IRandomAccessContent>>(_ => throw new ResourceCapacityException("decoder full"));
         else
             decoder.DecodeAsync(RomRepresentationEncoding.Identity, Arg.Any<IRandomAccessContent>(),
-                Arg.Any<CancellationToken>(), Arg.Any<Sha256?>(), Arg.Any<TimeSpan?>())
+                Arg.Any<CancellationToken>(), Arg.Any<Sha256?>(), Arg.Any<TimeSpan?>(), Arg.Any<RomReadDemand>())
                 .Returns(call => call.ArgAt<IRandomAccessContent>(1));
         var resolver = new ConsumerVfsContentResolver(cas, new RomContentReader(catalog, cas, decoder,
             new ManagedMediaTestAdmission("vfs-fixture-managed/v1")));
@@ -641,6 +643,118 @@ public sealed class ConsumerVfsEndpointTests
             decoder.ReceivedCalls().ShouldBeEmpty();
             await cas.DidNotReceive().OpenRandomAccessAsync(StorageKey.FromHash(files.Original.Sha256), Arg.Any<CancellationToken>());
         }
+        else
+        {
+            // The whole representation is a bulk decode; a bounded range stays interactive.
+            await decoder.Received(1).DecodeAsync(RomRepresentationEncoding.Identity, Arg.Any<IRandomAccessContent>(),
+                Arg.Any<CancellationToken>(), Arg.Any<Sha256?>(), Arg.Any<TimeSpan?>(), RomReadDemand.Bulk);
+            await decoder.Received(1).DecodeAsync(RomRepresentationEncoding.Identity, Arg.Any<IRandomAccessContent>(),
+                Arg.Any<CancellationToken>(), Arg.Any<Sha256?>(), Arg.Any<TimeSpan?>(), RomReadDemand.Interactive);
+        }
+    }
+
+    [Fact]
+    public async Task Get_WholeFileDecodesHeldBySlowClients_ServeRangePromptlyAndRefuseTransferOverBulkCap()
+    {
+        byte[] logical = Enumerable.Range(0, 1 << 20).Select(value => (byte)value).ToArray();
+        byte[] stored = Enumerable.Range(0, 20).Select(value => (byte)(value + 200)).ToArray();
+        var identity = MediaFactFixtures.Identity(logical);
+        var artifact = Sha256.FromSpan(System.Security.Cryptography.SHA256.HashData(stored));
+        var binding = new RomManagedReadBinding(12, 22, Guid.Parse("4bfef8cc-6d78-4ff0-bf78-9444745cc396"), "vfs-fixture-managed/v1");
+        var container = MediaFactFixtures.Rvz(identity.Size, 1, 5, 19, 131072, false);
+        var proof = MediaFactFixtures.WholeMeasurement(binding.MeasurementId, artifact, stored.Length, identity, container,
+            new RomDecoderIdentity.Managed(binding.DecoderBuild), "logical-sha256/v1", "vfs-fixture-verifier/v1",
+            DateTimeOffset.UnixEpoch, null, null);
+        var rvz = MediaDeliveryFactFixtures.MeasuredWhole(binding.RepresentationId, 2, binding.OutputId, 1, true,
+            container, proof, null, null);
+        var catalog = Substitute.For<IRomContentCatalog>();
+        catalog.FindByRomIdAsync(1, Arg.Any<CancellationToken>())
+            .Returns(new RomContentDescriptor(1, binding.OutputId, identity, "disc.iso", [rvz], [], []));
+        var cas = Substitute.For<IContentAddressableStore>();
+        int artifactOpens = 0;
+        cas.OpenRandomAccessAsync(StorageKey.FromHash(artifact), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            Interlocked.Increment(ref artifactOpens);
+            return new BytesContent(stored);
+        });
+        var adapter = new DecodedRvzAdapter(logical);
+        await using var decoder = new RomRepresentationDecoder(new RomMediaAdapterRegistry(adapter), new ReadDecoderOptions());
+        var resolver = new ConsumerVfsContentResolver(cas, new RomContentReader(catalog, cas, decoder,
+            new ManagedMediaTestAdmission(binding.DecoderBuild)));
+        var target = new RomDeliveryTarget(1, 2, RomDeliveryFormat.Original, "game.iso", identity.Sha256, identity.Size,
+            identity.Sha256, identity.Size, artifact, stored.Length, RomRepresentationEncoding.Rvz, identity.Md5, identity.Sha1, binding);
+        var file = new ConsumerVfsFile("100% # game.bin", identity.Sha256, identity.Size, identity.Md5, identity.Sha1, Target: target);
+        await using var host = await Harness.Start(content: resolver, file: file, capacity: 8, perUser: 4);
+        var held = new List<HttpResponseMessage>();
+        Task<HttpResponseMessage>? overCap = null;
+        try
+        {
+            // Unread bodies stall at the response back-pressure limit, so each transfer keeps its decoder slot.
+            for (int index = 0; index < 3; index++)
+            {
+                held.Add(await host.Client.SendAsync(new HttpRequestMessage(HttpMethod.Get, host.FileUrl),
+                    HttpCompletionOption.ResponseHeadersRead));
+                held[^1].StatusCode.ShouldBe(HttpStatusCode.OK);
+            }
+            long overCapStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            overCap = host.Client.SendAsync(new HttpRequestMessage(HttpMethod.Get, host.FileUrl), HttpCompletionOption.ResponseHeadersRead);
+            // The artifact snapshot opens just before decoder admission, so a fourth open means that transfer is waiting.
+            using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+                while (Volatile.Read(ref artifactOpens) < 4)
+                    await Task.Delay(10, deadline.Token);
+
+            using var range = new HttpRequestMessage(HttpMethod.Get, host.FileUrl);
+            range.Headers.Range = new(4096, 4111);
+            range.Headers.Add(TestAuthHandler.UserIdHeader, Guid.NewGuid().ToString());
+            long rangeStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            using var partial = await host.Client.SendAsync(range);
+            System.Diagnostics.Stopwatch.GetElapsedTime(rangeStarted).ShouldBeLessThan(TimeSpan.FromSeconds(1));
+            partial.StatusCode.ShouldBe(HttpStatusCode.PartialContent);
+            (await partial.Content.ReadAsByteArrayAsync()).ShouldBe(logical[4096..4112]);
+            overCap.IsCompleted.ShouldBeFalse("a waiting whole-file transfer never queues ahead of a range read");
+
+            using var refused = await overCap;
+            refused.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+            refused.Headers.RetryAfter.ShouldNotBeNull().Delta.ShouldBe(TimeSpan.FromSeconds(15));
+            refused.Content.Headers.ContentRange.ShouldBeNull();
+            System.Diagnostics.Stopwatch.GetElapsedTime(overCapStarted).ShouldBeGreaterThan(TimeSpan.FromSeconds(4));
+            adapter.Opened.ShouldBe(4);
+        }
+        finally
+        {
+            foreach (var response in held)
+                response.Dispose();
+            if (overCap is not null)
+                (await overCap).Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData(null, null, HttpStatusCode.OK, RomReadDemand.Bulk)]
+    [InlineData("bytes=0-", null, HttpStatusCode.PartialContent, RomReadDemand.Bulk)]
+    [InlineData("bytes=0-201326591", null, HttpStatusCode.PartialContent, RomReadDemand.Bulk)]
+    [InlineData("bytes=-201326592", null, HttpStatusCode.PartialContent, RomReadDemand.Bulk)]
+    [InlineData("bytes=0-1,4-5", null, HttpStatusCode.OK, RomReadDemand.Bulk)]
+    [InlineData("bytes=3-7", "different", HttpStatusCode.OK, RomReadDemand.Bulk)]
+    [InlineData("bytes=3-7", "match", HttpStatusCode.PartialContent, RomReadDemand.Interactive)]
+    [InlineData("bytes=0-134217727", null, HttpStatusCode.PartialContent, RomReadDemand.Interactive)]
+    [InlineData("bytes=1-", null, HttpStatusCode.PartialContent, RomReadDemand.Interactive)]
+    [InlineData("bytes=0-201326590", null, HttpStatusCode.PartialContent, RomReadDemand.Interactive)]
+    public async Task Get_ServedCoverage_OpensBulkOnlyWhenEveryByteIsServed(string? range, string? ifRange,
+        HttpStatusCode status, RomReadDemand demand)
+    {
+        var file = new ConsumerVfsFile("100% # game.bin", Sha256.Parse(new string('a', 64)), 192L << 20);
+        var resolver = new DemandResolver();
+        await using var host = await Harness.Start(content: resolver, file: file);
+        using var request = new HttpRequestMessage(HttpMethod.Get, host.FileUrl);
+        if (range is not null)
+            request.Headers.TryAddWithoutValidation("Range", range);
+        if (ifRange is not null)
+            request.Headers.TryAddWithoutValidation("If-Range", ifRange == "match" ? $"\"{file.Sha256}\"" : "\"different\"");
+        // Only the headers matter here; disposing the unread body aborts the transfer.
+        using var response = await host.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        response.StatusCode.ShouldBe(status);
+        resolver.Demands.ShouldBe([demand]);
     }
 
     [Fact]
@@ -1175,7 +1289,8 @@ public sealed class ConsumerVfsEndpointTests
         public byte[] Bytes { get; } = Enumerable.Range(0, 256).Select(value => (byte)value).ToArray();
         public int Opened { get; private set; }
         public TrackingStream? Last { get; private set; }
-        public Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default)
+        public Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default,
+            RomReadDemand demand = RomReadDemand.Interactive)
         {
             Opened++;
             Last = new(Bytes);
@@ -1199,6 +1314,61 @@ public sealed class ConsumerVfsEndpointTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
+    /// <summary>Stands in for the RVZ reader behind the production decoder admission; every open yields the decoded bytes.</summary>
+    private sealed class DecodedRvzAdapter(byte[] decoded) : IRomMediaAdapter
+    {
+        private int _opened;
+        public int Opened => Volatile.Read(ref _opened);
+        public RomRepresentationEncoding Encoding => RomRepresentationEncoding.Rvz;
+        public bool ReusesIdleImages => false;
+
+        public ValueTask<IRandomAccessContent> OpenAsync(RomArtifactSource source, RomMediaOpenContext context,
+            Romd.Media.MediaBlockCache cache, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _opened);
+            return ValueTask.FromResult<IRandomAccessContent>(new BytesContent(decoded));
+        }
+    }
+
+    private sealed class DemandResolver : IConsumerVfsContentResolver
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<RomReadDemand> _demands = new();
+        public IReadOnlyList<RomReadDemand> Demands => _demands.ToArray();
+        public Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default,
+            RomReadDemand demand = RomReadDemand.Interactive)
+        {
+            _demands.Enqueue(demand);
+            return Task.FromResult<Stream?>(new ZeroStream(file.Length));
+        }
+    }
+
+    /// <summary>A seekable stream of zero bytes, so large logical lengths need no backing buffer.</summary>
+    private sealed class ZeroStream(long length) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => true;
+        public override bool CanWrite => false;
+        public override long Length => length;
+        public override long Position { get; set; }
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override int Read(Span<byte> buffer)
+        {
+            int read = (int)Math.Clamp(length - Position, 0, buffer.Length);
+            buffer[..read].Clear();
+            Position += read;
+            return read;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => Position = origin switch
+        {
+            SeekOrigin.Begin => offset,
+            SeekOrigin.Current => Position + offset,
+            _ => length + offset
+        };
+        public override void Flush() { }
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private sealed class ConcurrentResolver : IConsumerVfsContentResolver
     {
         public byte[] Bytes { get; } = Enumerable.Range(0, 256).Select(value => (byte)value).ToArray();
@@ -1207,7 +1377,8 @@ public sealed class ConsumerVfsEndpointTests
         public TaskCompletionSource Release { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int Active, Opened, Peak;
 
-        public Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default)
+        public Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default,
+            RomReadDemand demand = RomReadDemand.Interactive)
         {
             Interlocked.Increment(ref Opened);
             int active = Interlocked.Increment(ref Active);
@@ -1251,8 +1422,8 @@ public sealed class ConsumerVfsEndpointTests
         private bool SendPrefix => sendPrefix;
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default) =>
-            Task.FromResult<Stream?>(new BlockingStream(this));
+        public Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default,
+            RomReadDemand demand = RomReadDemand.Interactive) => Task.FromResult<Stream?>(new BlockingStream(this));
 
         private sealed class BlockingStream(BlockingResolver owner) : MemoryStream(new byte[256])
         {

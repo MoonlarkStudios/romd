@@ -255,17 +255,26 @@ public sealed class ScenarioRunner
 
         foreach (var command in captured)
         {
-            string text = command.Text.Trim();
-            if (IsNonPlannable(text) || !seen.Add(text) || plans.Count >= maxPlans)
+            foreach (string text in Statements(command.Text))
             {
-                continue;
-            }
+                if (IsNonPlannable(text) || !seen.Add(text) || plans.Count >= maxPlans)
+                {
+                    continue;
+                }
 
-            plans.Add(await ExplainSingleAsync(connection, command, cancellationToken));
+                plans.Add(await ExplainSingleAsync(connection, command with { Text = text }, cancellationToken));
+            }
         }
 
         return plans;
     }
+
+    /// <summary>
+    ///     Splits a multi-statement command (EF batches, the media fact graph) into the statements EXPLAIN plans one at
+    ///     a time. EF and the fact reader end each statement with a terminator at the end of a line.
+    /// </summary>
+    public static IEnumerable<string> Statements(string commandText) =>
+        Regex.Split(commandText, @";[ \t]*\r?\n").Select(statement => statement.Trim().TrimEnd(';').TrimEnd()).Where(statement => statement.Length > 0);
 
     private static bool IsNonPlannable(string sql) =>
         sql.StartsWith("SET ", StringComparison.OrdinalIgnoreCase) ||

@@ -18,6 +18,7 @@ using Romd.Domain.Catalog;
 using Romd.Domain.Jobs;
 using Romd.Domain.Source.Platform;
 using Romd.Infrastructure.Jobs.Executors;
+using Romd.Infrastructure.Tests.Enrichment.Helpers;
 using Shouldly;
 using Xunit;
 
@@ -55,15 +56,28 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
     private static IReadOnlyList<EnrichmentCandidate> Candidates(IEnumerable<Title> titles, params int[] ownedIds) =>
         titles.Select(title => new EnrichmentCandidate(title.Id, title.Name, ownedIds.Contains(title.Id))).ToList();
 
+    /// <summary>Selects regular candidates and the held titles, whatever their status, from the titles' live state.</summary>
+    private void SelectCandidatesLikeTheDatabase(IReadOnlyList<Title> titles) =>
+        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(call => titles
+                .Where(title => title.EnrichmentStatus is EnrichmentStatus.None or EnrichmentStatus.Pending or EnrichmentStatus.LowConfidence
+                    || call.ArgAt<IReadOnlyCollection<int>>(2).Contains(title.Id))
+                .Select(title => new EnrichmentCandidate(title.Id, title.Name, false, title.LastEnrichedAt,
+                    title.EnrichmentStatus == EnrichmentStatus.Failed))
+                .ToList());
+
     private readonly IAutomaticArtworkService _artwork = Substitute.For<IAutomaticArtworkService>();
 
     private BulkEnrichmentJobExecutor CreateExecutor(
         ITitleAggregateReader? aggregates = null, ITitleMetadataStore? metadata = null,
-        IAutomaticArtworkService? artwork = null)
+        IAutomaticArtworkService? artwork = null, ITitleEnrichmentLock? enrichmentLock = null)
     {
         var services = new ServiceCollection()
             .AddScoped(_ => new BulkEnrichmentTitleProcessor(
-                aggregates ?? _titleRepoAggregates, metadata ?? _titleRepo, _titleLock, _platformRepo,
+                aggregates ?? _titleRepoAggregates, metadata ?? _titleRepo, _titleLock,
+                enrichmentLock ?? new UncontendedTitleEnrichmentLock(),
+                Substitute.For<IEnrichmentJobRepository>(), _platformRepo,
                 _fileStorage, Substitute.For<IUnitOfWork>(), _notifier, _materializationService, Options.Create(_options),
                 NullLogger<BulkEnrichmentTitleProcessor>.Instance, artwork ?? _artwork, clock: TimeProvider.System))
             .BuildServiceProvider();
@@ -144,7 +158,7 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
         var titleB = CreateTitle(2, "Beta");
         var titleC = CreateTitle(3, "Charlie");
 
-        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
             .Returns(Candidates([titleA, titleB, titleC], 2, 3));
 
         // Return full aggregates on GetAggregateAsync
@@ -184,7 +198,7 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
         _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(platform);
 
         var titleA = CreateTitle(1, "Alpha");
-        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
             .Returns(Candidates([titleA]));
 
         // Simulate race condition: title already completed by another job
@@ -217,7 +231,7 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
         var titles = Enumerable.Range(1, 5)
             .Select(i => CreateTitle(i, $"Title{i}"))
             .ToList();
-        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
             .Returns(Candidates(titles));
 
         foreach (var t in titles)
@@ -268,7 +282,7 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
 
         var titleA = CreateTitle(1, "Alpha");
         var titleB = CreateTitle(2, "Beta");
-        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
             .Returns(Candidates([titleA, titleB]));
 
         _titleRepoAggregates.GetAggregateAsync(1, Arg.Any<CancellationToken>()).Returns(CreateTitle(1, "Alpha"));
@@ -325,7 +339,7 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
         _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(platform);
 
         var titleA = CreateTitle(1, "Alpha");
-        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
             .Returns(Candidates([titleA]));
 
         _titleRepoAggregates.GetAggregateAsync(1, Arg.Any<CancellationToken>()).Returns(CreateTitle(1, "Alpha"));
@@ -352,7 +366,7 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
         _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(platform);
 
         var titleA = CreateTitle(1, "Alpha");
-        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
             .Returns(Candidates([titleA]));
 
         _titleRepoAggregates.GetAggregateAsync(1, Arg.Any<CancellationToken>()).Returns(CreateTitle(1, "Alpha"));
@@ -380,7 +394,7 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
         var titles = Enumerable.Range(1, 3)
             .Select(i => CreateTitle(i, $"Title{i}"))
             .ToList();
-        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
             .Returns(Candidates(titles));
 
         foreach (var t in titles)
@@ -416,6 +430,7 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
         _enrichmentStatus.GetCandidatesAsync(
                 10,
                 Arg.Any<EnrichmentScope>(),
+                Arg.Any<IReadOnlyCollection<int>>(),
                 Arg.Any<CancellationToken>())
             .Returns(Candidates([title]));
         _titleRepoAggregates.GetAggregateAsync(1, Arg.Any<CancellationToken>()).Returns(title);
@@ -459,7 +474,7 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
         const int titleCount = windowSize * 3 + 1;
         var references = new Dictionary<int, WeakReference<Title>>();
         _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
-        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
             .Returns(Enumerable.Range(1, titleCount)
                 .Select(id => new EnrichmentCandidate(id, $"Title{id:D4}", false)).ToList());
         int checkedWindows = 0;
@@ -486,10 +501,189 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_StaleSnapshotFollowUpReadFails_RecordsTheOriginalConflict()
+    {
+        var title = CreateTitle(1, "Alpha");
+        _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
+        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
+            .Returns(Candidates([title]));
+        _titleRepoAggregates.GetAggregateAsync(1, Arg.Any<CancellationToken>())
+            .Returns(_ => title, _ => throw new IOException("Follow-up read failed"));
+        var conflict = new PersistenceConflictException(new InvalidOperationException("Revision changed"));
+        _titleRepo.ApplyEnrichmentStagedAsync(Arg.Any<Title>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(conflict));
+        SetupStreamOrchestratorDefault(OrchestrationResult.NotFound);
+        var job = CreateJob();
+
+        await CreateExecutor().ExecuteAsync(job, CreateJobContext());
+
+        job.FailedCount.ShouldBe(1);
+        job.Errors.ShouldHaveSingleItem().Message.ShouldBe(conflict.Message);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_HeldItemDefersTheRun_NextAttemptSendsOnlyUnresolvedTitlesWithinTheTotal()
+    {
+        var resolvedFirst = CreateTitle(1, "Alpha");
+        var held = CreateTitle(2, "Beta");
+        Title[] titles = [resolvedFirst, held];
+        _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
+        // Selection still returns a title this run marked LowConfidence, as the database does.
+        SelectCandidatesLikeTheDatabase(titles);
+        _titleRepoAggregates.GetAggregateAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => titles.Single(title => title.Id == call.ArgAt<int>(0)));
+        var sent = new List<int>();
+        SetupStreamOrchestrator(items =>
+        {
+            sent.AddRange(items.Select(item => item.Item1.Id));
+            return items.ToDictionary(item => item.Item1.Id, _ => OrchestrationResult.Found(0.3f));
+        });
+        var enrichmentLock = new SingleHeldTitleEnrichmentLock(held.Id);
+        var executor = CreateExecutor(enrichmentLock: enrichmentLock);
+        var job = CreateJob();
+
+        var firstAttempt = CreateJobContext();
+        await executor.ExecuteAsync(job, firstAttempt);
+        firstAttempt.DeferredUntil.ShouldNotBeNull();
+        resolvedFirst.EnrichmentStatus.ShouldBe(EnrichmentStatus.LowConfidence);
+        job.ProcessedCount.ShouldBe(1);
+        job.UnresolvedTitleIds.ShouldBe([held.Id]);
+
+        enrichmentLock.Release();
+        var secondAttempt = CreateJobContext();
+        await executor.ExecuteAsync(job, secondAttempt);
+
+        secondAttempt.DeferredUntil.ShouldBeNull();
+        sent.ShouldBe([1, 2, 2, 2]);
+        job.UnresolvedTitleIds.ShouldBeEmpty();
+        job.TotalTitles.ShouldBe(2);
+        job.ProcessedCount.ShouldBe(2);
+        job.EnrichedCount.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_HeldItemThenArtworkDeferral_NextAttemptSendsTheHeldTitleAfterItFailed()
+    {
+        var held = CreateTitle(1, "Alpha");
+        var deferring = CreateTitle(2, "Beta");
+        Title[] titles = [held, deferring];
+        _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
+        SelectCandidatesLikeTheDatabase(titles);
+        _titleRepoAggregates.GetAggregateAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => titles.Single(title => title.Id == call.ArgAt<int>(0)));
+        var sent = new List<int>();
+        SetupStreamOrchestrator(items =>
+        {
+            sent.AddRange(items.Select(item => item.Item1.Id));
+            return items.ToDictionary(item => item.Item1.Id, _ => OrchestrationResult.Found(0.3f));
+        });
+        bool deferArtwork = true;
+        _artwork.FillAsync(Arg.Any<Title>(), Arg.Any<Platform>(), Arg.Any<JobContext>(),
+                Arg.Any<CancellationToken>(), Arg.Any<IReadOnlyList<ProviderArtworkResult>?>())
+            .Returns(call =>
+            {
+                if (deferArtwork && call.ArgAt<Title>(0).Id == deferring.Id)
+                    call.ArgAt<JobContext>(2).RequestDeferral(DateTimeOffset.UtcNow.AddMinutes(1));
+                return Task.CompletedTask;
+            });
+        var enrichmentLock = new SingleHeldTitleEnrichmentLock(held.Id);
+        var executor = CreateExecutor(enrichmentLock: enrichmentLock);
+        var job = CreateJob();
+
+        var firstAttempt = CreateJobContext();
+        await executor.ExecuteAsync(job, firstAttempt);
+        firstAttempt.DeferredUntil.ShouldNotBeNull();
+        job.UnresolvedTitleIds.ShouldBe([held.Id]);
+
+        held.MarkEnrichmentFailed(DateTimeOffset.UtcNow);
+        enrichmentLock.Release();
+        deferArtwork = false;
+        sent.Clear();
+        var secondAttempt = CreateJobContext();
+        await executor.ExecuteAsync(job, secondAttempt);
+
+        secondAttempt.DeferredUntil.ShouldBeNull();
+        sent.ShouldBe([1, 2]);
+        held.EnrichmentStatus.ShouldBe(EnrichmentStatus.LowConfidence);
+        job.UnresolvedTitleIds.ShouldBeEmpty();
+        job.TotalTitles.ShouldBe(2);
+        job.ProcessedCount.ShouldBe(2);
+        job.EnrichedCount.ShouldBe(2);
+        job.FailedCount.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_HeldTitleGetsNewerResultFromSingleTitleJob_NextAttemptReleasesItWithoutSending()
+    {
+        var held = CreateTitle(1, "Alpha");
+        Title[] titles = [held];
+        _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
+        SelectCandidatesLikeTheDatabase(titles);
+        _titleRepoAggregates.GetAggregateAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => titles.Single(title => title.Id == call.ArgAt<int>(0)));
+        var sent = new List<int>();
+        SetupStreamOrchestrator(items =>
+        {
+            sent.AddRange(items.Select(item => item.Item1.Id));
+            return items.ToDictionary(item => item.Item1.Id, _ => OrchestrationResult.Found(0.3f));
+        });
+        var enrichmentLock = new SingleHeldTitleEnrichmentLock(held.Id);
+        var executor = CreateExecutor(enrichmentLock: enrichmentLock);
+        var job = CreateJob();
+
+        var firstAttempt = CreateJobContext();
+        await executor.ExecuteAsync(job, firstAttempt);
+        firstAttempt.DeferredUntil.ShouldNotBeNull();
+        job.UnresolvedTitleIds.ShouldBe([held.Id]);
+
+        // The single-title job holding the title commits a LowConfidence result after the run started.
+        held.MarkEnrichmentLowConfidence(DateTimeOffset.UtcNow);
+        enrichmentLock.Release();
+        sent.Clear();
+        var secondAttempt = CreateJobContext();
+        await executor.ExecuteAsync(job, secondAttempt);
+
+        secondAttempt.DeferredUntil.ShouldBeNull();
+        sent.ShouldBeEmpty();
+        job.UnresolvedTitleIds.ShouldBeEmpty();
+        job.TotalTitles.ShouldBe(0);
+        job.ProcessedCount.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_HeldTitleChangesAfterCandidateRead_RetriesOnlyTheFailedAttempt(bool interactiveFailed)
+    {
+        var held = CreateTitle(1, "Alpha");
+        var job = CreateJob();
+        job.HoldUnresolved([held.Id]);
+        var committedAt = job.StartedAt.ShouldNotBeNull().AddTicks(1);
+        _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
+        SelectCandidatesLikeTheDatabase([held]);
+        _titleRepoAggregates.GetAggregateAsync(held.Id, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            if (interactiveFailed)
+                held.MarkEnrichmentFailed(committedAt);
+            else
+                held.MarkEnrichmentLowConfidence(committedAt);
+            return held;
+        });
+        SetupStreamOrchestratorDefault(OrchestrationResult.NotFound);
+
+        await CreateExecutor().ExecuteAsync(job, CreateJobContext());
+
+        held.EnrichmentStatus.ShouldBe(interactiveFailed ? EnrichmentStatus.NotFound : EnrichmentStatus.LowConfidence);
+        job.NotFoundCount.ShouldBe(interactiveFailed ? 1 : 0);
+        job.SkippedCount.ShouldBe(interactiveFailed ? 0 : 1);
+        job.UnresolvedTitleIds.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task ExecuteAsync_ReplacementMedia_UsesOriginalSnapshotAfterReload()
     {
         _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
-        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
             .Returns([new EnrichmentCandidate(1, "Alpha", false)]);
         var original = CreateTitle(1, "Alpha");
         original.AddMedia(TitleMedia.CreateNew(1, MediaType.Cover, 11, "provider", "image/png", createdAt: DateTimeOffset.UnixEpoch));
@@ -516,7 +710,7 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
     {
         using var cancellation = new CancellationTokenSource();
         _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
-        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
             .Returns([new EnrichmentCandidate(1, "Alpha", false), new EnrichmentCandidate(2, "Beta", false)]);
         _titleRepoAggregates.GetAggregateAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(call => CreateTitle(call.ArgAt<int>(0), $"Title{call.ArgAt<int>(0)}"));
@@ -611,6 +805,20 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
         while (ids.Count < EnrichmentOrchestrator.StreamWindowSize && await input.MoveNextAsync())
             ids.Add(input.Current.Title.Id);
         return ids;
+    }
+
+    /// <summary>Holds one title for another enrichment writer until released.</summary>
+    private sealed class SingleHeldTitleEnrichmentLock(int heldTitleId) : ITitleEnrichmentLock
+    {
+        private bool _released;
+
+        public void Release() => _released = true;
+
+        public Task<IAsyncDisposable?> TryAcquireSessionAsync(int titleId, TimeSpan wait,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<bool> TryLockInTransactionAsync(int titleId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(_released || titleId != heldTitleId);
     }
 
     private sealed class TransientTitleReader(Dictionary<int, WeakReference<Title>> references) : ITitleAggregateReader

@@ -61,6 +61,11 @@ public sealed class CatalogMemoryHarnessTests
     }
 
     [Fact]
+    public void Statements_MultiStatementCommand_YieldsEachStatementForExplain() =>
+        ScenarioRunner.Statements("SET TRANSACTION READ ONLY;\nSELECT 1\n    FROM t WHERE x = ANY (@ids);\r\nSELECT ';' FROM u;\n")
+            .ShouldBe(["SET TRANSACTION READ ONLY", "SELECT 1\n    FROM t WHERE x = ANY (@ids)", "SELECT ';' FROM u"]);
+
+    [Fact]
     public async Task CurrentFixture_CompleteQueriesAndPlanning_RecordMeasuredGraphsAndRecoverFromCancellation()
     {
         await using var server = PostgreSqlTestDatabase.CreateEmpty();
@@ -82,6 +87,10 @@ public sealed class CatalogMemoryHarnessTests
             result.Cases.Count.ShouldBe(2);
             result.Cases[0].Rows.ShouldBe(84); // 42 eligible titles and one collapsed release each.
             result.Cases[1].Rows.ShouldBe(36); // 18 owned titles and two distinct members each.
+            var plans = result.Cases.SelectMany(sample => sample.QueryPlans).ToArray();
+            // The media fact graph is one command; each of its statements gets its own plan.
+            plans.ShouldContain(plan => plan.Sql.StartsWith("SELECT * FROM romd.\"RepresentationOutputs\"", StringComparison.Ordinal));
+            plans.ShouldNotContain(plan => plan.Plan.StartsWith("(EXPLAIN failed", StringComparison.Ordinal));
             foreach (var sample in result.Cases)
             {
                 sample.SucceededIterations.ShouldBe(1, string.Join("\n", sample.Notes));

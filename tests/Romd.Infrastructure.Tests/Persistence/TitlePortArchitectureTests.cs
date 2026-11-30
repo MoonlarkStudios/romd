@@ -36,7 +36,7 @@ public sealed class TitlePortArchitectureTests
         ],
         [typeof(ITitleEnrichmentStatusReader)] =
         [
-            "Task<IReadOnlyList<EnrichmentCandidate>> GetCandidatesAsync(Int32 platformId, EnrichmentScope scope, CancellationToken cancellationToken)",
+            "Task<IReadOnlyList<EnrichmentCandidate>> GetCandidatesAsync(Int32 platformId, EnrichmentScope scope, IReadOnlyCollection<Int32> heldTitleIds, CancellationToken cancellationToken)",
             "Task<TitleEnrichmentStats> GetStatsAsync(CancellationToken cancellationToken)"
         ],
         [typeof(ITrackedTitleReader)] =
@@ -51,6 +51,11 @@ public sealed class TitlePortArchitectureTests
         [
             "Task<Boolean> LockAsync(Int32 titleId, CancellationToken cancellationToken)",
             "Task<Nullable<Guid>> LockRevisionAsync(Int32 titleId, CancellationToken cancellationToken)"
+        ],
+        [typeof(ITitleEnrichmentLock)] =
+        [
+            "Task<IAsyncDisposable> TryAcquireSessionAsync(Int32 titleId, TimeSpan wait, CancellationToken cancellationToken)",
+            "Task<Boolean> TryLockInTransactionAsync(Int32 titleId, CancellationToken cancellationToken)"
         ],
         [typeof(ITitleLookupNameStore)] =
         [

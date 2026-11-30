@@ -126,7 +126,8 @@ public sealed partial class AdminMutationOutboxAtomicityTests
                             Substitute.For<IStatsNotifier>(), Substitute.For<ILibraryMaterializationService>(), options,
                             NullLogger<TitleEnrichmentPipeline>.Instance,
                             Substitute.For<Romd.Admin.Application.Artwork.IAutomaticArtworkService>(),
-                            Substitute.For<Romd.Admin.Application.Artwork.IArtworkCompletionStore>(), clock: TimeProvider.System));
+                            Substitute.For<Romd.Admin.Application.Artwork.IArtworkCompletionStore>(), clock: TimeProvider.System,
+                            enrichmentLock: new TitleEnrichmentLock(db, TimeProvider.System)));
                     });
                 completed.PhaseEnum.ShouldBe(EnrichmentJobPhase.Completed);
             }
@@ -228,15 +229,16 @@ public sealed partial class AdminMutationOutboxAtomicityTests
                     var pipeline = new TitleEnrichmentPipeline(titles, titles, titles, new PlatformRepository(db), orchestrator,
                         storage, phase, Substitute.For<IStatsNotifier>(), Substitute.For<ILibraryMaterializationService>(), options,
                         NullLogger<TitleEnrichmentPipeline>.Instance, Substitute.For<IAutomaticArtworkService>(),
-                        Substitute.For<IArtworkCompletionStore>(), TimeProvider.System);
-                    await pipeline.EnrichAsync(7, 3, context);
+                        Substitute.For<IArtworkCompletionStore>(), TimeProvider.System, new TitleEnrichmentLock(db, TimeProvider.System));
+                    await pipeline.EnrichAsync(7, 3, context, TitleEnrichmentLockMode.Session);
                 }
                 else
                 {
                     var title = (await titles.GetAggregateAsync(7)).ShouldNotBeNull();
                     var platform = (await new PlatformRepository(db).GetByIdAsync(3)).ShouldNotBeNull();
                     await using var prepared = await orchestrator.EnrichTitleAsync(title, platform, cancellation.Token);
-                    var processor = new BulkEnrichmentTitleProcessor(titles, titles, titles, new PlatformRepository(db), storage, phase,
+                    var processor = new BulkEnrichmentTitleProcessor(titles, titles, titles, new TitleEnrichmentLock(db, TimeProvider.System),
+                        new EnrichmentJobRepository(db, TimeProvider.System), new PlatformRepository(db), storage, phase,
                         Substitute.For<IJobNotifier>(), Substitute.For<ILibraryMaterializationService>(), options,
                         NullLogger<BulkEnrichmentTitleProcessor>.Instance, Substitute.For<IAutomaticArtworkService>(), TimeProvider.System);
                     await processor.ProcessResultAsync(bulkJob!, context, title, platform, prepared, new HashSet<int>());
@@ -314,7 +316,8 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             artwork.FillAsync(Arg.Any<Title>(), Arg.Any<Platform>(), Arg.Any<JobContext>(), Arg.Any<CancellationToken>(),
                 Arg.Any<IReadOnlyList<ProviderArtworkResult>?>())
                 .Returns(_ => Task.FromException(primary));
-            var processor = new BulkEnrichmentTitleProcessor(titles, titles, titles, new PlatformRepository(db), storage, owner,
+            var processor = new BulkEnrichmentTitleProcessor(titles, titles, titles, new TitleEnrichmentLock(db, TimeProvider.System),
+                new EnrichmentJobRepository(db, TimeProvider.System), new PlatformRepository(db), storage, owner,
                 Substitute.For<IJobNotifier>(), Substitute.For<ILibraryMaterializationService>(), Options.Create(new EnrichmentOptions()),
                 NullLogger<BulkEnrichmentTitleProcessor>.Instance, artwork, TimeProvider.System);
             var guard = new JobExecutionMutationGuard(db, owner, TimeProvider.System, claims);

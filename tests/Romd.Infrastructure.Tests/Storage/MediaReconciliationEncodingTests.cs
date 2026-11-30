@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Abstractions;
 using System.Text;
 using System.Text.Json;
@@ -32,35 +33,41 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
     [InlineData(true)]
     public async Task Encode_OriginalAndRetainedPsp_UsesWholeFileChdPathWithIndependentExactReconstruction(bool modern)
     {
-        await using var f = CreateFixture(true, null, null);
-        var source = f.Original(SyntheticPspUmd.CodecImage(modern), "disc.iso", MediaReconciliationSourceRole.Whole, 1);
-        var attempt = f.Attempt("psp-umd", new([source], null, [], null));
+        await using var f = CreateFixture(true, null);
+        byte[] original = SyntheticPspUmd.CodecImage(modern);
+        var source = f.Original(original, "disc.iso", MediaReconciliationSourceRole.Whole, 1);
+        var attempt = f.Attempt("psp-umd", f.Retained(source, await f.InspectAsync(original)));
         attempt.Capture.DiscKind.ShouldBe(RomIsoDiscKind.PlayStationPortableUmd);
         var acquired = await f.Encoding(f.Profile).AcquireAsync(attempt);
         acquired.IsError.ShouldBeFalse();
         MediaReconciliationInput.Logical retained;
+        RomLogicalInspection encodedInspection;
         await using (var lease = acquired.Value)
         {
             var result = await lease.EncodeAndVerifyAsync(_ => Task.CompletedTask);
             result.IsError.ShouldBeFalse(result.IsError ? result.FirstError.ToString() : null);
             var encoded = result.Value.ShouldBeOfType<MediaReconciliationEncoded.Whole>();
             encoded.Measurement.Inspection.Layout.ShouldBeOfType<RomPspLayoutFacts>().DiscId.ShouldBe("ULUS12345");
-            encoded.SourceMeasurement.Inspection.Layout.ShouldBe(encoded.Measurement.Inspection.Layout);
+            encoded.SourceInspection.Layout.ShouldBe(encoded.Measurement.Inspection.Layout);
             encoded.Measured.Measurement.Outputs.ShouldHaveSingleItem().Identity.ShouldBe(source.Output.Identity);
             retained = await f.RetainAsync(encoded, "retained.chd", 2, 1);
+            encodedInspection = encoded.Measurement.Inspection;
             (await lease.ReleaseProcessingAsync()).IsError.ShouldBeFalse();
         }
-        // The second attempt must independently inspect and extract the retained CHD; the original is unavailable.
+        // The second attempt extracts the retained CHD once and relies on its retained inspection; the original is unavailable.
         f.Payloads.Remove(1);
         f.Files.ClearReceivedCalls();
-        var again = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("psp-umd", new([retained], null, [], null)));
+        f.Operations.Clear();
+        var again = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("psp-umd", f.Retained(retained, encodedInspection)));
         again.IsError.ShouldBeFalse();
         await using var second = again.Value;
         var reencoded = await second.EncodeAndVerifyAsync(_ => Task.CompletedTask);
         reencoded.IsError.ShouldBeFalse(reencoded.IsError ? reencoded.FirstError.ToString() : null);
         var output = reencoded.Value.ShouldBeOfType<MediaReconciliationEncoded.Whole>();
         output.Measured.Measurement.Outputs.ShouldHaveSingleItem().Identity.ShouldBe(source.Output.Identity);
-        output.SourceMeasurement.Inspection.Layout.ShouldBe(output.Measurement.Inspection.Layout);
+        output.SourceInspection.ShouldBeSameAs(encodedInspection);
+        output.Measurement.Inspection.Layout.ShouldBe(encodedInspection.Layout);
+        f.Operations.ShouldBe(["extract-dvd", "encode-dvd", "inspect-chd"]);
         second.ProcessTreeStopped.ShouldBeTrue();
         (await second.ReleaseProcessingAsync()).IsError.ShouldBeFalse();
         await f.Files.DidNotReceive().RetrieveByIdAsync(1, Arg.Any<CancellationToken>());
@@ -69,9 +76,11 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
     [Fact]
     public async Task Encode_OriginalNintendo_InvokesRealEncoderAndIndependentDecoderWhileRetainingPayloadUntilDisposal()
     {
-        await using var f = CreateFixture(false, null, null);
-        var source = f.Original(SyntheticNintendoIso.GameCube(), "disc.iso", MediaReconciliationSourceRole.Whole, 1);
-        var attempt = f.Attempt("gamecube-disc", new([source], null, [], null));
+        await using var f = CreateFixture(false, null);
+        byte[] original = SyntheticNintendoIso.GameCube();
+        var source = f.Original(original, "disc.iso", MediaReconciliationSourceRole.Whole, 1);
+        var inspection = await f.InspectAsync(original);
+        var attempt = f.Attempt("gamecube-disc", f.Retained(source, inspection));
         var acquired = await f.Encoding(f.Profile).AcquireAsync(attempt);
         acquired.IsError.ShouldBeFalse();
         var lease = acquired.Value;
@@ -85,10 +94,13 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
         output.EncoderBuild.ShouldBe(attempt.Capture.EncoderBuild);
         output.Measured.Measurement.Decoder.ShouldBe(attempt.Capture.Decoder);
         output.Measured.Measurement.Outputs.Single().Identity.ShouldBe(source.Output.Identity);
-        output.SourceMeasurement.Representation.MatchesRetained(source.Graph).ShouldBeTrue();
-        output.SourceMeasurement.Representation.Measurement.Decoder.ShouldBe(f.Profile.OriginalInspectionDecoder);
-        output.SourceMeasurement.Inspection.Identity.ShouldBe(source.Output.Identity);
+        output.SourceInspection.ShouldBeSameAs(inspection);
+        output.SourceArtifact.ShouldBe(new TempFileArtifactMeasurement(source.Graph.ArtifactSha256, MediaFactFixtures.Identity(original).Md5,
+            MediaFactFixtures.Identity(original).Sha1, source.Graph.ArtifactSize));
         output.Measurement.Inspection.Layout.ShouldBeOfType<RomNintendoLayoutFacts>();
+        output.Measurement.Inspection.Prefix.ToArray().ShouldBe(inspection.Prefix.ToArray());
+        // The staged source is SHA-256 checked and never inspected again; only the output is decoded.
+        f.Operations.ShouldBe(["encode-rvz", "inspect"]);
         source.Graph.Verifications.ShouldHaveSingleItem();
         File.Exists(output.Artifact.Path).ShouldBeTrue();
         await Should.ThrowAsync<InvalidOperationException>(() => lease.EncodeAndVerifyAsync(_ => Task.CompletedTask));
@@ -107,7 +119,7 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
     [InlineData("recipe")]
     public async Task Acquire_ChangedCapturedExecutionContext_RefusesBeforeProcessingAndPayloadAccess(string change)
     {
-        await using var f = CreateFixture(false, null, null);
+        await using var f = CreateFixture(false, null);
         var source = f.Original(SyntheticNintendoIso.GameCube(), "disc.iso", MediaReconciliationSourceRole.Whole, 1);
         var planned = f.Attempt("gamecube-disc", new([source], null, [], null));
         var c = planned.Capture;
@@ -120,17 +132,127 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
     }
 
     [Fact]
-    public async Task Encode_PhysicalSourceChanged_RefusesBeforeInvokingTheIdentifierOrEncoder()
+    public async Task Encode_PhysicalSourceChanged_RefusesBeforeStartingAnyChild()
     {
-        var identifier = Substitute.For<IRomOriginalMediaIdentifier>();
-        await using var f = CreateFixture(false, null, identifier);
-        var source = f.Original(SyntheticNintendoIso.GameCube(), "disc.iso", MediaReconciliationSourceRole.Whole, 1);
+        await using var f = CreateFixture(false, null);
+        byte[] original = SyntheticNintendoIso.GameCube();
+        var source = f.Original(original, "disc.iso", MediaReconciliationSourceRole.Whole, 1);
+        var sources = f.Retained(source, await f.InspectAsync(original));
         f.Payloads[1] = new byte[checked((int)source.Graph.ArtifactSize)];
-        var acquired = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("gamecube-disc", new([source], null, [], null)));
+        var acquired = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("gamecube-disc", sources));
         acquired.IsError.ShouldBeFalse();
         await using var lease = acquired.Value;
         (await lease.EncodeAndVerifyAsync(_ => Task.CompletedTask)).IsError.ShouldBeTrue();
-        identifier.ReceivedCalls().ShouldBeEmpty();
+        f.Operations.ShouldBeEmpty();
+        lease.ProcessTreeStopped.ShouldBeTrue();
+        (await lease.ReleaseProcessingAsync()).IsError.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("vanished")]
+    [InlineData("older-build")]
+    [InlineData("without-layout")]
+    public async Task Acquire_NoUsableCurrentBuildInspection_RefusesBeforeProcessingAndPayloadAccess(string retained)
+    {
+        await using var f = CreateFixture(false, null);
+        byte[] original = SyntheticNintendoIso.GameCube();
+        var source = f.Original(original, "disc.iso", MediaReconciliationSourceRole.Whole, 1);
+        // A current-build row without the kind's layout never authorizes encoding.
+        var observed = new RomLogicalInspection(Guid.NewGuid(), source.Output.Identity, "logical/v1",
+            retained == "older-build" ? "older-original-inspector" : f.Profile.OriginalInspectionDecoder.Build, DateTimeOffset.UnixEpoch, original.AsSpan(0, 32),
+            retained == "without-layout" ? null : new RomNintendoLayoutFacts(0, 0, 0));
+        var sources = retained == "vanished" ? new MediaReconciliationSources([source], null, [observed.Id], null) : f.Retained(source, observed);
+
+        var acquired = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("gamecube-disc", sources));
+
+        acquired.FirstError.ShouldBe(retained == "without-layout" ? RomMediaVerificationErrors.Mismatch : MediaReconciliationErrors.Changed);
+        f.Files.ReceivedCalls().ShouldBeEmpty();
+        using var capacity = await f.Runtime.AcquireAsync();
+    }
+
+    [Fact]
+    public async Task Encode_OlderAndCurrentBuildInspections_UsesTheCurrentRetainedLayout()
+    {
+        await using var f = CreateFixture(false, null);
+        byte[] original = SyntheticNintendoIso.GameCube();
+        var source = f.Original(original, "disc.iso", MediaReconciliationSourceRole.Whole, 1);
+        var current = await f.InspectAsync(original);
+        var older = new RomLogicalInspection(Guid.NewGuid(), current.Identity, current.Profile, "older-original-inspector", current.ObservedAt.AddDays(1),
+            current.Prefix, new RomNintendoLayoutFacts(1, 1, 0));
+        var acquired = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("gamecube-disc", f.Retained(source, older, current)));
+        acquired.IsError.ShouldBeFalse();
+        await using var lease = acquired.Value;
+        var result = await lease.EncodeAndVerifyAsync(_ => Task.CompletedTask);
+        result.IsError.ShouldBeFalse(result.IsError ? result.FirstError.ToString() : null);
+        result.Value.ShouldBeOfType<MediaReconciliationEncoded.Whole>().SourceInspection.ShouldBeSameAs(current);
+        (await lease.ReleaseProcessingAsync()).IsError.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("layout")]
+    [InlineData("prefix")]
+    public async Task Acquire_CurrentBuildInspectionsDisagree_RefusesAsMismatchBeforeProcessingAndPayloadAccess(string disagreement)
+    {
+        await using var f = CreateFixture(false, null);
+        byte[] original = SyntheticNintendoIso.GameCube();
+        var source = f.Original(original, "disc.iso", MediaReconciliationSourceRole.Whole, 1);
+        string build = f.Profile.OriginalInspectionDecoder.Build;
+        byte[] prefix = original[..32], otherPrefix = original[..32];
+        if (disagreement == "prefix")
+            otherPrefix[0] ^= 0xff;
+        var first = new RomLogicalInspection(Guid.NewGuid(), source.Output.Identity, "logical/v1", build, DateTimeOffset.UnixEpoch, prefix, new RomNintendoLayoutFacts(0, 0, 0));
+        var second = new RomLogicalInspection(Guid.NewGuid(), source.Output.Identity, "logical/v2", build, DateTimeOffset.UnixEpoch, otherPrefix,
+            disagreement == "layout" ? new RomNintendoLayoutFacts(1, 1, 0) : new RomNintendoLayoutFacts(0, 0, 0));
+
+        var acquired = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("gamecube-disc", f.Retained(source, first, second)));
+
+        acquired.FirstError.ShouldBe(RomMediaVerificationErrors.Mismatch);
+        f.Files.ReceivedCalls().ShouldBeEmpty();
+        using var capacity = await f.Runtime.AcquireAsync();
+    }
+
+    [Fact]
+    public async Task Encode_RetainedInspectionStampedByAnotherWorkersLaterClock_StillPublishesItsComparison()
+    {
+        await using var f = CreateFixture(false, null);
+        byte[] original = SyntheticNintendoIso.GameCube();
+        var source = f.Original(original, "disc.iso", MediaReconciliationSourceRole.Whole, 1);
+        var inspected = await f.InspectAsync(original);
+        // The import worker's clock ran ahead of this one; only this lease's own measurement bounds the comparison time.
+        var skewed = new RomLogicalInspection(inspected.Id, inspected.Identity, inspected.Profile, inspected.InspectorBuild, DateTimeOffset.UtcNow.AddDays(1),
+            inspected.Prefix, inspected.Layout);
+        var acquired = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("gamecube-disc", f.Retained(source, skewed)));
+        acquired.IsError.ShouldBeFalse();
+        await using var lease = acquired.Value;
+
+        var result = await lease.EncodeAndVerifyAsync(_ => Task.CompletedTask);
+
+        result.IsError.ShouldBeFalse(result.IsError ? result.FirstError.ToString() : null);
+        var encoded = result.Value.ShouldBeOfType<MediaReconciliationEncoded.Whole>();
+        encoded.SourceInspection.ShouldBeSameAs(skewed);
+        encoded.ComparedAt.ShouldBeLessThan(skewed.ObservedAt);
+        (await lease.ReleaseProcessingAsync()).IsError.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("layout")]
+    [InlineData("prefix")]
+    public async Task Encode_OutputContradictsRetainedInspection_RejectsMeasurement(string contradiction)
+    {
+        await using var f = CreateFixture(false, null);
+        byte[] original = SyntheticNintendoIso.GameCube();
+        var source = f.Original(original, "disc.iso", MediaReconciliationSourceRole.Whole, 1);
+        var actual = await f.InspectAsync(original);
+        byte[] prefix = actual.Prefix.ToArray();
+        if (contradiction == "prefix")
+            prefix[0] ^= 0xff;
+        var retained = new RomLogicalInspection(Guid.NewGuid(), actual.Identity, actual.Profile, actual.InspectorBuild, actual.ObservedAt, prefix,
+            contradiction == "layout" ? new RomNintendoLayoutFacts(1, 1, 0) : actual.Layout);
+        var acquired = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("gamecube-disc", f.Retained(source, retained)));
+        acquired.IsError.ShouldBeFalse();
+        await using var lease = acquired.Value;
+        (await lease.EncodeAndVerifyAsync(_ => Task.CompletedTask)).FirstError.ShouldBe(MediaReconciliationErrors.Measurement);
+        f.Operations.ShouldBe(["encode-rvz", "inspect"]);
         lease.ProcessTreeStopped.ShouldBeTrue();
         (await lease.ReleaseProcessingAsync()).IsError.ShouldBeFalse();
     }
@@ -138,21 +260,22 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
     [Theory]
     [InlineData("throw")]
     [InlineData("cancel")]
-    public async Task Encode_UnknownInspectionStop_RetainsEveryChargeAndExactRunQuarantineMarker(string failure)
+    public async Task Encode_UnknownEncoderStop_RetainsEveryChargeAndExactRunQuarantineMarker(string failure)
     {
-        var identifier = Substitute.For<IRomOriginalMediaIdentifier>();
-        await using var f = CreateFixture(false, null, identifier);
+        var supervisor = Substitute.For<IMediaWorkerSupervisor>();
+        await using var f = CreateFixture(false, supervisor);
         using var cancellation = new CancellationTokenSource();
         MediaProcessingRuntime.MediaProcessingReservation? run = null;
-        identifier.IdentifyAsync(Arg.Any<ITempFile>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        supervisor.EncodeAsync(Arg.Any<ITempFile>(), Arg.Any<IWritableTempFile>(), Arg.Any<long>(), Arg.Any<RomIsoDiscKind>(), Arg.Any<CancellationToken>()).Returns(_ =>
         {
             run = MediaProcessingRuntime.Current;
             if (failure == "cancel")
-            { cancellation.Cancel(); return Task.FromException<ErrorOr<RomOriginalMediaIdentification>>(new OperationCanceledException(cancellation.Token)); }
-            return Task.FromException<ErrorOr<RomOriginalMediaIdentification>>(new IOException("unknown inspector stop"));
+            { cancellation.Cancel(); return Task.FromException<MediaWorkerResult>(new OperationCanceledException(cancellation.Token)); }
+            return Task.FromException<MediaWorkerResult>(new IOException("unknown encoder stop"));
         });
-        var source = f.Original(SyntheticNintendoIso.GameCube(), "disc.iso", MediaReconciliationSourceRole.Whole, 1);
-        var attempt = f.Attempt("gamecube-disc", new([source], null, [], null));
+        byte[] original = SyntheticNintendoIso.GameCube();
+        var source = f.Original(original, "disc.iso", MediaReconciliationSourceRole.Whole, 1);
+        var attempt = f.Attempt("gamecube-disc", f.Retained(source, await f.InspectAsync(original)));
         var acquired = await f.Encoding(f.Profile).AcquireAsync(attempt);
         acquired.IsError.ShouldBeFalse();
         var lease = acquired.Value;
@@ -207,7 +330,7 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
                     _ => Task.FromException<MediaWorkerResult>(new IOException("unknown encode stop"))
                 };
             });
-        await using var f = CreateFixture(true, result is "valid" or "verify-cancel" ? null : injected, null);
+        await using var f = CreateFixture(true, result is "valid" or "verify-cancel" ? null : injected);
         var source = f.Original(SyntheticPs1Cd.ToRaw(SyntheticPs1Cd.CodecImage()), "data.bin", MediaReconciliationSourceRole.Bin, 1);
         var second = new MediaReconciliationInput.Logical(MediaReconciliationSourceRole.Bin, "audio.bin", source.Graph, source.Output.Id, source.VerificationId);
         var cue = f.Stored(Encoding.UTF8.GetBytes("FILE \"data.bin\" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\nFILE \"audio.bin\" BINARY\n TRACK 02 AUDIO\n INDEX 01 00:00:00\n"), "disc.cue", MediaReconciliationSourceRole.Cue, 2);
@@ -294,7 +417,7 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
     public async Task Encode_CdStoppedOperationalFailure_PreservesItsCodeAndReleasesAllStagingAndCapacity(bool verification, MediaWorkerFailure failure)
     {
         var injected = Substitute.For<IMediaWorkerSupervisor>();
-        await using var f = CreateFixture(true, injected, null);
+        await using var f = CreateFixture(true, injected);
         var native = f.Deployment.Assets!.Native;
         var real = new MediaWorkerSupervisor(f.Child.Options, () => new MediaWorkerProcessLifetime(), runtime: f.Runtime, chdCandidate: native);
         string[] heldPaths = [];
@@ -337,37 +460,40 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
     [LinuxEncodingTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Encode_DvdCodec_IndependentlyMeasuresRawInputAndSupervisedStoredChdExtraction(bool storedSource)
+    public async Task Encode_DvdCodec_ReusesRetainedInspectionAndDecodesAStoredChdSourceOnce(bool storedSource)
     {
-        await using var f = CreateFixture(true, null, null);
-        var source = f.Original(SyntheticPs2Iso.CodecImage(), "disc.iso", MediaReconciliationSourceRole.Whole, 1);
-        var acquired = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("ps2-dvd", new([source], null, [], null)));
+        await using var f = CreateFixture(true, null);
+        byte[] original = SyntheticPs2Iso.CodecImage();
+        var source = f.Original(original, "disc.iso", MediaReconciliationSourceRole.Whole, 1);
+        var inspection = await f.InspectAsync(original);
+        var acquired = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("ps2-dvd", f.Retained(source, inspection)));
         acquired.IsError.ShouldBeFalse();
         var lease = acquired.Value;
         var result = await lease.EncodeAndVerifyAsync(_ => Task.CompletedTask);
         result.IsError.ShouldBeFalse(result.IsError ? result.FirstError.ToString() : null);
         var output = result.Value.ShouldBeOfType<MediaReconciliationEncoded.Whole>();
         output.Measured.Measurement.Outputs.Single().Identity.ShouldBe(source.Output.Identity);
-        output.SourceMeasurement.Representation.MatchesRetained(source.Graph).ShouldBeTrue();
-        output.SourceMeasurement.Representation.Measurement.Decoder.ShouldBe(f.Profile.OriginalInspectionDecoder);
-        output.SourceMeasurement.Inspection.Identity.ShouldBe(source.Output.Identity);
-        output.Measurement.Inspection.Layout.ShouldBeOfType<RomPs2BootLayoutFacts>();
+        output.SourceInspection.ShouldBeSameAs(inspection);
+        output.Measurement.Inspection.Layout.ShouldBeOfType<RomPs2BootLayoutFacts>().ShouldBe(inspection.Layout);
         output.NativeEncoder.ShouldNotBeNull();
+        f.Operations.ShouldBe(["encode-dvd", "inspect-chd"]);
         (await lease.ReleaseProcessingAsync()).IsError.ShouldBeFalse();
         if (storedSource)
         {
             // Direct codec qualification deliberately exercises another invocation over measured CHD bytes.
             // It grants no planner, reference, ownership or publication authority.
             var captured = await f.RetainAsync(output, "disc.chd", 2, source.Output.RomId!.Value);
-            var next = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("ps2-dvd", new([captured], null, [], null)));
+            f.Operations.Clear();
+            var next = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("ps2-dvd", f.Retained(captured, output.Measurement.Inspection)));
             next.IsError.ShouldBeFalse();
             var nextLease = next.Value;
             var repeated = await nextLease.EncodeAndVerifyAsync(_ => Task.CompletedTask);
             repeated.IsError.ShouldBeFalse(repeated.IsError ? repeated.FirstError.ToString() : null);
             var whole = repeated.Value.ShouldBeOfType<MediaReconciliationEncoded.Whole>();
-            whole.SourceMeasurement.Representation.MatchesRetained(captured.Graph).ShouldBeTrue();
-            whole.SourceMeasurement.Representation.Measurement.Decoder.ShouldBe(whole.Measured.Measurement.Decoder);
-            whole.SourceMeasurement.Inspection.Layout.ShouldBeOfType<RomPs2BootLayoutFacts>();
+            whole.SourceInspection.ShouldBeSameAs(output.Measurement.Inspection);
+            whole.SourceArtifact.Sha256.ShouldBe(captured.Graph.ArtifactSha256);
+            // The stored CHD is decoded once, by the SHA-256-checked extraction, before encoding.
+            f.Operations.ShouldBe(["extract-dvd", "encode-dvd", "inspect-chd"]);
             repeated.Value.Measured.Measurement.Outputs.Single().Identity.ShouldBe(source.Output.Identity);
             repeated.Value.Artifact.FileSha256.ShouldBe(output.Artifact.FileSha256);
             repeated.Value.ComparedAt.ShouldBeGreaterThanOrEqualTo(output.ComparedAt);
@@ -383,14 +509,15 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
     [InlineData(true)]
     public async Task Encode_ActualEncoderReceiptContradictsCapturedBuild_RejectsMeasurementWithoutRequestingAnotherIdenticalInvocation(bool cd)
     {
-        await using var f = CreateFixture(cd, null, null);
+        await using var f = CreateFixture(cd, null);
         string kind = cd ? "ps1-cd-set" : "gamecube-disc";
         var input = f.Original(cd ? SyntheticPs1Cd.ToRaw(SyntheticPs1Cd.CodecImage()) : SyntheticNintendoIso.GameCube(),
             cd ? "data.bin" : "disc.iso", cd ? MediaReconciliationSourceRole.Bin : MediaReconciliationSourceRole.Whole, 1);
         var inputs = new List<MediaReconciliationInput> { input };
         if (cd)
             inputs.Add(f.Stored(Encoding.UTF8.GetBytes("FILE \"data.bin\" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n"), "disc.cue", MediaReconciliationSourceRole.Cue, 2));
-        var sources = new MediaReconciliationSources(inputs, cd ? new MediaReconciliationLayout.Original(42, Guid.NewGuid(), 1, 1, "fixture-catalog", "disc.cue") : null, [], null);
+        var sources = cd ? new MediaReconciliationSources(inputs, new MediaReconciliationLayout.Original(42, Guid.NewGuid(), 1, 1, "fixture-catalog", "disc.cue"), [], null)
+            : f.Retained(input, await f.InspectAsync(SyntheticNintendoIso.GameCube()));
         var expected = f.Attempt(kind, sources).Capture;
         var advertised = Substitute.For<IMediaReconciliationMediaProfile>();
         advertised.LimitsFingerprint.Returns(f.Profile.LimitsFingerprint);
@@ -410,7 +537,7 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
     [Fact]
     public async Task Profile_ChangedStagingLimits_InvalidatesUnchangedFailureIdentityWithoutChangingRegisteredRecipes()
     {
-        await using var f = CreateFixture(false, null, null);
+        await using var f = CreateFixture(false, null);
         var before = f.Profile.LimitsFingerprint;
         var changed = new TempStorageOptions { MaximumFiles = f.Temporary.MaximumFiles + 1, MaximumBytes = f.Temporary.MaximumBytes, MinimumFreeBytes = 0, AdmissionTimeoutSeconds = 1 };
         var after = new MediaReconciliationMediaProfile(f.Child.Options, changed, f.Application, f.Deployment, f.Composition, f.Capabilities);
@@ -423,7 +550,7 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
     [InlineData(true)]
     public async Task Profile_ChangedChdCpuOrWallBudget_InvalidatesFailureIdentityWithoutChangingEncoderRecipe(bool cpu)
     {
-        await using var f = CreateFixture(false, null, null);
+        await using var f = CreateFixture(false, null);
         var options = f.Child.Options.ValidatedCopy();
         if (cpu)
             options.ChdEncodeCpuTimeoutSeconds++;
@@ -458,8 +585,8 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
         public void Dispose() { }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
-    private Fixture CreateFixture(bool useNative, IMediaWorkerSupervisor? supervisorOverride, IRomOriginalMediaIdentifier? identifierOverride)
-        => new(useNative, supervisorOverride, identifierOverride, testOutput.WriteLine);
+    private Fixture CreateFixture(bool useNative, IMediaWorkerSupervisor? supervisorOverride)
+        => new(useNative, supervisorOverride, testOutput.WriteLine);
 
     private sealed class Fixture : IAsyncDisposable
     {
@@ -471,20 +598,23 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
         public IMediaHostCapabilities Capabilities { get; } = Substitute.For<IMediaHostCapabilities>();
         public IFileStorageService Files { get; } = Substitute.For<IFileStorageService>();
         public IRomContentCatalog Catalog { get; } = Substitute.For<IRomContentCatalog>();
+        public IRomRetainedLogicalInspectionReader Inspections { get; } = Substitute.For<IRomRetainedLogicalInspectionReader>();
+        /// <summary>Supervised operations this fixture's encoder and verifiers started, in order.</summary>
+        public ConcurrentQueue<string> Operations { get; } = new();
         public Dictionary<int, byte[]> Payloads { get; } = [];
+        private readonly Dictionary<Guid, RomRetainedLogicalInspection> _inspections = [];
         private readonly Dictionary<StorageKey, byte[]> _objects = [];
         private readonly Dictionary<int, RomRepresentationFacts> _graphs = [];
         private readonly LocalTempFileFactory _staging;
         private readonly IMediaWorkerSupervisor _supervisor;
         private readonly RvzVerifier _rvz;
-        private readonly IRomOriginalMediaIdentifier _originals;
         private readonly RomRepresentationDecoder _decoder;
         private readonly ChdMediaAdapter? _nativeReader;
         private readonly RomContentReader _reader;
         public MediaProcessingRuntime Runtime { get; }
         public ChdDeploymentRuntime Deployment { get; }
         public MediaReconciliationMediaProfile Profile { get; }
-        public Fixture(bool useNative, IMediaWorkerSupervisor? supervisorOverride, IRomOriginalMediaIdentifier? identifierOverride, Action<string> write)
+        public Fixture(bool useNative, IMediaWorkerSupervisor? supervisorOverride, Action<string> write)
         {
             Application.DataDirectory.Returns(Root);
             Application.MaxUploadBytes.Returns(64L << 20);
@@ -505,9 +635,12 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
             if (Deployment.Assets is { } assets)
                 Capabilities.Decoder(RomRepresentationEncoding.Chd).Returns(ChdBuildEvidence.Decoder(assets.Native.ExpectedIdentity));
             Profile = new(Child.Options, Temporary, Application, Deployment, Composition, Capabilities);
-            _supervisor = new RecordingMediaWorkerSupervisor(supervisorOverride ?? new MediaWorkerSupervisor(Child.Options, () => new MediaWorkerProcessLifetime(), runtime: Runtime, chdCandidate: Deployment.Assets?.Native), write);
+            _supervisor = new RecordingMediaWorkerSupervisor(supervisorOverride ?? new MediaWorkerSupervisor(Child.Options, () => new MediaWorkerProcessLifetime(), runtime: Runtime, chdCandidate: Deployment.Assets?.Native),
+                line => { Operations.Enqueue(line[..line.IndexOf(':')]); write(line); });
             _rvz = new(Child.Options, _supervisor, Runtime);
-            _originals = identifierOverride ?? new RomOriginalMediaIdentifier(_rvz);
+            Inspections.ReadManyAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>())
+                .Returns(call => ErrorOrFactory.From<IReadOnlyList<RomRetainedLogicalInspection>>(call.Arg<IReadOnlyCollection<Guid>>()
+                    .Where(_inspections.ContainsKey).Select(id => _inspections[id]).ToArray()));
             Files.RetrieveByIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => Payloads.TryGetValue(call.Arg<int>(), out var bytes) ? new MemoryStream(bytes) : null);
             var cas = Substitute.For<IContentAddressableStore>();
             cas.OpenRandomAccessAsync(Arg.Any<StorageKey>(), Arg.Any<CancellationToken>()).Returns(call => _objects.TryGetValue(call.Arg<StorageKey>(), out var bytes) ? new Bytes(bytes) : null);
@@ -550,6 +683,21 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
             _graphs.Add(file, graph);
             return new(MediaReconciliationSourceRole.Whole, path, graph, 100 + file, measured.Measurement.Id);
         }
+        /// <summary>The current-build import inspection, from a separately supervised child outside the encoding under test.</summary>
+        public async Task<RomLogicalInspection> InspectAsync(byte[] original)
+        {
+            await using var source = Child.Source(original);
+            using var verifier = Child.Verifier();
+            var identified = await new RomOriginalMediaIdentifier(verifier).IdentifyAsync(source);
+            identified.IsError.ShouldBeFalse(identified.IsError ? identified.FirstError.ToString() : null);
+            return identified.Value.Inspection;
+        }
+        public MediaReconciliationSources Retained(MediaReconciliationInput.Logical source, params RomLogicalInspection[] inspections)
+        {
+            foreach (var inspection in inspections)
+                _inspections.Add(inspection.Id, new(source.Output.RomId!.Value, inspection));
+            return new([source], null, inspections.Select(row => row.Id).ToArray(), null);
+        }
         public MediaReconciliationInput.Stored Stored(byte[] bytes, string path, MediaReconciliationSourceRole role, int file)
         {
             var identity = MediaFactFixtures.Identity(bytes);
@@ -572,11 +720,11 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
         }
         public RomCdReconciliationAdoption Adoption(IMediaReconciliationMediaProfile executionProfile, IMediaWorkerSupervisor? supervisor)
             => new(Composition, Capabilities, executionProfile, _staging, Files, _reader, supervisor ?? _supervisor, Runtime, TimeProvider.System);
-        public MediaReconciliationEncoding Encoding(IMediaReconciliationMediaProfile executionProfile)
+        public MediaReconciliationEncoding Encoding(IMediaReconciliationMediaProfile executionProfile, IRomRetainedLogicalInspectionReader? inspections = null)
         {
             var facts = Substitute.For<IMediaFactReader>();
             facts.ReadAsync(Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>()).Returns(_graphs);
-            var whole = new RomWholeReconciliationEncoding(_staging, Files, Runtime, Child.Options, _originals, () => _rvz,
+            var whole = new RomWholeReconciliationEncoding(_staging, Files, Runtime, Child.Options, inspections ?? Inspections, () => _rvz,
                 () => new ChdVerifier(Child.Options, _supervisor, Runtime, Deployment.Assets!.Native),
                 () => new ChdArtifactEncoder(_supervisor, Child.Options, Deployment.Assets!.Tool!), executionProfile, TimeProvider.System);
             var cd = new RomCdReconciliationEncoding(_staging, Files, _reader, _supervisor, Runtime, Deployment, TimeProvider.System);

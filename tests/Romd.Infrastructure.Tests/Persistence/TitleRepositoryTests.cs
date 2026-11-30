@@ -959,7 +959,7 @@ public sealed partial class TitleRepositoryTests : IDisposable
         await AddTitleAsync(db, id: 2, isTracked: false, status: EnrichmentStatus.None);
         var repository = new TitleReadRepository(db);
 
-        var result = await repository.GetCandidatesAsync(PlatformId, EnrichmentScope.Tracked);
+        var result = await repository.GetCandidatesAsync(PlatformId, EnrichmentScope.Tracked, []);
 
         result.Select(t => t.TitleId).ShouldBe([1]);
     }
@@ -972,7 +972,7 @@ public sealed partial class TitleRepositoryTests : IDisposable
         await AddTitleAsync(db, id: 2, isTracked: false, status: EnrichmentStatus.None);
         var repository = new TitleReadRepository(db);
 
-        var result = await repository.GetCandidatesAsync(PlatformId, EnrichmentScope.All);
+        var result = await repository.GetCandidatesAsync(PlatformId, EnrichmentScope.All, []);
 
         result.Select(t => t.TitleId).OrderBy(id => id).ShouldBe([1, 2]);
     }
@@ -986,9 +986,27 @@ public sealed partial class TitleRepositoryTests : IDisposable
         await AddTitleAsync(db, id: 3, isTracked: true, status: EnrichmentStatus.LowConfidence);
         var repository = new TitleReadRepository(db);
 
-        var result = await repository.GetCandidatesAsync(PlatformId, EnrichmentScope.All);
+        var result = await repository.GetCandidatesAsync(PlatformId, EnrichmentScope.All, []);
 
         result.Select(t => t.TitleId).ShouldBe([3]);
+    }
+
+    [Fact]
+    public async Task GetCandidatesAsync_HeldTitles_AreSelectedWhateverTheirStatusWithinScope()
+    {
+        using var db = CreateDb();
+        await AddTitleAsync(db, id: 1, isTracked: true, status: EnrichmentStatus.Failed, name: "Delta");
+        await AddTitleAsync(db, id: 2, isTracked: true, status: EnrichmentStatus.Completed, name: "Charlie");
+        await AddTitleAsync(db, id: 3, isTracked: true, status: EnrichmentStatus.Pending, name: "Bravo");
+        await AddTitleAsync(db, id: 4, isTracked: true, status: EnrichmentStatus.Failed, name: "Alpha");
+        await AddTitleAsync(db, id: 5, isTracked: false, status: EnrichmentStatus.Failed, name: "Echo");
+        var repository = new TitleReadRepository(db);
+
+        var tracked = await repository.GetCandidatesAsync(PlatformId, EnrichmentScope.Tracked, [1, 2, 3, 5]);
+        var all = await repository.GetCandidatesAsync(PlatformId, EnrichmentScope.All, [1, 5]);
+
+        tracked.Select(t => (t.TitleId, t.IsFailed)).ShouldBe([(3, false), (2, false), (1, true)]);
+        all.Select(t => (t.TitleId, t.IsFailed)).ShouldBe([(3, false), (1, true), (5, true)]);
     }
 
     [Fact]
@@ -1123,17 +1141,19 @@ public sealed partial class TitleRepositoryTests : IDisposable
     }
 
     [Fact]
-    public async Task GetCandidatesAsync_CarriesProjectionOwnedPayloadFact()
+    public async Task GetCandidatesAsync_CarriesProjectionOwnedPayloadFactAndLastOutcomeTime()
     {
         using var db = CreateDb();
         await AddTitleAsync(db, id: 1, isTracked: true, name: "Beta");
         await AddTitleAsync(db, id: 2, isTracked: true, name: "Alpha");
+        var enrichedAt = new DateTimeOffset(2026, 11, 29, 12, 0, 0, TimeSpan.Zero);
         await db.Titles.Where(title => title.Id == 1)
-            .ExecuteUpdateAsync(update => update.SetProperty(title => title.HasLocalPayload, true));
+            .ExecuteUpdateAsync(update => update.SetProperty(title => title.HasLocalPayload, true)
+                .SetProperty(title => title.LastEnrichedAt, enrichedAt));
 
-        var candidates = await new TitleReadRepository(db).GetCandidatesAsync(PlatformId, EnrichmentScope.Tracked);
+        var candidates = await new TitleReadRepository(db).GetCandidatesAsync(PlatformId, EnrichmentScope.Tracked, []);
 
-        candidates.ShouldBe([new EnrichmentCandidate(2, "Alpha", false), new EnrichmentCandidate(1, "Beta", true)]);
+        candidates.ShouldBe([new EnrichmentCandidate(2, "Alpha", false), new EnrichmentCandidate(1, "Beta", true, enrichedAt)]);
     }
 
     [Fact]
