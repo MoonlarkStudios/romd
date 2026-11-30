@@ -203,11 +203,11 @@ internal static class PathImportFiles
             beforeSourceOpen?.Invoke(file.AbsolutePath);
             await using var opened = SourceFileIdentity.OpenRegularFile(file.AbsolutePath);
             if (SourceFileIdentity.Of(opened.SafeFileHandle) != identity)
-                throw new IOException("The source file changed after it was checked.");
+                return Failed("The source file changed after it was checked.");
             await using var read = fileSystem.FileStream.Wrap(opened);
             var classification = await classifier.ClassifyAsync(read, Path.GetFileName(file.AbsolutePath), ct);
             if (SourceFileIdentity.Of(opened.SafeFileHandle) != identity || SourceFileIdentity.Of(file.AbsolutePath) != identity)
-                throw new IOException("The source file changed while it was being staged.");
+                return Failed("The source file changed while it was being staged.");
             return new ImportManifestEntry(
                 ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath)),
                 ImportManifest.NormalizeRelativePath(file.RelativePath), identity.SizeBytes, identity.LastWriteTimeUtc)
@@ -219,7 +219,12 @@ internal static class PathImportFiles
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            recordIssue(new(file.AbsolutePath, $"Failed to read the source file: {ex.Message}", clock.GetUtcNow()));
+            return Failed(ex.Message);
+        }
+
+        ImportManifestEntry? Failed(string reason)
+        {
+            recordIssue(new(file.AbsolutePath, $"Failed to read the source file: {reason}", clock.GetUtcNow()));
             return null;
         }
     }
