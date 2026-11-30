@@ -342,13 +342,18 @@ public sealed partial class UploadCapacityRecoveryTests
     public async Task PathImport_CopyMode_ArchivesOnlyLosesTheSourceWhileACopyFails_KeepsTheCopiesThatWorked(bool everyCopyFails)
     {
         // An import that reads nothing in place never needs its folder once its copies settle. Only
-        // when no copy worked does a folder gone at staging defer the job.
+        // when no copy worked does a folder gone at staging defer the job. z.zip sits in a subfolder
+        // because enumeration lists a folder's own files before its subfolders, so a.zip always
+        // copies first; files in one folder come back in no fixed order.
         string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
         string source = Directory.CreateDirectory(Path.Combine(allowed, "share")).FullName;
         _options.AllowedImportPaths.Returns([allowed]);
-        foreach (string name in new[] { "a", "z" })
+        foreach (string path in new[] { "a.zip", Path.Combine("later", "z.zip") })
         {
-            using var zip = ZipFile.Open(Path.Combine(source, name + ".zip"), ZipArchiveMode.Create);
+            string archive = Path.Combine(source, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(archive)!);
+            string name = Path.GetFileNameWithoutExtension(archive);
+            using var zip = ZipFile.Open(archive, ZipArchiveMode.Create);
             using var member = zip.CreateEntry(name + ".rom").Open();
             member.Write([1]);
         }
