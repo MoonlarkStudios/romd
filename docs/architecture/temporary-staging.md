@@ -258,8 +258,10 @@ filename with the registered extractors, plus their extraction output. Every
 other file stays where it is: staging records its size and mtime, plus device,
 inode and change time where the platform reports them, as a `Source` entry in
 the import manifest (`{jobId}.import.json`), and ingestion reads the original in
-place. Staging opens each such file to record it, so an unreadable file is
-reported as a job issue, like a failed copy, and the rest of the import goes on.
+place. Staging also reads each such file's header to classify it and records
+that classification, so a redelivered job never re-reads an original to classify
+it. An unreadable file is reported as a job issue, like a failed copy, and the
+rest of the import goes on.
 Acceptance and the worker size the workspace for the bytes they copy, plus
 max(1 GiB, 10%) headroom; this pool and extraction keep their own space checks.
 An archive named like a folder that is read in place extracts into a

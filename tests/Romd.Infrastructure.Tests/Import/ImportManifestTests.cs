@@ -1,3 +1,4 @@
+using Romd.Admin.Application.Ingestion.Classification;
 using Romd.Infrastructure.Import;
 using Shouldly;
 using Xunit;
@@ -19,7 +20,7 @@ public sealed class ImportManifestTests : IDisposable
         var written = new ImportManifest(ImportManifest.CurrentVersion, "/allowed", "originals", false,
         [
             new("originals/game.zip", "game.zip", 10, Stamp) { ArchiveMembers = ["game/a.rom"] },
-            new("originals/b.rom", "b.rom", 4, Stamp) { Kind = ImportManifestEntryKind.Source }
+            new("originals/b.rom", "b.rom", 4, Stamp) { Kind = ImportManifestEntryKind.Source, Classification = FileType.Dat }
         ])
         { ServerFolder = true };
 
@@ -33,6 +34,7 @@ public sealed class ImportManifestTests : IDisposable
         read.Entries[0].ArchiveMembers.ShouldBe(["game/a.rom"]);
         read.Entries[1].ShouldBe(written.Entries[1]);
         (await File.ReadAllTextAsync(ManifestPath)).ShouldContain("\"Kind\":\"Source\"");
+        (await File.ReadAllTextAsync(ManifestPath)).ShouldContain("\"Classification\":\"Dat\"");
     }
 
     [Fact]

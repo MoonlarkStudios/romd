@@ -188,22 +188,9 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             await CheckpointExtractionAsync(ct);
         }
 
-        // Copy-mode path imports read non-archive files in place; the manifest names them.
+        // Copy-mode path imports read non-archive files in place; the manifest names and classifies them.
         var sourceManifest = await ImportManifest.ReadAsync(ImportManifest.PathForWorkspace(workDirectory), ct);
-        List<IngestInput> dats, roms;
-        HashSet<string> unsupportedArchives;
-        try
-        {
-            (dats, roms, unsupportedArchives) = await ClassifyFilesAsync(workDirectory, sourceManifest, job, context, ct);
-        }
-        catch (IOException ex) when (sourceManifest is not null && !Directory.Exists(sourceManifest.SourceDirectory()))
-        {
-            // An unmounted share would otherwise fail every remaining item. Retry after remount.
-            ct.ThrowIfCancellationRequested();
-            context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)), ex.Message);
-            _logger.LogWarning(ex, "Job {Id} deferred because its import source folder is not available", job.Id);
-            return;
-        }
+        var (dats, roms, unsupportedArchives) = await ClassifyFilesAsync(workDirectory, sourceManifest, job, context, ct);
         if (job.PhaseEnum == UploadPhase.Classifying)
         {
             job.SetDiscoveredFiles(dats.Count, roms.Count);
@@ -242,6 +229,15 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         roms.RemoveAll(input => completed.Contains((JobItemKind.Rom, input.RelativePath)));
         if (job.PhaseEnum == UploadPhase.IngestingRoms && dats.Count > 0)
             throw new JobPermanentFailureException("The completed DAT phase has missing file outcomes.");
+        if (sourceManifest is not null && dats.Concat(roms).Any(input => input.Source is not null) &&
+            !Directory.Exists(sourceManifest.SourceDirectory()))
+        {
+            // An unmounted share would otherwise fail every remaining item. Retry after remount.
+            context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)),
+                "The import source folder is not available.");
+            _logger.LogWarning("Job {Id} deferred because its import source folder is not available", job.Id);
+            return;
+        }
         var matchedPlatformIds = outcomes
             .Where(item => item.Kind == JobItemKind.Rom && item.PlatformId.HasValue && item.MatchedTitleIds.Count > 0)
             .Select(item => item.PlatformId!.Value).ToHashSet();
@@ -603,9 +599,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
 
             if (input.RelativePath.Length > JobItem.MaxFileNameLength)
                 throw new JobPermanentFailureException("An upload relative path exceeds the 1000-character journal limit.");
-            var classification = await ClassifyAsync(input, ct);
-
-            switch (classification.Type)
+            switch (await ClassifyAsync(input, ct))
             {
                 case FileType.Dat:
                     dats.Add(input);
@@ -641,26 +635,24 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             yield break;
         string root = manifest.SourceDirectory();
         foreach (var entry in manifest.SourceEntries())
+        {
+            if (entry.Identity is not { } identity || entry.Classification is not { } classification)
+                throw new JobPermanentFailureException("An import manifest source entry has no recorded identity or classification.");
             yield return new IngestInput(manifest.SourcePathOf(entry),
-                entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar),
-                new SourceFileFence(root, entry.Identity
-                    ?? throw new JobPermanentFailureException("An import manifest source entry has no recorded identity.")));
+                entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar), new SourceFileFence(root, identity), classification);
+        }
     }
 
-    private async Task<FileClassification> ClassifyAsync(IngestInput input, CancellationToken ct)
+    /// <summary>
+    ///     Classifies a workspace file by its content. An original read in place keeps the classification
+    ///     staging recorded, so a later change or removal fails only its own item through the fence.
+    /// </summary>
+    private async Task<FileType> ClassifyAsync(IngestInput input, CancellationToken ct)
     {
-        try
-        {
-            await using var stream = File.OpenRead(input.Path);
-            return await _classifier.ClassifyAsync(stream, Path.GetFileName(input.Path), ct);
-        }
-        catch (Exception ex) when (input.Source is not null &&
-            ex is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException &&
-            Directory.Exists(input.Source.ImportRoot))
-        {
-            // A missing or unreadable original fails its own item when ingestion opens it.
-            return new FileClassification(FileType.Rom, null, 0);
-        }
+        if (input.StagedClassification is { } staged)
+            return staged;
+        await using var stream = File.OpenRead(input.Path);
+        return (await _classifier.ClassifyAsync(stream, Path.GetFileName(input.Path), ct)).Type;
     }
 
     private async Task<bool> CanUserUploadUnidentifiedRomsAsync(Guid? userId)
@@ -687,6 +679,10 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         return false;
     }
 
-    /// <summary>A file to ingest: where its bytes are read, its journal key, and its fence when read in place.</summary>
-    private sealed record IngestInput(string Path, string RelativePath, SourceFileFence? Source);
+    /// <summary>
+    ///     A file to ingest: where its bytes are read, its journal key, and its fence and staged
+    ///     classification when read in place.
+    /// </summary>
+    private sealed record IngestInput(
+        string Path, string RelativePath, SourceFileFence? Source, FileType? StagedClassification = null);
 }

@@ -3,6 +3,7 @@ using System.IO.Abstractions;
 using System.Runtime.ExceptionServices;
 using ErrorOr;
 using Microsoft.Extensions.Logging;
+using Romd.Admin.Application.Ingestion.Classification;
 using Romd.Admin.Application.Ingestion.Extraction;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Preparation;
@@ -100,8 +101,8 @@ internal static class PathImportFiles
     }
 
     internal static async Task<List<ImportManifestEntry>> PopulateAsync(
-        InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, IPathValidator validator,
-        IFileSystem fileSystem, TimeProvider clock, Action<ImportCopyIssue> recordIssue, CancellationToken ct,
+        InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, IFileClassifier classifier,
+        IPathValidator validator, IFileSystem fileSystem, TimeProvider clock, Action<ImportCopyIssue> recordIssue, CancellationToken ct,
         Func<ImportFile, CancellationToken, Task>? beforeCopy = null)
     {
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
@@ -120,7 +121,7 @@ internal static class PathImportFiles
                 await beforeCopy(file, ct);
             if (!CopiesIntoWorkspace(file, move, archives))
             {
-                if (ReadInPlace(plan, file, recordIssue, clock) is { } source)
+                if (await ReadInPlaceAsync(plan, file, classifier, recordIssue, clock, ct) is { } source)
                     copied.Add(source);
                 continue;
             }
@@ -168,24 +169,28 @@ internal static class PathImportFiles
     }
 
     /// <summary>
-    ///     Records the source's full identity; ingestion reads it in place behind that fence.
-    ///     Opening it proves it is readable, so an unreadable file is a staging issue like a failed copy.
+    ///     Records the source's full identity and classification; ingestion reads it in place behind
+    ///     that fence and never re-reads it to classify. Reading it proves it is readable, so an
+    ///     unreadable file is a staging issue like a failed copy.
     /// </summary>
-    private static ImportManifestEntry? ReadInPlace(
-        InspectedPathImport plan, ImportFile file, Action<ImportCopyIssue> recordIssue, TimeProvider clock)
+    private static async Task<ImportManifestEntry?> ReadInPlaceAsync(InspectedPathImport plan, ImportFile file,
+        IFileClassifier classifier, Action<ImportCopyIssue> recordIssue, TimeProvider clock, CancellationToken ct)
     {
         try
         {
-            using var opened = new FileStream(file.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            await using var opened = new FileStream(file.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             var identity = SourceFileIdentity.Of(opened.SafeFileHandle);
             if (plan.VerifyFileVersions && (identity.SizeBytes != file.SizeBytes || identity.LastWriteTimeUtc != file.LastWriteTimeUtc))
                 throw new IOException("The source file changed after the folder was checked.");
+            // A change during this read changes the identity, so the fence fails the item at ingestion.
+            var classification = await classifier.ClassifyAsync(opened, Path.GetFileName(file.AbsolutePath), ct);
             return new ImportManifestEntry(
                 ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath)),
                 ImportManifest.NormalizeRelativePath(file.RelativePath), identity.SizeBytes, identity.LastWriteTimeUtc)
             {
                 Kind = ImportManifestEntryKind.Source,
-                Identity = identity
+                Identity = identity,
+                Classification = classification.Type
             };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

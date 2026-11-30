@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Romd.Admin.Application.Ingestion.Classification;
 
 namespace Romd.Infrastructure.Import;
 
@@ -40,6 +41,13 @@ public sealed record ImportManifestEntry(
 
     /// <summary>The full source identity a <see cref="ImportManifestEntryKind.Source" /> read is fenced against.</summary>
     public SourceFileIdentity? Identity { get; init; }
+
+    /// <summary>
+    ///     How staging classified a <see cref="ImportManifestEntryKind.Source" /> entry. Ingestion reuses it on
+    ///     every delivery and never re-reads an original to classify it.
+    /// </summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<FileType>))]
+    public FileType? Classification { get; init; }
 }
 
 /// <summary>

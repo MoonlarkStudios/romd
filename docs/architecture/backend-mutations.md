@@ -577,7 +577,7 @@ is copied; inability to prove that removal aborts the attempt and preserves the
 original failure. Staging then writes its fingerprint manifest (version 3)
 beside the workspace in copy and move mode. Move-mode entries are all workspace
 copies; copy-mode entries for files read in place are `Source` entries with the
-full source identity.
+full source identity and the classification staging recorded.
 Move-mode originals stay untouched until the successful worker cleanup protocol
 permits removal. Cleanup, the orphaned-job sweep and the server-folder archive
 record also accept version 2 manifests from imports in flight across an

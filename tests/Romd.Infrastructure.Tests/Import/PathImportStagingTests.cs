@@ -1,12 +1,14 @@
 using ErrorOr;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using Romd.Admin.Application.Ingestion.Classification;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Application.Common.Configuration;
 using Romd.Domain.Jobs;
 using Romd.Infrastructure.Import;
 using Romd.Infrastructure.Jobs;
 using Romd.Infrastructure.Storage;
+using Romd.Infrastructure.Upload;
 using Shouldly;
 using Xunit;
 
@@ -81,7 +83,7 @@ public sealed class PathImportStagingTests : IDisposable
         await File.WriteAllBytesAsync(Path.Combine(SourceRoot, "bad.rom"), [1, 2, 3]);
         await File.WriteAllBytesAsync(Path.Combine(SourceRoot, "arrived-later.rom"), [4]);
         var staging = new PathImportStaging(options, new PathValidator(options), new System.IO.Abstractions.FileSystem(),
-            new FixedClock(), NullLogger<PathImportStaging>.Instance, selection, Archives);
+            new FixedClock(), NullLogger<PathImportStaging>.Instance, selection, Archives, new FileClassifier(Archives));
 
         var result = (await staging.StageAsync(job, Workspace(job.Id), NoProgress, default)).Value;
 
@@ -125,6 +127,7 @@ public sealed class PathImportStagingTests : IDisposable
             entry.SizeBytes.ShouldBe(original.Length);
             entry.LastWriteTimeUtc.ShouldBe(original.LastWriteTimeUtc);
             entry.Identity.ShouldBe(move ? null : SourceFileIdentity.Of(originalPath));
+            entry.Classification.ShouldBe(move ? null : FileType.Rom);
         }
         // THE move-mode safety invariant: the workspace holds only copies, so deleting it never
         // destroys an original and never removes the manifest that fences later source deletion.
@@ -175,7 +178,8 @@ public sealed class PathImportStagingTests : IDisposable
             ("bad.rom", ImportManifestEntryKind.Source),
             ("good.rom", ImportManifestEntryKind.Source),
             ("nested/game.zip", ImportManifestEntryKind.Workspace)], ignoreOrder: true);
-        manifest.Entries.Single(entry => entry.Kind == ImportManifestEntryKind.Workspace).Identity.ShouldBeNull();
+        manifest.Entries.Single(entry => entry.Kind == ImportManifestEntryKind.Workspace)
+            .ShouldSatisfyAllConditions(entry => entry.Identity.ShouldBeNull(), entry => entry.Classification.ShouldBeNull());
         AssertOriginals();
     }
 
@@ -349,7 +353,7 @@ public sealed class PathImportStagingTests : IDisposable
 
     private PathImportStaging Staging(IPathValidator? validator = null) => new(options,
         validator ?? new PathValidator(options), files.FileSystem, new FixedClock(), NullLogger<PathImportStaging>.Instance,
-        Substitute.For<IServerImportStore>(), Archives);
+        Substitute.For<IServerImportStore>(), Archives, new FileClassifier(Archives));
 
     /// <summary>Mirrors acceptance plus the runner: a reserved, empty workspace under the job's lock.</summary>
     private async Task<(UploadJob Job, IAsyncDisposable Lease)> AcceptedAsync(bool move)

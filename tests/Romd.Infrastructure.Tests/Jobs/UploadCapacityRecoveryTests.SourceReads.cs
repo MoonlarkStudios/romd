@@ -6,18 +6,23 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using Romd.Admin.Application.Ingestion.Classification;
 using Romd.Admin.Application.Ingestion.Import.Commands.ImportFromPath;
 using Romd.Admin.Application.Ingestion.Jobs;
+using Romd.Admin.Application.Source.Dat;
+using Romd.Admin.Application.Source.Dat.Commands.IngestDat;
 using Romd.Admin.Application.Source.Rom;
 using Romd.Admin.Application.Source.Rom.Commands.IngestRom;
 using Romd.Admin.Application.Titles;
 using Romd.Application.Common.ReferenceCatalog;
 using Romd.Application.Common.Security;
 using Romd.Domain.Jobs;
+using Romd.Domain.Source.Dat;
 using Romd.Infrastructure.Import;
 using Romd.Infrastructure.Jobs;
 using Romd.Infrastructure.Jobs.Lifecycle;
 using Romd.Infrastructure.Storage;
+using Romd.Infrastructure.Upload;
 using Romd.Infrastructure.Tests.Helpers;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
@@ -132,6 +137,77 @@ public sealed partial class UploadCapacityRecoveryTests
         ((JobItemOutcome)(await observed.JobItems.SingleAsync(item => item.FileName == "z.rom")).Outcome)
             .ShouldBe(JobItemOutcome.Rejected);
         (await File.ReadAllBytesAsync(changing)).Length.ShouldBe(OriginalRom.Length);
+    }
+
+    [Fact]
+    public async Task PathImport_CopyMode_OriginalsChangedBeforeRedelivery_FailOnlyTheirItems()
+    {
+        // Classification is recorded at staging. Redelivery never re-reads originals to classify,
+        // so a DAT removed after ingestion still matches its outcome and a changed ROM fails alone.
+        string source = Directory.CreateDirectory(Path.Combine(_root, "allowed", "redelivered-originals")).FullName;
+        _options.AllowedImportPaths.Returns([Path.GetDirectoryName(source)!]);
+        await File.WriteAllTextAsync(Path.Combine(source, "a.dat"), "<?xml version=\"1.0\"?><datafile></datafile>");
+        await File.WriteAllBytesAsync(Path.Combine(source, "b.rom"), [1]);
+        await File.WriteAllBytesAsync(Path.Combine(source, "c.rom"), [2, 2]);
+        await File.WriteAllBytesAsync(Path.Combine(source, "d.rom"), [3, 3]);
+        var resolver = Substitute.For<Romd.Admin.Application.Ingestion.Extraction.IArchiveExtractorResolver>();
+        var classifier = new FileClassifier(resolver);
+        Guid id = await AcceptPathImportAsync(source, move: false, resolver);
+        _datHandler.HandleAsync(Arg.Any<IngestDatCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var command = call.Arg<IngestDatCommand>();
+            await using (var db = _database.CreateContext())
+            {
+                db.JobItems.Add(JobItemEntity.FromDomain(JobItem.ForDat(id, command.UploadItem!.RelativePath, 1, success: true,
+                    routed: false, platformId: null, datFileId: null, gameCount: 0, error: null, _clock.GetUtcNow()).WithUploadIdentity()));
+                await db.SaveChangesAsync();
+            }
+            return (ErrorOr<DatIngestResult>)new DatIngestResult
+            {
+                DatFile = DatFile.CreateNew("Fixture", "Fixture", DatType.NoIntro, command.OriginalFilename, 1, _clock.GetUtcNow()),
+                Warnings = []
+            };
+        });
+        bool pressure = true;
+        _handler.HandleAsync(Arg.Any<IngestRomCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var command = call.Arg<IngestRomCommand>();
+            await command.FileStream.CopyToAsync(Stream.Null, call.Arg<CancellationToken>());
+            _attempts.Add(command.OriginalFilename);
+            return pressure
+                ? (ErrorOr<RomIngestResult>)RomPublicationErrors.RetryRequired()
+                : Error.Validation("Library.UnidentifiedRom", "No match");
+        });
+        await using (var host = Host())
+            await Runner(host, resolver, classifier: classifier).RunAsync(id, "before-redelivery", default);
+        await using (var db = _database.CreateContext())
+        {
+            var row = await db.Set<UploadJobEntity>().SingleAsync();
+            row.Phase.ShouldBe("IngestingRoms");
+            (await db.JobItems.Select(item => item.FileName).ToListAsync()).ShouldBe(["a.dat"]);
+            _clock.SetUtcNow(row.NextAttemptAtUtc.ShouldNotBeNull());
+        }
+
+        File.Delete(Path.Combine(source, "a.dat"));
+        await File.WriteAllBytesAsync(Path.Combine(source, "c.rom"), []);
+        await File.WriteAllBytesAsync(Path.Combine(source, "d.rom"), [0x50, 0x4B, 0x03, 0x04]);
+        pressure = false;
+        _attempts.Clear();
+        await using (var host = Host())
+            await Runner(host, resolver, classifier: classifier).RunAsync(id, "redelivered", default);
+
+        _attempts.ShouldBe(["b.rom"]);
+        await using var observed = _database.CreateContext();
+        (await observed.Set<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("CompletedWithErrors");
+        var items = await observed.JobItems.ToDictionaryAsync(item => item.FileName);
+        items.Keys.ShouldBe(["a.dat", "b.rom", "c.rom", "d.rom"], ignoreOrder: true);
+        ((JobItemOutcome)items["b.rom"].Outcome).ShouldBe(JobItemOutcome.Rejected);
+        foreach (string changed in new[] { "c.rom", "d.rom" })
+        {
+            ((JobItemOutcome)items[changed].Outcome).ShouldBe(JobItemOutcome.Failed);
+            items[changed].Error.ShouldNotBeNull().ShouldContain("changed after it was staged");
+            items[changed].RomFileId.ShouldBeNull();
+        }
     }
 
     [Fact]
@@ -291,7 +367,8 @@ public sealed partial class UploadCapacityRecoveryTests
         return new(sourceRelative, workspaceRelative, identity.SizeBytes, identity.LastWriteTimeUtc)
         {
             Kind = ImportManifestEntryKind.Source,
-            Identity = identity
+            Identity = identity,
+            Classification = FileType.Rom
         };
     }
 
