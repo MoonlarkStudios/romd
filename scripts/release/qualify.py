@@ -28,6 +28,7 @@ sys.path.insert(0, str(HERE.parent / 'deployment'))
 import compose_images
 from container_lifecycle import ContainerLifecycle
 from recovery import QUICK_START, RecoverySequence
+from ottercade_smoke import run_smoke
 
 MAX_EXPANDED_BYTES = 32 * 1024 * 1024
 
@@ -335,6 +336,27 @@ class Runner:
         if self.persisted_state is not None and state != self.persisted_state:
             raise RuntimeError('Restart/restore changed persistent qualification identity')
         self.persisted_state = state
+        return browser.get('fixture')
+
+    def ottercade(self, fixture, authority, revision, consumer_image):
+        if (not isinstance(fixture, dict) or not isinstance(fixture.get('title'), str)
+                or not isinstance(fixture.get('systemKey'), str)):
+            raise RuntimeError('Browser qualification did not identify the synthetic fixture')
+        client_revision = self.run(['git', '-C', HERE, 'rev-parse', 'HEAD'], 'ottercade-client-revision').strip()
+        if client_revision != revision:
+            raise RuntimeError('Ottercade checkout does not match the release revision')
+        client_status = self.run(['git', '-C', HERE.parent.parent, 'status', '--porcelain', '--untracked-files=all',
+                                  '--', 'clients/romd_console'], 'ottercade-client-status')
+        if client_status.strip():
+            raise RuntimeError('Ottercade release qualification requires a clean client checkout')
+        ca_file = self.work / 'ottercade-ca.pem'
+        ca_file.write_text(authority)
+        digest = run_smoke(origin=f'https://{HOST}:{PORTS["consumer"]}', address=self.env['ROMD_BIND'],
+                           port=PORTS['consumer'], ca_file=ca_file, login=self.env['ROMD_DEFAULT_ADMIN_EMAIL'],
+                           password=self.env['ROMD_DEFAULT_ADMIN_PASSWORD'], title=fixture['title'],
+                           system_key=fixture['systemKey'], fixture_sha256=self.persisted_state['contentSha256'])
+        return dict(result='passed', sourceCommit=revision, clientCommit=client_revision,
+                    consumerImage=consumer_image, fixtureSha256=digest)
 
 
 def rehearsal_images(references):
@@ -403,7 +425,11 @@ def qualify(args, evidence):
                 # What a person installs on their devices, copied once from the first start.
                 trusted_authority = runner.ingress_file('ca.crt', 'generated-authority')
                 runner.trust('initial', trusted_authority)
-                runner.browser('browser-initial', args.inject_fault, args.expected_tag)
+                fixture = runner.browser('browser-initial', args.inject_fault, args.expected_tag)
+                if not rehearsal and args.inject_fault == 'none':
+                    report['ottercade'] = runner.ottercade(
+                        fixture, trusted_authority, args.expected_revision,
+                        report['runningImages']['romd-consumer']['reference'])
                 recovery.restart()
                 runner.trust('after-restart', trusted_authority)
                 runner.browser('browser-after-restart', 'none', args.expected_tag)

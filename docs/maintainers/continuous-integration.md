@@ -125,20 +125,29 @@ for a pull request from its changed-path inventory:
 - The **CHD drill** runs when it changes `native/`, `scripts/e2e/`, a
   `Romd.Media*` or `Moonlark.*` project, or any path containing `chd`.
 - `Dockerfile`, `.dockerignore`, `compose.yaml`, workflows, `scripts/ci/` and
-  `scripts/validation/` select both.
+  `scripts/validation/` select all three.
+- The **Ottercade smoke** runs for Consumer API contract and implementation
+  changes, including shared authentication, library persistence and delivery,
+  plus deployment, console API client and console dependency changes. The source Compose
+  job installs pinned Flutter only when the smoke is selected. The probe reuses
+  the published synthetic VFS fixture and the first HTTPS installation, so it
+  adds no image build, stack startup or browser session. With Docker and the pinned
+  Flutter SDK on your path, restore the locked console dependencies, then run
+  `python3 scripts/deployment/smoke.py --build --vfs --ottercade-smoke` from the
+  repository root.
 
-Any other pull request runs neither. Rename detection is disabled so both old
+Unrelated pull requests skip the drills. Rename detection is disabled so both old
 and new paths are classified; missing or invalid base history fails the early
-job. Empty inventories and invalid paths select both.
+job. Empty inventories and invalid paths select all three.
 
-Main pushes always run both drills, so a change that skipped one on its pull
+Main pushes always run all three checks, so a change that skipped one on its pull
 request is verified on `main`. The release workflow does not repeat CI: it
 requires the successful `main` push run for the tagged commit. The image build
 and source deployment drill, and the deployment, ingress and CHD harness
 contract tests, run on every pull request. Extend the path lists only with
 regression tests.
 
-When either drill is selected, the source smoke job exports its four test
+When the packaged rehearsal or CHD drill is selected, the source smoke job exports its four test
 images to a same-run artifact retained for one day. The packaged rehearsal and
 CHD recovery run on separate runners and verify the loaded image IDs against
 the producer's IDs before starting. Only the packaged drill installs its

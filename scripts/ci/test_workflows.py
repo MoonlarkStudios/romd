@@ -58,6 +58,11 @@ class WorkflowPolicyTests(unittest.TestCase):
                         text.replace('needs: [source-checks, production-compose]', 'needs: [source-checks]'),
                         text.replace('production-drill-images-${{ github.run_id }}', 'other-images', 1),
                         text.replace('bash scripts/ci/drill_images.sh load', 'echo skipped'),
+                        text.replace('true) args=(--ottercade-smoke)', 'true) :'),
+                        text.replace('python3 scripts/deployment/smoke.py --build --vfs',
+                                     'python3 scripts/deployment/other.py'),
+                        text.replace('OTTERCADE_SELECTED: ${{ needs.source-checks.outputs.ottercade }}',
+                                     'OTTERCADE_SELECTED: false'),
                         text.replace('python3 scripts/ci/nuget_locks.py', 'echo locks'),
                         text.replace('--job source-checks --evidence-parent', '--job backend --evidence-parent')):
             with self.subTest(changed=changed):

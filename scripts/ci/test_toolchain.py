@@ -63,6 +63,17 @@ class ToolchainTests(unittest.TestCase):
         console.write_text(console.read_text().replace(f'flutter = "{flutter}"', 'flutter = "0.0.1"'))
         self.assertIn('CI Flutter disagrees with the console mise pin', check(self.root, runtime=False))
 
+    def test_release_flutter_must_also_match_the_console_pin(self):
+        workflow = self.root / '.github/workflows/release.yml'
+        flutter = tomllib.loads((self.root / 'clients/romd_console/.mise.toml').read_text())['tools']['flutter']
+        original = workflow.read_text()
+        for selector in ("flutter-version: '0.0.1'", ""):
+            with self.subTest(selector=selector):
+                stale = original.replace(f"flutter-version: '{flutter}'", selector)
+                self.assertNotEqual(original, stale)
+                workflow.write_text(stale)
+                self.assertIn('CI Flutter disagrees with the console mise pin', check(self.root, runtime=False))
+
     def test_actionlint_url_directory_and_filename_must_both_match(self):
         version = tomllib.loads((self.root / '.mise.toml').read_text())['tools']['actionlint']
         workflow = self.root / '.github/workflows/ci.yml'

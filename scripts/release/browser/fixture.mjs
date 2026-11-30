@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 export const fixtureName = 'ROMD Browser Qualification';
+export const fixtureSystemKey = 'nes';
 
 // Original, synthetic NROM-128: disable interrupts, set a background color and
 // loop forever. Includes no commercial ROM, BIOS, artwork or external fixture.

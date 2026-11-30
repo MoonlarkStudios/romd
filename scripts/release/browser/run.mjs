@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { assetResponseFailure, Diagnostics, hash, requiredResource } from './diagnostics.mjs';
-import { fixture, fixtureName } from './fixture.mjs';
+import { fixture, fixtureName, fixtureSystemKey } from './fixture.mjs';
 import { assertPersistedState } from './persistence.mjs';
 import { observePlaybackDiscovery } from './playback-discovery.mjs';
 
@@ -140,7 +140,7 @@ export async function ensureFixture(page, config) {
   }
   if (matching.length) throw new Error('Fresh disposable deployment unexpectedly contains the qualification library');
   const systems = await pagedItems(page, '/api/systems');
-  const system = systems.find((candidate) => candidate.key === 'nes');
+  const system = systems.find((candidate) => candidate.key === fixtureSystemKey);
   if (!system) throw new Error('NES reference system is missing');
   const synthetic = fixture();
   for (const upload of [{ name: 'qualification.dat', data: synthetic.dat,
@@ -326,6 +326,7 @@ export async function qualifyBrowser(config, chromium) {
     summary.playwrightVersion = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8')).dependencies.playwright;
     summary.injectedFault = config.injectFault ?? 'none';
     summary.persistedState = diagnostics.persistedState;
+    summary.fixture = { title: fixtureName, systemKey: fixtureSystemKey };
     await writeFile(`${config.evidenceDir}/browser-diagnostics.json`, JSON.stringify(summary, null, 2) + '\n', { mode: 0o600 });
   }
   return diagnostics.result();

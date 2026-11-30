@@ -23,7 +23,7 @@ Future<void> main() async {
   final _SmokeHttpOverrides http;
   try {
     inputs = _Inputs.parse(await stdin.transform(utf8.decoder).join());
-    http = _SmokeHttpOverrides(inputs.caFile);
+    http = _SmokeHttpOverrides(inputs);
   } on Object {
     stderr.writeln('Invalid smoke input. See docs/development.md.');
     exitCode = 2;
@@ -260,16 +260,45 @@ final class _SmokeFailure implements Exception {
 }
 
 final class _SmokeHttpOverrides extends HttpOverrides {
-  _SmokeHttpOverrides(String? caFile)
-    : _context = caFile == null
+  _SmokeHttpOverrides(this.inputs)
+    : _context = inputs.caFile == null
           ? null
-          : (SecurityContext()..setTrustedCertificates(caFile));
+          : (SecurityContext()..setTrustedCertificates(inputs.caFile!));
 
+  final _Inputs inputs;
   final SecurityContext? _context;
 
   @override
-  HttpClient createHttpClient(SecurityContext? context) =>
-      super.createHttpClient(context ?? _context)..findProxy = null;
+  HttpClient createHttpClient(SecurityContext? context) {
+    final client = super.createHttpClient(context ?? _context)
+      ..findProxy = null;
+    final address = inputs.connectAddress;
+    if (address != null) {
+      client.connectionFactory = (url, proxyHost, proxyPort) async {
+        if (url.origin != inputs.origin.origin) {
+          throw const SocketException('Unexpected fixture origin');
+        }
+        // Keep the public origin for HTTP routing and TLS hostname verification.
+        final tcp = await Socket.startConnect(address, inputs.connectPort!);
+        Socket? connected;
+        return ConnectionTask.fromSocket(
+          tcp.socket.then((socket) {
+            connected = socket;
+            return SecureSocket.secure(
+              socket,
+              host: url.host,
+              context: _context,
+            );
+          }),
+          () {
+            tcp.cancel();
+            connected?.destroy();
+          },
+        );
+      };
+    }
+    return client;
+  }
 }
 
 final class _Inputs {
@@ -281,6 +310,8 @@ final class _Inputs {
     required this.systemKey,
     required this.expectedHash,
     this.caFile,
+    this.connectAddress,
+    this.connectPort,
   });
 
   final Uri origin;
@@ -290,6 +321,8 @@ final class _Inputs {
   final String systemKey;
   final String expectedHash;
   final String? caFile;
+  final InternetAddress? connectAddress;
+  final int? connectPort;
 
   factory _Inputs.parse(String json) {
     final value = jsonDecode(json);
@@ -321,6 +354,23 @@ final class _Inputs {
         throw const FormatException('Expected an HTTPS or loopback origin');
       }
 
+      final caFile = fields['caFile'] as String?;
+      final address = fields['connectAddress'] as String?;
+      final port = fields['connectPort'] as int?;
+      final connectAddress = address == null
+          ? null
+          : InternetAddress.tryParse(address);
+      if ((address == null) != (port == null) ||
+          (address != null &&
+              (uri.scheme != 'https' ||
+                  caFile == null ||
+                  connectAddress?.isLoopback != true ||
+                  port! < 1 ||
+                  port > 65535))) {
+        throw const FormatException(
+          'Expected a private CA and loopback HTTPS target',
+        );
+      }
       return _Inputs(
         origin: uri,
         login: login,
@@ -328,7 +378,9 @@ final class _Inputs {
         title: title,
         systemKey: systemKey,
         expectedHash: hash,
-        caFile: fields['caFile'] as String?,
+        caFile: caFile,
+        connectAddress: connectAddress,
+        connectPort: port,
       );
     }
     throw const FormatException('Incomplete smoke input');

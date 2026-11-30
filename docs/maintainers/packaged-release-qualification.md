@@ -139,7 +139,10 @@ are those bytes. To rerun qualification yourself, download a published bundle
 and its checksum from the intended repository and tag. Obtain the expected
 image map from the publisher's independently recorded digest output; copying
 `images.env` out of the same archive is not an independent comparison. Use the full allowed source commit and exact release
-tag recorded by release preflight. From the qualification checkout root:
+tag recorded by release preflight and check out that commit for the Dart
+client. Restore Ottercade's pinned Flutter dependencies with
+`flutter pub get --enforce-lockfile` from `clients/romd_console/`. From the
+qualification checkout root:
 
 ```bash
 python3 scripts/release/suite.py \
@@ -170,6 +173,15 @@ the separate release metadata gate.
 The sanitized suite reports stay in the run's `packaged-qualification-*`
 artifact. Completion rechecks them and the bundle against the original
 publisher-subjects artifact before publishing the release.
+
+For RCs and stable promotions, the positive downloaded-installation run also
+requires the [Ottercade smoke](../../clients/romd_console/docs/development.md#headless-consumer-api-smoke-test).
+It runs once after the browser publishes and verifies the synthetic NES
+fixture. Dart connects to the same HTTPS ingress using the generated authority
+and the original host name. The release gate checks that the smoke receipt
+matches the release commit, the Ottercade checkout, the running Consumer
+image digest and the fixture SHA-256. The injected browser failure cases and
+the disposable pre-publication rehearsal retain their browser checks.
 
 The qualifier uses only the extracted deployment files, and installs the way
 the quick start does: it sets a host name and the first administrator, and

@@ -155,8 +155,7 @@ class RouteTests(unittest.TestCase):
 
     def test_allowlisted_ci_steps_cannot_be_repurposed_or_go_stale(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        repurposed = workflow.replace('python3 scripts/deployment/smoke.py --build --vfs',
-                                      'python3 scripts/deployment/other.py')
+        repurposed = workflow.replace('case "$OTTERCADE_SELECTED" in', 'case "$OTHER_SELECTOR" in')
         self.assertTrue(any('command changed from allowlisted' in e for e in self.parity_errors(repurposed)))
         parsed = yaml.safe_load(workflow)
         steps = parsed['jobs']['production-compose']['steps']

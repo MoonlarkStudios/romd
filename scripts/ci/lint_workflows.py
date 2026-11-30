@@ -285,11 +285,21 @@ def release_gate_errors(text, name):
                 or 'python3 scripts/release/suite.py "${args[@]}" --evidence-dir coverage/packaged' not in runtime.get('run', '')
                 or '--rehearsal' in runtime.get('run', '')):
             return ['release.yml/qualify: published inputs require the full non-rehearsal packaged suite']
+        steps = qualify['steps']
+        setup = next((step for step in steps if step.get('name') == 'Setup pinned Flutter for the Ottercade smoke'), {})
+        restore = next((step for step in steps if step.get('name') == 'Restore locked Ottercade smoke dependencies'), {})
+        if (not setup.get('uses', '').startswith('subosito/flutter-action@')
+                or restore.get('run') != 'flutter pub get --enforce-lockfile'
+                or restore.get('working-directory') != 'clients/romd_console'
+                or not all(required_step(step) for step in (setup, restore))
+                or not steps.index(setup) < steps.index(restore) < steps.index(runtime)):
+            return ['release.yml/qualify: packaged Ottercade smoke requires the pinned Flutter and locked dependencies']
     except (yaml.YAMLError, ValueError, TypeError, AttributeError, KeyError):
         return ['release.yml: invalid publication gate']
     return []
 
 
+OTTERCADE_SELECTED = "${{ needs.source-checks.outputs.ottercade == 'true' }}"
 DRILL_EXPORT = "${{ needs.source-checks.outputs.packaged == 'true' || needs.source-checks.outputs.chd == 'true' }}"
 DRILL_SELECTED = "${{ needs.source-checks.outputs[matrix.drill] == 'true' }}"
 CHD_CONDITION = "${{ matrix.drill == 'chd' && needs.source-checks.outputs.chd == 'true' }}"
@@ -305,7 +315,10 @@ def production_drill_errors(build, drills):
     reclaim = source_steps['Reclaim disposable CI build cache']
     export = source_steps['Export the verified source drill images']
     upload = source_steps['Upload the production drill images']
-    if (not required_step(smoke) or not smoke.get('run', '').startswith('python3 scripts/deployment/smoke.py --build --vfs')
+    setup = source_steps.get('Setup pinned Flutter for the Ottercade smoke', {})
+    restore = source_steps.get('Restore locked Ottercade smoke dependencies', {})
+    smoke_command = smoke.get('run', '')
+    if (not required_step(smoke) or 'python3 scripts/deployment/smoke.py --build --vfs' not in smoke_command
             or not all(required_step(step, DRILL_EXPORT) for step in (reclaim, export, upload))
             or export.get('id') != 'images' or export.get('run') != 'bash scripts/ci/drill_images.sh save'
             or build.get('outputs') != {'image-ids': '${{ steps.images.outputs.image-ids }}'}
@@ -313,6 +326,17 @@ def production_drill_errors(build, drills):
             or [build['steps'].index(step) for step in (smoke, reclaim, export, upload)]
             != sorted(build['steps'].index(step) for step in (smoke, reclaim, export, upload))):
         errors.append('ci.yml/production-compose: source smoke must precede the scope-bound image handoff')
+    if (not all(required_step(step, OTTERCADE_SELECTED) for step in (setup, restore))
+            or not setup.get('uses', '').startswith('subosito/flutter-action@')
+            or restore.get('run') != 'flutter pub get --enforce-lockfile'
+            or restore.get('working-directory') != 'clients/romd_console'
+            or smoke.get('env') != {'OTTERCADE_SELECTED': '${{ needs.source-checks.outputs.ottercade }}'}
+            or 'case "$OTTERCADE_SELECTED" in' not in smoke_command
+            or 'true) args=(--ottercade-smoke)' not in smoke_command
+            or 'false) args=()' not in smoke_command or '*) exit 1' not in smoke_command
+            or '"${args[@]}"' not in smoke_command
+            or not build['steps'].index(setup) < build['steps'].index(restore) < build['steps'].index(smoke)):
+        errors.append('ci.yml/production-compose: selected Ottercade smoke must run in the source deployment')
     if (set(drills.get('needs', [])) != {'source-checks', 'production-compose'}
             or 'if' in drills or drills.get('continue-on-error', False) is not False
             or drills.get('strategy') != {'fail-fast': False, 'matrix': {'drill': ['packaged', 'chd']}}):
@@ -349,7 +373,8 @@ def early_errors(text, name):
         if 'if' in source or source.get('continue-on-error', False) is not False:
             errors.append('ci.yml/source-checks: early checks cannot be optional')
         if source.get('outputs') != {'chd': '${{ steps.scope.outputs.chd }}',
-                                     'packaged': '${{ steps.scope.outputs.packaged }}'}:
+                                     'packaged': '${{ steps.scope.outputs.packaged }}',
+                                     'ottercade': '${{ steps.scope.outputs.ottercade }}'}:
             errors.append('ci.yml/source-checks: missing exact drill selection outputs')
         commands = {'python3 scripts/ci/change_scope.py',
                     'python3 scripts/ci/secret_scan.py --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"',

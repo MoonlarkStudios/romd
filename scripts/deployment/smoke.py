@@ -22,11 +22,34 @@ from urllib.parse import urlencode, urlsplit, parse_qs
 from test_contract import ROOT, test_environment
 from container_lifecycle import ContainerLifecycle
 from recovery import RecoverySequence
+from ottercade_smoke import run_smoke
+
+
+VFS_FIXTURE_TITLE = 'ROMD VFS Smoke'
 
 
 def run(args, env, capture=False):
     return subprocess.run([str(x) for x in args], env=env, check=True, text=True,
                           stdout=subprocess.PIPE if capture else None).stdout
+
+
+def create_tls_fixture(work, env):
+    """Give the disposable ingress a server leaf and the clients its separate CA."""
+    with tempfile.TemporaryDirectory(prefix='romd-smoke-ca-') as temporary:
+        ca_key = Path(temporary) / 'ca.key'
+        csr = Path(temporary) / 'ingress.csr'
+        extensions = Path(temporary) / 'ingress.ext'
+        extensions.write_text(
+            'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n'
+            'extendedKeyUsage=serverAuth\n'
+            'subjectAltName=DNS:admin.example.test,DNS:console.example.test,DNS:play.example.test,DNS:unknown.example.test\n')
+        run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', ca_key,
+             '-out', work / 'ca.pem', '-days', '1', '-subj', '/CN=ROMD smoke test authority',
+             '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign'], env, capture=True)
+        run(['openssl', 'req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', work / 'privkey.pem',
+             '-out', csr, '-subj', '/CN=ROMD smoke test ingress'], env, capture=True)
+        run(['openssl', 'x509', '-req', '-in', csr, '-CA', work / 'ca.pem', '-CAkey', ca_key, '-set_serial', '1',
+             '-out', work / 'fullchain.pem', '-days', '1', '-extfile', extensions], env, capture=True)
 
 
 def copy_readable_fixture(compose, env, source, destination):
@@ -76,7 +99,10 @@ def main():
     parser.add_argument('--release-tag')
     parser.add_argument('--vfs', action='store_true', help='Verify upload, publication, registered-connection WebDAV content integrity and revocation')
     parser.add_argument('--vfs-file', type=Path, help='Read-only local disc image for the VFS drill (requires --vfs); default is a synthetic 4 MiB file')
+    parser.add_argument('--ottercade-smoke', action='store_true', help='Check Ottercade using the synthetic VFS fixture')
     args = parser.parse_args()
+    if args.ottercade_smoke and (not args.vfs or args.vfs_file):
+        parser.error('--ottercade-smoke requires the synthetic --vfs fixture')
     try:
         if not ipaddress.IPv4Address(args.https_bind).is_loopback:
             raise ValueError()
@@ -110,9 +136,7 @@ def main():
         env['ROMD_ENV_FILE'] = str(work / 'empty.env')
         (work / 'empty.env').touch()
         compose = ROOT / 'scripts/deployment/compose.sh'
-        run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', work / 'privkey.pem',
-             '-out', work / 'fullchain.pem', '-days', '1', '-subj', '/CN=ROMD smoke test',
-             '-addext', 'subjectAltName=DNS:admin.example.test,DNS:console.example.test,DNS:play.example.test,DNS:unknown.example.test'], env, capture=True)
+        create_tls_fixture(work, env)
         if args.build:
             env['COMPOSE_FILE'] = f'{ROOT}/compose.yaml:{ROOT}/compose.build.yaml'
             run([compose, 'build'], env)
@@ -133,7 +157,7 @@ def main():
             if not 65536 <= fixture_size <= 10 * 1024 ** 3:
                 parser.error('VFS fixture must be between 64 KiB and 10 GiB')
             print(f'VFS source: {fixture_size} bytes; SHA-256 {fixture_hashes["sha256"].hexdigest()}', flush=True)
-        fixture_imported = False
+        fixture_system = None
 
         def fixture_range(start, length):
             with fixture_file.open('rb') as source:
@@ -215,7 +239,7 @@ def main():
             return json.loads(body)['access_token']
 
         def verify():
-            copy_readable_fixture(compose, env, work / 'fullchain.pem', '/tmp/smoke-ca.pem')
+            copy_readable_fixture(compose, env, work / 'ca.pem', '/tmp/smoke-ca.pem')
             for host, trust in [('console.example.test', False), ('wrong.example.test', True)]:
                 command = [str(compose), 'exec', '-T', 'romd-admin', 'curl', '-s', '--max-time', '20',
                            '--noproxy', '*', '--connect-to', f'{host}:443:ingress:443']
@@ -317,12 +341,11 @@ def main():
                 'forged forwarded headers changed the issuer'
 
         def verify_vfs(admin_token, user_id):
-            nonlocal fixture_imported
+            nonlocal fixture_system
             admin = 'admin.example.test'
             consumer = 'console.example.test'
-            if not fixture_imported:
-                import_vfs_fixture(admin_token)
-                fixture_imported = True
+            if fixture_system is None:
+                fixture_system = import_vfs_fixture(admin_token)
             status, _, body = request(admin, '/api/libraries', token=admin_token,
                                       payload={'name': 'VFS smoke ' + secrets.token_hex(4),
                                                'configuration': {'includeUntrackedTitles': True,
@@ -383,7 +406,7 @@ def main():
             dat = work / 'vfs-smoke.dat'
             dat.write_text(f'''<?xml version="1.0"?>
 <datafile><header><name>ROMD VFS Smoke</name><description>Disposable synthetic fixture</description><author>ROMD</author></header>
-<game name="ROMD VFS Smoke (USA)"><rom name="vfs-smoke.iso" size="{fixture_size}" crc="{fixture_crc:08x}" md5="{fixture_hashes["md5"].hexdigest()}" sha1="{fixture_hashes["sha1"].hexdigest()}"/></game></datafile>''')
+<game name="{VFS_FIXTURE_TITLE} (USA)"><rom name="vfs-smoke.iso" size="{fixture_size}" crc="{fixture_crc:08x}" md5="{fixture_hashes["md5"].hexdigest()}" sha1="{fixture_hashes["sha1"].hexdigest()}"/></game></datafile>''')
             for file, endpoint, counter in [(dat, '/api/upload/dat?' + urlencode({'systemKey': system}), 'datsSucceeded'),
                                              (rom, '/api/upload/rom', 'romsIngested')]:
                 destination = '/tmp/vfs-smoke.dat' if file == dat else '/tmp/vfs-smoke.iso'
@@ -403,6 +426,7 @@ def main():
                         break
                     assert time.monotonic() < deadline, f'{file.name} processing timed out'
                     time.sleep(1)
+            return system
 
         def find_vfs_file(credential):
             pending, visited, files = ['/vfs/library/'], set(), []
@@ -456,6 +480,18 @@ def main():
             recovery = recovery_sequence(compose, env, gate)
             recovery.start()
             identity = verify()
+            if args.ottercade_smoke:
+                binding = run([compose, 'port', 'ingress', '443'], env, capture=True).strip()
+                address, _, port = binding.rpartition(':')
+                if address != args.https_bind or not port.isdecimal() or not 1 <= int(port) <= 65535:
+                    raise RuntimeError('Ottercade smoke could not determine the disposable HTTPS port')
+                assert fixture_system is not None
+                digest = run_smoke(origin='https://console.example.test', address=address, port=int(port),
+                                   ca_file=work / 'ca.pem', login=env['ROMD_DEFAULT_ADMIN_EMAIL'],
+                                   password=env['ROMD_DEFAULT_ADMIN_PASSWORD'], title=VFS_FIXTURE_TITLE,
+                                   system_key=fixture_system, fixture_sha256=fixture_hashes['sha256'].hexdigest())
+                (evidence / 'ottercade.json').write_text(json.dumps(dict(result='passed', fixtureSha256=digest)) + '\n')
+                print('Ottercade Consumer API smoke passed.', flush=True)
             run([compose, 'exec', '-T', 'romd-worker', 'sh', '-c',
                  'mkdir -p /var/lib/romd/content/smoke && printf restore-proof > /var/lib/romd/content/smoke/proof'], env)
             recovery.restart()

@@ -103,9 +103,11 @@ CI_ONLY_STEPS = {
         dict(command='dotnet build -c Release -m:1', local='build:prebuilt'),
     ('web', 'Verify current frontend publication bindings'):
         dict(command='python3 scripts/ci/frontend_assets.py', local='build:prebuilt'),
+    ('production-compose', 'Restore locked Ottercade smoke dependencies'):
+        dict(command='flutter pub get --enforce-lockfile', reason='locked dependency setup for the selected smoke'),
     ('production-compose', 'Build images and exercise production deployment'):
-        dict(command='python3 scripts/deployment/smoke.py --build --vfs',
-             reason='Docker-only image build and recovery drill; run it directly with Docker'),
+        dict(command='case "$OTTERCADE_SELECTED" in',
+             reason='read the workflow selector, then run the Docker-only smoke.py recovery drill in the same job'),
     # Resource setup only: deployment.contracts tests refusal outside hosted CI with fake Docker.
     ('production-compose', 'Reclaim disposable CI build cache'):
         dict(command='bash scripts/ci/reclaim_build_cache.sh',

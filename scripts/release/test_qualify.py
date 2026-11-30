@@ -424,14 +424,26 @@ class BundleQualificationTests(unittest.TestCase):
             if authority != issuer and failure != 'unsound-control':
                 raise ssl.SSLCertVerificationError('fixture: unable to get local issuer certificate')
             return ssl.PEM_cert_to_DER_cert(SERVED_CERTIFICATE)
+        fixture = dict(title='Fixture NES', systemKey='nes')
+        image = self.entries['ROMD_CONSUMER_IMAGE']
+
+        def ottercade(selected, authority, revision, consumer_image):
+            stages.append('ottercade')
+            self.assertEqual((fixture, TRUSTED_AUTHORITY, 'a' * 40, image),
+                             (selected, authority, revision, consumer_image))
+            if failure == 'ottercade':
+                raise RuntimeError('Ottercade smoke failed during fixture SHA-256')
+            return dict(result='passed')
+
         arguments = SimpleNamespace(bundle=self.archive, checksum=self.checksum,
             expected_images=self.images, publisher_state=state, expected_revision='a' * 40,
             expected_tag='v1.2.3-rc.1', verify_only=False, inject_fault='none',
             nginx_image='nginx@sha256:' + 'f' * 64)
         with patch.object(qualification, 'ContainerLifecycle', side_effect=factory), \
-                patch.object(Runner, 'run', new=run), patch.object(Runner, 'browser'), \
+                patch.object(Runner, 'run', new=run), patch.object(Runner, 'browser', return_value=fixture), \
+                patch.object(Runner, 'ottercade', side_effect=ottercade), \
                 patch.object(qualification, 'served_certificate', new=handshake), \
-                patch.object(Runner, 'inspect_images', return_value={key: {} for key in self.entries}):
+                patch.object(Runner, 'inspect_images', return_value={'romd-consumer': {'reference': image}}):
             report = qualification.qualify(arguments, evidence)
         self.handshakes = phases
         return report, instances[0].events, stages
@@ -444,11 +456,21 @@ class BundleQualificationTests(unittest.TestCase):
         self.assertEqual('monitor-finish', events[-1])
         self.assertEqual(4, sum(value.startswith('checkpoint-') for value in events))
         self.assertEqual(2, sum(value.startswith('cleanup-') for value in events))
+        self.assertEqual({'result': 'passed'}, report['ottercade'])
+        self.assertEqual(1, stages.count('ottercade'))
+        self.assertLess(stages.index('ottercade'), stages.index('packaged-backup'))
         self.assertIn('packaged-backup', stages)
         self.assertIn('packaged-restore', stages)
         self.assertIn('cleanup-restored-project', stages)
         self.assertIn('cleanup-disposable-project', stages)
         self.assertLess(stages.index('cleanup-restored-stop'), stages.index('cleanup-restored-project'))
+
+    def test_ottercade_failure_fails_packaged_qualification_and_cleans_both_projects(self):
+        report, events, stages = self.packaged_flow('ottercade')
+        self.assertEqual('failed', report['result'])
+        self.assertIn('fixture SHA-256', report['failure'])
+        self.assertNotIn('packaged-backup', stages)
+        self.assertEqual(2, sum(value.startswith('cleanup-') for value in events))
 
     def test_served_certificate_requires_the_given_authority_and_host_name_over_real_tls(self):
         import http.server

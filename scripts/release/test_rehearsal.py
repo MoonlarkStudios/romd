@@ -197,6 +197,36 @@ class RehearsalEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'evidence type'):
             verify_files(self.root / 'security', self.args.bundle, REVISION, TAG)
 
+    def test_release_suite_requires_matching_ottercade_evidence_even_with_updated_report_checksums(self):
+        self.args.rehearsal = False
+        packaged = self.root / 'packaged'
+        summary = json.loads((packaged / 'suite.json').read_text())
+        summary['evidenceType'] = 'disposable-release'
+        for case in CASES:
+            name = f'{case}/qualification.json'
+            report = json.loads((packaged / name).read_text())
+            report['evidenceType'] = 'disposable-release'
+            write_json(packaged / name, report)
+            summary['files'][name] = digest(packaged / name)
+        name = 'positive/qualification.json'
+        positive = json.loads((packaged / name).read_text())
+        valid = dict(result='passed', sourceCommit=REVISION, clientCommit=REVISION,
+                     consumerImage=self.receipt['images']['ROMD_CONSUMER_IMAGE'], fixtureSha256='d' * 64)
+        for receipt in (None, dict(valid, result='failed'), dict(valid, clientCommit='b' * 40),
+                   dict(valid, sourceCommit='b' * 40), dict(valid, consumerImage='wrong'),
+                   dict(valid, fixtureSha256='a' * 64), valid):
+            with self.subTest(ottercade=receipt):
+                if receipt is not None:
+                    positive['ottercade'] = receipt
+                write_json(packaged / name, positive)
+                summary['files'][name] = digest(packaged / name)
+                write_json(packaged / 'suite.json', summary)
+                if receipt == valid:
+                    self.assertEqual('passed', verify_suite(packaged, self.args)['result'])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'matching Ottercade smoke evidence'):
+                        verify_suite(packaged, self.args)
+
     def test_failed_incomplete_or_changed_security_cannot_unlock_publication(self):
         for fault in ('failed-policy', 'missing-gate', 'missing-vex', 'empty-inventory', 'missing-scan', 'failed-command',
                       'stale-database', 'wrong-tools', 'wrong-evidence-type', 'wrong-subject'):

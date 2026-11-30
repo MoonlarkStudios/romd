@@ -26,6 +26,7 @@ jobs:
     outputs:
       chd: ${{ steps.scope.outputs.chd }}
       packaged: ${{ steps.scope.outputs.packaged }}
+      ottercade: ${{ steps.scope.outputs.ottercade }}
     env:
       ROMD_CI_EVENT: ${{ github.event_name }}
       ROMD_CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '0000000000000000000000000000000000000000' }}
@@ -572,10 +573,27 @@ jobs:
         run: python3 scripts/validation/run.py --ci --id e2e.harness-tests --evidence-parent coverage/production-compose
       - name: Check production ingress
         run: python3 scripts/validation/run.py --ci --id deployment.ingress --evidence-parent coverage/production-compose
+      - name: Setup pinned Flutter for the Ottercade smoke
+        if: ${{ needs.source-checks.outputs.ottercade == 'true' }}
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+      - name: Restore locked Ottercade smoke dependencies
+        if: ${{ needs.source-checks.outputs.ottercade == 'true' }}
+        working-directory: clients/romd_console
+        run: flutter pub get --enforce-lockfile
       - name: Build images and exercise production deployment
-        run: >-
-          python3 scripts/deployment/smoke.py --build --vfs --source-revision "$(git rev-parse HEAD)"
-          --release-tag "v0.0.0-rehearsal.r$(git rev-parse --short=12 HEAD)" --evidence-dir "$RUNNER_TEMP/production-smoke"
+        env:
+          OTTERCADE_SELECTED: ${{ needs.source-checks.outputs.ottercade }}
+        run: |
+          case "$OTTERCADE_SELECTED" in
+            true) args=(--ottercade-smoke) ;;
+            false) args=() ;;
+            *) exit 1 ;;
+          esac
+          python3 scripts/deployment/smoke.py --build --vfs --source-revision "$(git rev-parse HEAD)" \
+            --release-tag "v0.0.0-rehearsal.r$(git rev-parse --short=12 HEAD)" --evidence-dir "$RUNNER_TEMP/production-smoke" "${args[@]}"
       - name: Reclaim disposable CI build cache
         if: ${{ needs.source-checks.outputs.packaged == 'true' || needs.source-checks.outputs.chd == 'true' }}
         timeout-minutes: 5

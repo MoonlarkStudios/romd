@@ -1199,6 +1199,31 @@ else:
             finally:
                 os.umask(old_mask)
 
+    def test_ottercade_runner_binds_success_to_the_digest_and_keeps_input_private(self):
+        from ottercade_smoke import run_smoke
+        fixture_hash = 'a' * 64
+        arguments = dict(origin='https://console.example.test', address='127.0.0.2', port=12345,
+                         ca_file=Path('/tmp/fixture.pem'), login='disposable-user', password='private-fixture-password',
+                         title='Synthetic fixture', system_key='nes', fixture_sha256=fixture_hash)
+        with patch('ottercade_smoke.subprocess.run') as process:
+            process.return_value = subprocess.CompletedProcess([], 0, f'Ottercade smoke passed. Fixture SHA-256 {fixture_hash}\n', '')
+            self.assertEqual(fixture_hash, run_smoke(**arguments))
+            argv, options = process.call_args
+            self.assertNotIn(arguments['password'], ' '.join(argv[0]))
+            self.assertEqual(arguments['password'], json.loads(options['input'])['password'])
+            self.assertEqual(arguments['address'], json.loads(options['input'])['connectAddress'])
+            self.assertEqual(arguments['port'], json.loads(options['input'])['connectPort'])
+            for status, output, error, failure in (
+                (1, '', 'Ottercade smoke failed during fixture SHA-256.', 'fixture SHA-256'),
+                (1, '', arguments['password'], 'exit 1'),
+                (0, 'unrelated success', '', 'did not confirm the original fixture SHA-256'),
+            ):
+                with self.subTest(status=status, output=output, failure=failure):
+                    process.return_value = subprocess.CompletedProcess([], status, output, error)
+                    with self.assertRaisesRegex(RuntimeError, failure) as raised:
+                        run_smoke(**arguments)
+                    self.assertNotIn(arguments['password'], str(raised.exception))
+
     def test_smoke_system_lookup_follows_reference_pages(self):
         from smoke import find_system_key
         pages = {None: {'items': [{'key': '3do', 'name': '3DO Interactive Multiplayer'}],
