@@ -377,8 +377,9 @@ DeliveryPlan(authorized set, requested format, runtime) -> delivered files + ent
   mounts read in bounded 128 MiB chunks, so any threshold that catches copies
   also moves interactive mount reads to the bulk lane.
 - **Admitting each VFS read call instead of holding a slot per stream.**
-  Rejected: the slot also bounds open native CHD handles and pooled RVZ readers,
-  so releasing it between reads would let open streams exceed that bound.
+  Rejected: the slot bounds concurrently open decoded readers (RVZ readers and
+  open CHD devices with their CAS snapshots), so releasing it between reads would
+  need a separate open-reader cap. Native CHD handles keep their own pool bound.
 
 ## Guardrails
 
