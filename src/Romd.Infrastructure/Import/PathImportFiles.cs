@@ -245,7 +245,7 @@ internal static class PathImportFiles
             try
             {
                 // A copy named like another one's partial could overwrite that copy once it was kept.
-                if (workspacePath.EndsWith(PartialCopySuffix, StringComparison.Ordinal))
+                if (workspacePath.EndsWith(PartialCopySuffix, StringComparison.OrdinalIgnoreCase))
                     throw new IOException($"The file name ends in '{PartialCopySuffix}', which staging reserves for partial copies.");
 
                 // The original size+mtime fence remains authoritative for later move-mode deletion.

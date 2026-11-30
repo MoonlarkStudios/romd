@@ -473,6 +473,67 @@ public sealed class PathImportStagingTests : IDisposable
     }
 
     [Fact]
+    public async Task Stage_RedeliveryRejectsTheSourceOfAKeptCopy_RemovesTheCopyAndRecordsAnIssue()
+    {
+        if (!TracksChanges)
+            return; // Without change time no copy is kept, so redelivery removes it before revalidation.
+        var (job, lease) = await AcceptedAsync(move: true);
+        await using var _ = lease;
+        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+        var allowed = new PathValidator(options);
+        var validator = Substitute.For<IPathValidator>();
+        validator.ValidateImportRoot(Arg.Any<string>()).Returns(call => allowed.ValidateImportRoot(call.Arg<string>()));
+        int badChecks = 0;
+        // Enumeration admits bad.rom; the revalidation before its copy is reused rejects it.
+        validator.ValidateImportFile(Arg.Any<string>()).Returns(call =>
+            Path.GetFileName(call.Arg<string>()) == "bad.rom" && ++badChecks > 1
+                ? Error.Validation("Import.UnsafePath", "Source changed after inspection.")
+                : allowed.ValidateImportFile(call.Arg<string>()));
+        files.Streams.Clear();
+
+        var redelivered = await Staging(validator).StageAsync(job, Workspace(job.Id), NoProgress, default);
+
+        badChecks.ShouldBe(2);
+        var issue = redelivered.Value.Issues.ShouldHaveSingleItem();
+        issue.Item.ShouldBe(Path.Combine(SourceRoot, "bad.rom"));
+        issue.Message.ShouldBe("Source changed after inspection.");
+        TargetsWritten().ShouldBeEmpty();
+        AssertOnlyGoodWorkspace(job.Id);
+        await AssertManifestAsync(job.Id, move: true);
+        AssertOriginals();
+    }
+
+    [Fact]
+    public async Task Stage_CopyRecordFailsAfterRename_RemovesTheCopyRecordsAnIssueAndRedeliveryRecopiesIt()
+    {
+        var (job, lease) = await AcceptedAsync(move: true);
+        await using var _ = lease;
+        var recordFailure = Staging(beforeCopyRecorded: path =>
+        {
+            if (path == "bad.rom")
+                throw new IOException("copy journal write failed");
+        });
+
+        var failed = await recordFailure.StageAsync(job, Workspace(job.Id), NoProgress, default);
+
+        var issue = failed.Value.Issues.ShouldHaveSingleItem();
+        issue.Item.ShouldBe(Path.Combine(SourceRoot, "bad.rom"));
+        issue.Message.ShouldContain("copy journal write failed");
+        AssertOnlyGoodWorkspace(job.Id);
+        await AssertManifestAsync(job.Id, move: true);
+        (await PathImportCopyJournal.ReadAsync(Workspace(job.Id), default)).Keys.ShouldBe(["good.rom"]);
+        files.Streams.Clear();
+
+        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+
+        TargetsWritten().ShouldBe(TracksChanges ? ["bad.rom"] : ["bad.rom", "good.rom"], ignoreOrder: true);
+        File.ReadAllBytes(Path.Combine(Workspace(job.Id), "bad.rom")).ShouldBe(Bad);
+        File.ReadAllBytes(Path.Combine(Workspace(job.Id), "good.rom")).ShouldBe(Good);
+        await AssertManifestEntriesAsync(job.Id, "bad.rom", "good.rom");
+        AssertOriginals();
+    }
+
+    [Fact]
     public async Task Stage_RedeliveryAfterSameSizeRewriteWithRestoredMtime_RecopiesTheArchive()
     {
         string archive = Path.Combine(SourceRoot, "game.zip");
@@ -561,10 +622,14 @@ public sealed class PathImportStagingTests : IDisposable
         await AssertManifestEntriesAsync(job.Id, "bad.rom", "good.rom");
     }
 
-    [Fact]
-    public async Task Stage_CopyNamedLikeAPartialCopy_FailsItsItemWithoutTouchingOtherCopies()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stage_CopyNamedLikeAPartialCopy_FailsItsItemWithoutTouchingOtherCopies(bool differentCase)
     {
-        File.WriteAllBytes(Path.Combine(SourceRoot, "good.rom" + PathImportFiles.PartialCopySuffix), [9]);
+        // A case-insensitive workspace would treat a differently cased suffix as the same partial copy.
+        string suffix = differentCase ? PathImportFiles.PartialCopySuffix.ToUpperInvariant() : PathImportFiles.PartialCopySuffix;
+        File.WriteAllBytes(Path.Combine(SourceRoot, "good.rom" + suffix), [9]);
         var (job, lease) = await AcceptedAsync(move: true);
         await using var _ = lease;
 
