@@ -456,13 +456,16 @@ re-reads its candidate titles when it resumes. A request during a leased run que
 a new job, because the active run has already read its candidate titles.
 An overlapping library export returns 409 `Export.AlreadyInProgress`.
 
-Multipart upload acceptance belongs to `AcceptUploadCommandHandler`. Generic,
-DAT and ROM input keep their distinct validation and classification order; DAT
-and ROM classification read a separate stream from the one copied into the
-workspace. Generic request replay samples the acceptance clock before looking
-up any job family, then repeats the authoritative lookup under the existing
-cross-process worker/orphan workspace lock. Matching replay retains accepted
-workspace contents. The owner finishes copying before opening its transaction,
+Multipart upload acceptance belongs to `AcceptUploadCommandHandler`. The
+endpoint reads the multipart body only up to the file part's headers, so
+validation and replay run before any file byte is read. Generic request replay
+samples the acceptance clock before looking up any job family, then repeats the
+authoritative lookup under the existing cross-process worker/orphan workspace
+lock. Matching replay retains accepted workspace contents. The owner then
+streams the file part into the workspace without buffering the request,
+reading at most one byte past the upload limit. It refuses an empty or oversized copy and, for
+DAT and ROM input, classifies the workspace copy; it discards a refused copy
+under the lease. The owner finishes copying before opening its transaction,
 stages the job and commits its dispatch atomically. It holds the workspace lease
 through transaction and owned-stream disposal. Complete input survives failed
 or uncertain acceptance; an acknowledged commit remains accepted despite later

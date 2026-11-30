@@ -43,17 +43,35 @@ public sealed class AcceptUploadCommandTests
     [Theory]
     [InlineData(UploadKind.Generic)]
     [InlineData(UploadKind.Rom)]
-    public async Task Handle_SizeWinsBeforeOtherValidationAndReadsNoInput(UploadKind kind)
+    public async Task Handle_OversizedInput_StopsOneBytePastTheLimitAndDiscardsTheCopy(UploadKind kind)
     {
-        var f = new Fixture();
+        var f = new Fixture { InputBytes = new byte[10] };
         f.Options.MaxUploadBytes.Returns(2);
 
-        var result = await f.Handler.HandleAsync(new(kind, f.Input(), MaxParallelRoms: 0, TrackedOnly: true));
+        var result = await f.Handler.HandleAsync(new(kind, f.Input()));
 
         result.FirstError.Code.ShouldBe("Upload.FileTooLarge");
         result.FirstError.Description.ShouldBe("File must not exceed 2 bytes.");
         FieldErrors.FieldOf(result.FirstError).ShouldBe("file");
-        f.Events.ShouldBeEmpty();
+        f.CopiedBytes.ShouldBe(3);
+        f.Events.ShouldBe(["actor", "clock", "lookup", "lease", "lookup", "open1", "copy", "discard",
+            "stream1-dispose", "lease-dispose"]);
+    }
+
+    [Theory]
+    [InlineData(UploadKind.Generic)]
+    [InlineData(UploadKind.Dat)]
+    [InlineData(UploadKind.Rom)]
+    public async Task Handle_EmptyInput_IsRequiredAndDiscardsTheCopyBeforeClassification(UploadKind kind)
+    {
+        var f = new Fixture { InputBytes = [], Type = FileType.Dat };
+
+        var result = await f.Handler.HandleAsync(new(kind, f.Input()));
+
+        result.FirstError.Code.ShouldBe("Upload.FileRequired");
+        FieldErrors.FieldOf(result.FirstError).ShouldBe("file");
+        f.Events.ShouldBe(["actor", "clock", "lookup", "lease", "lookup", "open1", "copy", "discard",
+            "stream1-dispose", "lease-dispose"]);
     }
 
     [Theory]
@@ -105,7 +123,7 @@ public sealed class AcceptUploadCommandTests
     [InlineData(UploadKind.Dat, FileType.Rom, "Upload.InvalidDatFile")]
     [InlineData(UploadKind.Dat, FileType.Archive, "Upload.InvalidDatFile")]
     [InlineData(UploadKind.Rom, FileType.Dat, "Upload.InvalidRomFile")]
-    public async Task Handle_ClassificationRejectionOpensOnlyItsOwnStream(UploadKind kind, FileType type, string code)
+    public async Task Handle_ClassificationRejection_ReadsTheWorkspaceCopyAndDiscardsIt(UploadKind kind, FileType type, string code)
     {
         var f = new Fixture { Type = type };
         var input = f.Input("folder\\original.dat");
@@ -116,7 +134,8 @@ public sealed class AcceptUploadCommandTests
         FieldErrors.FieldOf(result.FirstError).ShouldBe("file");
         input.Streams.ShouldHaveSingleItem().CanRead.ShouldBeFalse();
         f.ClassifiedFilename.ShouldBe("folder\\original.dat");
-        f.Events.ShouldBe(["open1", "classify", "stream1-dispose"]);
+        f.Events.ShouldBe(["actor", "clock", "lookup", "lease", "lookup", "open1", "copy", "reopen", "classify",
+            "copy-dispose", "discard", "stream1-dispose", "lease-dispose"]);
     }
 
     [Theory]
@@ -124,7 +143,7 @@ public sealed class AcceptUploadCommandTests
     [InlineData(UploadKind.Rom, FileType.Unknown)]
     [InlineData(UploadKind.Rom, FileType.Rom)]
     [InlineData(UploadKind.Rom, FileType.Archive)]
-    public async Task Handle_ValidatedModeUsesDistinctStreamsAndPreservesItsDefaults(UploadKind kind, FileType type)
+    public async Task Handle_ValidatedModeClassifiesTheWorkspaceCopyAndPreservesItsDefaults(UploadKind kind, FileType type)
     {
         var f = new Fixture { Type = type };
         f.Options.MaxUploadBytes.Returns(kind == UploadKind.Dat ? 1 : 10);
@@ -143,11 +162,12 @@ public sealed class AcceptUploadCommandTests
         job.AllowUnidentified.ShouldBeFalse();
         job.ArchiveOnly.ShouldBeFalse();
         job.TrackedOnly.ShouldBeFalse();
-        input.Streams.Count.ShouldBe(2);
         f.ClassifiedFilename.ShouldBe("folder\\original.dat");
-        input.Streams.ShouldAllBe(stream => !stream.CanRead);
-        f.Events.ShouldBe(["open1", "classify", "open2", "actor", "clock", "lookup", "lease", "lookup", "copy",
-            "begin", "stage", "commit", "transaction-dispose", "stream2-dispose", "stream1-dispose", "lease-dispose"]);
+        input.Streams.ShouldHaveSingleItem().CanRead.ShouldBeFalse();
+        // DAT input keeps only its route's request limit, so a DAT above the upload maximum is copied whole.
+        f.CopiedBytes.ShouldBe(3);
+        f.Events.ShouldBe(["actor", "clock", "lookup", "lease", "lookup", "open1", "copy", "reopen", "classify",
+            "copy-dispose", "begin", "stage", "commit", "transaction-dispose", "stream1-dispose", "lease-dispose"]);
         await f.Work.DidNotReceiveWithAnyArgs().FlushAsync(default);
         await f.Prepared.DidNotReceiveWithAnyArgs().DiscardAsync(default);
     }
@@ -173,27 +193,29 @@ public sealed class AcceptUploadCommandTests
         job.AllowUnidentified.ShouldBeTrue();
         job.ArchiveOnly.ShouldBeTrue();
         job.TrackedOnly.ShouldBeTrue();
-        f.Events.ShouldBe(["tracked", "open1", "actor", "clock", "lookup", "lease", "lookup", "copy",
+        f.Events.ShouldBe(["tracked", "actor", "clock", "lookup", "lease", "lookup", "open1", "copy",
             "begin", "stage", "commit", "transaction-dispose", "stream1-dispose", "lease-dispose"]);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Handle_MatchingReplayAtEitherLookupDoesNotReadOrOverwriteAcceptedInputs(bool underLease)
+    public async Task Handle_MatchingReplayAtEitherLookupDoesNotOpenOrOverwriteAcceptedInputs(bool underLease)
     {
         var f = new Fixture();
         var previous = UploadJob.Create("pack.zip", Now, createdByUserId: f.Actor);
         f.Previous = previous;
         f.PreviousAt = underLease ? 2 : 1;
+        var input = f.Input();
 
-        var result = await f.Handler.HandleAsync(new(UploadKind.Generic, f.Input(), RequestId: previous.Id, BatchId: previous.CorrelationId));
+        var result = await f.Handler.HandleAsync(new(UploadKind.Generic, input, RequestId: previous.Id, BatchId: previous.CorrelationId));
 
         result.Value.ShouldBe(previous.Id);
         f.Job.ShouldBeNull();
+        input.Streams.ShouldBeEmpty();
         f.Events.ShouldBe(underLease
-            ? ["open1", "actor", "clock", "lookup", "lease", "lookup", "stream1-dispose", "lease-dispose"]
-            : ["open1", "actor", "clock", "lookup", "stream1-dispose"]);
+            ? ["actor", "clock", "lookup", "lease", "lookup", "lease-dispose"]
+            : ["actor", "clock", "lookup"]);
         f.Work.ReceivedCalls().ShouldBeEmpty();
         f.Workspace.ReceivedCalls().ShouldBeEmpty();
     }
@@ -234,7 +256,7 @@ public sealed class AcceptUploadCommandTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Handle_DurableReplayAtEitherLookupSurvivesStreamAndLeaseCleanupFaults(bool underLease)
+    public async Task Handle_DurableReplayAtEitherLookupSurvivesLeaseCleanupFaults(bool underLease)
     {
         var f = new Fixture { CleanupFaults = true };
         var previous = UploadJob.Create("pack.zip", Now, createdByUserId: f.Actor);
@@ -244,7 +266,7 @@ public sealed class AcceptUploadCommandTests
         var result = await f.Handler.HandleAsync(new(UploadKind.Generic, f.Input(), RequestId: previous.Id, BatchId: previous.CorrelationId));
 
         result.Value.ShouldBe(previous.Id);
-        f.Events.ShouldContain("stream1-dispose");
+        f.Events.ShouldNotContain("open1");
         if (underLease)
             f.Events.ShouldContain("lease-dispose");
         f.Work.ReceivedCalls().ShouldBeEmpty();
@@ -268,7 +290,7 @@ public sealed class AcceptUploadCommandTests
         await f.Prepared.DidNotReceiveWithAnyArgs().DiscardAsync(default);
         if (phase is "stage" or "commit")
             f.Events.ShouldContain("transaction-dispose");
-        if (phase is not "open1" and not "lease")
+        if (phase is not "lease")
             f.Events.ShouldContain("lease-dispose");
     }
 
@@ -304,7 +326,7 @@ public sealed class AcceptUploadCommandTests
         var result = await f.Handler.HandleAsync(new(UploadKind.Dat, f.Input()));
 
         result.Value.ShouldBe(f.Job.ShouldNotBeNull().Id);
-        f.Events.TakeLast(4).ShouldBe(["transaction-dispose", "stream2-dispose", "stream1-dispose", "lease-dispose"]);
+        f.Events.TakeLast(3).ShouldBe(["transaction-dispose", "stream1-dispose", "lease-dispose"]);
         await f.Prepared.DidNotReceiveWithAnyArgs().DiscardAsync(default);
     }
 
@@ -338,7 +360,7 @@ public sealed class AcceptUploadCommandTests
         public IJobRepository Jobs { get; } = Substitute.For<IJobRepository>();
         public IJobWorkspaceExclusion Exclusion { get; } = Substitute.For<IJobWorkspaceExclusion>();
         public IUploadWorkspacePreparation Workspace { get; } = Substitute.For<IUploadWorkspacePreparation>();
-        public IPreparedJobWorkspace Prepared { get; } = Substitute.For<IPreparedJobWorkspace>();
+        public IPreparedUpload Prepared { get; } = Substitute.For<IPreparedUpload>();
         public IUploadJobAcceptance Acceptance { get; } = Substitute.For<IUploadJobAcceptance>();
         public IUnitOfWork Work { get; } = Substitute.For<IUnitOfWork>();
         private ITransaction Transaction { get; } = Substitute.For<ITransaction>();
@@ -355,6 +377,8 @@ public sealed class AcceptUploadCommandTests
         public int PreviousAt { get; set; } = 1;
         public UploadJob? Job { get; private set; }
         public string? ClassifiedFilename { get; private set; }
+        public byte[] InputBytes { get; init; } = [1, 2, 3];
+        public long CopiedBytes { get; private set; }
         public Action<string>? AtPhase { get; set; }
         public Task? CleanupGate { get; set; }
         public AcceptUploadCommandHandler Handler { get; }
@@ -390,9 +414,14 @@ public sealed class AcceptUploadCommandTests
             {
                 Phase("copy");
                 call.Arg<JobWorkspaceInput>().JobId.ShouldBe(_leaseId);
-                call.Arg<Stream>().Position.ShouldBe(0);
+                var copy = new MemoryStream();
+                call.Arg<Stream>().CopyTo(copy);
+                CopiedBytes = copy.Length;
                 return Task.FromResult(ErrorOrFactory.From(Prepared));
             });
+            Prepared.Length.Returns(_ => CopiedBytes);
+            Prepared.OpenRead().Returns(_ => { Phase("reopen"); return new CopyStream(this); });
+            Prepared.DiscardAsync(Arg.Any<CancellationToken>()).Returns(_ => { Phase("discard"); return Task.CompletedTask; });
             Work.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(_ => { Phase("begin"); return Transaction; });
             Acceptance.AddStagedAsync(Arg.Any<UploadJob>(), Arg.Any<CancellationToken>()).Returns(call =>
             {
@@ -426,7 +455,6 @@ public sealed class AcceptUploadCommandTests
     private sealed class Input(Fixture fixture, string filename) : IUploadInput
     {
         public string FileName { get; } = filename;
-        public long Length => 3;
         public List<Stream> Streams { get; } = [];
         public Stream OpenRead()
         {
@@ -438,12 +466,22 @@ public sealed class AcceptUploadCommandTests
         }
     }
 
-    private sealed class OwnedStream(Fixture fixture, int index) : MemoryStream([1, 2, 3])
+    private sealed class OwnedStream(Fixture fixture, int index) : MemoryStream(fixture.InputBytes)
     {
         public override async ValueTask DisposeAsync()
         {
             await base.DisposeAsync();
             fixture.Release("stream" + index);
+        }
+    }
+
+    /// <summary>The reopened workspace copy, read only by classification.</summary>
+    private sealed class CopyStream(Fixture fixture) : MemoryStream([1, 2, 3])
+    {
+        public override async ValueTask DisposeAsync()
+        {
+            await base.DisposeAsync();
+            fixture.Events.Add("copy-dispose");
         }
     }
 }

@@ -91,7 +91,7 @@ public static class RomdHostRegistrationExtensions
     {
         long maxUploadBytes = GetMaxUploadBytes(romdOptions);
 
-        // Multipart uploads buffer under ASPNETCORE_TEMP, which ASP.NET Core requires to exist.
+        // Multipart forms buffer under ASPNETCORE_TEMP, which ASP.NET Core requires to exist.
         if (Environment.GetEnvironmentVariable("ASPNETCORE_TEMP") is { Length: > 0 } requestBuffer)
             Directory.CreateDirectory(requestBuffer);
 

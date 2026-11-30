@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.OpenApi;
 using Romd.Admin.Application.Ingestion.Commands.AcceptUpload;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Import.Commands.ImportFromPath;
@@ -37,7 +38,7 @@ public static class UploadEndpoints
         group.MapPost("", Upload)
             .WithName("Upload")
             .WithDescription("Upload any file (DAT, ROM, or archive) for async processing, up to the configured maximum upload size.")
-            .Accepts<IFormFile>("multipart/form-data")
+            .AcceptsMultipartFile()
             .ProducesAcceptedJob()
             .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status409Conflict)
             .WithMetadata(new RequestSizeLimitAttribute(maxRequestBytes),
@@ -48,7 +49,7 @@ public static class UploadEndpoints
         group.MapPost("dat", UploadDat)
             .WithName("UploadDat")
             .WithDescription("Upload a DAT file with validation")
-            .Accepts<IFormFile>("multipart/form-data")
+            .AcceptsMultipartFile()
             .ProducesAcceptedJob()
             .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status409Conflict)
             .WithMetadata(new RequestSizeLimitAttribute(34 * 1024 * 1024))
@@ -58,7 +59,7 @@ public static class UploadEndpoints
         group.MapPost("rom", UploadRom)
             .WithName("UploadRom")
             .WithDescription("Upload a ROM file with validation")
-            .Accepts<IFormFile>("multipart/form-data")
+            .AcceptsMultipartFile()
             .ProducesAcceptedJob()
             .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status409Conflict)
             .WithMetadata(new RequestSizeLimitAttribute(maxRequestBytes),
@@ -112,7 +113,7 @@ public static class UploadEndpoints
     ///     Generic upload — accepts any file, runs full pipeline.
     /// </summary>
     private static async Task<IResult> Upload(
-        [FromForm] IFormFile? file,
+        HttpRequest request,
         SystemKeyParameter? systemKey,
         [FromQuery] int? maxParallelRoms,
         [FromQuery] bool? allowUnidentified,
@@ -122,32 +123,43 @@ public static class UploadEndpoints
         [FromQuery] Guid? batchId,
         ICommandHandler<AcceptUploadCommand, Guid> handler,
         CancellationToken ct) =>
-        (await handler.HandleAsync(new(UploadKind.Generic, Input(file), systemKey?.SystemId,
-            maxParallelRoms, allowUnidentified, archiveOnly, trackedOnly, requestId, batchId), ct)).ToAccepted();
+        (await handler.HandleAsync(new(UploadKind.Generic, await MultipartUploadInput.ReadAsync(request, ct),
+            systemKey?.SystemId, maxParallelRoms, allowUnidentified, archiveOnly, trackedOnly, requestId, batchId), ct))
+        .ToAccepted();
 
     /// <summary>DAT upload validates its own classification before accepting a job.</summary>
     private static async Task<IResult> UploadDat(
-        [FromForm] IFormFile? file,
+        HttpRequest request,
         SystemKeyParameter? systemKey,
         ICommandHandler<AcceptUploadCommand, Guid> handler,
         CancellationToken ct) =>
-        (await handler.HandleAsync(new(UploadKind.Dat, Input(file), systemKey?.SystemId), ct)).ToAccepted();
+        (await handler.HandleAsync(new(UploadKind.Dat, await MultipartUploadInput.ReadAsync(request, ct),
+            systemKey?.SystemId), ct)).ToAccepted();
 
     /// <summary>ROM upload rejects DAT input and preserves all other classifications.</summary>
-    private static async Task<IResult> UploadRom([FromForm] IFormFile? file,
+    private static async Task<IResult> UploadRom(HttpRequest request,
         [FromQuery] bool? trackedOnly,
         ICommandHandler<AcceptUploadCommand, Guid> handler,
         CancellationToken ct) =>
-        (await handler.HandleAsync(new(UploadKind.Rom, Input(file), TrackedOnly: trackedOnly), ct)).ToAccepted();
+        (await handler.HandleAsync(new(UploadKind.Rom, await MultipartUploadInput.ReadAsync(request, ct),
+            TrackedOnly: trackedOnly), ct)).ToAccepted();
 
-    private static IUploadInput? Input(IFormFile? file) => file is null ? null : new MultipartInput(file);
-
-    private sealed class MultipartInput(IFormFile file) : IUploadInput
-    {
-        public string FileName { get; } = file.FileName;
-        public long Length { get; } = file.Length;
-        public Stream OpenRead() => file.OpenReadStream();
-    }
+    /// <summary>
+    ///     Documents the streamed body as the <c>file</c> form field it reads, the schema form binding
+    ///     of an <see cref="IFormFile" /> parameter produces.
+    /// </summary>
+    private static RouteHandlerBuilder AcceptsMultipartFile(this RouteHandlerBuilder builder) =>
+        builder.Accepts<IFormFile>("multipart/form-data").AddOpenApiOperationTransformer((operation, _, _) =>
+        {
+            if (operation.RequestBody?.Content?.TryGetValue("multipart/form-data", out var media) == true
+                && media.Schema is { } file)
+                media.Schema = new OpenApiSchema
+                {
+                    Type = JsonSchemaType.Object,
+                    Properties = new Dictionary<string, IOpenApiSchema> { ["file"] = file }
+                };
+            return Task.CompletedTask;
+        });
 
     /// <summary>
     ///     Server-side path import — stages allowlisted server-local files into an upload job.

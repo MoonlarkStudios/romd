@@ -136,11 +136,11 @@ Removing a `romd-secrets-*` volume does not rotate a database
 password: the initialized PostgreSQL cluster keeps the old one and the hosts can
 no longer connect. Remove those volumes only together with the database volume.
 
-ROM uploads accept files up to `Romd__MaxUploadBytes` (default 64 GiB). While an
-upload is in flight, the data volume holds the request buffer under
-`/var/lib/romd/temp/requests`, the job workspace copy, and CAS staging, so allow
-about three times the file size in free space. Path import avoids the request
-buffer and any proxy body limit.
+ROM uploads accept files up to `Romd__MaxUploadBytes` (default 64 GiB). Uploads
+stream straight into the job workspace without a request buffer, so while an
+upload is in flight the data volume holds the workspace copy and CAS staging;
+allow about twice the file size in free space. Path import avoids any proxy body
+limit.
 
 The admin host exclusively leases its configured `ASPNETCORE_TEMP` directory
 before accepting requests and removes abandoned `ASPNETCORE_*.tmp` buffers left

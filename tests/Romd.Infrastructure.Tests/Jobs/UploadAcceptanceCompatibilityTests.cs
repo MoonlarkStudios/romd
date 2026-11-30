@@ -45,9 +45,6 @@ public sealed class UploadAcceptanceCompatibilityTests : IDisposable
     private sealed class Input(Stream source, string filename) : IUploadInput
     {
         public string FileName => filename;
-        // Metadata and stream capacity are separate defenses: the oversized-stream case still
-        // exercises preparation's free-space rejection after the HTTP metadata check succeeds.
-        public long Length => 3;
         public Stream OpenRead() => source;
     }
 
@@ -130,17 +127,40 @@ public sealed class UploadAcceptanceCompatibilityTests : IDisposable
     }
 
     [Fact]
-    public async Task Handle_UploadLargerThanFreeSpace_IsAConflictWithoutWorkspaceOrJob()
+    public async Task CopyUploadAsync_SeekableUploadLargerThanFreeSpace_IsRefusedBeforeCopying()
     {
-        var id = Guid.NewGuid();
+        var input = new JobWorkspaceInput(Guid.NewGuid(), "pack.zip");
         using var stream = new OversizedStream();
 
-        var result = await AcceptAsync(stream, "pack.zip", new UploadJobOptions { RequestId = id, BatchId = Guid.NewGuid() });
+        var result = await WorkspaceInputCopies.CopyUploadAsync(_directory, input, stream, CancellationToken.None);
 
         result.FirstError.ShouldBe(UploadErrors.InsufficientStorage());
-        result.FirstError.Type.ShouldBe(ErrorOr.ErrorType.Conflict);
-        Directory.Exists(Path.Combine(_directory, "temp", "jobs", id.ToString("N"))).ShouldBeFalse();
-        await _uploads.DidNotReceiveWithAnyArgs().AddStagedAsync(default!, default);
+        Directory.Exists(Path.Combine(_directory, "temp", "jobs", input.JobId.ToString("N"))).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(3, 3L)]
+    [InlineData(2, null)]
+    public async Task CopyUploadAsync_ForwardOnlyUpload_KeepsTheFreeSpaceReserve(long spare, long? copied)
+    {
+        var input = new JobWorkspaceInput(Guid.NewGuid(), "pack.zip");
+        using var bytes = new MemoryStream([1, 2, 3]);
+        using var stream = new ReadLimitStream(bytes, long.MaxValue);
+
+        var result = await WorkspaceInputCopies.CopyUploadAsync(_directory, input, stream, _ => (1L << 30) + spare,
+            CancellationToken.None);
+
+        string workspace = Path.Combine(_directory, "temp", "jobs", input.JobId.ToString("N"));
+        if (copied is { } length)
+        {
+            result.Value.ShouldBe(length);
+            (await File.ReadAllBytesAsync(Path.Combine(workspace, "pack.zip"))).ShouldBe([1, 2, 3]);
+        }
+        else
+        {
+            result.FirstError.ShouldBe(UploadErrors.InsufficientStorage());
+            Directory.Exists(workspace).ShouldBeFalse();
+        }
     }
 
     public void Dispose() => Directory.Delete(_directory, recursive: true);
@@ -156,7 +176,7 @@ public sealed class UploadAcceptanceCompatibilityTests : IDisposable
 
     private sealed class ThrowingStream : MemoryStream
     {
-        public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken) =>
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
             throw new IOException("Transfer interrupted");
     }
 }

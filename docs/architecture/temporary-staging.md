@@ -230,9 +230,10 @@ ZIP/7z support, decoder memory limits and move-source retention are described in
 No atomic provenance is invented for imports completed by older binaries.
 
 This pool covers the application temporary-file factory, including managed
-GameCube/Wii encoder output. ASP.NET multipart buffering, accepted upload-job
-workspaces, archive extraction, CAS's own staging and the delivery cache have
-separate lifetimes and must receive their own coordinated limits. This is
+GameCube/Wii encoder output. ASP.NET multipart buffering for form routes (uploads
+stream into their job workspace instead), accepted upload-job workspaces, archive
+extraction, CAS's own staging and the delivery cache have separate lifetimes and
+must receive their own coordinated limits. This is
 not a completed end-to-end temporary-storage budget.
 
 Older `temp/*.tmp` files have no ownership lease and are deliberately not swept.
