@@ -50,6 +50,49 @@ selecting it or touching credentials. See
 [profiles and servers](architecture.md#profiles-and-servers-at-a-glance) for how
 local data is scoped.
 
+## Headless Consumer API smoke test
+
+Run the smoke test against a disposable ROMD server with a dedicated fixture
+account. For a local development server, run `mise run dev:demo -- --synthetic`
+from the server checkout after it is ready. The seeder publishes a library for
+the synthetic account and writes the original fixture hashes to its
+`manifest.json`. Choose an owned fixture that has one downloadable file. Use
+its exact title as displayed by ROMD and the SHA-256 of the original generated
+file. [Development demo data](../../../docs/development/demo-data.md)
+
+Restore the pinned Flutter dependencies from `clients/romd_console/`. Run the
+ROMD fixture driver from the repository root and pass JSON on stdin. Keep the input private and out of version
+control.
+
+```sh
+(cd clients/romd_console && mise exec -- flutter pub get --enforce-lockfile)
+python3 scripts/deployment/ottercade_smoke.py < /path/to/private-input.json
+```
+
+```json
+{
+  "origin": "http://localhost:5002",
+  "login": "fixture-account",
+  "password": "fixture-password",
+  "title": "ROMD Demo NES Orbit",
+  "systemKey": "nes",
+  "sha256": "<64 lowercase hex characters from the fixture manifest>"
+}
+```
+
+Use the actual Consumer API origin from `mise run dev:status`. HTTP is allowed
+for loopback development origins. For an HTTPS test deployment with a private
+CA, set the optional `caFile` field to the path of its PEM certificate.
+
+The ROMD fixture driver submits the device approval form with the fixture account.
+Use `--client-dir` to select a separate Ottercade checkout with the Flutter
+dependencies restored. The Dart probe receives the device code over stdin.
+Ottercade's production clients discover the server, pair, refresh, browse,
+check release access, parse the manifest and download the file. The command
+checks the downloaded size and compares its SHA-256 with both the supplied
+digest and the manifest. Output contains the verified digest on success or the
+failing stage on error.
+
 ## Native target prerequisites
 
 `mise install` provides Flutter and, on macOS, Ruby/CocoaPods. Native builds
