@@ -146,7 +146,8 @@ public static class UploadEndpoints
 
     /// <summary>
     ///     Documents the streamed body as the <c>file</c> form field it reads, the schema form binding
-    ///     of an <see cref="IFormFile" /> parameter produces.
+    ///     of an <see cref="IFormFile" /> parameter produces, and answers a body without a form media
+    ///     type with the 415 form binding gives it. Routing already refuses other declared media types.
     /// </summary>
     private static RouteHandlerBuilder AcceptsMultipartFile(this RouteHandlerBuilder builder) =>
         builder.Accepts<IFormFile>("multipart/form-data").AddOpenApiOperationTransformer((operation, _, _) =>
@@ -159,7 +160,10 @@ public static class UploadEndpoints
                     Properties = new Dictionary<string, IOpenApiSchema> { ["file"] = file }
                 };
             return Task.CompletedTask;
-        });
+        }).AddEndpointFilter(static (context, next) => MultipartUploadInput.HasUnsupportedMediaType(context.HttpContext.Request)
+            ? ValueTask.FromResult<object?>(ProblemResults.Problem(StatusCodes.Status415UnsupportedMediaType,
+                ProblemCodes.RequestUnsupportedMediaType))
+            : next(context));
 
     /// <summary>
     ///     Server-side path import — stages allowlisted server-local files into an upload job.

@@ -34,15 +34,19 @@ internal sealed class MultipartUploadInput : IUploadInput
     public string FileName { get; private set; } = string.Empty;
 
     /// <summary>
+    ///     Whether form binding would answer 415: the request can have a body and declares no form media
+    ///     type. A request that cannot have a body is a 400 from <see cref="ReadAsync" /> instead.
+    /// </summary>
+    public static bool HasUnsupportedMediaType(HttpRequest request) => CanHaveBody(request) && !request.HasFormContentType;
+
+    /// <summary>
     ///     Reads up to the file part's headers; null when the body has no such part. As form binding
-    ///     checks first, a request that cannot have a body is a 400 and one without a form media type a 415.
+    ///     checks first, a request that cannot have a body is a 400.
     /// </summary>
     public static async Task<MultipartUploadInput?> ReadAsync(HttpRequest request, CancellationToken ct)
     {
-        if (request.HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == false)
+        if (!CanHaveBody(request))
             throw InvalidBody(new InvalidDataException("The request has no body."));
-        if (!request.HasFormContentType)
-            throw new BadHttpRequestException("The upload body is not a form.", StatusCodes.Status415UnsupportedMediaType);
         var options = FormOptionsFor(request.HttpContext);
         var reader = new MultipartReader(BoundaryOf(request.ContentType, options.MultipartBoundaryLengthLimit), request.Body)
         {
@@ -120,6 +124,9 @@ internal sealed class MultipartUploadInput : IUploadInput
                 MultipartHeadersLengthLimit = metadata.MultipartHeadersLengthLimit ?? options.MultipartHeadersLengthLimit,
                 MultipartBodyLengthLimit = metadata.MultipartBodyLengthLimit ?? options.MultipartBodyLengthLimit
             });
+
+    private static bool CanHaveBody(HttpRequest request) =>
+        request.HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody != false;
 
     private static string BoundaryOf(string? contentType, int lengthLimit)
     {
