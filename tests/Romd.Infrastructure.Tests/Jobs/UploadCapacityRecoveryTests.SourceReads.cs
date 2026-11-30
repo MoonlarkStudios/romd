@@ -269,6 +269,60 @@ public sealed partial class UploadCapacityRecoveryTests
         _attempts.ShouldBe(["a.rom", "z.rom"], ignoreOrder: true);
     }
 
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("parent-device")]
+    public async Task PathImport_CopyMode_ImportRootUnmountedMidIngest_DefersThenCompletesAfterRemount(string mountPoint)
+    {
+        // parent-device: staged while the share had its own device; unmounted, the mount point
+        // shows the parent's device and whatever lies under it.
+        bool parentDevice = mountPoint == "parent-device";
+        var (job, source) = await StagedInPlaceAsync(parentDevice, ("a.rom", [1], FileType.Rom), ("z.rom", [2], FileType.Rom));
+        if (parentDevice && SourceFileIdentity.DeviceOf(source) is null)
+            return; // No device is reported here, so a mount point cannot be told apart.
+        string unmounted = source + ".unmounted";
+        _handler.HandleAsync(Arg.Any<IngestRomCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var command = call.Arg<IngestRomCommand>();
+            await command.FileStream.CopyToAsync(Stream.Null, call.Arg<CancellationToken>());
+            _attempts.Add(command.OriginalFilename);
+            if (command.OriginalFilename == "a.rom" && !Directory.Exists(unmounted))
+            {
+                Directory.Move(source, unmounted);
+                Directory.CreateDirectory(source);
+                if (parentDevice)
+                    await File.WriteAllTextAsync(Path.Combine(source, "underneath.txt"), "not the share");
+            }
+            return (ErrorOr<RomIngestResult>)Error.Validation("Library.UnidentifiedRom", "No match");
+        });
+
+        await using (var host = Host())
+            await Runner(host).RunAsync(job.Id, "unmounted-mid-ingest", default);
+
+        _attempts.ShouldBe(["a.rom"]);
+        await using (var db = _database.CreateContext())
+        {
+            var row = await db.Set<UploadJobEntity>().SingleAsync();
+            row.Phase.ShouldBe("IngestingRoms");
+            row.GetErrors().ShouldBeEmpty();
+            _clock.SetUtcNow(row.NextAttemptAtUtc.ShouldNotBeNull());
+            var item = await db.JobItems.SingleAsync();
+            item.FileName.ShouldBe("a.rom");
+            ((JobItemOutcome)item.Outcome).ShouldBe(JobItemOutcome.Rejected);
+        }
+
+        Directory.Delete(source, recursive: true);
+        Directory.Move(unmounted, source);
+        await using (var host = Host())
+            await Runner(host).RunAsync(job.Id, "remounted", default);
+
+        _attempts.ShouldBe(["a.rom", "z.rom"]);
+        await using var observed = _database.CreateContext();
+        (await observed.Set<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+        (await observed.JobItems.Select(item => (JobItemOutcome)item.Outcome).ToListAsync())
+            .ShouldBe([JobItemOutcome.Rejected, JobItemOutcome.Rejected]);
+    }
+
     [Fact]
     public async Task PathImport_CopyMode_UnreadableOriginalAtStaging_RecordsIssueAndIngestsSiblings()
     {
@@ -370,7 +424,8 @@ public sealed partial class UploadCapacityRecoveryTests
         var row = await observed.Set<UploadJobEntity>().SingleAsync();
         if (remounted)
         {
-            // Another device with none of the originals is a share that is not mounted yet.
+            // The parent's device instead of the staged one, with none of the originals, is a share
+            // that is not mounted yet.
             row.Phase.ShouldBe("Classifying");
             row.NextAttemptAtUtc.ShouldNotBeNull();
             (await observed.JobItems.CountAsync()).ShouldBe(0);
@@ -402,7 +457,7 @@ public sealed partial class UploadCapacityRecoveryTests
     /// <summary>
     ///     A copy-mode job past staging: every file is read in place from allowed/nas with the
     ///     identity and classification its manifest records. A remounted root is now on another
-    ///     device than the one staging recorded.
+    ///     device than the one staging recorded: its parent's, as an unmounted share's mount point is.
     /// </summary>
     private async Task<(UploadJob Job, string Source)> StagedInPlaceAsync(
         bool remounted, params (string Name, byte[] Bytes, FileType Type)[] files)

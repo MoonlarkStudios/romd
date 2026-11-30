@@ -281,12 +281,14 @@ when its size, mtime, inode and change time do. A mount that does not keep inode
 numbers across a remount, such as CIFS with `noserverino`, fails every remaining
 item after one, and the import must be run again. A mismatch fails that file's
 item before anything is published, and the original stays in place. A missing original, or
-one that became unreadable after staging, fails its item. A missing import
-folder, such as an unmounted share, defers the job with the bounded upload
-retry. So does a folder that holds none of the originals still to read while it
-is empty or on another device than at staging, as an unmounted share's mount
-point is. The job resumes if the folder is back within that budget, and fails
-once the budget is spent. Ingestion reads up to
+one that became unreadable after staging, fails its item, unless the import
+folder looks unmounted. That is when the folder is missing or empty, or when it
+left the device staging recorded for its parent's device, as an unmounted
+share's mount point does. Then the job defers with the bounded upload retry,
+whether the share goes away before a delivery starts or while originals are
+being read. A folder remounted on a device of its own is available, so a file
+deleted from it fails only its item. The job resumes if the folder is back
+within that budget, and fails once the budget is spent. Ingestion reads up to
 `MaxParallelRoms` originals at once.
 
 ## Verification

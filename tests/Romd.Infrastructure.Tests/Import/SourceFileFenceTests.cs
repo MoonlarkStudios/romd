@@ -152,6 +152,7 @@ public sealed class SourceFileFenceTests : IDisposable
     public void Open_MissingFileFailsItsItem_MissingRootDefersTheJob()
     {
         var fence = Fence();
+        File.WriteAllBytes(Path.Combine(_root, "other.rom"), Original); // An empty root looks unmounted.
         File.Delete(OriginalPath);
 
         var missingFile = Should.Throw<FileNotFoundException>(() => fence.Open(OriginalPath));
@@ -160,6 +161,60 @@ public sealed class SourceFileFenceTests : IDisposable
         var unmounted = fence with { ImportRoot = Path.Combine(_root, "unmounted") };
         var missingRoot = Should.Throw<IOException>(() => unmounted.Open(Path.Combine(unmounted.ImportRoot, "game.rom")));
         IngestionFailure.Classify(missingRoot).ShouldBe(IngestionFailureKind.Capacity);
+    }
+
+    [Theory]
+    [InlineData("gone")]
+    [InlineData("empty")]
+    [InlineData("parent-device")]
+    public async Task OpenOrRead_FileMissingUnderAnUnmountedRoot_DefersTheJob(string mountPoint)
+    {
+        string share = Directory.CreateDirectory(Path.Combine(_root, "share")).FullName;
+        string path = Path.Combine(share, "game.rom");
+        await File.WriteAllBytesAsync(path, Original);
+        var fence = new SourceFileFence(share, SourceFileIdentity.Of(path)) { StagedRootDevice = SourceFileIdentity.DeviceOf(share) };
+        if (mountPoint == "parent-device")
+        {
+            if (fence.StagedRootDevice is null)
+                return; // No device is reported here, so a mount point cannot be told apart.
+            // Staged while the share was mounted on its own device; its mount point now shows the
+            // parent's device and whatever lies under it.
+            fence = fence with { StagedRootDevice = fence.StagedRootDevice + 1 };
+            await File.WriteAllTextAsync(Path.Combine(share, "underneath.txt"), "not the share");
+        }
+        await using var reading = fence.Open(path);
+        (await reading.ReadAsync(new byte[2])).ShouldBe(2);
+
+        File.Delete(path);
+        if (mountPoint == "gone")
+            Directory.Delete(share);
+
+        foreach (var error in new[]
+        {
+            Should.Throw<IOException>(() => fence.Open(path)),
+            await Should.ThrowAsync<IOException>(() => ReadToEndAsync(reading))
+        })
+        {
+            error.Message.ShouldContain("not available");
+            IngestionFailure.Classify(error).ShouldBe(IngestionFailureKind.Capacity);
+        }
+    }
+
+    [Fact]
+    public void Open_FileMissingUnderARootRemountedOnItsOwnDevice_FailsItsItem()
+    {
+        var fence = Fence() with
+        {
+            StagedRootDevice = SourceFileIdentity.DeviceOf(_root),
+            Measured = identity => identity with { Device = identity.Device + 1 }
+        };
+        if (fence.StagedRootDevice is null)
+            return;
+        File.WriteAllBytes(Path.Combine(_root, "other.rom"), Original);
+        File.Delete(OriginalPath);
+
+        var missing = Should.Throw<FileNotFoundException>(() => fence.Open(OriginalPath));
+        IngestionFailure.Classify(missing).ShouldBe(IngestionFailureKind.Permanent);
     }
 
     [Theory]

@@ -13,14 +13,18 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
     /// </summary>
     public ulong? StagedRootDevice { get; init; }
 
-    /// <summary>Applied to every identity the fence measures, so tests can stand in for a remount.</summary>
+    /// <summary>
+    ///     Applied to the root's and every file's identity the fence measures (not to the root's
+    ///     parent), so tests can stand in for a remount.
+    /// </summary>
     internal Func<SourceFileIdentity, SourceFileIdentity> Measured { get; init; } = static identity => identity;
 
     /// <summary>
     ///     Opens the original for reading. A missing or unreadable file fails its item, and so does
     ///     anything but a regular file: a symbolic link is never followed and a FIFO or device is
-    ///     rejected without waiting on it. A missing import root is retryable I/O, so an unmounted
-    ///     share defers the job instead of failing every item.
+    ///     rejected without waiting on it. A missing file under an unmounted import root is retryable
+    ///     I/O (see <see cref="RootUnavailable" />), so an unmounted share defers the job instead of
+    ///     failing every remaining item.
     /// </summary>
     public Stream Open(string path)
     {
@@ -29,9 +33,11 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
         {
             stream = SourceFileIdentity.OpenRegularFile(path);
         }
-        catch (Exception error) when (RootUnavailable(error))
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
-            throw new IOException("The import source folder is not available.", error);
+            if (RootUnavailable())
+                throw Unavailable(error);
+            throw;
         }
         catch (UnauthorizedAccessException error)
         {
@@ -55,12 +61,33 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
     }
 
     /// <summary>
-    ///     Fails a read past the staged size, and re-stats the path whenever a read delivers the last
-    ///     byte or reports the end. A reader that rewinds, as CUE intake does, is checked again before
-    ///     it can publish. <see cref="Length" /> and <see cref="Seek" /> pass through.
+    ///     Whether the import root looks unmounted: it is gone or empty, or it left the device staging
+    ///     recorded for its parent's device, as a share's mount point does once the share is
+    ///     unmounted. A root remounted on another device of its own is available, so a file deleted
+    ///     from it fails only its own item.
     /// </summary>
-    private bool RootUnavailable(Exception error) =>
-        error is FileNotFoundException or DirectoryNotFoundException && !Directory.Exists(ImportRoot);
+    internal bool RootUnavailable()
+    {
+        try
+        {
+            if (!Directory.Exists(ImportRoot))
+                return true;
+            if (StagedRootDevice is { } staged &&
+                Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(ImportRoot)) is { Length: > 0 } parent)
+            {
+                ulong? device = Measured(SourceFileIdentity.Of(ImportRoot)).Device;
+                if (device != staged && device == SourceFileIdentity.DeviceOf(parent))
+                    return true;
+            }
+            return !Directory.EnumerateFileSystemEntries(ImportRoot).Any();
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true;
+        }
+    }
+
+    private static IOException Unavailable(Exception error) => new("The import source folder is not available.", error);
 
     private bool RootRemounted()
     {
@@ -72,10 +99,15 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
-            throw new IOException("The import source folder is not available.", error);
+            throw Unavailable(error);
         }
     }
 
+    /// <summary>
+    ///     Fails a read past the staged size, and re-stats the path whenever a read delivers the last
+    ///     byte or reports the end. A reader that rewinds, as CUE intake does, is checked again before
+    ///     it can publish. <see cref="Length" /> and <see cref="Seek" /> pass through.
+    /// </summary>
     private sealed class FencedStream(SourceFileFence fence, FileStream inner, string path, SourceFileIdentity opened) : Stream
     {
         public override bool CanRead => inner.CanRead;
@@ -133,13 +165,9 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
             {
                 return fence.Measured(SourceFileIdentity.Of(path)) == opened;
             }
-            catch (Exception error) when (fence.RootUnavailable(error))
-            {
-                throw new IOException("The import source folder is not available.", error);
-            }
             catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
             {
-                return false;
+                return fence.RootUnavailable() ? throw Unavailable(error) : false;
             }
         }
 

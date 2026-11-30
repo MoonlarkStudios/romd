@@ -229,7 +229,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         roms.RemoveAll(input => completed.Contains((JobItemKind.Rom, input.RelativePath)));
         if (job.PhaseEnum == UploadPhase.IngestingRoms && dats.Count > 0)
             throw new JobPermanentFailureException("The completed DAT phase has missing file outcomes.");
-        if (sourceManifest is not null && SourceFolderUnavailable(sourceManifest, dats.Concat(roms)))
+        if (SourceFolderUnavailable(dats.Concat(roms)))
         {
             // An unmounted share would otherwise fail every remaining item. Retry after remount.
             context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)),
@@ -645,20 +645,14 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
     }
 
     /// <summary>
-    ///     Whether the import folder looks unmounted for the originals still to read in place: it is
-    ///     gone, or none of them is there and it is empty or on another device than at staging, as an
-    ///     unmounted share's mount point is. Otherwise a missing original fails only its own item.
+    ///     Whether none of the originals still to read in place is there and the import folder looks
+    ///     unmounted, by the rule the fence applies to each read (<see cref="SourceFileFence.RootUnavailable" />).
+    ///     Otherwise a missing original fails only its own item.
     /// </summary>
-    private static bool SourceFolderUnavailable(ImportManifest manifest, IEnumerable<IngestInput> remaining)
+    private static bool SourceFolderUnavailable(IEnumerable<IngestInput> remaining)
     {
         var sources = remaining.Where(input => input.Source is not null).ToList();
-        if (sources.Count == 0)
-            return false;
-        string root = manifest.SourceDirectory();
-        if (!Directory.Exists(root))
-            return true;
-        return !sources.Any(input => File.Exists(input.Path)) &&
-            (!Directory.EnumerateFileSystemEntries(root).Any() || SourceFileIdentity.DeviceOf(root) != manifest.SourceRootDevice);
+        return sources.Count > 0 && !sources.Any(input => File.Exists(input.Path)) && sources[0].Source!.RootUnavailable();
     }
 
     /// <summary>
