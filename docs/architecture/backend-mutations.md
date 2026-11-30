@@ -573,7 +573,9 @@ before opening it, and copies it; progress names the current file. Copies resume
 per file: staging keeps a copy that the `{jobId}.copies.json` journal records
 while both the original's and the copy's full identities still match, checks
 the original again just before adopting the copy, and removes partial copies,
-unrecorded copies and anything the plan does not include before copying. Copy
+unrecorded copies and anything the plan does not include before copying. Each
+copy is written in the job-owned `{jobId}.partials` directory beside the
+workspace and renamed into the workspace only once it is complete. Copy
 mode copies only archives and records every other file for ingestion to read in
 place, as described in
 [temporary staging](temporary-staging.md#path-import-workspaces). Only copies whose owned streams finish

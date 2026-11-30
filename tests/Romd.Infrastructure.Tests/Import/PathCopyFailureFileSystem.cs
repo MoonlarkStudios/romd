@@ -30,6 +30,9 @@ internal sealed class PathCopyFailureFileSystem
     /// </summary>
     internal string? SourceDirectory { get; set; }
 
+    // Staging opens a copy's source just before its target, which has a name of its own.
+    private string? copyingName;
+
     internal PathCopyFailureFileSystem()
     {
         var drive = Substitute.For<IDriveInfo>();
@@ -49,7 +52,8 @@ internal sealed class PathCopyFailureFileSystem
 
     private ObservedFileStream OpenSource(string path)
     {
-        CopyFailures.TryGetValue(Path.GetFileName(path), out var failure);
+        copyingName = Path.GetFileName(path);
+        CopyFailures.TryGetValue(copyingName, out var failure);
         var stream = new ObservedFileStream(File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read),
             source: true, failure, null, BeforeCopyFailure);
         Streams.Add(stream);
@@ -64,18 +68,20 @@ internal sealed class PathCopyFailureFileSystem
             : Directory.EnumerateFiles(SourceDirectory, "*", SearchOption.AllDirectories).FirstOrDefault(candidate =>
                 SourceFileIdentity.Of(candidate) is var found && found.Device == identity.Device && found.Inode == identity.Inode)
                 ?? opened.Name;
-        CopyFailures.TryGetValue(Path.GetFileName(path), out var failure);
-        var stream = new ObservedFileStream(opened, source: true, failure, null, BeforeCopyFailure);
+        copyingName = Path.GetFileName(path);
+        CopyFailures.TryGetValue(copyingName, out var failure);
+        var stream = new ObservedFileStream(opened, source: true, failure, null, BeforeCopyFailure, name: copyingName);
         Streams.Add(stream);
         return stream;
     }
 
     private ObservedFileStream OpenTarget(string path)
     {
-        // Staging writes each copy beside its target first; faults still find it by the target's name.
-        TargetDisposalFailures.TryGetValue(Path.GetFileName(path).Replace(PathImportFiles.PartialCopySuffix, ""), out var failure);
+        // Staging writes each copy under a partial name first; faults still find it by its source's name.
+        string name = copyingName ?? Path.GetFileName(path);
+        TargetDisposalFailures.TryGetValue(name, out var failure);
         var stream = new ObservedFileStream(File.Create(path), source: false, null, failure, null,
-            () => AfterTargetSettled?.Invoke(path));
+            () => AfterTargetSettled?.Invoke(path), name);
         Streams.Add(stream);
         return stream;
     }
@@ -91,10 +97,11 @@ internal sealed class PathCopyFailureFileSystem
     }
 
     internal sealed class ObservedFileStream(FileStream inner, bool source, Exception? copyFailure,
-        Exception? disposalFailure, Action? beforeCopyFailure, Action? afterDisposal = null)
+        Exception? disposalFailure, Action? beforeCopyFailure, Action? afterDisposal = null, string? name = null)
         : FileSystemStream(inner, inner.Name, inner.IsAsync)
     {
-        internal string FilePath { get; } = inner.Name;
+        /// <summary>The file name faults are keyed by: a source's own, or the source a target copies.</summary>
+        internal string FaultName { get; } = name ?? Path.GetFileName(inner.Name);
         internal bool IsSource { get; } = source;
         internal int DisposeCount { get; private set; }
 

@@ -33,11 +33,31 @@ internal sealed class PathImportCopyJournal : IDisposable
     internal sealed record CompletedCopy(
         string WorkspaceRelativePath, string SourceRelativePath, SourceFileIdentity Identity, SourceFileIdentity? Destination);
 
+    internal const string PartialCopiesExtension = ".partials";
+
     internal static string PathFor(string workspace) =>
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace)) + ".copies.json";
 
+    /// <summary>
+    ///     The job-owned directory beside the workspace ("{jobId:N}.partials") that holds copies
+    ///     still being written. It shares the workspace's filesystem under temp/jobs, so renaming a
+    ///     finished copy into the workspace is atomic, and its names never meet a planned path.
+    /// </summary>
+    internal static string PartialCopiesFor(string workspace) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace)) + PartialCopiesExtension;
+
+    /// <summary>Removes the copies an attempt left unfinished.</summary>
+    internal static void DeletePartialCopies(string workspace)
+    {
+        string partials = PartialCopiesFor(workspace);
+        if (Directory.Exists(partials))
+            Directory.Delete(partials, recursive: true);
+    }
+
+    /// <summary>Removes the journal and the partial copies; the partial copies go first, so a journal outlives them.</summary>
     internal static void Delete(string workspace)
     {
+        DeletePartialCopies(workspace);
         string path = PathFor(workspace);
         File.Delete(path);
         File.Delete(path + ".pending");

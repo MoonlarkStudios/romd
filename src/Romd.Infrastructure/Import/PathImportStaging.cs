@@ -57,6 +57,7 @@ public sealed class PathImportStaging(
             throw new ArgumentException("The workspace does not belong to this job.", nameof(workspace));
 
         DiscardPublished(dataDirectory, job.Id, workspace);
+        PathImportCopyJournal.DeletePartialCopies(workspace);
         var selection = await serverImports.ReadSelectionAsync(job.Id, ct);
         bool deferOfflineSource = selection is null && !job.ImportMove;
         // An earlier attempt's files are kept as copies or removed, so preflight counts their space as free.
@@ -122,7 +123,10 @@ public sealed class PathImportStaging(
         return new StagedSource(true, issues.ToImmutable());
     }
 
-    /// <summary>Empties the workspace, keeping the directory the runner located, and drops the copy journal and any manifest.</summary>
+    /// <summary>
+    ///     Empties the workspace, keeping the directory the runner located, and drops the copy
+    ///     journal, partial copies and any manifest.
+    /// </summary>
     private static void Reset(string dataDirectory, Guid jobId, string workspace)
     {
         if (Directory.Exists(workspace))

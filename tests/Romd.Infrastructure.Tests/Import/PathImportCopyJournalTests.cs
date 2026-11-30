@@ -1,4 +1,5 @@
 using Romd.Infrastructure.Import;
+using Romd.Infrastructure.Jobs;
 using Shouldly;
 using Xunit;
 
@@ -64,12 +65,28 @@ public sealed class PathImportCopyJournalTests : IDisposable
         File.Exists(PathImportCopyJournal.PathFor(workspace) + ".pending").ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task WorkspaceDisposal_RemovesTheJournalAndPartialCopies()
+    {
+        using (await PathImportCopyJournal.StartAsync(workspace, [Copy("a.zip", 1)], default))
+        {
+        }
+        string partials = Directory.CreateDirectory(PathImportCopyJournal.PartialCopiesFor(workspace)).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(partials, "copy"), [1]);
+
+        await new JobWorkspace(workspace).DisposeAsync();
+
+        Directory.Exists(partials).ShouldBeFalse();
+        File.Exists(PathImportCopyJournal.PathFor(workspace)).ShouldBeFalse();
+    }
+
     private static PathImportCopyJournal.CompletedCopy Copy(string path, ulong inode) =>
         new(path, "originals/" + path, Recorded with { Inode = inode }, Recorded with { Inode = inode + 100 });
 
     public void Dispose()
     {
         PathImportCopyJournal.Delete(workspace);
-        Directory.Delete(workspace, recursive: true);
+        if (Directory.Exists(workspace))
+            Directory.Delete(workspace, recursive: true);
     }
 }

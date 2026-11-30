@@ -26,14 +26,14 @@ internal sealed record InspectedPathImport(
 ///     Shared source inspection and copying; it never saves jobs or deletes source originals.
 ///     Admin acceptance inspects; the worker's <see cref="PathImportStaging" /> inspects again and copies.
 ///     Move mode copies every file. Copy mode copies only archives, decided by filename, and
-///     ingestion reads every other file in place from the source. Each copy is written beside its
-///     target with <see cref="PartialCopySuffix" />, renamed into place and recorded in the
-///     <see cref="PathImportCopyJournal" />, so a redelivered attempt keeps it while its source is unchanged.
+///     ingestion reads every other file in place from the source. Each copy is written under a
+///     fresh name in the job's partial-copy directory beside the workspace
+///     (<see cref="PathImportCopyJournal.PartialCopiesFor" />), renamed into place and recorded in the
+///     <see cref="PathImportCopyJournal" />, so a redelivered attempt keeps it while it and its source are unchanged.
 /// </summary>
 internal static class PathImportFiles
 {
     internal const string TargetCleanupFailureKey = "Romd.PathImport.TargetCleanupFailure";
-    internal const string PartialCopySuffix = ".romd-partial";
 
     internal static bool CopiesIntoWorkspace(ImportFile file, bool move, IArchiveExtractorResolver archives) =>
         move || archives.IsArchive(Path.GetFileName(file.AbsolutePath));
@@ -131,8 +131,8 @@ internal static class PathImportFiles
     ///     journal records it for the same source, the copy and its source both still have their
     ///     recorded identities in every field, and, for a saved selection, the source still has the
     ///     selected size and mtime. Every other file, directory and link the plan does not keep is
-    ///     removed, never followed, so partial copies, unrecorded copies and an earlier attempt's
-    ///     extraction output are gone before any copy starts.
+    ///     removed, never followed, so unrecorded copies and an earlier attempt's extraction output
+    ///     are gone before any copy starts. Staging empties the partial-copy directory before this runs.
     /// </summary>
     internal static async Task<PathImportCopyJournal> ResumeCopiesAsync(
         InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, CancellationToken ct)
@@ -220,6 +220,7 @@ internal static class PathImportFiles
     {
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
         Directory.CreateDirectory(workDirectory);
+        string partials = Directory.CreateDirectory(PathImportCopyJournal.PartialCopiesFor(workDirectory)).FullName;
         var copied = new List<ImportManifestEntry>(plan.Files.Length);
         bool readsInPlace = plan.Files.Any(file => !CopiesIntoWorkspace(file, move, archives));
         SourceRootIdentity? root = readsInPlace ? MeasureRoot(plan, measuredRoot) : null;
@@ -256,13 +257,10 @@ internal static class PathImportFiles
                 }
                 File.Delete(targetPath);
             }
-            string partialPath = targetPath + PartialCopySuffix;
+            // A fresh name outside the workspace never meets a planned file or folder.
+            string partialPath = Path.Combine(partials, Guid.NewGuid().ToString("N"));
             try
             {
-                // A copy named like another one's partial could overwrite that copy once it was kept.
-                if (workspacePath.EndsWith(PartialCopySuffix, StringComparison.OrdinalIgnoreCase))
-                    throw new IOException($"The file name ends in '{PartialCopySuffix}', which staging reserves for partial copies.");
-
                 // The original size+mtime fence remains authoritative for later move-mode deletion.
                 await using var opened = SourceFileIdentity.OpenRegularFile(file.AbsolutePath);
                 var identity = SourceFileIdentity.Of(opened.SafeFileHandle);
@@ -281,6 +279,7 @@ internal static class PathImportFiles
                 });
 
                 // A buffered target can still fail while disposing. Admit only fully settled copies.
+                // Both directories are under temp/jobs, so the move is an atomic rename.
                 File.Move(partialPath, targetPath);
                 var destination = SourceFileIdentity.OfRegularFile(targetPath);
                 beforeCopyRecorded?.Invoke(workspacePath);

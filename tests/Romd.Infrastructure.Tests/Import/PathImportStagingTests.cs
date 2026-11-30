@@ -352,8 +352,9 @@ public sealed class PathImportStagingTests : IDisposable
             cleanup.ShouldBeOfType<IOException>().Message.ShouldContain("remains");
         else
             cleanup.ShouldBeSameAs(secondary);
-        // Only the partial copy staging could not remove is left; the next attempt removes it first.
-        WorkspaceFiles(job.Id).ShouldBe(["bad.rom" + PathImportFiles.PartialCopySuffix]);
+        // Only the partial copy staging could not remove is left, outside the workspace; the next attempt removes it first.
+        File.ReadAllBytes(PartialCopies(job.Id).ShouldHaveSingleItem()).ShouldBe(new byte[] { 5, 6 });
+        WorkspaceFiles(job.Id).ShouldBeSubsetOf(["good.rom"]);
         File.Exists(ImportManifest.PathFor(DataRoot, job.Id)).ShouldBeFalse();
         AssertOriginalsAndDisposedStreams();
     }
@@ -372,8 +373,9 @@ public sealed class PathImportStagingTests : IDisposable
 
         observed.ShouldBeSameAs(primary);
         observed.ShouldBeOfType<OperationCanceledException>().CancellationToken.ShouldBe(cancellation.Token);
-        // Like a killed worker, the attempt leaves its partial copy for the next attempt to remove.
-        WorkspaceFiles(job.Id).ShouldBe(["bad.rom" + PathImportFiles.PartialCopySuffix]);
+        // Like a killed worker, the attempt leaves its partial copy, outside the workspace, for the next attempt to remove.
+        File.ReadAllBytes(PartialCopies(job.Id).ShouldHaveSingleItem()).ShouldBe(new byte[] { 5, 6 });
+        WorkspaceFiles(job.Id).ShouldBeSubsetOf(["good.rom"]);
         File.Exists(ImportManifest.PathFor(DataRoot, job.Id)).ShouldBeFalse();
         AssertOriginalsAndDisposedStreams();
     }
@@ -387,8 +389,7 @@ public sealed class PathImportStagingTests : IDisposable
         Directory.CreateDirectory(Path.Combine(workspace, "stale"));
         File.WriteAllBytes(Path.Combine(workspace, "stale", "partial.rom"), [0]);
         File.WriteAllBytes(Path.Combine(workspace, "good.rom"), [0, 0]);
-        File.WriteAllBytes(Path.Combine(workspace, "good.rom" + PathImportFiles.PartialCopySuffix), [0]);
-        File.WriteAllBytes(Path.Combine(workspace, "bad.rom" + PathImportFiles.PartialCopySuffix), [0]);
+        File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(PathImportCopyJournal.PartialCopiesFor(workspace)).FullName, "stale"), [0]);
         Directory.CreateDirectory(Path.Combine(workspace, "game"));
         File.WriteAllBytes(Path.Combine(workspace, "game", "extracted.rom"), [0]);
         File.WriteAllText(workspace + ".extraction.json", "{ stale }");
@@ -403,6 +404,7 @@ public sealed class PathImportStagingTests : IDisposable
 
         AssertOnlyGoodWorkspace(job.Id);
         TargetsWritten().ShouldBe(["good.rom"]);
+        PartialCopies(job.Id).ShouldBeEmpty();
         File.Exists(workspace + ".extraction.json").ShouldBeFalse();
         await AssertManifestAsync(job.Id, move: true);
         if (linked)
@@ -421,7 +423,8 @@ public sealed class PathImportStagingTests : IDisposable
         await using var _ = lease;
         (await CaptureAsync(() => Staging().StageAsync(job, Workspace(job.Id), NoProgress, cancellation.Token)))
             .ShouldBeOfType<OperationCanceledException>();
-        WorkspaceFiles(job.Id).ShouldBe(["bad.rom", "good.rom" + PathImportFiles.PartialCopySuffix], ignoreOrder: true);
+        WorkspaceFiles(job.Id).ShouldBe(["bad.rom"]);
+        PartialCopies(job.Id).ShouldHaveSingleItem();
         var completed = SourceFileIdentity.Of(Path.Combine(Workspace(job.Id), "bad.rom"));
         files.CopyFailures.Clear();
         files.Streams.Clear();
@@ -684,22 +687,24 @@ public sealed class PathImportStagingTests : IDisposable
         await AssertManifestEntriesAsync(job.Id, "bad.rom", "good.rom");
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Stage_CopyNamedLikeAPartialCopy_FailsItsItemWithoutTouchingOtherCopies(bool differentCase)
+    [Fact]
+    public async Task Stage_PlannedFolderNamedLikeAPartialCopy_StagesBothFilesAcrossARedelivery()
     {
-        // A case-insensitive workspace would treat a differently cased suffix as the same partial copy.
-        string suffix = differentCase ? PathImportFiles.PartialCopySuffix.ToUpperInvariant() : PathImportFiles.PartialCopySuffix;
-        File.WriteAllBytes(Path.Combine(SourceRoot, "good.rom" + suffix), [9]);
+        // Partial copies are written outside the workspace, so no planned name can block a copy.
+        string nested = Path.Combine(SourceRoot, "good.rom.romd-partial", "nested.rom");
+        Directory.CreateDirectory(Path.GetDirectoryName(nested)!);
+        File.WriteAllBytes(nested, [9]);
         var (job, lease) = await AcceptedAsync(move: true);
         await using var _ = lease;
+        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+        byte[] changed = [4, 3, 2, 1];
+        File.WriteAllBytes(Path.Combine(SourceRoot, "good.rom"), changed);
 
-        var result = await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default);
+        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
 
-        result.Value.Issues.ShouldHaveSingleItem().Message.ShouldContain("reserves for partial copies");
-        WorkspaceFiles(job.Id).ShouldBe(["bad.rom", "good.rom"], ignoreOrder: true);
-        File.ReadAllBytes(Path.Combine(Workspace(job.Id), "good.rom")).ShouldBe(Good);
+        File.ReadAllBytes(Path.Combine(Workspace(job.Id), "good.rom")).ShouldBe(changed);
+        File.ReadAllBytes(Path.Combine(Workspace(job.Id), "good.rom.romd-partial", "nested.rom")).ShouldBe(new byte[] { 9 });
+        await AssertManifestEntriesAsync(job.Id, "bad.rom", "good.rom", "good.rom.romd-partial/nested.rom");
     }
 
     [Fact]
@@ -789,9 +794,15 @@ public sealed class PathImportStagingTests : IDisposable
     /// <summary>Whether this platform reports the change time a copy's record needs.</summary>
     private bool TracksChanges => SourceFileIdentity.Of(Path.Combine(SourceRoot, "good.rom")).ChangeTimeNanoseconds is not null;
 
-    /// <summary>The workspace targets staging wrote, by target name; each copy is written as a partial first.</summary>
-    private List<string> TargetsWritten() => files.Streams.Where(stream => !stream.IsSource)
-        .Select(stream => Path.GetFileName(stream.FilePath).Replace(PathImportFiles.PartialCopySuffix, "")).ToList();
+    /// <summary>The workspace targets staging wrote, by target name; each copy is written under a partial name first.</summary>
+    private List<string> TargetsWritten() => files.Streams.Where(stream => !stream.IsSource).Select(stream => stream.FaultName).ToList();
+
+    /// <summary>The partial copies outside the workspace that an attempt left.</summary>
+    private List<string> PartialCopies(Guid id)
+    {
+        string partials = PathImportCopyJournal.PartialCopiesFor(Workspace(id));
+        return Directory.Exists(partials) ? [.. Directory.GetFileSystemEntries(partials)] : [];
+    }
 
     private List<string> WorkspaceFiles(Guid id) => Directory.GetFiles(Workspace(id), "*", SearchOption.AllDirectories)
         .Select(path => Path.GetRelativePath(Workspace(id), path)).ToList();
