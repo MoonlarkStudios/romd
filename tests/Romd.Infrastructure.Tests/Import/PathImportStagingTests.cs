@@ -417,23 +417,31 @@ public sealed class PathImportStagingTests : IDisposable
         if (!TracksChanges)
             return; // Without change time every copy is made again.
         using var cancellation = new CancellationTokenSource();
-        files.CopyFailures["good.rom"] = new OperationCanceledException("worker stopped mid-copy", cancellation.Token);
         files.BeforeCopyFailure = cancellation.Cancel;
         var (job, lease) = await AcceptedAsync(move: true);
         await using var _ = lease;
-        (await CaptureAsync(() => Staging().StageAsync(job, Workspace(job.Id), NoProgress, cancellation.Token)))
-            .ShouldBeOfType<OperationCanceledException>();
-        WorkspaceFiles(job.Id).ShouldBe(["bad.rom"]);
+        // The worker stops during the second copy, whichever file the folder lists second.
+        var reported = new List<string>();
+        (await CaptureAsync(() => Staging().StageAsync(job, Workspace(job.Id), (path, _) =>
+        {
+            reported.Add(path);
+            if (reported.Count == 2)
+                files.CopyFailures[path] = new OperationCanceledException("worker stopped mid-copy", cancellation.Token);
+            return Task.CompletedTask;
+        }, cancellation.Token))).ShouldBeOfType<OperationCanceledException>();
+        reported.ShouldBe(["bad.rom", "good.rom"], ignoreOrder: true);
+        var (settled, inFlight) = (reported[0], reported[1]);
+        WorkspaceFiles(job.Id).ShouldBe([settled]);
         PartialCopies(job.Id).ShouldHaveSingleItem();
-        var completed = SourceFileIdentity.Of(Path.Combine(Workspace(job.Id), "bad.rom"));
+        var completed = SourceFileIdentity.Of(Path.Combine(Workspace(job.Id), settled));
         files.CopyFailures.Clear();
         files.Streams.Clear();
 
         var redelivered = await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default);
 
         redelivered.Value.Issues.ShouldBeEmpty();
-        TargetsWritten().ShouldBe(["good.rom"]);
-        SourceFileIdentity.Of(Path.Combine(Workspace(job.Id), "bad.rom")).ShouldBe(completed);
+        TargetsWritten().ShouldBe([inFlight]);
+        SourceFileIdentity.Of(Path.Combine(Workspace(job.Id), settled)).ShouldBe(completed);
         WorkspaceFiles(job.Id).ShouldBe(["bad.rom", "good.rom"], ignoreOrder: true);
         File.ReadAllBytes(Path.Combine(Workspace(job.Id), "bad.rom")).ShouldBe(Bad);
         File.ReadAllBytes(Path.Combine(Workspace(job.Id), "good.rom")).ShouldBe(Good);
@@ -447,32 +455,38 @@ public sealed class PathImportStagingTests : IDisposable
     {
         if (!TracksChanges)
             return; // Without change time every copy is made again.
-        foreach (string name in new[] { "a.zip", "b.zip", "c.zip" })
+        string[] archives = ["a.zip", "b.zip", "c.zip"];
+        foreach (string name in archives)
             WriteArchive(Path.Combine(SourceRoot, name), [(byte)name[0]]);
         var (job, lease) = await AcceptedAsync(move: false);
         await using var _ = lease;
         var stopped = new InvalidOperationException("worker stopped");
+        // The worker stops after renaming the second archive, whichever the folder lists second.
+        var renamed = new List<string>();
         var stopping = Staging(beforeCopyRecorded: path =>
         {
-            if (path == "b.zip")
+            renamed.Add(path);
+            if (renamed.Count == 2)
                 throw stopped;
         });
         (await CaptureAsync(() => stopping.StageAsync(job, Workspace(job.Id), NoProgress, default))).ShouldBeSameAs(stopped);
-        WorkspaceFiles(job.Id).ShouldBe(["a.zip", "b.zip"], ignoreOrder: true);
-        var recorded = SourceFileIdentity.Of(Path.Combine(Workspace(job.Id), "a.zip"));
-        var unrecorded = SourceFileIdentity.Of(Path.Combine(Workspace(job.Id), "b.zip"));
+        var (kept, unrecordedName) = (renamed[0], renamed[1]);
+        string pending = archives.Except(renamed).ShouldHaveSingleItem();
+        WorkspaceFiles(job.Id).ShouldBe([kept, unrecordedName], ignoreOrder: true);
+        var recorded = SourceFileIdentity.Of(Path.Combine(Workspace(job.Id), kept));
+        var unrecorded = SourceFileIdentity.Of(Path.Combine(Workspace(job.Id), unrecordedName));
         files.Streams.Clear();
 
         (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
 
-        TargetsWritten().ShouldBe(["b.zip", "c.zip"]);
-        SourceFileIdentity.Of(Path.Combine(Workspace(job.Id), "a.zip")).ShouldBe(recorded);
-        SourceFileIdentity.Of(Path.Combine(Workspace(job.Id), "b.zip")).ShouldNotBe(unrecorded);
-        foreach (string name in new[] { "a.zip", "b.zip", "c.zip" })
+        TargetsWritten().ShouldBe([unrecordedName, pending], ignoreOrder: true);
+        SourceFileIdentity.Of(Path.Combine(Workspace(job.Id), kept)).ShouldBe(recorded);
+        SourceFileIdentity.Of(Path.Combine(Workspace(job.Id), unrecordedName)).ShouldNotBe(unrecorded);
+        foreach (string name in archives)
             File.ReadAllBytes(Path.Combine(Workspace(job.Id), name)).ShouldBe(File.ReadAllBytes(Path.Combine(SourceRoot, name)));
         var manifest = (await ImportManifest.ReadAsync(ImportManifest.PathFor(DataRoot, job.Id), default)).ShouldNotBeNull();
         manifest.Entries.Where(entry => entry.Kind == ImportManifestEntryKind.Workspace).Select(entry => entry.WorkspaceRelativePath)
-            .ShouldBe(["a.zip", "b.zip", "c.zip"], ignoreOrder: true);
+            .ShouldBe(archives, ignoreOrder: true);
     }
 
     [Fact]
