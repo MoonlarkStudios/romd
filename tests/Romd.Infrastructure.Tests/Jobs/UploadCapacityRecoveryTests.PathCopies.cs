@@ -295,14 +295,16 @@ public sealed partial class UploadCapacityRecoveryTests
         var resolver = new ArchiveExtractorResolver([new ZipArchiveExtractor()]);
         Guid id = await AcceptPathImportAsync(source, move: false, resolver);
         string offline = source + ".offline";
-        string interruptedFile = beforeFirstOriginal ? "a.rom" : "z.rom";
+        int interruptOnOpen = beforeFirstOriginal ? 1 : 2;
+        int originalOpens = 0;
 
         await using (var host = Host())
-            await Runner(host, resolver, beforeSourceOpen: path =>
+            await Runner(host, resolver, beforeSourceOpen: _ =>
             {
-                if (Path.GetFileName(path) == interruptedFile)
+                if (++originalOpens == interruptOnOpen)
                     Directory.Move(source, offline);
             }).RunAsync(id, "interrupted-copy", default);
+        originalOpens.ShouldBe(interruptOnOpen);
         await AdvanceToNextDeliveryAsync();
 
         if (leavesEmptyMountPoint)
