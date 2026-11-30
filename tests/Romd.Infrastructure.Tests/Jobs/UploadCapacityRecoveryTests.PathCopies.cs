@@ -337,6 +337,58 @@ public sealed partial class UploadCapacityRecoveryTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PathImport_CopyMode_ArchivesOnlyLosesTheSourceWhileACopyFails_KeepsTheCopiesThatWorked(bool everyCopyFails)
+    {
+        // An import that reads nothing in place never needs its folder once its copies settle. Only
+        // when no copy worked does a folder gone at staging defer the job.
+        string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
+        string source = Directory.CreateDirectory(Path.Combine(allowed, "share")).FullName;
+        _options.AllowedImportPaths.Returns([allowed]);
+        foreach (string name in new[] { "a", "z" })
+        {
+            using var zip = ZipFile.Open(Path.Combine(source, name + ".zip"), ZipArchiveMode.Create);
+            using var member = zip.CreateEntry(name + ".rom").Open();
+            member.Write([1]);
+        }
+        var resolver = new ArchiveExtractorResolver([new ZipArchiveExtractor()]);
+        Guid id = await AcceptPathImportAsync(source, move: false, resolver);
+        string offline = source + ".offline";
+        var files = new PathCopyFailureFileSystem
+        {
+            BeforeCopyFailure = () =>
+            {
+                if (Directory.Exists(source))
+                    Directory.Move(source, offline);
+            }
+        };
+        files.CopyFailures["z.zip"] = new IOException("The share went away mid-copy.");
+        if (everyCopyFails)
+            files.CopyFailures["a.zip"] = new IOException("The share went away mid-copy.");
+
+        await using (var host = Host())
+            await Runner(host, resolver, sourceFiles: files.FileSystem).RunAsync(id, "archives-only-offline", default);
+
+        Directory.Exists(offline).ShouldBeTrue();
+        await using var observed = _database.CreateContext();
+        var row = await observed.Jobs.OfType<UploadJobEntity>().SingleAsync();
+        if (everyCopyFails)
+        {
+            row.Phase.ShouldBe("Copying");
+            row.GetErrors().ShouldBeEmpty();
+            row.NextAttemptAtUtc.ShouldNotBeNull();
+            _attempts.ShouldBeEmpty();
+            return;
+        }
+        _attempts.ShouldBe(["a.rom"]);
+        row.Phase.ShouldBe("CompletedWithErrors");
+        row.GetErrors().ShouldHaveSingleItem().Item.ShouldEndWith("z.zip");
+        (await observed.JobItems.Select(item => item.FileName).ToListAsync()).Select(ImportManifest.NormalizeRelativePath)
+            .ShouldBe(["a/a.rom"]);
+    }
+
+    [Theory]
     [InlineData("missing", false)]
     [InlineData("missing", true)]
     [InlineData("empty", false)]

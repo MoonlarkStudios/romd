@@ -13,8 +13,8 @@ using Romd.Infrastructure.Jobs;
 namespace Romd.Infrastructure.Import;
 
 /// <summary>
-///     The entries staging admitted, and the import folder's device and inode measured before
-///     copy-mode staging began.
+///     The entries staging admitted, and the import folder's identity measured before staging began
+///     (null when the import reads nothing in place).
 /// </summary>
 internal sealed record StagedEntries(List<ImportManifestEntry> Entries, SourceRootIdentity? Root);
 
@@ -112,8 +112,9 @@ internal static class PathImportFiles
     }
 
     /// <summary>
-    ///     Copies or records each file. Copy-mode staging measures the source folder first so it
-    ///     can detect a replacement even before the first original is opened.
+    ///     Copies or records each file. Staging that reads any file in place measures the source
+    ///     folder before it copies or records anything, so it can detect a replacement even before
+    ///     the first original is opened. Staging that only copies never measures the folder.
     /// </summary>
     internal static async Task<StagedEntries> PopulateAsync(
         InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, IFileClassifier classifier,
@@ -124,7 +125,8 @@ internal static class PathImportFiles
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
         Directory.CreateDirectory(workDirectory);
         var copied = new List<ImportManifestEntry>(plan.Files.Length);
-        SourceRootIdentity? root = move ? null : MeasureRoot(plan, measuredRoot);
+        bool readsInPlace = plan.Files.Any(file => !CopiesIntoWorkspace(file, move, archives));
+        SourceRootIdentity? root = readsInPlace ? MeasureRoot(plan, measuredRoot) : null;
         foreach (var file in plan.Files)
         {
             ct.ThrowIfCancellationRequested();

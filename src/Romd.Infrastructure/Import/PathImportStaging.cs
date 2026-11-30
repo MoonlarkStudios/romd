@@ -72,11 +72,12 @@ public sealed class PathImportStaging(
                 (file, token) => onFile(file.RelativePath, token), BeforeSourceOpen);
             bool incomplete = staged.Entries.Count < plan.Files.Length;
             var sourceRoot = staged.Entries.Any(entry => entry.Kind == ImportManifestEntryKind.Source) ? staged.Root : null;
-            // An incomplete import still needs its source. A complete set of workspace copies can proceed on its own.
+            // An incomplete import that reads in place still needs its source. Workspace copies can
+            // proceed on their own, so an import of archives alone defers only when no copy worked.
             if ((incomplete || sourceRoot is not null) && staged.Root is { Device: not null } recorded &&
                 PathImportFiles.MeasureRoot(plan, MeasuredRoot) != recorded)
                 throw new IOException("The import source folder changed while it was being staged.");
-            if (deferOfflineSource && incomplete && staged.Root?.Inode is null &&
+            if (deferOfflineSource && incomplete && (staged.Root is null ? staged.Entries.Count == 0 : staged.Root.Inode is null) &&
                 SourceFileFence.IsMissingOrEmpty(plan.Facts.SourceRoot))
                 throw SourceFileFence.Unavailable();
 
