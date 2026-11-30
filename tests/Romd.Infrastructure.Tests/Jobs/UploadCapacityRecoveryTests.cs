@@ -1091,7 +1091,8 @@ public sealed partial class UploadCapacityRecoveryTests : IDisposable
 
     private JobRunner<UploadJob> Runner(ServiceProvider host, IArchiveExtractorResolver? resolver = null,
         Action<Exception>? onExecutorFailure = null, JobExecutionClaimOptions? claimOptions = null,
-        IFileSystem? sourceFiles = null, ArchiveExtractionLimits? extractionLimits = null, IFileClassifier? classifier = null)
+        IFileSystem? sourceFiles = null, ArchiveExtractionLimits? extractionLimits = null, IFileClassifier? classifier = null,
+        Action<string>? beforeSourceOpen = null)
     {
         if (classifier is null)
         {
@@ -1109,7 +1110,10 @@ public sealed partial class UploadCapacityRecoveryTests : IDisposable
         var resilience = host.GetRequiredService<ResiliencePipelineProvider<string>>();
         var scopes = host.GetRequiredService<IServiceScopeFactory>();
         var staging = new PathImportStaging(_options, new PathValidator(_options), sourceFiles ?? new FileSystem(),
-            _clock, NullLogger<PathImportStaging>.Instance, Substitute.For<IServerImportStore>(), resolver, classifier);
+            _clock, NullLogger<PathImportStaging>.Instance, Substitute.For<IServerImportStore>(), resolver, classifier)
+        {
+            BeforeSourceOpen = beforeSourceOpen
+        };
         var executor = new UploadJobExecutor(extraction, staging, classifier,
             new DatProcessor(host, resilience, NullLogger<DatProcessor>.Instance),
             new RomProcessor(host, resilience, NullLogger<RomProcessor>.Instance),

@@ -103,7 +103,7 @@ internal static class PathImportFiles
     internal static async Task<List<ImportManifestEntry>> PopulateAsync(
         InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, IFileClassifier classifier,
         IPathValidator validator, IFileSystem fileSystem, TimeProvider clock, Action<ImportCopyIssue> recordIssue, CancellationToken ct,
-        Func<ImportFile, CancellationToken, Task>? beforeCopy = null)
+        Func<ImportFile, CancellationToken, Task>? beforeCopy = null, Action<string>? beforeSourceOpen = null)
     {
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
         Directory.CreateDirectory(workDirectory);
@@ -121,7 +121,7 @@ internal static class PathImportFiles
                 await beforeCopy(file, ct);
             if (!CopiesIntoWorkspace(file, move, archives))
             {
-                if (await ReadInPlaceAsync(plan, file, classifier, fileSystem, recordIssue, clock, ct) is { } source)
+                if (await ReadInPlaceAsync(plan, file, classifier, fileSystem, recordIssue, clock, beforeSourceOpen, ct) is { } source)
                     copied.Add(source);
                 continue;
             }
@@ -178,13 +178,14 @@ internal static class PathImportFiles
     /// </summary>
     private static async Task<ImportManifestEntry?> ReadInPlaceAsync(InspectedPathImport plan, ImportFile file,
         IFileClassifier classifier, IFileSystem fileSystem, Action<ImportCopyIssue> recordIssue, TimeProvider clock,
-        CancellationToken ct)
+        Action<string>? beforeSourceOpen, CancellationToken ct)
     {
         try
         {
             var identity = SourceFileIdentity.OfRegularFile(file.AbsolutePath);
             if (plan.VerifyFileVersions && (identity.SizeBytes != file.SizeBytes || identity.LastWriteTimeUtc != file.LastWriteTimeUtc))
                 throw new IOException("The source file changed after the folder was checked.");
+            beforeSourceOpen?.Invoke(file.AbsolutePath);
             await using var opened = SourceFileIdentity.OpenRegularFile(file.AbsolutePath);
             if (SourceFileIdentity.Of(opened.SafeFileHandle) != identity)
                 throw new IOException("The source file changed after it was checked.");

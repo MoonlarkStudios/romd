@@ -20,12 +20,9 @@ internal sealed class PathCopyFailureFileSystem
     internal Action? BeforeCopyFailure { get; set; }
     internal Action<string>? BeforeDelete { get; set; }
 
-    /// <summary>Runs with a source's path when staging hands it to this file system, before any byte is read.</summary>
-    internal Action<string>? BeforeSourceRead { get; set; }
-
     /// <summary>
-    ///     Where a source staging opened itself is looked up by its identity, so its faults and
-    ///     <see cref="BeforeSourceRead" /> still find it by name.
+    ///     Where a source staging opened itself is looked up by its identity, so its faults still
+    ///     find it by name.
     /// </summary>
     internal string? SourceDirectory { get; set; }
 
@@ -48,7 +45,6 @@ internal sealed class PathCopyFailureFileSystem
 
     private ObservedFileStream OpenSource(string path)
     {
-        BeforeSourceRead?.Invoke(path);
         CopyFailures.TryGetValue(Path.GetFileName(path), out var failure);
         var stream = new ObservedFileStream(File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read),
             source: true, failure, null, BeforeCopyFailure);
@@ -64,7 +60,6 @@ internal sealed class PathCopyFailureFileSystem
             : Directory.EnumerateFiles(SourceDirectory, "*", SearchOption.AllDirectories).FirstOrDefault(candidate =>
                 SourceFileIdentity.Of(candidate) is var found && found.Device == identity.Device && found.Inode == identity.Inode)
                 ?? opened.Name;
-        BeforeSourceRead?.Invoke(path);
         CopyFailures.TryGetValue(Path.GetFileName(path), out var failure);
         var stream = new ObservedFileStream(opened, source: true, failure, null, BeforeCopyFailure);
         Streams.Add(stream);

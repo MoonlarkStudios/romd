@@ -514,8 +514,10 @@ public sealed partial class UploadCapacityRecoveryTests
         }
     }
 
-    [Fact]
-    public async Task PathImport_CopyMode_OriginalSwappedForAFifoWhileStaged_IsRefusedWithoutBlocking()
+    [Theory]
+    [InlineData("fifo")]
+    [InlineData("regular-file")]
+    public async Task PathImport_CopyMode_OriginalSwappedBetweenCheckAndOpen_IsRefusedWithoutBlockingOrClassifying(string replacement)
     {
         if (OperatingSystem.IsWindows())
             return;
@@ -525,26 +527,33 @@ public sealed partial class UploadCapacityRecoveryTests
         string aside = Path.Combine(_root, "a.rom.aside");
         await File.WriteAllBytesAsync(swapped, [1]);
         await File.WriteAllBytesAsync(Path.Combine(source, "z.rom"), [2]);
-        var files = new PathCopyFailureFileSystem { SourceDirectory = source };
-        // As staging reads a.rom, its path becomes a FIFO without a writer, which a pathname open
-        // of the file staging checked would block on.
-        files.BeforeSourceRead = path =>
+        var classifier = Substitute.For<IFileClassifier>();
+        classifier.ClassifyAsync(Arg.Any<Stream>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new FileClassification(FileType.Rom, null, 1));
+        // After staging checks a.rom and before it opens it, the path becomes a FIFO without a
+        // writer, which a pathname open would block on, or another regular file.
+        void SwapAfterCheck(string path)
         {
-            if (Path.GetFileName(path) != "a.rom" || File.Exists(aside))
+            if (Path.GetFileName(path) != "a.rom")
                 return;
             File.Move(swapped, aside);
+            if (replacement == "regular-file")
+            {
+                File.WriteAllBytes(swapped, [3]);
+                return;
+            }
             using var mkfifo = System.Diagnostics.Process.Start("mkfifo", swapped).ShouldNotBeNull();
             mkfifo.WaitForExit();
             mkfifo.ExitCode.ShouldBe(0);
-        };
+        }
         Guid id = await AcceptPathImportAsync(source, move: false,
             Substitute.For<Romd.Admin.Application.Ingestion.Extraction.IArchiveExtractorResolver>());
 
         await using (var host = Host())
-            await Runner(host, sourceFiles: files.FileSystem).RunAsync(id, "swapped-while-staged", default)
-                .WaitAsync(TimeSpan.FromSeconds(10));
+            await Runner(host, classifier: classifier, beforeSourceOpen: SwapAfterCheck)
+                .RunAsync(id, "swapped-after-check", default).WaitAsync(TimeSpan.FromSeconds(10));
 
-        File.Exists(aside).ShouldBeTrue();
+        await classifier.DidNotReceive().ClassifyAsync(Arg.Any<Stream>(), "a.rom", Arg.Any<CancellationToken>());
         _attempts.ShouldBe(["z.rom"]);
         await using var observed = _database.CreateContext();
         var job = await observed.Jobs.OfType<UploadJobEntity>().SingleAsync();

@@ -27,6 +27,12 @@ public sealed class PathImportStaging(
     /// <summary>Issues to record on the job, in source order: skipped entries, then failed copies.</summary>
     public sealed record StagedSource(bool HasFiles, ImmutableArray<JobError> Issues);
 
+    /// <summary>
+    ///     Runs with the path of a source read in place after staging checks it and before staging
+    ///     opens it to classify, so tests can replace the file in that window.
+    /// </summary>
+    internal Action<string>? BeforeSourceOpen { get; init; }
+
     public async Task<ErrorOr<StagedSource>> StageAsync(
         UploadJob job, string workspace, Func<string, CancellationToken, Task> onFile, CancellationToken ct)
     {
@@ -51,7 +57,7 @@ public sealed class PathImportStaging(
         {
             var copied = await PathImportFiles.PopulateAsync(plan, job.Id, job.ImportMove, archives, classifier, validator, fileSystem, clock,
                 issue => issues.Add(new JobError(issue.Path, issue.Message, issue.OccurredAt)), ct,
-                (file, token) => onFile(file.RelativePath, token));
+                (file, token) => onFile(file.RelativePath, token), BeforeSourceOpen);
             if (copied.Count == 0)
             {
                 Reset(dataDirectory, job.Id, workspace);
