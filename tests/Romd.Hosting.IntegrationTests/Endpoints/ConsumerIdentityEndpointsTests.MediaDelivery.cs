@@ -425,8 +425,9 @@ public sealed partial class ConsumerIdentityEndpointsTests
     private sealed class MediaDeliveryResolver(ConsumerVfsContentResolver inner,
         MediaQualificationCounters counters) : IConsumerVfsContentResolver
     {
-        public Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default)
-        { counters.Resolve(); return inner.OpenAsync(file, ct); }
+        public Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default,
+            RomReadDemand demand = RomReadDemand.Interactive)
+        { counters.Resolve(); return inner.OpenAsync(file, ct, demand); }
     }
 
     private sealed class MediaDeliveryTransport : IBackgroundJobClient

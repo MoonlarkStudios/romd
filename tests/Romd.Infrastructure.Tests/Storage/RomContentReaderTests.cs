@@ -94,6 +94,28 @@ public sealed class RomContentReaderTests : IAsyncLifetime
         _decoder.ReceivedCalls().ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData(false, RomReadDemand.Interactive)]
+    [InlineData(false, RomReadDemand.Bulk)]
+    [InlineData(true, RomReadDemand.Interactive)]
+    [InlineData(true, RomReadDemand.Bulk)]
+    public async Task SeekableOpen_CallerDemand_DecodesInThatLaneAndStaysSeekable(bool bound, RomReadDemand demand)
+    {
+        var current = RvzContent(Logical, 4, Artifact, 2, fileId: 3);
+        _catalog.FindAsync(Logical, Arg.Any<CancellationToken>()).Returns(current);
+        _catalog.FindByRomIdAsync(1, Arg.Any<CancellationToken>()).Returns(current);
+        var source = new Bytes([7, 8]);
+        _cas.OpenRandomAccessAsync(StorageKey.FromHash(Artifact), Arg.Any<CancellationToken>()).Returns(source);
+        _decoder.DecodeAsync(RomRepresentationEncoding.Rvz, source, default, Artifact, null, demand).Returns(new Bytes([1, 2, 3, 4]));
+        var reader = Reader();
+        await using var stream = (bound ? await reader.OpenSeekableAsync(Target(current, RomDeliveryFormat.Original), default, demand)
+            : await reader.OpenAsync(Logical, default, demand)).ShouldNotBeNull();
+        stream.CanSeek.ShouldBeTrue();
+        stream.Seek(2, SeekOrigin.Begin);
+        stream.ReadByte().ShouldBe(3);
+        await _decoder.Received(1).DecodeAsync(RomRepresentationEncoding.Rvz, source, default, Artifact, null, demand);
+    }
+
     [Fact]
     public async Task OpenAsync_Rvz_UsesArtifactKeyAndReturnsLogicalBytes()
     {

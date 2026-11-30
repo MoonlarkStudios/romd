@@ -29,10 +29,11 @@ public sealed class RomContentReader : IRomContentReader
         _admission = admission;
     }
 
-    public async Task<Stream?> OpenAsync(Sha256 contentSha256, CancellationToken ct = default)
+    public async Task<Stream?> OpenAsync(Sha256 contentSha256, CancellationToken ct = default,
+        RomReadDemand demand = RomReadDemand.Interactive)
     {
         var content = await _catalog.FindAsync(contentSha256, ct);
-        return content is null ? null : await OpenLogicalAsync(content, RomReadDemand.Interactive, ct);
+        return content is null ? null : await OpenLogicalAsync(content, demand, ct);
     }
 
     public async Task<Stream?> OpenAsync(RomDeliveryTarget target, CancellationToken ct = default,
@@ -42,8 +43,9 @@ public sealed class RomContentReader : IRomContentReader
         return stream is null ? null : new HashVerifyingStream(stream, StorageKey.FromHash(target.Sha256));
     }
 
-    public Task<Stream?> OpenSeekableAsync(RomDeliveryTarget target, CancellationToken ct = default) =>
-        OpenTargetAsync(target, RomReadDemand.Interactive, ct, null);
+    public Task<Stream?> OpenSeekableAsync(RomDeliveryTarget target, CancellationToken ct = default,
+        RomReadDemand demand = RomReadDemand.Interactive) =>
+        OpenTargetAsync(target, demand, ct, null);
 
     private async Task<Stream?> OpenTargetAsync(RomDeliveryTarget target, RomReadDemand demand, CancellationToken ct,
         TimeSpan? admissionTimeout)

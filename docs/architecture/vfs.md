@@ -161,6 +161,16 @@ GET/HEAD authorize before opening content or evaluating conditional headers.
 File ETags are SHA-256 identities. Partial reads retain the CAS integrity contract;
 they do not perform whole-object cryptographic verification.
 
+A GET that serves every byte of a decoded file (no `Range`, a `Range` that
+`If-Range` drops, or a range covering the whole file) opens as a bulk decode, so
+whole-file copies of RVZ, CHD or CD-member originals hold at most the bulk share of
+the [decoder slots](../self-hosting/configuration.md#media-processing) and leave the
+interactive reserve to range reads. Any bounded range, including rclone's 128 MiB
+chunks, stays interactive. Both open the same seekable stream; stored-format files
+read the CAS and take no decoder slot. Clients that fetch whole files for
+interactive use, such as macOS Finder mounts, share the bulk lane with copies and
+can receive a bodyless `503` with `Retry-After: 15` while copies hold it.
+
 `Romd.Vfs` publishes `romd.vfs.active_requests`, `romd.vfs.queued_requests`,
 `romd.vfs.queue_wait` (seconds), `romd.vfs.admission_rejected` (bounded
 `queue_full`/`timeout` reason tags), and `romd.vfs.request_duration` (seconds, bounded method/status tags). Combine those

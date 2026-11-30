@@ -2,20 +2,22 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.Net.Http.Headers;
+using Romd.Application.Common.Content;
 using Romd.Consumer.Application.Vfs;
 
 namespace Romd.Hosting.Vfs;
 
 /// <summary>
 /// Evaluates HTTP preconditions and ranges against authorized metadata before opening content.
-/// Uses the framework's file response semantics for both metadata and body requests.
+/// Uses the framework's file response semantics for both metadata and body requests, and opens a body that serves
+/// every byte as a bulk decode so whole-file transfers cannot hold the slots reserved for range reads.
 /// </summary>
 internal sealed class VfsFileResponse : FileResultExecutorBase
 {
     public VfsFileResponse(ILogger<VfsFileResponse> logger) : base(logger) { }
 
     public async Task ExecuteAsync(HttpContext context, ConsumerVfsFile file,
-        Func<CancellationToken, Task<Stream?>> open)
+        Func<RomReadDemand, CancellationToken, Task<Stream?>> open)
     {
         // This result supplies headers only; its placeholder stream is never executed.
         var metadata = new FileStreamResult(Stream.Null, "application/octet-stream");
@@ -29,11 +31,14 @@ internal sealed class VfsFileResponse : FileResultExecutorBase
             etag: new EntityTagHeaderValue("\"" + file.Sha256 + "\""));
         if (!serveBody)
             return;
+        // A body serving every byte (no usable range, one If-Range dropped, or one covering the file) holds its slot
+        // for the whole transfer at the client's pace, so it decodes in the bulk lane.
+        var demand = range is null || rangeLength == file.Length ? RomReadDemand.Bulk : RomReadDemand.Interactive;
 
         try
         {
             context.RequestAborted.ThrowIfCancellationRequested();
-            await using Stream? stream = await open(context.RequestAborted);
+            await using Stream? stream = await open(demand, context.RequestAborted);
             if (stream is null)
             {
                 ClearFileHeaders(context.Response);

@@ -211,7 +211,7 @@ public static class ConsumerVfsEndpoints
         else
         {
             var response = new VfsFileResponse(context.RequestServices.GetRequiredService<ILogger<VfsFileResponse>>());
-            await response.ExecuteAsync(context, content, token => service.OpenAsync(read.Value, token));
+            await response.ExecuteAsync(context, content, (demand, token) => service.OpenAsync(read.Value, token, demand));
         }
     }
 

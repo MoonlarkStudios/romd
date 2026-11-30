@@ -236,8 +236,9 @@ row for another decoder never overwrites the row used by an existing host:
   byte-budgeted block cache keyed by artifact SHA-256. Cached images and blocks
   carry no authorization decision. A failed read discards its pooled image.
 - Whole-file transfers (consumer content, admin downloads, single-file tickets,
-  archive and disc-set entries) are bulk reads that never hold the read capacity
-  reserved for interactive reads such as VFS ranges, because a slow client holds
+  archive and disc-set entries, and VFS GETs that serve every byte) are bulk reads
+  that never hold the read capacity reserved for interactive reads such as bounded
+  VFS ranges, because a slow client holds
   its slot for the whole transfer and would otherwise starve range reads. When
   their capacity is full, reads join a bounded queue, waiting up to 5 seconds by
   default, and a waiting interactive read is served before a waiting bulk read.
