@@ -55,7 +55,7 @@ public sealed class AdditionalMutationSettlementTests
 
         var result = await rig.Handler.HandleAsync(ActivateDatVersionCommand.Create(7).Value);
 
-        result.Value.Lifecycle.ShouldBe(DatFileLifecycle.Active);
+        result.Value.DatFile.Lifecycle.ShouldBe(DatFileLifecycle.Active);
         await rig.Transaction.Received(1).CommitAsync(Arg.Any<CancellationToken>());
         await rig.Transaction.Received(1).DisposeAsync();
     }
@@ -69,7 +69,7 @@ public sealed class AdditionalMutationSettlementTests
 
         var result = await rig.Handler.HandleAsync(ActivateDatVersionCommand.Create(7).Value);
 
-        result.Value.Lifecycle.ShouldBe(DatFileLifecycle.Active);
+        result.Value.DatFile.Lifecycle.ShouldBe(DatFileLifecycle.Active);
         await rig.Transaction.DidNotReceiveWithAnyArgs().CommitAsync();
         await rig.Work.DidNotReceiveWithAnyArgs().FlushAsync();
     }

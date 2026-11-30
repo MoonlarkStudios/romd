@@ -2,6 +2,8 @@ using ErrorOr;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
+using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Source.Dat;
 using Romd.Admin.Application.Source.Dat.Commands.ActivateDatVersion;
@@ -25,13 +27,16 @@ public sealed class ReplaceDatJobExecutorTests : IDisposable
     private const int NewDatId = 42;
     private const int SourceId = 5;
     private const int PlatformId = 10;
+    private const int RoutedPlatformId = 11;
 
     private readonly IDatRepository _datRepository = Substitute.For<IDatRepository>();
     private readonly ICommandHandler<IngestDatCommand, DatIngestResult> _ingestHandler =
         Substitute.For<ICommandHandler<IngestDatCommand, DatIngestResult>>();
 
-    private readonly ICommandHandler<ActivateDatVersionCommand, DatFile> _activateHandler =
-        Substitute.For<ICommandHandler<ActivateDatVersionCommand, DatFile>>();
+    private readonly ICommandHandler<ActivateDatVersionCommand, DatActivationResult> _activateHandler =
+        Substitute.For<ICommandHandler<ActivateDatVersionCommand, DatActivationResult>>();
+
+    private readonly ICatalogProjectionService _catalogProjection = Substitute.For<ICatalogProjectionService>();
 
     private readonly string _workspacePath =
         Path.Combine(Path.GetTempPath(), $"romd-replace-executor-{Guid.NewGuid():N}");
@@ -46,7 +51,8 @@ public sealed class ReplaceDatJobExecutorTests : IDisposable
         _ingestHandler.HandleAsync(Arg.Any<IngestDatCommand>(), Arg.Any<CancellationToken>())
             .Returns(new DatIngestResult { DatFile = PendingVersion(), Warnings = [] });
         _activateHandler.HandleAsync(Arg.Any<ActivateDatVersionCommand>(), Arg.Any<CancellationToken>())
-            .Returns(ActiveVersion());
+            .Returns(Activation(PlatformId, RoutedPlatformId));
+        _catalogProjection.RebuildPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
     }
 
     public void Dispose()
@@ -69,11 +75,61 @@ public sealed class ReplaceDatJobExecutorTests : IDisposable
         ingestCommand.ReplacesDatSourceId.ShouldBe(SourceId);
         ingestCommand.ExpectedActiveDatId.ShouldBe(ExistingDatId);
         ingestCommand.PlatformId.ShouldBe(PlatformId);
+        ingestCommand.DeferCatalogRebuild.ShouldBeTrue();
         job.NewDatId.ShouldBe(NewDatId);
         job.PhaseEnum.ShouldBe(ReplaceDatPhase.Replacing);
         var activateCommand = (ActivateDatVersionCommand)_activateHandler.ReceivedCalls().Single().GetArguments()[0]!;
         activateCommand.NewDatId.ShouldBe(NewDatId);
         activateCommand.ExpectedActiveDatId.ShouldBe(ExistingDatId);
+        job.HasErrors.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ActivationDirtiesPlatforms_RebuildsEachOnceAfterActivation()
+    {
+        var job = NewStartedJob();
+        var executor = NewExecutor();
+
+        await executor.ExecuteAsync(job, NewContext(_workspacePath));
+
+        Received.InOrder(() =>
+        {
+            _ingestHandler.HandleAsync(Arg.Any<IngestDatCommand>(), Arg.Any<CancellationToken>());
+            _activateHandler.HandleAsync(Arg.Any<ActivateDatVersionCommand>(), Arg.Any<CancellationToken>());
+            _catalogProjection.RebuildPlatformAsync(PlatformId, Arg.Any<CancellationToken>());
+            _catalogProjection.RebuildPlatformAsync(RoutedPlatformId, Arg.Any<CancellationToken>());
+        });
+        await _catalogProjection.ReceivedWithAnyArgs(2).RebuildPlatformAsync(default, default);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_RebuildAfterActivationThrows_CompletesAndRebuildsRemainingPlatforms()
+    {
+        _catalogProjection.RebuildPlatformAsync(PlatformId, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("rebuild failed"));
+        var job = NewStartedJob();
+        var executor = NewExecutor();
+
+        await executor.ExecuteAsync(job, NewContext(_workspacePath));
+
+        await _catalogProjection.Received(1).RebuildPlatformAsync(RoutedPlatformId, Arg.Any<CancellationToken>());
+        job.PhaseEnum.ShouldBe(ReplaceDatPhase.Replacing);
+        job.HasErrors.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ActivationConvergedOnEarlierCommit_LeavesRebuildToRecovery()
+    {
+        _activateHandler.HandleAsync(Arg.Any<ActivateDatVersionCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Activation());
+        var job = NewStartedJob();
+        job.SetNewDatId(NewDatId);
+        job.BeginReplacing();
+        var executor = NewExecutor();
+
+        await executor.ExecuteAsync(job, NewContext(workspacePath: null));
+
+        await _catalogProjection.DidNotReceiveWithAnyArgs().RebuildPlatformAsync(default, default);
         job.HasErrors.ShouldBeFalse();
     }
 
@@ -155,6 +211,7 @@ public sealed class ReplaceDatJobExecutorTests : IDisposable
 
         job.PhaseEnum.ShouldBe(ReplaceDatPhase.Replacing);
         job.IsTerminal.ShouldBeFalse();
+        await _catalogProjection.DidNotReceiveWithAnyArgs().RebuildPlatformAsync(default, default);
     }
 
     private ReplaceDatJobExecutor NewExecutor()
@@ -163,6 +220,7 @@ public sealed class ReplaceDatJobExecutorTests : IDisposable
         services.AddSingleton(_datRepository);
         services.AddSingleton(_ingestHandler);
         services.AddSingleton(_activateHandler);
+        services.AddSingleton(_catalogProjection);
         var provider = services.BuildServiceProvider();
 
         return new ReplaceDatJobExecutor(provider, NullLogger<ReplaceDatJobExecutor>.Instance);
@@ -193,8 +251,12 @@ public sealed class ReplaceDatJobExecutorTests : IDisposable
         PlatformId, "replacement.dat", 51, DateTimeOffset.UtcNow, null, 1, 1, 0,
         SourceId, DatFileLifecycle.PendingActivation, null);
 
-    private static DatFile ActiveVersion() => DatFile.Rehydrate(
-        NewDatId, "Replacement DAT", "Replacement DAT", null, null, null, DatType.NoIntro,
-        PlatformId, "replacement.dat", 51, DateTimeOffset.UtcNow, null, 1, 1, 0,
-        SourceId, DatFileLifecycle.Active, null);
+    private static DatActivationResult Activation(params int[] dirtiedPlatformIds) => new()
+    {
+        DatFile = DatFile.Rehydrate(
+            NewDatId, "Replacement DAT", "Replacement DAT", null, null, null, DatType.NoIntro,
+            PlatformId, "replacement.dat", 51, DateTimeOffset.UtcNow, null, 1, 1, 0,
+            SourceId, DatFileLifecycle.Active, null),
+        DirtiedPlatformIds = dirtiedPlatformIds
+    };
 }

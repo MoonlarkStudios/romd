@@ -13,7 +13,7 @@ namespace Romd.Admin.Application.Source.Dat.Commands.ActivateDatVersion;
 ///     Command to activate a pending replacement DAT version, superseding the source's
 ///     current version. This is the single atomic transition point of the replace saga.
 /// </summary>
-public sealed record ActivateDatVersionCommand : ICommand<DatFile>
+public sealed record ActivateDatVersionCommand : ICommand<DatActivationResult>
 {
     /// <summary>
     ///     The ID of the PendingActivation DAT version to activate.
@@ -45,10 +45,11 @@ public sealed record ActivateDatVersionCommand : ICommand<DatFile>
 ///     version's parsed graph, Dirty projection marking, library rematerialization flags, and
 ///     stats outbox events. The partial unique Active index makes double-activation impossible at
 ///     the database; a redelivery that observes an already-active version converges as a
-///     no-op, and a loser converges or reports an opaque failure. Downstream recovery is the
-///     worker catalog projection recovery dispatcher plus the materialization gate.
+///     no-op, and a loser converges or reports an opaque failure. The result names the platforms
+///     this commit marked Dirty so the caller can rebuild them once after it; downstream recovery
+///     is the worker catalog projection recovery dispatcher plus the materialization gate.
 /// </summary>
-public sealed class ActivateDatVersionCommandHandler : ICommandHandler<ActivateDatVersionCommand, DatFile>
+public sealed class ActivateDatVersionCommandHandler : ICommandHandler<ActivateDatVersionCommand, DatActivationResult>
 {
     private readonly IDatRepository _repository;
     private readonly ICatalogProjectionService _catalogProjection;
@@ -79,12 +80,13 @@ public sealed class ActivateDatVersionCommandHandler : ICommandHandler<ActivateD
         _sourceLifecycle = sourceLifecycle;
     }
 
-    public async Task<ErrorOr<DatFile>> HandleAsync(
+    public async Task<ErrorOr<DatActivationResult>> HandleAsync(
         ActivateDatVersionCommand command,
         CancellationToken ct = default)
     {
         DatFile? newVersion = null;
         DatFile? oldVersion = null;
+        List<int> dirtiedPlatformIds = [];
         bool commitSucceeded = false;
         try
         {
@@ -98,7 +100,7 @@ public sealed class ActivateDatVersionCommandHandler : ICommandHandler<ActivateD
             {
                 // Redelivery after a committed activation: converge without re-running it.
                 return newVersion.Lifecycle == DatFileLifecycle.Active
-                    ? newVersion
+                    ? Converged(newVersion)
                     : Error.Conflict("DatReview.Stale", "This candidate is no longer awaiting activation.");
             }
 
@@ -111,7 +113,7 @@ public sealed class ActivateDatVersionCommandHandler : ICommandHandler<ActivateD
                 if (newVersion is null)
                     return CatalogErrors.DatNotFound();
                 if (newVersion.Lifecycle == DatFileLifecycle.Active)
-                    return newVersion;
+                    return Converged(newVersion);
                 if (newVersion.Lifecycle != DatFileLifecycle.PendingActivation)
                     return Error.Conflict("DatReview.Stale", "This candidate is no longer awaiting activation.");
                 oldVersion = await _repository.GetActiveBySourceIdAsync(newVersion.DatSourceId, ct);
@@ -153,11 +155,13 @@ public sealed class ActivateDatVersionCommandHandler : ICommandHandler<ActivateD
                     ct);
                 await _catalogProjection.RefreshCatalogSourcePayloadAsync(catalogSourceId, ct);
 
-                foreach (int platformId in AffectedPlatformIds(
-                             newVersion,
-                             oldVersion,
-                             routedSourcePlatformIds,
-                             deletedVersionCount > 0))
+                dirtiedPlatformIds = AffectedPlatformIds(
+                        newVersion,
+                        oldVersion,
+                        routedSourcePlatformIds,
+                        deletedVersionCount > 0)
+                    .ToList();
+                foreach (int platformId in dirtiedPlatformIds)
                 {
                     await _catalogProjection.MarkPlatformDirtyAsync(platformId, ct, formerlyLinkedTitleIds);
                     await _libraryRepository.FlagForRematerializationByPlatformAsync(platformId, ct);
@@ -186,7 +190,7 @@ public sealed class ActivateDatVersionCommandHandler : ICommandHandler<ActivateD
                 ex,
                 "DAT activation committed but transaction cleanup failed (ID: {Id})",
                 command.NewDatId);
-            return newVersion!;
+            return Activated(newVersion!, dirtiedPlatformIds);
         }
         catch (OperationCanceledException)
         {
@@ -201,7 +205,7 @@ public sealed class ActivateDatVersionCommandHandler : ICommandHandler<ActivateD
                     ex,
                     "DAT activation lost a concurrent race but converged on active version {Id}",
                     converged.Id);
-                return converged;
+                return Converged(converged);
             }
 
             _logger.LogError(ex, "Failed to activate DAT version (ID: {Id})", command.NewDatId);
@@ -214,8 +218,13 @@ public sealed class ActivateDatVersionCommandHandler : ICommandHandler<ActivateD
             newVersion.DatSourceId,
             oldVersion?.Id);
 
-        return newVersion;
+        return Activated(newVersion, dirtiedPlatformIds);
     }
+
+    private static DatActivationResult Activated(DatFile version, IReadOnlyList<int> dirtiedPlatformIds) =>
+        new() { DatFile = version, DirtiedPlatformIds = dirtiedPlatformIds };
+
+    private static DatActivationResult Converged(DatFile version) => Activated(version, []);
 
     private static IEnumerable<int> AffectedPlatformIds(
         DatFile newVersion,

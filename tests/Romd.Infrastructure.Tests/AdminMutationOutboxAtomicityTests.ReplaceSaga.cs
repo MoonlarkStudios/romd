@@ -181,7 +181,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         }
         else
         {
-            result.Value.Lifecycle.ShouldBe(DatFileLifecycle.Active);
+            result.Value.DatFile.Lifecycle.ShouldBe(DatFileLifecycle.Active);
             newVersion.Lifecycle.ShouldBe(nameof(DatFileLifecycle.Active));
             oldVersion.Lifecycle.ShouldBe(nameof(DatFileLifecycle.Superseded));
             oldVersion.SupersededAt.ShouldNotBeNull();
@@ -398,7 +398,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             .HandleAsync(ActivateDatVersionCommand.Create(8).Value);
 
         redelivery.IsError.ShouldBeFalse();
-        redelivery.Value.Lifecycle.ShouldBe(DatFileLifecycle.Active);
+        redelivery.Value.DatFile.Lifecycle.ShouldBe(DatFileLifecycle.Active);
         await using var readContext = database.CreateReadContext();
         (await readContext.DatFiles.AsNoTracking()
                 .CountAsync(row => row.DatSourceId == sourceId
@@ -823,7 +823,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
 
     private static IngestDatCommandHandler NewReplaceIngestHandler(
         RomdDbContext context, IUnitOfWork unitOfWork, int storedFileId,
-        ILogger<IngestDatCommandHandler>? logger = null)
+        ILogger<IngestDatCommandHandler>? logger = null, ICatalogProjectionService? projection = null)
     {
         // Content addressing: the upload's hash is the stored file's hash.
         var tempFile = new AtomicityTempFile([1], NewSha256(storedFileId));
@@ -867,7 +867,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             Substitute.For<ILibraryRepository>(),
             regionResolver,
             languageResolver,
-            new RebuildSuppressingCatalogProjection(CatalogProjectionTestFactory.Create(context)),
+            projection ?? new RebuildSuppressingCatalogProjection(CatalogProjectionTestFactory.Create(context)),
             headerResolver,
             logger ?? NullLogger<IngestDatCommandHandler>.Instance,
             new SourceLifecycleStore(context), clock: TimeProvider.System);
@@ -876,13 +876,17 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     /// <summary>
     ///     Forwards the in-commit Dirty marking to the real projection service while
     ///     suppressing the post-commit rebuild acceleration, so tests observe exactly the
-    ///     durable state a crash between commit and rebuild would leave behind.
+    ///     durable state a crash between commit and rebuild would leave behind. A test that
+    ///     observes the rebuild passes <paramref name="interceptRebuild" />, which receives the
+    ///     real service and decides whether to run it.
     /// </summary>
-    private sealed class RebuildSuppressingCatalogProjection(ICatalogProjectionService inner)
+    private sealed class RebuildSuppressingCatalogProjection(
+        ICatalogProjectionService inner,
+        Func<ICatalogProjectionService, int, CancellationToken, Task<bool>>? interceptRebuild = null)
         : ICatalogProjectionService
     {
         public Task<bool> RebuildPlatformAsync(int platformId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(false);
+            interceptRebuild?.Invoke(inner, platformId, cancellationToken) ?? Task.FromResult(false);
 
         public Task MarkPlatformDirtyAsync(
             int platformId,

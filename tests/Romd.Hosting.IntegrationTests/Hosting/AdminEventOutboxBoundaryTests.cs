@@ -302,7 +302,7 @@ public sealed class AdminEventOutboxBoundaryTests
         executor.ShouldContain(
             "ICommandHandler<IngestDatCommand, DatIngestResult>");
         executor.ShouldContain(
-            "ICommandHandler<ActivateDatVersionCommand, DatFile>");
+            "ICommandHandler<ActivateDatVersionCommand, DatActivationResult>");
         AssertExecutorDoesNotOwnNotificationsOrCommits(executor);
         AssertChildHandlerOwnsAtomicEventCommit(ingestDat, includesUploadOutcome: true);
         AssertChildHandlerOwnsAtomicEventCommit(activateDatVersion);
