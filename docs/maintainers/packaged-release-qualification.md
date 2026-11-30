@@ -223,8 +223,12 @@ Late persisted play history can move the only title card between shelves;
 card subscriptions alone can cancel discovery during that move. A web regression
 holds the real query's cancellation signal while the actual shelves rearrange,
 requires the same request to stay active, and still requires cancellation when
-the authenticated layout closes. Keep this lifecycle coverage alongside the
-navigation barriers and the browser's request-failure gates.
+the authenticated layout closes. Library publication refreshes reset library
+queries only: the first publication observation after sign-in used to reset
+the capability query too, aborting a discovery still in flight. A second web
+regression holds that signal across the first observation. Keep this lifecycle
+coverage alongside the navigation barriers and the browser's request-failure
+gates.
 
 The actual isolated player must send its protocol hello, ready, and game-started
 events. The runner clicks the runtime's real **Start game** control and requires
