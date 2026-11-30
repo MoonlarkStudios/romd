@@ -59,6 +59,27 @@ public sealed class AcceptUploadCommandTests
     }
 
     [Theory]
+    [InlineData(UploadKind.Generic, 10, "Upload.FileTooLarge", 6)]
+    [InlineData(UploadKind.Rom, 10, "Upload.FileTooLarge", 6)]
+    [InlineData(UploadKind.Generic, 5, "Upload.InsufficientStorage", 5)]
+    [InlineData(UploadKind.Dat, 10, "Upload.InsufficientStorage", 3)]
+    public async Task Handle_StorageRefusal_ReadsWithoutWritingUpToTheUploadLimitToKeepFileTooLarge(
+        UploadKind kind, int size, string code, long read)
+    {
+        var f = new Fixture { InputBytes = new byte[size], StorageBytes = 2 };
+        f.Options.MaxUploadBytes.Returns(5);
+
+        var result = await f.Handler.HandleAsync(new(kind, f.Input()));
+
+        result.FirstError.Code.ShouldBe(code);
+        f.CopiedBytes.ShouldBe(3);
+        f.InputBytesRead.ShouldBe(read);
+        f.Events.ShouldBe(["actor", "clock", "lookup", "lease", "lookup", "open1", "copy",
+            "stream1-dispose", "lease-dispose"]);
+        await f.Prepared.DidNotReceiveWithAnyArgs().DiscardAsync(default);
+    }
+
+    [Theory]
     [InlineData(UploadKind.Generic)]
     [InlineData(UploadKind.Dat)]
     [InlineData(UploadKind.Rom)]
@@ -136,6 +157,25 @@ public sealed class AcceptUploadCommandTests
         f.ClassifiedFilename.ShouldBe("folder\\original.dat");
         f.Events.ShouldBe(["actor", "clock", "lookup", "lease", "lookup", "open1", "copy", "reopen", "classify",
             "copy-dispose", "discard", "stream1-dispose", "lease-dispose"]);
+    }
+
+    [Theory]
+    [InlineData(UploadKind.Dat, "reopen")]
+    [InlineData(UploadKind.Dat, "classify")]
+    [InlineData(UploadKind.Rom, "classify")]
+    public async Task Handle_ClassificationFault_DiscardsTheUnpublishedCopyAndPreservesThePrimary(UploadKind kind, string phase)
+    {
+        var f = new Fixture { FaultAt = phase, CleanupFaults = true };
+
+        var error = await Should.ThrowAsync<IOException>(() => f.Handler.HandleAsync(new(kind, f.Input())));
+
+        error.ShouldBeSameAs(f.Fault);
+        f.Events.ShouldBe(phase == "reopen"
+            ? ["actor", "clock", "lookup", "lease", "lookup", "open1", "copy", "reopen",
+                "discard", "stream1-dispose", "lease-dispose"]
+            : ["actor", "clock", "lookup", "lease", "lookup", "open1", "copy", "reopen", "classify",
+                "copy-dispose", "discard", "stream1-dispose", "lease-dispose"]);
+        await f.Work.DidNotReceiveWithAnyArgs().BeginTransactionAsync(default);
     }
 
     [Theory]
@@ -379,6 +419,8 @@ public sealed class AcceptUploadCommandTests
         public string? ClassifiedFilename { get; private set; }
         public byte[] InputBytes { get; init; } = [1, 2, 3];
         public long CopiedBytes { get; private set; }
+        public long? StorageBytes { get; init; }
+        public long InputBytesRead { get; set; }
         public Action<string>? AtPhase { get; set; }
         public Task? CleanupGate { get; set; }
         public AcceptUploadCommandHandler Handler { get; }
@@ -414,10 +456,14 @@ public sealed class AcceptUploadCommandTests
             {
                 Phase("copy");
                 call.Arg<JobWorkspaceInput>().JobId.ShouldBe(_leaseId);
+                var source = call.Arg<Stream>();
                 var copy = new MemoryStream();
-                call.Arg<Stream>().CopyTo(copy);
+                // Like the workspace, a storage cap stops the copy one byte past the free space.
+                (StorageBytes is { } storage ? new ReadLimitStream(source, storage + 1) : source).CopyTo(copy);
                 CopiedBytes = copy.Length;
-                return Task.FromResult(ErrorOrFactory.From(Prepared));
+                return Task.FromResult(CopiedBytes > StorageBytes
+                    ? UploadErrors.InsufficientStorage()
+                    : ErrorOrFactory.From(Prepared));
             });
             Prepared.Length.Returns(_ => CopiedBytes);
             Prepared.OpenRead().Returns(_ => { Phase("reopen"); return new CopyStream(this); });
@@ -470,6 +516,7 @@ public sealed class AcceptUploadCommandTests
     {
         public override async ValueTask DisposeAsync()
         {
+            fixture.InputBytesRead = Position;
             await base.DisposeAsync();
             fixture.Release("stream" + index);
         }

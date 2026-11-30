@@ -463,12 +463,15 @@ samples the acceptance clock before looking up any job family, then repeats the
 authoritative lookup under the existing cross-process worker/orphan workspace
 lock. Matching replay retains accepted workspace contents. The owner then
 streams the file part into the workspace without buffering the request,
-reading at most one byte past the upload limit. It refuses an empty or oversized copy and, for
-DAT and ROM input, classifies the workspace copy; it discards a refused copy
-under the lease. The owner finishes copying before opening its transaction,
-stages the job and commits its dispatch atomically. It holds the workspace lease
-through transaction and owned-stream disposal. Complete input survives failed
-or uncertain acceptance; an acknowledged commit remains accepted despite later
+reading at most one byte past the upload limit. When free space runs out first,
+it reads the rest of that bound without writing it, so an oversized file is
+still refused as too large. It refuses an empty or oversized copy and, for DAT
+and ROM input, classifies the workspace copy. Before its transaction it
+discards a refused copy, or one whose classification fails, under the lease.
+The owner finishes copying before opening its transaction, stages the job and
+commits its dispatch atomically. It holds the workspace lease through
+transaction and owned-stream disposal. Complete input survives failed or
+uncertain acceptance; an acknowledged commit remains accepted despite later
 cleanup failure. Upload and replacement acceptance use application owners and
 staged family ports. Their legacy creation facades and immediate repository
 creation saves are removed.

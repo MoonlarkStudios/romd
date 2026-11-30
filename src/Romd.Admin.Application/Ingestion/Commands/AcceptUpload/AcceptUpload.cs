@@ -50,6 +50,7 @@ public sealed class AcceptUploadCommandHandler(
         IJobWorkspaceLease? lease = null;
         ITransaction? transaction = null;
         UploadJob? job = null;
+        IPreparedUpload? unpublished = null;
         bool committed = false;
         bool durableAcceptance = false;
         Exception? primary = null;
@@ -99,15 +100,16 @@ public sealed class AcceptUploadCommandHandler(
             job.SetTrackedOnly(settings.TrackedOnly);
             // Replay is settled, so only now is the file read, straight into the workspace.
             content = input.OpenRead();
-            var prepared = await workspace.PrepareAsync(new(job.Id, filename), Limited(command.Kind, content), lease, ct);
+            var bounded = Bounded(command.Kind, content);
+            var prepared = await workspace.PrepareAsync(new(job.Id, filename), bounded ?? content, lease, ct);
             if (prepared.IsError)
-                return prepared.Errors;
+                return bounded is not null && await ExceedsUploadLimitAsync(bounded, prepared.FirstError, ct)
+                    ? UploadErrors.FileTooLarge(MaximumUploadBytes)
+                    : prepared.Errors;
+            unpublished = prepared.Value;
             if (await RefusalAsync(command.Kind, prepared.Value, input.FileName, ct) is { } refusal)
-            {
-                // Nothing was published, so the refused copy is discarded while the lease is held.
-                await prepared.Value.DiscardAsync(CancellationToken.None);
                 return refusal;
-            }
+            unpublished = null;
             transaction = await work.BeginTransactionAsync(ct);
             await acceptance.AddStagedAsync(job, ct);
             ct.ThrowIfCancellationRequested();
@@ -126,6 +128,17 @@ public sealed class AcceptUploadCommandHandler(
             // Complete inputs survive every acceptance fault, including a lost commit acknowledgement.
             // Keep the worker/orphan exclusion through transaction and owned-stream disposal.
             Exception? cleanup = null;
+            // Before the transaction nothing was published, so a refused or faulted copy is discarded under the lease.
+            if (unpublished is not null)
+            {
+                try
+                { await unpublished.DiscardAsync(CancellationToken.None); }
+                catch (Exception error)
+                {
+                    cleanup ??= error;
+                    logger.LogWarning(error, "Failed to discard the unpublished workspace for upload job {JobId}", job?.Id);
+                }
+            }
             await ReleaseAsync(transaction, "transaction");
             await ReleaseAsync(content, "upload stream");
             await ReleaseAsync(lease, "workspace lease");
@@ -151,10 +164,22 @@ public sealed class AcceptUploadCommandHandler(
     private long MaximumUploadBytes => options.MaxUploadBytes > 0 ? options.MaxUploadBytes : 64L * 1024 * 1024 * 1024;
 
     /// <summary>DAT input keeps only its route's request limit; other input ends one byte past the upload maximum.</summary>
-    private Stream Limited(UploadKind kind, Stream content) =>
+    private ReadLimitStream? Bounded(UploadKind kind, Stream content) =>
         kind == UploadKind.Dat || MaximumUploadBytes == long.MaxValue
-            ? content
+            ? null
             : new ReadLimitStream(content, MaximumUploadBytes + 1);
+
+    /// <summary>
+    ///     When free space ran out first, reads the rest of the bounded input without writing it, so a
+    ///     file above the upload maximum keeps its size refusal. Reading stops one byte past that maximum.
+    /// </summary>
+    private static async Task<bool> ExceedsUploadLimitAsync(ReadLimitStream bounded, Error refusal, CancellationToken ct)
+    {
+        if (refusal.Code != UploadErrors.InsufficientStorage().Code)
+            return false;
+        await bounded.CopyToAsync(Stream.Null, ct);
+        return bounded.LimitReached;
+    }
 
     /// <summary>
     ///     Refuses an empty or oversized copy, then classifies the DAT and ROM workspace copy:

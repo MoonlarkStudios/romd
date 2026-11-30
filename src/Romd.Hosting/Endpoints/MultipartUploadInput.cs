@@ -97,21 +97,21 @@ internal sealed class MultipartUploadInput : IUploadInput
             part = await NextPartAsync(ct);
     }
 
-    /// <summary>The options form binding uses: an endpoint's form-limit metadata replaces the configured options.</summary>
-    private static FormOptions FormOptionsFor(HttpContext context)
-    {
-        if (context.GetEndpoint()?.Metadata.GetMetadata<IFormOptionsMetadata>() is not { } metadata)
-            return context.RequestServices.GetRequiredService<IOptions<FormOptions>>().Value;
-        var defaults = new FormOptions();
-        return new FormOptions
-        {
-            ValueCountLimit = metadata.ValueCountLimit ?? defaults.ValueCountLimit,
-            MultipartBoundaryLengthLimit = metadata.MultipartBoundaryLengthLimit ?? defaults.MultipartBoundaryLengthLimit,
-            MultipartHeadersCountLimit = metadata.MultipartHeadersCountLimit ?? defaults.MultipartHeadersCountLimit,
-            MultipartHeadersLengthLimit = metadata.MultipartHeadersLengthLimit ?? defaults.MultipartHeadersLengthLimit,
-            MultipartBodyLengthLimit = metadata.MultipartBodyLengthLimit ?? defaults.MultipartBodyLengthLimit
-        };
-    }
+    /// <summary>
+    ///     The limits form binding uses: each form-limit metadata in endpoint order overrides the limits it
+    ///     sets, starting from the configured options.
+    /// </summary>
+    private static FormOptions FormOptionsFor(HttpContext context) =>
+        (context.GetEndpoint()?.Metadata.GetOrderedMetadata<IFormOptionsMetadata>() ?? [])
+        .Aggregate(context.RequestServices.GetRequiredService<IOptions<FormOptions>>().Value,
+            (options, metadata) => new FormOptions
+            {
+                ValueCountLimit = metadata.ValueCountLimit ?? options.ValueCountLimit,
+                MultipartBoundaryLengthLimit = metadata.MultipartBoundaryLengthLimit ?? options.MultipartBoundaryLengthLimit,
+                MultipartHeadersCountLimit = metadata.MultipartHeadersCountLimit ?? options.MultipartHeadersCountLimit,
+                MultipartHeadersLengthLimit = metadata.MultipartHeadersLengthLimit ?? options.MultipartHeadersLengthLimit,
+                MultipartBodyLengthLimit = metadata.MultipartBodyLengthLimit ?? options.MultipartBodyLengthLimit
+            });
 
     private static string BoundaryOf(string? contentType, int lengthLimit)
     {

@@ -230,6 +230,32 @@ public sealed class MultipartUploadBoundaryTests : IDisposable
         Workspaces().ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Upload_FormLimitMetadataLeavingALimitUnset_KeepsTheConfiguredOrEarlierLimit(bool earlierMetadata)
+    {
+        // The last form-limit metadata sets only the section limit, so the value count comes from before it.
+        await using var app = await StartAppAsync(classification: FileType.Dat,
+            form: earlierMetadata ? null : options => options.ValueCountLimit = 2,
+            group: api => (earlierMetadata ? api.WithFormOptions(valueCountLimit: 2) : api)
+                .WithFormOptions(multipartBodyLengthLimit: MultipartAllowance));
+        using var client = CreateClient(app);
+        using var form = new MultipartFormDataContent
+        {
+            { new StringContent("1"), "first" },
+            { new StringContent("2"), "second" },
+            { new StringContent("3"), "third" },
+            { new ByteArrayContent([1, 2, 3]), "file", "game.dat" }
+        };
+
+        using var response = await client.PostAsync("/api/upload/dat", form);
+
+        using var body = await ProblemEnvelope.ReadAsync(response, 400, "Request.InvalidBody");
+        await app.Services.GetRequiredService<IUnitOfWork>().DidNotReceiveWithAnyArgs().BeginTransactionAsync(default);
+        Workspaces().ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task Upload_FilePartAmongOtherParts_StagesOnlyTheFirstFileField()
     {
@@ -374,7 +400,7 @@ public sealed class MultipartUploadBoundaryTests : IDisposable
     };
 
     private async Task<WebApplication> StartAppAsync(long maxFileBytes = FileLimit, FileType classification = FileType.Rom,
-        UploadJob? previous = null, Action<FormOptions>? form = null)
+        UploadJob? previous = null, Action<FormOptions>? form = null, Action<RouteGroupBuilder>? group = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
         builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
@@ -450,7 +476,9 @@ public sealed class MultipartUploadBoundaryTests : IDisposable
             if (context.GetEndpoint() is not null)
                 observations.FormRead.Add(context.Features.Get<IFormFeature>()?.Form is not null);
         });
-        app.MapGroup("/api").AllowAnonymous().MapUploadEndpoints();
+        var api = app.MapGroup("/api").AllowAnonymous();
+        group?.Invoke(api);
+        api.MapUploadEndpoints();
         await app.StartAsync();
         return app;
     }

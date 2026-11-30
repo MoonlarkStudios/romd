@@ -9,6 +9,9 @@ public sealed class ReadLimitStream(Stream inner, long limit) : Stream
 {
     private long _remaining = Math.Max(0, limit);
 
+    /// <summary>Whether the limit was read in full, so the input is at least that long.</summary>
+    public bool LimitReached => _remaining == 0;
+
     public override bool CanRead => true;
     public override bool CanSeek => false;
     public override bool CanWrite => false;
