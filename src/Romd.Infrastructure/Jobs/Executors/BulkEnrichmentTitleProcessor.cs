@@ -181,10 +181,7 @@ public sealed class BulkEnrichmentTitleProcessor(
         }
         catch (PersistenceConflictException)
         {
-            var current = await titleAggregates.GetAggregateAsync(titleId, ct);
-            bool singleTitleJobActive = await enrichmentJobs.GetActiveForTitleAsync(titleId, ct) is not null;
-            switch (BulkEnrichmentStaleSnapshotPolicy.Resolve(snapshotOutcomeAt, current?.LastEnrichedAt,
-                        singleTitleJobActive))
+            switch (await ResolveStaleSnapshotAsync(titleId, snapshotOutcomeAt, ct))
             {
                 case BulkEnrichmentStaleSnapshotResolution.Superseded:
                     return TitleCommit.Superseded;
@@ -195,6 +192,25 @@ public sealed class BulkEnrichmentTitleProcessor(
             }
         }
         return held ? TitleCommit.Unresolved : TitleCommit.Written;
+    }
+
+    /// <summary>Classifies a stale snapshot; a failed follow-up read keeps the original conflict as the outcome.</summary>
+    private async Task<BulkEnrichmentStaleSnapshotResolution> ResolveStaleSnapshotAsync(int titleId,
+        DateTimeOffset? snapshotOutcomeAt, CancellationToken ct)
+    {
+        try
+        {
+            var current = await titleAggregates.GetAggregateAsync(titleId, ct);
+            bool singleTitleJobActive = await enrichmentJobs.GetActiveForTitleAsync(titleId, ct) is not null;
+            return BulkEnrichmentStaleSnapshotPolicy.Resolve(snapshotOutcomeAt, current?.LastEnrichedAt,
+                singleTitleJobActive);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            logger.LogWarning(error,
+                "Could not classify the stale enrichment snapshot of title {TitleId}; recording the conflict", titleId);
+            return BulkEnrichmentStaleSnapshotResolution.Conflict;
+        }
     }
 
     private static bool Settle(BulkEnrichmentJob job, TitleCommit commit)

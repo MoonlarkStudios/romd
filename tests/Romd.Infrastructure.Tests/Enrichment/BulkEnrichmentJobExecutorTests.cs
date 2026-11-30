@@ -488,6 +488,27 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_StaleSnapshotFollowUpReadFails_RecordsTheOriginalConflict()
+    {
+        var title = CreateTitle(1, "Alpha");
+        _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
+        _enrichmentStatus.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+            .Returns(Candidates([title]));
+        _titleRepoAggregates.GetAggregateAsync(1, Arg.Any<CancellationToken>())
+            .Returns(_ => title, _ => throw new IOException("Follow-up read failed"));
+        var conflict = new PersistenceConflictException(new InvalidOperationException("Revision changed"));
+        _titleRepo.ApplyEnrichmentStagedAsync(Arg.Any<Title>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(conflict));
+        SetupStreamOrchestratorDefault(OrchestrationResult.NotFound);
+        var job = CreateJob();
+
+        await CreateExecutor().ExecuteAsync(job, CreateJobContext());
+
+        job.FailedCount.ShouldBe(1);
+        job.Errors.ShouldHaveSingleItem().Message.ShouldBe(conflict.Message);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_ReplacementMedia_UsesOriginalSnapshotAfterReload()
     {
         _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
