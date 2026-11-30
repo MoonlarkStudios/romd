@@ -94,12 +94,7 @@ public sealed class MediaQueueRolloutTests
         string upload = client.Create(uploadInvocation, new EnqueuedState(uploadQueue));
         (await QueuesAsync(database)).ShouldBe([(media, JobQueues.Media), (upload, JobQueues.Upload)]);
 
-        await using (var connection = new NpgsqlConnection(database.ConnectionString))
-        {
-            await connection.OpenAsync();
-            await using var requeue = new NpgsqlCommand(DocumentedRequeueSql(), connection);
-            (await requeue.ExecuteNonQueryAsync()).ShouldBe(1);
-        }
+        (await RunDocumentedRequeueAsync(database)).ShouldBe(1);
 
         (await QueuesAsync(database)).ShouldBe([(media, JobQueues.Default), (upload, JobQueues.Upload)]);
         var runner = new MediaRunnerServices(job);
@@ -107,6 +102,27 @@ public sealed class MediaQueueRolloutTests
             await DrainDefaultQueueAsync(storage, runner.Provider, media);
         await runner.Executor.Received(1).ExecuteAsync(job, Arg.Any<JobContext>());
         (await QueuesAsync(database)).ShouldBe([(upload, JobQueues.Upload)]);
+    }
+
+    [Fact]
+    public async Task Rollback_DocumentedRequeue_MovesInteractiveEnrichmentToTheBulkEnrichmentQueue()
+    {
+        await using var database = PostgreSqlTestDatabase.Create();
+        var client = new BackgroundJobClient(CreateStorage(database));
+        string[] deliveries = new[] { "enrichment", "artwork-import", "bulk_enrichment" }
+            .Select(jobType => JobDispatchService.CreateInvocation(jobType, Guid.NewGuid()))
+            .Select(route => client.Create(route.Invocation, new EnqueuedState(route.Queue)))
+            .ToArray();
+        (await QueuesAsync(database)).ShouldBe([
+            (deliveries[0], JobQueues.EnrichmentInteractive),
+            (deliveries[1], JobQueues.EnrichmentInteractive),
+            (deliveries[2], JobQueues.Enrichment)
+        ]);
+
+        (await RunDocumentedRequeueAsync(database)).ShouldBe(2);
+
+        // A worker without the interactive lane runs these handlers from its enrichment queue.
+        (await QueuesAsync(database)).ShouldBe(deliveries.Select(delivery => (delivery, JobQueues.Enrichment)).ToArray());
     }
 
     private static PostgreSqlStorage CreateStorage(PostgreSqlTestDatabase database)
@@ -128,6 +144,14 @@ public sealed class MediaQueueRolloutTests
         while (await reader.ReadAsync())
             rows.Add((reader.GetInt64(0).ToString(System.Globalization.CultureInfo.InvariantCulture), reader.GetString(1)));
         return [.. rows];
+    }
+
+    private static async Task<int> RunDocumentedRequeueAsync(PostgreSqlTestDatabase database)
+    {
+        await using var connection = new NpgsqlConnection(database.ConnectionString);
+        await connection.OpenAsync();
+        await using var requeue = new NpgsqlCommand(DocumentedRequeueSql(), connection);
+        return await requeue.ExecuteNonQueryAsync();
     }
 
     /// <summary>The rollback runbook's statement, read from the runbook so the tested SQL is the documented SQL.</summary>

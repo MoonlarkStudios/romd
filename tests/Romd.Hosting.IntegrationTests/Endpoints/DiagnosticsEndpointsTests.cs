@@ -28,7 +28,7 @@ public sealed class DiagnosticsEndpointsTests(IntegrationTestFixture fixture)
             .ShouldBeLessThanOrEqualTo(100);
         root.GetProperty("hangfire").GetProperty("queueBacklogs").EnumerateArray()
             .Select(queue => queue.GetProperty("queue").GetString())
-            .ShouldBe(["default", "upload", "enrichment", "materialization", "media"]);
+            .ShouldBe(["default", "upload", "enrichment", "enrichment_interactive", "materialization", "media"]);
         root.GetProperty("catalogProjections").GetProperty("items")[0]
             .GetProperty("state").ValueKind.ShouldBe(JsonValueKind.String);
     }

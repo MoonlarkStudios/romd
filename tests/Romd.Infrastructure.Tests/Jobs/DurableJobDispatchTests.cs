@@ -37,8 +37,8 @@ public sealed class DurableJobDispatchTests
     public static TheoryData<string, string> DispatchRoutes => new()
     {
         { "upload", "upload" }, { "replace_dat", "upload" }, { "export", "default" },
-        { "enrichment", "enrichment" }, { "bulk_enrichment", "enrichment" }, { "metadata-rematerialization", "enrichment" },
-        { "artwork-completion", "enrichment" }, { "artwork-import", "enrichment" },
+        { "enrichment", "enrichment_interactive" }, { "bulk_enrichment", "enrichment" }, { "metadata-rematerialization", "enrichment" },
+        { "artwork-completion", "enrichment" }, { "artwork-import", "enrichment_interactive" },
         { "materialization", "materialization" }, { "media-reconciliation", "media" }
     };
 

@@ -371,13 +371,13 @@ public sealed class HostDeployableSmokeTests
 
                 var monitoringApi = host.Services.GetRequiredService<JobStorage>().GetMonitoringApi();
                 using var serverRegistrationTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                while (monitoringApi.Servers().Count < 5)
+                while (monitoringApi.Servers().Count < 6)
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(25), serverRegistrationTimeout.Token);
                 }
 
                 var hangfireServers = monitoringApi.Servers();
-                hangfireServers.Count.ShouldBe(5);
+                hangfireServers.Count.ShouldBe(6);
                 hangfireServers.ShouldAllBe(server => server.Queues.Count == 1);
 
                 var queueRegistrations = hangfireServers
@@ -389,12 +389,14 @@ public sealed class HostDeployableSmokeTests
                     .OrderBy(registration => registration.Queue, StringComparer.Ordinal)
                     .ToArray();
                 queueRegistrations.Select(registration => registration.Queue).ShouldBe(
-                    ["default", "enrichment", "materialization", "media", "upload"]);
+                    ["default", "enrichment", "enrichment_interactive", "materialization", "media", "upload"]);
                 queueRegistrations.Single(registration => registration.Queue == "default")
                     .WorkerCount.ShouldBe(Environment.ProcessorCount);
                 queueRegistrations.Single(registration => registration.Queue == "upload")
                     .WorkerCount.ShouldBe(1);
                 queueRegistrations.Single(registration => registration.Queue == "enrichment")
+                    .WorkerCount.ShouldBe(1);
+                queueRegistrations.Single(registration => registration.Queue == "enrichment_interactive")
                     .WorkerCount.ShouldBe(1);
                 queueRegistrations.Single(registration => registration.Queue == "materialization")
                     .WorkerCount.ShouldBe(2);
