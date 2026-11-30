@@ -136,10 +136,11 @@ public sealed class PathImportStagingTests : IDisposable
         File.Exists(manifestPath).ShouldBeTrue();
     }
 
-    [Fact]
-    public async Task Stage_MixedSuccessAndPartialCopyFailure_AdmitsOnlyCompleteFileAndMoveEntry()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stage_MixedSuccessAndPartialCopyFailure_AdmitsOnlyCompleteFileAndMoveEntry(bool move)
     {
-        const bool move = true;
         files.CopyFailures["bad.rom"] = new IOException("source failed after its prefix");
         var (job, lease) = await AcceptedAsync(move);
         await using var _ = lease;
@@ -151,8 +152,17 @@ public sealed class PathImportStagingTests : IDisposable
         issue.Item.ShouldBe(Path.Combine(SourceRoot, "bad.rom"));
         issue.Message.ShouldContain("source failed after its prefix");
         issue.OccurredAt.ShouldBe(Now);
-        files.DeleteAttempts.ShouldHaveSingleItem().Bytes.ShouldBe(new byte[] { 5, 6 });
-        AssertOnlyGoodWorkspace(job.Id);
+        if (move)
+        {
+            files.DeleteAttempts.ShouldHaveSingleItem().Bytes.ShouldBe(new byte[] { 5, 6 });
+            AssertOnlyGoodWorkspace(job.Id);
+        }
+        else
+        {
+            // Copy mode reads ROMs in place, so a failed read leaves nothing to remove.
+            files.DeleteAttempts.ShouldBeEmpty();
+            Directory.EnumerateFileSystemEntries(Workspace(job.Id)).ShouldBeEmpty();
+        }
         await AssertManifestAsync(job.Id, move);
         AssertOriginalsAndDisposedStreams();
     }
@@ -393,7 +403,7 @@ public sealed class PathImportStagingTests : IDisposable
         var manifest = (await ImportManifest.ReadAsync(ImportManifest.PathFor(DataRoot, id), default)).ShouldNotBeNull();
         manifest.Move.ShouldBe(move);
         var entry = manifest.Entries.ShouldHaveSingleItem();
-        entry.Kind.ShouldBe(ImportManifestEntryKind.Workspace);
+        entry.Kind.ShouldBe(move ? ImportManifestEntryKind.Workspace : ImportManifestEntryKind.Source);
         entry.WorkspaceRelativePath.ShouldBe("good.rom");
         entry.SourceRelativePath.ShouldBe("originals/good.rom");
         entry.SizeBytes.ShouldBe(Good.Length);

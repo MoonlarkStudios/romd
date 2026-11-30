@@ -121,7 +121,7 @@ internal static class PathImportFiles
                 await beforeCopy(file, ct);
             if (!CopiesIntoWorkspace(file, move, archives))
             {
-                if (await ReadInPlaceAsync(plan, file, classifier, recordIssue, clock, ct) is { } source)
+                if (await ReadInPlaceAsync(plan, file, classifier, fileSystem, recordIssue, clock, ct) is { } source)
                     copied.Add(source);
                 continue;
             }
@@ -171,19 +171,23 @@ internal static class PathImportFiles
     /// <summary>
     ///     Records the source's full identity and classification; ingestion reads it in place behind
     ///     that fence and never re-reads it to classify. Reading it proves it is readable, so an
-    ///     unreadable file is a staging issue like a failed copy.
+    ///     unreadable file is a staging issue like a failed copy. The path must name the same
+    ///     unchanged file before the open and after the read, so the read saw the recorded file.
     /// </summary>
     private static async Task<ImportManifestEntry?> ReadInPlaceAsync(InspectedPathImport plan, ImportFile file,
-        IFileClassifier classifier, Action<ImportCopyIssue> recordIssue, TimeProvider clock, CancellationToken ct)
+        IFileClassifier classifier, IFileSystem fileSystem, Action<ImportCopyIssue> recordIssue, TimeProvider clock,
+        CancellationToken ct)
     {
         try
         {
-            await using var opened = new FileStream(file.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            var identity = SourceFileIdentity.Of(opened.SafeFileHandle);
+            var identity = SourceFileIdentity.Of(file.AbsolutePath);
             if (plan.VerifyFileVersions && (identity.SizeBytes != file.SizeBytes || identity.LastWriteTimeUtc != file.LastWriteTimeUtc))
                 throw new IOException("The source file changed after the folder was checked.");
-            // A change during this read changes the identity, so the fence fails the item at ingestion.
-            var classification = await classifier.ClassifyAsync(opened, Path.GetFileName(file.AbsolutePath), ct);
+            FileClassification classification;
+            await using (var opened = fileSystem.File.Open(file.AbsolutePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                classification = await classifier.ClassifyAsync(opened, Path.GetFileName(file.AbsolutePath), ct);
+            if (SourceFileIdentity.Of(file.AbsolutePath) != identity)
+                throw new IOException("The source file changed while it was being staged.");
             return new ImportManifestEntry(
                 ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath)),
                 ImportManifest.NormalizeRelativePath(file.RelativePath), identity.SizeBytes, identity.LastWriteTimeUtc)

@@ -3,7 +3,10 @@ using NSubstitute;
 
 namespace Romd.Infrastructure.Tests.Import;
 
-/// <summary>Real file streams with deterministic faults after bytes reach a workspace target.</summary>
+/// <summary>
+///     Real file streams with deterministic faults after bytes reach a workspace target, or when
+///     staging reads a source it leaves in place.
+/// </summary>
 internal sealed class PathCopyFailureFileSystem
 {
     internal IFileSystem FileSystem { get; } = Substitute.For<IFileSystem>();
@@ -78,6 +81,9 @@ internal sealed class PathCopyFailureFileSystem
             beforeCopyFailure?.Invoke();
             throw copyFailure;
         }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            copyFailure is null ? base.ReadAsync(buffer, cancellationToken) : ValueTask.FromException<int>(copyFailure);
 
         public override void Flush(bool flushToDisk) => inner.Flush(flushToDisk);
 

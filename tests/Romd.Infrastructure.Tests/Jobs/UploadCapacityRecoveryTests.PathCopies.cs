@@ -21,6 +21,7 @@ using Romd.Infrastructure.Jobs.Lifecycle;
 using Romd.Infrastructure.Storage;
 using Romd.Infrastructure.Tests.Helpers;
 using Romd.Infrastructure.Tests.Import;
+using Romd.Infrastructure.Upload;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Repositories;
@@ -78,11 +79,12 @@ public sealed partial class UploadCapacityRecoveryTests
         (await File.ReadAllBytesAsync(bad)).ShouldBe([2]);
     }
 
-    [Fact]
-    public async Task PathImport_WorkerCopyAdmitsOnlyCompleteFilesToEnumerationAndDurableOutcome()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PathImport_WorkerCopyAdmitsOnlyCompleteFilesToEnumerationAndDurableOutcome(bool move)
     {
-        // Move mode copies every file; copy mode reads these ROMs in place instead.
-        const bool move = true;
+        // Move mode copies every file; copy mode reads these ROMs in place and classifies them at staging.
         string source = Directory.CreateTempSubdirectory("romd-worker-copy-source-").FullName;
         try
         {
@@ -127,10 +129,14 @@ public sealed partial class UploadCapacityRecoveryTests
                 services.AddScoped<IJobCompletionCleanup<UploadJob>>(provider =>
                     new MoveImportCompletionCleanup(new ImportSourceCleanup(_options, new PathValidator(_options),
                         provider.GetRequiredService<IJobItemRepository>(), NullLogger<ImportSourceCleanup>.Instance)))))
-                await Runner(host, sourceFiles: files.FileSystem).RunAsync(id, "path-partial-copy", default);
+                await Runner(host, sourceFiles: files.FileSystem,
+                    classifier: new FileClassifier(Substitute.For<IArchiveExtractorResolver>())).RunAsync(id, "path-partial-copy", default);
 
             _attempts.ShouldBe(["a-good.rom"]);
-            files.DeleteAttempts.ShouldHaveSingleItem().Bytes.ShouldBe(new byte[] { 5, 6 });
+            if (move)
+                files.DeleteAttempts.ShouldHaveSingleItem().Bytes.ShouldBe(new byte[] { 5, 6 });
+            else
+                files.DeleteAttempts.ShouldBeEmpty();
             await using (var read = _database.CreateContext())
             {
                 var job = await read.Jobs.OfType<UploadJobEntity>().SingleAsync();
