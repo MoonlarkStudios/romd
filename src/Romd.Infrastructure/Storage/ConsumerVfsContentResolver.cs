@@ -6,7 +6,8 @@ namespace Romd.Infrastructure.Storage;
 
 public sealed class ConsumerVfsContentResolver(IContentAddressableStore cas, IRomContentReader? roms = null) : IConsumerVfsContentResolver
 {
-    public async Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default)
+    public async Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default,
+        RomReadDemand demand = RomReadDemand.Interactive)
     {
         if (file.Target is { } target && (!RomDeliveryTargets.IsValid(target)
                 || target.Sha256 != file.Sha256 || target.SizeBytes != file.Length))
@@ -15,8 +16,8 @@ public sealed class ConsumerVfsContentResolver(IContentAddressableStore cas, IRo
             return null;
         if (roms is not null)
         {
-            var stream = file.Target is { } bound ? await roms.OpenSeekableAsync(bound, ct)
-                : await roms.OpenAsync(file.Sha256, ct);
+            var stream = file.Target is { } bound ? await roms.OpenSeekableAsync(bound, ct, demand)
+                : await roms.OpenAsync(file.Sha256, ct, demand);
             if (stream is null)
                 return null;
             if (stream.Length == file.Length)

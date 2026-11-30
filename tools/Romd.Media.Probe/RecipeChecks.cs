@@ -610,10 +610,11 @@ internal static class RecipeChecks
     private sealed class CountingResolver(ConsumerVfsContentResolver resolver) : IConsumerVfsContentResolver
     {
         public int Opened;
-        public Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default)
+        public Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default,
+            RomReadDemand demand = RomReadDemand.Interactive)
         {
             Interlocked.Increment(ref Opened);
-            return resolver.OpenAsync(file, ct);
+            return resolver.OpenAsync(file, ct, demand);
         }
     }
 

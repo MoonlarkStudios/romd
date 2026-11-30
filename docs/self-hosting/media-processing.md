@@ -357,8 +357,9 @@ Read delivery uses the separate `Romd:MediaRead` capacity and cache settings.
 Decoded-reader admission uses one bounded budget across encodings, with four active
 readers, a five-second default wait and up to eight waiting artifact snapshots in
 each of its interactive and bulk queues. On the consumer host, bulk transfers
-(whole-file downloads, content grants and disc-set ZIP entries) hold at most three
-slots, keeping one for VFS ranges and other short interactive reads. The admin host
+(whole-file downloads, content grants, VFS GETs that serve every byte and disc-set
+ZIP entries) hold at most three slots, keeping one for bounded VFS ranges and other
+short interactive reads. The admin host
 and worker decode only bulk transfers (downloads, exports and reconciliation), so by
 default they reserve no slot. Explicit caller timeouts still
 apply, including zero for fail-fast admission. Queue exhaustion and timeout refuse
@@ -366,9 +367,15 @@ without opening a decoder; cancellation, failed opens and shutdown release queue
 source custody. Returning a slot grants it to the oldest interactive waiter, then to
 the oldest bulk waiter under the bulk cap, before new work can claim it. The shared
 cache remains 64 MiB and idle-reader limit remains two. The VFS HTTP admission queue
-remains separate; no priority depends on platform, encoding or requested range.
-Admission does not preempt an already active stream, so slow bulk transfers can
-still exhaust the bounded wait of other bulk transfers. See the
+remains separate; no priority depends on platform or encoding. A VFS GET is bulk only
+when it serves every byte, so any bounded range, however large, stays interactive,
+as does an open-ended resume range (`bytes=N-` with `N` above `0`, as `curl -C -`,
+`wget -c` and resumed transfers send); resumed and multi-thread copies can still
+use the reserve.
+Some WebDAV clients, macOS Finder mounts in particular, fetch whole files for
+interactive use; those plays share the bulk lane and can receive a `503` behind
+copies. Admission does not preempt an already active stream, so slow bulk transfers
+can still exhaust the bounded wait of other bulk transfers. See the
 [read settings](configuration.md#media-processing) for limits and overrides.
 
 Imported Wii RVZ groups larger than 2 MiB share their unpacked payload and hash

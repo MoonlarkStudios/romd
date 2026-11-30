@@ -1,4 +1,5 @@
 using ErrorOr;
+using Romd.Application.Common.Content;
 using Romd.Consumer.Application.Libraries;
 using Romd.Domain.Vfs;
 
@@ -40,8 +41,9 @@ public sealed class ConsumerVfsService(
         return read.IsError ? read.Errors : new ConsumerVfsRead(read.Value, null);
     }
 
-    public Task<Stream?> OpenAsync(ConsumerVfsRead read, CancellationToken ct = default) =>
-        read.Content is { } file ? content.OpenAsync(file, ct) : Task.FromResult<Stream?>(null);
+    public Task<Stream?> OpenAsync(ConsumerVfsRead read, CancellationToken ct = default,
+        RomReadDemand demand = RomReadDemand.Interactive) =>
+        read.Content is { } file ? content.OpenAsync(file, ct, demand) : Task.FromResult<Stream?>(null);
 }
 
 /// <summary>A layout read plus any file the service itself authorized for content access.</summary>
