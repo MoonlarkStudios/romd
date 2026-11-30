@@ -158,6 +158,7 @@ jobs:
             release-output/images.env
             release-output/candidate.json
             release-output/publication.json
+            release-output/consumer-v1.json
             release-output/romd-${{ github.ref_name }}-deployment.tar.gz
             release-output/romd-${{ github.ref_name }}-deployment.tar.gz.sha256
           if-no-files-found: ignore
@@ -236,7 +237,7 @@ jobs:
         run: |
           mkdir release-files
           cp "publisher-subjects/romd-$RELEASE_TAG-deployment.tar.gz" "publisher-subjects/romd-$RELEASE_TAG-deployment.tar.gz.sha256" \
-            publisher-subjects/images.env publisher-subjects/candidate.json release-files/
+            publisher-subjects/images.env publisher-subjects/candidate.json publisher-subjects/consumer-v1.json release-files/
       - name: Install checksum-pinned scanners
         run: python3 scripts/security/tools.py --output .artifacts/security-tools
       - name: Generate final-digest SBOMs and enforce the vulnerability policy
@@ -373,6 +374,10 @@ jobs:
             --expected-images release-inputs/release-files/images.env --publisher-state release-inputs/release-files/candidate.json \
             --expected-revision "$SOURCE_REVISION" --expected-tag "$RELEASE_TAG" \
             --nginx-image "$(jq -er .ingress scripts/deployment/base-images.json)" --evidence-dir packaged-evidence
+      - name: Verify the Consumer API spec against the publisher and release commit
+        run: |
+          python3 scripts/release/consumer_openapi.py --schema release-inputs/release-files/consumer-v1.json \
+            --publisher-state release-inputs/release-files/candidate.json --revision "$SOURCE_REVISION" --tag "$RELEASE_TAG"
       - name: Verify the bundle and every image as an operator would, without credentials
         run: |
           python3 scripts/release/attestation_files.py merge --root attestation-parts --output "romd-$RELEASE_TAG-attestations.jsonl"
@@ -410,5 +415,6 @@ jobs:
           python3 scripts/release/confirm_publication.py --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" \
             --asset "release-inputs/release-files/romd-$RELEASE_TAG-deployment.tar.gz" \
             --asset "release-inputs/release-files/romd-$RELEASE_TAG-deployment.tar.gz.sha256" \
+            --asset release-inputs/release-files/consumer-v1.json \
             --asset "romd-$RELEASE_TAG-attestations.jsonl" \
             --source-name "$(basename "$(jq -er .sourceUrl native/chdman/mame.json)")"

@@ -362,14 +362,45 @@ python3 scripts/release/verify_release.py --repository MoonlarkStudios/romd \
   --images images.env --attestations romd-v1.2.3-attestations.jsonl
 ```
 
+### Consumer API spec
+
+Download `consumer-v1.json` from the ROMD release tag your client targets.
+The file contains the exact committed Consumer Host OpenAPI snapshot. Main CI
+checks the snapshot for drift before that commit is eligible for publication.
+The release tag identifies the snapshot independently of the document's
+`info.version` field.
+
+With the GitHub CLI signed in, download and verify the file, then record its
+SHA-256 and the ROMD tag in your client project. Use the recorded digest to
+check subsequent downloads of that tag.
+
+```bash
+tag=v1.2.3
+gh release download "$tag" --repo MoonlarkStudios/romd --pattern consumer-v1.json
+gh release verify-asset "$tag" consumer-v1.json --repo MoonlarkStudios/romd
+sha256sum consumer-v1.json
+```
+
+For the device authorization flow and consumer scopes, see
+[third-party consumer authentication](../self-hosting/third-party-consumer-authentication.md).
+For access decisions, grants and manifest behavior, see
+[consumer delivery](../architecture/consumer-delivery.md).
+
+Stable promotion verifies the candidate's schema against its immutable release
+attestation and the shared source commit, then uploads the same bytes under
+the stable tag. Promote an RC produced by the schema-publishing workflow.
+Published immutable RCs from before this change lack the required asset.
+
 ### Immutable publication
 
 Every release stays a draft until all gates pass. Downstream jobs take the
-bundle from the publisher's same-run artifact, which holds the exact bytes
-uploaded to the draft. Completion then:
+bundle and Consumer API spec from the publisher's same-run artifact, which
+holds the exact bytes uploaded to the draft. Completion then:
 
 1. checks the packaged qualification reports against the publisher state;
-2. runs `verify_release.py` on the bundle, image map and merged attestations;
+2. checks the Consumer API spec against the publisher's SHA-256 and the release
+   commit, then runs `verify_release.py` on the bundle, image map and merged
+   attestations;
 3. runs `scripts/release/tag_images.py`, which uses crane to add the release's
    version tag to each qualified ROMD image digest. It checks every tag first: a
    tag that names a different digest blocks the release before any write, and
@@ -377,7 +408,7 @@ uploaded to the draft. Completion then:
 4. uploads the attestations file to the draft;
 5. publishes the release once, as a prerelease with its qualified notes;
 6. runs `scripts/release/confirm_publication.py`, which requires the published
-   release to be immutable, to carry exactly the four expected assets, to pass
+   release to be immutable, to carry exactly the five expected assets, to pass
    `gh release verify`, and to attest each verified local asset through
    `gh release verify-asset`.
 

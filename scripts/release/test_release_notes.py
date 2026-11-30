@@ -4,11 +4,11 @@ from release_notes import render
 
 
 class ReleaseNotesTests(unittest.TestCase):
-    def test_qualified_page_leads_with_installation_and_four_explicit_assets(self):
+    def test_qualified_page_leads_with_installation_and_five_explicit_assets(self):
         page = render('owner/repo', 'v1.2.3-rc.1', 'a' * 40, 'mame0289.tar.gz', qualified=True)
         self.assertLess(page.index('Download and install'), page.index('Verification and source'))
         for name in ('romd-v1.2.3-rc.1-deployment.tar.gz', 'romd-v1.2.3-rc.1-deployment.tar.gz.sha256',
-                     'romd-v1.2.3-rc.1-attestations.jsonl', 'mame0289.tar.gz'):
+                     'romd-v1.2.3-rc.1-attestations.jsonl', 'mame0289.tar.gz', 'consumer-v1.json'):
             self.assertIn('/releases/download/v1.2.3-rc.1/' + name + ')', page)
         self.assertNotIn('verification.tar.gz', page)
         self.assertIn('gh attestation verify romd-v1.2.3-rc.1-deployment.tar.gz '
@@ -33,6 +33,7 @@ class ReleaseNotesTests(unittest.TestCase):
         page = render('owner/repo', 'v1.2.3', 'a' * 40, 'mame0289.tar.gz', qualified=True, promoted_from='v1.2.3-rc.4')
         self.assertIn('Promoted without rebuilding from [v1.2.3-rc.4](https://github.com/owner/repo/releases/tag/v1.2.3-rc.4)', page)
         self.assertIn('/releases/download/v1.2.3/romd-v1.2.3-deployment.tar.gz)', page)
+        self.assertIn('/releases/download/v1.2.3/consumer-v1.json)', page)
         self.assertNotIn('Promoted', render('owner/repo', 'v1.2.3-rc.4', 'a' * 40, 'mame0289.tar.gz', qualified=True))
         for source in ('v1.2.4-rc.1', 'v1.2.3', 'v1.2.3-rc.1)[x](https://evil.test'):
             with self.subTest(source=source), self.assertRaises(ValueError):
