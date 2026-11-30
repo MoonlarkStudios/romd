@@ -640,7 +640,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             if (entry.Identity is not { } identity || entry.Classification is not { } classification)
                 throw new JobPermanentFailureException("An import manifest source entry has no recorded identity or classification.");
             yield return new IngestInput(manifest.SourcePathOf(entry),
-                entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar), new SourceFileFence(root, identity), classification);
+                entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar),
+                new SourceFileFence(root, identity) { StagedRootDevice = manifest.SourceRootDevice }, classification);
         }
     }
 

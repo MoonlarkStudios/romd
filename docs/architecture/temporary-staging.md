@@ -274,8 +274,13 @@ identity, and a read past the recorded size fails. Each time a reader reaches th
 end, including a reader that rewinds such as CUE descriptor intake, the path is
 measured again and must still name the unchanged file that was opened. Inode and
 change time catch a same-size replacement that preserves mtime, whether it was
-renamed into place or overwritten. A mismatch fails that file's item before
-anything is published, and the original stays in place. A missing original, or
+renamed into place or overwritten. Staging also records the import folder's
+device. A network share can come back on another device after a remount; while
+the folder's device differs from the recorded one, an original still matches
+when its size, mtime, inode and change time do. A mount that does not keep inode
+numbers across a remount, such as CIFS with `noserverino`, fails every remaining
+item after one, and the import must be run again. A mismatch fails that file's
+item before anything is published, and the original stays in place. A missing original, or
 one that became unreadable after staging, fails its item. A missing import
 folder, such as an unmounted share, defers the job with the bounded upload
 retry, and it resumes once the folder is back. Ingestion reads up to

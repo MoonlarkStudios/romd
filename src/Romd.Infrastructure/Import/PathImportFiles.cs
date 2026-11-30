@@ -255,7 +255,8 @@ internal static class PathImportFiles
         var manifest = new ImportManifest(ImportManifest.CurrentVersion, plan.AllowedRoot,
             ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, plan.Facts.SourceRoot)), move, copied)
         {
-            ServerFolder = serverFolder
+            ServerFolder = serverFolder,
+            SourceRootDevice = SourceFileIdentity.DeviceOf(plan.Facts.SourceRoot)
         };
         return ImportManifest.WriteAsync(ImportManifest.PathFor(plan.DataDirectory, jobId), manifest, ct);
     }

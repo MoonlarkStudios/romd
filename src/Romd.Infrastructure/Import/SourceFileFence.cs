@@ -8,6 +8,15 @@ namespace Romd.Infrastructure.Import;
 public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Staged)
 {
     /// <summary>
+    ///     The import root's device at staging. A network share can come back on another device after
+    ///     a remount; then the file's size, mtime, inode and change time must still match.
+    /// </summary>
+    public ulong? StagedRootDevice { get; init; }
+
+    /// <summary>Applied to every identity the fence measures, so tests can stand in for a remount.</summary>
+    internal Func<SourceFileIdentity, SourceFileIdentity> Measured { get; init; } = static identity => identity;
+
+    /// <summary>
     ///     Opens the original for reading. A missing or unreadable file fails its item, and so does
     ///     anything but a regular file: a symbolic link is never followed and a FIFO or device is
     ///     rejected without waiting on it. A missing import root is retryable I/O, so an unmounted
@@ -33,8 +42,8 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
 
         try
         {
-            var opened = SourceFileIdentity.Of(stream.SafeFileHandle);
-            if (opened != Staged)
+            var opened = Measured(SourceFileIdentity.Of(stream.SafeFileHandle));
+            if (opened != Staged && !(opened with { Device = Staged.Device } == Staged && RootRemounted()))
                 throw new InvalidDataException("The source file changed after it was staged.");
             return new FencedStream(this, stream, path, opened);
         }
@@ -52,6 +61,20 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
     /// </summary>
     private bool RootUnavailable(Exception error) =>
         error is FileNotFoundException or DirectoryNotFoundException && !Directory.Exists(ImportRoot);
+
+    private bool RootRemounted()
+    {
+        if (StagedRootDevice is not { } staged)
+            return false;
+        try
+        {
+            return Measured(SourceFileIdentity.Of(ImportRoot)).Device != staged;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new IOException("The import source folder is not available.", error);
+        }
+    }
 
     private sealed class FencedStream(SourceFileFence fence, FileStream inner, string path, SourceFileIdentity opened) : Stream
     {
@@ -108,7 +131,7 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
         {
             try
             {
-                return SourceFileIdentity.Of(path) == opened;
+                return fence.Measured(SourceFileIdentity.Of(path)) == opened;
             }
             catch (Exception error) when (fence.RootUnavailable(error))
             {

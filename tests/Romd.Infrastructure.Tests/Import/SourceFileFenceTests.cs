@@ -99,6 +99,45 @@ public sealed class SourceFileFenceTests : IDisposable
         Should.Throw<InvalidDataException>(() => staged.Open(OriginalPath)).Message.ShouldContain("changed after it was staged");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Open_RootRemountedOnAnotherDevice_ComparesEverythingButTheDevice(bool replaced)
+    {
+        var fence = Fence();
+        if (fence.Staged.Device is null)
+            return; // No device is reported here, so a remount cannot change it.
+        // A remount moves the root and every file under it to a new device number.
+        var remounted = fence with
+        {
+            StagedRootDevice = SourceFileIdentity.DeviceOf(_root),
+            Measured = identity => identity with { Device = identity.Device + 1 }
+        };
+        if (replaced)
+        {
+            await ReplaceAsync("rename");
+            Should.Throw<InvalidDataException>(() => remounted.Open(OriginalPath)).Message.ShouldContain("changed after it was staged");
+            return;
+        }
+
+        await using var stream = remounted.Open(OriginalPath);
+        (await ReadToEndAsync(stream)).ShouldBe(Original);
+    }
+
+    [Fact]
+    public void Open_FileOnAnotherDeviceUnderTheSameRoot_FailsItsItem()
+    {
+        var staged = Fence();
+        if (staged.Staged.Device is null)
+            return;
+        var moved = new SourceFileFence(_root, staged.Staged with { Device = staged.Staged.Device + 1 })
+        {
+            StagedRootDevice = SourceFileIdentity.DeviceOf(_root)
+        };
+
+        Should.Throw<InvalidDataException>(() => moved.Open(OriginalPath)).Message.ShouldContain("changed after it was staged");
+    }
+
     [Fact]
     public async Task Read_SourceGrowsWhileRead_FailsOnTheExtraBytes()
     {

@@ -42,6 +42,9 @@ public sealed record SourceFileIdentity(
         return Parse(StatPath(path));
     }
 
+    /// <summary>The device a directory is on now, where the platform reports one.</summary>
+    internal static ulong? DeviceOf(string directory) => NativeStat ? Parse(StatPath(directory)).Device : null;
+
     /// <summary>Stats the regular file a path names now; a FIFO, device or directory is not a source file.</summary>
     internal static SourceFileIdentity OfRegularFile(string path)
     {

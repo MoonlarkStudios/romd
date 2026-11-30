@@ -75,6 +75,9 @@ public sealed record ImportManifest(
 
     public bool ServerFolder { get; init; }
 
+    /// <summary>The source folder's device at staging, so a remounted share still matches its originals.</summary>
+    public ulong? SourceRootDevice { get; init; }
+
     /// <summary>The import's source folder; while it is missing, reads in place defer instead of failing.</summary>
     internal string SourceDirectory() => Path.GetFullPath(Path.Combine(AllowedRoot, SourceRoot));
 
