@@ -70,12 +70,13 @@ public sealed class BulkEnrichmentTitleProcessor(
         Platform platform, OrchestrationResult result, IReadOnlySet<int> originalMediaFileIds)
     {
         var ct = context.CancellationToken;
+        var snapshotOutcomeAt = title.LastEnrichedAt;
         bool hasProviderMetadata = result.Enriched || result.ProvisionalMetadata.Count > 0;
         // Persist provider contributions before artwork acquisition can defer. Keep the title
         // nonterminal until artwork finishes so crash recovery revisits this title.
         if (hasProviderMetadata)
         {
-            var contribution = await CommitTitleAsync(context, title.Id, title.LastEnrichedAt, async token =>
+            var contribution = await CommitTitleAsync(context, title.Id, snapshotOutcomeAt, async token =>
             {
                 if (result.StagedMedia.Count > 0)
                 {
@@ -96,11 +97,21 @@ public sealed class BulkEnrichmentTitleProcessor(
                 return Settle(job, contribution);
             title = await titleAggregates.GetAggregateAsync(title.Id, ct)
                 ?? throw new InvalidOperationException("Title was removed during enrichment.");
+
+            // The contribution commit releases the enrichment lock. Reload for its revision, but retain
+            // the original outcome timestamp so an interactive commit in that gap wins or is retried.
+            switch (BulkEnrichmentStaleSnapshotPolicy.ResolveNewerOutcome(snapshotOutcomeAt, title.LastEnrichedAt,
+                title.EnrichmentStatus == EnrichmentStatus.Failed))
+            {
+                case BulkEnrichmentStaleSnapshotResolution.Superseded:
+                    return Settle(job, TitleCommit.Superseded);
+                case BulkEnrichmentStaleSnapshotResolution.Unresolved:
+                    return false;
+            }
         }
         await artwork.FillAsync(title, platform, context, ct, result.ArtworkResults);
         if (context.DeferredUntil is not null)
             return true;
-        var snapshotOutcomeAt = title.LastEnrichedAt;
         var occurredAt = clock.GetUtcNow();
         ApplyTitleResult(title, result, occurredAt);
         var outcome = await CommitTitleAsync(context, title.Id, snapshotOutcomeAt, async mutationCt =>

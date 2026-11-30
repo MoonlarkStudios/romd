@@ -8,6 +8,7 @@ using Romd.Admin.Application.Configuration;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Storage.Files;
+using Romd.Admin.Application.Titles;
 using Romd.Infrastructure.Jobs;
 using Romd.Infrastructure.Jobs.Executors;
 using Romd.Persistence;
@@ -18,7 +19,8 @@ namespace Romd.Infrastructure.Tests;
 public sealed partial class AdminMutationOutboxAtomicityTests
 {
     private static ServiceProvider CreateBulkTitleServices(TestDatabase database,
-        IOptions<EnrichmentOptions> options, Func<RomdDbContext, IFileStorageService>? storage = null) =>
+        IOptions<EnrichmentOptions> options, Func<RomdDbContext, IFileStorageService>? storage = null,
+        Func<ITitleAggregateReader, ITitleAggregateReader>? processorTitleReader = null) =>
         new ServiceCollection()
             .AddScoped(_ => database.CreateReadContext())
             .AddScoped<IUnitOfWork>(services => new EfUnitOfWork(services.GetRequiredService<RomdDbContext>()))
@@ -32,7 +34,8 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             {
                 var db = services.GetRequiredService<RomdDbContext>();
                 var titles = new TitleRepository(db);
-                return new BulkEnrichmentTitleProcessor(titles, titles, titles, new TitleEnrichmentLock(db, TimeProvider.System),
+                return new BulkEnrichmentTitleProcessor(processorTitleReader?.Invoke(titles) ?? titles,
+                    titles, titles, new TitleEnrichmentLock(db, TimeProvider.System),
                     new EnrichmentJobRepository(db, TimeProvider.System), new PlatformRepository(db),
                     storage?.Invoke(db) ?? Substitute.For<IFileStorageService>(), services.GetRequiredService<IUnitOfWork>(), Substitute.For<IJobNotifier>(),
                     Substitute.For<ILibraryMaterializationService>(), options,

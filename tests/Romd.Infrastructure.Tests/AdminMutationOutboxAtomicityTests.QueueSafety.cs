@@ -248,6 +248,48 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueueSafety_InteractiveOutcomeBeforeBulkContributionReload_BulkPreservesTheNewerResultOrRetriesFailure(
+        bool providersFail)
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var (single, bulk) = await SeedSharedEnrichmentTitleAsync(database);
+        var options = Options.Create(new EnrichmentOptions());
+        var bulkLog = new QueueExceptionLogger<BulkEnrichmentJobExecutor>();
+        bool interactiveCommitted = false;
+        int providerCalls = 0;
+        await using var bulkServices = CreateBulkTitleServices(database, options, processorTitleReader: reader =>
+            new BeforeTitleRead(reader, async () =>
+            {
+                if (interactiveCommitted)
+                    return;
+
+                interactiveCommitted = true;
+                await AssertSharedTitleEvidenceAsync(database, "Bulk provider evidence", EnrichmentStatus.Pending);
+                (await RunSingleEnrichmentAsync(database, single.Id, null, options, providersFail: providersFail))
+                    .PhaseEnum.ShouldBe(EnrichmentJobPhase.Completed);
+                await AssertSharedTitleStatusAsync(database, providersFail ? EnrichmentStatus.Failed : EnrichmentStatus.Completed);
+            }));
+
+        var result = await RunBulkEnrichmentAsync(database, bulk.Id, null, options, bulkServices, bulkLog,
+            orchestrator: _ => new QueueEvidenceOrchestrator(null, "Bulk provider evidence", confidence: 0.3f,
+                onEnrich: () => providerCalls++));
+
+        interactiveCommitted.ShouldBeTrue();
+        bulkLog.Exceptions.ShouldBeEmpty();
+        providerCalls.ShouldBe(providersFail ? 2 : 1);
+        result.PhaseEnum.ShouldBe(BulkEnrichmentPhase.Completed);
+        result.ProcessedCount.ShouldBe(1);
+        result.SkippedCount.ShouldBe(providersFail ? 0 : 1);
+        result.EnrichedCount.ShouldBe(providersFail ? 1 : 0);
+        result.FailedCount.ShouldBe(0);
+        result.UnresolvedTitleIds.ShouldBeEmpty();
+        await AssertSharedTitleEvidenceAsync(database, providersFail ? "Bulk provider evidence" : "Single provider evidence",
+            providersFail ? EnrichmentStatus.LowConfidence : EnrichmentStatus.Completed);
+    }
+
+    [Theory]
     [InlineData(EnrichmentStatus.Pending)]
     [InlineData(EnrichmentStatus.None)]
     public async Task QueueSafety_HeldTitleFailedBySingleEnrichmentDuringRedeliverySelection_BulkProcessesTheTitle(
@@ -448,13 +490,14 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         (await read.Titles.SingleAsync()).EnrichmentStatus.ShouldBe(status.ToString());
     }
 
-    private static async Task AssertSharedTitleEvidenceAsync(TestDatabase database, string description)
+    private static async Task AssertSharedTitleEvidenceAsync(TestDatabase database, string description,
+        EnrichmentStatus expectedStatus = EnrichmentStatus.Completed)
     {
         await using var read = database.CreateReadContext();
         var evidence = await read.TitleMetadataLayers.SingleAsync();
         evidence.SourceId.ShouldBe("igdb");
         evidence.ToDomain().GetPayload()!.Description.ShouldBe(description);
-        (await read.Titles.SingleAsync()).EnrichmentStatus.ShouldBe(nameof(EnrichmentStatus.Completed));
+        (await read.Titles.SingleAsync()).EnrichmentStatus.ShouldBe(expectedStatus.ToString());
     }
 
     // Run production executors/operations with separate persisted identities, claim/checkpoint
@@ -548,6 +591,15 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         }
     }
 
+    private sealed class BeforeTitleRead(ITitleAggregateReader inner, Func<Task> beforeRead) : ITitleAggregateReader
+    {
+        public async Task<Title?> GetAggregateAsync(int titleId, CancellationToken cancellationToken = default)
+        {
+            await beforeRead();
+            return await inner.GetAggregateAsync(titleId, cancellationToken);
+        }
+    }
+
     /// <summary>Runs <paramref name="afterRead" /> once, right after the first bulk candidate read returns.</summary>
     private sealed class CommitAfterFirstCandidateRead(ITitleEnrichmentStatusReader inner, Func<Task> afterRead)
         : ITitleEnrichmentStatusReader
@@ -593,18 +645,19 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     }
 
     private sealed class QueueEvidenceOrchestrator(QueueOperationGate? gate, string description,
-        bool providersFail = false) : IEnrichmentOrchestrator
+        bool providersFail = false, float confidence = 1, Action? onEnrich = null) : IEnrichmentOrchestrator
     {
         public async Task<OrchestrationResult> EnrichTitleAsync(Title title, Platform platform,
             CancellationToken cancellationToken = default)
         {
+            onEnrich?.Invoke();
             if (gate is not null)
                 await gate.WaitAsync(cancellationToken);
             if (providersFail)
                 return OrchestrationResult.Failed;
             title.StoreProviderLayer("igdb", MetadataSourceType.Provider,
                 new TitleMetadataPayload { Description = description }, updatedAt: DateTimeOffset.UnixEpoch);
-            return OrchestrationResult.Found(1);
+            return OrchestrationResult.Found(confidence);
         }
         public async IAsyncEnumerable<(int TitleId, OrchestrationResult Result)> EnrichStreamAsync(
             IAsyncEnumerable<(Title Title, Platform Platform)> titles,

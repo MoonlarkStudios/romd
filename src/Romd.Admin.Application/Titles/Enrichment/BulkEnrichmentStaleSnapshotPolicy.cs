@@ -23,11 +23,17 @@ public static class BulkEnrichmentStaleSnapshotPolicy
 {
     public static BulkEnrichmentStaleSnapshotResolution Resolve(DateTimeOffset? snapshotOutcomeAt,
         DateTimeOffset? currentOutcomeAt, bool currentOutcomeFailed, bool singleTitleJobActive) =>
+        ResolveNewerOutcome(snapshotOutcomeAt, currentOutcomeAt, currentOutcomeFailed)
+        ?? (singleTitleJobActive
+            ? BulkEnrichmentStaleSnapshotResolution.Unresolved
+            : BulkEnrichmentStaleSnapshotResolution.Conflict);
+
+    /// <summary>Classifies a committed outcome newer than the one used to compute the bulk result.</summary>
+    public static BulkEnrichmentStaleSnapshotResolution? ResolveNewerOutcome(DateTimeOffset? snapshotOutcomeAt,
+        DateTimeOffset? currentOutcomeAt, bool currentOutcomeFailed) =>
         currentOutcomeAt is { } current && (snapshotOutcomeAt is not { } snapshot || current > snapshot)
             ? currentOutcomeFailed
                 ? BulkEnrichmentStaleSnapshotResolution.Unresolved
                 : BulkEnrichmentStaleSnapshotResolution.Superseded
-            : singleTitleJobActive
-                ? BulkEnrichmentStaleSnapshotResolution.Unresolved
-                : BulkEnrichmentStaleSnapshotResolution.Conflict;
+            : null;
 }
