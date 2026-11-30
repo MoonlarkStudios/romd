@@ -650,6 +650,35 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
         job.ProcessedCount.ShouldBe(0);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_HeldTitleChangesAfterCandidateRead_RetriesOnlyTheFailedAttempt(bool interactiveFailed)
+    {
+        var held = CreateTitle(1, "Alpha");
+        var job = CreateJob();
+        job.HoldUnresolved([held.Id]);
+        var committedAt = job.StartedAt.ShouldNotBeNull().AddTicks(1);
+        _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
+        SelectCandidatesLikeTheDatabase([held]);
+        _titleRepoAggregates.GetAggregateAsync(held.Id, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            if (interactiveFailed)
+                held.MarkEnrichmentFailed(committedAt);
+            else
+                held.MarkEnrichmentLowConfidence(committedAt);
+            return held;
+        });
+        SetupStreamOrchestratorDefault(OrchestrationResult.NotFound);
+
+        await CreateExecutor().ExecuteAsync(job, CreateJobContext());
+
+        held.EnrichmentStatus.ShouldBe(interactiveFailed ? EnrichmentStatus.NotFound : EnrichmentStatus.LowConfidence);
+        job.NotFoundCount.ShouldBe(interactiveFailed ? 1 : 0);
+        job.SkippedCount.ShouldBe(interactiveFailed ? 0 : 1);
+        job.UnresolvedTitleIds.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task ExecuteAsync_ReplacementMedia_UsesOriginalSnapshotAfterReload()
     {

@@ -237,14 +237,9 @@ public sealed class BulkEnrichmentJobExecutor(
             job.SetCurrentItem(candidate.Name);
 
             var title = await titleAggregates.GetAggregateAsync(candidate.TitleId, ct);
-            if (title is null)
-            {
-                job.RecordSkipped();
-                job.ReleaseUnresolved(candidate.TitleId);
-                continue;
-            }
-
-            if (title.EnrichmentStatus is EnrichmentStatus.Completed or EnrichmentStatus.NotFound)
+            // A newer interactive result may have committed since selection, including while a held item waited to retry.
+            if (title is null || title.EnrichmentStatus is EnrichmentStatus.Completed or EnrichmentStatus.NotFound ||
+                (title.EnrichmentStatus != EnrichmentStatus.Failed && title.LastEnrichedAt >= job.StartedAt))
             {
                 job.RecordSkipped();
                 job.ReleaseUnresolved(candidate.TitleId);
