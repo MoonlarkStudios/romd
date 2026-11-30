@@ -6,6 +6,7 @@ using Romd.Admin.Application.Source.Rom.Reconciliation;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Application.Common.Content;
 using Romd.Domain.Source.Rom;
+using Romd.Infrastructure.Hashing;
 using Romd.Infrastructure.Storage;
 using Romd.Media.Inspection;
 using Romd.Media.TestSupport;
@@ -26,6 +27,15 @@ public sealed class RomOriginalMediaInspectionTests
             [new(4, 1, RomOutputSelector.Whole.Instance, identity)], [proof], []);
         return new(MediaReconciliationSourceRole.Whole, "disc.iso", graph, 4, proof.Id);
     }
+    private static byte[] Cartridge(int length)
+    {
+        byte[] bytes = new byte[length];
+        new Random(length).NextBytes(bytes);
+        // Clear both signal positions so random filler cannot plant a Nintendo magic or a volume descriptor.
+        bytes.AsSpan(0x18, 8).Clear();
+        bytes.AsSpan(16 * 2048, 7).Clear();
+        return bytes;
+    }
     private static IMediaFactReader Catalog(MediaReconciliationInput.Logical source)
     {
         var catalog = Substitute.For<IMediaFactReader>();
@@ -37,6 +47,92 @@ public sealed class RomOriginalMediaInspectionTests
         var files = Substitute.For<IFileStorageService>();
         files.RetrieveByIdAsync(2, Arg.Any<CancellationToken>()).Returns(_ => new MemoryStream(bytes));
         return files;
+    }
+
+    [Fact]
+    public async Task Prescreen_CartridgeBytes_ObservesTheImportPrescreenWithoutCapacityStagingChildOrSizeLimit()
+    {
+        using var f = new ChdVerifierTests.Fixture();
+        using var child = new MediaWorkerTestFixture();
+        byte[] bytes = Cartridge(64 << 10);
+        var source = Source(bytes);
+        var staging = Substitute.For<IAggregateTempFileFactory>();
+        var catalog = Substitute.For<IMediaFactReader>();
+        var originals = Substitute.For<IRomOriginalMediaIdentifier>();
+        f.Options.MaxArtifactBytes = bytes.Length - 1;
+        using var onlySlot = await f.Runtime.AcquireAsync();
+        var media = new RomOriginalMediaInspection(staging, catalog, Files(bytes), f.Runtime, f.Options, originals);
+
+        var observed = (await media.PrescreenAsync(source)).ShouldNotBeNull();
+
+        observed.Layout.ShouldBeNull();
+        observed.Identity.ShouldBe(source.Output.Identity);
+        observed.ObservedAt.ShouldBe(source.Graph.Verifications.Single().ObservedAt);
+        await using var imported = child.Source(bytes);
+        await using var prepared = (await new IdentityPreparationAdapter(new HashingService()).VerifyAsync(imported, "cartridge.bin", CancellationToken.None))
+            .Value.ShouldBeOfType<PreparedRom.WholeFile>();
+        var expected = prepared.Inspection.ShouldNotBeNull();
+        expected.SameObservation(observed).ShouldBeTrue();
+        (expected.Profile, expected.InspectorBuild).ShouldBe(("identity-prescreen/v1", "identity-prescreen/v1"));
+        staging.ReceivedCalls().ShouldBeEmpty();
+        catalog.ReceivedCalls().ShouldBeEmpty();
+        originals.ReceivedCalls().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("gamecube-magic")]
+    [InlineData("wii-magic")]
+    [InlineData("sector-16-descriptor")]
+    [InlineData("missing-object")]
+    [InlineData("read-failure")]
+    [InlineData("short-object")]
+    public async Task Prescreen_LayoutSignalOrUnreadableObject_KeepsTheSupervisedPath(string input)
+    {
+        using var f = new ChdVerifierTests.Fixture();
+        byte[] bytes = input switch
+        {
+            "gamecube-magic" => SyntheticNintendoIso.GameCube(),
+            "wii-magic" => SyntheticNintendoIso.Wii(0),
+            "sector-16-descriptor" => [.. new byte[16 * 2048], 1, .. "CD001"u8, 1, .. new byte[2048]],
+            _ => Cartridge(64 << 10)
+        };
+        var source = Source(bytes);
+        var files = Substitute.For<IFileStorageService>();
+        files.RetrieveByIdAsync(2, Arg.Any<CancellationToken>()).Returns(_ => input switch
+        {
+            "missing-object" => Task.FromResult<Stream?>(null),
+            "read-failure" => Task.FromException<Stream?>(new IOException("Injected CAS read failure.")),
+            "short-object" => Task.FromResult<Stream?>(new MemoryStream(bytes[..(16 * 2048)])),
+            _ => Task.FromResult<Stream?>(new MemoryStream(bytes))
+        });
+        var media = new RomOriginalMediaInspection(f.Files, Catalog(source), files, f.Runtime, f.Options, Substitute.For<IRomOriginalMediaIdentifier>());
+
+        (await media.PrescreenAsync(source)).ShouldBeNull();
+
+        if (input is "missing-object")
+        {
+            // The supervised path still owns the unreadable object and reports it exactly as before.
+            var acquired = await media.AcquireAsync(Guid.NewGuid(), source, new("decoder"));
+            await using var lease = acquired.Value;
+            (await lease.InspectAsync()).FirstError.ShouldBe(RomMediaVerificationErrors.Mismatch);
+        }
+    }
+
+    [Fact]
+    public async Task Prescreen_CancelledRead_PropagatesCancellation()
+    {
+        using var f = new ChdVerifierTests.Fixture();
+        var source = Source(Cartridge(64 << 10));
+        using var cancellation = new CancellationTokenSource();
+        var files = Substitute.For<IFileStorageService>();
+        files.RetrieveByIdAsync(2, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            cancellation.Cancel();
+            return Task.FromException<Stream?>(new OperationCanceledException(cancellation.Token));
+        });
+        var media = new RomOriginalMediaInspection(f.Files, Catalog(source), files, f.Runtime, f.Options, Substitute.For<IRomOriginalMediaIdentifier>());
+
+        await Should.ThrowAsync<OperationCanceledException>(() => media.PrescreenAsync(source, cancellation.Token));
     }
 
     [Theory]

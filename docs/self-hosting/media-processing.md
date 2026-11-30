@@ -806,7 +806,11 @@ An invalid kind or encoding registration fails startup.
 Import publication, newly retained observations and PS2 reference arrivals stage
 general subject demand in the same transaction as their facts. An import whose
 locked facts settle `kind-ineligible` with no media-kind candidate, such as a
-cartridge whose bytes pass the identity prescreen, stages none and starts no job. Acceptance
+cartridge whose bytes pass the identity prescreen, stages none and starts no job.
+A job for an identity original that has no observation, such as a cartridge
+imported before the prescreen, applies the same prescreen to the stored bytes
+before it captures anything. When the bytes pass, the job records the observation
+and settles `kind-ineligible` without a media slot, staging copy or child. Acceptance
 records intent; it does not choose a source, capture policy, pin files or run a
 codec. Read requests and API startup do not execute media work. The worker
 resolves the current facts and capabilities when processing demand. It verifies

@@ -130,7 +130,11 @@ descriptor/playlist dependencies can also force original projection. See
 publication. Identity preparation records a null-layout `identity-prescreen/v1`
 observation when `MediaLayoutPrescreen` proves that no supervised probe can
 observe a layout in content of at least the inspection minimum; other identity
-files keep reconciliation inspection. `RomRepresentationPublisher` atomically
+files keep reconciliation inspection. Reconciliation applies the same prescreen to
+a measured identity original that has no observation, such as one imported before
+the prescreen, reading the leading bytes from CAS before any capture, media slot,
+staging copy or child. It records the row that import would have recorded and
+replans to `kind-ineligible`. `RomRepresentationPublisher` atomically
 records facts, ownership, preference and the upload outcome, then makes one
 `Import` demand decision with `conversionRequested: false` through the worker's
 `IMediaReconciliationImportDemand`. Under the subject lock it joins non-terminal

@@ -69,6 +69,9 @@ public sealed class MediaReconciliationJobExecutor : IResumableJobExecutor<Media
                 }
                 if (planned.Value is MediaReconciliationDirective.Unavailable)
                 { Defer(); return; }
+                if (planned.Value is MediaReconciliationDirective.Inspect { Source: var original } && original.Graph.Container is RomContainerFacts.Identity &&
+                    await PrescreenedAsync(original))
+                    continue;
                 var capture = planned.Value switch
                 {
                     MediaReconciliationDirective.Inspect inspect => inspect.Capture,
@@ -258,6 +261,14 @@ public sealed class MediaReconciliationJobExecutor : IResumableJobExecutor<Media
             else if (!await RecoverAsync(ct))
                 Defer();
             return true;
+        }
+        // Content the byte rule settles needs no capture, media slot, staging copy or child; anything else keeps the supervised inspection.
+        async Task<bool> PrescreenedAsync(MediaReconciliationInput.Logical source)
+        {
+            if (await _originals.PrescreenAsync(source, ct) is not { } observation)
+                return false;
+            var recorded = await _execution.RecordPrescreenAsync(job.Id, source, observation, ct);
+            return !recorded.IsError || Changed(recorded.Errors);
         }
         async Task<bool> InspectAsync(MediaReconciliationAttempt attempt, MediaReconciliationInput.Logical source)
         {

@@ -7,10 +7,30 @@ using Romd.Domain.Source.Rom;
 
 namespace Romd.Infrastructure.Storage;
 
-/// <summary>Single-use original-byte inspection with durable staging and independently certified stop custody.</summary>
+/// <summary>
+/// Original-byte inspection: a byte prescreen without capacity, staging or a child, otherwise single-use supervised inspection with
+/// durable staging and independently certified stop custody.
+/// </summary>
 public sealed class RomOriginalMediaInspection(IAggregateTempFileFactory staging, IMediaFactReader catalog, IFileStorageService files,
     MediaProcessingRuntime runtime, MediaProcessingOptions limits, IRomOriginalMediaIdentifier originals) : IRomOriginalMediaInspection
 {
+    public async Task<RomLogicalInspection?> PrescreenAsync(MediaReconciliationInput.Logical source, CancellationToken ct = default)
+    {
+        if (source.Role != MediaReconciliationSourceRole.Whole || source.Graph.Container is not RomContainerFacts.Identity)
+            return null;
+        // Dated by the bound proof, as import dates it, so a legacy original records the row its import would have recorded.
+        var proof = source.Graph.Verifications.Single(row => row.Id == source.VerificationId);
+        try
+        {
+            await using var input = await files.RetrieveByIdAsync(source.Graph.FileId, ct);
+            return input is null ? null : await IdentityLayoutPrescreen.ObserveAsync(input, source.Output.Identity, proof.ObservedAt, ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // The supervised path reads the same object again and reports its failure exactly as before.
+            return null;
+        }
+    }
     public async Task<ErrorOr<IRomOriginalMediaInspectionLease>> AcquireAsync(Guid jobId, MediaReconciliationInput.Logical source,
         RomDecoderIdentity.Managed decoder, CancellationToken ct = default)
     {

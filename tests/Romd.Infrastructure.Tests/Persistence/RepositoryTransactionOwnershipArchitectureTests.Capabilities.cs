@@ -196,11 +196,12 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
             "Draft evaluation resolves configuration and candidates under a consistent read snapshot.",
             Site("src/Romd.Persistence/Repositories/LibraryDraftEvaluator.cs", "LibraryDraftEvaluator", "EvaluateAsync", "BeginTransactionAsync")),
         Boundary(TransactionBoundaryKind.WorkerProtocol,
-            "Execution capture, verification and completion persist fenced, recoverable worker-attempt transitions in bounded transactions.",
+            "Execution capture, verification, prescreen observation and completion persist fenced, recoverable worker transitions in bounded transactions.",
             Site("src/Romd.Persistence/Repositories/Reconciliation/MediaReconciliationExecution.Capture.cs", "MediaReconciliationExecution", "CaptureAsync", "BeginTransactionAsync"),
             Site("src/Romd.Persistence/Repositories/Reconciliation/MediaReconciliationExecution.Completion.cs", "MediaReconciliationExecution", "FailAttemptAsync", "BeginTransactionAsync"),
             Site("src/Romd.Persistence/Repositories/Reconciliation/MediaReconciliationExecution.Completion.cs", "MediaReconciliationExecution", "FinishAsync", "BeginTransactionAsync"),
             Site("src/Romd.Persistence/Repositories/Reconciliation/MediaReconciliationExecution.Completion.cs", "MediaReconciliationExecution", "SupersedeAttemptAsync", "BeginTransactionAsync"),
+            Site("src/Romd.Persistence/Repositories/Reconciliation/MediaReconciliationExecution.Verification.cs", "MediaReconciliationExecution", "RecordPrescreenAsync", "BeginTransactionAsync"),
             Site("src/Romd.Persistence/Repositories/Reconciliation/MediaReconciliationExecution.Verification.cs", "MediaReconciliationExecution", "RecordVerificationAsync", "BeginTransactionAsync")),
         Boundary(TransactionBoundaryKind.WorkerProtocol,
             "Selection advancement, refresh and termination persist fenced, recoverable worker state in bounded transactions.",
@@ -267,9 +268,9 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
     public void AdditionalTransactionBoundaries_HaveReviewedShapeAndDoNotReclassifyRepositoryDebt()
     {
         var sites = AdditionalTransactionBoundaries.SelectMany(boundary => boundary.Sites).ToArray();
-        sites.Length.ShouldBe(103);
-        sites.Sum(site => site.Count).ShouldBe(114);
-        sites.Select(site => site.Key).Distinct().Count().ShouldBe(103);
+        sites.Length.ShouldBe(104);
+        sites.Sum(site => site.Count).ShouldBe(115);
+        sites.Select(site => site.Key).Distinct().Count().ShouldBe(104);
         var initialKeys = InitialDebt.Select(site => site.Key).ToHashSet();
         sites.ShouldAllBe(site => !initialKeys.Contains(site.Key));
         AdditionalTransactionBoundaries.ShouldAllBe(boundary =>
@@ -280,7 +281,7 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
     [InlineData("MigrationDebt", 30, 31)]
     [InlineData("UnitOfWorkAdapter", 10, 10)]
     [InlineData("ReadSnapshot", 14, 14)]
-    [InlineData("WorkerProtocol", 30, 33)]
+    [InlineData("WorkerProtocol", 31, 34)]
     [InlineData("BootstrapProtocol", 13, 19)]
     [InlineData("BatchFlushProtocol", 1, 2)]
     [InlineData("PublicationFlushProtocol", 1, 1)]

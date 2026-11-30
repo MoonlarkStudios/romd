@@ -43,14 +43,19 @@ and encoders, so every consumer of it must be bounded together.
   encoding in a fresh child process: a dedicated media executable that
   references only `Romd.Media` and receives no database, secret or network
   configuration.
-- Identity preparation may apply one pure byte prescreen in the worker process.
+- Identity preparation, and reconciliation of a measured identity original that
+  has no observation yet, may apply one pure byte prescreen in the worker process.
   It reads at most the first 32 bytes and 7 bytes at the sector-16 volume
   descriptor and decodes nothing. When those bytes prove that no supervised probe
-  can observe a Nintendo, PS2 boot or PSP layout, preparation records a
+  can observe a Nintendo, PS2 boot or PSP layout, the worker records a
   null-layout observation under the stable `identity-prescreen/v1` profile and
-  build, so a re-import replays it instead of adding a row per release. Any other
-  result leaves inspection to the child. The observation grants no encoding
-  authority; the CAS SHA-256 still binds the bytes.
+  build, bound to the original's retained proof, so a re-import or a later
+  reconciliation replays it instead of adding a row per release. Reconciliation
+  reads those bytes from CAS before any capture, media slot, staging copy or
+  child, and journals no attempt, because the observation is no decoder
+  measurement. Any other result, including an unreadable object, leaves
+  inspection to the child. The observation grants no encoding authority; the CAS
+  SHA-256 still binds the bytes.
 - The child decodes and hashes, then returns a small validated result: logical
   hashes and length, encoding profile and decoder build. Decoded bytes never
   stream back to the host. Verification of encoder output always runs in a
@@ -299,7 +304,13 @@ and encoders, so every consumer of it must be bounded together.
 - **`MediaReconciliationPublicationIntegrationTests`:** a prescreened import
   commits no reconciliation work; active subjects are joined; any media-kind
   candidate stages demand under every platform context; overlapping imports of
-  two tracks from one retained CHD both commit and stage demand.
+  two tracks from one retained CHD both commit and stage demand; a legacy
+  cartridge settles `kind-ineligible` on the prescreen with no attempt, media
+  slot or child, and a re-import replays the same observation.
+- **`RomOriginalMediaInspectionTests` and `MediaReconciliationJobExecutorTests`:**
+  reconciliation's prescreen matches the import observation without capacity,
+  staging, capture or a child; signal-bearing, unreadable or refused originals
+  keep the supervised inspection.
 - **Review:** the reconciliation family preserves durable source custody,
   immutable per-build verification, typed output confinement and the operation
   fingerprint's deterministic/transient distinction. Automatic CD conversion

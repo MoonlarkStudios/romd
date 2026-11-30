@@ -65,6 +65,59 @@ public sealed class MediaReconciliationJobExecutorTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Execute_PrescreenedOriginal_RecordsTheObservationAndReplansWithoutCaptureOrSupervisedInspection(bool changed)
+    {
+        var f = new Fixture(MediaReconciliationOperation.Inspect, original: true);
+        var source = ((MediaReconciliationDirective.Inspect)f.Directive).Source;
+        var observation = Prescreen(source);
+        f.Originals.PrescreenAsync(source, Arg.Any<CancellationToken>()).Returns(observation);
+        f.Execution.RecordPrescreenAsync(f.Job.Id, source, observation, Arg.Any<CancellationToken>())
+            .Returns(changed ? MediaReconciliationErrors.Changed : Result.Success);
+        f.Planning.NextAsync(f.Job.Id, Arg.Any<MediaReconciliationDemandState>(), Arg.Any<CancellationToken>()).Returns((ErrorOr<MediaReconciliationDirective>)f.Directive,
+            new MediaReconciliationDirective.Settle(MediaReconciliationOutcomeKind.Completed, "kind-ineligible"));
+
+        await f.Executor.ExecuteAsync(f.Job, f.Context);
+
+        f.Job.Outcome.ShouldBe(MediaReconciliationOutcomeKind.Completed);
+        f.Job.OutcomeCode.ShouldBe("kind-ineligible");
+        f.Context.DeferredUntil.ShouldBeNull();
+        await f.Execution.Received(1).RecordPrescreenAsync(f.Job.Id, source, observation, Arg.Any<CancellationToken>());
+        await f.Planning.Received(2).NextAsync(f.Job.Id, Arg.Any<MediaReconciliationDemandState>(), Arg.Any<CancellationToken>());
+        await f.Execution.DidNotReceiveWithAnyArgs().CaptureAsync(default!);
+        await f.Originals.DidNotReceiveWithAnyArgs().AcquireAsync(default, default!, default!);
+        f.OriginalLease.ReceivedCalls().ShouldBeEmpty();
+        await f.Execution.DidNotReceiveWithAnyArgs().RecordVerificationAsync(default!, default!, default);
+    }
+
+    [Theory]
+    [InlineData("unscreened")]
+    [InlineData("refused")]
+    public async Task Execute_OriginalThePrescreenCannotSettle_KeepsTheSupervisedInspection(string prescreen)
+    {
+        var f = new Fixture(MediaReconciliationOperation.Inspect, original: true);
+        var source = ((MediaReconciliationDirective.Inspect)f.Directive).Source;
+        if (prescreen == "refused")
+        {
+            var observation = Prescreen(source);
+            f.Originals.PrescreenAsync(source, Arg.Any<CancellationToken>()).Returns(observation);
+            f.Execution.RecordPrescreenAsync(f.Job.Id, source, observation, Arg.Any<CancellationToken>()).Returns(MediaReconciliationErrors.Measurement);
+        }
+
+        await f.Executor.ExecuteAsync(f.Job, f.Context);
+
+        f.Job.Outcome.ShouldBe(MediaReconciliationOutcomeKind.Completed);
+        await f.Originals.Received(1).PrescreenAsync(source, Arg.Any<CancellationToken>());
+        await f.Execution.Received(1).CaptureAsync(f.Capture, Arg.Any<CancellationToken>());
+        await f.OriginalLease.Received(1).InspectAsync(Arg.Any<CancellationToken>());
+        await f.Execution.Received(1).RecordVerificationAsync(Arg.Any<MediaReconciliationAttempt>(), f.Measurement, true, Arg.Any<CancellationToken>());
+    }
+
+    private static RomLogicalInspection Prescreen(MediaReconciliationInput.Logical source) => new(Guid.NewGuid(), source.Output.Identity,
+        "identity-prescreen/v1", "identity-prescreen/v1", DateTimeOffset.UnixEpoch, new byte[32]);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Execute_UnreleasedProcessingOrUnknownCustody_NeverPublishesFailsOrAcknowledgesSources(bool unknown)
     {
         var f = new Fixture(MediaReconciliationOperation.Verify);
