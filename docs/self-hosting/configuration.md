@@ -329,7 +329,11 @@ absolute `path` under an allowed import root. Copy mode is the default and
 works with a read-only source. It copies only archives into the job workspace
 and reads every other file in place, so keep the source mounted and unchanged
 until the job finishes: a file that changes or is deleted fails its item, even
-when the staged folder is left empty. An unmounted source folder, including one
+when the staged folder is left empty. That includes a change to a file's
+metadata alone, because files are compared by change time to catch a same-size
+rewrite that keeps the modification time: a `chmod`, an extended attribute
+added by Finder or a NAS indexer, or a hard link added by a deduplication tool
+fails the item although its bytes did not change. An unmounted source folder, including one
 that leaves an empty mount point, defers the job before or during ingestion
 within the upload retry budget (one day, or eight deferrals without progress).
 The job resumes if the folder returns in time and fails if the retry budget runs
