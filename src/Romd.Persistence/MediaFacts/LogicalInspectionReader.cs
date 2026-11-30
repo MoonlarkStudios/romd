@@ -7,34 +7,57 @@ using Romd.Domain.Source.Rom;
 
 namespace Romd.Persistence.MediaFacts;
 
-/// <summary>Loads raw logical observations within the caller's complete fact snapshot.</summary>
+/// <summary>Loads raw logical observations, by owner or by exact identity, within the caller's complete fact snapshot.</summary>
 internal sealed class LogicalInspectionReader(RomdDbContext context)
 {
-    internal Task<IReadOnlyDictionary<int, IReadOnlyList<RomLogicalInspection>>> ReadAsync(int[] romIds, CancellationToken ct) =>
-        ReadCoreAsync(romIds, false, ct);
-    internal Task<IReadOnlyDictionary<int, IReadOnlyList<RomLogicalInspection>>> ReadLockedPublicationAsync(int[] romIds, CancellationToken ct) =>
-        ReadCoreAsync(romIds, true, ct);
+    private static readonly (string Inspections, string Boots) ByRom = ("""
+        SELECT i.*,r."ContentSha256",r."ContentSize",r."Sha1",r."Md5",r."Crc32"
+        FROM romd."LogicalInspections" i JOIN romd."Roms" r ON r."Id" = i."RomId"
+        WHERE i."RomId" = ANY (@ids) ORDER BY i."ObservedAtUtcTicks",i."Id"
+        """, """
+        SELECT b.* FROM romd."Ps2BootObservations" b JOIN romd."LogicalInspections" i ON i."Id" = b."InspectionId"
+        WHERE i."RomId" = ANY (@ids)
+        """);
+    private static readonly (string Inspections, string Boots) ByInspection = ("""
+        SELECT i.*,r."ContentSha256",r."ContentSize",r."Sha1",r."Md5",r."Crc32"
+        FROM romd."LogicalInspections" i JOIN romd."Roms" r ON r."Id" = i."RomId"
+        WHERE i."Id" = ANY (@ids) ORDER BY i."ObservedAtUtcTicks",i."Id"
+        """, """
+        SELECT b.* FROM romd."Ps2BootObservations" b WHERE b."InspectionId" = ANY (@ids)
+        """);
 
-    private async Task<IReadOnlyDictionary<int, IReadOnlyList<RomLogicalInspection>>> ReadCoreAsync(int[] romIds, bool locked, CancellationToken ct)
+    internal Task<IReadOnlyDictionary<int, IReadOnlyList<RomLogicalInspection>>> ReadAsync(int[] romIds, CancellationToken ct) =>
+        ReadCoreAsync(Owners(romIds), ByRom, false, ct);
+    internal Task<IReadOnlyDictionary<int, IReadOnlyList<RomLogicalInspection>>> ReadLockedPublicationAsync(int[] romIds, CancellationToken ct) =>
+        ReadCoreAsync(Owners(romIds), ByRom, true, ct);
+    /// <summary>Loads only these exact observations, grouped by owner, never the other observations their owners retain.</summary>
+    internal Task<IReadOnlyDictionary<int, IReadOnlyList<RomLogicalInspection>>> ReadInspectionsAsync(Guid[] inspectionIds, bool locked, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(inspectionIds);
+        if (inspectionIds.Contains(Guid.Empty))
+            throw new ArgumentException("An exact logical inspection identity is required.", nameof(inspectionIds));
+        return ReadCoreAsync(inspectionIds, ByInspection, locked, ct);
+    }
+    private static int[] Owners(int[] romIds)
     {
         ArgumentNullException.ThrowIfNull(romIds);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(romIds.Length, 256);
         foreach (int id in romIds)
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(id);
+        return romIds;
+    }
+
+    private async Task<IReadOnlyDictionary<int, IReadOnlyList<RomLogicalInspection>>> ReadCoreAsync(Array ids, (string Inspections, string Boots) query,
+        bool locked, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(ids.Length, 256);
         var isolation = context.Database.CurrentTransaction?.GetDbTransaction().IsolationLevel;
         if (locked ? isolation != IsolationLevel.ReadCommitted : isolation is not (IsolationLevel.RepeatableRead or IsolationLevel.Serializable))
             throw new InvalidOperationException("Logical observations require a fact snapshot or locked publication transaction.");
-        if (romIds.Length == 0)
+        if (ids.Length == 0)
             return new Dictionary<int, IReadOnlyList<RomLogicalInspection>>();
-        var rows = await context.Database.SqlQueryRaw<InspectionRow>("""
-            SELECT i.*,r."ContentSha256",r."ContentSize",r."Sha1",r."Md5",r."Crc32"
-            FROM romd."LogicalInspections" i JOIN romd."Roms" r ON r."Id" = i."RomId"
-            WHERE i."RomId" = ANY (@ids) ORDER BY i."ObservedAtUtcTicks",i."Id"
-            """, new NpgsqlParameter("ids", romIds)).ToArrayAsync(ct);
-        var boots = (await context.Database.SqlQueryRaw<BootRow>("""
-            SELECT b.* FROM romd."Ps2BootObservations" b JOIN romd."LogicalInspections" i ON i."Id" = b."InspectionId"
-            WHERE i."RomId" = ANY (@ids)
-            """, new NpgsqlParameter("ids", romIds)).ToArrayAsync(ct)).ToDictionary(row => row.InspectionId);
+        var rows = await context.Database.SqlQueryRaw<InspectionRow>(query.Inspections, new NpgsqlParameter("ids", ids)).ToArrayAsync(ct);
+        var boots = (await context.Database.SqlQueryRaw<BootRow>(query.Boots, new NpgsqlParameter("ids", ids)).ToArrayAsync(ct))
+            .ToDictionary(row => row.InspectionId);
         try
         {
             return rows.GroupBy(row => row.RomId).ToDictionary(group => group.Key, group => (IReadOnlyList<RomLogicalInspection>)

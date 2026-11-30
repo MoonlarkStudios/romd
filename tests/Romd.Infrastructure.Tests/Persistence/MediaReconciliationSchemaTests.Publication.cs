@@ -156,10 +156,11 @@ public sealed partial class MediaReconciliationSchemaTests
             journal.ShouldBeNull();
     }
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task Publication_Whole_RetainsObservedBuildsAndRawFactsWithAtomicSourceReleaseAndCurrentDemand(bool commit, bool wrongParameters)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public async Task Publication_Whole_RetainsObservedBuildsAndRawFactsWithAtomicSourceReleaseAndCurrentDemand(bool commit, bool wrongParameters, bool uncapturedInspection)
     {
         await using var db = _database.CreateContext();
         byte[] raw = SyntheticNintendoIso.GameCube(), encodedBytes = Enumerable.Range(0, 512).Select(index => (byte)(index * 7)).ToArray();
@@ -169,22 +170,28 @@ public sealed partial class MediaReconciliationSchemaTests
             new FileEntityPersistence { Id = 2, Sha256 = physical.Sha256, Size = physical.Size, SizeOnDisk = physical.Size });
         await db.SaveChangesAsync();
         RomRepresentationFacts source;
-        Guid sourceInspection;
+        Guid olderInspection;
         var inspector = new RomDecoderIdentity.Managed("fixture-inspector");
+        // An upgraded worker: the older original inspector's proof and observation stay retained beside the current build's.
         var originalProof = MediaFactFixtures.WholeMeasurement(Guid.NewGuid(), identity.Sha256, identity.Size, identity, RomContainerFacts.Identity.Instance,
-            new RomDecoderIdentity.Managed("fixture-hasher"), "identity/v1", "fixture-verifier", DateTimeOffset.UnixEpoch, null, null);
+            new RomDecoderIdentity.Managed("older-fixture-inspector"), "identity/v1", "fixture-verifier", DateTimeOffset.UnixEpoch, null, null);
         var currentSourceProof = MediaFactFixtures.WholeMeasurement(Guid.NewGuid(), identity.Sha256, identity.Size, identity, RomContainerFacts.Identity.Instance,
             inspector, "complete-original/v1", "fixture-verifier", DateTimeOffset.UnixEpoch.AddTicks(10), null, null);
+        var observed = new RomLogicalInspection(Guid.NewGuid(), identity, "logical/v1", inspector.Build, currentSourceProof.ObservedAt, raw.AsSpan(0, 32), new RomNintendoLayoutFacts(0, 0, 0));
         await using (var transaction = await db.Database.BeginTransactionAsync())
         {
             var publisher = new MediaFactPublisher(db);
             int rom = await publisher.CreateLogicalAsync("disc.iso", identity, Guid.Empty, DateTimeOffset.UnixEpoch);
             source = await publisher.PublishAsync(1, RomContainerFacts.Identity.Instance, RomReconstructionManifest.WholeFile.Instance, originalProof, [new(RomOutputSelector.Whole.Instance, rom, true)], []);
             (await publisher.AppendVerificationAsync(source.Id, currentSourceProof)).ShouldBeTrue();
-            var observed = new RomLogicalInspection(Guid.NewGuid(), identity, "logical/v1", inspector.Build, currentSourceProof.ObservedAt, raw.AsSpan(0, 32), new RomNintendoLayoutFacts(0, 0, 0));
-            var inspection = await new LogicalInspectionFactWriter(db).StageAsync(rom, new(source.Id, source.Outputs.Single().Id, 1, currentSourceProof.Id), observed, default);
+            var writer = new LogicalInspectionFactWriter(db);
+            var older = await writer.StageAsync(rom, new(source.Id, source.Outputs.Single().Id, 1, originalProof.Id),
+                new RomLogicalInspection(Guid.NewGuid(), identity, "logical/v1", "older-fixture-inspector", originalProof.ObservedAt, raw.AsSpan(0, 32)), default);
+            older.IsError.ShouldBeFalse();
+            olderInspection = older.Value.Id;
+            var inspection = await writer.StageAsync(rom, new(source.Id, source.Outputs.Single().Id, 1, currentSourceProof.Id), observed, default);
             inspection.IsError.ShouldBeFalse();
-            sourceInspection = inspection.Value.Id;
+            inspection.Value.Id.ShouldBe(observed.Id);
             await transaction.CommitAsync();
         }
         int romId = source.Outputs.Single().RomId!.Value;
@@ -199,30 +206,30 @@ public sealed partial class MediaReconciliationSchemaTests
         using var fence = JobExecutionFenceScope.Enter(claim.Job.Id, claim.FenceToken, TimeProvider.System);
         var captured = await execution.CaptureAsync(directive.Capture);
         captured.IsError.ShouldBeFalse();
-        captured.Value.Capture.Sources.LogicalInspectionIds.ShouldBe([sourceInspection]);
-        captured.Value.Capture.Sources.Inputs.OfType<MediaReconciliationInput.Logical>().Single().VerificationId.ShouldBe(originalProof.Id);
+        captured.Value.Capture.Sources.LogicalInspectionIds.ShouldBe([olderInspection, observed.Id], ignoreOrder: true);
+        captured.Value.Capture.Sources.Inputs.OfType<MediaReconciliationInput.Logical>().Single().VerificationId.ShouldBe(currentSourceProof.Id);
         var container = MediaFactFixtures.Rvz(identity.Size, 1, 5, wrongParameters ? 18 : 19, 131072, false);
         var targetProof = MediaFactFixtures.WholeMeasurement(Guid.NewGuid(), physical.Sha256, physical.Size, identity, container,
             directive.Capture.Decoder, "complete-rvz/v1", "fixture-verifier", DateTimeOffset.UnixEpoch.AddTicks(20), null, null);
-        var sourceObservation = new RomLogicalInspection(Guid.NewGuid(), identity, "logical/v1", inspector.Build, DateTimeOffset.UnixEpoch.AddTicks(20), raw.AsSpan(0, 32), new RomNintendoLayoutFacts(0, 0, 0));
+        var sourceObservation = uncapturedInspection
+            ? new RomLogicalInspection(Guid.NewGuid(), identity, "logical/v1", inspector.Build, DateTimeOffset.UnixEpoch.AddTicks(20), raw.AsSpan(0, 32), new RomNintendoLayoutFacts(0, 0, 0))
+            : observed;
         var targetObservation = new RomLogicalInspection(Guid.NewGuid(), identity, "logical/v1", "fixture-target-inspector", DateTimeOffset.UnixEpoch.AddTicks(20), raw.AsSpan(0, 32), new RomNintendoLayoutFacts(0, 0, 0));
-        var sourceMeasured = new RomMediaVerificationMeasurement.Whole(new(RomContainerFacts.Identity.Instance, source.Manifest, currentSourceProof), sourceObservation,
-            new(identity.Sha256, identity.Md5, identity.Sha1, identity.Size));
         var targetMeasured = new RomMediaVerificationMeasurement.Whole(new(container, source.Manifest, targetProof), targetObservation, new(physical.Sha256, physical.Md5, physical.Sha1, physical.Size));
         var artifact = Substitute.For<ITempFile>();
         artifact.FileSha256.Returns(physical.Sha256);
         artifact.FileSize.Returns(physical.Size);
-        var encoded = new MediaReconciliationEncoded.Whole(artifact, sourceMeasured, targetMeasured, directive.Capture.Identity.Recipe!, directive.Capture.EncoderBuild!, null, DateTimeOffset.UnixEpoch.AddTicks(30));
+        var encoded = new MediaReconciliationEncoded.Whole(artifact, sourceObservation, new(identity.Sha256, identity.Md5, identity.Sha1, identity.Size), targetMeasured, directive.Capture.Identity.Recipe!, directive.Capture.EncoderBuild!, null, DateTimeOffset.UnixEpoch.AddTicks(30));
         await using (var transaction = await new EfUnitOfWork(db).BeginTransactionAsync())
         {
             (await execution.PrepareAsync(captured.Value, [physical.Sha256])).IsError.ShouldBeFalse();
             var staged = await execution.StageEncodedAsync(captured.Value, encoded, 2, []);
-            if (wrongParameters)
+            if (wrongParameters || uncapturedInspection)
                 staged.FirstError.ShouldBe(MediaReconciliationErrors.Measurement);
             else
                 staged.IsError.ShouldBeFalse();
             await using var outside = _database.CreateContext();
-            (await outside.Database.SqlQuery<int>($"""SELECT count(*)::integer AS "Value" FROM romd."LogicalInspections" """).SingleAsync()).ShouldBe(1);
+            (await outside.Database.SqlQuery<int>($"""SELECT count(*)::integer AS "Value" FROM romd."LogicalInspections" """).SingleAsync()).ShouldBe(2);
             (await outside.Set<MediaReconciliationPinEntity>().CountAsync()).ShouldBe(1);
             (await outside.RomFiles.SingleAsync()).PreferredOutputId.ShouldBe(source.Outputs.Single().Id);
             if (commit)
@@ -234,7 +241,10 @@ public sealed partial class MediaReconciliationSchemaTests
         var sourceRetained = (await new MediaFactReader(reader).ReadAsync([source.Id]))[source.Id];
         sourceRetained.Verifications.Select(row => row.Id).ShouldBe([originalProof.Id, currentSourceProof.Id], ignoreOrder: true);
         sourceRetained.Outputs.Single().RomId.ShouldBe(commit ? null : romId);
-        (await reader.Database.SqlQuery<int>($"""SELECT count(*)::integer AS "Value" FROM romd."LogicalInspections" """).SingleAsync()).ShouldBe(commit ? 2 : 1);
+        (await reader.Database.SqlQuery<int>($"""SELECT count(*)::integer AS "Value" FROM romd."LogicalInspections" """).SingleAsync()).ShouldBe(commit ? 3 : 2);
+        var sourceFile = await reader.Files.SingleAsync(row => row.Id == 1);
+        sourceFile.ArtifactMd5.ShouldBe(commit ? identity.Md5 : null);
+        sourceFile.ArtifactSha1.ShouldBe(commit ? identity.Sha1 : null);
         (await reader.Set<MediaReconciliationPinEntity>().CountAsync()).ShouldBe(commit ? 0 : 1);
         var wanted = (await execution.ReadDemandAsync(claim.Job.Id)).ShouldNotBeNull();
         wanted.Version.ShouldBe(commit ? 2 : 1);
@@ -244,7 +254,7 @@ public sealed partial class MediaReconciliationSchemaTests
         {
             journal.ShouldNotBeNull().VerificationId.ShouldBe(targetProof.Id);
             var target = (await new MediaFactReader(reader).ReadAsync([journal.RepresentationId!.Value]))[journal.RepresentationId.Value];
-            target.Creations.Single().Sources.Single().VerificationId.ShouldBe(originalProof.Id);
+            target.Creations.Single().Sources.Single().VerificationId.ShouldBe(currentSourceProof.Id);
             target.Creations.Single().ComparedAt.ShouldBe(encoded.ComparedAt);
             (await reader.RomFiles.SingleAsync()).PreferredOutputId.ShouldBe(target.Outputs.Single().Id);
         }

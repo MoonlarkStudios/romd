@@ -7,14 +7,17 @@ using Romd.Domain.Source.Rom;
 
 namespace Romd.Infrastructure.Storage;
 
-/// <summary>One fully reserved whole-file attempt, independently inspected before and after its actual encoder invocation.</summary>
+/// <summary>
+/// One fully reserved whole-file attempt. The staged source is SHA-256 checked and relies on its captured current-build inspection;
+/// only the encoder output is independently inspected, and it must reproduce that inspection's layout and prefix.
+/// </summary>
 public sealed class RomWholeReconciliationEncoding
 {
     private readonly IAggregateTempFileFactory _staging;
     private readonly IFileStorageService _files;
     private readonly MediaProcessingRuntime _runtime;
     private readonly MediaProcessingOptions _options;
-    private readonly IRomOriginalMediaIdentifier _originals;
+    private readonly IRomRetainedLogicalInspectionReader _inspections;
     private readonly Func<RvzVerifier> _rvz;
     private readonly Func<ChdVerifier> _chd;
     private readonly Func<ChdArtifactEncoder> _native;
@@ -24,7 +27,7 @@ public sealed class RomWholeReconciliationEncoding
         IFileStorageService files,
         MediaProcessingRuntime runtime,
         MediaProcessingOptions options,
-        IRomOriginalMediaIdentifier originals,
+        IRomRetainedLogicalInspectionReader inspections,
         Func<RvzVerifier> rvz,
         Func<ChdVerifier> chd,
         Func<ChdArtifactEncoder> native,
@@ -35,7 +38,7 @@ public sealed class RomWholeReconciliationEncoding
         this._files = files;
         this._runtime = runtime;
         this._options = options.ValidatedCopy();
-        this._originals = originals;
+        this._inspections = inspections;
         this._rvz = rvz;
         this._chd = chd;
         this._native = native;
@@ -57,6 +60,9 @@ public sealed class RomWholeReconciliationEncoding
         long maximum = settings.MaximumOutputBytes(identity.Size, limits.MaxLogicalBytes, ct);
         if (source.Graph.ArtifactSize > limits.MaxArtifactBytes || identity.Size > limits.MaxLogicalBytes || maximum <= 0 || maximum > limits.MaxArtifactBytes)
             return MediaInspectionErrors.Failed(MediaWorkerFailure.LimitExceeded);
+        var retained = await RetainedInspectionAsync(capture, source, settings, ct);
+        if (retained.IsError)
+            return retained.Errors;
         var processing = await _runtime.AcquireAsync(capture.JobId, "reconciliation-whole", ct);
         try
         {
@@ -69,56 +75,71 @@ public sealed class RomWholeReconciliationEncoding
                 if (aggregate.Value is not IMediaStagingAggregate binding)
                 { await aggregate.Value.DisposeAsync(); processing.Dispose(); return RomMediaVerificationErrors.Custody; }
                 processing.TrackAggregate(binding);
-                return new Lease(attempt, source, policy, settings, aggregate.Value, processing, _runtime, _files, _originals, _rvz, _chd, _native, _profile, _clock);
+                return new Lease(attempt, source, retained.Value, policy, settings, aggregate.Value, processing, _runtime, _files, _rvz, _chd, _native, _clock);
             }
             catch { await aggregate.Value.DisposeAsync(); throw; }
         }
         catch { processing.Dispose(); throw; }
     }
+    // Planning reaches Encode only with a current-build inspection captured; a vanished or missing one asks it to plan again.
+    // Every captured row, from any decoder build, is read from one snapshot.
+    private async Task<ErrorOr<RomLogicalInspection>> RetainedInspectionAsync(MediaReconciliationCapture capture, MediaReconciliationInput.Logical source,
+        RomWholeEncodingProfile settings, CancellationToken ct)
+    {
+        var read = await _inspections.ReadManyAsync(capture.Sources.LogicalInspectionIds, ct);
+        if (read.IsError)
+            return read.Errors;
+        if (!read.Value.Select(row => row.Observation.Id).ToHashSet().SetEquals(capture.Sources.LogicalInspectionIds))
+            return MediaReconciliationErrors.Changed;
+        var current = read.Value.Where(row => row.RomId == source.Output.RomId && row.Observation.Identity == source.Output.Identity &&
+            row.Observation.InspectorBuild == _profile.OriginalInspectionDecoder.Build).Select(row => row.Observation).ToArray();
+        var retained = current.OrderByDescending(row => row.ObservedAt).ThenBy(row => row.Id).FirstOrDefault();
+        if (retained is null)
+            return MediaReconciliationErrors.Changed;
+        return current.All(row => settings.ObservesEncodingLayout(row) && row.Layout == retained.Layout && row.Prefix.SequenceEqual(retained.Prefix))
+            ? retained : RomMediaVerificationErrors.Mismatch;
+    }
     private sealed class Lease : IMediaReconciliationEncodingLease
     {
         private readonly MediaReconciliationAttempt _attempt;
         private readonly MediaReconciliationInput.Logical _source;
+        private readonly RomLogicalInspection _retained;
         private readonly MediaReconciliationPolicy _policy;
         private readonly RomWholeEncodingProfile _settings;
         private readonly ITempFileAggregate _staging;
         private readonly MediaProcessingRuntime.MediaProcessingReservation _processing;
         private readonly MediaProcessingRuntime _runtime;
         private readonly IFileStorageService _files;
-        private readonly IRomOriginalMediaIdentifier _originals;
         private readonly Func<RvzVerifier> _rvz;
         private readonly Func<ChdVerifier> _chd;
         private readonly Func<ChdArtifactEncoder> _native;
-        private readonly IMediaReconciliationMediaProfile _profile;
         private readonly TimeProvider _clock;
         public Lease(MediaReconciliationAttempt attempt,
             MediaReconciliationInput.Logical source,
+            RomLogicalInspection retained,
             MediaReconciliationPolicy policy,
             RomWholeEncodingProfile settings,
             ITempFileAggregate staging,
             MediaProcessingRuntime.MediaProcessingReservation processing,
             MediaProcessingRuntime runtime,
             IFileStorageService files,
-            IRomOriginalMediaIdentifier originals,
             Func<RvzVerifier> rvz,
             Func<ChdVerifier> chd,
             Func<ChdArtifactEncoder> native,
-            IMediaReconciliationMediaProfile profile,
             TimeProvider clock)
         {
             this._attempt = attempt;
             this._source = source;
+            this._retained = retained;
             this._policy = policy;
             this._settings = settings;
             this._staging = staging;
             this._processing = processing;
             this._runtime = runtime;
             this._files = files;
-            this._originals = originals;
             this._rvz = rvz;
             this._chd = chd;
             this._native = native;
-            this._profile = profile;
             this._clock = clock;
         }
 
@@ -142,19 +163,7 @@ public sealed class RomWholeReconciliationEncoding
                 _input = materialized.Value;
                 if (_input.DatHashes is not { } hashes)
                     return RomMediaVerificationErrors.Mismatch;
-                ct.ThrowIfCancellationRequested();
-                stopped = false;
-                var inspected = await InspectAsync(_input, _source.Graph.Container.Encoding, new(_input.FileSha256, hashes.Md5, hashes.Sha1, _input.FileSize), ct);
-                stopped = Stopped(inspected.IsError ? inspected.Errors : []);
-                if (!stopped)
-                    return RomMediaVerificationErrors.Custody;
-                if (inspected.IsError)
-                    return inspected.Errors;
-                var sourceProof = inspected.Value;
-                if (!sourceProof.Representation.MatchesRetained(_source.Graph) ||
-                    !sourceProof.Representation.Measurement.Decoder.Equals(_source.Graph.Container is RomContainerFacts.Identity ? _profile.OriginalInspectionDecoder : _attempt.Capture.Decoder) ||
-                    !_settings.ObservesEncodingLayout(sourceProof.Inspection))
-                    return RomMediaVerificationErrors.Mismatch;
+                var sourceArtifact = new TempFileArtifactMeasurement(_input.FileSha256, hashes.Md5, hashes.Sha1, _input.FileSize);
                 ITempFile encoderInput = _input;
                 var output = _staging.Output ?? throw new InvalidDataException("Whole encoding requires its precharged output.");
                 TempFileArtifactMeasurement encodedArtifact;
@@ -225,9 +234,10 @@ public sealed class RomWholeReconciliationEncoding
                     return measured.Errors;
                 if (!measured.Value.Representation.Measurement.Decoder.Equals(_attempt.Capture.Decoder) ||
                     measured.Value.Representation.Measurement.Outputs is not [var measuredOutput] || measuredOutput.Identity != _source.Output.Identity ||
-                    !_policy.MatchesParameters(measured.Value.Representation.Container))
+                    !_policy.MatchesParameters(measured.Value.Representation.Container) ||
+                    measured.Value.Inspection.Layout != _retained.Layout || !measured.Value.Inspection.Prefix.SequenceEqual(_retained.Prefix))
                     return MediaReconciliationErrors.Measurement;
-                return new MediaReconciliationEncoded.Whole(artifact, sourceProof, measured.Value, RecipeId.Parse(recipe), build, nativeBuild, _clock.GetUtcNow());
+                return new MediaReconciliationEncoded.Whole(artifact, _retained, sourceArtifact, measured.Value, RecipeId.Parse(recipe), build, nativeBuild, _clock.GetUtcNow());
             }
             catch (MediaWorkerStoppedCancellationException) { stopped = true; throw; }
             catch (Exception) when (!stopped) { ct.ThrowIfCancellationRequested(); return RomMediaVerificationErrors.Custody; }
@@ -257,15 +267,7 @@ public sealed class RomWholeReconciliationEncoding
         {
             RomMeasuredRepresentation measured;
             RomLogicalInspection inspection;
-            if (encoding == RomRepresentationEncoding.Identity)
-            {
-                var result = await _originals.IdentifyAsync(artifact, ct);
-                if (result.IsError)
-                    return result.Errors;
-                measured = new(RomContainerFacts.Identity.Instance, RomReconstructionManifest.WholeFile.Instance, PreparedRom.WholeFile.Measure(RomContainerFacts.Identity.Instance, result.Value.Verification, null));
-                inspection = result.Value.Inspection;
-            }
-            else if (encoding == RomRepresentationEncoding.Rvz)
+            if (encoding == RomRepresentationEncoding.Rvz)
             {
                 var result = await _rvz().VerifyAsync(artifact, ct);
                 if (result.IsError)

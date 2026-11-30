@@ -116,7 +116,8 @@ public sealed class MediaReconciliationDecision
         if (resolved.Unique is not { ManifestType: MediaManifestType.WholeFile } kind || !_policies.TryGetValue(kind.Kind, out var wholePolicy))
             return Complete(resolved.Outcome == MediaKindOutcome.Ambiguous ? "kind-ambiguous" : "kind-ineligible");
         var selectedSource = whole[0];
-        var inputs = new List<MediaReconciliationInput> { LogicalInput(selectedSource, content.OriginalFilename) };
+        // Encoding binds the staged source to its current decoder's proof; an older build's proof stays retained but is not cited.
+        var inputs = new List<MediaReconciliationInput> { LogicalInput(selectedSource, content.OriginalFilename, Decoder(selectedSource.Encoding, kind.Kind)) };
         inputs.AddRange(whole.Where(artifact => artifact.RepresentationId != selectedSource.RepresentationId).Select(artifact => (MediaReconciliationInput)new MediaReconciliationInput.Artifact(artifact.Facts, null, null)));
         var currentSources = new MediaReconciliationSources(inputs, null, content.Inspections.Select(row => row.Id).ToArray(), MediaReconciliationReferenceFingerprint.Compute(content.References));
         bool eligible = wholePolicy.IsEncodingEligible(content, ct);
@@ -176,9 +177,11 @@ public sealed class MediaReconciliationDecision
             return false;
         if (encoded is MediaReconciliationEncoded.Whole whole)
         {
+            // The creation cites the source's proof; one from any decoder but the source's current one is never published.
             var source = capture.Sources.Inputs.OfType<MediaReconciliationInput.Logical>().SingleOrDefault();
-            if (source is null || !whole.SourceMeasurement.Representation.Measurement.Decoder.Equals(
-                source.Graph.Container is RomContainerFacts.Identity ? _media.OriginalInspectionDecoder : capture.Decoder))
+            if (source is null || whole.SourceInspection.InspectorBuild != _media.OriginalInspectionDecoder.Build ||
+                !capture.Sources.LogicalInspectionIds.Contains(whole.SourceInspection.Id) ||
+                !source.Graph.Verifications.Single(proof => proof.Id == source.VerificationId).Decoder.Equals(Decoder(source.Graph.Container.Encoding, kind)))
                 return false;
         }
         return true;
@@ -222,9 +225,10 @@ public sealed class MediaReconciliationDecision
         string managed = _capabilities.ManagedDecoderBuild;
         return string.IsNullOrWhiteSpace(managed) ? null : new RomDecoderIdentity.Managed(managed);
     }
-    private static MediaReconciliationInput.Logical LogicalInput(RomContentArtifact artifact, string filename)
+    private static MediaReconciliationInput.Logical LogicalInput(RomContentArtifact artifact, string filename, RomDecoderIdentity? current = null)
     {
-        var proof = artifact.Facts.Verifications.OrderBy(proof => proof.ObservedAt).ThenBy(proof => proof.Id).First();
+        var proof = artifact.Facts.Verifications.OrderByDescending(proof => current is not null && proof.Decoder.Equals(current))
+            .ThenBy(proof => proof.ObservedAt).ThenBy(proof => proof.Id).First();
         return new(MediaReconciliationSourceRole.Whole, filename, artifact.Facts, artifact.OutputId, proof.Id);
     }
     private MediaKindDescriptor[] MatchingCdKinds(RomRepresentationFacts graph) =>

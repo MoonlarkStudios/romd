@@ -7,6 +7,8 @@ namespace Romd.Admin.Application.Source.Rom;
 public interface IRomRetainedLogicalInspectionReader
 {
     Task<ErrorOr<RomRetainedLogicalInspection?>> ReadAsync(Guid inspectionId, CancellationToken ct = default);
+    /// <summary>Reads up to 256 exact inspections from one committed snapshot without loading their owners' other observations; a missing one is absent.</summary>
+    Task<ErrorOr<IReadOnlyList<RomRetainedLogicalInspection>>> ReadManyAsync(IReadOnlyCollection<Guid> inspectionIds, CancellationToken ct = default);
 }
 
 public sealed record RomRetainedLogicalInspection(int RomId, RomLogicalInspection Observation);

@@ -33,22 +33,28 @@ public abstract class MediaReconciliationEncoded
     public DateTimeOffset ComparedAt { get; }
     public sealed class Whole : MediaReconciliationEncoded
     {
-        public Whole(ITempFile artifact, RomMediaVerificationMeasurement.Whole sourceMeasurement, RomMediaVerificationMeasurement.Whole measurement, RecipeId recipe, string encoderBuild,
-            RomChdEncoderBuild? nativeEncoder, DateTimeOffset comparedAt) : base(artifact, measurement.Artifact, measurement.Representation, recipe, encoderBuild, comparedAt)
+        public Whole(ITempFile artifact, RomLogicalInspection sourceInspection, TempFileArtifactMeasurement sourceArtifact, RomMediaVerificationMeasurement.Whole measurement,
+            RecipeId recipe, string encoderBuild, RomChdEncoderBuild? nativeEncoder, DateTimeOffset comparedAt) : base(artifact, measurement.Artifact, measurement.Representation, recipe, encoderBuild, comparedAt)
         {
-            ArgumentNullException.ThrowIfNull(sourceMeasurement);
-            if (sourceMeasurement.Representation.Measurement.Outputs.Single().Identity != measurement.Representation.Measurement.Outputs.Single().Identity ||
-                comparedAt < sourceMeasurement.Representation.Measurement.ObservedAt ||
+            ArgumentNullException.ThrowIfNull(sourceInspection);
+            ArgumentNullException.ThrowIfNull(sourceArtifact);
+            // The retained inspection was stamped by an earlier, possibly different worker's clock; only this lease's measurement bounds comparedAt.
+            if (sourceInspection.Identity != measurement.Representation.Measurement.Outputs.Single().Identity ||
+                sourceArtifact.Sha256.IsEmpty || sourceArtifact.Md5.IsEmpty || sourceArtifact.Sha1.IsEmpty ||
                 measurement.Representation.Manifest is not RomReconstructionManifest.WholeFile ||
                 measurement.Representation.Container.Encoding is not (RomRepresentationEncoding.Rvz or RomRepresentationEncoding.Chd) ||
                 (measurement.Representation.Container is RomContainerFacts.Chd) != (nativeEncoder is not null) ||
                 nativeEncoder is not null && nativeEncoder.BuildLabel != encoderBuild)
-                throw new ArgumentException("Whole encoding requires its measured whole-file codec and actual native encoder when applicable.");
-            SourceMeasurement = sourceMeasurement;
+                throw new ArgumentException("Whole encoding requires its retained source inspection, staged source checksums, measured whole-file codec and actual native encoder when applicable.");
+            SourceInspection = sourceInspection;
+            SourceArtifact = sourceArtifact;
             Measurement = measurement;
             NativeEncoder = nativeEncoder;
         }
-        public RomMediaVerificationMeasurement.Whole SourceMeasurement { get; }
+        /// <summary>The captured current-build inspection the encoder relied on; the source is not inspected again.</summary>
+        public RomLogicalInspection SourceInspection { get; }
+        /// <summary>Checksums of the staged source bytes, already checked against the retained SHA-256 and length.</summary>
+        public TempFileArtifactMeasurement SourceArtifact { get; }
         public RomMediaVerificationMeasurement.Whole Measurement { get; }
         public RomChdEncoderBuild? NativeEncoder { get; }
     }
