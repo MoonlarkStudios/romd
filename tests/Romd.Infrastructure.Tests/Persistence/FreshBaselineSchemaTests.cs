@@ -48,12 +48,13 @@ public sealed class FreshBaselineSchemaTests
             "20261126042256_SystemControllerArtwork",
             "20261127024621_PlayLaterEntries",
             "20261128152745_ProfileAppearance",
-            "20261128200000_RomLookupIndexes"
+            "20261128200000_RomLookupIndexes",
+            "20261130030920_BulkEnrichmentUnresolvedTitles"
         ]);
         (await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
         db.Database.HasPendingModelChanges().ShouldBeFalse();
-        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(99);
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(99);
+        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(100);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(100);
         (await new Romd.Persistence.Identity.SignInMessageReader(db).GetMessageAsync(default)).ShouldBeEmpty();
         (await db.Database.SqlQueryRaw<string>("""
             SELECT c.relname AS "Value" FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -87,7 +88,8 @@ public sealed class FreshBaselineSchemaTests
             "20261126042256_SystemControllerArtwork",
             "20261127024621_PlayLaterEntries",
             "20261128152745_ProfileAppearance",
-            "20261128200000_RomLookupIndexes"
+            "20261128200000_RomLookupIndexes",
+            "20261130030920_BulkEnrichmentUnresolvedTitles"
         ]);
 
         await database.ProvisionAsync();
@@ -103,7 +105,7 @@ public sealed class FreshBaselineSchemaTests
         system.ConsoleArtworkOverrideHash.ShouldBeNull();
         system.BaseControllerArtworkHash.ShouldBeNull();
         system.ControllerArtworkOverrideHash.ShouldBeNull();
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(99);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(100);
     }
 
     [Fact]

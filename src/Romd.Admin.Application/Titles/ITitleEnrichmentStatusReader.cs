@@ -15,6 +15,16 @@ public interface ITitleEnrichmentStatusReader
         EnrichmentScope scope,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    ///     Gets which of <paramref name="titleIds" /> on a platform are Failed, within <paramref name="scope" />, ordered
+    ///     by name. A bulk run uses it to send again the titles it left unresolved after another attempt failed them.
+    /// </summary>
+    Task<IReadOnlyList<EnrichmentCandidate>> GetFailedCandidatesAsync(
+        int platformId,
+        EnrichmentScope scope,
+        IReadOnlyCollection<int> titleIds,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Counts enrichment status over the tracked title set, the default bulk scope.</summary>
     Task<TitleEnrichmentStats> GetStatsAsync(CancellationToken cancellationToken = default);
 }

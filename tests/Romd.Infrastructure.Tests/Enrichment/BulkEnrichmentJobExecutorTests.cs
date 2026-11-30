@@ -522,6 +522,9 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
                 .Where(title => title.EnrichmentStatus is EnrichmentStatus.None or EnrichmentStatus.LowConfidence)
                 .Select(title => new EnrichmentCandidate(title.Id, title.Name, false, title.LastEnrichedAt))
                 .ToList());
+        _enrichmentStatus.GetFailedCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<EnrichmentCandidate>());
         _titleRepoAggregates.GetAggregateAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(call => titles.Single(title => title.Id == call.ArgAt<int>(0)));
         var sent = new List<int>();
@@ -539,6 +542,7 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
         firstAttempt.DeferredUntil.ShouldNotBeNull();
         resolvedFirst.EnrichmentStatus.ShouldBe(EnrichmentStatus.LowConfidence);
         job.ProcessedCount.ShouldBe(1);
+        job.UnresolvedTitleIds.ShouldBe([held.Id]);
 
         enrichmentLock.Release();
         var secondAttempt = CreateJobContext();
@@ -546,6 +550,7 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
 
         secondAttempt.DeferredUntil.ShouldBeNull();
         sent.ShouldBe([1, 2, 2, 2]);
+        job.UnresolvedTitleIds.ShouldBeEmpty();
         job.TotalTitles.ShouldBe(2);
         job.ProcessedCount.ShouldBe(2);
         job.EnrichedCount.ShouldBe(2);

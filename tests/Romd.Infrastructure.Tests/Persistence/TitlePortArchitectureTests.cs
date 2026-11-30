@@ -37,6 +37,7 @@ public sealed class TitlePortArchitectureTests
         [typeof(ITitleEnrichmentStatusReader)] =
         [
             "Task<IReadOnlyList<EnrichmentCandidate>> GetCandidatesAsync(Int32 platformId, EnrichmentScope scope, CancellationToken cancellationToken)",
+            "Task<IReadOnlyList<EnrichmentCandidate>> GetFailedCandidatesAsync(Int32 platformId, EnrichmentScope scope, IReadOnlyCollection<Int32> titleIds, CancellationToken cancellationToken)",
             "Task<TitleEnrichmentStats> GetStatsAsync(CancellationToken cancellationToken)"
         ],
         [typeof(ITrackedTitleReader)] =

@@ -219,6 +219,60 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     }
 
     [Fact]
+    public async Task QueueSafety_SingleEnrichmentFailureCommitsAfterBulkSnapshot_BulkStillProcessesTheTitle()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var (single, bulk) = await SeedSharedEnrichmentTitleAsync(database);
+        var provider = new QueueOperationGate();
+        var options = Options.Create(new EnrichmentOptions());
+        var bulkLog = new QueueExceptionLogger<BulkEnrichmentJobExecutor>();
+        await using var bulkServices = CreateBulkTitleServices(database, options);
+        var running = RunBulkEnrichmentAsync(database, bulk.Id, provider, options, bulkServices, bulkLog);
+        await provider.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+        // Every provider errors for the single-title job, which commits Failed after the bulk snapshot loaded.
+        (await RunSingleEnrichmentAsync(database, single.Id, null, options, providersFail: true))
+            .PhaseEnum.ShouldBe(EnrichmentJobPhase.Completed);
+        await AssertSharedTitleStatusAsync(database, EnrichmentStatus.Failed);
+        provider.Release.TrySetResult();
+        var result = await running;
+
+        result.PhaseEnum.ShouldBe(BulkEnrichmentPhase.Completed);
+        result.EnrichedCount.ShouldBe(1);
+        result.SkippedCount.ShouldBe(0);
+        result.FailedCount.ShouldBe(0);
+        bulkLog.Exceptions.ShouldBeEmpty();
+        await AssertSharedTitleEvidenceAsync(database, "Bulk provider evidence");
+    }
+
+    [Fact]
+    public async Task QueueSafety_HeldTitleFailedBySingleEnrichmentBeforeRedelivery_BulkProcessesTheTitle()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var (single, bulk) = await SeedSharedEnrichmentTitleAsync(database);
+        var holding = new QueueOperationGate();
+        var options = Options.Create(new EnrichmentOptions());
+        var interactive = RunSingleEnrichmentAsync(database, single.Id, holding, options, providersFail: true);
+        await holding.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        var bulkLog = new QueueExceptionLogger<BulkEnrichmentJobExecutor>();
+        await using var bulkServices = CreateBulkTitleServices(database, options);
+        AssertHeldItemDeferred(await RunBulkEnrichmentAsync(database, bulk.Id, null, options, bulkServices, bulkLog));
+
+        holding.Release.TrySetResult();
+        (await interactive).PhaseEnum.ShouldBe(EnrichmentJobPhase.Completed);
+        await AssertSharedTitleStatusAsync(database, EnrichmentStatus.Failed);
+        var processed = await RunBulkEnrichmentAsync(database, bulk.Id, null, options, bulkServices, bulkLog);
+
+        processed.PhaseEnum.ShouldBe(BulkEnrichmentPhase.Completed);
+        processed.TotalTitles.ShouldBe(1);
+        processed.ProcessedCount.ShouldBe(1);
+        processed.EnrichedCount.ShouldBe(1);
+        processed.FailedCount.ShouldBe(0);
+        bulkLog.Exceptions.ShouldBeEmpty();
+        await AssertSharedTitleEvidenceAsync(database, "Bulk provider evidence");
+    }
+
+    [Fact]
     public async Task QueueSafety_SingleEnrichmentDropsConnectionAndWorkerRestarts_BulkItemIsProcessedOnNextAttempt()
     {
         await using var database = await TestDatabase.CreateAsync();
@@ -292,11 +346,11 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     }
 
     private static Task<EnrichmentJob> RunSingleEnrichmentAsync(TestDatabase database, Guid id, QueueOperationGate? gate,
-        IOptions<EnrichmentOptions> options, CancellationToken executionToken = default) =>
+        IOptions<EnrichmentOptions> options, CancellationToken executionToken = default, bool providersFail = false) =>
         RunQueueOperationAsync(database, id,
             db => new EnrichmentJobRepository(db, TimeProvider.System),
             db => new EnrichmentJobExecutor(new TitleEnrichmentPipeline(new TitleRepository(db), new TitleRepository(db), new TitleRepository(db), new PlatformRepository(db),
-                new QueueEvidenceOrchestrator(gate, "Single provider evidence"), Substitute.For<IFileStorageService>(), new EfUnitOfWork(db),
+                new QueueEvidenceOrchestrator(gate, "Single provider evidence", providersFail), Substitute.For<IFileStorageService>(), new EfUnitOfWork(db),
                 Substitute.For<IStatsNotifier>(), Substitute.For<ILibraryMaterializationService>(), options,
                 NullLogger<TitleEnrichmentPipeline>.Instance, Substitute.For<Romd.Admin.Application.Artwork.IAutomaticArtworkService>(),
                 Substitute.For<Romd.Admin.Application.Artwork.IArtworkCompletionStore>(), clock: TimeProvider.System,
@@ -310,6 +364,12 @@ public sealed partial class AdminMutationOutboxAtomicityTests
                 new QueueEvidenceOrchestrator(gate, "Bulk provider evidence"),
                 Substitute.For<IStatsNotifier>(), options, log,
                 bulkServices.GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(), clock: TimeProvider.System));
+
+    private static async Task AssertSharedTitleStatusAsync(TestDatabase database, EnrichmentStatus status)
+    {
+        await using var read = database.CreateReadContext();
+        (await read.Titles.SingleAsync()).EnrichmentStatus.ShouldBe(status.ToString());
+    }
 
     private static async Task AssertSharedTitleEvidenceAsync(TestDatabase database, string description)
     {
@@ -411,13 +471,16 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         }
     }
 
-    private sealed class QueueEvidenceOrchestrator(QueueOperationGate? gate, string description) : IEnrichmentOrchestrator
+    private sealed class QueueEvidenceOrchestrator(QueueOperationGate? gate, string description,
+        bool providersFail = false) : IEnrichmentOrchestrator
     {
         public async Task<OrchestrationResult> EnrichTitleAsync(Title title, Platform platform,
             CancellationToken cancellationToken = default)
         {
             if (gate is not null)
                 await gate.WaitAsync(cancellationToken);
+            if (providersFail)
+                return OrchestrationResult.Failed;
             title.StoreProviderLayer("igdb", MetadataSourceType.Provider,
                 new TitleMetadataPayload { Description = description }, updatedAt: DateTimeOffset.UnixEpoch);
             return OrchestrationResult.Found(1);

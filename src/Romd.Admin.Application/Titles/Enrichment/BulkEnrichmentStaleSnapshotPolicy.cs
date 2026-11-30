@@ -2,10 +2,12 @@ namespace Romd.Admin.Application.Titles.Enrichment;
 
 public enum BulkEnrichmentStaleSnapshotResolution
 {
-    /// <summary>A newer enrichment outcome already committed; the bulk result is dropped and the item skipped.</summary>
+    /// <summary>A newer enrichment result already committed; the bulk result is dropped and the item skipped.</summary>
     Superseded,
 
-    /// <summary>A single-title job may still produce the outcome; the item stays retryable.</summary>
+    /// <summary>
+    ///     A single-title job may still produce the outcome, or its newer attempt failed; the item stays retryable.
+    /// </summary>
     Unresolved,
 
     /// <summary>Another writer changed the title; the item fails as a persistence conflict.</summary>
@@ -14,14 +16,17 @@ public enum BulkEnrichmentStaleSnapshotResolution
 
 /// <summary>
 ///     Decides what a bulk enrichment item whose title snapshot went stale before its commit means. Skipping only on a
-///     committed outcome keeps the item when a single-title job fails or drops its connection before committing.
+///     committed result keeps the item when a single-title job fails, drops its connection before committing, or
+///     commits a failed attempt.
 /// </summary>
 public static class BulkEnrichmentStaleSnapshotPolicy
 {
     public static BulkEnrichmentStaleSnapshotResolution Resolve(DateTimeOffset? snapshotOutcomeAt,
-        DateTimeOffset? currentOutcomeAt, bool singleTitleJobActive) =>
+        DateTimeOffset? currentOutcomeAt, bool currentOutcomeFailed, bool singleTitleJobActive) =>
         currentOutcomeAt is { } current && (snapshotOutcomeAt is not { } snapshot || current > snapshot)
-            ? BulkEnrichmentStaleSnapshotResolution.Superseded
+            ? currentOutcomeFailed
+                ? BulkEnrichmentStaleSnapshotResolution.Unresolved
+                : BulkEnrichmentStaleSnapshotResolution.Superseded
             : singleTitleJobActive
                 ? BulkEnrichmentStaleSnapshotResolution.Unresolved
                 : BulkEnrichmentStaleSnapshotResolution.Conflict;

@@ -9,25 +9,32 @@ public class BulkEnrichmentStaleSnapshotPolicyTests
     private static readonly DateTimeOffset Earlier = new(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset Later = Earlier.AddMinutes(1);
 
-    public static TheoryData<DateTimeOffset?, DateTimeOffset?, bool, BulkEnrichmentStaleSnapshotResolution> Cases => new()
+    public static TheoryData<DateTimeOffset?, DateTimeOffset?, bool, bool, BulkEnrichmentStaleSnapshotResolution> Cases => new()
     {
-        // A committed outcome newer than the snapshot supersedes the bulk result, active job or not.
-        { null, Later, false, BulkEnrichmentStaleSnapshotResolution.Superseded },
-        { Earlier, Later, true, BulkEnrichmentStaleSnapshotResolution.Superseded },
+        // A committed result newer than the snapshot supersedes the bulk result, active job or not.
+        { null, Later, false, false, BulkEnrichmentStaleSnapshotResolution.Superseded },
+        { Earlier, Later, false, true, BulkEnrichmentStaleSnapshotResolution.Superseded },
+        // A newer failed attempt is not a result; the bulk item stays retryable, active job or not.
+        { null, Later, true, false, BulkEnrichmentStaleSnapshotResolution.Unresolved },
+        { Earlier, Later, true, false, BulkEnrichmentStaleSnapshotResolution.Unresolved },
+        { Earlier, Later, true, true, BulkEnrichmentStaleSnapshotResolution.Unresolved },
         // A requeue rotates the revision without an outcome; the single-title job may still fail.
-        { Earlier, Earlier, true, BulkEnrichmentStaleSnapshotResolution.Unresolved },
-        { null, null, true, BulkEnrichmentStaleSnapshotResolution.Unresolved },
+        { Earlier, Earlier, false, true, BulkEnrichmentStaleSnapshotResolution.Unresolved },
+        { null, null, false, true, BulkEnrichmentStaleSnapshotResolution.Unresolved },
         // Another writer changed the title and nothing will settle the item.
-        { Earlier, Earlier, false, BulkEnrichmentStaleSnapshotResolution.Conflict },
-        { null, null, false, BulkEnrichmentStaleSnapshotResolution.Conflict },
-        { Later, Earlier, false, BulkEnrichmentStaleSnapshotResolution.Conflict },
-        { Earlier, null, true, BulkEnrichmentStaleSnapshotResolution.Unresolved }
+        { Earlier, Earlier, false, false, BulkEnrichmentStaleSnapshotResolution.Conflict },
+        { Earlier, Earlier, true, false, BulkEnrichmentStaleSnapshotResolution.Conflict },
+        { null, null, false, false, BulkEnrichmentStaleSnapshotResolution.Conflict },
+        { Later, Earlier, false, false, BulkEnrichmentStaleSnapshotResolution.Conflict },
+        { Earlier, null, false, true, BulkEnrichmentStaleSnapshotResolution.Unresolved }
     };
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void Resolve_StaleSnapshot_SkipsOnlyAfterNewerCommittedOutcome(DateTimeOffset? snapshotOutcomeAt,
-        DateTimeOffset? currentOutcomeAt, bool singleTitleJobActive, BulkEnrichmentStaleSnapshotResolution expected) =>
-        BulkEnrichmentStaleSnapshotPolicy.Resolve(snapshotOutcomeAt, currentOutcomeAt, singleTitleJobActive)
+    public void Resolve_StaleSnapshot_SkipsOnlyAfterNewerCommittedResult(DateTimeOffset? snapshotOutcomeAt,
+        DateTimeOffset? currentOutcomeAt, bool currentOutcomeFailed, bool singleTitleJobActive,
+        BulkEnrichmentStaleSnapshotResolution expected) =>
+        BulkEnrichmentStaleSnapshotPolicy.Resolve(snapshotOutcomeAt, currentOutcomeAt, currentOutcomeFailed,
+                singleTitleJobActive)
             .ShouldBe(expected);
 }

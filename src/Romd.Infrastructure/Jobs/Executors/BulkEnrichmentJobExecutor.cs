@@ -57,11 +57,17 @@ public sealed class BulkEnrichmentJobExecutor(
         }
 
         // A deferred run starts again here. A title whose outcome committed since the run started, by this run or a
-        // single-title job, or whose failure this run recorded is not sent again. The total is what this run has
-        // counted plus what remains, so progress never exceeds it.
+        // single-title job, or whose failure this run recorded is not sent again. A title this run left unresolved is
+        // sent again even after a single-title attempt failed it. The total is what this run has counted plus what
+        // remains, so progress never exceeds it.
         var failedTitleIds = job.Errors.Select(error => error.EntityId).OfType<int>().ToHashSet();
+        var unresolvedFailed = job.UnresolvedTitleIds.Count == 0
+            ? []
+            : await enrichmentStatus.GetFailedCandidatesAsync(platform.Id, job.Scope, job.UnresolvedTitleIds, ct);
         var titles = (await enrichmentStatus.GetCandidatesAsync(platform.Id, job.Scope, ct))
-            .Where(title => !(title.LastEnrichedAt >= job.StartedAt) && !failedTitleIds.Contains(title.TitleId))
+            .Where(title => !(title.LastEnrichedAt >= job.StartedAt))
+            .Concat(unresolvedFailed)
+            .Where(title => !failedTitleIds.Contains(title.TitleId))
             .ToList();
 
         job.SetTotalTitles(job.ProcessedCount + titles.Count);
@@ -86,7 +92,8 @@ public sealed class BulkEnrichmentJobExecutor(
             .ToList();
 
         var unresolved = await EnrichAsync(job, context, platform, sortedTitles);
-        // A single-title job holding an item usually finishes long before the run does, so retry once in this run.
+        // A single-title job holding an item usually finishes long before the run does, and an item whose snapshot a
+        // failed single-title attempt made stale only needs a fresh one, so retry once in this run.
         if (unresolved.Count > 0 && context.DeferredUntil is null)
             unresolved = await EnrichAsync(job, context, platform, unresolved);
         if (context.DeferredUntil is not null)
@@ -94,8 +101,9 @@ public sealed class BulkEnrichmentJobExecutor(
         if (unresolved.Count > 0)
         {
             // The next durable attempt selects the unresolved titles again; waiting on them spends no retry budget.
+            job.HoldUnresolved(unresolved.Select(candidate => candidate.TitleId));
             context.RequestCapacityDeferral(clock.GetUtcNow().Add(JobContext.CapacityRetryDelay()),
-                $"Single-title enrichment still holds {unresolved.Count} title(s) from this run.");
+                $"Single-title enrichment left {unresolved.Count} title(s) from this run unresolved.");
             return;
         }
 
@@ -155,6 +163,8 @@ public sealed class BulkEnrichmentJobExecutor(
                     return unresolved;
                 if (!resolved)
                     unresolved.Add(candidates.First(candidate => candidate.TitleId == title.Id));
+                else
+                    job.ReleaseUnresolved(title.Id);
             }
             catch (OperationCanceledException)
             {
@@ -212,12 +222,14 @@ public sealed class BulkEnrichmentJobExecutor(
             if (title is null)
             {
                 job.RecordSkipped();
+                job.ReleaseUnresolved(candidate.TitleId);
                 continue;
             }
 
             if (title.EnrichmentStatus is EnrichmentStatus.Completed or EnrichmentStatus.NotFound)
             {
                 job.RecordSkipped();
+                job.ReleaseUnresolved(candidate.TitleId);
                 continue;
             }
 

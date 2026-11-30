@@ -63,7 +63,8 @@ public sealed class BulkEnrichmentTitleProcessor(
 
     /// <summary>
     ///     Records the item's outcome and returns true, or returns false without recording when another enrichment
-    ///     writer holds the title or a single-title job may still produce its outcome, leaving the item retryable.
+    ///     writer holds the title, a single-title job may still produce its outcome, or a newer attempt failed after
+    ///     this snapshot loaded, leaving the item retryable.
     /// </summary>
     public async Task<bool> ProcessResultAsync(BulkEnrichmentJob job, JobContext context, Title title,
         Platform platform, OrchestrationResult result, IReadOnlySet<int> originalMediaFileIds)
@@ -164,7 +165,8 @@ public sealed class BulkEnrichmentTitleProcessor(
 
     /// <summary>
     ///     Writes the title only while no other enrichment writer holds it. A stale snapshot is superseded once a
-    ///     newer outcome has committed and unresolved while a single-title job is active; otherwise it fails.
+    ///     newer result has committed and unresolved after a newer failed attempt or while a single-title job is
+    ///     active; otherwise it fails.
     /// </summary>
     private async Task<TitleCommit> CommitTitleAsync(JobContext context, int titleId, DateTimeOffset? snapshotOutcomeAt,
         Func<CancellationToken, Task> write, CancellationToken ct)
@@ -203,7 +205,7 @@ public sealed class BulkEnrichmentTitleProcessor(
             var current = await titleAggregates.GetAggregateAsync(titleId, ct);
             bool singleTitleJobActive = await enrichmentJobs.GetActiveForTitleAsync(titleId, ct) is not null;
             return BulkEnrichmentStaleSnapshotPolicy.Resolve(snapshotOutcomeAt, current?.LastEnrichedAt,
-                singleTitleJobActive);
+                current?.EnrichmentStatus == EnrichmentStatus.Failed, singleTitleJobActive);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {

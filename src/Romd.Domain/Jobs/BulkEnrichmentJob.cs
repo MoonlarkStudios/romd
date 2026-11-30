@@ -7,11 +7,16 @@ public sealed class BulkEnrichmentJob : CancellableJob
 {
     private readonly Dictionary<string, int> _artworkOutcomes;
     private readonly ReadOnlyDictionary<string, int> _artworkOutcomesView;
+    private readonly SortedSet<int> _unresolvedTitleIds;
+    private readonly ReadOnlySet<int> _unresolvedTitleIdsView;
 
-    private BulkEnrichmentJob(Dictionary<string, int>? artworkOutcomes = null)
+    private BulkEnrichmentJob(Dictionary<string, int>? artworkOutcomes = null,
+        IEnumerable<int>? unresolvedTitleIds = null)
     {
         _artworkOutcomes = artworkOutcomes is null ? [] : new(artworkOutcomes, artworkOutcomes.Comparer);
         _artworkOutcomesView = new ReadOnlyDictionary<string, int>(_artworkOutcomes);
+        _unresolvedTitleIds = unresolvedTitleIds is null ? [] : new(unresolvedTitleIds);
+        _unresolvedTitleIdsView = new ReadOnlySet<int>(_unresolvedTitleIds);
     }
 
     public BulkEnrichmentPhase PhaseEnum { get; private set; }
@@ -44,6 +49,16 @@ public sealed class BulkEnrichmentJob : CancellableJob
             CreatedByUserId = actorId
         };
     }
+
+    /// <summary>
+    ///     Titles another enrichment writer left unresolved when this run deferred. A later attempt sends them again,
+    ///     even after a single-title attempt marked them Failed, until this run records their outcome.
+    /// </summary>
+    public IReadOnlySet<int> UnresolvedTitleIds => _unresolvedTitleIdsView;
+
+    public void HoldUnresolved(IEnumerable<int> titleIds) => _unresolvedTitleIds.UnionWith(titleIds);
+
+    public void ReleaseUnresolved(int titleId) => _unresolvedTitleIds.Remove(titleId);
 
     public int TotalTitles { get; private set; }
     public int ProcessedCount { get; private set; }
@@ -113,9 +128,10 @@ public sealed class BulkEnrichmentJob : CancellableJob
         DateTimeOffset? completedAt,
         bool isArchived,
         DateTimeOffset? archivedAt,
-        Guid? createdByUserId, IReadOnlyList<int>? artworkTitleIds = null, Dictionary<string, int>? artworkOutcomes = null)
+        Guid? createdByUserId, IReadOnlyList<int>? artworkTitleIds = null, Dictionary<string, int>? artworkOutcomes = null,
+        IReadOnlyList<int>? unresolvedTitleIds = null)
     {
-        var job = new BulkEnrichmentJob(artworkOutcomes)
+        var job = new BulkEnrichmentJob(artworkOutcomes, unresolvedTitleIds)
         {
             Id = id,
             CorrelationId = correlationId,
