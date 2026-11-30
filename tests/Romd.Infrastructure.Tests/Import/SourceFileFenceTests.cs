@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Infrastructure.Import;
 using Shouldly;
@@ -120,6 +121,35 @@ public sealed class SourceFileFenceTests : IDisposable
         var unmounted = fence with { ImportRoot = Path.Combine(_root, "unmounted") };
         var missingRoot = Should.Throw<IOException>(() => unmounted.Open(Path.Combine(unmounted.ImportRoot, "game.rom")));
         IngestionFailure.Classify(missingRoot).ShouldBe(IngestionFailureKind.Capacity);
+    }
+
+    [Theory]
+    [InlineData("fifo")]
+    [InlineData("symlink")]
+    public async Task Open_NonRegularFileSwappedInAfterStaging_FailsItsItemWithoutBlockingOrFollowing(string swap)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var fence = Fence();
+        string target = Path.Combine(_root, "elsewhere.rom");
+        File.Move(OriginalPath, target);
+        if (swap == "fifo")
+        {
+            using var mkfifo = Process.Start("mkfifo", OriginalPath).ShouldNotBeNull();
+            await mkfifo.WaitForExitAsync();
+            mkfifo.ExitCode.ShouldBe(0);
+        }
+        else
+        {
+            File.CreateSymbolicLink(OriginalPath, target);
+        }
+
+        // A blocking open of a FIFO without a writer would never return.
+        var error = await Should.ThrowAsync<InvalidDataException>(
+            Task.Run(() => fence.Open(OriginalPath).Dispose()).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        error.Message.ShouldContain("not a regular file");
+        IngestionFailure.Classify(error).ShouldBe(IngestionFailureKind.Permanent);
     }
 
     [Fact]

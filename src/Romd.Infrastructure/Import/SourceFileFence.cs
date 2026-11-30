@@ -8,15 +8,17 @@ namespace Romd.Infrastructure.Import;
 public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Staged)
 {
     /// <summary>
-    ///     Opens the original for reading. A missing or unreadable file fails its item; a missing import
-    ///     root is retryable I/O, so an unmounted share defers the job instead of failing every item.
+    ///     Opens the original for reading. A missing or unreadable file fails its item, and so does
+    ///     anything but a regular file: a symbolic link is never followed and a FIFO or device is
+    ///     rejected without waiting on it. A missing import root is retryable I/O, so an unmounted
+    ///     share defers the job instead of failing every item.
     /// </summary>
     public Stream Open(string path)
     {
         FileStream stream;
         try
         {
-            stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            stream = SourceFileIdentity.OpenRegularFile(path);
         }
         catch (Exception error) when (RootUnavailable(error))
         {

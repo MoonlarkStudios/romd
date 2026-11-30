@@ -267,7 +267,9 @@ max(1 GiB, 10%) headroom; this pool and extraction keep their own space checks.
 An archive named like a folder that is read in place extracts into a
 `.extracted` directory, so each workspace-relative path still names one file.
 
-Reads in place are fenced. Opening an original compares it with the recorded
+Reads in place are fenced. Staging and ingestion accept only a regular file: a
+symbolic link is never followed, and a FIFO or device is rejected without
+waiting on it. Opening an original compares it with the recorded
 identity, and a read past the recorded size fails. Each time a reader reaches the
 end, including a reader that rewinds such as CUE descriptor intake, the path is
 measured again and must still name the unchanged file that was opened. Inode and

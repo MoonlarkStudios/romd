@@ -344,6 +344,52 @@ public sealed partial class UploadCapacityRecoveryTests
         (await File.ReadAllBytesAsync(unreadable)).ShouldBe(new byte[] { 1 });
     }
 
+    [Fact]
+    public async Task PathImport_CopyMode_UnsupportedArchiveGoneBeforeIngest_FailsOnlyItsItem()
+    {
+        var (job, source) = await StagedInPlaceAsync(("a.rom", [1], FileType.Rom), ("game.rar", [2, 2], FileType.Archive));
+        File.Delete(Path.Combine(source, "game.rar"));
+
+        await using (var host = Host())
+            await Runner(host).RunAsync(job.Id, "unsupported-archive-gone", default);
+
+        _attempts.ShouldBe(["a.rom"]);
+        await using var observed = _database.CreateContext();
+        (await observed.Set<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("CompletedWithErrors");
+        var archive = await observed.JobItems.SingleAsync(item => item.FileName == "game.rar");
+        ((JobItemOutcome)archive.Outcome).ShouldBe(JobItemOutcome.Failed);
+        archive.Reason.ShouldBe(JobItemReason.UnsupportedArchive);
+        archive.SizeBytes.ShouldBe(2);
+    }
+
+    /// <summary>
+    ///     A copy-mode job past staging: every file is read in place from allowed/nas with the
+    ///     identity and classification its manifest records.
+    /// </summary>
+    private async Task<(UploadJob Job, string Source)> StagedInPlaceAsync(params (string Name, byte[] Bytes, FileType Type)[] files)
+    {
+        string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
+        string source = Directory.CreateDirectory(Path.Combine(allowed, "nas")).FullName;
+        foreach (var (name, bytes, _) in files)
+            await File.WriteAllBytesAsync(Path.Combine(source, name), bytes);
+        var job = UploadJob.Create("nas/", createdAt: _clock.GetUtcNow());
+        job.SetMaxParallelRoms(1);
+        job.SetImportSource(source, move: false);
+        Directory.CreateDirectory(Workspace(job));
+        await using (var db = _database.CreateContext())
+        await using (var acceptance = await new EfUnitOfWork(db).BeginTransactionAsync())
+        {
+            await new UploadJobRepository(db, _clock).AddStagedAsync(job);
+            await acceptance.CommitAsync();
+        }
+        CompleteWorkerCopy(job);
+        await using (var db = _database.CreateContext())
+            await new UploadJobRepository(db, _clock).CommitCheckpointAsync(db, job);
+        await ImportManifest.WriteAsync(ImportManifest.PathFor(_root, job.Id), new(ImportManifest.CurrentVersion, allowed, "nas",
+            false, files.Select(file => SourceEntry(allowed, "nas/" + file.Name, file.Name, file.Type)).ToList()), default);
+        return (job, source);
+    }
+
     /// <summary>Removes every permission; false where that leaves the file readable (root).</summary>
     [UnsupportedOSPlatform("windows")]
     private static bool TryMakeUnreadable(string path)
@@ -361,14 +407,15 @@ public sealed partial class UploadCapacityRecoveryTests
         return false;
     }
 
-    private static ImportManifestEntry SourceEntry(string allowedRoot, string sourceRelative, string workspaceRelative)
+    private static ImportManifestEntry SourceEntry(
+        string allowedRoot, string sourceRelative, string workspaceRelative, FileType classification = FileType.Rom)
     {
         var identity = SourceFileIdentity.Of(Path.Combine(allowedRoot, sourceRelative));
         return new(sourceRelative, workspaceRelative, identity.SizeBytes, identity.LastWriteTimeUtc)
         {
             Kind = ImportManifestEntryKind.Source,
             Identity = identity,
-            Classification = FileType.Rom
+            Classification = classification
         };
     }
 

@@ -180,7 +180,8 @@ internal static class PathImportFiles
     {
         try
         {
-            var identity = SourceFileIdentity.Of(file.AbsolutePath);
+            // A FIFO or device would block the open, and neither is a source file.
+            var identity = SourceFileIdentity.OfRegularFile(file.AbsolutePath);
             if (plan.VerifyFileVersions && (identity.SizeBytes != file.SizeBytes || identity.LastWriteTimeUtc != file.LastWriteTimeUtc))
                 throw new IOException("The source file changed after the folder was checked.");
             FileClassification classification;
@@ -197,7 +198,7 @@ internal static class PathImportFiles
                 Classification = classification.Type
             };
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             recordIssue(new(file.AbsolutePath, $"Failed to read the source file: {ex.Message}", clock.GetUtcNow()));
             return null;

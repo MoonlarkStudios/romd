@@ -471,10 +471,11 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 try
                 { job.SetCurrentItem(rom.RelativePath); }
                 finally { progressGate.Release(); }
+                // An unsupported archive read in place is never opened again; its staged size stands.
                 var result = unsupportedArchives.Contains(rom.Path)
                     ? new RomProcessingResult(RomIngestOutcome.Failed,
                         ImportErrors.UnsupportedArchive(rom.RelativePath).Description,
-                        new FileInfo(rom.Path).Length, Reason: JobItemReason.UnsupportedArchive)
+                        rom.Source?.Staged.SizeBytes ?? new FileInfo(rom.Path).Length, Reason: JobItemReason.UnsupportedArchive)
                     : await _romProcessor.ProcessAsync(
                     rom.Path, allowUnidentified, job.ArchiveOnly, innerCt, job.TrackedOnly,
                     new UploadItemContext(job.Id, rom.RelativePath), rom.Source);

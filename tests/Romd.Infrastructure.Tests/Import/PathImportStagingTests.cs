@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ErrorOr;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -191,6 +192,29 @@ public sealed class PathImportStagingTests : IDisposable
         manifest.Entries.Single(entry => entry.Kind == ImportManifestEntryKind.Workspace)
             .ShouldSatisfyAllConditions(entry => entry.Identity.ShouldBeNull(), entry => entry.Classification.ShouldBeNull());
         AssertOriginals();
+    }
+
+    [Fact]
+    public async Task Stage_CopyMode_FifoInSource_IsRecordedWithoutBlocking()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        using (var mkfifo = Process.Start("mkfifo", Path.Combine(SourceRoot, "pipe.rom")).ShouldNotBeNull())
+        {
+            await mkfifo.WaitForExitAsync();
+            mkfifo.ExitCode.ShouldBe(0);
+        }
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+
+        // A blocking open of a FIFO without a writer would never return.
+        var result = await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default).WaitAsync(TimeSpan.FromSeconds(10));
+
+        var issue = result.Value.Issues.ShouldHaveSingleItem();
+        issue.Item.ShouldBe(Path.Combine(SourceRoot, "pipe.rom"));
+        issue.Message.ShouldContain("not a regular file");
+        var manifest = (await ImportManifest.ReadAsync(ImportManifest.PathFor(DataRoot, job.Id), default)).ShouldNotBeNull();
+        manifest.Entries.Select(entry => entry.WorkspaceRelativePath).ShouldBe(["bad.rom", "good.rom"], ignoreOrder: true);
     }
 
     [Fact]
