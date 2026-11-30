@@ -269,9 +269,12 @@ disk and renames it into place. Only then does it append the original's
 identity to a copy journal beside the workspace (`{jobId}.copies.json`), so a
 killed worker loses at most the copy in flight. A redelivered attempt, or the
 retry after an I/O fault, keeps a copy only when the journal records it and the
-original's identity still matches in every field. A copy whose original
-changed, even by a same-size rewrite that restored its mtime, or one renamed
-into place but never recorded, is copied again. Where the platform reports no
+original's identity still matches in every field. Staging checks that identity
+again just before it adopts the copy, after reporting progress for the file,
+because the original can change while earlier files are staged. A copy whose
+original changed, even by a same-size rewrite that restored its mtime, or one
+renamed into place but never recorded, is copied again; for a saved selection,
+an original that no longer has the selected size and mtime fails its item. Where the platform reports no
 inode or change time, every copy is made again. Before copying, staging removes
 partial copies, unrecorded copies and any file, folder or link the plan does
 not include, such as an earlier attempt's extraction output, without following

@@ -541,26 +541,40 @@ public sealed class PathImportStagingTests : IDisposable
         var (job, lease) = await AcceptedAsync(move: false);
         await using var _ = lease;
         (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
-        var copied = SourceFileIdentity.Of(archive);
-        byte[] rewritten = File.ReadAllBytes(archive);
-        rewritten[^1] ^= 0xFF;
-        File.WriteAllBytes(archive, rewritten);
-        File.SetLastWriteTimeUtc(archive, copied.LastWriteTimeUtc);
-        // Only change time shows the rewrite; wait out a coarse filesystem clock tick if it hides it.
-        var clock = Stopwatch.StartNew();
-        while (copied.ChangeTimeNanoseconds is not null && SourceFileIdentity.Of(archive).ChangeTimeNanoseconds == copied.ChangeTimeNanoseconds &&
-            clock.Elapsed < TimeSpan.FromSeconds(5))
-            File.SetLastWriteTimeUtc(archive, copied.LastWriteTimeUtc);
-        var current = SourceFileIdentity.Of(archive);
-        (current.SizeBytes, current.LastWriteTimeUtc, current.Inode).ShouldBe((copied.SizeBytes, copied.LastWriteTimeUtc, copied.Inode));
-        if (copied.ChangeTimeNanoseconds is not null)
-            current.ChangeTimeNanoseconds.ShouldNotBe(copied.ChangeTimeNanoseconds);
+        byte[] rewritten = RewriteKeepingSizeAndMtime(archive);
         files.Streams.Clear();
 
         (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
 
         TargetsWritten().ShouldBe(["game.zip"]);
         File.ReadAllBytes(Path.Combine(Workspace(job.Id), "game.zip")).ShouldBe(rewritten);
+    }
+
+    [Fact]
+    public async Task Stage_SourceRewrittenDuringRedeliveryProgress_CopiesTheNewBytesInsteadOfAdoptingTheKeptCopy()
+    {
+        if (!TracksChanges)
+            return; // Without change time no copy is kept to adopt.
+        var (job, lease) = await AcceptedAsync(move: true);
+        await using var _ = lease;
+        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+        files.Streams.Clear();
+        string good = Path.Combine(SourceRoot, "good.rom");
+        byte[]? rewritten = null;
+
+        // Pruning kept the copy; the rewrite lands after it, while progress reports the file.
+        var redelivered = await Staging().StageAsync(job, Workspace(job.Id), (path, _) =>
+        {
+            if (path == "good.rom")
+                rewritten = RewriteKeepingSizeAndMtime(good);
+            return Task.CompletedTask;
+        }, default);
+
+        redelivered.Value.Issues.ShouldBeEmpty();
+        TargetsWritten().ShouldBe(["good.rom"]);
+        File.ReadAllBytes(Path.Combine(Workspace(job.Id), "good.rom")).ShouldBe(rewritten.ShouldNotBeNull());
+        await AssertManifestEntriesAsync(job.Id, "bad.rom", "good.rom");
+        (await PathImportCopyJournal.ReadAsync(Workspace(job.Id), default))["good.rom"].Identity.ShouldBe(SourceFileIdentity.Of(good));
     }
 
     [Fact]
@@ -733,6 +747,29 @@ public sealed class PathImportStagingTests : IDisposable
 
     private List<string> WorkspaceFiles(Guid id) => Directory.GetFiles(Workspace(id), "*", SearchOption.AllDirectories)
         .Select(path => Path.GetRelativePath(Workspace(id), path)).ToList();
+
+    /// <summary>
+    ///     Rewrites a file in place with different bytes of the same length and restores its mtime,
+    ///     so only its change time shows the rewrite.
+    /// </summary>
+    private static byte[] RewriteKeepingSizeAndMtime(string path)
+    {
+        var before = SourceFileIdentity.Of(path);
+        byte[] rewritten = File.ReadAllBytes(path);
+        rewritten[^1] ^= 0xFF;
+        File.WriteAllBytes(path, rewritten);
+        File.SetLastWriteTimeUtc(path, before.LastWriteTimeUtc);
+        // Wait out a coarse filesystem clock tick if it hides the rewrite from change time.
+        var clock = Stopwatch.StartNew();
+        while (before.ChangeTimeNanoseconds is not null && SourceFileIdentity.Of(path).ChangeTimeNanoseconds == before.ChangeTimeNanoseconds &&
+            clock.Elapsed < TimeSpan.FromSeconds(5))
+            File.SetLastWriteTimeUtc(path, before.LastWriteTimeUtc);
+        var current = SourceFileIdentity.Of(path);
+        (current.SizeBytes, current.LastWriteTimeUtc, current.Inode).ShouldBe((before.SizeBytes, before.LastWriteTimeUtc, before.Inode));
+        if (before.ChangeTimeNanoseconds is not null)
+            current.ChangeTimeNanoseconds.ShouldNotBe(before.ChangeTimeNanoseconds);
+        return rewritten;
+    }
 
     private static void WriteArchive(string path, byte[] member)
     {

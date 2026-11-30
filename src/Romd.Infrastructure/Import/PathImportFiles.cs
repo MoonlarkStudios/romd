@@ -186,9 +186,15 @@ internal static class PathImportFiles
         if (copy.SourceRelativePath != ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath)) ||
             target.Length != copy.Identity.SizeBytes || plan.VerifyFileVersions && !MatchesVersion(copy.Identity, file))
             return false;
+        return SourceUnchanged(copy.Identity, file.AbsolutePath);
+    }
+
+    /// <summary>Whether the source still has the recorded identity in every field; a source that cannot be measured has not.</summary>
+    private static bool SourceUnchanged(SourceFileIdentity recorded, string sourcePath)
+    {
         try
         {
-            return PathImportCopyJournal.StillMatches(copy.Identity, SourceFileIdentity.OfRegularFile(file.AbsolutePath));
+            return PathImportCopyJournal.StillMatches(recorded, SourceFileIdentity.OfRegularFile(sourcePath));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -200,7 +206,8 @@ internal static class PathImportFiles
     ///     Copies or records each file. Staging that reads any file in place measures the source
     ///     folder before it copies or records anything, so it can detect a replacement even before
     ///     the first original is opened. Staging that only copies never measures the folder. A copy
-    ///     the journal kept is reused without reading its source again.
+    ///     the journal kept is reused without reading its source again once, after progress for that
+    ///     file, the source's full identity is checked again; one whose source changed is copied anew.
     /// </summary>
     internal static async Task<StagedEntries> PopulateAsync(
         InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, IFileClassifier classifier,
@@ -238,8 +245,14 @@ internal static class PathImportFiles
             string sourcePath = ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath));
             if (copies.Find(workspacePath) is { } kept)
             {
-                copied.Add(new ImportManifestEntry(sourcePath, workspacePath, kept.Identity.SizeBytes, kept.Identity.LastWriteTimeUtc));
-                continue;
+                // Time has passed since pruning checked the source. A copy of an older version is
+                // discarded and the file is copied, or refused, like one that was never copied.
+                if (SourceUnchanged(kept.Identity, file.AbsolutePath))
+                {
+                    copied.Add(new ImportManifestEntry(sourcePath, workspacePath, kept.Identity.SizeBytes, kept.Identity.LastWriteTimeUtc));
+                    continue;
+                }
+                File.Delete(targetPath);
             }
             string partialPath = targetPath + PartialCopySuffix;
             try
