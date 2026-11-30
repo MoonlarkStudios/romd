@@ -1012,8 +1012,10 @@ public static class RomdHostRegistrationExtensions
             options.WorkerCount = 1;
         });
 
-        // Interactive lane: single-title enrichment and artwork import, so a curator's job never waits
-        // for a bulk run. Single-title jobs already coalesce per title; add workers only for measured queueing.
+        // Interactive lane: single-title enrichment and artwork import, so a curator's job does not queue behind
+        // a bulk run. It can still wait on the per-title enrichment lock and behind at most one bulk acquisition
+        // of the shared provider rate limiter. Single-title jobs already coalesce per title; add workers only for
+        // measured queueing.
         services.AddHangfireServer(options =>
         {
             options.ServerName = "enrichment-interactive-worker";
