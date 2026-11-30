@@ -26,6 +26,8 @@ jobs:
     outputs:
       chd: ${{ steps.scope.outputs.chd }}
       packaged: ${{ steps.scope.outputs.packaged }}
+      console: ${{ steps.scope.outputs.console }}
+      native: ${{ steps.scope.outputs.native }}
     env:
       ROMD_CI_EVENT: ${{ github.event_name }}
       ROMD_CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '0000000000000000000000000000000000000000' }}
@@ -54,7 +56,7 @@ jobs:
         run: .artifacts/ci-python/bin/python -B -W error -m unittest discover -s scripts/ci -p 'test_*.py'
       - name: Scan new commits for secrets
         run: python3 scripts/ci/secret_scan.py --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
-      - name: Select expensive drills
+      - name: Select drills and area jobs
         id: scope
         run: python3 scripts/ci/change_scope.py
       - name: Lint workflows
@@ -125,31 +127,47 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
+      # A deliberate no-op still completes successfully for the required CI gate.
+      - name: Verify console job selection
+        env:
+          SELECTED: ${{ needs.source-checks.outputs.console }}
+        run: |
+          case "$SELECTED" in
+            true|false) printf 'Selected: %s\n' "$SELECTED" ;;
+            *) exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ needs.source-checks.outputs.console == 'true' }}
         with:
           persist-credentials: false
       - name: Setup .NET
+        if: ${{ needs.source-checks.outputs.console == 'true' }}
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
       - name: Setup Node
+        if: ${{ needs.source-checks.outputs.console == 'true' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: "24.22.0"
       - name: Setup pinned Flutter
+        if: ${{ needs.source-checks.outputs.console == 'true' }}
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: '3.47.7'
           channel: stable
       - name: Restore committed console dependencies
+        if: ${{ needs.source-checks.outputs.console == 'true' }}
         working-directory: clients/romd_console
         run: |
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
       # The runner image has no ripgrep; the theme governance scripts need it.
       - name: Install ripgrep for the theme governance scripts
+        if: ${{ needs.source-checks.outputs.console == 'true' }}
         run: python3 scripts/ci/apt_install.py ripgrep
       - name: Run registered console analysis and complete tests
+        if: ${{ needs.source-checks.outputs.console == 'true' }}
         run: python3 scripts/validation/run.py --ci --job console --evidence-parent coverage/console
       - name: Retain console failure diagnostics
         if: ${{ failure() || cancelled() }}
@@ -279,7 +297,7 @@ jobs:
 
   # Supplies the backend jobs' native inputs without making them wait for native verification.
   # A pull request reuses the build main saved for identical inputs; main always builds, and
-  # the native job below builds and verifies independently on every run.
+  # the native job below builds and verifies independently whenever a native input changes.
   native-artifact:
     needs: source-checks
     name: Native / build for backend
@@ -368,23 +386,36 @@ jobs:
     timeout-minutes: 45
 
     steps:
+      # A deliberate no-op still completes successfully for the required CI gate.
+      - name: Verify native job selection
+        env:
+          SELECTED: ${{ needs.source-checks.outputs.native }}
+        run: |
+          case "$SELECTED" in
+            true|false) printf 'Selected: %s\n' "$SELECTED" ;;
+            *) exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ needs.source-checks.outputs.native == 'true' }}
         with:
           submodules: true
           fetch-depth: 0
           persist-credentials: false
 
       - name: Check the libchdr submodule against its pin
+        if: ${{ needs.source-checks.outputs.native == 'true' }}
         run: |
           test "$(git -C native/libchdr/upstream rev-parse HEAD)" = "$(jq -er .commit native/libchdr/libchdr.json)"
           ! git submodule status --recursive | grep -qE '^[-+U]'
 
       - name: Setup .NET
+        if: ${{ needs.source-checks.outputs.native == 'true' }}
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
 
       - name: Key the chdman build by MAME tarball SHA-256, recipe version, recipe sources and RID
+        if: ${{ needs.source-checks.outputs.native == 'true' }}
         id: chdman
         run: |
           sha="$(jq -er .sourceSha256 native/chdman/mame.json)"
@@ -394,6 +425,7 @@ jobs:
           echo "key=chdman-linux-x64-$sha-r$recipe-$sources" >> "$GITHUB_OUTPUT"
 
       - name: Restore chdman
+        if: ${{ needs.source-checks.outputs.native == 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: artifacts/tools/chdman/linux-x64
@@ -402,6 +434,7 @@ jobs:
       # libchdr and chdman build in the Dockerfile's AlmaLinux stages (glibc <= 2.31);
       # fixtures and the ClangSharp drift check run on the runner.
       - name: Build native code, fixtures and the drift check
+        if: ${{ needs.source-checks.outputs.native == 'true' }}
         run: scripts/native/build.sh test-inputs
 
       - name: Keep generation output for drift diagnosis
@@ -414,6 +447,7 @@ jobs:
           retention-days: 5
 
       - name: Run registered native tests
+        if: ${{ needs.source-checks.outputs.native == 'true' }}
         run: python3 scripts/validation/run.py --ci --job native --evidence-parent coverage/native
 
   integration:

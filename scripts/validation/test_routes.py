@@ -112,6 +112,20 @@ class RouteTests(unittest.TestCase):
             errors = self.errors(workflow=workflow.replace(condition, other))
             self.assertTrue(any('deployment.packaged-rehearsal: required CI' in e for e in errors))
 
+    def test_console_and_native_checks_accept_only_their_exact_scope_condition(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        for job, check in (('console', 'console.tests'), ('native', 'backend.libchdr')):
+            condition = "${{ needs.source-checks.outputs.%s == 'true' }}" % job
+            route = f'        if: {condition}\n        run: python3 scripts/validation/run.py --ci --job {job} '
+            self.assertIn(route, workflow)
+            self.assertFalse(any(e.startswith(check) for e in self.errors(workflow=workflow)))
+            other = 'native' if job == 'console' else 'console'
+            for replacement in ('${{ false }}', condition.replace(job, other), condition.replace('==', '!=')):
+                errors = self.errors(workflow=workflow.replace(route, route.replace(condition, replacement)))
+                self.assertTrue(any(f'{check}: required CI' in e for e in errors), replacement)
+            errors = self.errors(workflow=workflow.replace(f'  {job}:\n', f'  {job}:\n    if: {condition}\n'))
+            self.assertTrue(any(f'{check}: required CI' in e for e in errors))
+
     def test_inventory_short_circuit_and_skipped_workflows_do_not_count(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
         route = 'python3 scripts/validation/run.py --ci --job backend'
