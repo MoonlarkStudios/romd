@@ -48,12 +48,14 @@ public sealed class FreshBaselineSchemaTests
             "20261126042256_SystemControllerArtwork",
             "20261127024621_PlayLaterEntries",
             "20261128152745_ProfileAppearance",
-            "20261128200000_RomLookupIndexes"
+            "20261128200000_RomLookupIndexes",
+            "20261130030920_BulkEnrichmentUnresolvedTitles",
+            "20261130120000_MediaFactRepresentationIndexes"
         ]);
         (await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
         db.Database.HasPendingModelChanges().ShouldBeFalse();
-        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(99);
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(99);
+        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(101);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(101);
         (await new Romd.Persistence.Identity.SignInMessageReader(db).GetMessageAsync(default)).ShouldBeEmpty();
         (await db.Database.SqlQueryRaw<string>("""
             SELECT c.relname AS "Value" FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -87,7 +89,9 @@ public sealed class FreshBaselineSchemaTests
             "20261126042256_SystemControllerArtwork",
             "20261127024621_PlayLaterEntries",
             "20261128152745_ProfileAppearance",
-            "20261128200000_RomLookupIndexes"
+            "20261128200000_RomLookupIndexes",
+            "20261130030920_BulkEnrichmentUnresolvedTitles",
+            "20261130120000_MediaFactRepresentationIndexes"
         ]);
 
         await database.ProvisionAsync();
@@ -103,7 +107,7 @@ public sealed class FreshBaselineSchemaTests
         system.ConsoleArtworkOverrideHash.ShouldBeNull();
         system.BaseControllerArtworkHash.ShouldBeNull();
         system.ControllerArtworkOverrideHash.ShouldBeNull();
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(99);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(101);
     }
 
     [Fact]
@@ -153,6 +157,37 @@ public sealed class FreshBaselineSchemaTests
             .ShouldContain("IX_Roms_PreferredOutputId");
         (await ExplainWithoutSequentialScansAsync(db, """SELECT "Id" FROM romd."RepresentationOutputs" WHERE "RomId" = 1"""))
             .ShouldContain("IX_RepresentationOutputs_RomId");
+    }
+
+    [Fact]
+    public async Task Provision_ExistingBulkEnrichmentUnresolvedTitles_AddsNonUniqueRepresentationIndexesUsedByMediaFactReads()
+    {
+        await using var database = PostgreSqlTestDatabase.CreateEmpty();
+        await using var db = database.CreateContext();
+        await db.Database.GetService<IMigrator>().MigrateAsync("20261130030920_BulkEnrichmentUnresolvedTitles");
+
+        await database.ProvisionAsync();
+
+        string[] indexes = await db.Database.SqlQueryRaw<string>("""
+            SELECT indexdef AS "Value" FROM pg_indexes
+            WHERE schemaname = 'romd' AND indexname IN ('IX_Verifications_RepresentationId', 'IX_VerificationOutputs_RepresentationId',
+                'IX_RepresentationCreations_RepresentationId', 'IX_CdEncodingObservations_RepresentationId')
+            ORDER BY indexname
+            """).ToArrayAsync();
+        indexes.ShouldBe([
+            """CREATE INDEX "IX_CdEncodingObservations_RepresentationId" ON romd."CdEncodingObservations" USING btree ("RepresentationId")""",
+            """CREATE INDEX "IX_RepresentationCreations_RepresentationId" ON romd."RepresentationCreations" USING btree ("RepresentationId")""",
+            """CREATE INDEX "IX_VerificationOutputs_RepresentationId" ON romd."VerificationOutputs" USING btree ("RepresentationId")""",
+            """CREATE INDEX "IX_Verifications_RepresentationId" ON romd."Verifications" USING btree ("RepresentationId")"""
+        ]);
+        (await ExplainWithoutSequentialScansAsync(db, """SELECT * FROM romd."Verifications" WHERE "RepresentationId" = ANY ('{1}'::integer[]) ORDER BY "ObservedAtUtcTicks","Id" """))
+            .ShouldContain("IX_Verifications_RepresentationId");
+        (await ExplainWithoutSequentialScansAsync(db, """SELECT * FROM romd."VerificationOutputs" WHERE "RepresentationId" = ANY ('{1}'::integer[])"""))
+            .ShouldContain("IX_VerificationOutputs_RepresentationId");
+        (await ExplainWithoutSequentialScansAsync(db, """SELECT * FROM romd."RepresentationCreations" WHERE "RepresentationId" = ANY ('{1}'::integer[]) ORDER BY "ComparedAtUtcTicks","Id" """))
+            .ShouldContain("IX_RepresentationCreations_RepresentationId");
+        (await ExplainWithoutSequentialScansAsync(db, """SELECT * FROM romd."CdEncodingObservations" WHERE "RepresentationId" = ANY ('{1}'::integer[])"""))
+            .ShouldContain("IX_CdEncodingObservations_RepresentationId");
     }
 
     private static async Task<string> ExplainWithoutSequentialScansAsync(RomdDbContext db, string query)

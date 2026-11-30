@@ -3,12 +3,20 @@ using System.IO.Abstractions;
 using System.Runtime.ExceptionServices;
 using ErrorOr;
 using Microsoft.Extensions.Logging;
+using Romd.Admin.Application.Ingestion.Classification;
+using Romd.Admin.Application.Ingestion.Extraction;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Preparation;
 using Romd.Domain.Jobs;
 using Romd.Infrastructure.Jobs;
 
 namespace Romd.Infrastructure.Import;
+
+/// <summary>
+///     The entries staging admitted, and the import folder's identity measured before staging began
+///     (null when the import reads nothing in place).
+/// </summary>
+internal sealed record StagedEntries(List<ImportManifestEntry> Entries, SourceRootIdentity? Root);
 
 internal sealed record InspectedPathImport(
     string DataDirectory, string RequestedPath, string AllowedRoot, ImmutableArray<ImportFile> Files, PathImportFacts Facts,
@@ -17,13 +25,19 @@ internal sealed record InspectedPathImport(
 /// <summary>
 ///     Shared source inspection and copying; it never saves jobs or deletes source originals.
 ///     Admin acceptance inspects; the worker's <see cref="PathImportStaging" /> inspects again and copies.
+///     Move mode copies every file. Copy mode copies only archives, decided by filename, and
+///     ingestion reads every other file in place from the source.
 /// </summary>
 internal static class PathImportFiles
 {
     internal const string TargetCleanupFailureKey = "Romd.PathImport.TargetCleanupFailure";
 
+    internal static bool CopiesIntoWorkspace(ImportFile file, bool move, IArchiveExtractorResolver archives) =>
+        move || archives.IsArchive(Path.GetFileName(file.AbsolutePath));
+
     internal static ErrorOr<InspectedPathImport> Inspect(
-        string dataDirectory, string sourcePath, IPathValidator validator, IFileSystem fileSystem, CancellationToken ct)
+        string dataDirectory, string sourcePath, bool move, IArchiveExtractorResolver archives, IPathValidator validator,
+        IFileSystem fileSystem, CancellationToken ct, bool deferOfflineSource = false)
     {
         var rootValidation = validator.ValidateImportRoot(sourcePath);
         if (rootValidation.IsError)
@@ -34,10 +48,16 @@ internal static class PathImportFiles
             return enumeration.Errors;
         var (files, skipped) = enumeration.Value;
         if (files.Count == 0)
+        {
+            // Before staging has an identity for the source, an empty directory can be an uncovered mount point.
+            if (deferOfflineSource && SourceFileFence.IsMissingOrEmpty(sourceRoot))
+                throw SourceFileFence.Unavailable();
             return ImportErrors.NoFilesFound(sourcePath);
+        }
         if (files.Any(file => file.RelativePath.Length > JobItem.MaxFileNameLength))
             return Error.Validation("Import.PathTooLong", "Upload relative paths must fit the 1000-character outcome journal.");
-        var preflight = CheckCapacity(dataDirectory, fileSystem, files.Count, files.Sum(file => file.SizeBytes));
+        var preflight = CheckCapacity(dataDirectory, fileSystem, files.Count,
+            files.Where(file => CopiesIntoWorkspace(file, move, archives)).Sum(file => file.SizeBytes));
         if (preflight.IsError)
             return preflight.Errors;
         return new InspectedPathImport(Path.GetFullPath(dataDirectory), sourcePath, rootValidation.Value, files.ToImmutableArray(),
@@ -91,13 +111,22 @@ internal static class PathImportFiles
         return ImportPreflight.Validate(count, bytes, fileSystem.DriveInfo.New(jobs).AvailableFreeSpace);
     }
 
-    internal static async Task<List<ImportManifestEntry>> PopulateAsync(
-        InspectedPathImport plan, Guid jobId, IPathValidator validator, IFileSystem fileSystem, TimeProvider clock,
-        Action<ImportCopyIssue> recordIssue, CancellationToken ct, Func<ImportFile, CancellationToken, Task>? beforeCopy = null)
+    /// <summary>
+    ///     Copies or records each file. Staging that reads any file in place measures the source
+    ///     folder before it copies or records anything, so it can detect a replacement even before
+    ///     the first original is opened. Staging that only copies never measures the folder.
+    /// </summary>
+    internal static async Task<StagedEntries> PopulateAsync(
+        InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, IFileClassifier classifier,
+        IPathValidator validator, IFileSystem fileSystem, TimeProvider clock, Action<ImportCopyIssue> recordIssue,
+        Func<SourceRootIdentity, SourceRootIdentity> measuredRoot, CancellationToken ct,
+        Func<ImportFile, CancellationToken, Task>? beforeCopy = null, Action<string>? beforeSourceOpen = null)
     {
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
         Directory.CreateDirectory(workDirectory);
         var copied = new List<ImportManifestEntry>(plan.Files.Length);
+        bool readsInPlace = plan.Files.Any(file => !CopiesIntoWorkspace(file, move, archives));
+        SourceRootIdentity? root = readsInPlace ? MeasureRoot(plan, measuredRoot) : null;
         foreach (var file in plan.Files)
         {
             ct.ThrowIfCancellationRequested();
@@ -109,6 +138,12 @@ internal static class PathImportFiles
             }
             if (beforeCopy is not null)
                 await beforeCopy(file, ct);
+            if (!CopiesIntoWorkspace(file, move, archives))
+            {
+                if (await ReadInPlaceAsync(plan, file, classifier, fileSystem, recordIssue, clock, beforeSourceOpen, ct) is { } source)
+                    copied.Add(source);
+                continue;
+            }
             string targetPath = Path.Combine(workDirectory, file.RelativePath);
             try
             {
@@ -149,7 +184,51 @@ internal static class PathImportFiles
                 recordIssue(new(file.AbsolutePath, $"Failed to copy into workspace: {ex.Message}", clock.GetUtcNow()));
             }
         }
-        return copied;
+        return new StagedEntries(copied, root);
+    }
+
+    /// <summary>
+    ///     Records the source's full identity and classification; ingestion reads it in place behind
+    ///     that fence and never re-reads it to classify. Reading it proves it is readable, so an
+    ///     unreadable file is a staging issue like a failed copy. It is opened the way the fence opens
+    ///     it, so a FIFO, device or symbolic link swapped in after the check is refused without
+    ///     blocking. The open handle must hold the recorded file before and after the read, and the
+    ///     path must still name it, so the classification read exactly the recorded file.
+    /// </summary>
+    private static async Task<ImportManifestEntry?> ReadInPlaceAsync(InspectedPathImport plan, ImportFile file,
+        IFileClassifier classifier, IFileSystem fileSystem, Action<ImportCopyIssue> recordIssue, TimeProvider clock,
+        Action<string>? beforeSourceOpen, CancellationToken ct)
+    {
+        try
+        {
+            var identity = SourceFileIdentity.OfRegularFile(file.AbsolutePath);
+            beforeSourceOpen?.Invoke(file.AbsolutePath);
+            await using var opened = SourceFileIdentity.OpenRegularFile(file.AbsolutePath);
+            if (SourceFileIdentity.Of(opened.SafeFileHandle) != identity)
+                return Failed("The source file changed after it was checked.");
+            await using var read = fileSystem.FileStream.Wrap(opened);
+            var classification = await classifier.ClassifyAsync(read, Path.GetFileName(file.AbsolutePath), ct);
+            if (SourceFileIdentity.Of(opened.SafeFileHandle) != identity || SourceFileIdentity.Of(file.AbsolutePath) != identity)
+                return Failed("The source file changed while it was being staged.");
+            return new ImportManifestEntry(
+                ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath)),
+                ImportManifest.NormalizeRelativePath(file.RelativePath), identity.SizeBytes, identity.LastWriteTimeUtc)
+            {
+                Kind = ImportManifestEntryKind.Source,
+                Identity = identity,
+                Classification = classification.Type
+            };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return Failed(ex.Message);
+        }
+
+        ImportManifestEntry? Failed(string reason)
+        {
+            recordIssue(new(file.AbsolutePath, $"Failed to read the source file: {reason}", clock.GetUtcNow()));
+            return null;
+        }
     }
 
     private static bool MatchesVersion(FileInfo info, ImportFile file) =>
@@ -196,15 +275,37 @@ internal static class PathImportFiles
         }
     }
 
+    /// <summary>
+    ///     Writes the manifest after staging revalidates the source. Only manifests with reads in
+    ///     place record the source folder's identity.
+    /// </summary>
     internal static Task WriteManifestAsync(
-        InspectedPathImport plan, Guid jobId, bool move, bool serverFolder, List<ImportManifestEntry> copied, CancellationToken ct)
+        InspectedPathImport plan, Guid jobId, bool move, bool serverFolder, List<ImportManifestEntry> entries,
+        SourceRootIdentity? sourceRoot, CancellationToken ct)
     {
         var manifest = new ImportManifest(ImportManifest.CurrentVersion, plan.AllowedRoot,
-            ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, plan.Facts.SourceRoot)), move, copied)
+            ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, plan.Facts.SourceRoot)), move, entries)
         {
-            ServerFolder = serverFolder
+            ServerFolder = serverFolder,
+            StagedRoot = sourceRoot
         };
         return ImportManifest.WriteAsync(ImportManifest.PathFor(plan.DataDirectory, jobId), manifest, ct);
+    }
+
+    /// <summary>
+    ///     Measures the import folder. One that is gone reports the folder as unavailable, as the
+    ///     delivery fence does, and stays retryable I/O so the job defers.
+    /// </summary>
+    internal static SourceRootIdentity MeasureRoot(InspectedPathImport plan, Func<SourceRootIdentity, SourceRootIdentity> measuredRoot)
+    {
+        try
+        {
+            return measuredRoot(SourceFileIdentity.DirectoryOf(plan.Facts.SourceRoot));
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw SourceFileFence.Unavailable(error);
+        }
     }
 
     internal static void DeleteWorkspaceAndManifest(string dataDirectory, Guid jobId, ILogger logger)

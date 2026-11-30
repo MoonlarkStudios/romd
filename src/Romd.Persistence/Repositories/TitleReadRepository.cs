@@ -65,18 +65,21 @@ public sealed class TitleReadRepository(RomdDbContext context)
     public async Task<IReadOnlyList<EnrichmentCandidate>> GetCandidatesAsync(
         int platformId,
         EnrichmentScope scope,
+        IReadOnlyCollection<int> heldTitleIds,
         CancellationToken cancellationToken = default)
     {
         string noneStatus = EnrichmentStatus.None.ToString();
         string pendingStatus = EnrichmentStatus.Pending.ToString();
         string lowConfidenceStatus = EnrichmentStatus.LowConfidence.ToString();
+        string failedStatus = EnrichmentStatus.Failed.ToString();
 
         var query = context.Titles
             .AsNoTracking()
             .Where(title => title.PlatformId == platformId
                 && (title.EnrichmentStatus == noneStatus
                     || title.EnrichmentStatus == pendingStatus
-                    || title.EnrichmentStatus == lowConfidenceStatus));
+                    || title.EnrichmentStatus == lowConfidenceStatus
+                    || heldTitleIds.Contains(title.Id)));
 
         if (scope == EnrichmentScope.Tracked)
         {
@@ -85,7 +88,8 @@ public sealed class TitleReadRepository(RomdDbContext context)
 
         return await query
             .OrderBy(title => title.Name)
-            .Select(title => new EnrichmentCandidate(title.Id, title.Name, title.HasLocalPayload))
+            .Select(title => new EnrichmentCandidate(title.Id, title.Name, title.HasLocalPayload, title.LastEnrichedAt,
+                title.EnrichmentStatus == failedStatus))
             .ToListAsync(cancellationToken);
     }
 

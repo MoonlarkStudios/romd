@@ -8,6 +8,7 @@ public sealed class BulkEnrichmentJobEntity : JobEntity
 {
     public string? ArtworkTitleIdsJson { get; set; }
     public string? ArtworkOutcomesJson { get; set; }
+    public string? UnresolvedTitleIdsJson { get; set; }
     public string Scope { get; set; } = EnrichmentScope.Tracked.ToString();
     public int TotalTitles { get; set; }
     public int ProcessedCount { get; set; }
@@ -63,7 +64,8 @@ public sealed class BulkEnrichmentJobEntity : JobEntity
             archivedAt: ArchivedAt,
             createdByUserId: CreatedByUserId,
             artworkTitleIds: ArtworkTitleIdsJson is null ? null : JsonSerializer.Deserialize<int[]>(ArtworkTitleIdsJson),
-            artworkOutcomes: ArtworkOutcomesJson is null ? null : JsonSerializer.Deserialize<Dictionary<string, int>>(ArtworkOutcomesJson)));
+            artworkOutcomes: ArtworkOutcomesJson is null ? null : JsonSerializer.Deserialize<Dictionary<string, int>>(ArtworkOutcomesJson),
+            unresolvedTitleIds: UnresolvedTitleIdsJson is null ? null : JsonSerializer.Deserialize<int[]>(UnresolvedTitleIdsJson)));
     }
 
     public static BulkEnrichmentJobEntity FromDomain(BulkEnrichmentJob domain, DateTimeOffset? updatedAt = null)
@@ -73,6 +75,7 @@ public sealed class BulkEnrichmentJobEntity : JobEntity
             Id = domain.Id,
             ArtworkTitleIdsJson = domain.ArtworkTitleIds is null ? null : JsonSerializer.Serialize(domain.ArtworkTitleIds),
             ArtworkOutcomesJson = JsonSerializer.Serialize(domain.ArtworkOutcomes),
+            UnresolvedTitleIdsJson = JsonSerializer.Serialize(domain.UnresolvedTitleIds),
             CorrelationId = domain.CorrelationId,
             SourceFilename = domain.SourceFilename,
             PlatformId = domain.PlatformId,

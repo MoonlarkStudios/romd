@@ -232,7 +232,11 @@ stores account-owned title bookmarks. Migration `20261128152745_ProfileAppearanc
 adds the profile catalog, server defaults, and account-owned appearance.
 The additive `20261128200000_RomLookupIndexes` migration indexes ROM SHA-1
 lookups and logical ROM references on the SQL-owned media tables; SHA-1 stays
-non-unique. Current readiness is version 99.
+non-unique. The additive `20261130030920_BulkEnrichmentUnresolvedTitles` migration
+records the titles a deferred bulk enrichment run left unresolved. The additive
+`20261130120000_MediaFactRepresentationIndexes` migration indexes the
+representation references that media fact reads filter on. Current readiness is
+version 101.
 The SQL resources executed by the baseline are immutable and SHA-256 pinned by
 `FreshMediaBaselineResourceTests`;
 subsequent schema changes require a new migration. `RuntimeFactGrants.sql` is

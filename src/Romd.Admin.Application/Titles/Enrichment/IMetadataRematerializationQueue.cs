@@ -12,4 +12,7 @@ public interface IMetadataRematerializationQueue
     Task AcknowledgeAsync(Guid requestId, CancellationToken ct = default);
 
     Task RetryAsync(Guid requestId, DateTimeOffset retryAt, CancellationToken ct = default);
+
+    /// <summary>Makes a request due again later without counting a failed attempt.</summary>
+    Task PostponeAsync(Guid requestId, DateTimeOffset retryAt, CancellationToken ct = default);
 }

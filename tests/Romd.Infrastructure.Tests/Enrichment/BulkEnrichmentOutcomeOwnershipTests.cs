@@ -307,12 +307,13 @@ public sealed class BulkEnrichmentOutcomeOwnershipTests
                         Substitute.For<IMaterializationDataProvider>(), Substitute.For<ICatalogProjectionService>(),
                         Substitute.For<IAdminEventOutbox>(), work, NullLogger<LibraryMaterializationService>.Instance);
                     return new BulkEnrichmentTitleProcessor(titles, titles, titles,
+                        new TitleEnrichmentLock(db, TimeProvider.System), new EnrichmentJobRepository(db, TimeProvider.System),
                         new PlatformRepository(db), Substitute.For<IFileStorageService>(), work, notifier, materialization, options,
                         NullLogger<BulkEnrichmentTitleProcessor>.Instance, artwork ?? Substitute.For<IAutomaticArtworkService>(), TimeProvider.System);
                 }).BuildServiceProvider();
             var parent = database.CreateContext();
             var selection = Substitute.For<ITitleEnrichmentStatusReader>();
-            selection.GetCandidatesAsync(3, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+            selection.GetCandidatesAsync(3, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
                 .Returns(new[] { new EnrichmentCandidate(7, "Chrono", false) });
             var executor = new BulkEnrichmentJobExecutor(new TitleRepository(parent), selection, new PlatformRepository(parent),
                 new SingleResult(result, applyMetadata), Substitute.For<IStatsNotifier>(), options, NullLogger<BulkEnrichmentJobExecutor>.Instance,

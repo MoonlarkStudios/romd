@@ -858,6 +858,27 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         File.ReadAllBytes(Path.Combine(_workspace, "game.extracted-2", "foo.rom")).ShouldBe(archiveBytes);
     }
 
+    [Theory]
+    [InlineData("game/foo.rom", "game.extracted")]
+    [InlineData("game/deep/foo.rom", "game.extracted")]
+    [InlineData("game", "game.extracted")]
+    [InlineData("game.extracted/keep.rom", "game")]
+    [InlineData("other/foo.rom", "game")]
+    public async Task Extract_ArchiveNamedLikeASourceReadInPlace_ExtractsBesideIt(string sourcePath, string expected)
+    {
+        // Copy mode reads non-archives from the source, so game/foo.rom is a journal key with no
+        // workspace file. Extracting game.zip into game/ would give two inputs the same key.
+        var archiveBytes = IncompressibleBytes(2048, seed: 1);
+        WriteZip(Path.Combine(_workspace, "game.zip"), ("foo.rom", archiveBytes));
+
+        var published = await CreateStep().ExtractRecursivelyAsync(_workspace, CancellationToken.None,
+            recordArchiveRoots: true, sourcePaths: [sourcePath]);
+
+        published.ShouldHaveSingleItem().Value.ShouldBe(expected);
+        File.ReadAllBytes(Path.Combine(_workspace, expected, "foo.rom")).ShouldBe(archiveBytes);
+        Directory.EnumerateFileSystemEntries(_workspace).Select(Path.GetFileName).ShouldBe([expected]);
+    }
+
     [Fact]
     public async Task Extract_ArchiveWithinLimits_ExtractsAndRemovesArchive()
     {

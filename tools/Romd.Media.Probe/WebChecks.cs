@@ -231,14 +231,15 @@ internal static class WebChecks
         public MeasuredProbeContent Content = content;
         public ValueTask DisposeAsync() => _decoder.DisposeAsync();
         public int Opened;
-        public async Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default)
+        public async Task<Stream?> OpenAsync(ConsumerVfsFile file, CancellationToken ct = default,
+            RomReadDemand demand = RomReadDemand.Interactive)
         {
             Interlocked.Increment(ref Opened);
             var catalog = Substitute.For<IRomContentCatalog>();
             catalog.FindAsync(file.Sha256, Arg.Any<CancellationToken>()).Returns(
                 file.RelativePath.EndsWith(".iso", StringComparison.Ordinal) ? Content.Logical : Content.Opaque);
             var reader = new RomContentReader(catalog, cas, _decoder, ProbeMediaFacts.ManagedAdmission);
-            return await new ConsumerVfsContentResolver(cas, reader).OpenAsync(file, ct);
+            return await new ConsumerVfsContentResolver(cas, reader).OpenAsync(file, ct, demand);
         }
     }
     private sealed class Layout : IVfsLayout

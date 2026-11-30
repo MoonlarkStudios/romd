@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Parse workflow security boundaries; actionlint checks expressions and shell."""
+from itertools import product
 from pathlib import Path
 import re
 import sys
 import yaml
+from network_probes import PROBES
 
 ROOT = Path(__file__).resolve().parents[2]
 NETWORK_SETUP = ('python3 scripts/ci/apt_install.py nginx\n'
@@ -99,7 +101,7 @@ def main():
               + gate_errors(path.read_text(), path.name) + environment_errors(path.read_text(), path.name)
               + release_gate_errors(path.read_text(), path.name) + early_errors(path.read_text(), path.name)
               + maintenance_errors(path.read_text(), path.name) + network_probe_errors(path.read_text(), path.name)
-              + readiness_errors(path.read_text(), path.name)]
+              + partition_errors(path.read_text(), path.name) + readiness_errors(path.read_text(), path.name)]
     for error in errors:
         print(error, file=sys.stderr)
     return bool(errors)
@@ -111,9 +113,8 @@ def network_probe_errors(text, name):
     try:
         job = yaml.load(text, Loader=UniqueLoader)['jobs']['integration']
         if ('if' in job or job.get('continue-on-error', False) is not False
-                or len(job['strategy']['matrix']['include']) != 2
-                or {part['part'] for part in job['strategy']['matrix']['include']} != {'hosting', 'endpoints'}):
-            return ['ci.yml/integration: both network-probe partitions must be required']
+                or sorted(part['part'] for part in job['strategy']['matrix']['include']) != sorted(PROBES)):
+            return ['ci.yml/integration: every network-probe partition must be required exactly once']
         commands = [step.get('run') for step in job['steps']
                     if 'if' not in step and step.get('continue-on-error', False) is False]
         required = [NETWORK_SETUP, INTEGRATION_RUN, NETWORK_VERIFY]
@@ -126,6 +127,36 @@ def network_probe_errors(text, name):
         return []
     except (yaml.YAMLError, KeyError, ValueError, TypeError, AttributeError, StopIteration):
         return ['ci.yml: invalid network-probe routing']
+
+
+TERM = re.compile(r'FullyQualifiedName(!?)~([\w.]+)')
+
+
+def selects_every_test(filters):
+    """Some filter matches whichever of the named fragments a test's qualified name contains."""
+    parsed = []
+    for text in filters:
+        operator = '|' if '|' in text else '&'
+        terms = [TERM.fullmatch(term) for term in text.split(operator)]
+        if not all(terms):
+            raise ValueError('Unsupported partition filter')
+        parsed.append((any if operator == '|' else all, [(term[2], not term[1]) for term in terms]))
+    fragments = sorted({fragment for _, terms in parsed for fragment, _ in terms})
+    return all(any(combine(contained[fragment] == wanted for fragment, wanted in terms) for combine, terms in parsed)
+               for values in product((False, True), repeat=len(fragments))
+               for contained in [dict(zip(fragments, values))])
+
+
+def partition_errors(text, name):
+    """A partitioned suite's filters must not leave any test outside every part."""
+    if name != 'ci.yml':
+        return []
+    try:
+        jobs = yaml.load(text, Loader=UniqueLoader)['jobs']
+        return [f'ci.yml/{job}: partition filters must select every test' for job in ('infrastructure', 'integration')
+                if not selects_every_test([part['filter'] for part in jobs[job]['strategy']['matrix']['include']])]
+    except (yaml.YAMLError, KeyError, ValueError, TypeError, AttributeError):
+        return ['ci.yml: invalid test partition filters']
 
 
 def concurrency_errors(text, name):

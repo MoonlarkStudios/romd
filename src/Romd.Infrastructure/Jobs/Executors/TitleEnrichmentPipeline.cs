@@ -28,11 +28,36 @@ public sealed class TitleEnrichmentPipeline(
     IOptions<EnrichmentOptions> options,
     ILogger<TitleEnrichmentPipeline> logger,
     IAutomaticArtworkService artwork,
-    IArtworkCompletionStore completion, TimeProvider clock) : ITitleEnrichmentPipeline
+    IArtworkCompletionStore completion, TimeProvider clock, ITitleEnrichmentLock enrichmentLock) : ITitleEnrichmentPipeline
 {
+    // Transaction-mode holders keep the lock for one commit, so a short poll outlasts them.
+    private static readonly TimeSpan SessionLockWait = TimeSpan.FromSeconds(10);
     private readonly EnrichmentOptions _options = options.Value;
 
-    public async Task EnrichAsync(int titleId, int? platformId, JobContext context, bool artworkOnly = false)
+    public async Task EnrichAsync(int titleId, int? platformId, JobContext context, TitleEnrichmentLockMode lockMode,
+        bool artworkOnly = false)
+    {
+        // Artwork acquisition never rotates the title revision, so only a metadata run claims the title.
+        if (lockMode == TitleEnrichmentLockMode.Transaction || artworkOnly)
+        {
+            await EnrichTitleAsync(titleId, platformId, context, lockMode, artworkOnly);
+            return;
+        }
+        await using var lease = await enrichmentLock.TryAcquireSessionAsync(titleId, SessionLockWait, context.CancellationToken);
+        if (lease is null)
+        {
+            DeferForHeldTitle(context);
+            return;
+        }
+        await EnrichTitleAsync(titleId, platformId, context, lockMode, artworkOnly);
+    }
+
+    private void DeferForHeldTitle(JobContext context) =>
+        context.RequestCapacityDeferral(clock.GetUtcNow().Add(JobContext.CapacityRetryDelay()),
+            "Another enrichment job is writing this title.");
+
+    private async Task EnrichTitleAsync(int titleId, int? platformId, JobContext context,
+        TitleEnrichmentLockMode lockMode, bool artworkOnly)
     {
         var ct = context.CancellationToken;
 
@@ -88,8 +113,13 @@ public sealed class TitleEnrichmentPipeline(
             title.MarkEnrichmentNotFound(clock.GetUtcNow());
         }
 
+        bool titleHeld = false;
         await context.ExecuteOwnedMutationAsync(async mutationCt =>
         {
+            titleHeld = lockMode == TitleEnrichmentLockMode.Transaction &&
+                !await enrichmentLock.TryLockInTransactionAsync(title.Id, mutationCt);
+            if (titleHeld)
+                return;
             if (result.StagedMedia.Count > 0)
             {
                 if (!await titleLock.LockAsync(title.Id, mutationCt))
@@ -113,6 +143,11 @@ public sealed class TitleEnrichmentPipeline(
                 await completion.RecordMetadataOutcomeAsync(jobId, title.Id,
                     result.AllErrored ? MetadataExecutionOutcome.Failed : MetadataExecutionOutcome.Succeeded, mutationCt);
         }, ct);
+        if (titleHeld)
+        {
+            DeferForHeldTitle(context);
+            return;
+        }
 
         await context.CheckpointAsync(ct);
         await artwork.FillAsync(title, platform, context, ct, result.ArtworkResults);

@@ -15,6 +15,7 @@ import subprocess
 import urllib.error
 import urllib.request
 
+from consumer_openapi import ASSET_NAME, committed_schema
 from crane import Crane
 from preflight import valid_tag
 from rehearsal_evidence import verify_rehearsal, verify_published_bundle
@@ -130,6 +131,9 @@ def publish(args):
     bundle = args.output / f'romd-{args.tag}-deployment.tar.gz'
     run([ROOT / 'scripts/deployment/bundle.sh', image_file, bundle, args.revision, args.tag])
     verify_published_bundle(rehearsal, bundle, image_file, args.revision, args.tag)
+    schema_bytes = committed_schema(args.revision)
+    schema = args.output / ASSET_NAME
+    schema.write_bytes(schema_bytes)
     metadata = release_metadata(args.repository, args.tag)
     allow_retry(metadata, args.revision)
     # Inspect every remote version before pushing any image. Network/auth errors
@@ -153,12 +157,13 @@ def publish(args):
     state = args.output / 'candidate.json'
     state.write_text(json.dumps(dict(sourceCommit=args.revision, releaseTag=args.tag, images=images,
                                     bundleSha256=hashlib.sha256(bundle.read_bytes()).hexdigest(),
+                                    consumerOpenApiSha256=hashlib.sha256(schema_bytes).hexdigest(),
                                     result='draft-unqualified'), indent=2) + '\n')
     # Never --clobber release assets. Retrying a partial upload cannot silently
-    # replace a source, digest manifest, deployment bundle or hash file.
+    # replace a source, deployment bundle, hash file or Consumer API spec.
     # The original image map, state and bundle stay in the same-run publisher
     # artifact, which downstream gates use as their trusted input.
-    run(['gh', 'release', 'upload', args.tag, bundle, str(bundle) + '.sha256',
+    run(['gh', 'release', 'upload', args.tag, bundle, str(bundle) + '.sha256', schema,
          '--repo', args.repository])
     # The release stays a draft: qualification reads the bundle from this run's
     # publisher artifact, and completion publishes the release once, immutably,

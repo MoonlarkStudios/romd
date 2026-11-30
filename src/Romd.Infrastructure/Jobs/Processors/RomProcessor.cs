@@ -9,6 +9,7 @@ using Romd.Admin.Application.Source.Rom.Commands.IngestRom;
 using Romd.Application.Common.Content;
 using Romd.Application.Common.Cqrs;
 using Romd.Domain.Jobs;
+using Romd.Infrastructure.Import;
 using Romd.Infrastructure.Storage;
 
 namespace Romd.Infrastructure.Jobs.Processors;
@@ -35,7 +36,8 @@ public sealed class RomProcessor
         bool archiveOnly,
         CancellationToken ct,
         bool trackedOnly = false,
-        UploadItemContext? uploadItem = null)
+        UploadItemContext? uploadItem = null,
+        SourceFileFence? source = null)
     {
         var policy = _resilience.GetPipeline(ResiliencePolicyKey.TransientFault);
         long sizeBytes = TryGetSize(path);
@@ -43,10 +45,10 @@ public sealed class RomProcessor
         try
         {
             if (uploadItem is not null)
-                return await ProcessCoreAsync(path, sizeBytes, allowUnidentified, archiveOnly, trackedOnly, uploadItem, ct);
+                return await ProcessCoreAsync(path, sizeBytes, allowUnidentified, archiveOnly, trackedOnly, uploadItem, source, ct);
             return await policy.ExecuteAsync(
                 async token => await ProcessCoreAsync(
-                    path, sizeBytes, allowUnidentified, archiveOnly, trackedOnly, uploadItem, token),
+                    path, sizeBytes, allowUnidentified, archiveOnly, trackedOnly, uploadItem, source, token),
                 ct);
         }
         catch (Exception ex) when (IngestionFailure.Classify(ex) is IngestionFailureKind.Permanent or IngestionFailureKind.Uncertain)
@@ -68,6 +70,7 @@ public sealed class RomProcessor
         bool archiveOnly,
         bool trackedOnly,
         UploadItemContext? uploadItem,
+        SourceFileFence? source,
         CancellationToken ct)
     {
         var prior = await UploadOutcomeRecovery.ReadAsync(_serviceProvider, uploadItem, JobItemKind.Rom, ct);
@@ -76,7 +79,9 @@ public sealed class RomProcessor
         using var scope = _serviceProvider.CreateScope();
         var handler = scope.ServiceProvider.GetRequiredService<ICommandHandler<IngestRomCommand, RomIngestResult>>();
 
-        await using var stream = File.OpenRead(path);
+        // A source read in place re-checks its identity whenever a reader reaches its end,
+        // including the rewound CUE intake below, so a changed original never publishes.
+        await using var stream = source?.Open(path) ?? File.OpenRead(path);
         if (uploadItem is not null && stream.Length == 0 && Path.GetExtension(path).Equals(".cue", StringComparison.OrdinalIgnoreCase))
         {
             if (trackedOnly)

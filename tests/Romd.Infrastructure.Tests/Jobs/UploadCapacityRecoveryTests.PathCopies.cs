@@ -21,6 +21,7 @@ using Romd.Infrastructure.Jobs.Lifecycle;
 using Romd.Infrastructure.Storage;
 using Romd.Infrastructure.Tests.Helpers;
 using Romd.Infrastructure.Tests.Import;
+using Romd.Infrastructure.Upload;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Repositories;
@@ -83,6 +84,7 @@ public sealed partial class UploadCapacityRecoveryTests
     [InlineData(true)]
     public async Task PathImport_WorkerCopyAdmitsOnlyCompleteFilesToEnumerationAndDurableOutcome(bool move)
     {
+        // Move mode copies every file; copy mode reads these ROMs in place and classifies them at staging.
         string source = Directory.CreateTempSubdirectory("romd-worker-copy-source-").FullName;
         try
         {
@@ -91,11 +93,11 @@ public sealed partial class UploadCapacityRecoveryTests
             await File.WriteAllBytesAsync(Path.Combine(source, "a-good.rom"), good);
             await File.WriteAllBytesAsync(Path.Combine(source, "z-bad.rom"), bad);
             _options.AllowedImportPaths.Returns([source]);
-            var files = new PathCopyFailureFileSystem();
+            var files = new PathCopyFailureFileSystem { SourceDirectory = source };
             files.CopyFailures["z-bad.rom"] = new IOException("source failed after two bytes");
             var preparation = new PathImportPreparation(_options, new PathValidator(_options), files.FileSystem,
                 new ImportEntryBudgetCheck(Substitute.For<IArchiveExtractorResolver>(), new ArchiveExtractionLimits(), files.FileSystem, new ImportEntryScanGate(),
-                    TimeProvider.System, NullLogger<ImportEntryBudgetCheck>.Instance));
+                    TimeProvider.System, NullLogger<ImportEntryBudgetCheck>.Instance), Substitute.For<IArchiveExtractorResolver>());
             Guid id;
             await using (var db = _database.CreateContext())
             {
@@ -127,10 +129,14 @@ public sealed partial class UploadCapacityRecoveryTests
                 services.AddScoped<IJobCompletionCleanup<UploadJob>>(provider =>
                     new MoveImportCompletionCleanup(new ImportSourceCleanup(_options, new PathValidator(_options),
                         provider.GetRequiredService<IJobItemRepository>(), NullLogger<ImportSourceCleanup>.Instance)))))
-                await Runner(host, sourceFiles: files.FileSystem).RunAsync(id, "path-partial-copy", default);
+                await Runner(host, sourceFiles: files.FileSystem,
+                    classifier: new FileClassifier(Substitute.For<IArchiveExtractorResolver>())).RunAsync(id, "path-partial-copy", default);
 
             _attempts.ShouldBe(["a-good.rom"]);
-            files.DeleteAttempts.ShouldHaveSingleItem().Bytes.ShouldBe(new byte[] { 5, 6 });
+            if (move)
+                files.DeleteAttempts.ShouldHaveSingleItem().Bytes.ShouldBe(new byte[] { 5, 6 });
+            else
+                files.DeleteAttempts.ShouldBeEmpty();
             await using (var read = _database.CreateContext())
             {
                 var job = await read.Jobs.OfType<UploadJobEntity>().SingleAsync();
@@ -170,7 +176,7 @@ public sealed partial class UploadCapacityRecoveryTests
             var files = new FileSystem();
             var preparation = new PathImportPreparation(_options, new PathValidator(_options), files,
                 new ImportEntryBudgetCheck(resolver, limits, files,
-                    scanDeadlinePassed ? TimeSpan.Zero : ImportEntryBudgetCheck.ScanDeadline));
+                    scanDeadlinePassed ? TimeSpan.Zero : ImportEntryBudgetCheck.ScanDeadline), resolver);
             ErrorOr<Guid> accepted;
             await using (var db = _database.CreateContext())
                 accepted = await new ImportFromPathCommandHandler(Substitute.For<ITrackedTitleReader>(),
@@ -268,5 +274,257 @@ public sealed partial class UploadCapacityRecoveryTests
         recordedMembers.ShouldBe("game/catalog.dat");
         File.Exists(archive).ShouldBeFalse();
         File.Exists(manifestPath).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task PathImport_CopyMode_SourceStaysOfflineAtRedelivery_DefersUntilRemount(
+        bool leavesEmptyMountPoint, bool beforeFirstOriginal)
+    {
+        string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
+        string source = Directory.CreateDirectory(Path.Combine(allowed, "share")).FullName;
+        if (SourceFileIdentity.DirectoryOf(source).Device is null)
+            return; // The staging measurement is only available on supported platforms.
+
+        _options.AllowedImportPaths.Returns([allowed]);
+        await File.WriteAllBytesAsync(Path.Combine(source, "a.rom"), [1]);
+        await File.WriteAllBytesAsync(Path.Combine(source, "z.rom"), [2]);
+        var resolver = new ArchiveExtractorResolver([new ZipArchiveExtractor()]);
+        Guid id = await AcceptPathImportAsync(source, move: false, resolver);
+        string offline = source + ".offline";
+        int interruptOnOpen = beforeFirstOriginal ? 1 : 2;
+        int originalOpens = 0;
+
+        await using (var host = Host())
+            await Runner(host, resolver, beforeSourceOpen: _ =>
+            {
+                if (++originalOpens == interruptOnOpen)
+                    Directory.Move(source, offline);
+            }).RunAsync(id, "interrupted-copy", default);
+        originalOpens.ShouldBe(interruptOnOpen);
+        await AdvanceToNextDeliveryAsync();
+
+        if (leavesEmptyMountPoint)
+            Directory.CreateDirectory(source);
+        await using (var host = Host())
+            await Runner(host, resolver).RunAsync(id, "still-offline", default);
+        await AdvanceToNextDeliveryAsync();
+
+        if (leavesEmptyMountPoint)
+            Directory.Delete(source);
+        Directory.Move(offline, source);
+        await using (var host = Host())
+            await Runner(host, resolver).RunAsync(id, "remounted", default);
+
+        _attempts.ShouldBe(["a.rom", "z.rom"], ignoreOrder: true);
+        await using var observed = _database.CreateContext();
+        (await observed.Jobs.OfType<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+        (await observed.JobItems.Select(item => item.FileName).ToListAsync())
+            .ShouldBe(["a.rom", "z.rom"], ignoreOrder: true);
+
+        async Task AdvanceToNextDeliveryAsync()
+        {
+            await using var db = _database.CreateContext();
+            var row = await db.Jobs.OfType<UploadJobEntity>().SingleAsync();
+            row.Phase.ShouldBe("Copying");
+            row.GetErrors().ShouldBeEmpty();
+            _attempts.ShouldBeEmpty();
+            _clock.SetUtcNow(row.NextAttemptAtUtc.ShouldNotBeNull());
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PathImport_CopyMode_ArchivesOnlyLosesTheSourceWhileACopyFails_KeepsTheCopiesThatWorked(bool everyCopyFails)
+    {
+        // An import that reads nothing in place never needs its folder once its copies settle. Only
+        // when no copy worked does a folder gone at staging defer the job. z.zip sits in a subfolder
+        // because enumeration lists a folder's own files before its subfolders, so a.zip always
+        // copies first; files in one folder come back in no fixed order.
+        string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
+        string source = Directory.CreateDirectory(Path.Combine(allowed, "share")).FullName;
+        _options.AllowedImportPaths.Returns([allowed]);
+        foreach (string path in new[] { "a.zip", Path.Combine("later", "z.zip") })
+        {
+            string archive = Path.Combine(source, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(archive)!);
+            string name = Path.GetFileNameWithoutExtension(archive);
+            using var zip = ZipFile.Open(archive, ZipArchiveMode.Create);
+            using var member = zip.CreateEntry(name + ".rom").Open();
+            member.Write([1]);
+        }
+        var resolver = new ArchiveExtractorResolver([new ZipArchiveExtractor()]);
+        Guid id = await AcceptPathImportAsync(source, move: false, resolver);
+        string offline = source + ".offline";
+        var files = new PathCopyFailureFileSystem
+        {
+            BeforeCopyFailure = () =>
+            {
+                if (Directory.Exists(source))
+                    Directory.Move(source, offline);
+            }
+        };
+        files.CopyFailures["z.zip"] = new IOException("The share went away mid-copy.");
+        if (everyCopyFails)
+            files.CopyFailures["a.zip"] = new IOException("The share went away mid-copy.");
+
+        await using (var host = Host())
+            await Runner(host, resolver, sourceFiles: files.FileSystem).RunAsync(id, "archives-only-offline", default);
+
+        Directory.Exists(offline).ShouldBeTrue();
+        await using var observed = _database.CreateContext();
+        var row = await observed.Jobs.OfType<UploadJobEntity>().SingleAsync();
+        if (everyCopyFails)
+        {
+            row.Phase.ShouldBe("Copying");
+            row.GetErrors().ShouldBeEmpty();
+            row.NextAttemptAtUtc.ShouldNotBeNull();
+            _attempts.ShouldBeEmpty();
+            return;
+        }
+        _attempts.ShouldBe(["a.rom"]);
+        row.Phase.ShouldBe("CompletedWithErrors");
+        row.GetErrors().ShouldHaveSingleItem().Item.ShouldEndWith("z.zip");
+        (await observed.JobItems.Select(item => item.FileName).ToListAsync()).Select(ImportManifest.NormalizeRelativePath)
+            .ShouldBe(["a/a.rom"]);
+    }
+
+    [Theory]
+    [InlineData("missing", false)]
+    [InlineData("missing", true)]
+    [InlineData("empty", false)]
+    [InlineData("empty", true)]
+    [InlineData("replaced", false)]
+    [InlineData("replaced", true)]
+    public async Task PathImport_CopyMode_MixedSelectionLosesTheSourceAfterArchiveCopy_DefersUntilRemount(
+        string mountPoint, bool beforeRevalidation)
+    {
+        string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
+        string source = Directory.CreateDirectory(Path.Combine(allowed, "share")).FullName;
+        if (mountPoint == "replaced" && SourceFileIdentity.DirectoryOf(source).Inode is null)
+            return; // Distinguishing a nonempty replacement requires the source directory identity.
+
+        _options.AllowedImportPaths.Returns([allowed]);
+        // The enumerator visits root entries before descending, so the archive settles before the loose file is opened.
+        string loose = Directory.CreateDirectory(Path.Combine(source, "loose")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(loose, "original.rom"), [2]);
+        using (var zip = ZipFile.Open(Path.Combine(source, "archive.zip"), ZipArchiveMode.Create))
+        using (var member = zip.CreateEntry("member.rom").Open())
+            member.Write([1]);
+
+        var resolver = new ArchiveExtractorResolver([new ZipArchiveExtractor()]);
+        Guid id = await AcceptPathImportAsync(source, move: false, resolver);
+        string offline = source + ".offline";
+        bool archiveCopied = false;
+        var files = new PathCopyFailureFileSystem
+        {
+            AfterTargetSettled = _ =>
+            {
+                archiveCopied = true;
+                if (beforeRevalidation)
+                    Unmount();
+            }
+        };
+
+        await using (var host = Host())
+            await Runner(host, resolver, sourceFiles: files.FileSystem, beforeSourceOpen: _ => Unmount())
+                .RunAsync(id, "mixed-source-offline", default);
+        Directory.Exists(offline).ShouldBeTrue();
+        await AssertDeferredAsync();
+
+        if (mountPoint != "replaced")
+        {
+            await using var host = Host();
+            await Runner(host, resolver).RunAsync(id, "still-offline", default);
+            await AssertDeferredAsync();
+        }
+
+        if (mountPoint != "missing")
+            Directory.Delete(source, recursive: true);
+        Directory.Move(offline, source);
+        await using (var host = Host())
+            await Runner(host, resolver).RunAsync(id, "remounted", default);
+
+        _attempts.ShouldBe(["member.rom", "original.rom"], ignoreOrder: true);
+        await using var observed = _database.CreateContext();
+        (await observed.Jobs.OfType<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+        (await observed.JobItems.Select(item => item.FileName).ToListAsync()).Select(ImportManifest.NormalizeRelativePath)
+            .ShouldBe(["archive/member.rom", "loose/original.rom"], ignoreOrder: true);
+
+        void Unmount()
+        {
+            archiveCopied.ShouldBeTrue();
+            Directory.Move(source, offline);
+            if (mountPoint != "missing")
+                Directory.CreateDirectory(source);
+            if (mountPoint == "replaced")
+                File.WriteAllBytes(Path.Combine(source, "unrelated.rom"), [3]);
+        }
+
+        async Task AssertDeferredAsync()
+        {
+            await using var db = _database.CreateContext();
+            var row = await db.Jobs.OfType<UploadJobEntity>().SingleAsync();
+            row.Phase.ShouldBe("Copying");
+            row.GetErrors().ShouldBeEmpty();
+            _attempts.ShouldBeEmpty();
+            (await db.JobItems.CountAsync()).ShouldBe(0);
+            File.Exists(ImportManifest.PathFor(_root, id)).ShouldBeFalse();
+            _clock.SetUtcNow(row.NextAttemptAtUtc.ShouldNotBeNull());
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PathImport_SourceFolderGoneAfterTheLastCopySettles_KeepsTheWorkspaceCopiesAndIngestsThem(bool move)
+    {
+        // Move mode copies both ROMs, and copy mode copies both archives. Nothing is read in place,
+        // so once the last copy settles the job no longer needs the source folder.
+        string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
+        string source = Directory.CreateDirectory(Path.Combine(allowed, "offline")).FullName;
+        _options.AllowedImportPaths.Returns([allowed]);
+        string[] originals = move ? ["a.rom", "b.rom"] : ["a.zip", "b.zip"];
+        foreach (string name in originals)
+        {
+            if (move)
+            {
+                await File.WriteAllBytesAsync(Path.Combine(source, name), [1]);
+                continue;
+            }
+            using var zip = ZipFile.Open(Path.Combine(source, name), ZipArchiveMode.Create);
+            using var member = zip.CreateEntry(Path.ChangeExtension(name, ".rom")).Open();
+            member.Write([1]);
+        }
+        var resolver = new ArchiveExtractorResolver([new ZipArchiveExtractor()]);
+        Guid id = await AcceptPathImportAsync(source, move, resolver);
+        string offline = source + ".offline";
+        int settled = 0;
+        var files = new PathCopyFailureFileSystem
+        {
+            AfterTargetSettled = _ =>
+            {
+                if (++settled == originals.Length)
+                    Directory.Move(source, offline);
+            }
+        };
+
+        await using (var host = Host(configure: AddMoveCleanup))
+            await Runner(host, resolver, sourceFiles: files.FileSystem).RunAsync(id, "source-offline", default);
+
+        settled.ShouldBe(originals.Length);
+        _attempts.ShouldBe(["a.rom", "b.rom"], ignoreOrder: true);
+        await using (var observed = _database.CreateContext())
+        {
+            (await observed.Jobs.OfType<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+            (await observed.JobItems.Select(item => item.FileName).ToListAsync()).Select(ImportManifest.NormalizeRelativePath)
+                .ShouldBe(move ? ["a.rom", "b.rom"] : ["a/a.rom", "b/b.rom"], ignoreOrder: true);
+        }
+        Directory.Exists(source).ShouldBeFalse();
+        Directory.GetFiles(offline).Select(Path.GetFileName).ShouldBe(originals, ignoreOrder: true);
     }
 }

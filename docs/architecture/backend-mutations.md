@@ -569,11 +569,15 @@ payload. The orphaned-job sweep can resume interrupted cleanup.
 A path-import job starts in the `Copying` phase instead of `Extracting`.
 `PathImportStaging` empties the workspace, re-inspects the source under the
 worker's own allowlist, revalidates each file immediately before opening it, and
-copies it; progress names the current file. Only copies whose owned streams finish
+copies it; progress names the current file. Copy mode copies only archives and
+records every other file for ingestion to read in place, as described in
+[temporary staging](temporary-staging.md#path-import-workspaces). Only copies whose owned streams finish
 successfully stay in the workspace. A failed copy is removed before another file
 is copied; inability to prove that removal aborts the attempt and preserves the
 original failure. Staging then writes its fingerprint manifest (version 3)
-beside the workspace in copy and move mode; every entry is a workspace copy.
+beside the workspace in copy and move mode. Move-mode entries are all workspace
+copies; copy-mode entries for files read in place are `Source` entries with the
+full source identity and the classification staging recorded.
 Move-mode originals stay untouched until the successful worker cleanup protocol
 permits removal. Cleanup, the orphaned-job sweep and the server-folder archive
 record also accept version 2 manifests from imports in flight across an
@@ -689,6 +693,8 @@ title intent. Count, enumeration, checkpoint, and fallback persistence failures
 preserve unfinished work for retry. Cancellation and lost ownership are not
 per-title failures. Deferred titles make the completed pass
 `CompletedWithErrors`; their internal intents continue retrying independently.
+A title held by single-title enrichment gets the same fallback intent without
+counting as a deferred failure.
 The policy job cannot be cancelled or manually retried through retry-failed.
 
 After the two Hangfire retries exhaust, the sync filter uses its existing durable
@@ -710,7 +716,9 @@ There is no title foreign key: deletion before processing is a successful no-op.
 Only `Romd.Worker.Host` runs `MetadataRematerializationWorker`, after provisioning.
 It reads up to 25 due intents per pass, uses a fresh service scope for each title,
 and acknowledges only successful work. Failures increment `Attempts` and become
-eligible after 30 seconds; the worker checks every two seconds. Delivery is at
+eligible after 30 seconds; the worker checks every two seconds. A title held by
+single-title enrichment is postponed for the same 30 seconds without counting an
+attempt and is logged at Debug, not Error. Delivery is at
 least once, so a crash after title work but before acknowledgement repeats it.
 Each intent has its own ID, so acknowledging one leaves later work for that title
 intact. Run exactly one worker host; this internal reconciler has no distributed

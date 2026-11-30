@@ -76,7 +76,7 @@ public sealed class PathImportAcceptanceTests : IDisposable
     private PathImportPreparation Preparation(IPathValidator? validator = null, ArchiveExtractionLimits? limits = null) => new(
         _options, validator ?? new PathValidator(_options), _fileSystem,
         new ImportEntryBudgetCheck(new ArchiveExtractorResolver([new ZipArchiveExtractor()]), limits ?? new(), _fileSystem, new ImportEntryScanGate(),
-            TimeProvider.System, NullLogger<ImportEntryBudgetCheck>.Instance));
+            TimeProvider.System, NullLogger<ImportEntryBudgetCheck>.Instance), new ArchiveExtractorResolver([new ZipArchiveExtractor()]));
 
     [Fact]
     public async Task ReserveAsync_CreatesOnlyAnEmptyWorkspaceUnderTheLease()
@@ -142,20 +142,40 @@ public sealed class PathImportAcceptanceTests : IDisposable
         result.FirstError.Code.ShouldBe("Import.NoFilesFound");
     }
 
-    [Fact]
-    public async Task Handle_InsufficientSpace_ReturnsErrorNamingBothNumbers()
+    [Theory]
+    [InlineData(false, 64)]
+    [InlineData(true, 64 + 128)]
+    public async Task Handle_InsufficientSpace_ReturnsErrorNamingCopiedBytesAndAvailableSpace(bool move, long copiedBytes)
     {
+        // Copy mode reads the ROM in place, so only the archive needs workspace space.
         File.WriteAllBytes(Path.Combine(_sourceRoot, "game.rom"), new byte[128]);
+        File.WriteAllBytes(Path.Combine(_sourceRoot, "game.zip"), new byte[64]);
         _driveInfo.AvailableFreeSpace.Returns(512);
         var creator = CreateCreator();
 
-        var result = await creator.HandleAsync(new(_sourceRoot, Move: false));
+        var result = await creator.HandleAsync(new(_sourceRoot, Move: move));
 
         result.IsError.ShouldBeTrue();
         result.FirstError.Code.ShouldBe("Import.InsufficientSpace");
         result.FirstError.Description.ShouldContain("512");
-        result.FirstError.Description.ShouldContain((128 + ImportPreflight.MinimumHeadroomBytes).ToString("N0"));
+        result.FirstError.Description.ShouldContain((copiedBytes + ImportPreflight.MinimumHeadroomBytes).ToString("N0"));
         await _acceptance.DidNotReceiveWithAnyArgs().AddStagedAsync(default!, default);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Handle_SpaceForArchivesOnly_AcceptsCopyModeAndRejectsMoveMode(bool move, bool accepted)
+    {
+        File.WriteAllBytes(Path.Combine(_sourceRoot, "game.rom"), new byte[128]);
+        ImportEntryBudgetCheckTests.WriteZip(Path.Combine(_sourceRoot, "game.zip"), 1);
+        _driveInfo.AvailableFreeSpace.Returns(new FileInfo(Path.Combine(_sourceRoot, "game.zip")).Length + ImportPreflight.MinimumHeadroomBytes);
+
+        var result = await CreateCreator().HandleAsync(new(_sourceRoot, Move: move));
+
+        result.IsError.ShouldBe(!accepted);
+        if (!accepted)
+            result.FirstError.Code.ShouldBe("Import.InsufficientSpace");
     }
 
     [Fact]
@@ -166,7 +186,8 @@ public sealed class PathImportAcceptanceTests : IDisposable
         using var blocked = new ImportEntryBudgetCheckTests.BlockedOpen();
         var creator = CreateCreator(preparation: new PathImportPreparation(_options, new PathValidator(_options), _fileSystem,
             new ImportEntryBudgetCheck(new ArchiveExtractorResolver([new ZipArchiveExtractor()]),
-                new ArchiveExtractionLimits { MaxTotalEntries = 2 }, blocked.FileSystem, ImportEntryBudgetCheckTests.BlockedScanDeadline)));
+                new ArchiveExtractionLimits { MaxTotalEntries = 2 }, blocked.FileSystem, ImportEntryBudgetCheckTests.BlockedScanDeadline),
+            new ArchiveExtractorResolver([new ZipArchiveExtractor()])));
         var limit = ImportEntryBudgetCheckTests.BlockedScanDeadline + ImportEntryBudgetCheckTests.DeadlineSlack;
         var elapsed = Stopwatch.StartNew();
 

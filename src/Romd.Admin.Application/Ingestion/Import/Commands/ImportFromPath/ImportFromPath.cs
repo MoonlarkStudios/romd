@@ -62,7 +62,7 @@ public sealed class ImportFromPathCommandHandler(ITrackedTitleReader trackedTitl
             // budget so the request fails fast. The worker re-inspects and copies it during the job's
             // Copying phase: acceptance never waits for the bytes, which can take far longer than a
             // proxy allows a request.
-            var inspected = await preparation.InspectAsync(command.Path, ct);
+            var inspected = await preparation.InspectAsync(command.Path, command.Move, ct);
             if (inspected.IsError)
                 return outcome = inspected.Errors;
             var plan = inspected.Value;

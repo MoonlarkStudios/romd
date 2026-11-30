@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Romd.Application.Common.Content;
@@ -35,8 +36,8 @@ public sealed partial class ConsumerVfsRepositoryTests
 
         listed.ReleasePaths[ReleaseId].Count.ShouldBe(romCount);
         listed.ReleasePaths[ReleaseId].ShouldAllBe(path => path.EndsWith(".chd", StringComparison.Ordinal));
-        // Eight projection reads, five per logical catalog batch, and fifteen per complete representation batch.
-        cost.Commands.ShouldBe(8 + 5 * batches + 15 * graphSizes.Length);
+        // Eight projection reads, five per logical catalog batch, and one per complete representation batch.
+        cost.Commands.ShouldBe(8 + 5 * batches + graphSizes.Length);
         cost.GraphBatchSizes.ShouldBe(graphSizes);
         cost.PathFactReads.ShouldHaveSingleItem().ShouldBe(romCount + 1);
     }
@@ -63,7 +64,7 @@ public sealed partial class ConsumerVfsRepositoryTests
         if (chd)
             batch[1].Artifacts!.Single(artifact => artifact.Encoding == RomRepresentationEncoding.Chd)
             .ChdEvidence.ShouldNotBeNull().ShouldHaveSingleItem();
-        cost.Commands.ShouldBe(20);
+        cost.Commands.ShouldBe(6);
     }
 
     [Fact]
@@ -97,7 +98,7 @@ public sealed partial class ConsumerVfsRepositoryTests
 
         await Should.ThrowAsync<InvalidDataException>(() => catalog.FindByRomIdAsync(1));
         await Should.ThrowAsync<InvalidDataException>(() => catalog.FindByRomIdsAsync([1]));
-        corrupt.RowsMutated.ShouldBe(2);
+        corrupt.CommandsCorrupted.ShouldBe(2);
 
     }
 
@@ -220,20 +221,31 @@ public sealed partial class ConsumerVfsRepositoryTests
         return T.FromSpan(bytes);
     }
 
-    private sealed class CorruptChdEvidence(string corruption) : IMaterializationInterceptor
+    // Rewrites the fact read's native proof rows into values the database's own checks refuse to store.
+    private sealed class CorruptChdEvidence(string corruption) : DbCommandInterceptor
     {
-        public int RowsMutated { get; private set; }
-        public object InitializedInstance(MaterializationInterceptionData data, object entity)
+        private const string Proofs = "SELECT * FROM romd.\"Verifications\" WHERE";
+        private static readonly string[] ProofColumns = ["Id", "RepresentationId", "ArtifactSha256", "ArtifactSize", "DecoderBuild", "DecoderRid", "DecoderUpstreamCommit",
+            "DecoderRecipeVersion", "CheckedProfile", "VerifierBuild", "ObservedAtUtcTicks", "ComputedRawSha1", "ComputedOverallSha1", "ObservedParametersSha256"];
+        public int CommandsCorrupted { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
-            // The complete reader materializes SQL-owned projection rows, not the retired EF integrity aggregate.
-            var type = entity.GetType();
-            if (type.Name != "ProofRow" || type.GetProperty("DecoderRid")?.GetValue(entity) is null)
-                return entity;
-            string property = corruption switch { "missing-parameters" => "ObservedParametersSha256", "contradictory-raw-hash" => "ComputedRawSha1", _ => "VerifierBuild" };
-            object? value = corruption switch { "missing-parameters" => null, "contradictory-raw-hash" => NewSha1(9).ToArray(), _ => " " };
-            type.GetProperty(property).ShouldNotBeNull().SetValue(entity, value);
-            RowsMutated++;
-            return entity;
+            if (!command.CommandText.Contains(Proofs, StringComparison.Ordinal))
+                return ValueTask.FromResult(result);
+            (string column, string value) = corruption switch
+            {
+                "missing-parameters" => ("ObservedParametersSha256", "NULL::bytea"),
+                "contradictory-raw-hash" => ("ComputedRawSha1", $"decode('{Convert.ToHexString(NewSha1(9).ToArray())}','hex')"),
+                _ => ("VerifierBuild", "' '")
+            };
+            var selected = ProofColumns.Select(name => name == column
+                ? $"CASE WHEN \"DecoderRid\" IS NULL THEN \"{name}\" ELSE {value} END AS \"{name}\"" : $"\"{name}\"");
+            command.CommandText = command.CommandText.Replace(Proofs, $"SELECT {string.Join(',', selected)} FROM romd.\"Verifications\" WHERE",
+                StringComparison.Ordinal);
+            CommandsCorrupted++;
+            return ValueTask.FromResult(result);
         }
     }
 

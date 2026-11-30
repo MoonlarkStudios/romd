@@ -1106,6 +1106,7 @@ public static class DependencyInjection
         services.AddScoped<ITitleAggregateReader>(sp => sp.GetRequiredService<TitleRepository>());
         services.AddScoped<ITitleMetadataStore>(sp => sp.GetRequiredService<TitleRepository>());
         services.AddScoped<ITitleRowLock>(sp => sp.GetRequiredService<TitleRepository>());
+        services.AddScoped<ITitleEnrichmentLock, TitleEnrichmentLock>();
         services.AddScoped<ITitleMediaStore>(sp => sp.GetRequiredService<TitleRepository>());
         services.AddScoped<ITitleMergeStore>(sp => sp.GetRequiredService<TitleRepository>());
         services.AddScoped<ITitleLookupNameStore, TitleLookupNameStore>();

@@ -1,11 +1,15 @@
+using System.Diagnostics;
 using ErrorOr;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using Romd.Admin.Application.Ingestion.Classification;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Application.Common.Configuration;
 using Romd.Domain.Jobs;
 using Romd.Infrastructure.Import;
 using Romd.Infrastructure.Jobs;
+using Romd.Infrastructure.Storage;
+using Romd.Infrastructure.Upload;
 using Shouldly;
 using Xunit;
 
@@ -37,6 +41,7 @@ public sealed class PathImportStagingTests : IDisposable
         File.WriteAllBytes(Path.Combine(SourceRoot, "bad.rom"), Bad);
         options.DataDirectory.Returns(DataRoot);
         options.AllowedImportPaths.Returns([AllowedRoot]);
+        files.SourceDirectory = SourceRoot;
     }
 
     [Theory]
@@ -55,8 +60,16 @@ public sealed class PathImportStagingTests : IDisposable
 
         result.Value.Issues.ShouldBeEmpty();
         reported.ShouldBe(["bad.rom", "good.rom", Path.Combine("nested", "deep", "leaf.rom")], ignoreOrder: true);
-        File.ReadAllBytes(Path.Combine(Workspace(job.Id), "good.rom")).ShouldBe(Good);
-        File.ReadAllBytes(Path.Combine(Workspace(job.Id), "nested", "deep", "leaf.rom")).ShouldBe(new byte[] { 9 });
+        if (move)
+        {
+            File.ReadAllBytes(Path.Combine(Workspace(job.Id), "good.rom")).ShouldBe(Good);
+            File.ReadAllBytes(Path.Combine(Workspace(job.Id), "nested", "deep", "leaf.rom")).ShouldBe(new byte[] { 9 });
+        }
+        else
+        {
+            // Copy mode reads ROMs in place from the source.
+            Directory.EnumerateFileSystemEntries(Workspace(job.Id)).ShouldBeEmpty();
+        }
         File.Exists(ImportManifest.PathFor(DataRoot, job.Id)).ShouldBeTrue();
         AssertOriginals();
     }
@@ -64,7 +77,7 @@ public sealed class PathImportStagingTests : IDisposable
     [Fact]
     public async Task Stage_SavedServerSelection_CopiesOnlyTheUnchangedSelectedFiles()
     {
-        var (job, lease) = await AcceptedAsync(move: false);
+        var (job, lease) = await AcceptedAsync(move: true);
         await using var owned = lease;
         var selection = Substitute.For<IServerImportStore>();
         selection.ReadSelectionAsync(job.Id, Arg.Any<CancellationToken>()).Returns(
@@ -72,7 +85,7 @@ public sealed class PathImportStagingTests : IDisposable
         await File.WriteAllBytesAsync(Path.Combine(SourceRoot, "bad.rom"), [1, 2, 3]);
         await File.WriteAllBytesAsync(Path.Combine(SourceRoot, "arrived-later.rom"), [4]);
         var staging = new PathImportStaging(options, new PathValidator(options), new System.IO.Abstractions.FileSystem(),
-            new FixedClock(), NullLogger<PathImportStaging>.Instance, selection);
+            new FixedClock(), NullLogger<PathImportStaging>.Instance, selection, Archives, new FileClassifier(Archives));
 
         var result = (await staging.StageAsync(job, Workspace(job.Id), NoProgress, default)).Value;
 
@@ -108,12 +121,15 @@ public sealed class PathImportStagingTests : IDisposable
         manifest.Entries.Count.ShouldBe(2);
         foreach (var entry in manifest.Entries)
         {
-            // Staging still copies every file, in copy mode too.
-            entry.Kind.ShouldBe(ImportManifestEntryKind.Workspace);
+            // Move mode copies every file; copy mode fences each ROM it will read in place.
+            entry.Kind.ShouldBe(move ? ImportManifestEntryKind.Workspace : ImportManifestEntryKind.Source);
             entry.SourceRelativePath.ShouldBe("originals/" + entry.WorkspaceRelativePath);
-            var original = new FileInfo(Path.Combine(AllowedRoot, entry.SourceRelativePath));
+            string originalPath = Path.Combine(AllowedRoot, entry.SourceRelativePath);
+            var original = new FileInfo(originalPath);
             entry.SizeBytes.ShouldBe(original.Length);
             entry.LastWriteTimeUtc.ShouldBe(original.LastWriteTimeUtc);
+            entry.Identity.ShouldBe(move ? null : SourceFileIdentity.Of(originalPath));
+            entry.Classification.ShouldBe(move ? null : FileType.Rom);
         }
         // THE move-mode safety invariant: the workspace holds only copies, so deleting it never
         // destroys an original and never removes the manifest that fences later source deletion.
@@ -138,10 +154,142 @@ public sealed class PathImportStagingTests : IDisposable
         issue.Item.ShouldBe(Path.Combine(SourceRoot, "bad.rom"));
         issue.Message.ShouldContain("source failed after its prefix");
         issue.OccurredAt.ShouldBe(Now);
-        files.DeleteAttempts.ShouldHaveSingleItem().Bytes.ShouldBe(new byte[] { 5, 6 });
-        AssertOnlyGoodWorkspace(job.Id);
+        if (move)
+        {
+            files.DeleteAttempts.ShouldHaveSingleItem().Bytes.ShouldBe(new byte[] { 5, 6 });
+            AssertOnlyGoodWorkspace(job.Id);
+        }
+        else
+        {
+            // Copy mode reads ROMs in place, so a failed read leaves nothing to remove.
+            files.DeleteAttempts.ShouldBeEmpty();
+            Directory.EnumerateFileSystemEntries(Workspace(job.Id)).ShouldBeEmpty();
+        }
         await AssertManifestAsync(job.Id, move);
         AssertOriginalsAndDisposedStreams();
+    }
+
+    [Fact]
+    public async Task Stage_CopyMode_WorkspaceHoldsOnlyArchivesAndEveryOtherFileIsFencedInPlace()
+    {
+        string archive = Path.Combine(SourceRoot, "nested", "game.zip");
+        Directory.CreateDirectory(Path.GetDirectoryName(archive)!);
+        using (var zip = System.IO.Compression.ZipFile.Open(archive, System.IO.Compression.ZipArchiveMode.Create))
+        using (var member = zip.CreateEntry("inner.rom").Open())
+            member.Write(Good);
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+
+        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+
+        Directory.GetFiles(Workspace(job.Id), "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(Workspace(job.Id), path)).ShouldBe([Path.Combine("nested", "game.zip")]);
+        File.ReadAllBytes(Path.Combine(Workspace(job.Id), "nested", "game.zip")).ShouldBe(File.ReadAllBytes(archive));
+        var manifest = (await ImportManifest.ReadAsync(ImportManifest.PathFor(DataRoot, job.Id), default)).ShouldNotBeNull();
+        (manifest.StagedRoot ?? new(null, null)).ShouldBe(SourceFileIdentity.DirectoryOf(SourceRoot));
+        manifest.Entries.Select(entry => (entry.WorkspaceRelativePath, entry.Kind)).ShouldBe([
+            ("bad.rom", ImportManifestEntryKind.Source),
+            ("good.rom", ImportManifestEntryKind.Source),
+            ("nested/game.zip", ImportManifestEntryKind.Workspace)], ignoreOrder: true);
+        manifest.Entries.Single(entry => entry.Kind == ImportManifestEntryKind.Workspace)
+            .ShouldSatisfyAllConditions(entry => entry.Identity.ShouldBeNull(), entry => entry.Classification.ShouldBeNull());
+        AssertOriginals();
+    }
+
+    [Fact]
+    public async Task Stage_CopyMode_FolderWithoutStableInodes_RecordsItsDeviceWithoutAnInode()
+    {
+        // Staging decides once, from the folder's filesystem, whether inodes identify the originals.
+        if (SourceFileIdentity.DirectoryOf(SourceRoot).Device is null)
+            return; // No device or inode is reported here.
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+
+        var staged = await Staging(measuredRoot: root => root with { Inode = null })
+            .StageAsync(job, Workspace(job.Id), NoProgress, default);
+
+        staged.IsError.ShouldBeFalse();
+        var manifest = (await ImportManifest.ReadAsync(ImportManifest.PathFor(DataRoot, job.Id), default)).ShouldNotBeNull();
+        manifest.StagedRoot.ShouldBe(new SourceRootIdentity(SourceFileIdentity.DeviceOf(SourceRoot), null));
+        manifest.StagedRoot.ShouldNotBeNull().KeepsInodes.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("remounted")]
+    [InlineData("replaced")]
+    public async Task Stage_CopyMode_ImportFolderChangesAfterTheFirstOriginalIsRecorded_ThrowsRetryableAndEmptiesWorkspace(
+        string change)
+    {
+        // Recorded originals keep the folder's identity from before the change. A manifest that paired
+        // them with the folder measured afterwards would fail every read in place as changed instead
+        // of matching them across a remount.
+        if (SourceFileIdentity.DirectoryOf(SourceRoot).Device is null)
+            return; // No device or inode is reported here, so a remount cannot be told apart.
+        string archive = Path.Combine(SourceRoot, "game.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(archive, System.IO.Compression.ZipArchiveMode.Create))
+        using (var member = zip.CreateEntry("inner.rom").Open())
+            member.Write(Good);
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+        bool changed = false;
+        var staging = Staging(beforeSourceOpen: _ => changed = true, measuredRoot: root => !changed ? root
+            : change == "remounted" ? root with { Device = root.Device + 1 } : root with { Inode = root.Inode + 1 });
+
+        var observed = await CaptureAsync(() => staging.StageAsync(job, Workspace(job.Id), NoProgress, default));
+
+        changed.ShouldBeTrue();
+        observed.ShouldBeOfType<IOException>().Message.ShouldContain("import source folder");
+        AssertEmptyWorkspace(job.Id);
+        AssertOriginals();
+    }
+
+    [Fact]
+    public async Task Stage_CopyMode_ImportFolderGoneBeforeTheManifestIsWritten_ThrowsRetryableAndEmptiesWorkspace()
+    {
+        if (SourceFileIdentity.DirectoryOf(SourceRoot).Device is null)
+            return; // Staging measures no folder here, so it cannot find the folder gone.
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+        string unmounted = SourceRoot + ".unmounted";
+        int reported = 0;
+
+        // The first original is recorded before the folder goes, so the measurement before the
+        // manifest write is the first to miss it.
+        var observed = await CaptureAsync(() => Staging().StageAsync(job, Workspace(job.Id), (_, _) =>
+        {
+            if (++reported == 2)
+                Directory.Move(SourceRoot, unmounted);
+            return Task.CompletedTask;
+        }, default));
+
+        reported.ShouldBe(2);
+        observed.ShouldBeAssignableTo<IOException>().ShouldNotBeNull().Message.ShouldBe("The import source folder is not available.");
+        AssertEmptyWorkspace(job.Id);
+        Directory.Move(unmounted, SourceRoot);
+        AssertOriginals();
+    }
+
+    [Fact]
+    public async Task Stage_CopyMode_FifoInSource_IsRecordedWithoutBlocking()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        using (var mkfifo = Process.Start("mkfifo", Path.Combine(SourceRoot, "pipe.rom")).ShouldNotBeNull())
+        {
+            await mkfifo.WaitForExitAsync();
+            mkfifo.ExitCode.ShouldBe(0);
+        }
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+
+        // A blocking open of a FIFO without a writer would never return.
+        var result = await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default).WaitAsync(TimeSpan.FromSeconds(10));
+
+        var issue = result.Value.Issues.ShouldHaveSingleItem();
+        issue.Item.ShouldBe(Path.Combine(SourceRoot, "pipe.rom"));
+        issue.Message.ShouldContain("not a regular file");
+        var manifest = (await ImportManifest.ReadAsync(ImportManifest.PathFor(DataRoot, job.Id), default)).ShouldNotBeNull();
+        manifest.Entries.Select(entry => entry.WorkspaceRelativePath).ShouldBe(["bad.rom", "good.rom"], ignoreOrder: true);
     }
 
     [Fact]
@@ -270,7 +418,7 @@ public sealed class PathImportStagingTests : IDisposable
         {
             return; // Symlink creation is not permitted on this platform.
         }
-        var (job, lease) = await AcceptedAsync(move: false);
+        var (job, lease) = await AcceptedAsync(move: true);
         await using var _ = lease;
 
         var result = await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default);
@@ -310,9 +458,16 @@ public sealed class PathImportStagingTests : IDisposable
             Staging().StageAsync(job, Workspace(Guid.NewGuid()), NoProgress, default));
     }
 
-    private PathImportStaging Staging(IPathValidator? validator = null) => new(options,
+    private static readonly ArchiveExtractorResolver Archives = new([new ZipArchiveExtractor()]);
+
+    private PathImportStaging Staging(IPathValidator? validator = null, Action<string>? beforeSourceOpen = null,
+        Func<SourceRootIdentity, SourceRootIdentity>? measuredRoot = null) => new(options,
         validator ?? new PathValidator(options), files.FileSystem, new FixedClock(), NullLogger<PathImportStaging>.Instance,
-        Substitute.For<IServerImportStore>());
+        Substitute.For<IServerImportStore>(), Archives, new FileClassifier(Archives))
+        {
+            BeforeSourceOpen = beforeSourceOpen,
+            MeasuredRoot = measuredRoot ?? (static root => root)
+        };
 
     /// <summary>Mirrors acceptance plus the runner: a reserved, empty workspace under the job's lock.</summary>
     private async Task<(UploadJob Job, IAsyncDisposable Lease)> AcceptedAsync(bool move)
@@ -352,7 +507,7 @@ public sealed class PathImportStagingTests : IDisposable
         var manifest = (await ImportManifest.ReadAsync(ImportManifest.PathFor(DataRoot, id), default)).ShouldNotBeNull();
         manifest.Move.ShouldBe(move);
         var entry = manifest.Entries.ShouldHaveSingleItem();
-        entry.Kind.ShouldBe(ImportManifestEntryKind.Workspace);
+        entry.Kind.ShouldBe(move ? ImportManifestEntryKind.Workspace : ImportManifestEntryKind.Source);
         entry.WorkspaceRelativePath.ShouldBe("good.rom");
         entry.SourceRelativePath.ShouldBe("originals/good.rom");
         entry.SizeBytes.ShouldBe(Good.Length);

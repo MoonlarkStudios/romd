@@ -44,14 +44,14 @@ public sealed class ReplaceDatJobHangfireHandler(IServiceProvider sp)
 }
 
 /// <summary>
-///     Hangfire entry point for enrichment jobs. Routes to the single-threaded
-///     "enrichment" queue. No automatic retries — Polly handles transient HTTP failures,
-///     and a failed enrichment should not retry the entire title lookup.
+///     Hangfire entry point for single-title enrichment jobs. Routes to the interactive
+///     "enrichment_interactive" queue, so it never waits behind a bulk run. No automatic retries — Polly
+///     handles transient HTTP failures, and a failed enrichment should not retry the entire title lookup.
 /// </summary>
 public sealed class EnrichmentJobHangfireHandler(IServiceProvider sp)
 {
     [AutomaticRetry(Attempts = 0)]
-    [Queue(JobQueues.Enrichment)]
+    [Queue(JobQueues.EnrichmentInteractive)]
     public Task ExecuteAsync(Guid jobId, PerformContext ctx)
         => new JobHandler<EnrichmentJob>(sp).ExecuteAsync(jobId, ctx);
 }
@@ -92,11 +92,11 @@ public sealed class MaterializationJobHangfireHandler(IServiceProvider sp)
         => new JobHandler<MaterializationJob>(sp).ExecuteAsync(jobId, ctx);
 }
 
-/// <summary>Resumable artwork import; provider requests share the serial enrichment queue.</summary>
+/// <summary>Resumable artwork import on the interactive enrichment queue, beside single-title enrichment.</summary>
 public sealed class ArtworkImportJobHangfireHandler(IServiceProvider sp)
 {
     [AutomaticRetry(Attempts = 2, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
-    [Queue(JobQueues.Enrichment)]
+    [Queue(JobQueues.EnrichmentInteractive)]
     public Task ExecuteAsync(Guid jobId, PerformContext ctx)
         => new JobHandler<ArtworkImportJob>(sp).ExecuteAsync(jobId, ctx);
 }

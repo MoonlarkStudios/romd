@@ -11,10 +11,11 @@ gates.
 and its projection together, then all-catalog export reads, grouping and real
 original-format binding. It records absolute post-collection managed heap with
 the result roots kept alive, whole-operation allocations, sampled process
-working-set peak, SQL commands and plans. Independent title/member identity and
-state checks run outside measurement timing. Forced collections are also outside
-latency/allocation timing; warm caches and surviving runtime state remain part
-of the process memory figures.
+working-set peak, SQL commands and plans, with one plan per statement of a
+multi-statement command such as the media fact graph. Independent title/member
+identity and state checks run outside measurement timing. Forced collections
+are also outside latency/allocation timing; warm caches and surviving runtime
+state remain part of the process memory figures.
 
 Use `--results-dir` to retain reports in private storage outside the checkout.
 See [catalog capacity qualification](../../docs/development/catalog-capacity.md)

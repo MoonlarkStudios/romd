@@ -29,7 +29,27 @@ public sealed class ConsumerVfsContentResolverTests
         await using var opened = (await new ConsumerVfsContentResolver(cas, roms).OpenAsync(file)).ShouldNotBeNull();
         opened.ShouldBeSameAs(source);
         await roms.Received(1).OpenSeekableAsync(target, Arg.Any<CancellationToken>());
-        await roms.DidNotReceive().OpenAsync(Arg.Any<Sha256>(), Arg.Any<CancellationToken>());
+        await roms.DidNotReceive().OpenAsync(Arg.Any<Sha256>(), Arg.Any<CancellationToken>(), Arg.Any<RomReadDemand>());
+        cas.ReceivedCalls().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(RomReadDemand.Interactive)]
+    [InlineData(RomReadDemand.Bulk)]
+    public async Task OpenAsync_Demand_ReachesRomReaderForBoundAndHashedContent(RomReadDemand demand)
+    {
+        var cas = Substitute.For<IContentAddressableStore>();
+        var roms = Substitute.For<IRomContentReader>();
+        var target = Target(RomDeliveryFormat.Original);
+        roms.OpenSeekableAsync(target, Arg.Any<CancellationToken>(), demand).Returns(_ => new MemoryStream(new byte[64]));
+        roms.OpenAsync(Logical, Arg.Any<CancellationToken>(), demand).Returns(_ => new MemoryStream(new byte[64]));
+        var resolver = new ConsumerVfsContentResolver(cas, roms);
+        await using (var bound = await resolver.OpenAsync(new("Disc/game.iso", Logical, 64, Target: target), default, demand))
+            bound.ShouldNotBeNull();
+        await using (var hashed = await resolver.OpenAsync(new("game.iso", Logical, 64), default, demand))
+            hashed.ShouldNotBeNull();
+        await roms.Received(1).OpenSeekableAsync(target, Arg.Any<CancellationToken>(), demand);
+        await roms.Received(1).OpenAsync(Logical, Arg.Any<CancellationToken>(), demand);
         cas.ReceivedCalls().ShouldBeEmpty();
     }
 
@@ -50,7 +70,7 @@ public sealed class ConsumerVfsContentResolverTests
         var target = Target(RomDeliveryFormat.Rvz);
         var file = new ConsumerVfsFile("Disc/game.rvz", Artifact, 2, Target: target);
         (await new ConsumerVfsContentResolver(cas, roms).OpenAsync(file)).ShouldBeNull();
-        await roms.DidNotReceive().OpenAsync(Arg.Any<Sha256>(), Arg.Any<CancellationToken>());
+        await roms.DidNotReceive().OpenAsync(Arg.Any<Sha256>(), Arg.Any<CancellationToken>(), Arg.Any<RomReadDemand>());
         cas.ReceivedCalls().ShouldBeEmpty();
     }
 

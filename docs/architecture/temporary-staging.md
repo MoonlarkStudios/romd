@@ -250,6 +250,88 @@ the accepting process exiting: do not apply this pool's process-death reclamatio
 rule to those workspaces. Their future quota/recovery integration needs durable
 job ownership (or owned CAS input artifacts), not just a file lease.
 
+## Path-import workspaces
+
+A path import's job workspace (`temp/jobs/{jobId}`) is outside this pool. Move
+mode copies every source file into it. Copy mode copies only archives, chosen by
+filename with the registered extractors, plus their extraction output. Every
+other file stays where it is: staging records its size and mtime, plus device,
+inode and change time where the platform reports them, as a `Source` entry in
+the import manifest (`{jobId}.import.json`), and ingestion reads the original in
+place. Staging also reads each such file's header to classify it and records
+that classification, so a redelivered job never re-reads an original to classify
+it. An unreadable file is reported as a job issue, like a failed copy, and the
+rest of the import goes on.
+Acceptance and the worker size the workspace for the bytes they copy, plus
+max(1 GiB, 10%) headroom; this pool and extraction keep their own space checks.
+Both also charge the extraction entry budget only for the files they copy and
+those archives' extraction output. The source file-count limit still counts
+every file.
+An archive named like a folder that is read in place extracts into a
+`.extracted` directory, so each workspace-relative path still names one file.
+
+Reads in place are fenced. Staging and ingestion open only a regular file: a
+symbolic link is never followed, and a FIFO, socket or device is rejected
+without waiting on it. Staging classifies through that open handle, which must hold the
+recorded file before and after the read. Opening an original at ingestion
+compares it with the recorded identity, and a read past the recorded size
+fails. Each time a reader reaches the end, including a reader that rewinds such
+as CUE descriptor intake, the path is
+measured again and must still name the unchanged file that was opened. Inode and
+change time catch a same-size replacement that preserves mtime, whether it was
+renamed into place or overwritten. When it reads at least one file in place,
+staging also records the import folder's device and inode, measured before it
+copies or records any file, and measures the folder again before it writes
+the manifest. If the folder is gone by then, or its device or inode changed,
+as after a remount in that window, staging empties the workspace and the job
+defers with the bounded upload retry. A copy-mode import that also copies
+archives therefore keeps no archive copy from that attempt: the next attempt
+stages from the start and copies the archives again once the folder is back.
+An import with only workspace copies (move mode, or copy mode with only
+archives, from a path or a saved server-folder selection) never measures the
+folder and reads nothing in place, so its copies do not need the folder: a
+folder that goes away during staging, even after one copy failed, leaves the
+copies that worked to ingest, and the failed copy is reported as a job issue.
+Only a copy-mode attempt in which no archive copy worked defers while the
+folder is missing or empty. Move mode still returns to the folder at completion to delete the
+originals it ingested, as [recovery and move mode](../features/archive-imports.md#recovery-and-move-mode)
+describes. A network share can come back on another device after a
+remount; while the folder's device differs from the recorded one, an original still matches
+when its size, mtime, inode and change time do. Staging records the folder
+without an inode when the folder's filesystem does not keep inode numbers
+stable: SMB/CIFS (`cifs`, `smb3`, `smbfs`), FUSE, FAT (`vfat`, `msdos`) and
+exFAT on Linux, and `smbfs`, `webdav` and FUSE (macFUSE, osxfuse) on macOS. CIFS
+with `noserverino`, which the kernel also turns on when the server hands out no
+inode numbers, and FUSE without `use_ino` (rclone, sshfs) give an unchanged file
+a new inode once it leaves the client's inode cache, with no remount, and
+staging and ingestion can be hours apart. Neither option shows in the
+filesystem type, so every such mount counts. Linux FAT and exFAT, common on SD
+cards and USB drives, also hand out a new inode once a file leaves the kernel's
+inode cache, with no remount. On all of these, originals are compared by size,
+mtime and change time without the inode. That gives up catching a replacement
+renamed into place with the same size, mtime and change time, and an emptied
+folder looks
+unmounted, as on a platform that reports no inode. The decision is made once,
+at staging, from the folder's filesystem: a folder staged with an inode keeps
+the inode check even if it is later remounted from another filesystem type,
+where a renumbered file fails its item and the import must be run again. A
+mismatch fails that file's
+item before anything is published, and the original stays in place. A missing original, or
+one that became unreadable after staging, fails its item, unless the import
+folder looks unmounted. Access denied anywhere on the way to an original, as
+when a folder above it loses search permission, also fails only the items
+under that folder; even the import folder's own parent losing it is a
+permission problem, not an unmounted share. That is when the folder is missing, when it left the
+device staging recorded for its parent's device, as an unmounted share's mount
+point does, or when it is empty and is not the staged folder (its inode differs),
+as an empty mount point is. Then the job defers with the bounded upload retry,
+whether the share goes away before a delivery starts or while originals are
+being read. The staged folder itself, on its device or remounted on a device of
+its own, is available even when deleting its originals left it empty, so a
+deleted file fails only its item. The job resumes if the folder is back
+within that budget, and fails once the budget is spent. Ingestion reads up to
+`MaxParallelRoms` originals at once.
+
 ## Verification
 
 `mise run test` includes factory tests and the real-process ownership/crash probe.

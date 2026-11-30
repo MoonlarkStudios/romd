@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
+from consumer_openapi import ASSET_NAME
 from preflight import valid_tag
 from verify_release import attestations_name
 
@@ -63,6 +64,12 @@ This release targets **Linux amd64 with Docker** and establishes a **fresh-insta
 Ottercade and native mount clients remain source-only and experimental. See the [playback compatibility guide]({docs}features/playback-compatibility.md) for the supported systems and runtime limits.
 
 [Configuration]({docs}self-hosting/configuration.md) · [Backup, recovery and upgrades]({docs}self-hosting/production-deployment.md#backup-and-restore)
+
+## Consumer API
+
+[Download the Consumer API OpenAPI spec]({download}{ASSET_NAME}) for this ROMD release.
+See [Consumer API verification]({docs}maintainers/release-metadata.md#consumer-api-spec) for pinning and verification,
+and [third-party consumer authentication]({docs}self-hosting/third-party-consumer-authentication.md) for device pairing.
 
 ## Verification and source
 

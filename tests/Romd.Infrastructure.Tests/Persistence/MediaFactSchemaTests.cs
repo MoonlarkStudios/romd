@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using System.Data.Common;
 using Npgsql;
+using Romd.Infrastructure.Tests.Helpers;
 using Romd.Persistence;
 using Romd.Persistence.MediaFacts;
 using Romd.PostgreSql.TestSupport;
@@ -586,22 +587,23 @@ public sealed class MediaFactSchemaTests : IAsyncLifetime
         await SeedCdAsync();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
-        var pause = new PauseFactOutputs();
-        await using var readerContext = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(pause)));
+        await using var readerContext = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(new WaitAfterFirstFactStatement())));
+        int pid = await readerContext.OpenBackendProcessIdAsync(ct);
+        await using var gate = _database.CreateContext();
+        await gate.Database.OpenConnectionAsync(ct);
+        await gate.Database.ExecuteSqlAsync($"SELECT pg_advisory_lock({WaitAfterFirstFactStatement.Key})", ct);
         var read = new MediaFactReader(readerContext).ReadAsync([1], ct);
         try
         {
-            await Task.WhenAny(read, pause.Entered.Task).WaitAsync(ct);
-            if (read.IsCompleted)
-                await read;
-            pause.Entered.Task.IsCompleted.ShouldBeTrue();
+            // The server has run the first SELECT and waits before the next one, inside the same command.
+            (await _database.WaitsForALockAsync(pid, read, ct)).ShouldBeTrue();
             await using var cleanup = _database.CreateContext();
             await cleanup.Database.ExecuteSqlRawAsync("""
                 DELETE FROM romd."Roms" WHERE "Id" = 1;
                 DELETE FROM romd."Representations" WHERE "Id" = 1;
                 DELETE FROM romd."Files" WHERE "Id" IN (1,2);
                 """, ct);
-            pause.Resume.TrySetResult();
+            await gate.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock({WaitAfterFirstFactStatement.Key})", ct);
             var retained = (await read)[1];
             retained.Outputs.Count.ShouldBe(1);
             retained.Descriptors.Count.ShouldBe(1);
@@ -610,11 +612,55 @@ public sealed class MediaFactSchemaTests : IAsyncLifetime
         }
         finally
         {
-            pause.Resume.TrySetResult();
+            await gate.Database.CloseConnectionAsync();
             try
             { await read; }
-            catch (Exception) { /* Observe pending materialization during cleanup. */ }
+            catch (Exception) { /* Observe the pending read during cleanup. */ }
         }
+    }
+
+    [Fact]
+    public async Task FactReader_ContextUsedWhileGraphCommandRuns_RefusesSecondOperation()
+    {
+        await SeedCdAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        await using var readerContext = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(new WaitAfterFirstFactStatement())));
+        int pid = await readerContext.OpenBackendProcessIdAsync(ct);
+        await using var gate = _database.CreateContext();
+        await gate.Database.OpenConnectionAsync(ct);
+        await gate.Database.ExecuteSqlAsync($"SELECT pg_advisory_lock({WaitAfterFirstFactStatement.Key})", ct);
+        var read = new MediaFactReader(readerContext).ReadAsync([1], ct);
+        try
+        {
+            (await _database.WaitsForALockAsync(pid, read, ct)).ShouldBeTrue();
+            await Should.ThrowAsync<InvalidOperationException>(() => readerContext.Verifications.CountAsync(ct));
+            await gate.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock({WaitAfterFirstFactStatement.Key})", ct);
+            (await read)[1].Verifications.Count.ShouldBe(1);
+        }
+        finally
+        {
+            await gate.Database.CloseConnectionAsync();
+            try
+            { await read; }
+            catch (Exception) { /* Observe the pending read during cleanup. */ }
+        }
+    }
+
+    [Fact]
+    public async Task FactReader_Standalone_ReadsGraphInOneCommandInsideReadOnlySnapshot()
+    {
+        await SeedCdAsync();
+        var statements = new StatementCounter();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(statements)));
+
+        var retained = (await new MediaFactReader(db).ReadAsync([1]))[1];
+
+        retained.Verifications.Count.ShouldBe(1);
+        statements.Count.ShouldBe(3, string.Join(Environment.NewLine + "----" + Environment.NewLine, statements.Sql));
+        statements.Sql[0].ShouldBe("BEGIN RepeatableRead");
+        statements.Sql[1].ShouldStartWith("SET TRANSACTION READ ONLY;");
+        statements.Sql[2].ShouldBe("COMMIT");
     }
 
     [Fact]
@@ -627,32 +673,68 @@ public sealed class MediaFactSchemaTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData(System.Data.IsolationLevel.ReadCommitted)]
     [InlineData(System.Data.IsolationLevel.RepeatableRead)]
     [InlineData(System.Data.IsolationLevel.Serializable)]
-    public async Task FactReader_AmbientSnapshot_ReadsCompleteGraph(System.Data.IsolationLevel isolation)
+    public async Task FactReader_AmbientTransaction_ReadsCompleteGraphInOneCommand(System.Data.IsolationLevel isolation)
     {
         await SeedCdAsync();
-        await using var db = _database.CreateContext();
+        var statements = new StatementCounter();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(statements)));
         await using var transaction = await db.Database.BeginTransactionAsync(isolation);
-        (await new MediaFactReader(db).ReadAsync([1]))[1].Verifications.Count.ShouldBe(1);
+        var reader = new MediaFactReader(db);
+        // ReadCommitted is only the publisher's locked path; caller-owned snapshots use the public read.
+        var read = isolation == System.Data.IsolationLevel.ReadCommitted ? reader.ReadLockedPublicationAsync([1], default) : reader.ReadAsync([1]);
+
+        (await read)[1].Verifications.Count.ShouldBe(1);
         await transaction.CommitAsync();
+
+        statements.Count.ShouldBe(3, string.Join(Environment.NewLine + "----" + Environment.NewLine, statements.Sql));
+        statements.Sql[0].ShouldBe("BEGIN " + isolation);
+        statements.Sql[1].ShouldStartWith("SELECT r.\"Id\"");
+        statements.Sql[1].ShouldNotContain("SET TRANSACTION");
+        statements.Sql[2].ShouldBe("COMMIT");
     }
 
-    private sealed class PauseFactOutputs : DbCommandInterceptor
+    [Theory]
+    [InlineData("""romd."CdEncodingObservations" WHERE "RepresentationId" = ANY (@ids)""",
+        """romd."CdEncodingObservations" WHERE "RepresentationId" = ANY (@ids);SELECT 1 AS "Unread" """,
+        "more result sets than it reads")]
+    [InlineData("""romd."RvzContainerParameters" """, """romd."ChdContainerParameters" """, "GraphSql is out of read order")]
+    public async Task FactReader_GraphStatementsDriftFromReads_RefusesGraph(string statement, string drifted, string refusal)
     {
-        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private int _paused;
-        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+        await SeedCdAsync();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(new RewriteGraph(statement, drifted))));
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => new MediaFactReader(db).ReadAsync([1]));
+        error.Message.ShouldContain(refusal);
+    }
+
+    // Edits the graph command as a GraphSql change without a matching read would: an extra or misplaced statement.
+    private sealed class RewriteGraph(string statement, string drifted) : DbCommandInterceptor
+    {
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
             CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.Contains("FROM romd.\"RepresentationOutputs\"", StringComparison.Ordinal) &&
-                Interlocked.Exchange(ref _paused, 1) == 0)
-            {
-                Entered.TrySetResult();
-                await Resume.Task.WaitAsync(cancellationToken);
-            }
-            return result;
+            command.CommandText.ShouldContain(statement);
+            command.CommandText = command.CommandText.Replace(statement, drifted, StringComparison.Ordinal);
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    // Makes the server wait on an advisory lock between the graph's first and second SELECT. The DO block returns no
+    // result set, so the reader's result-set order is unchanged; a shared lock is allowed in a READ ONLY transaction.
+    private sealed class WaitAfterFirstFactStatement : DbCommandInterceptor
+    {
+        public const long Key = 169_000_001;
+        private const string SecondStatement = "SELECT * FROM romd.\"RepresentationOutputs\"";
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            int second = command.CommandText.IndexOf(SecondStatement, StringComparison.Ordinal);
+            if (second >= 0)
+                command.CommandText = command.CommandText.Insert(second, $"DO $$BEGIN PERFORM pg_advisory_xact_lock_shared({Key}); END$$;\n");
+            return ValueTask.FromResult(result);
         }
     }
 
