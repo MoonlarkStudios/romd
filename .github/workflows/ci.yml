@@ -20,7 +20,7 @@ env:
 
 jobs:
   source-checks:
-    name: Early policy, secrets, dependency locks and C# style
+    name: Source / policy, secrets, locks, style
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -31,7 +31,7 @@ jobs:
       ROMD_CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '0000000000000000000000000000000000000000' }}
       ROMD_DOTNET_STYLE_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '0000000000000000000000000000000000000000' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -39,7 +39,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
       - name: Prepare hash-locked workflow parser
@@ -76,7 +76,7 @@ jobs:
         run: python3 scripts/validation/run.py --ci --job source-checks --evidence-parent coverage/source-checks
       - name: Retain early source receipts
         if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: source-checks-${{ github.run_id }}
           path: coverage/source-checks/**/results.json
@@ -84,11 +84,11 @@ jobs:
           retention-days: 3
 
   agent-infrastructure:
-    name: Agent guidance, validation routing and release contracts
+    name: Tooling / agent, validation, release contracts
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
@@ -114,15 +114,15 @@ jobs:
 
   console:
     needs: source-checks
-    name: Console analysis, theme governance and tests
+    name: Console / analyze and test
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
       - name: Setup Node
@@ -146,7 +146,7 @@ jobs:
         run: python3 scripts/validation/run.py --ci --job console --evidence-parent coverage/console
       - name: Retain console failure diagnostics
         if: ${{ failure() || cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: console-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: coverage/console/
@@ -154,13 +154,13 @@ jobs:
           retention-days: 5
 
   backend:
-    name: Backend deterministic tests
+    name: Backend / deterministic
     needs: [source-checks, native-artifact]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -179,7 +179,7 @@ jobs:
           node-version: "24.22.0"
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
 
@@ -198,7 +198,7 @@ jobs:
 
       - name: Upload deterministic backend coverage
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-deterministic-coverage
           path: coverage/deterministic/
@@ -206,7 +206,7 @@ jobs:
           retention-days: 5
 
   infrastructure:
-    name: Backend infrastructure tests (${{ matrix.part }})
+    name: Backend / infrastructure (${{ matrix.part }})
     needs: [source-checks, native-artifact]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -263,7 +263,7 @@ jobs:
 
       - name: Upload infrastructure coverage
         if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-infrastructure-coverage-${{ matrix.part }}
           path: coverage/infrastructure/
@@ -275,7 +275,7 @@ jobs:
   # the native job below builds and verifies independently on every run.
   native-artifact:
     needs: source-checks
-    name: Native linux-x64 build for backend tests
+    name: Native / build for backend
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -345,7 +345,7 @@ jobs:
           key: ${{ steps.key.outputs.key }}
 
       - name: Upload the native linux-x64 build
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-linux-x64-${{ github.run_id }}
           path: native-linux-x64.tar.gz
@@ -356,7 +356,7 @@ jobs:
 
   native:
     needs: source-checks
-    name: Native libchdr wrapper and tools
+    name: Native / verify libchdr and tools
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -399,7 +399,7 @@ jobs:
 
       - name: Keep generation output for drift diagnosis
         if: ${{ failure() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-generation-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/generation/libchdr
@@ -410,7 +410,7 @@ jobs:
         run: python3 scripts/validation/run.py --ci --job native --evidence-parent coverage/native
 
   integration:
-    name: Backend integration tests (${{ matrix.part }})
+    name: Backend / integration (${{ matrix.part }})
     needs: [source-checks, native-artifact]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -428,7 +428,7 @@ jobs:
             filter: FullyQualifiedName!~Romd.Hosting.IntegrationTests.Endpoints.
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -441,7 +441,7 @@ jobs:
         run: tar -xzf native-linux-x64.tar.gz && rm native-linux-x64.tar.gz
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
 
@@ -476,7 +476,7 @@ jobs:
 
       - name: Upload integration coverage and hang diagnostics
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-integration-results-${{ matrix.part }}
           path: |
@@ -487,17 +487,17 @@ jobs:
 
   web:
     needs: source-checks
-    name: Web lint, test, build and OpenAPI drift
+    name: Web / lint, test, build, OpenAPI drift
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
 
@@ -541,7 +541,7 @@ jobs:
 
       - name: Upload web check evidence and regenerated clients
         if: ${{ failure() || cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-checks-and-regenerated-clients
           path: |
@@ -555,9 +555,9 @@ jobs:
 
   production-compose:
     needs: source-checks
-    name: Production Compose and source recovery drill
+    name: Deploy / Compose smoke and recovery
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -586,7 +586,7 @@ jobs:
         run: bash scripts/ci/drill_images.sh save
       - name: Upload the production drill images
         if: ${{ needs.source-checks.outputs.packaged == 'true' || needs.source-checks.outputs.chd == 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: production-drill-images-${{ github.run_id }}
           path: ${{ runner.temp }}/production-drill-images.tar.gz
@@ -597,7 +597,7 @@ jobs:
           overwrite: true
       - name: Keep production source drill diagnostics
         if: ${{ failure() || cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: production-smoke-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/production-smoke/lifecycle.json
@@ -606,7 +606,7 @@ jobs:
 
   production-drills:
     needs: [source-checks, production-compose]
-    name: Production drill (${{ matrix.drill }})
+    name: Deploy / drill (${{ matrix.drill }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -652,7 +652,7 @@ jobs:
         run: python3 scripts/validation/run.py --ci --id deployment.packaged-rehearsal --evidence-parent coverage/packaged-rehearsal
       - name: Retain sanitized packaged rehearsal evidence
         if: ${{ always() && matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packaged-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
           path: coverage/packaged-rehearsal/
@@ -667,7 +667,7 @@ jobs:
           --evidence "$RUNNER_TEMP/chd-e2e/evidence.json"
       - name: Keep synthetic CHD diagnostics
         if: ${{ matrix.drill == 'chd' && (failure() || cancelled()) }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: production-chd-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/chd-e2e

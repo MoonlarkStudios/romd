@@ -18,6 +18,11 @@ wait for this job. Each backend runner still restores its own portable locked
 assets before building. NuGet cache keys include the SDK, package/project inputs
 and every lockfile; locked restore remains authoritative.
 
+Checks are displayed as `Area / what`, for example `Backend / integration
+(hosting)`. Job ids stay as they are: validation routing, the workflow policy
+and these documents refer to jobs by id. **CI gate** is the one display name
+that cannot change, because branch protection and release verification match it.
+
 The guidance, console, native, backend, infrastructure/integration partitions,
 web/OpenAPI and deployment contract suites remain required. The gate requires
 every job to succeed. A drill outside the selected scope records that decision
