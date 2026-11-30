@@ -42,6 +42,9 @@ public sealed class MediaFactReader(RomdDbContext context) : IMediaFactReader
             ? await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct) : null;
         var command = context.GetService<IRawSqlCommandBuilder>().Build(snapshot is null ? GraphSql : "SET TRANSACTION READ ONLY;\n" + GraphSql,
             [new NpgsqlParameter("ids", ids)], context.Model);
+        // Like SqlQueryRaw, claim the context while the command runs so concurrent use of it fails fast.
+        using var critical = context.GetService<ICoreSingletonOptions>().AreThreadSafetyChecksEnabled
+            ? context.GetService<IConcurrencyDetector>().EnterCriticalSection() : (ConcurrencyDetectorCriticalSectionDisposer?)null;
         await using var graph = await command.RelationalCommand.ExecuteReaderAsync(new(context.GetService<IRelationalConnection>(), command.ParameterValues,
             null, context, context.GetService<IRelationalCommandDiagnosticsLogger>(), CommandSource.FromSqlQuery), ct);
         bool firstSet = true;
@@ -158,28 +161,48 @@ public sealed class MediaFactReader(RomdDbContext context) : IMediaFactReader
     // Binds the current result set's columns to T's settable properties by name, as SqlQueryRaw does for an unmapped type.
     private static class GraphRows<T> where T : new()
     {
-        private static readonly (PropertyInfo Property, Func<DbDataReader, int, object?> Read)[] Columns =
-            [.. typeof(T).GetProperties().Where(property => property.SetMethod is not null).Select(property => (property, FieldReader(property.PropertyType)))];
+        private static readonly (string Column, Action<DbDataReader, int, T> Bind)[] Columns =
+            [.. typeof(T).GetProperties().Where(property => property.SetMethod is not null).Select(property => (property.Name, ColumnBinder<T>(property)))];
 
         public static async Task<T[]> ReadAsync(DbDataReader reader, CancellationToken ct)
         {
-            var bound = Columns.Select(column => (Ordinal: reader.GetOrdinal(column.Property.Name), column.Property, column.Read)).ToArray();
+            var bound = Columns.Select(column => (Ordinal: reader.GetOrdinal(column.Column), column.Bind)).ToArray();
             var rows = new List<T>();
             while (await reader.ReadAsync(ct))
             {
                 var row = new T();
-                foreach (var (ordinal, property, read) in bound)
-                    property.SetValue(row, read(reader, ordinal));
+                foreach (var (ordinal, bind) in bound)
+                    bind(reader, ordinal, row);
                 rows.Add(row);
             }
             return [.. rows];
         }
     }
-    private static Func<DbDataReader, int, object?> FieldReader(Type type) =>
-        typeof(MediaFactReader).GetMethod(type.IsValueType && Nullable.GetUnderlyingType(type) is null ? nameof(RequiredField) : nameof(OptionalField),
-            BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(Nullable.GetUnderlyingType(type) ?? type).CreateDelegate<Func<DbDataReader, int, object?>>();
-    private static object? RequiredField<TValue>(DbDataReader reader, int ordinal) => reader.GetFieldValue<TValue>(ordinal);
-    private static object? OptionalField<TValue>(DbDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetFieldValue<TValue>(ordinal);
+    // Compiles each setter once per row type, so a row binds without reflection or boxing.
+    private static Action<DbDataReader, int, TRow> ColumnBinder<TRow>(PropertyInfo property)
+    {
+        var nullableValue = Nullable.GetUnderlyingType(property.PropertyType);
+        string binder = nullableValue is not null ? nameof(NullableValueColumn)
+            : property.PropertyType.IsValueType ? nameof(RequiredValueColumn) : nameof(ReferenceColumn);
+        return typeof(MediaFactReader).GetMethod(binder, BindingFlags.NonPublic | BindingFlags.Static)!
+            .MakeGenericMethod(typeof(TRow), nullableValue ?? property.PropertyType)
+            .CreateDelegate<Func<MethodInfo, Action<DbDataReader, int, TRow>>>()(property.SetMethod!);
+    }
+    private static Action<DbDataReader, int, TRow> RequiredValueColumn<TRow, TValue>(MethodInfo setter) where TValue : struct
+    {
+        var set = setter.CreateDelegate<Action<TRow, TValue>>();
+        return (reader, ordinal, row) => set(row, reader.GetFieldValue<TValue>(ordinal));
+    }
+    private static Action<DbDataReader, int, TRow> NullableValueColumn<TRow, TValue>(MethodInfo setter) where TValue : struct
+    {
+        var set = setter.CreateDelegate<Action<TRow, TValue?>>();
+        return (reader, ordinal, row) => set(row, reader.IsDBNull(ordinal) ? null : reader.GetFieldValue<TValue>(ordinal));
+    }
+    private static Action<DbDataReader, int, TRow> ReferenceColumn<TRow, TValue>(MethodInfo setter) where TValue : class
+    {
+        var set = setter.CreateDelegate<Action<TRow, TValue?>>();
+        return (reader, ordinal, row) => set(row, reader.IsDBNull(ordinal) ? null : reader.GetFieldValue<TValue>(ordinal));
+    }
 
     private static RomContainerFacts.Chd Chd(ChdRow row, MetadataRow[] metadata)
     {
