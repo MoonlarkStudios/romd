@@ -272,6 +272,61 @@ public sealed class MultipartUploadBoundaryTests : IDisposable
     }
 
     [Theory]
+    [InlineData("===")]
+    [InlineData("form-data; name=\"note")]
+    public async Task Upload_SectionAfterTheFileWithUnparseableContentDisposition_IsAnInvalidBodyWithoutJob(string disposition)
+    {
+        await using var app = await StartAppAsync();
+        using var client = CreateClient(app);
+        using var content = new StringContent(
+            "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"game.rom\"\r\n\r\nabc\r\n"
+            + $"--x\r\nContent-Disposition: {disposition}\r\n\r\nafter\r\n--x--\r\n");
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=x");
+
+        using var response = await client.PostAsync("/api/upload", content);
+
+        using var body = await ProblemEnvelope.ReadAsync(response, 400, "Request.InvalidBody");
+        await app.Services.GetRequiredService<IUploadJobAcceptance>().DidNotReceiveWithAnyArgs().AddStagedAsync(default!, default);
+        await app.Services.GetRequiredService<IUnitOfWork>().DidNotReceiveWithAnyArgs().BeginTransactionAsync(default);
+        Workspaces().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Upload_NonFormDispositionAfterTheFile_IsIgnoredAndTheFileIsAccepted()
+    {
+        // Form binding skips a parsed disposition that is neither form-data nor a file.
+        await using var app = await StartAppAsync();
+        using var client = CreateClient(app);
+        using var content = new StringContent(
+            "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"game.rom\"\r\n\r\nabc\r\n"
+            + "--x\r\nContent-Disposition: attachment; name=\"file\"; filename=\"other.rom\"\r\n\r\nxyz\r\n--x--\r\n");
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=x");
+
+        using var response = await client.PostAsync("/api/upload", content);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        var jobId = (await response.Content.ReadFromJsonAsync<JobReference>())!.JobId;
+        Directory.GetFiles(Workspaces().ShouldHaveSingleItem()).Select(Path.GetFileName).ShouldBe(["game.rom"]);
+        (await File.ReadAllTextAsync(InputPath(jobId, "game.rom"))).ShouldBe("abc");
+    }
+
+    [Fact]
+    public async Task Upload_OnlyANonFormDispositionFilePart_IsFileRequiredWithoutJob()
+    {
+        await using var app = await StartAppAsync();
+        using var client = CreateClient(app);
+        using var content = new StringContent(
+            "--x\r\nContent-Disposition: attachment; name=\"file\"; filename=\"game.rom\"\r\n\r\nabc\r\n--x--\r\n");
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=x");
+
+        using var response = await client.PostAsync("/api/upload", content);
+
+        using var body = await ProblemEnvelope.ReadAsync(response, 400, "Upload.FileRequired");
+        await app.Services.GetRequiredService<IUploadJobAcceptance>().DidNotReceiveWithAnyArgs().AddStagedAsync(default!, default);
+        Workspaces().ShouldBeEmpty();
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Upload_FormLimitMetadataLeavingALimitUnset_KeepsTheConfiguredOrEarlierLimit(bool earlierMetadata)
