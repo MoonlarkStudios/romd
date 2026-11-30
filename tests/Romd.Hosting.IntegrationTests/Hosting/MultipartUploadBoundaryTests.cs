@@ -202,6 +202,83 @@ public sealed class MultipartUploadBoundaryTests : IDisposable
     }
 
     [Theory]
+    [InlineData("multipart/form-data; boundary=x")]
+    [InlineData("multipart/form-data")]
+    [InlineData((string?)null)]
+    public async Task Upload_ZeroLengthBody_IsAnInvalidBodyWithoutJob(string? contentType)
+    {
+        // Form binding refuses a request that cannot have a body before it checks the media type.
+        await using var app = await StartAppAsync();
+        using var client = CreateClient(app);
+        using var content = new StringContent("");
+        content.Headers.ContentType = contentType is null ? null : MediaTypeHeaderValue.Parse(contentType);
+
+        using var response = await client.PostAsync("/api/upload", content);
+
+        using var body = await ProblemEnvelope.ReadAsync(response, 400, "Request.InvalidBody");
+        await app.Services.GetRequiredService<IUploadJobAcceptance>().DidNotReceiveWithAnyArgs().AddStagedAsync(default!, default);
+        await app.Services.GetRequiredService<IUnitOfWork>().DidNotReceiveWithAnyArgs().BeginTransactionAsync(default);
+        Workspaces().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Upload_BodyWithOnlyTheClosingBoundary_IsFileRequiredWithoutJob()
+    {
+        await using var app = await StartAppAsync();
+        using var client = CreateClient(app);
+        using var content = new StringContent("--x--\r\n");
+        content.Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=x");
+
+        using var response = await client.PostAsync("/api/upload", content);
+
+        using var body = await ProblemEnvelope.ReadAsync(response, 400, "Upload.FileRequired");
+        body.RootElement.GetProperty("errors").EnumerateObject().Select(property => property.Name).ShouldBe(["file"]);
+        await app.Services.GetRequiredService<IUploadJobAcceptance>().DidNotReceiveWithAnyArgs().AddStagedAsync(default!, default);
+        Workspaces().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Upload_EmptyChunkedMultipartBody_IsAnInvalidBodyWithoutJob()
+    {
+        // A chunked request can have a body, so reading finds the multipart preamble missing.
+        await using var app = await StartAppAsync();
+        using var client = CreateClient(app);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/upload") { Content = new StringContent("") };
+        request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=x");
+        request.Headers.TransferEncodingChunked = true;
+
+        using var response = await client.SendAsync(request);
+
+        using var body = await ProblemEnvelope.ReadAsync(response, 400, "Request.InvalidBody");
+        await app.Services.GetRequiredService<IUploadJobAcceptance>().DidNotReceiveWithAnyArgs().AddStagedAsync(default!, default);
+        Workspaces().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("application/json", "{}")]
+    [InlineData("text/plain", "abc")]
+    [InlineData("application/x-www-form-urlencoded", "file=game.rom")]
+    [InlineData("application/x-www-form-urlencoded", "")]
+    [InlineData(null, "abc")]
+    public async Task Upload_BodyThatIsNotMultipart_IsUnsupportedMediaTypeWithoutJob(string? contentType, string payload)
+    {
+        // Routing refuses a declared media type other than multipart; form binding refuses a body without one.
+        await using var app = await StartAppAsync();
+        using var client = CreateClient(app);
+        using var content = new StringContent(payload);
+        content.Headers.ContentType = contentType is null ? null : MediaTypeHeaderValue.Parse(contentType);
+
+        using var response = await client.PostAsync("/api/upload", content);
+
+        using var body = await ProblemEnvelope.ReadAsync(response, 415, "Request.UnsupportedMediaType");
+        body.RootElement.TryGetProperty("errors", out _).ShouldBeFalse();
+        await app.Services.GetRequiredService<IUploadWorkspacePreparation>().DidNotReceiveWithAnyArgs()
+            .PrepareAsync(default!, default!, default!, default);
+        await app.Services.GetRequiredService<IUploadJobAcceptance>().DidNotReceiveWithAnyArgs().AddStagedAsync(default!, default);
+        Workspaces().ShouldBeEmpty();
+    }
+
+    [Theory]
     [InlineData("count")]
     [InlineData("section")]
     public async Task Upload_ConfiguredFormLimitExceeded_IsAnInvalidBodyWithoutWorkspace(string limit)
