@@ -70,6 +70,8 @@ public sealed class MediaFactReader(RomdDbContext context) : IMediaFactReader
         var sources = (await Rows<CreationSourceRow>()).ToLookup(row => row.CreationId);
         var cdBoots = (await Rows<CdBootRow>()).ToLookup(row => row.RepresentationId);
         var cdEncodings = (await Rows<CdEncodingRow>()).ToDictionary(row => row.CreationId);
+        if (await graph.DbDataReader.NextResultAsync(ct))
+            throw new InvalidOperationException("The media fact command returned more result sets than it reads.");
         // Release the connection before the snapshot commits.
         await graph.DisposeAsync();
         var result = new Dictionary<int, RomRepresentationFacts>();
@@ -136,7 +138,8 @@ public sealed class MediaFactReader(RomdDbContext context) : IMediaFactReader
         return result;
     }
 
-    // One statement per result set, in the order ReadCoreAsync reads them; each gets its own snapshot under ReadCommitted.
+    // One statement per result set, in the order ReadCoreAsync reads them (missing, extra or misplaced sets are refused);
+    // each gets its own snapshot under ReadCommitted.
     private const string GraphSql = """
         SELECT r."Id",r."FileId",r."Encoding",f."Sha256" AS "ArtifactSha256",f."Size" AS "ArtifactSize"
             FROM romd."Representations" r JOIN romd."Files" f ON f."Id" = r."FileId" WHERE r."Id" = ANY (@ids);
@@ -166,7 +169,7 @@ public sealed class MediaFactReader(RomdDbContext context) : IMediaFactReader
 
         public static async Task<T[]> ReadAsync(DbDataReader reader, CancellationToken ct)
         {
-            var bound = Columns.Select(column => (Ordinal: reader.GetOrdinal(column.Column), column.Bind)).ToArray();
+            var bound = Columns.Select(column => (Ordinal: Ordinal(reader, column.Column), column.Bind)).ToArray();
             var rows = new List<T>();
             while (await reader.ReadAsync(ct))
             {
@@ -176,6 +179,15 @@ public sealed class MediaFactReader(RomdDbContext context) : IMediaFactReader
                 rows.Add(row);
             }
             return [.. rows];
+        }
+
+        // A result set read as the wrong row type lacks that type's columns, so statements out of read order fail loudly.
+        private static int Ordinal(DbDataReader reader, string column)
+        {
+            try
+            { return reader.GetOrdinal(column); }
+            catch (IndexOutOfRangeException error)
+            { throw new InvalidOperationException($"The media fact result set has no {typeof(T).Name}.{column} column; GraphSql is out of read order.", error); }
         }
     }
     // Compiles each setter once per row type, so a row binds without reflection or boxing.

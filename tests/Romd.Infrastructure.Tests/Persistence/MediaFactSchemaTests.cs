@@ -673,15 +673,51 @@ public sealed class MediaFactSchemaTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData(System.Data.IsolationLevel.ReadCommitted)]
     [InlineData(System.Data.IsolationLevel.RepeatableRead)]
     [InlineData(System.Data.IsolationLevel.Serializable)]
-    public async Task FactReader_AmbientSnapshot_ReadsCompleteGraph(System.Data.IsolationLevel isolation)
+    public async Task FactReader_AmbientTransaction_ReadsCompleteGraphInOneCommandLeavingTransactionWritable(System.Data.IsolationLevel isolation)
     {
         await SeedCdAsync();
-        await using var db = _database.CreateContext();
+        var statements = new StatementCounter();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(statements)));
         await using var transaction = await db.Database.BeginTransactionAsync(isolation);
-        (await new MediaFactReader(db).ReadAsync([1]))[1].Verifications.Count.ShouldBe(1);
+        var reader = new MediaFactReader(db);
+        // ReadCommitted is only the publisher's locked path; caller-owned snapshots use the public read.
+        var read = isolation == System.Data.IsolationLevel.ReadCommitted ? reader.ReadLockedPublicationAsync([1], default) : reader.ReadAsync([1]);
+
+        (await read)[1].Verifications.Count.ShouldBe(1);
         await transaction.CommitAsync();
+
+        statements.Count.ShouldBe(3, string.Join(Environment.NewLine + "----" + Environment.NewLine, statements.Sql));
+        statements.Sql[0].ShouldBe("BEGIN " + isolation);
+        statements.Sql[1].ShouldStartWith("SELECT r.\"Id\"");
+        statements.Sql[1].ShouldNotContain("SET TRANSACTION");
+        statements.Sql[2].ShouldBe("COMMIT");
+    }
+
+    [Theory]
+    [InlineData("""romd."CdEncodingObservations" WHERE "RepresentationId" = ANY (@ids)""",
+        """romd."CdEncodingObservations" WHERE "RepresentationId" = ANY (@ids);SELECT 1 AS "Unread" """)]
+    [InlineData("""romd."RvzContainerParameters" """, """romd."ChdContainerParameters" """)]
+    public async Task FactReader_GraphStatementsDriftFromReads_RefusesGraph(string statement, string drifted)
+    {
+        await SeedCdAsync();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(new RewriteGraph(statement, drifted))));
+
+        await Should.ThrowAsync<InvalidOperationException>(() => new MediaFactReader(db).ReadAsync([1]));
+    }
+
+    // Edits the graph command as a GraphSql change without a matching read would: an extra or misplaced statement.
+    private sealed class RewriteGraph(string statement, string drifted) : DbCommandInterceptor
+    {
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            command.CommandText.ShouldContain(statement);
+            command.CommandText = command.CommandText.Replace(statement, drifted, StringComparison.Ordinal);
+            return ValueTask.FromResult(result);
+        }
     }
 
     // Makes the server wait on an advisory lock between the graph's first and second SELECT. The DO block returns no
