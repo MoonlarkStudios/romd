@@ -20,6 +20,9 @@ internal sealed class PathCopyFailureFileSystem
     internal Action? BeforeCopyFailure { get; set; }
     internal Action<string>? BeforeDelete { get; set; }
 
+    /// <summary>Runs with a workspace target's path once it is disposed without a fault.</summary>
+    internal Action<string>? AfterTargetSettled { get; set; }
+
     /// <summary>
     ///     Where a source staging opened itself is looked up by its identity, so its faults still
     ///     find it by name.
@@ -69,7 +72,8 @@ internal sealed class PathCopyFailureFileSystem
     private ObservedFileStream OpenTarget(string path)
     {
         TargetDisposalFailures.TryGetValue(Path.GetFileName(path), out var failure);
-        var stream = new ObservedFileStream(File.Create(path), source: false, null, failure, null);
+        var stream = new ObservedFileStream(File.Create(path), source: false, null, failure, null,
+            () => AfterTargetSettled?.Invoke(path));
         Streams.Add(stream);
         return stream;
     }
@@ -85,7 +89,8 @@ internal sealed class PathCopyFailureFileSystem
     }
 
     internal sealed class ObservedFileStream(FileStream inner, bool source, Exception? copyFailure,
-        Exception? disposalFailure, Action? beforeCopyFailure) : FileSystemStream(inner, inner.Name, inner.IsAsync)
+        Exception? disposalFailure, Action? beforeCopyFailure, Action? afterDisposal = null)
+        : FileSystemStream(inner, inner.Name, inner.IsAsync)
     {
         internal string FilePath { get; } = inner.Name;
         internal bool IsSource { get; } = source;
@@ -117,6 +122,7 @@ internal sealed class PathCopyFailureFileSystem
             await base.DisposeAsync();
             if (disposalFailure is not null)
                 throw disposalFailure;
+            afterDisposal?.Invoke();
         }
     }
 }

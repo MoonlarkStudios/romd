@@ -253,10 +253,17 @@ internal static class PathImportFiles
         }
     }
 
+    /// <summary>
+    ///     Writes the manifest. Only a manifest with reads in place records the source folder's
+    ///     identity; one that holds only workspace copies never measures the folder, so a folder gone
+    ///     after the last copy settled leaves the copies to ingest.
+    /// </summary>
     internal static Task WriteManifestAsync(
         InspectedPathImport plan, Guid jobId, bool move, bool serverFolder, List<ImportManifestEntry> copied, CancellationToken ct)
     {
-        var (rootDevice, rootInode) = SourceFileIdentity.DirectoryOf(plan.Facts.SourceRoot);
+        var (rootDevice, rootInode) = copied.Any(entry => entry.Kind == ImportManifestEntryKind.Source)
+            ? SourceFileIdentity.DirectoryOf(plan.Facts.SourceRoot)
+            : (null, null);
         var manifest = new ImportManifest(ImportManifest.CurrentVersion, plan.AllowedRoot,
             ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, plan.Facts.SourceRoot)), move, copied)
         {

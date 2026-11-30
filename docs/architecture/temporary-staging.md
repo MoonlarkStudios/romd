@@ -279,8 +279,11 @@ fails. Each time a reader reaches the end, including a reader that rewinds such
 as CUE descriptor intake, the path is
 measured again and must still name the unchanged file that was opened. Inode and
 change time catch a same-size replacement that preserves mtime, whether it was
-renamed into place or overwritten. Staging also records the import folder's
-device and inode. A network share can come back on another device after a
+renamed into place or overwritten. When it reads at least one file in place,
+staging also records the import folder's device and inode. An import with only
+workspace copies (move mode, or copy mode with only archives) never measures
+the folder again, so a folder that goes away after the last copy settles leaves
+those copies to ingest. A network share can come back on another device after a
 remount; while the folder's device differs from the recorded one, an original still matches
 when its size, mtime, inode and change time do. A mount that does not keep inode
 numbers across a remount, such as CIFS with `noserverino`, fails every remaining
