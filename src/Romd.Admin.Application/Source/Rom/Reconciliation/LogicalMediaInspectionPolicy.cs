@@ -7,6 +7,8 @@ public static class LogicalMediaInspectionPolicy
 {
     // Preserve the existing admission boundary; tiny opaque inputs do not schedule a structural inspector.
     public const long MinimumContentBytes = 129;
+    // Profile and build of the identity byte prescreen's null-layout observation, stable across releases so its rows deduplicate.
+    public const string PrescreenProfile = "identity-prescreen/v1";
 
     public static bool NeedsInspection(RomContentDescriptor content) =>
         content.Inspections.Count == 0 && content.ContentSize >= MinimumContentBytes;

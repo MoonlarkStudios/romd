@@ -64,8 +64,10 @@ public sealed partial class MediaReconciliationPublicationIntegrationTests
 
     [Theory]
     [InlineData("foreign-identity")]
+    [InlineData("foreign-profile")]
+    [InlineData("foreign-subject")]
     [InlineData("cancelled")]
-    public async Task RecordPrescreenAsync_ForeignIdentityOrCancelledDemand_RecordsNoObservation(string refusal)
+    public async Task RecordPrescreenAsync_ForeignObservationOrSubjectOrCancelledDemand_RecordsNoObservation(string refusal)
     {
         await using var db = database.CreateContext();
         var work = new EfUnitOfWork(db);
@@ -76,10 +78,13 @@ public sealed partial class MediaReconciliationPublicationIntegrationTests
         var (execution, planning) = LegacyReconciliation(db, work, media);
         using var fence = JobExecutionFenceScope.Enter(job, claim.FenceToken, TimeProvider.System);
         var demand = (await execution.ReadDemandAsync(job)).ShouldNotBeNull();
+        byte[] observed = refusal is "foreign-identity" or "foreign-subject" ? Cartridge(48 << 10) : bytes;
+        // Another ROM's genuine source and observation can never satisfy this job's demand, however often it replans.
+        if (refusal == "foreign-subject")
+            demand = demand with { Subject = new MediaReconciliationSubject.LogicalRom(await SeedLegacyCartridgeAsync(db, work, media, observed)) };
         var source = (await planning.NextAsync(job, demand)).Value.ShouldBeOfType<MediaReconciliationDirective.Inspect>().Source;
-        byte[] observed = refusal == "foreign-identity" ? Cartridge(48 << 10) : bytes;
-        var observation = new RomLogicalInspection(Guid.NewGuid(), MediaFactFixtures.Identity(observed), "identity-prescreen/v1", "identity-prescreen/v1",
-            DateTimeOffset.UnixEpoch, observed.AsSpan(0, 32));
+        string profile = refusal == "foreign-profile" ? "fixture-inspector/v1" : "identity-prescreen/v1";
+        var observation = new RomLogicalInspection(Guid.NewGuid(), MediaFactFixtures.Identity(observed), profile, profile, DateTimeOffset.UnixEpoch, observed.AsSpan(0, 32));
         if (refusal == "cancelled")
             await db.Set<MediaReconciliationDefinitionEntity>().Where(row => row.JobId == job).ExecuteUpdateAsync(set => set.SetProperty(row => row.CancelRequested, true));
 

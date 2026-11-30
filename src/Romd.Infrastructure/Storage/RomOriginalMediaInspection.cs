@@ -18,10 +18,10 @@ public sealed class RomOriginalMediaInspection(IAggregateTempFileFactory staging
     {
         if (source.Role != MediaReconciliationSourceRole.Whole || source.Graph.Container is not RomContainerFacts.Identity)
             return null;
-        // Dated by the bound proof, as import dates it, so a legacy original records the row its import would have recorded.
-        var proof = source.Graph.Verifications.Single(row => row.Id == source.VerificationId);
         try
         {
+            // Dated by the bound proof, as import dates it, so a legacy original records the row its import would have recorded.
+            var proof = source.Graph.Verifications.Single(row => row.Id == source.VerificationId);
             await using var input = await files.RetrieveByIdAsync(source.Graph.FileId, ct);
             return input is null ? null : await IdentityLayoutPrescreen.ObserveAsync(input, source.Output.Identity, proof.ObservedAt, ct);
         }

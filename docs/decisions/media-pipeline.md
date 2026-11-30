@@ -52,9 +52,11 @@ and encoders, so every consumer of it must be bounded together.
   build, bound to the original's retained proof, so a re-import or a later
   reconciliation replays it instead of adding a row per release. Reconciliation
   reads those bytes from CAS before any capture, media slot, staging copy or
-  child, and journals no attempt, because the observation is no decoder
-  measurement. Any other result, including an unreadable object, leaves
-  inspection to the child. The observation grants no encoding authority; the CAS
+  child, at most once per execution, and journals no attempt, because the
+  observation is no decoder measurement. Any other result, including an
+  unreadable object, leaves inspection to the child, as does an original that
+  already has an observation, since a planned inspection then needs the current
+  decoder's measurement. The observation grants no encoding authority; the CAS
   SHA-256 still binds the bytes.
 - The child decodes and hashes, then returns a small validated result: logical
   hashes and length, encoding profile and decoder build. Decoded bytes never
@@ -306,11 +308,13 @@ and encoders, so every consumer of it must be bounded together.
   candidate stages demand under every platform context; overlapping imports of
   two tracks from one retained CHD both commit and stage demand; a legacy
   cartridge settles `kind-ineligible` on the prescreen with no attempt, media
-  slot or child, and a re-import replays the same observation.
+  slot or child, and a re-import replays the same observation; a foreign
+  observation or subject is refused as a measurement, not replanned.
 - **`RomOriginalMediaInspectionTests` and `MediaReconciliationJobExecutorTests`:**
   reconciliation's prescreen matches the import observation without capacity,
-  staging, capture or a child; signal-bearing, unreadable or refused originals
-  keep the supervised inspection.
+  staging, capture or a child; signal-bearing, unreadable or refused originals,
+  originals with a retained observation and plans that still inspect after the
+  prescreen row keep the supervised inspection in one pass.
 - **Review:** the reconciliation family preserves durable source custody,
   immutable per-build verification, typed output confinement and the operation
   fingerprint's deterministic/transient distinction. Automatic CD conversion

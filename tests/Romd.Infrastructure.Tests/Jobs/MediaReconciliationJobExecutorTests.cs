@@ -112,6 +112,32 @@ public sealed class MediaReconciliationJobExecutorTests
         await f.Execution.Received(1).RecordVerificationAsync(Arg.Any<MediaReconciliationAttempt>(), f.Measurement, true, Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Execute_PrescreenThatCannotSettleTheInspection_ReachesTheSupervisedInspectionInOnePass(bool observed)
+    {
+        // Retained observation: the encode branch wants the current decoder's inspection, which a prescreen row never carries.
+        // None: the recorded observation did not settle the plan, so a second prescreen would only replan to the same inspection.
+        var f = new Fixture(MediaReconciliationOperation.Inspect, original: true, observed: observed);
+        var source = ((MediaReconciliationDirective.Inspect)f.Directive).Source;
+        var observation = Prescreen(source);
+        f.Originals.PrescreenAsync(source, Arg.Any<CancellationToken>()).Returns(observation);
+        f.Execution.RecordPrescreenAsync(f.Job.Id, source, observation, Arg.Any<CancellationToken>()).Returns(Result.Success);
+        var replanned = new MediaReconciliationDirective.Settle(MediaReconciliationOutcomeKind.Completed, "complete");
+        f.Planning.NextAsync(f.Job.Id, Arg.Any<MediaReconciliationDemandState>(), Arg.Any<CancellationToken>()).Returns((ErrorOr<MediaReconciliationDirective>)f.Directive,
+            observed ? [replanned] : [f.Directive, replanned]);
+
+        await f.Executor.ExecuteAsync(f.Job, f.Context);
+
+        f.Job.Outcome.ShouldBe(MediaReconciliationOutcomeKind.Completed);
+        f.Context.DeferredUntil.ShouldBeNull();
+        await f.Originals.Received(observed ? 0 : 1).PrescreenAsync(source, Arg.Any<CancellationToken>());
+        await f.Execution.Received(1).CaptureAsync(f.Capture, Arg.Any<CancellationToken>());
+        await f.OriginalLease.Received(1).InspectAsync(Arg.Any<CancellationToken>());
+        await f.Execution.Received(1).RecordVerificationAsync(Arg.Any<MediaReconciliationAttempt>(), f.Measurement, true, Arg.Any<CancellationToken>());
+    }
+
     private static RomLogicalInspection Prescreen(MediaReconciliationInput.Logical source) => new(Guid.NewGuid(), source.Output.Identity,
         "identity-prescreen/v1", "identity-prescreen/v1", DateTimeOffset.UnixEpoch, new byte[32]);
 
@@ -634,7 +660,7 @@ public sealed class MediaReconciliationJobExecutorTests
         public RomMediaVerificationMeasurement.Whole Measurement { get; }
         public MediaReconciliationJobExecutor Executor { get; }
         public JobContext Context { get; } = new(null, _ => Task.CompletedTask, CancellationToken.None);
-        public Fixture(MediaReconciliationOperation operation, bool original = false)
+        public Fixture(MediaReconciliationOperation operation, bool original = false, bool observed = false)
         {
             var logical = MediaFactFixtures.Identity(new byte[256]);
             RomContainerFacts container = original ? RomContainerFacts.Identity.Instance : MediaFactFixtures.Rvz(logical.Size, 1, 5, 19, 131072, false);
@@ -650,7 +676,7 @@ public sealed class MediaReconciliationJobExecutorTests
             Job.Start("fixture", startedAt: DateTimeOffset.UtcNow);
             var input = new MediaReconciliationInput.Logical(MediaReconciliationSourceRole.Whole, "disc.iso", Graph, 4, prior.Id);
             bool policy = operation is MediaReconciliationOperation.Encode or MediaReconciliationOperation.Release;
-            Capture = new(Job.Id, 1, new(operation == MediaReconciliationOperation.Inspect || policy ? [input] : [new MediaReconciliationInput.Artifact(Graph, null, null)], null, [], null), operation,
+            Capture = new(Job.Id, 1, new(operation == MediaReconciliationOperation.Inspect || policy ? [input] : [new MediaReconciliationInput.Artifact(Graph, null, null)], null, observed ? [Guid.NewGuid()] : [], null), operation,
                 policy ? RecipeId.Parse("fixture-recipe/v1") : null, Hash('c'), Hash('d'), current.Decoder, policy ? "gamecube-disc" : null,
                 operation == MediaReconciliationOperation.Encode ? "actual-encoder" : null, operation == MediaReconciliationOperation.Encode ? RomIsoDiscKind.GameCube : null);
             Directive = operation switch

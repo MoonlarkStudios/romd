@@ -810,7 +810,9 @@ cartridge whose bytes pass the identity prescreen, stages none and starts no job
 A job for an identity original that has no observation, such as a cartridge
 imported before the prescreen, applies the same prescreen to the stored bytes
 before it captures anything. When the bytes pass, the job records the observation
-and settles `kind-ineligible` without a media slot, staging copy or child. Acceptance
+and settles `kind-ineligible` without a media slot, staging copy or child. An
+original that already has an observation, or whose plan still inspects after the
+prescreen row, keeps the supervised inspection. Acceptance
 records intent; it does not choose a source, capture policy, pin files or run a
 codec. Read requests and API startup do not execute media work. The worker
 resolves the current facts and capabilities when processing demand. It verifies

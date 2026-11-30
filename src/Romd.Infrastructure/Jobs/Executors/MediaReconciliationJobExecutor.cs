@@ -44,6 +44,7 @@ public sealed class MediaReconciliationJobExecutor : IResumableJobExecutor<Media
             await context.EnsureExecutionOwnershipAsync(ct);
             if (job.Request is MediaReconciliationRequest.SelectionWork)
             { await SelectAsync(); return; }
+            bool prescreened = false;
             for (int step = 0; step < 16; step++)
             {
                 if (job.IsTerminal)
@@ -69,9 +70,15 @@ public sealed class MediaReconciliationJobExecutor : IResumableJobExecutor<Media
                 }
                 if (planned.Value is MediaReconciliationDirective.Unavailable)
                 { Defer(); return; }
-                if (planned.Value is MediaReconciliationDirective.Inspect { Source: var original } && original.Graph.Container is RomContainerFacts.Identity &&
-                    await PrescreenedAsync(original))
-                    continue;
+                // The prescreen can settle only content with no observation. With one retained, or after one was recorded here, a planned
+                // inspection needs the current decoder's measurement, which no prescreen row carries, so it stays supervised.
+                if (!prescreened && planned.Value is MediaReconciliationDirective.Inspect { Source: var original, Capture.Sources.LogicalInspectionIds.Count: 0 } &&
+                    original.Graph.Container is RomContainerFacts.Identity)
+                {
+                    prescreened = true;
+                    if (await PrescreenedAsync(original))
+                        continue;
+                }
                 var capture = planned.Value switch
                 {
                     MediaReconciliationDirective.Inspect inspect => inspect.Capture,

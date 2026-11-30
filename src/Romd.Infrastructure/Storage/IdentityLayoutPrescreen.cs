@@ -1,3 +1,4 @@
+using Romd.Admin.Application.Source.Rom.Reconciliation;
 using Romd.Domain.Source.Rom;
 using Romd.Media.Inspection;
 
@@ -9,9 +10,6 @@ namespace Romd.Infrastructure.Storage;
 /// </summary>
 internal static class IdentityLayoutPrescreen
 {
-    // Stable across releases so a re-import or a reconciliation replays the same observation instead of adding a row per build.
-    internal const string Profile = "identity-prescreen/v1";
-
     /// <summary>
     /// A null-layout observation when the leading bytes of <paramref name="input"/>, positioned at offset zero, prove that no
     /// supervised probe can observe a layout; otherwise null. Reads at most the prefix and the sector-16 descriptor header.
@@ -31,7 +29,8 @@ internal static class IdentityLayoutPrescreen
             await input.ReadExactlyAsync(descriptor, ct);
         }
         return MediaLayoutPrescreen.ExcludesLayout(length, prefix, descriptor)
-            ? new RomLogicalInspection(Guid.NewGuid(), identity, Profile, Profile, observedAt, prefix)
+            ? new RomLogicalInspection(Guid.NewGuid(), identity, LogicalMediaInspectionPolicy.PrescreenProfile, LogicalMediaInspectionPolicy.PrescreenProfile,
+                observedAt, prefix)
             : null;
     }
 }

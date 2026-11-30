@@ -95,7 +95,8 @@ public interface IMediaReconciliationExecution
     Task<ErrorOr<MediaReconciliationAttempt>> CaptureAsync(MediaReconciliationCapture capture, CancellationToken ct = default);
     /// <summary>
     /// Stage a prescreened null-layout observation against the planned identity source's retained proof, as import preparation does. It is no
-    /// decoder measurement, so it captures, pins and journals no attempt. Changed means current demand moved; replan.
+    /// decoder measurement, so it captures, pins and journals no attempt. Changed means current demand moved; replan. Measurement refuses
+    /// another subject's source or any observation other than the null-layout prescreen.
     /// </summary>
     Task<ErrorOr<Success>> RecordPrescreenAsync(Guid jobId, MediaReconciliationInput.Logical source, RomLogicalInspection observation, CancellationToken ct = default);
     /// <summary>Append complete independent measurements and raw observations, then atomically journal the stopped attempt and release its pins.</summary>
