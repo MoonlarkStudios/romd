@@ -46,12 +46,12 @@ public sealed class JobDispatchService(
         "upload" => (Job.FromExpression<UploadJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Upload),
         "replace_dat" => (Job.FromExpression<ReplaceDatJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Upload),
         "export" => (Job.FromExpression<ExportJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Default),
-        "enrichment" => (Job.FromExpression<EnrichmentJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Enrichment),
+        "enrichment" => (Job.FromExpression<EnrichmentJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.EnrichmentInteractive),
         "bulk_enrichment" => (Job.FromExpression<BulkEnrichmentJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Enrichment),
         "materialization" => (Job.FromExpression<MaterializationJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Materialization),
         "metadata-rematerialization" => (Job.FromExpression<MetadataRematerializationJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Enrichment),
         "artwork-completion" => (Job.FromExpression<ArtworkCompletionJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Enrichment),
-        "artwork-import" => (Job.FromExpression<ArtworkImportJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Enrichment),
+        "artwork-import" => (Job.FromExpression<ArtworkImportJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.EnrichmentInteractive),
         "media-reconciliation" => (Job.FromExpression<MediaReconciliationJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!, CancellationToken.None)), JobQueues.Media),
         _ => throw new InvalidOperationException($"Unknown job dispatch type '{jobType}'.")
     };

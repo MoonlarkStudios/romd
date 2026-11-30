@@ -1002,12 +1002,24 @@ public static class RomdHostRegistrationExtensions
             options.WorkerCount = 1;
         });
 
+        // Bulk lane: bulk enrichment, artwork completion and metadata rematerialization. One worker keeps
+        // a platform's leased and reusable bulk jobs serial; the per-title enrichment lock, not this
+        // count, coordinates their title writes with the interactive lane.
         services.AddHangfireServer(options =>
         {
             options.ServerName = "enrichment-worker";
             options.Queues = ["enrichment"];
-            // QueueSafety_SingleAndBulkEnrichmentShareTitle reproduces a provider-layer
-            // unique-key collision. Distinct job fences do not serialize title/evidence writes.
+            options.WorkerCount = 1;
+        });
+
+        // Interactive lane: single-title enrichment and artwork import, so a curator's job does not queue behind
+        // a bulk run. It can still wait on the per-title enrichment lock and behind at most one bulk acquisition
+        // of the shared provider rate limiter. Single-title jobs already coalesce per title; add workers only for
+        // measured queueing.
+        services.AddHangfireServer(options =>
+        {
+            options.ServerName = "enrichment-interactive-worker";
+            options.Queues = ["enrichment_interactive"];
             options.WorkerCount = 1;
         });
 

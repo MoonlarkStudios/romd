@@ -10,6 +10,7 @@ public sealed class HangfireDiagnosticsReader(IHangfireDiagnosticsSource source)
         JobQueue.Default.Value,
         JobQueue.Upload.Value,
         JobQueue.Enrichment.Value,
+        JobQueue.EnrichmentInteractive.Value,
         JobQueue.Materialization.Value,
         JobQueue.Media.Value
     ];

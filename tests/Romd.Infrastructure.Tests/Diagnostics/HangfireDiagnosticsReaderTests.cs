@@ -36,6 +36,7 @@ public sealed class HangfireDiagnosticsReaderTests
                     "default",
                     "upload",
                     "enrichment",
+                    "enrichment_interactive",
                     "materialization",
                     "media"
                 ]);
@@ -53,6 +54,7 @@ public sealed class HangfireDiagnosticsReaderTests
                         new QueueBacklogDiagnosticsData("default", 4, 1),
                         new QueueBacklogDiagnosticsData("upload", 3, 2),
                         new QueueBacklogDiagnosticsData("enrichment", 2, 1),
+                        new QueueBacklogDiagnosticsData("enrichment_interactive", 6, 0),
                         new QueueBacklogDiagnosticsData("materialization", 1, 0),
                         new QueueBacklogDiagnosticsData("media", 5, 2)
                     ]);
@@ -69,10 +71,13 @@ public sealed class HangfireDiagnosticsReaderTests
             "default",
             "upload",
             "enrichment",
+            "enrichment_interactive",
             "materialization",
             "media"
         ]);
         result.QueueBacklogs.Single(queue => queue.Queue == "media").ShouldBe(new QueueBacklogDiagnosticsData("media", 5, 2));
+        result.QueueBacklogs.Single(queue => queue.Queue == "enrichment_interactive")
+            .ShouldBe(new QueueBacklogDiagnosticsData("enrichment_interactive", 6, 0));
     }
 
     [Fact]

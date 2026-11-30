@@ -16,9 +16,14 @@ public sealed record JobQueue(string Value)
     public static readonly JobQueue Upload = new("upload");
 
     /// <summary>
-    ///     Queue for enrichment jobs (rate-limited, single worker).
+    ///     Bulk enrichment lane: bulk enrichment, artwork completion and metadata rematerialization (single worker).
     /// </summary>
     public static readonly JobQueue Enrichment = new("enrichment");
+
+    /// <summary>
+    ///     Interactive enrichment lane: single-title enrichment and artwork import (single worker).
+    /// </summary>
+    public static readonly JobQueue EnrichmentInteractive = new("enrichment_interactive");
 
     /// <summary>
     ///     Queue for library materialization jobs (worker count bounded by the queue-safety tests).

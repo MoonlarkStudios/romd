@@ -31,7 +31,7 @@ public sealed class ArtworkImportJobWiringTests
         invocation.Type.ShouldBe(typeof(ArtworkImportJobHangfireHandler));
         invocation.Method.Name.ShouldBe(nameof(ArtworkImportJobHangfireHandler.ExecuteAsync));
         invocation.Args[0].ShouldBe(requestId);
-        queue.ShouldBe(JobQueues.Enrichment);
+        queue.ShouldBe(JobQueues.EnrichmentInteractive);
         var queueAttribute = invocation.Method.GetCustomAttribute<QueueAttribute>();
         queueAttribute.ShouldNotBeNull();
         queueAttribute.Queue.ShouldBe(queue);
