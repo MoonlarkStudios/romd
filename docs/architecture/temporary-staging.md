@@ -280,10 +280,20 @@ as CUE descriptor intake, the path is
 measured again and must still name the unchanged file that was opened. Inode and
 change time catch a same-size replacement that preserves mtime, whether it was
 renamed into place or overwritten. When it reads at least one file in place,
-staging also records the import folder's device and inode. An import with only
-workspace copies (move mode, or copy mode with only archives) never measures
-the folder again, so a folder that goes away after the last copy settles leaves
-those copies to ingest. A network share can come back on another device after a
+staging also records the import folder's device and inode, measured just before
+it records the first such file, and measures the folder again before it writes
+the manifest. If the folder is gone by then, or its device or inode changed,
+as after a remount in that window, staging empties the workspace and the job
+defers with the bounded upload retry. A copy-mode import that also copies
+archives therefore keeps no archive copy from that attempt: the next attempt
+stages from the start and copies the archives again once the folder is back.
+An import with only workspace copies (move mode, or copy mode with only
+archives, from a path or a saved server-folder selection) records no folder
+identity and reads nothing in place, so ingesting its copies does not need the
+folder: a folder that goes away after the last copy settles leaves those copies
+to ingest. Move mode still returns to the folder at completion to delete the
+originals it ingested, as [recovery and move mode](../features/archive-imports.md#recovery-and-move-mode)
+describes. A network share can come back on another device after a
 remount; while the folder's device differs from the recorded one, an original still matches
 when its size, mtime, inode and change time do. A mount that does not keep inode
 numbers across a remount, such as CIFS with `noserverino`, fails every remaining

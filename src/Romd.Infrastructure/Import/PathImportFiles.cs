@@ -12,6 +12,12 @@ using Romd.Infrastructure.Jobs;
 
 namespace Romd.Infrastructure.Import;
 
+/// <summary>
+///     The entries staging admitted, and the import folder's device and inode measured before the
+///     first original read in place was recorded (null when nothing was read in place).
+/// </summary>
+internal sealed record StagedEntries(List<ImportManifestEntry> Entries, (ulong? Device, ulong? Inode)? Root);
+
 internal sealed record InspectedPathImport(
     string DataDirectory, string RequestedPath, string AllowedRoot, ImmutableArray<ImportFile> Files, PathImportFacts Facts,
     bool VerifyFileVersions = false) : IPathImportPlan;
@@ -100,14 +106,21 @@ internal static class PathImportFiles
         return ImportPreflight.Validate(count, bytes, fileSystem.DriveInfo.New(jobs).AvailableFreeSpace);
     }
 
-    internal static async Task<List<ImportManifestEntry>> PopulateAsync(
+    /// <summary>
+    ///     Copies or records each file. Before it records the first original read in place it measures the
+    ///     import folder's device and inode, so every recorded identity is from no later than that
+    ///     measurement. Staging that reads nothing in place never measures the folder.
+    /// </summary>
+    internal static async Task<StagedEntries> PopulateAsync(
         InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, IFileClassifier classifier,
-        IPathValidator validator, IFileSystem fileSystem, TimeProvider clock, Action<ImportCopyIssue> recordIssue, CancellationToken ct,
+        IPathValidator validator, IFileSystem fileSystem, TimeProvider clock, Action<ImportCopyIssue> recordIssue,
+        Func<(ulong? Device, ulong? Inode), (ulong? Device, ulong? Inode)> measuredRoot, CancellationToken ct,
         Func<ImportFile, CancellationToken, Task>? beforeCopy = null, Action<string>? beforeSourceOpen = null)
     {
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
         Directory.CreateDirectory(workDirectory);
         var copied = new List<ImportManifestEntry>(plan.Files.Length);
+        (ulong? Device, ulong? Inode)? root = null;
         foreach (var file in plan.Files)
         {
             ct.ThrowIfCancellationRequested();
@@ -121,6 +134,7 @@ internal static class PathImportFiles
                 await beforeCopy(file, ct);
             if (!CopiesIntoWorkspace(file, move, archives))
             {
+                root ??= measuredRoot(SourceFileIdentity.DirectoryOf(plan.Facts.SourceRoot));
                 if (await ReadInPlaceAsync(plan, file, classifier, fileSystem, recordIssue, clock, beforeSourceOpen, ct) is { } source)
                     copied.Add(source);
                 continue;
@@ -165,7 +179,7 @@ internal static class PathImportFiles
                 recordIssue(new(file.AbsolutePath, $"Failed to copy into workspace: {ex.Message}", clock.GetUtcNow()));
             }
         }
-        return copied;
+        return new StagedEntries(copied, root);
     }
 
     /// <summary>
@@ -255,17 +269,22 @@ internal static class PathImportFiles
 
     /// <summary>
     ///     Writes the manifest. Only a manifest with reads in place records the source folder's
-    ///     identity; one that holds only workspace copies never measures the folder, so a folder gone
-    ///     after the last copy settled leaves the copies to ingest.
+    ///     identity, the one measured before the first original was recorded, and measures the folder
+    ///     again first: a folder that is gone, or remounted or replaced since, throws retryable I/O, so
+    ///     the job defers and restages instead of pairing the originals with another folder. One that
+    ///     holds only workspace copies is written without measuring the folder, so a folder gone after
+    ///     the last copy settled leaves the copies to ingest.
     /// </summary>
     internal static Task WriteManifestAsync(
-        InspectedPathImport plan, Guid jobId, bool move, bool serverFolder, List<ImportManifestEntry> copied, CancellationToken ct)
+        InspectedPathImport plan, Guid jobId, bool move, bool serverFolder, StagedEntries staged,
+        Func<(ulong? Device, ulong? Inode), (ulong? Device, ulong? Inode)> measuredRoot, CancellationToken ct)
     {
-        var (rootDevice, rootInode) = copied.Any(entry => entry.Kind == ImportManifestEntryKind.Source)
-            ? SourceFileIdentity.DirectoryOf(plan.Facts.SourceRoot)
-            : (null, null);
+        var root = staged.Entries.Any(entry => entry.Kind == ImportManifestEntryKind.Source) ? staged.Root : null;
+        if (root is { } recorded && measuredRoot(SourceFileIdentity.DirectoryOf(plan.Facts.SourceRoot)) != recorded)
+            throw new IOException("The import source folder changed while it was being staged.");
+        var (rootDevice, rootInode) = root ?? (null, null);
         var manifest = new ImportManifest(ImportManifest.CurrentVersion, plan.AllowedRoot,
-            ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, plan.Facts.SourceRoot)), move, copied)
+            ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, plan.Facts.SourceRoot)), move, staged.Entries)
         {
             ServerFolder = serverFolder,
             SourceRootDevice = rootDevice,

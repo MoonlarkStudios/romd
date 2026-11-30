@@ -197,6 +197,35 @@ public sealed class PathImportStagingTests : IDisposable
         AssertOriginals();
     }
 
+    [Theory]
+    [InlineData("remounted")]
+    [InlineData("replaced")]
+    public async Task Stage_CopyMode_ImportFolderChangesAfterTheFirstOriginalIsRecorded_ThrowsRetryableAndEmptiesWorkspace(
+        string change)
+    {
+        // Recorded originals keep the folder's identity from before the change. A manifest that paired
+        // them with the folder measured afterwards would fail every read in place as changed instead
+        // of matching them across a remount.
+        if (SourceFileIdentity.DirectoryOf(SourceRoot).Device is null)
+            return; // No device or inode is reported here, so a remount cannot be told apart.
+        string archive = Path.Combine(SourceRoot, "game.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(archive, System.IO.Compression.ZipArchiveMode.Create))
+        using (var member = zip.CreateEntry("inner.rom").Open())
+            member.Write(Good);
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+        bool changed = false;
+        var staging = Staging(beforeSourceOpen: _ => changed = true, measuredRoot: root => !changed ? root
+            : change == "remounted" ? (root.Device + 1, root.Inode) : (root.Device, root.Inode + 1));
+
+        var observed = await CaptureAsync(() => staging.StageAsync(job, Workspace(job.Id), NoProgress, default));
+
+        changed.ShouldBeTrue();
+        observed.ShouldBeOfType<IOException>().Message.ShouldContain("import source folder");
+        AssertEmptyWorkspace(job.Id);
+        AssertOriginals();
+    }
+
     [Fact]
     public async Task Stage_CopyMode_FifoInSource_IsRecordedWithoutBlocking()
     {
@@ -388,9 +417,14 @@ public sealed class PathImportStagingTests : IDisposable
 
     private static readonly ArchiveExtractorResolver Archives = new([new ZipArchiveExtractor()]);
 
-    private PathImportStaging Staging(IPathValidator? validator = null) => new(options,
+    private PathImportStaging Staging(IPathValidator? validator = null, Action<string>? beforeSourceOpen = null,
+        Func<(ulong? Device, ulong? Inode), (ulong? Device, ulong? Inode)>? measuredRoot = null) => new(options,
         validator ?? new PathValidator(options), files.FileSystem, new FixedClock(), NullLogger<PathImportStaging>.Instance,
-        Substitute.For<IServerImportStore>(), Archives, new FileClassifier(Archives));
+        Substitute.For<IServerImportStore>(), Archives, new FileClassifier(Archives))
+        {
+            BeforeSourceOpen = beforeSourceOpen,
+            MeasuredRoot = measuredRoot ?? (static root => root)
+        };
 
     /// <summary>Mirrors acceptance plus the runner: a reserved, empty workspace under the job's lock.</summary>
     private async Task<(UploadJob Job, IAsyncDisposable Lease)> AcceptedAsync(bool move)

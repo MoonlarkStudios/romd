@@ -33,6 +33,13 @@ public sealed class PathImportStaging(
     /// </summary>
     internal Action<string>? BeforeSourceOpen { get; init; }
 
+    /// <summary>
+    ///     Applied to the import folder's device and inode each time staging measures them, so tests
+    ///     can stand in for a remount.
+    /// </summary>
+    internal Func<(ulong? Device, ulong? Inode), (ulong? Device, ulong? Inode)> MeasuredRoot { get; init; } =
+        static root => root;
+
     public async Task<ErrorOr<StagedSource>> StageAsync(
         UploadJob job, string workspace, Func<string, CancellationToken, Task> onFile, CancellationToken ct)
     {
@@ -55,15 +62,15 @@ public sealed class PathImportStaging(
             issues.Add(new JobError(skipped.Path, skipped.Message, clock.GetUtcNow()));
         try
         {
-            var copied = await PathImportFiles.PopulateAsync(plan, job.Id, job.ImportMove, archives, classifier, validator, fileSystem, clock,
-                issue => issues.Add(new JobError(issue.Path, issue.Message, issue.OccurredAt)), ct,
+            var staged = await PathImportFiles.PopulateAsync(plan, job.Id, job.ImportMove, archives, classifier, validator, fileSystem, clock,
+                issue => issues.Add(new JobError(issue.Path, issue.Message, issue.OccurredAt)), MeasuredRoot, ct,
                 (file, token) => onFile(file.RelativePath, token), BeforeSourceOpen);
-            if (copied.Count == 0)
+            if (staged.Entries.Count == 0)
             {
                 Reset(dataDirectory, job.Id, workspace);
                 return new StagedSource(false, issues.ToImmutable());
             }
-            await PathImportFiles.WriteManifestAsync(plan, job.Id, job.ImportMove, selection is not null, copied, ct);
+            await PathImportFiles.WriteManifestAsync(plan, job.Id, job.ImportMove, selection is not null, staged, MeasuredRoot, ct);
         }
         catch (Exception primary)
         {
