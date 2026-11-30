@@ -5,6 +5,7 @@ dotnet = "10.0.404"
 node = "24.22.0"
 pnpm = "10.34.7"
 docker-compose = "5.6.0"
+"github:oasdiff/oasdiff" = "1.41.0"
 
 [env]
 DOTNET_NOLOGO = "true"
@@ -236,7 +237,7 @@ description = "Verify exact local and CI toolchain selection"
 run = "python3 scripts/ci/toolchain.py"
 
 [tasks."contracts:check"]
-description = "Run registered deployment Compose, CHD harness and OpenAPI drift contracts (.NET, web deps; build-context export needs Docker)"
+description = "Run registered deployment Compose, CHD harness, OpenAPI drift and consumer compatibility contracts (.NET, web deps, release tags; build-context export needs Docker)"
 run = "python3 scripts/validation/run.py --group contracts"
 
 [tasks."release:check"]

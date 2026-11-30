@@ -155,7 +155,7 @@ adding, changing, renaming or deleting a record.
 
 | Area | Records |
 | --- | --- |
-| API and hosts | [API contract and compatibility policy](api-contract-policy.md), [host plane ownership](plane-ownership.md), [admin use-case, transaction and domain-event boundaries](admin-use-case-transaction-event-boundaries.md) |
+| API and hosts | [API contract and compatibility policy](api-contract-policy.md), [consumer API stability](consumer-api-stability.md), [host plane ownership](plane-ownership.md), [admin use-case, transaction and domain-event boundaries](admin-use-case-transaction-event-boundaries.md) |
 | Persistence and catalog | [PostgreSQL single provider](postgresql-single-provider.md), [neutral source identity](neutral-source-identity.md), [DAT subscriptions](dat-subscriptions.md) |
 | Media and delivery | [Game media](game-media.md), [media pipeline](media-pipeline.md), [media delivery](media-delivery.md), [original disc sets](original-disc-sets.md), [consumer runtime boundary](consumer-runtime-boundary.md), [VFS delivery through WebDAV](vfs-webdav-connections.md) |
 | Console | [Flutter client](../../clients/romd_console/docs/decisions/flutter-client.md), [profile access and offline grants](../../clients/romd_console/docs/decisions/profile-access-and-offline-grants.md), [controller identity](../../clients/romd_console/docs/decisions/controller-identity.md), [controller mapping ownership](../../clients/romd_console/docs/decisions/controller-mapping-ownership.md), [virtual controller routing](../../clients/romd_console/docs/decisions/virtual-controller-routing.md) |

@@ -86,14 +86,11 @@ source call sites does not update installed console builds.
 - **Third-party authorization.** Public device pairing and administrator-approved
   web applications can request explicit consumer scopes. Protected consumer
   operations opt in to those scopes. A grant uses the existing routes and
-  authorization checks. Cross-release compatibility remains governed by the
-  supported-pairing rule.
-- **Re-decision trigger.** Before the first console build distributed
-  independently of a server release, or 1.0, whichever comes first,
-  maintainers record a new compatibility decision defining supported
-  server/console version skew. The
-  [release-readiness checkpoint](../maintainers/release-readiness.md#candidate-and-publication-gates)
-  enforces this boundary.
+  authorization checks.
+- **Independent clients.** A client released apart from the server builds on
+  the stable tier defined by
+  [consumer API stability](consumer-api-stability.md). The repo-atomic rule
+  covers the callers in this repository.
 
 ### No URL Versioning
 
@@ -103,7 +100,10 @@ source call sites does not update installed console builds.
   document has a deterministic committed snapshot, and a drift gate fails
   when the backend and the snapshot disagree.
 - **Breaking changes are repo-atomic.** Deprecation means migrating every
-  call site and deleting the old path in the same program of work.
+  call site and deleting the old path in the same program of work. Stable
+  consumer operations follow the
+  [compatibility promise](consumer-api-stability.md#compatibility-promise)
+  instead.
 - **No dual paths.** A compatibility shim exists only with explicit
   retirement conditions and a tracking issue.
 
@@ -575,8 +575,8 @@ partial indicator in the response contract. Caps are never silent.
 - **The console client moves by hand.** Every consumer contract change also
   updates the console's hand-written Dart client, which the generated-client
   drift gate cannot check.
-- **No deprecation window.** Removing a route means migrating every call site
-  in the same program of work.
+- **No deprecation window outside the stable tier.** Removing any other
+  route means migrating every call site in the same program of work.
 - **Strictness surfaces client bugs as failures.** Input that lenient parsing
   would have mapped to a default fails with 400 instead.
 - **Concurrency costs a validator round-trip.** A write to a
@@ -588,10 +588,8 @@ partial indicator in the response contract. Caps are never silent.
 - **URL, header or media-type versioning.** Rejected for the same-commit or
   same-release pairing: parallel versions add maintenance without a
   supported version-skew requirement. Repo-atomic source changes do not
-  update installed clients; the re-decision trigger requires revisiting
-  compatibility before independent console distribution or 1.0.
-- **External stability guarantees.** Rejected as speculative: they would
-  freeze contract cleanup for a consumer that does not exist.
+  update installed clients; the stable tier covers independent clients
+  without parallel versions.
 - **Indefinite shims or dual paths.** Rejected: migrate the call sites, then
   delete the old path.
 - **Lenient parsing that maps invalid input to defaults.** Rejected: it masks
@@ -667,5 +665,4 @@ These checks enforce the policy mechanically:
   checks that endpoint code builds error bodies only through those helpers.
   One shared helper owns ETag emission and precondition checks.
 
-Review enforces relationship semantics, nesting exceptions and the
-compatibility re-decision checkpoint.
+Review enforces relationship semantics and nesting exceptions.

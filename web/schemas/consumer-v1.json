@@ -16,7 +16,8 @@
             "description": "OK"
           }
         },
-        "security": [ ]
+        "security": [ ],
+        "x-stability": "experimental"
       }
     },
     "/artwork/{assetId}/{variantName}/{contentVersion}": {
@@ -56,7 +57,8 @@
             "description": "OK"
           }
         },
-        "security": [ ]
+        "security": [ ],
+        "x-stability": "experimental"
       }
     },
     "/media/{mediaId}": {
@@ -80,7 +82,8 @@
             "description": "OK"
           }
         },
-        "security": [ ]
+        "security": [ ],
+        "x-stability": "experimental"
       }
     },
     "/delivery/content/{token}": {
@@ -134,7 +137,8 @@
             }
           }
         },
-        "security": [ ]
+        "security": [ ],
+        "x-stability": "experimental"
       }
     },
     "/delivery/bios/{token}": {
@@ -178,7 +182,8 @@
             }
           }
         },
-        "security": [ ]
+        "security": [ ],
+        "x-stability": "experimental"
       }
     },
     "/delivery/derived-descriptor/{token}": {
@@ -222,7 +227,8 @@
             }
           }
         },
-        "security": [ ]
+        "security": [ ],
+        "x-stability": "experimental"
       }
     },
     "/delivery/original-layout/{token}": {
@@ -266,7 +272,8 @@
             }
           }
         },
-        "security": [ ]
+        "security": [ ],
+        "x-stability": "experimental"
       }
     },
     "/delivery/disc-set/{token}": {
@@ -300,7 +307,8 @@
             }
           }
         },
-        "security": [ ]
+        "security": [ ],
+        "x-stability": "experimental"
       }
     },
     "/api/server/identity": {
@@ -331,7 +339,8 @@
             }
           }
         },
-        "security": [ ]
+        "security": [ ],
+        "x-stability": "stable"
       }
     },
     "/api/releases/{releaseId}/access": {
@@ -384,7 +393,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "stable"
       }
     },
     "/api/systems/{systemKey}/bios": {
@@ -437,7 +447,8 @@
           "401": {
             "description": "Unauthorized"
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/disc-sets": {
@@ -507,7 +518,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/disc-sets/{discSetId}/status": {
@@ -570,7 +582,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/disc-sets/{discSetId}/selection-manifest": {
@@ -643,7 +656,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/disc-sets/{discSetId}/access/preview": {
@@ -706,7 +720,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/disc-sets/{discSetId}/download-tickets": {
@@ -796,7 +811,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/disc-sets/{discSetId}/manifest": {
@@ -868,7 +884,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/playback/config": {
@@ -899,7 +916,8 @@
             }
           }
         },
-        "security": [ ]
+        "security": [ ],
+        "x-stability": "experimental"
       }
     },
     "/api/catalog-snapshot": {
@@ -950,7 +968,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/catalog-snapshot/systems": {
@@ -1029,7 +1048,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/catalog-snapshot/companies": {
@@ -1108,7 +1128,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/catalog-snapshot/regions": {
@@ -1187,7 +1208,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/catalog-snapshot/languages": {
@@ -1266,7 +1288,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/catalog-snapshot/rating-boards": {
@@ -1345,7 +1368,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/catalog-snapshot/ratings": {
@@ -1424,7 +1448,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/assets/{hash}": {
@@ -1468,7 +1493,8 @@
             }
           }
         },
-        "security": [ ]
+        "security": [ ],
+        "x-stability": "experimental"
       }
     },
     "/api/me/password": {
@@ -1504,7 +1530,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/settings": {
@@ -1537,7 +1564,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       },
       "patch": {
         "tags": [
@@ -1578,7 +1606,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/profile-appearance": {
@@ -1608,7 +1637,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/profile": {
@@ -1649,7 +1679,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       },
       "put": {
         "tags": [
@@ -1726,7 +1757,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/sessions": {
@@ -1776,7 +1808,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/sessions/{sessionId}": {
@@ -1820,7 +1853,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/connections": {
@@ -1870,7 +1904,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       },
       "post": {
         "tags": [
@@ -1937,7 +1972,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/connections/{connectionId}": {
@@ -1998,7 +2034,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       },
       "delete": {
         "tags": [
@@ -2040,7 +2077,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/connections/{connectionId}/rotate": {
@@ -2111,7 +2149,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me": {
@@ -2144,7 +2183,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/library": {
@@ -2187,7 +2227,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/library/publication": {
@@ -2220,7 +2261,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/library/systems": {
@@ -2295,7 +2337,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/library/systems/{systemKey}": {
@@ -2349,7 +2392,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/catalog": {
@@ -2457,7 +2501,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/titles/{titleId}": {
@@ -2510,7 +2555,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/titles/{titleId}/media": {
@@ -2581,7 +2627,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/titles/{titleId}/releases": {
@@ -2652,7 +2699,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/collections": {
@@ -2722,7 +2770,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/collections/{collectionId}": {
@@ -2775,7 +2824,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/collections/{collectionId}/titles": {
@@ -2845,7 +2895,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/releases/{releaseId}/manifest": {
@@ -2898,7 +2949,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/releases/{releaseId}/cd-archive": {
@@ -2941,7 +2993,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/releases/{releaseId}/cd-archive/cue": {
@@ -2984,7 +3037,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/activity/play-sessions/{sessionId}": {
@@ -3068,7 +3122,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       },
       "get": {
         "tags": [
@@ -3120,7 +3175,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       },
       "delete": {
         "tags": [
@@ -3155,7 +3211,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/activity/play-sessions": {
@@ -3207,7 +3264,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       },
       "delete": {
         "tags": [
@@ -3231,7 +3289,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/activity/recently-played": {
@@ -3293,7 +3352,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/play-later": {
@@ -3347,7 +3407,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/play-later/membership": {
@@ -3396,7 +3457,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/me/play-later/{titleId}": {
@@ -3453,7 +3515,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       },
       "delete": {
         "tags": [
@@ -3498,7 +3561,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/systems": {
@@ -3563,7 +3627,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/systems/{systemKey}": {
@@ -3624,7 +3689,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/companies": {
@@ -3689,7 +3755,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/companies/{companyKey}": {
@@ -3750,7 +3817,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/regions": {
@@ -3784,7 +3852,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/regions/{regionKey}": {
@@ -3845,7 +3914,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/languages": {
@@ -3879,7 +3949,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/languages/{languageKey}": {
@@ -3940,7 +4011,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/rating-boards": {
@@ -3974,7 +4046,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/rating-boards/{board}": {
@@ -4035,7 +4108,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/rating-boards/{board}/ratings": {
@@ -4089,7 +4163,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     },
     "/api/rating-boards/{board}/ratings/{ratingCode}": {
@@ -4158,7 +4233,8 @@
               }
             }
           }
-        }
+        },
+        "x-stability": "experimental"
       }
     }
   },

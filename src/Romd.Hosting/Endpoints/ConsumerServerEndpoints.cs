@@ -16,6 +16,7 @@ public static class ConsumerServerEndpoints
         return app;
     }
 
+    [StableApi]
     private static IResult GetIdentity(IServerInstanceIdentity identity) =>
         Results.Ok(new ConsumerServerIdentity
         {

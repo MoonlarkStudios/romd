@@ -72,6 +72,13 @@ jobs:
             nuget-${{ runner.os }}-
       - name: Verify portable and Linux image dependency locks
         run: python3 scripts/ci/nuget_locks.py
+      - name: Install pinned oasdiff
+        run: |
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors -o /tmp/oasdiff.tar.gz https://github.com/oasdiff/oasdiff/releases/download/v1.41.0/oasdiff_1.41.0_linux_amd64.tar.gz
+          echo "96365453163118e6503eb71742643d9ee67f91aedbaadd1a1ce9c6213e3b71c7  /tmp/oasdiff.tar.gz" | sha256sum --check --strict -
+          mkdir "$RUNNER_TEMP/oasdiff"
+          tar -xzf /tmp/oasdiff.tar.gz -C "$RUNNER_TEMP/oasdiff" oasdiff
+          echo "$RUNNER_TEMP/oasdiff" >> "$GITHUB_PATH"
       - name: Run registered early source checks
         run: python3 scripts/validation/run.py --ci --job source-checks --evidence-parent coverage/source-checks
       - name: Retain early source receipts

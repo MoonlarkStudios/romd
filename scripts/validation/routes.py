@@ -44,6 +44,8 @@ CI_ONLY_STEPS = {
         dict(command='python3 scripts/ci/change_scope.py', reason='path-based PR-only selection; main and releases always full'),
     ('source-checks', 'Lint workflows'):
         dict(command='curl --fail', reason='downloads hash-pinned actionlint; local workflows:lint uses mise pin'),
+    ('source-checks', 'Install pinned oasdiff'):
+        dict(command='curl --fail', reason='downloads hash-pinned oasdiff for the consumer compatibility gate; local contracts:check uses mise pin'),
     ('agent-infrastructure', 'Prepare hash-locked workflow parser'):
         dict(command='python3 scripts/ci/prepare.py', local='agents:lint'),
     ('agent-infrastructure', 'Check agent infrastructure'):
