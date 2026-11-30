@@ -266,10 +266,13 @@ Workspace copies resume per file. Staging writes each copy as
 `<name>.romd-partial`, checks that the open original kept the size, mtime,
 device, inode and change time it had when it was opened, flushes the copy to
 disk and renames it into place. Only then does it append the original's
-identity to a copy journal beside the workspace (`{jobId}.copies.json`), so a
-killed worker loses at most the copy in flight. A redelivered attempt, or the
-retry after an I/O fault, keeps a copy only when the journal records it and the
-original's identity still matches in every field. Staging checks that identity
+identity and the renamed copy's own identity to a copy journal beside the
+workspace (`{jobId}.copies.json`), so a killed worker loses at most the copy in
+flight. A redelivered attempt, or the retry after an I/O fault, keeps a copy
+only when the journal records it and both the original's and the copy's
+identities still match in every field. A copy whose name comes back with older
+bytes, as after a power loss that kept the newer journal, no longer matches its
+record and is copied again; so is one recorded without its own identity. Staging checks that identity
 again just before it adopts the copy, after reporting progress for the file,
 because the original can change while earlier files are staged. A copy whose
 original changed, even by a same-size rewrite that restored its mtime, or one

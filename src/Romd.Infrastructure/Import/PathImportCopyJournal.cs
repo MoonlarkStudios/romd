@@ -6,7 +6,8 @@ namespace Romd.Infrastructure.Import;
 ///     The workspace copies a path import completed, kept beside the job workspace
 ///     ("{jobId:N}.copies.json") so neither classification nor workspace cleanup sees it. Each line
 ///     records one copy after its bytes were flushed to disk and renamed into place: its workspace
-///     and source paths and the source's full identity when it was read. A line reaches the
+///     and source paths, the source's full identity when it was read and the renamed copy's own
+///     identity, so a copy is trusted only while both still match. A line reaches the
 ///     operating system before staging moves on, so a worker kill loses at most the copy in flight.
 ///     The log is never synced: a power loss can only drop records, and a copy without a record is
 ///     copied again. An unterminated final line is an append that never finished; a line that does
@@ -24,8 +25,13 @@ internal sealed class PathImportCopyJournal : IDisposable
         _completed = completed;
     }
 
-    /// <summary>One completed copy; paths are normalized to '/' separators.</summary>
-    internal sealed record CompletedCopy(string WorkspaceRelativePath, string SourceRelativePath, SourceFileIdentity Identity);
+    /// <summary>
+    ///     One completed copy; paths are normalized to '/' separators. <see cref="Identity" /> is the
+    ///     source's and <see cref="Destination" /> the renamed copy's. A record without a destination
+    ///     identity cannot vouch for its copy.
+    /// </summary>
+    internal sealed record CompletedCopy(
+        string WorkspaceRelativePath, string SourceRelativePath, SourceFileIdentity Identity, SourceFileIdentity? Destination);
 
     internal static string PathFor(string workspace) =>
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace)) + ".copies.json";
@@ -38,9 +44,9 @@ internal sealed class PathImportCopyJournal : IDisposable
     }
 
     /// <summary>
-    ///     A recorded copy still holds the source's bytes only when every part of the source's
-    ///     identity matches. Size and mtime alone miss a same-size rewrite that restores mtime, so
-    ///     an identity without device, inode or change time never matches.
+    ///     A recorded file, source or copy, is unchanged only when every part of its identity
+    ///     matches. Size and mtime alone miss a same-size rewrite that restores mtime, so an identity
+    ///     without device, inode or change time never matches.
     /// </summary>
     internal static bool StillMatches(SourceFileIdentity recorded, SourceFileIdentity current) =>
         recorded is { Device: not null, Inode: not null, ChangeTimeNanoseconds: not null } && recorded == current;

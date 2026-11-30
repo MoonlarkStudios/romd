@@ -17,7 +17,7 @@ namespace Romd.Infrastructure.Import;
 ///     identity and classification of every other file, which ingestion reads in place. Every attempt
 ///     re-inspects the source under the worker's own allowlist and drops any manifest an earlier
 ///     attempt wrote. It keeps an earlier attempt's copy only while the copy journal records it and
-///     its source's full identity is unchanged, copies everything else again and removes whatever
+///     the full identities of the copy and its source are unchanged, copies everything else again and removes whatever
 ///     else the workspace holds, so a redelivered copy never mixes bytes from different source
 ///     versions. Sources are only read; move-mode deletion stays with completion cleanup.
 /// </summary>

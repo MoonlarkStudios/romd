@@ -578,6 +578,54 @@ public sealed class PathImportStagingTests : IDisposable
     }
 
     [Fact]
+    public async Task Stage_RedeliveryFindsAnOlderCopyUnderANewerRecord_RecopiesIt()
+    {
+        if (!TracksChanges)
+            return; // Without change time no copy is kept.
+        var (job, lease) = await AcceptedAsync(move: true);
+        await using var _ = lease;
+        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+        string copy = Path.Combine(Workspace(job.Id), "good.rom");
+        string older = Path.Combine(root, "older-good.rom");
+        File.Move(copy, older);
+        byte[] replaced = [9, 9, 9, 9];
+        File.WriteAllBytes(Path.Combine(SourceRoot, "good.rom"), replaced);
+        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+        File.ReadAllBytes(copy).ShouldBe(replaced);
+        // The copy's name comes back with its older bytes, as after a power loss, while the newer
+        // journal and source stay. The record matches the source but no longer the copy.
+        File.Move(older, copy, overwrite: true);
+        files.Streams.Clear();
+
+        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+
+        TargetsWritten().ShouldBe(["good.rom"]);
+        File.ReadAllBytes(copy).ShouldBe(replaced);
+    }
+
+    [Fact]
+    public async Task Stage_RecordWithoutADestinationIdentity_IsCopiedAgain()
+    {
+        var (job, lease) = await AcceptedAsync(move: true);
+        await using var _ = lease;
+        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+        string journal = PathImportCopyJournal.PathFor(Workspace(job.Id));
+        File.WriteAllLines(journal, File.ReadAllLines(journal).Select(line =>
+        {
+            var record = System.Text.Json.Nodes.JsonNode.Parse(line).ShouldNotBeNull().AsObject();
+            record.Remove("Destination");
+            return record.ToJsonString();
+        }));
+        files.Streams.Clear();
+
+        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+
+        // A record that cannot vouch for its copy's version is not trusted.
+        TargetsWritten().ShouldBe(["bad.rom", "good.rom"], ignoreOrder: true);
+        await AssertManifestEntriesAsync(job.Id, "bad.rom", "good.rom");
+    }
+
+    [Fact]
     public async Task Stage_RedeliveryWithUnchangedSources_KeepsEveryRecordedCopy()
     {
         WriteArchive(Path.Combine(SourceRoot, "game.zip"), Good);

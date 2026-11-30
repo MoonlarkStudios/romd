@@ -65,7 +65,7 @@ public sealed class PathImportCopyJournalTests : IDisposable
     }
 
     private static PathImportCopyJournal.CompletedCopy Copy(string path, ulong inode) =>
-        new(path, "originals/" + path, Recorded with { Inode = inode });
+        new(path, "originals/" + path, Recorded with { Inode = inode }, Recorded with { Inode = inode + 100 });
 
     public void Dispose()
     {

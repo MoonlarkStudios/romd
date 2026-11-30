@@ -128,8 +128,8 @@ internal static class PathImportFiles
 
     /// <summary>
     ///     Prepares the workspace for this attempt's copies. A completed copy is kept only when the
-    ///     journal records it for the same source, it is still a regular file of the recorded size,
-    ///     and its source's identity is unchanged in every field, plus, for a saved selection, the
+    ///     journal records it for the same source, the copy and its source both still have their
+    ///     recorded identities in every field, and, for a saved selection, the source still has the
     ///     selected size and mtime. Every other file, directory and link the plan does not keep is
     ///     removed, never followed, so partial copies, unrecorded copies and an earlier attempt's
     ///     extraction output are gone before any copy starts.
@@ -184,17 +184,19 @@ internal static class PathImportFiles
     private static bool StillCopied(InspectedPathImport plan, ImportFile file, PathImportCopyJournal.CompletedCopy copy, FileInfo target)
     {
         if (copy.SourceRelativePath != ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath)) ||
-            target.Length != copy.Identity.SizeBytes || plan.VerifyFileVersions && !MatchesVersion(copy.Identity, file))
+            plan.VerifyFileVersions && !MatchesVersion(copy.Identity, file))
             return false;
-        return SourceUnchanged(copy.Identity, file.AbsolutePath);
+        // A record without the copy's identity cannot tell an older copy under the same name from its own.
+        return copy.Destination is { } destination && FileUnchanged(destination, target.FullName) &&
+            FileUnchanged(copy.Identity, file.AbsolutePath);
     }
 
-    /// <summary>Whether the source still has the recorded identity in every field; a source that cannot be measured has not.</summary>
-    private static bool SourceUnchanged(SourceFileIdentity recorded, string sourcePath)
+    /// <summary>Whether a file still has the recorded identity in every field; a file that cannot be measured has not.</summary>
+    private static bool FileUnchanged(SourceFileIdentity recorded, string path)
     {
         try
         {
-            return PathImportCopyJournal.StillMatches(recorded, SourceFileIdentity.OfRegularFile(sourcePath));
+            return PathImportCopyJournal.StillMatches(recorded, SourceFileIdentity.OfRegularFile(path));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -247,7 +249,7 @@ internal static class PathImportFiles
             {
                 // Time has passed since pruning checked the source. A copy of an older version is
                 // discarded and the file is copied, or refused, like one that was never copied.
-                if (SourceUnchanged(kept.Identity, file.AbsolutePath))
+                if (FileUnchanged(kept.Identity, file.AbsolutePath))
                 {
                     copied.Add(new ImportManifestEntry(sourcePath, workspacePath, kept.Identity.SizeBytes, kept.Identity.LastWriteTimeUtc));
                     continue;
@@ -280,8 +282,9 @@ internal static class PathImportFiles
 
                 // A buffered target can still fail while disposing. Admit only fully settled copies.
                 File.Move(partialPath, targetPath);
+                var destination = SourceFileIdentity.OfRegularFile(targetPath);
                 beforeCopyRecorded?.Invoke(workspacePath);
-                await copies.RecordAsync(new(workspacePath, sourcePath, identity), ct);
+                await copies.RecordAsync(new(workspacePath, sourcePath, identity, destination), ct);
                 copied.Add(new ImportManifestEntry(sourcePath, workspacePath, identity.SizeBytes, identity.LastWriteTimeUtc));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)

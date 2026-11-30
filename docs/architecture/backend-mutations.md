@@ -571,7 +571,8 @@ A path-import job starts in the `Copying` phase instead of `Extracting`.
 the source under the worker's own allowlist, revalidates each file immediately
 before opening it, and copies it; progress names the current file. Copies resume
 per file: staging keeps a copy that the `{jobId}.copies.json` journal records
-while the original's full identity still matches, and removes partial copies,
+while both the original's and the copy's full identities still match, checks
+the original again just before adopting the copy, and removes partial copies,
 unrecorded copies and anything the plan does not include before copying. Copy
 mode copies only archives and records every other file for ingestion to read in
 place, as described in
