@@ -89,8 +89,7 @@ public sealed class CatalogProjectionBoundaryArchitectureTests
             {
                 "ProjectSummaries",
                 "ListByPlatformAsync",
-                "GetCandidatesAsync",
-                "GetFailedCandidatesAsync"
+                "GetCandidatesAsync"
             }),
             ("RomRepository.cs", new[] { "GetPlatformBreakdownAsync" })
         };

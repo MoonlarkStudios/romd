@@ -16,7 +16,9 @@ using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Source.Dat.Commands.ActivateDatVersion;
 using Romd.Admin.Application.Source.Dat.Commands.IngestDat;
 using Romd.Admin.Application.Storage.Files;
+using Romd.Admin.Application.Titles;
 using Romd.Admin.Application.Titles.Enrichment;
+using Romd.Admin.Application.Titles.ReadModels;
 using Romd.Domain.Catalog;
 using Romd.Domain.Jobs;
 using Romd.Domain.Source.Dat;
@@ -245,6 +247,42 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         await AssertSharedTitleEvidenceAsync(database, "Bulk provider evidence");
     }
 
+    [Theory]
+    [InlineData(EnrichmentStatus.Pending)]
+    [InlineData(EnrichmentStatus.None)]
+    public async Task QueueSafety_HeldTitleFailedBySingleEnrichmentDuringRedeliverySelection_BulkProcessesTheTitle(
+        EnrichmentStatus statusAtSelection)
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var (single, bulk) = await SeedSharedEnrichmentTitleAsync(database);
+        var holding = new QueueOperationGate();
+        var options = Options.Create(new EnrichmentOptions());
+        var interactive = RunSingleEnrichmentAsync(database, single.Id, holding, options, providersFail: true);
+        await holding.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        var bulkLog = new QueueExceptionLogger<BulkEnrichmentJobExecutor>();
+        await using var bulkServices = CreateBulkTitleServices(database, options);
+        AssertHeldItemDeferred(await RunBulkEnrichmentAsync(database, bulk.Id, null, options, bulkServices, bulkLog));
+        await database.Context.Titles.Where(title => title.Id == 7)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(title => title.EnrichmentStatus, statusAtSelection.ToString()));
+
+        // The interactive failure commits as soon as the redelivered run has read its candidates.
+        var processed = await RunBulkEnrichmentAsync(database, bulk.Id, null, options, bulkServices, bulkLog,
+            reader => new CommitAfterFirstCandidateRead(reader, async () =>
+            {
+                holding.Release.TrySetResult();
+                (await interactive).PhaseEnum.ShouldBe(EnrichmentJobPhase.Completed);
+                await AssertSharedTitleStatusAsync(database, EnrichmentStatus.Failed);
+            }));
+
+        processed.PhaseEnum.ShouldBe(BulkEnrichmentPhase.Completed);
+        processed.TotalTitles.ShouldBe(1);
+        processed.ProcessedCount.ShouldBe(1);
+        processed.EnrichedCount.ShouldBe(1);
+        processed.FailedCount.ShouldBe(0);
+        bulkLog.Exceptions.ShouldBeEmpty();
+        await AssertSharedTitleEvidenceAsync(database, "Bulk provider evidence");
+    }
+
     [Fact]
     public async Task QueueSafety_HeldTitleFailedBySingleEnrichmentBeforeRedelivery_BulkProcessesTheTitle()
     {
@@ -357,10 +395,12 @@ public sealed partial class AdminMutationOutboxAtomicityTests
                 enrichmentLock: new TitleEnrichmentLock(db, TimeProvider.System))), executionToken);
 
     private static Task<BulkEnrichmentJob> RunBulkEnrichmentAsync(TestDatabase database, Guid id, QueueOperationGate? gate,
-        IOptions<EnrichmentOptions> options, ServiceProvider bulkServices, ILogger<BulkEnrichmentJobExecutor> log) =>
+        IOptions<EnrichmentOptions> options, ServiceProvider bulkServices, ILogger<BulkEnrichmentJobExecutor> log,
+        Func<ITitleEnrichmentStatusReader, ITitleEnrichmentStatusReader>? candidates = null) =>
         RunQueueOperationAsync(database, id,
             db => new BulkEnrichmentJobRepository(db, TimeProvider.System),
-            db => new BulkEnrichmentJobExecutor(new TitleRepository(db), new TitleReadRepository(db), new PlatformRepository(db),
+            db => new BulkEnrichmentJobExecutor(new TitleRepository(db),
+                candidates?.Invoke(new TitleReadRepository(db)) ?? new TitleReadRepository(db), new PlatformRepository(db),
                 new QueueEvidenceOrchestrator(gate, "Bulk provider evidence"),
                 Substitute.For<IStatsNotifier>(), options, log,
                 bulkServices.GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(), clock: TimeProvider.System));
@@ -468,6 +508,30 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         {
             if (exception is not null)
                 Exceptions.Add(exception);
+        }
+    }
+
+    /// <summary>Runs <paramref name="afterRead" /> once, right after the first bulk candidate read returns.</summary>
+    private sealed class CommitAfterFirstCandidateRead(ITitleEnrichmentStatusReader inner, Func<Task> afterRead)
+        : ITitleEnrichmentStatusReader
+    {
+        private bool _read;
+
+        public async Task<IReadOnlyList<EnrichmentCandidate>> GetCandidatesAsync(int platformId, EnrichmentScope scope,
+            IReadOnlyCollection<int> heldTitleIds, CancellationToken cancellationToken = default) =>
+            await AfterReadAsync(await inner.GetCandidatesAsync(platformId, scope, heldTitleIds, cancellationToken));
+
+        public Task<TitleEnrichmentStats> GetStatsAsync(CancellationToken cancellationToken = default) =>
+            inner.GetStatsAsync(cancellationToken);
+
+        private async Task<IReadOnlyList<EnrichmentCandidate>> AfterReadAsync(IReadOnlyList<EnrichmentCandidate> read)
+        {
+            if (!_read)
+            {
+                _read = true;
+                await afterRead();
+            }
+            return read;
         }
     }
 

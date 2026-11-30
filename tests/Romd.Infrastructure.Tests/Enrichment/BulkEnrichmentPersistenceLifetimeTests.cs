@@ -53,7 +53,7 @@ public sealed class BulkEnrichmentPersistenceLifetimeTests
         platforms.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(
             Platform.Rehydrate(10, "Super Nintendo", "snes", "Nintendo", DateTimeOffset.UtcNow));
         var candidates = Substitute.For<ITitleEnrichmentStatusReader>();
-        candidates.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<CancellationToken>())
+        candidates.GetCandidatesAsync(10, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
             .Returns(Enumerable.Range(1, titleCount).Select(id => new EnrichmentCandidate(id, $"Title{id:D4}", true)).ToArray());
         var options = Options.Create(new EnrichmentOptions());
         await using var services = new ServiceCollection()

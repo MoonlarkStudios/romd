@@ -58,15 +58,12 @@ public sealed class BulkEnrichmentJobExecutor(
 
         // A deferred run starts again here. A title whose outcome committed since the run started, by this run or a
         // single-title job, or whose failure this run recorded is not sent again. A title this run left unresolved is
-        // sent again even after a single-title attempt failed it. The total is what this run has counted plus what
-        // remains, so progress never exceeds it.
+        // selected in the same read whatever its status, so it is sent again even after a single-title attempt failed
+        // it. The total is what this run has counted plus what remains, so progress never exceeds it.
         var failedTitleIds = job.Errors.Select(error => error.EntityId).OfType<int>().ToHashSet();
-        var unresolvedFailed = job.UnresolvedTitleIds.Count == 0
-            ? []
-            : await enrichmentStatus.GetFailedCandidatesAsync(platform.Id, job.Scope, job.UnresolvedTitleIds, ct);
-        var titles = (await enrichmentStatus.GetCandidatesAsync(platform.Id, job.Scope, ct))
-            .Where(title => !(title.LastEnrichedAt >= job.StartedAt))
-            .Concat(unresolvedFailed)
+        var heldTitleIds = job.UnresolvedTitleIds;
+        var titles = (await enrichmentStatus.GetCandidatesAsync(platform.Id, job.Scope, heldTitleIds, ct))
+            .Where(title => heldTitleIds.Contains(title.TitleId) || !(title.LastEnrichedAt >= job.StartedAt))
             .Where(title => !failedTitleIds.Contains(title.TitleId))
             .ToList();
 
