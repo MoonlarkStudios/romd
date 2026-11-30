@@ -82,7 +82,9 @@ a workspace that cannot fit fails permanently before any output is created.
 Path and server-folder imports run the same check when the request is accepted,
 before anything is copied. Staged files and folders plus one folder per archive
 is a lower bound that needs no archive reads, so a selection already over it is
-rejected with `Import.ExtractionBudgetInsufficient` immediately. Acceptance then
+rejected with `Import.ExtractionBudgetInsufficient` immediately. A copy-mode
+path import counts only the archives it copies, because files read in place take
+no workspace entries; the source file-count limit still counts every file. Acceptance then
 reads declared entry counts on a background thread and waits at most five
 seconds for them, because opening an archive or reading its metadata on a
 network mount can block without observing cancellation. A proven overrun is

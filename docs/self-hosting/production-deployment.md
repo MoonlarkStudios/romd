@@ -699,8 +699,9 @@ worker only reads version 2, so let running path imports finish before you
 start an older worker image. If an older worker finishes a move import from a
 version 3 manifest, it keeps every original in place and the manifest ages out
 after four hours; remove those originals yourself once you have checked the
-import. Copy-mode imports are unaffected. The general rollback rules above
-still apply.
+import. Copy-mode imports read most files in place, which an older worker does
+not do: it would finish such an import with only its archives, so let copy-mode
+imports finish too. The general rollback rules above still apply.
 
 ## Backup and restore
 

@@ -326,8 +326,31 @@ sweep until its manifest ages out.
 
 Managers can call `POST /api/upload/from-path` with a JSON body containing an
 absolute `path` under an allowed import root. Copy mode is the default and
-works with a read-only source. This request imports ROMs for tracked titles
-and processes any DAT catalogs in the source.
+works with a read-only source. It copies only archives into the job workspace
+and reads every other file in place, so keep the source mounted and unchanged
+until the job finishes: a file that changes or is deleted fails its item, even
+when the staged folder is left empty. That includes a change to a file's
+metadata alone, because files are compared by change time to catch a same-size
+rewrite that keeps the modification time: a `chmod`, an extended attribute
+added by Finder or a NAS indexer, or a hard link added by a deduplication tool
+fails the item although its bytes did not change. An unmounted source folder, including one
+that leaves an empty mount point, defers the job before or during ingestion
+within the upload retry budget (one day, or eight deferrals without progress).
+The job resumes if the folder returns in time and fails if the retry budget runs
+out. Before staging records the source identity, an accepted copy-mode job treats
+an empty source folder as temporarily unavailable under the same budget. A share
+remounted on another device still matches its files. SMB/CIFS and FUSE mounts,
+FAT and exFAT on Linux (SD cards and USB drives, for example), and on macOS also
+WebDAV and macFUSE can give an unchanged file a new inode without any remount:
+CIFS with `noserverino`, which the kernel also turns on by itself when the
+server hands out no inode numbers, FUSE without `use_ino` (rclone or sshfs, for
+example), and Linux FAT and exFAT renumber a file once it leaves the kernel's
+inode cache, and staging and ingestion can be hours apart. On those mounts files are
+matched by size, mtime and change time without the inode, so a replacement
+renamed into place with the same size, mtime and change time is not caught
+there. On any other mount a file whose inode changes fails its item, including
+after a remount that renumbers inodes; run such an import again. This request
+imports ROMs for tracked titles and processes any DAT catalogs in the source.
 
 ```json
 {

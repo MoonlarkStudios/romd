@@ -569,11 +569,15 @@ payload. The orphaned-job sweep can resume interrupted cleanup.
 A path-import job starts in the `Copying` phase instead of `Extracting`.
 `PathImportStaging` empties the workspace, re-inspects the source under the
 worker's own allowlist, revalidates each file immediately before opening it, and
-copies it; progress names the current file. Only copies whose owned streams finish
+copies it; progress names the current file. Copy mode copies only archives and
+records every other file for ingestion to read in place, as described in
+[temporary staging](temporary-staging.md#path-import-workspaces). Only copies whose owned streams finish
 successfully stay in the workspace. A failed copy is removed before another file
 is copied; inability to prove that removal aborts the attempt and preserves the
 original failure. Staging then writes its fingerprint manifest (version 3)
-beside the workspace in copy and move mode; every entry is a workspace copy.
+beside the workspace in copy and move mode. Move-mode entries are all workspace
+copies; copy-mode entries for files read in place are `Source` entries with the
+full source identity and the classification staging recorded.
 Move-mode originals stay untouched until the successful worker cleanup protocol
 permits removal. Cleanup, the orphaned-job sweep and the server-folder archive
 record also accept version 2 manifests from imports in flight across an

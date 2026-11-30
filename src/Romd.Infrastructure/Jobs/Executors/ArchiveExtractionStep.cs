@@ -57,10 +57,16 @@ public sealed class ArchiveExtractionStep
         _maxJournalBytes = maxJournalBytes;
     }
 
+    /// <param name="sourcePaths">
+    ///     Workspace-relative keys ('/' separated) of files ingestion reads in place from the source.
+    ///     They and their folders are never chosen as extraction output.
+    /// </param>
     public async Task<IReadOnlyDictionary<string, string>> ExtractRecursivelyAsync(string directory, CancellationToken ct,
-        Func<string, CancellationToken, Task>? onArchive = null, bool recordArchiveRoots = false)
+        Func<string, CancellationToken, Task>? onArchive = null, bool recordArchiveRoots = false,
+        IEnumerable<string>? sourcePaths = null)
     {
         directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        var reserved = ReserveSourcePaths(sourcePaths ?? []);
         long availableBytes = _fileSystem.DriveInfo.New(directory).AvailableFreeSpace;
         using var journal = await ArchiveExtractionJournal.OpenAsync(directory, _limits, _maxJournalBytes, ct)
             ?? await CreateJournalAsync(directory, availableBytes, recordArchiveRoots, ct);
@@ -84,7 +90,7 @@ public sealed class ArchiveExtractionStep
             // pre-attempt quota.
             if (archive.Target is null)
                 archive = await journal.RecordTargetAsync(
-                    Path.GetRelativePath(directory, ChooseExtractionDirectory(source, directory)), ct);
+                    Path.GetRelativePath(directory, ChooseExtractionDirectory(source, directory, reserved)), ct);
             string target = ArchiveExtractionJournal.Resolve(directory, archive.Target!);
             if (Directory.Exists(target))
                 Directory.Delete(target, recursive: true);
@@ -256,24 +262,37 @@ public sealed class ArchiveExtractionStep
     /// <summary>
     ///     Chooses a fresh, collision-free extraction directory next to the archive. Staged paths
     ///     are never writable by extraction: if the archive's base name is already taken (file or
-    ///     directory), a ".extracted" / ".extracted-N" suffix is probed until unused, so a manifest
-    ///     entry's workspace-relative path always binds to exactly its staged bytes. The caller
-    ///     journals this choice before creation; creating the directory charges the entry budget.
+    ///     directory, in the workspace or as a source read in place), a ".extracted" /
+    ///     ".extracted-N" suffix is probed until unused, so a manifest entry's workspace-relative
+    ///     path always binds to exactly its staged bytes. The caller journals this choice before
+    ///     creation; creating the directory charges the entry budget.
     /// </summary>
     private static string ChooseExtractionDirectory(
         string archivePath,
-        string workspaceDirectory)
+        string workspaceDirectory,
+        HashSet<string> reservedSourcePaths)
     {
         string parent = Path.GetDirectoryName(archivePath) ?? workspaceDirectory;
         string baseName = Path.GetFileNameWithoutExtension(archivePath);
         string candidate = Path.Combine(parent, baseName);
-        for (int attempt = 1; File.Exists(candidate) || Directory.Exists(candidate); attempt++)
+        for (int attempt = 1; File.Exists(candidate) || Directory.Exists(candidate) ||
+            reservedSourcePaths.Contains(ImportManifest.NormalizeRelativePath(Path.GetRelativePath(workspaceDirectory, candidate))); attempt++)
         {
             string suffix = attempt == 1 ? ".extracted" : $".extracted-{attempt}";
             candidate = Path.Combine(parent, baseName + suffix);
         }
 
         return candidate;
+    }
+
+    /// <summary>Source keys plus every folder above them, all '/' separated and workspace-relative.</summary>
+    private static HashSet<string> ReserveSourcePaths(IEnumerable<string> sourcePaths)
+    {
+        var reserved = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string path in sourcePaths)
+            for (string? current = path; current is not null && reserved.Add(current);)
+                current = current.LastIndexOf('/') is var slash and > 0 ? current[..slash] : null;
+        return reserved;
     }
 
     private static async Task<DeclaredArchiveTotals> ReadDeclaredTotalsAsync(

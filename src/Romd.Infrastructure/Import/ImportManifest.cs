@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Romd.Admin.Application.Ingestion.Classification;
 
 namespace Romd.Infrastructure.Import;
 
@@ -37,6 +38,16 @@ public sealed record ImportManifestEntry(
     ///     <see cref="ImportManifestEntryKind.Workspace" />, the copy every version 2 import made.
     /// </summary>
     public ImportManifestEntryKind Kind { get; init; }
+
+    /// <summary>The full source identity a <see cref="ImportManifestEntryKind.Source" /> read is fenced against.</summary>
+    public SourceFileIdentity? Identity { get; init; }
+
+    /// <summary>
+    ///     How staging classified a <see cref="ImportManifestEntryKind.Source" /> entry. Ingestion reuses it on
+    ///     every delivery and never re-reads an original to classify it.
+    /// </summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<FileType>))]
+    public FileType? Classification { get; init; }
 }
 
 /// <summary>
@@ -63,6 +74,38 @@ public sealed record ImportManifest(
     public bool IsSupportedVersion => Version is WorkspaceOnlyVersion or CurrentVersion;
 
     public bool ServerFolder { get; init; }
+
+    /// <summary>
+    ///     The source folder's device and inode at staging, recorded only for reads in place: the
+    ///     device so a remounted share still matches its originals, the inode so the folder itself,
+    ///     emptied by deleting its originals, is never taken for an empty mount point.
+    /// </summary>
+    [JsonIgnore]
+    public SourceRootIdentity? StagedRoot { get; init; }
+
+    // Stored as the two flat fields version 3 has always written, so manifests in flight read back unchanged.
+    [JsonInclude]
+    private ulong? SourceRootDevice
+    {
+        get => StagedRoot?.Device;
+        init => StagedRoot = SourceRootIdentity.Recorded(value, StagedRoot?.Inode);
+    }
+
+    [JsonInclude]
+    private ulong? SourceRootInode
+    {
+        get => StagedRoot?.Inode;
+        init => StagedRoot = SourceRootIdentity.Recorded(StagedRoot?.Device, value);
+    }
+
+    /// <summary>The import's source folder; while it is missing, reads in place defer instead of failing.</summary>
+    internal string SourceDirectory() => Path.GetFullPath(Path.Combine(AllowedRoot, SourceRoot));
+
+    /// <summary>Entries ingestion reads in place from the source rather than from the workspace.</summary>
+    internal IEnumerable<ImportManifestEntry> SourceEntries() =>
+        IsSupportedVersion ? Entries.Where(entry => entry.Kind == ImportManifestEntryKind.Source) : [];
+
+    internal string SourcePathOf(ImportManifestEntry entry) => Path.GetFullPath(Path.Combine(AllowedRoot, entry.SourceRelativePath));
 
     public static string PathFor(string dataDirectory, Guid jobId) =>
         PathForWorkspace(Path.Combine(dataDirectory, "temp", "jobs", jobId.ToString("N")));

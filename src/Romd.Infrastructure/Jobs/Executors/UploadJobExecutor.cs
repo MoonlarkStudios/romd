@@ -145,8 +145,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 await WithHeartbeatAsync(async token =>
                 {
                     string manifestPath = ImportManifest.PathForWorkspace(workDirectory);
-                    var manifest = job.ImportMove ? await ImportManifest.ReadAsync(manifestPath, token) : null;
-                    bool serverMove = manifest is { IsSupportedVersion: true, ServerFolder: true };
+                    var manifest = await ImportManifest.ReadAsync(manifestPath, token);
+                    bool serverMove = job.ImportMove && manifest is { IsSupportedVersion: true, ServerFolder: true };
                     int archivesStarted = 0;
                     var sinceSave = Stopwatch.StartNew();
                     var archiveRoots = await _extraction.ExtractRecursivelyAsync(workDirectory, token, async (path, updateToken) =>
@@ -162,7 +162,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                             }
                         }
                         finally { extractionGate.Release(); }
-                    }, recordArchiveRoots: serverMove);
+                    }, recordArchiveRoots: serverMove, sourcePaths: manifest?.SourceEntries().Select(entry => entry.WorkspaceRelativePath));
                     if (serverMove)
                         await manifest!.RecordArchiveMembersAsync(manifestPath, workDirectory, archiveRoots, token);
                 }, async token =>
@@ -188,7 +188,9 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             await CheckpointExtractionAsync(ct);
         }
 
-        var (dats, roms, unsupportedArchives) = await ClassifyFilesAsync(workDirectory, job, context, ct);
+        // Copy-mode path imports read non-archive files in place; the manifest names and classifies them.
+        var sourceManifest = await ImportManifest.ReadAsync(ImportManifest.PathForWorkspace(workDirectory), ct);
+        var (dats, roms, unsupportedArchives) = await ClassifyFilesAsync(workDirectory, sourceManifest, job, context, ct);
         if (job.PhaseEnum == UploadPhase.Classifying)
         {
             job.SetDiscoveredFiles(dats.Count, roms.Count);
@@ -219,14 +221,22 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         if (job.PhaseEnum is UploadPhase.IngestingDats or UploadPhase.IngestingRoms)
             job.RestoreIngestionProgress(outcomes);
         var completed = outcomes.Select(item => (item.Kind, item.FileName)).ToHashSet();
-        var discovered = dats.Select(path => (JobItemKind.Dat, Path.GetRelativePath(workDirectory, path)))
-            .Concat(roms.Select(path => (JobItemKind.Rom, Path.GetRelativePath(workDirectory, path)))).ToHashSet();
+        var discovered = dats.Select(input => (JobItemKind.Dat, input.RelativePath))
+            .Concat(roms.Select(input => (JobItemKind.Rom, input.RelativePath))).ToHashSet();
         if (!completed.IsSubsetOf(discovered))
             throw new JobPermanentFailureException("The upload workspace no longer contains a recorded file.");
-        dats.RemoveAll(path => completed.Contains((JobItemKind.Dat, Path.GetRelativePath(workDirectory, path))));
-        roms.RemoveAll(path => completed.Contains((JobItemKind.Rom, Path.GetRelativePath(workDirectory, path))));
+        dats.RemoveAll(input => completed.Contains((JobItemKind.Dat, input.RelativePath)));
+        roms.RemoveAll(input => completed.Contains((JobItemKind.Rom, input.RelativePath)));
         if (job.PhaseEnum == UploadPhase.IngestingRoms && dats.Count > 0)
             throw new JobPermanentFailureException("The completed DAT phase has missing file outcomes.");
+        if (SourceFolderUnavailable(dats.Concat(roms)))
+        {
+            // An unmounted share would otherwise fail every remaining item. Retry after remount.
+            context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)),
+                "The import source folder is not available.");
+            _logger.LogWarning("Job {Id} deferred because its import source folder is not available", job.Id);
+            return;
+        }
         var matchedPlatformIds = outcomes
             .Where(item => item.Kind == JobItemKind.Rom && item.PlatformId.HasValue && item.MatchedTitleIds.Count > 0)
             .Select(item => item.PlatformId!.Value).ToHashSet();
@@ -250,7 +260,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             {
                 if (job.PhaseEnum is UploadPhase.Classifying or UploadPhase.IngestingDats)
                 {
-                    var routedPlatformIds = await ProcessDatsAsync(job, dats, workDirectory, context, sink);
+                    var routedPlatformIds = await ProcessDatsAsync(job, dats, context, sink);
                     await sink.FlushAsync(ct);
                     routedPlatformIds.UnionWith(outcomes
                         .Where(item => item.Outcome == JobItemOutcome.DatRouted && item.PlatformId.HasValue)
@@ -258,7 +268,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                     await RebuildRoutedCatalogsAsync(routedPlatformIds, context);
                 }
                 matchedPlatformIds.UnionWith(await ProcessRomsAsync(
-                    job, roms, workDirectory, job.MaxParallelRoms, allowUnidentified, context, sink, unsupportedArchives));
+                    job, roms, job.MaxParallelRoms, allowUnidentified, context, sink, unsupportedArchives));
             }
             catch (Exception ex) when (IngestionFailure.RequiresDeferral(ex))
             {
@@ -359,8 +369,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
 
     private async Task<HashSet<int>> ProcessDatsAsync(
         UploadJob job,
-        List<string> dats,
-        string workDirectory,
+        List<IngestInput> dats,
         JobContext context,
         JobItemSink sink)
     {
@@ -372,17 +381,17 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         }
 
         var routedPlatformIds = new HashSet<int>();
-        foreach (string datPath in dats.OrderBy(Path.GetFileName))
+        foreach (var dat in dats.OrderBy(input => Path.GetFileName(input.Path)))
         {
             ct.ThrowIfCancellationRequested();
 
-            job.SetCurrentItem(Path.GetFileName(datPath));
+            job.SetCurrentItem(Path.GetFileName(dat.Path));
             await context.CheckpointAsync(ct);
             DatProcessingResult result = default;
             await WithHeartbeatAsync(async token =>
             {
-                result = await _datProcessor.ProcessAsync(datPath, job.PlatformId, token,
-                    new UploadItemContext(job.Id, Path.GetRelativePath(workDirectory, datPath)));
+                result = await _datProcessor.ProcessAsync(dat.Path, job.PlatformId, token,
+                    new UploadItemContext(job.Id, dat.RelativePath), dat.Source);
             }, context.CheckpointAsync, ct);
 
             var occurredAt = result.JournaledOutcome?.CreatedAt ?? _clock.GetUtcNow();
@@ -390,7 +399,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             // Provenance keys on the workspace-relative path so move-mode cleanup can join a
             // JobItem back to its manifest entry exactly (leaf names can collide across folders).
             sink.Add(result.JournaledOutcome ?? JobItem.ForDat(
-                job.Id, Path.GetRelativePath(workDirectory, datPath), result.SizeBytes,
+                job.Id, dat.RelativePath, result.SizeBytes,
                 result.Success, result.Routed,
                 result.PlatformId, result.DatFileId, result.GameCount, result.Error, createdAt: occurredAt));
             if (result.Routed && result.PlatformId is int platformId)
@@ -430,8 +439,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
 
     private async Task<HashSet<int>> ProcessRomsAsync(
         UploadJob job,
-        List<string> roms,
-        string workDirectory,
+        List<IngestInput> roms,
         int maxParallelRoms,
         bool allowUnidentified,
         JobContext context,
@@ -453,22 +461,23 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         Exception? retryFailure = null;
         string? publicationRetry = null;
 
-        await WithHeartbeatAsync(token => Parallel.ForEachAsync(roms, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = maxParallelRoms }, async (romPath, innerCt) =>
+        await WithHeartbeatAsync(token => Parallel.ForEachAsync(roms, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = maxParallelRoms }, async (rom, innerCt) =>
         {
             await semaphore.WaitAsync(innerCt);
             try
             {
                 await progressGate.WaitAsync(innerCt);
                 try
-                { job.SetCurrentItem(Path.GetRelativePath(workDirectory, romPath)); }
+                { job.SetCurrentItem(rom.RelativePath); }
                 finally { progressGate.Release(); }
-                var result = unsupportedArchives.Contains(romPath)
+                // An unsupported archive read in place is never opened again; its staged size stands.
+                var result = unsupportedArchives.Contains(rom.Path)
                     ? new RomProcessingResult(RomIngestOutcome.Failed,
-                        ImportErrors.UnsupportedArchive(Path.GetRelativePath(workDirectory, romPath)).Description,
-                        new FileInfo(romPath).Length, Reason: JobItemReason.UnsupportedArchive)
+                        ImportErrors.UnsupportedArchive(rom.RelativePath).Description,
+                        rom.Source?.Staged.SizeBytes ?? new FileInfo(rom.Path).Length, Reason: JobItemReason.UnsupportedArchive)
                     : await _romProcessor.ProcessAsync(
-                    romPath, allowUnidentified, job.ArchiveOnly, innerCt, job.TrackedOnly,
-                    new UploadItemContext(job.Id, Path.GetRelativePath(workDirectory, romPath)));
+                    rom.Path, allowUnidentified, job.ArchiveOnly, innerCt, job.TrackedOnly,
+                    new UploadItemContext(job.Id, rom.RelativePath), rom.Source);
 
                 if (result.RetryReason is { } reason)
                 {
@@ -479,7 +488,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 await progressGate.WaitAsync(CancellationToken.None);
                 try
                 {
-                    job.SetCurrentItem(Path.GetRelativePath(workDirectory, romPath));
+                    job.SetCurrentItem(rom.RelativePath);
                     var occurredAt = result.JournaledOutcome?.CreatedAt ?? _clock.GetUtcNow();
                     job.RecordRomResult(result.Outcome, occurredAt, result.Error);
                     if (result.PlatformId is int platformId && result.MatchedTitleIds is { Count: > 0 })
@@ -491,7 +500,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                     // Provenance keys on the workspace-relative path so move-mode cleanup can join a
                     // JobItem back to its manifest entry exactly (leaf names can collide across folders).
                     sink.Add(result.JournaledOutcome ?? JobItem.ForRom(
-                        job.Id, Path.GetRelativePath(workDirectory, romPath), result.SizeBytes, result.Outcome,
+                        job.Id, rom.RelativePath, result.SizeBytes, result.Outcome,
                         result.RomFileId, result.MatchedTitleIds, result.PlatformId, result.Error,
                         createdAt: occurredAt, job.ArchiveOnly || job.TrackedOnly, result.Reason));
 
@@ -565,44 +574,49 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         }
     }
 
-    private async Task<(List<string> Dats, List<string> Roms, HashSet<string> UnsupportedArchives)> ClassifyFilesAsync(
+    /// <summary>
+    ///     Classifies workspace files plus the manifest's <see cref="ImportManifestEntryKind.Source" />
+    ///     entries, all keyed by workspace-relative path so outcomes and move cleanup join as one set.
+    /// </summary>
+    private async Task<(List<IngestInput> Dats, List<IngestInput> Roms, HashSet<string> UnsupportedArchives)> ClassifyFilesAsync(
         string directory,
+        ImportManifest? manifest,
         UploadJob job,
         JobContext context,
         CancellationToken ct)
     {
-        var dats = new List<string>();
-        var roms = new List<string>();
+        var dats = new List<IngestInput>();
+        var roms = new List<IngestInput>();
         var unsupportedArchives = new HashSet<string>(StringComparer.Ordinal);
         var sinceSave = Stopwatch.StartNew();
+        var inputs = Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+            .Select(file => new IngestInput(file, Path.GetRelativePath(directory, file), null))
+            .Concat(SourceInputs(manifest));
 
-        foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+        foreach (var input in inputs)
         {
             ct.ThrowIfCancellationRequested();
 
-            if (Path.GetRelativePath(directory, file).Length > JobItem.MaxFileNameLength)
+            if (input.RelativePath.Length > JobItem.MaxFileNameLength)
                 throw new JobPermanentFailureException("An upload relative path exceeds the 1000-character journal limit.");
-            await using var stream = File.OpenRead(file);
-            var classification = await _classifier.ClassifyAsync(stream, Path.GetFileName(file), ct);
-
-            switch (classification.Type)
+            switch (await ClassifyAsync(input, ct))
             {
                 case FileType.Dat:
-                    dats.Add(file);
+                    dats.Add(input);
                     break;
                 case FileType.Rom:
-                    roms.Add(file);
+                    roms.Add(input);
                     break;
                 case FileType.Archive:
                     // Extraction already finished. A surviving archive has no supported
                     // extractor for its name; record a failed outcome without ingesting it.
-                    roms.Add(file);
-                    unsupportedArchives.Add(file);
+                    roms.Add(input);
+                    unsupportedArchives.Add(input.Path);
                     break;
             }
             if (sinceSave.Elapsed >= TimeSpan.FromSeconds(1))
             {
-                job.SetCurrentItem(Path.GetRelativePath(directory, file));
+                job.SetCurrentItem(input.RelativePath);
                 if (job.PhaseEnum == UploadPhase.Classifying)
                     job.SetDiscoveredFiles(dats.Count, roms.Count);
                 await context.CheckpointAsync(ct);
@@ -610,9 +624,47 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             }
         }
 
-        dats.Sort(StringComparer.Ordinal);
-        roms.Sort(StringComparer.Ordinal);
+        dats.Sort((left, right) => string.CompareOrdinal(left.RelativePath, right.RelativePath));
+        roms.Sort((left, right) => string.CompareOrdinal(left.RelativePath, right.RelativePath));
         return (dats, roms, unsupportedArchives);
+    }
+
+    private static IEnumerable<IngestInput> SourceInputs(ImportManifest? manifest)
+    {
+        if (manifest is null)
+            yield break;
+        string root = manifest.SourceDirectory();
+        foreach (var entry in manifest.SourceEntries())
+        {
+            if (entry.Identity is not { } identity || entry.Classification is not { } classification)
+                throw new JobPermanentFailureException("An import manifest source entry has no recorded identity or classification.");
+            yield return new IngestInput(manifest.SourcePathOf(entry),
+                entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar),
+                new SourceFileFence(root, identity) { StagedRoot = manifest.StagedRoot }, classification);
+        }
+    }
+
+    /// <summary>
+    ///     Whether none of the originals still to read in place is there and the import folder looks
+    ///     unmounted, by the rule the fence applies to each read (<see cref="SourceFileFence.RootUnavailable" />).
+    ///     Otherwise a missing original fails only its own item.
+    /// </summary>
+    private static bool SourceFolderUnavailable(IEnumerable<IngestInput> remaining)
+    {
+        var sources = remaining.Where(input => input.Source is not null).ToList();
+        return sources.Count > 0 && !sources.Any(input => File.Exists(input.Path)) && sources[0].Source!.RootUnavailable();
+    }
+
+    /// <summary>
+    ///     Classifies a workspace file by its content. An original read in place keeps the classification
+    ///     staging recorded, so a later change or removal fails only its own item through the fence.
+    /// </summary>
+    private async Task<FileType> ClassifyAsync(IngestInput input, CancellationToken ct)
+    {
+        if (input.StagedClassification is { } staged)
+            return staged;
+        await using var stream = File.OpenRead(input.Path);
+        return (await _classifier.ClassifyAsync(stream, Path.GetFileName(input.Path), ct)).Type;
     }
 
     private async Task<bool> CanUserUploadUnidentifiedRomsAsync(Guid? userId)
@@ -639,4 +691,10 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         return false;
     }
 
+    /// <summary>
+    ///     A file to ingest: where its bytes are read, its journal key, and its fence and staged
+    ///     classification when read in place.
+    /// </summary>
+    private sealed record IngestInput(
+        string Path, string RelativePath, SourceFileFence? Source, FileType? StagedClassification = null);
 }

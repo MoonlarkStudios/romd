@@ -132,14 +132,16 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         conflict.ShouldBe((HttpStatusCode.Conflict, "Upload.RequestIdReused"));
     }
 
-    [Fact]
-    public async Task ImportFromPath_MoveMode_ArchiveNameCollidingWithStagedDirectory_IngestsStagedBytesBeforeDeletingOriginal()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ImportFromPath_ArchiveNameCollidingWithSourceDirectory_IngestsBothFilesUnderDistinctPaths(bool move)
     {
-        // Reviewer's F1 reproduction: the source stages game.zip (containing foo.rom with bytes A)
-        // AND game/foo.rom (bytes B). Extraction must not overwrite the staged file — the staged
-        // foo.rom is processed as itself (bytes B) and the archive's foo.rom from a fresh
-        // directory, so the move-mode deletion of the original is authorized by the bytes that
-        // actually reached storage.
+        // Reviewer's F1 reproduction: the source holds game.zip (containing foo.rom with bytes A)
+        // AND game/foo.rom (bytes B). Extraction must not overwrite or shadow game/foo.rom, whether
+        // move mode copied it into the workspace or copy mode reads it in place: the archive's
+        // foo.rom extracts into game.extracted, so each journal path names exactly its own bytes and
+        // move-mode deletion of the original is authorized by the bytes that reached storage.
         byte[] archiveRomBytes = [0xA0, 0xA1, 0xA2, 0xA3];
         byte[] stagedRomBytes = [0xB0, 0xB1, 0xB2, 0xB3];
         string sourceRoot = Path.Combine(fixture.ImportRootPath, $"roms-{Guid.NewGuid():N}");
@@ -156,7 +158,7 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         using var client = fixture.CreateAuthenticatedClient();
         using var response = await client.PostAsJsonAsync(
             "/api/upload/from-path",
-            new { path = sourceRoot, move = true, allowUnidentified = true });
+            new { path = sourceRoot, move, allowUnidentified = true });
         var accepted = await response.Content.ReadFromJsonAsync<JobReference>();
 
         response.StatusCode.ShouldBe(HttpStatusCode.Accepted);
@@ -170,10 +172,19 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         var storedHashes = await db.Set<RomFileEntity>().AsNoTracking().Select(r => r.Sha1).ToListAsync();
         storedHashes.ShouldContain(stagedSha1);
         storedHashes.ShouldContain(archiveSha1);
+        (await db.Set<JobItemEntity>().AsNoTracking().Where(item => item.JobId == accepted.JobId)
+                .Select(item => item.FileName).ToListAsync())
+            .ShouldBe([Path.Combine("game", "foo.rom"), Path.Combine("game.extracted", "foo.rom")], ignoreOrder: true);
 
-        // The original is deleted only because its own bytes were durably stored.
         string manifestPath = Path.Combine(
             fixture.DataDirectoryPath, "temp", "jobs", $"{accepted.JobId:N}.import.json");
+        if (!move)
+        {
+            File.ReadAllBytes(stagedFile).ShouldBe(stagedRomBytes);
+            File.Exists(Path.Combine(sourceRoot, "game.zip")).ShouldBeTrue();
+            return;
+        }
+        // The original is deleted only because its own bytes were durably stored.
         await WaitForConditionAsync(
             () => !File.Exists(stagedFile) && !File.Exists(manifestPath),
             "staged original and manifest deleted after its bytes were ingested");

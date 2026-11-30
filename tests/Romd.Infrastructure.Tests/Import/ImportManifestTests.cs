@@ -1,3 +1,4 @@
+using Romd.Admin.Application.Ingestion.Classification;
 using Romd.Infrastructure.Import;
 using Shouldly;
 using Xunit;
@@ -19,7 +20,7 @@ public sealed class ImportManifestTests : IDisposable
         var written = new ImportManifest(ImportManifest.CurrentVersion, "/allowed", "originals", false,
         [
             new("originals/game.zip", "game.zip", 10, Stamp) { ArchiveMembers = ["game/a.rom"] },
-            new("originals/b.rom", "b.rom", 4, Stamp) { Kind = ImportManifestEntryKind.Source }
+            new("originals/b.rom", "b.rom", 4, Stamp) { Kind = ImportManifestEntryKind.Source, Classification = FileType.Dat }
         ])
         { ServerFolder = true };
 
@@ -33,6 +34,7 @@ public sealed class ImportManifestTests : IDisposable
         read.Entries[0].ArchiveMembers.ShouldBe(["game/a.rom"]);
         read.Entries[1].ShouldBe(written.Entries[1]);
         (await File.ReadAllTextAsync(ManifestPath)).ShouldContain("\"Kind\":\"Source\"");
+        (await File.ReadAllTextAsync(ManifestPath)).ShouldContain("\"Classification\":\"Dat\"");
     }
 
     [Fact]
@@ -52,6 +54,28 @@ public sealed class ImportManifestTests : IDisposable
         var entry = read.Entries.ShouldHaveSingleItem();
         entry.Kind.ShouldBe(ImportManifestEntryKind.Workspace);
         entry.ShouldBe(new ImportManifestEntry("originals/a.rom", "a.rom", 4, Stamp));
+    }
+
+    [Fact]
+    public async Task StagedRoot_RoundTripsThroughTheFlatVersion3Fields()
+    {
+        // The exact shape version 3 wrote for a source folder measured at staging.
+        await File.WriteAllTextAsync(ManifestPath, """
+            {"Version":3,"AllowedRoot":"/allowed","SourceRoot":"originals","Move":false,"Entries":[],
+             "ServerFolder":false,"SourceRootDevice":7,"SourceRootInode":42}
+            """);
+
+        var read = (await ImportManifest.ReadAsync(ManifestPath, default)).ShouldNotBeNull();
+        read.StagedRoot.ShouldBe(new SourceRootIdentity(7, 42));
+
+        await ImportManifest.WriteAsync(ManifestPath, read with { StagedRoot = new(7, null) }, default);
+        string written = await File.ReadAllTextAsync(ManifestPath);
+        written.ShouldContain("\"SourceRootDevice\":7");
+        written.ShouldContain("\"SourceRootInode\":null");
+        (await ImportManifest.ReadAsync(ManifestPath, default)).ShouldNotBeNull().StagedRoot.ShouldBe(new SourceRootIdentity(7, null));
+
+        await ImportManifest.WriteAsync(ManifestPath, read with { StagedRoot = null }, default);
+        (await ImportManifest.ReadAsync(ManifestPath, default)).ShouldNotBeNull().StagedRoot.ShouldBeNull();
     }
 
     [Theory]

@@ -4,6 +4,8 @@ namespace Romd.Admin.Application.Ingestion.Import;
 
 public static class ImportErrors
 {
+    public const string PathNotFoundCode = "Import.PathNotFound";
+
     public static Error RetryUnavailable() =>
         Error.NotFound("Import.ServerRetryUnavailable", "This job has no retryable selection in the configured server import folder.");
 
@@ -29,7 +31,7 @@ public static class ImportErrors
             $"Import path contains a symbolic link, junction, or other reparse point: '{path}'");
 
     public static Error PathNotFound(string path) =>
-        Error.NotFound("Import.PathNotFound", $"Import path does not exist: '{path}'");
+        Error.NotFound(PathNotFoundCode, $"Import path does not exist: '{path}'");
 
     public static Error NoFilesFound(string path) =>
         Error.Validation("Import.NoFilesFound", $"No importable files were found under '{path}'");
