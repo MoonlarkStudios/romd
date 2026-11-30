@@ -276,6 +276,54 @@ public sealed partial class UploadCapacityRecoveryTests
         File.Exists(manifestPath).ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task PathImport_CopyMode_SourceStaysOfflineAtRedelivery_DefersUntilRemount()
+    {
+        string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
+        string source = Directory.CreateDirectory(Path.Combine(allowed, "share")).FullName;
+        if (SourceFileIdentity.DirectoryOf(source).Device is null)
+            return; // The staging measurement is only available on supported platforms.
+
+        _options.AllowedImportPaths.Returns([allowed]);
+        await File.WriteAllBytesAsync(Path.Combine(source, "a.rom"), [1]);
+        await File.WriteAllBytesAsync(Path.Combine(source, "z.rom"), [2]);
+        var resolver = new ArchiveExtractorResolver([new ZipArchiveExtractor()]);
+        Guid id = await AcceptPathImportAsync(source, move: false, resolver);
+        string offline = source + ".offline";
+
+        await using (var host = Host())
+            await Runner(host, resolver, beforeSourceOpen: path =>
+            {
+                if (Path.GetFileName(path) == "z.rom")
+                    Directory.Move(source, offline);
+            }).RunAsync(id, "interrupted-copy", default);
+        await AdvanceToNextDeliveryAsync();
+
+        await using (var host = Host())
+            await Runner(host, resolver).RunAsync(id, "still-offline", default);
+        await AdvanceToNextDeliveryAsync();
+
+        Directory.Move(offline, source);
+        await using (var host = Host())
+            await Runner(host, resolver).RunAsync(id, "remounted", default);
+
+        _attempts.ShouldBe(["a.rom", "z.rom"], ignoreOrder: true);
+        await using var observed = _database.CreateContext();
+        (await observed.Jobs.OfType<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+        (await observed.JobItems.Select(item => item.FileName).ToListAsync())
+            .ShouldBe(["a.rom", "z.rom"], ignoreOrder: true);
+
+        async Task AdvanceToNextDeliveryAsync()
+        {
+            await using var db = _database.CreateContext();
+            var row = await db.Jobs.OfType<UploadJobEntity>().SingleAsync();
+            row.Phase.ShouldBe("Copying");
+            row.GetErrors().ShouldBeEmpty();
+            _attempts.ShouldBeEmpty();
+            _clock.SetUtcNow(row.NextAttemptAtUtc.ShouldNotBeNull());
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

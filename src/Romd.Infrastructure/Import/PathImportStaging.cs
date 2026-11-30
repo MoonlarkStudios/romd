@@ -55,7 +55,12 @@ public sealed class PathImportStaging(
             ? PathImportFiles.Inspect(dataDirectory, sourcePath, job.ImportMove, archives, validator, fileSystem, ct)
             : PathImportFiles.InspectSelection(dataDirectory, sourcePath, selection, validator, fileSystem);
         if (inspected.IsError)
+        {
+            // An accepted copy-mode path import may be redelivered while its source is still offline.
+            if (!job.ImportMove && selection is null && inspected.FirstError.Code == ImportErrors.PathNotFoundCode)
+                throw SourceFileFence.Unavailable(new DirectoryNotFoundException(inspected.FirstError.Description));
             return inspected.Errors;
+        }
         var plan = inspected.Value;
         var issues = ImmutableArray.CreateBuilder<JobError>();
         foreach (var skipped in plan.Facts.Skipped)
