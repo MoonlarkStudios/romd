@@ -172,7 +172,8 @@ public sealed class SourceFileFenceTests : IDisposable
         string share = Directory.CreateDirectory(Path.Combine(_root, "share")).FullName;
         string path = Path.Combine(share, "game.rom");
         await File.WriteAllBytesAsync(path, Original);
-        var fence = new SourceFileFence(share, SourceFileIdentity.Of(path)) { StagedRootDevice = SourceFileIdentity.DeviceOf(share) };
+        var (device, inode) = SourceFileIdentity.DirectoryOf(share);
+        var fence = new SourceFileFence(share, SourceFileIdentity.Of(path)) { StagedRootDevice = device, StagedRootInode = inode };
         if (mountPoint == "parent-device")
         {
             if (fence.StagedRootDevice is null)
@@ -185,9 +186,17 @@ public sealed class SourceFileFenceTests : IDisposable
         await using var reading = fence.Open(path);
         (await reading.ReadAsync(new byte[2])).ShouldBe(2);
 
-        File.Delete(path);
-        if (mountPoint == "gone")
-            Directory.Delete(share);
+        if (mountPoint == "parent-device")
+        {
+            File.Delete(path);
+        }
+        else
+        {
+            // The share leaves no folder, or an empty mount point that is another directory.
+            Directory.Move(share, share + ".unmounted");
+            if (mountPoint == "empty")
+                Directory.CreateDirectory(share);
+        }
 
         foreach (var error in new[]
         {
@@ -198,6 +207,28 @@ public sealed class SourceFileFenceTests : IDisposable
             error.Message.ShouldContain("not available");
             IngestionFailure.Classify(error).ShouldBe(IngestionFailureKind.Capacity);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Open_SoleFileDeletedFromTheStagedRoot_FailsItsItem(bool remounted)
+    {
+        // Deleting the only original leaves the staged root empty, which is not an unmounted share.
+        var (device, inode) = SourceFileIdentity.DirectoryOf(_root);
+        if (inode is null)
+            return; // No inode is reported here, so an empty root cannot be told apart from a mount point.
+        var fence = Fence() with
+        {
+            StagedRootDevice = device,
+            StagedRootInode = inode,
+            Measured = identity => remounted ? identity with { Device = identity.Device + 1 } : identity
+        };
+        File.Delete(OriginalPath);
+        Directory.EnumerateFileSystemEntries(_root).ShouldBeEmpty();
+
+        var missing = Should.Throw<FileNotFoundException>(() => fence.Open(OriginalPath));
+        IngestionFailure.Classify(missing).ShouldBe(IngestionFailureKind.Permanent);
     }
 
     [Fact]

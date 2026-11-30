@@ -255,11 +255,13 @@ internal static class PathImportFiles
     internal static Task WriteManifestAsync(
         InspectedPathImport plan, Guid jobId, bool move, bool serverFolder, List<ImportManifestEntry> copied, CancellationToken ct)
     {
+        var (rootDevice, rootInode) = SourceFileIdentity.DirectoryOf(plan.Facts.SourceRoot);
         var manifest = new ImportManifest(ImportManifest.CurrentVersion, plan.AllowedRoot,
             ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, plan.Facts.SourceRoot)), move, copied)
         {
             ServerFolder = serverFolder,
-            SourceRootDevice = SourceFileIdentity.DeviceOf(plan.Facts.SourceRoot)
+            SourceRootDevice = rootDevice,
+            SourceRootInode = rootInode
         };
         return ImportManifest.WriteAsync(ImportManifest.PathFor(plan.DataDirectory, jobId), manifest, ct);
     }

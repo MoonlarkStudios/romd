@@ -14,6 +14,12 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
     public ulong? StagedRootDevice { get; init; }
 
     /// <summary>
+    ///     The import root's inode at staging, so the root itself, emptied by deleting its originals,
+    ///     is told apart from an empty mount point that is another directory.
+    /// </summary>
+    public ulong? StagedRootInode { get; init; }
+
+    /// <summary>
     ///     Applied to the root's and every file's identity the fence measures (not to the root's
     ///     parent), so tests can stand in for a remount.
     /// </summary>
@@ -61,10 +67,11 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
     }
 
     /// <summary>
-    ///     Whether the import root looks unmounted: it is gone or empty, or it left the device staging
-    ///     recorded for its parent's device, as a share's mount point does once the share is
-    ///     unmounted. A root remounted on another device of its own is available, so a file deleted
-    ///     from it fails only its own item.
+    ///     Whether the import root looks unmounted: it is gone, or it left the device staging recorded
+    ///     for its parent's device, as a share's mount point does once the share is unmounted, or it
+    ///     is an empty directory other than the staged one. The staged root itself (its inode, on
+    ///     the staged device or remounted on another device of its own) is available even when
+    ///     empty, so a file deleted from it fails only its own item.
     /// </summary>
     internal bool RootUnavailable()
     {
@@ -72,12 +79,15 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
         {
             if (!Directory.Exists(ImportRoot))
                 return true;
-            if (StagedRootDevice is { } staged &&
-                Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(ImportRoot)) is { Length: > 0 } parent)
+            if (StagedRootDevice is { } staged)
             {
-                ulong? device = Measured(SourceFileIdentity.Of(ImportRoot)).Device;
-                if (device != staged && device == SourceFileIdentity.DeviceOf(parent))
+                var root = Measured(SourceFileIdentity.Of(ImportRoot));
+                if (root.Device != staged &&
+                    Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(ImportRoot)) is { Length: > 0 } parent &&
+                    root.Device == SourceFileIdentity.DeviceOf(parent))
                     return true;
+                if (StagedRootInode is { } inode && root.Inode == inode)
+                    return false;
             }
             return !Directory.EnumerateFileSystemEntries(ImportRoot).Any();
         }

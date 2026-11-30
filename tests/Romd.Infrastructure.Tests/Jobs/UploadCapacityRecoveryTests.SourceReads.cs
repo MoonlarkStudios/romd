@@ -437,6 +437,83 @@ public sealed partial class UploadCapacityRecoveryTests
             .ShouldBe([JobItemOutcome.Failed, JobItemOutcome.Failed]);
     }
 
+    [Theory]
+    [InlineData("deleted")]
+    [InlineData("unmounted")]
+    [InlineData("empty-mount-point")]
+    public async Task PathImport_CopyMode_SoleOriginalGoneBeforeRedelivery_FailsItsItemUnlessTheFolderIsUnmounted(string change)
+    {
+        // Deleting the only original leaves the staged folder itself, now empty. An unmounted share
+        // leaves no folder, or an empty mount point that is another directory.
+        string source = Directory.CreateDirectory(Path.Combine(_root, "allowed", "sole-original")).FullName;
+        _options.AllowedImportPaths.Returns([Path.GetDirectoryName(source)!]);
+        string original = Path.Combine(source, "a.rom");
+        await File.WriteAllBytesAsync(original, [1]);
+        var resolver = Substitute.For<Romd.Admin.Application.Ingestion.Extraction.IArchiveExtractorResolver>();
+        bool pressure = true;
+        _handler.HandleAsync(Arg.Any<IngestRomCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var command = call.Arg<IngestRomCommand>();
+            await command.FileStream.CopyToAsync(Stream.Null, call.Arg<CancellationToken>());
+            _attempts.Add(command.OriginalFilename);
+            return pressure
+                ? (ErrorOr<RomIngestResult>)RomPublicationErrors.RetryRequired()
+                : Error.Validation("Library.UnidentifiedRom", "No match");
+        });
+        Guid id = await AcceptPathImportAsync(source, move: false, resolver);
+        await using (var host = Host())
+            await Runner(host, resolver).RunAsync(id, "staged", default);
+        await DeferredWithoutItemsAsync();
+
+        string unmounted = source + ".unmounted";
+        if (change == "deleted")
+            File.Delete(original);
+        else
+            Directory.Move(source, unmounted);
+        if (change == "empty-mount-point")
+            Directory.CreateDirectory(source);
+        pressure = false;
+        _attempts.Clear();
+        await using (var host = Host())
+            await Runner(host, resolver).RunAsync(id, "original-gone", default);
+
+        _attempts.ShouldBeEmpty();
+        if (change == "deleted")
+        {
+            await using var failed = _database.CreateContext();
+            var row = await failed.Set<UploadJobEntity>().SingleAsync();
+            row.Phase.ShouldBe("CompletedWithErrors");
+            row.NextAttemptAtUtc.ShouldBeNull();
+            var item = await failed.JobItems.SingleAsync();
+            item.FileName.ShouldBe("a.rom");
+            ((JobItemOutcome)item.Outcome).ShouldBe(JobItemOutcome.Failed);
+            item.RomFileId.ShouldBeNull();
+            return;
+        }
+        await DeferredWithoutItemsAsync();
+
+        if (change == "empty-mount-point")
+            Directory.Delete(source);
+        Directory.Move(unmounted, source);
+        await using (var host = Host())
+            await Runner(host, resolver).RunAsync(id, "remounted", default);
+
+        _attempts.ShouldBe(["a.rom"]);
+        await using var observed = _database.CreateContext();
+        (await observed.Set<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+        ((JobItemOutcome)(await observed.JobItems.SingleAsync()).Outcome).ShouldBe(JobItemOutcome.Rejected);
+
+        async Task DeferredWithoutItemsAsync()
+        {
+            await using var db = _database.CreateContext();
+            var row = await db.Set<UploadJobEntity>().SingleAsync();
+            row.Phase.ShouldBe("IngestingRoms");
+            row.GetErrors().ShouldBeEmpty();
+            (await db.JobItems.CountAsync()).ShouldBe(0);
+            _clock.SetUtcNow(row.NextAttemptAtUtc.ShouldNotBeNull());
+        }
+    }
+
     [Fact]
     public async Task PathImport_CopyMode_OriginalSwappedForAFifoWhileStaged_IsRefusedWithoutBlocking()
     {

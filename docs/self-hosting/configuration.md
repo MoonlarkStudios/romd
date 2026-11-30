@@ -328,7 +328,8 @@ Managers can call `POST /api/upload/from-path` with a JSON body containing an
 absolute `path` under an allowed import root. Copy mode is the default and
 works with a read-only source. It copies only archives into the job workspace
 and reads every other file in place, so keep the source mounted and unchanged
-until the job finishes: a file that changes fails its item. An unmounted source
+until the job finishes: a file that changes or is deleted fails its item, even
+when the folder is left empty. An unmounted source
 folder, including one that leaves an empty mount point, defers the job before
 or during ingestion within the upload retry budget (one day, or eight deferrals
 without progress) and then fails it; the job resumes if the folder returns in time. A share remounted on another

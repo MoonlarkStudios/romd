@@ -280,19 +280,22 @@ as CUE descriptor intake, the path is
 measured again and must still name the unchanged file that was opened. Inode and
 change time catch a same-size replacement that preserves mtime, whether it was
 renamed into place or overwritten. Staging also records the import folder's
-device. A network share can come back on another device after a remount; while
-the folder's device differs from the recorded one, an original still matches
+device and inode. A network share can come back on another device after a
+remount; while the folder's device differs from the recorded one, an original still matches
 when its size, mtime, inode and change time do. A mount that does not keep inode
 numbers across a remount, such as CIFS with `noserverino`, fails every remaining
-item after one, and the import must be run again. A mismatch fails that file's
+item after one, and the import must be run again; an emptied folder on such a
+remount also looks unmounted. A mismatch fails that file's
 item before anything is published, and the original stays in place. A missing original, or
 one that became unreadable after staging, fails its item, unless the import
-folder looks unmounted. That is when the folder is missing or empty, or when it
-left the device staging recorded for its parent's device, as an unmounted
-share's mount point does. Then the job defers with the bounded upload retry,
+folder looks unmounted. That is when the folder is missing, when it left the
+device staging recorded for its parent's device, as an unmounted share's mount
+point does, or when it is empty and is not the staged folder (its inode differs),
+as an empty mount point is. Then the job defers with the bounded upload retry,
 whether the share goes away before a delivery starts or while originals are
-being read. A folder remounted on a device of its own is available, so a file
-deleted from it fails only its item. The job resumes if the folder is back
+being read. The staged folder itself, on its device or remounted on a device of
+its own, is available even when deleting its originals left it empty, so a
+deleted file fails only its item. The job resumes if the folder is back
 within that budget, and fails once the budget is spent. Ingestion reads up to
 `MaxParallelRoms` originals at once.
 

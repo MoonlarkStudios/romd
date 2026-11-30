@@ -187,6 +187,7 @@ public sealed class PathImportStagingTests : IDisposable
         File.ReadAllBytes(Path.Combine(Workspace(job.Id), "nested", "game.zip")).ShouldBe(File.ReadAllBytes(archive));
         var manifest = (await ImportManifest.ReadAsync(ImportManifest.PathFor(DataRoot, job.Id), default)).ShouldNotBeNull();
         manifest.SourceRootDevice.ShouldBe(SourceFileIdentity.DeviceOf(SourceRoot));
+        manifest.SourceRootInode.ShouldBe(SourceFileIdentity.DirectoryOf(SourceRoot).Inode);
         manifest.Entries.Select(entry => (entry.WorkspaceRelativePath, entry.Kind)).ShouldBe([
             ("bad.rom", ImportManifestEntryKind.Source),
             ("good.rom", ImportManifestEntryKind.Source),
