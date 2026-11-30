@@ -858,10 +858,23 @@ public static class RomdHostRegistrationExtensions
             options.AddSchemaTransformer(ApplyStrictEnumSchemaAsync);
             options.AddSchemaTransformer(ApplyProblemDetailsEnvelopeSchemaAsync);
             options.AddOperationTransformer(ApplyClosedValuesOperationSchemaAsync);
+            options.AddOperationTransformer(ApplyStabilityTierOperationAsync);
             AddRomdOpenApiSecurity(options);
         });
 
         return services;
+    }
+
+    // docs/decisions/consumer-api-stability.md, "Two Stability Tiers".
+    private static Task ApplyStabilityTierOperationAsync(
+        OpenApiOperation operation,
+        OpenApiOperationTransformerContext context,
+        CancellationToken cancellationToken)
+    {
+        bool isStable = context.Description.ActionDescriptor.EndpointMetadata.OfType<StableApiAttribute>().Any();
+        operation.Extensions ??= new Dictionary<string, IOpenApiExtension>(StringComparer.Ordinal);
+        operation.Extensions["x-stability"] = new JsonNodeExtension(JsonValue.Create(isStable ? "stable" : "experimental"));
+        return Task.CompletedTask;
     }
 
     private static Task ApplyClosedValuesOperationSchemaAsync(

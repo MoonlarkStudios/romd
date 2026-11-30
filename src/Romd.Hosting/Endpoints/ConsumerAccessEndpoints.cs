@@ -29,6 +29,7 @@ public static class ConsumerAccessEndpoints
         return app;
     }
 
+    [StableApi]
     private static async Task<IResult> GetConsumerReleaseAccess(
         Sqid releaseId,
         IQueryHandler<GetConsumerReleaseAccessQuery, ConsumerReleaseAccess> handler,
