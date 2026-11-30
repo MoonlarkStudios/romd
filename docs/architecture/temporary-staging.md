@@ -306,9 +306,11 @@ inode numbers, and FUSE without `use_ino` (rclone, sshfs) give an unchanged file
 a new inode once it leaves the client's inode cache, with no remount, and
 staging and ingestion can be hours apart. Neither option shows in the
 filesystem type, so every such mount counts. Linux FAT and exFAT, common on SD
-cards and USB drives, number inodes the same way on every mount. There originals are compared by size, mtime and change time
-without the inode, which gives up catching a replacement renamed into place
-with the same size, mtime and change time, and an emptied folder looks
+cards and USB drives, also hand out a new inode once a file leaves the kernel's
+inode cache, with no remount. On all of these, originals are compared by size,
+mtime and change time without the inode. That gives up catching a replacement
+renamed into place with the same size, mtime and change time, and an emptied
+folder looks
 unmounted, as on a platform that reports no inode. The decision is made once,
 at staging, from the folder's filesystem: a folder staged with an inode keeps
 the inode check even if it is later remounted from another filesystem type,

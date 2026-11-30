@@ -3,8 +3,9 @@ namespace Romd.Infrastructure.Import;
 /// <summary>
 ///     The import folder's device and inode, each null where the platform reports none. The inode
 ///     alone is null where the folder's filesystem does not keep inode numbers stable (SMB/CIFS,
-///     FUSE, WebDAV): there a file can get a new inode without changing, so no inode under the
-///     folder identifies a file. An import whose folder staging never measured has no
+///     FUSE, WebDAV, and FAT or exFAT on Linux): there a file can get a new inode without
+///     changing, so no inode under the folder identifies a file. An import whose folder staging
+///     never measured has no
 ///     <see cref="SourceRootIdentity" /> at all.
 /// </summary>
 public sealed record SourceRootIdentity(ulong? Device, ulong? Inode)
