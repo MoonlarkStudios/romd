@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using System.Data.Common;
 using Npgsql;
+using Romd.Infrastructure.Tests.Helpers;
 using Romd.Persistence;
 using Romd.Persistence.MediaFacts;
 using Romd.PostgreSql.TestSupport;
@@ -618,6 +619,22 @@ public sealed class MediaFactSchemaTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task FactReader_Standalone_ReadsGraphInOneCommandInsideReadOnlySnapshot()
+    {
+        await SeedCdAsync();
+        var statements = new StatementCounter();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(statements)));
+
+        var retained = (await new MediaFactReader(db).ReadAsync([1]))[1];
+
+        retained.Verifications.Count.ShouldBe(1);
+        statements.Count.ShouldBe(3, string.Join(Environment.NewLine + "----" + Environment.NewLine, statements.Sql));
+        statements.Sql[0].ShouldBe("BEGIN RepeatableRead");
+        statements.Sql[1].ShouldStartWith("SET TRANSACTION READ ONLY;");
+        statements.Sql[2].ShouldBe("COMMIT");
+    }
+
+    [Fact]
     public async Task FactReader_UnprotectedAmbientReadCommitted_RefusesBeforeMaterializing()
     {
         await SeedCdAsync();
@@ -643,8 +660,9 @@ public sealed class MediaFactSchemaTests : IAsyncLifetime
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _paused;
-        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
-            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        // Pauses once the snapshot's first statement has run and before the reader materializes any graph row.
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command,
+            CommandExecutedEventData eventData, DbDataReader result, CancellationToken cancellationToken = default)
         {
             if (command.CommandText.Contains("FROM romd.\"RepresentationOutputs\"", StringComparison.Ordinal) &&
                 Interlocked.Exchange(ref _paused, 1) == 0)

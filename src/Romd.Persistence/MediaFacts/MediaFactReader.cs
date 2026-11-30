@@ -1,5 +1,9 @@
 using System.Data;
+using System.Data.Common;
+using System.Reflection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using Romd.Application.Common.Content;
@@ -8,7 +12,7 @@ using Romd.Domain.Source.Rom;
 
 namespace Romd.Persistence.MediaFacts;
 
-/// <summary>Materializes the complete guarded graph in a bounded set of queries, without stored policy decisions.</summary>
+/// <summary>Materializes the complete guarded graph from one multi-statement command, without stored policy decisions.</summary>
 public sealed class MediaFactReader(RomdDbContext context) : IMediaFactReader
 {
     public Task<IReadOnlyDictionary<int, RomRepresentationFacts>> ReadAsync(IReadOnlyCollection<int> representationIds,
@@ -36,33 +40,35 @@ public sealed class MediaFactReader(RomdDbContext context) : IMediaFactReader
         // Standalone reads need a snapshot across all tables, including concurrent retention cleanup.
         await using var snapshot = context.Database.CurrentTransaction is null
             ? await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct) : null;
-        if (snapshot is not null)
-            await context.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", ct);
-        Task<T[]> Rows<T>(string sql) => context.Database.SqlQueryRaw<T>(sql, new NpgsqlParameter("ids", ids)).ToArrayAsync(ct);
-        var representations = await Rows<RepresentationRow>("""
-            SELECT r."Id",r."FileId",r."Encoding",f."Sha256" AS "ArtifactSha256",f."Size" AS "ArtifactSize"
-            FROM romd."Representations" r JOIN romd."Files" f ON f."Id" = r."FileId" WHERE r."Id" = ANY (@ids)
-            """);
-        var outputs = (await Rows<OutputRow>("""SELECT * FROM romd."RepresentationOutputs" WHERE "RepresentationId" = ANY (@ids)""")).ToLookup(row => row.RepresentationId);
-        var chds = (await Rows<ChdRow>("""SELECT * FROM romd."ChdContainerParameters" WHERE "RepresentationId" = ANY (@ids)""")).ToDictionary(row => row.RepresentationId);
-        var rvzs = (await Rows<RvzRow>("""SELECT * FROM romd."RvzContainerParameters" WHERE "RepresentationId" = ANY (@ids)""")).ToDictionary(row => row.RepresentationId);
-        var metadata = (await Rows<MetadataRow>("""SELECT * FROM romd."ChdMetadataEntries" WHERE "RepresentationId" = ANY (@ids) ORDER BY "Ordinal" """)).ToLookup(row => row.RepresentationId);
-        var manifests = (await Rows<ManifestRow>("""SELECT * FROM romd."ReconstructionManifests" WHERE "RepresentationId" = ANY (@ids)""")).ToDictionary(row => row.RepresentationId);
-        var tracks = (await Rows<TrackRow>("""SELECT * FROM romd."ReconstructionTracks" WHERE "RepresentationId" = ANY (@ids) ORDER BY "Number" """)).ToLookup(row => row.RepresentationId);
-        var members = (await Rows<MemberRow>("""
-            SELECT m.*,f."Sha256" AS "StoredSha256",f."Size" AS "StoredSize" FROM romd."ReconstructionMembers" m
-            LEFT JOIN romd."Files" f ON f."Id" = m."StoredFileId" WHERE m."RepresentationId" = ANY (@ids) ORDER BY m."Ordinal"
-            """)).ToLookup(row => row.RepresentationId);
-        var placements = (await Rows<PlacementRow>("""SELECT * FROM romd."ReconstructionMemberTracks" WHERE "RepresentationId" = ANY (@ids) ORDER BY "TrackNumber" """)).ToLookup(row => (row.RepresentationId, row.MemberOrdinal));
-        var proofs = (await Rows<ProofRow>("""SELECT * FROM romd."Verifications" WHERE "RepresentationId" = ANY (@ids) ORDER BY "ObservedAtUtcTicks","Id" """)).ToLookup(row => row.RepresentationId);
-        var measured = (await Rows<MeasuredRow>("""SELECT * FROM romd."VerificationOutputs" WHERE "RepresentationId" = ANY (@ids)""")).ToLookup(row => row.VerificationId);
-        var creations = (await Rows<CreationRow>("""SELECT * FROM romd."RepresentationCreations" WHERE "RepresentationId" = ANY (@ids) ORDER BY "ComparedAtUtcTicks","Id" """)).ToLookup(row => row.RepresentationId);
-        var sources = (await Rows<CreationSourceRow>("""
-            SELECT s.* FROM romd."CreationSources" s JOIN romd."RepresentationCreations" c ON c."Id" = s."CreationId"
-            WHERE c."RepresentationId" = ANY (@ids) ORDER BY s."TargetOutputId"
-            """)).ToLookup(row => row.CreationId);
-        var cdBoots = (await Rows<CdBootRow>("""SELECT * FROM romd."CdBootInspections" WHERE "RepresentationId" = ANY (@ids) ORDER BY "ObservedAtUtcTicks","Id" """)).ToLookup(row => row.RepresentationId);
-        var cdEncodings = (await Rows<CdEncodingRow>("""SELECT * FROM romd."CdEncodingObservations" WHERE "RepresentationId" = ANY (@ids)""")).ToDictionary(row => row.CreationId);
+        var command = context.GetService<IRawSqlCommandBuilder>().Build(snapshot is null ? GraphSql : "SET TRANSACTION READ ONLY;\n" + GraphSql,
+            [new NpgsqlParameter("ids", ids)], context.Model);
+        await using var graph = await command.RelationalCommand.ExecuteReaderAsync(new(context.GetService<IRelationalConnection>(), command.ParameterValues,
+            null, context, context.GetService<IRelationalCommandDiagnosticsLogger>(), CommandSource.FromSqlQuery), ct);
+        bool firstSet = true;
+        async Task<T[]> Rows<T>() where T : new()
+        {
+            if (!firstSet && !await graph.DbDataReader.NextResultAsync(ct))
+                throw new InvalidOperationException("The media fact command returned fewer result sets than it reads.");
+            firstSet = false;
+            return await GraphRows<T>.ReadAsync(graph.DbDataReader, ct);
+        }
+        var representations = await Rows<RepresentationRow>();
+        var outputs = (await Rows<OutputRow>()).ToLookup(row => row.RepresentationId);
+        var chds = (await Rows<ChdRow>()).ToDictionary(row => row.RepresentationId);
+        var rvzs = (await Rows<RvzRow>()).ToDictionary(row => row.RepresentationId);
+        var metadata = (await Rows<MetadataRow>()).ToLookup(row => row.RepresentationId);
+        var manifests = (await Rows<ManifestRow>()).ToDictionary(row => row.RepresentationId);
+        var tracks = (await Rows<TrackRow>()).ToLookup(row => row.RepresentationId);
+        var members = (await Rows<MemberRow>()).ToLookup(row => row.RepresentationId);
+        var placements = (await Rows<PlacementRow>()).ToLookup(row => (row.RepresentationId, row.MemberOrdinal));
+        var proofs = (await Rows<ProofRow>()).ToLookup(row => row.RepresentationId);
+        var measured = (await Rows<MeasuredRow>()).ToLookup(row => row.VerificationId);
+        var creations = (await Rows<CreationRow>()).ToLookup(row => row.RepresentationId);
+        var sources = (await Rows<CreationSourceRow>()).ToLookup(row => row.CreationId);
+        var cdBoots = (await Rows<CdBootRow>()).ToLookup(row => row.RepresentationId);
+        var cdEncodings = (await Rows<CdEncodingRow>()).ToDictionary(row => row.CreationId);
+        // Release the connection before the snapshot commits.
+        await graph.DisposeAsync();
         var result = new Dictionary<int, RomRepresentationFacts>();
         try
         {
@@ -126,6 +132,54 @@ public sealed class MediaFactReader(RomdDbContext context) : IMediaFactReader
             await snapshot.CommitAsync(ct);
         return result;
     }
+
+    // One statement per result set, in the order ReadCoreAsync reads them; each gets its own snapshot under ReadCommitted.
+    private const string GraphSql = """
+        SELECT r."Id",r."FileId",r."Encoding",f."Sha256" AS "ArtifactSha256",f."Size" AS "ArtifactSize"
+            FROM romd."Representations" r JOIN romd."Files" f ON f."Id" = r."FileId" WHERE r."Id" = ANY (@ids);
+        SELECT * FROM romd."RepresentationOutputs" WHERE "RepresentationId" = ANY (@ids);
+        SELECT * FROM romd."ChdContainerParameters" WHERE "RepresentationId" = ANY (@ids);
+        SELECT * FROM romd."RvzContainerParameters" WHERE "RepresentationId" = ANY (@ids);
+        SELECT * FROM romd."ChdMetadataEntries" WHERE "RepresentationId" = ANY (@ids) ORDER BY "Ordinal";
+        SELECT * FROM romd."ReconstructionManifests" WHERE "RepresentationId" = ANY (@ids);
+        SELECT * FROM romd."ReconstructionTracks" WHERE "RepresentationId" = ANY (@ids) ORDER BY "Number";
+        SELECT m.*,f."Sha256" AS "StoredSha256",f."Size" AS "StoredSize" FROM romd."ReconstructionMembers" m
+            LEFT JOIN romd."Files" f ON f."Id" = m."StoredFileId" WHERE m."RepresentationId" = ANY (@ids) ORDER BY m."Ordinal";
+        SELECT * FROM romd."ReconstructionMemberTracks" WHERE "RepresentationId" = ANY (@ids) ORDER BY "TrackNumber";
+        SELECT * FROM romd."Verifications" WHERE "RepresentationId" = ANY (@ids) ORDER BY "ObservedAtUtcTicks","Id";
+        SELECT * FROM romd."VerificationOutputs" WHERE "RepresentationId" = ANY (@ids);
+        SELECT * FROM romd."RepresentationCreations" WHERE "RepresentationId" = ANY (@ids) ORDER BY "ComparedAtUtcTicks","Id";
+        SELECT s.* FROM romd."CreationSources" s JOIN romd."RepresentationCreations" c ON c."Id" = s."CreationId"
+            WHERE c."RepresentationId" = ANY (@ids) ORDER BY s."TargetOutputId";
+        SELECT * FROM romd."CdBootInspections" WHERE "RepresentationId" = ANY (@ids) ORDER BY "ObservedAtUtcTicks","Id";
+        SELECT * FROM romd."CdEncodingObservations" WHERE "RepresentationId" = ANY (@ids)
+        """;
+
+    // Binds the current result set's columns to T's settable properties by name, as SqlQueryRaw does for an unmapped type.
+    private static class GraphRows<T> where T : new()
+    {
+        private static readonly (PropertyInfo Property, Func<DbDataReader, int, object?> Read)[] Columns =
+            [.. typeof(T).GetProperties().Where(property => property.SetMethod is not null).Select(property => (property, FieldReader(property.PropertyType)))];
+
+        public static async Task<T[]> ReadAsync(DbDataReader reader, CancellationToken ct)
+        {
+            var bound = Columns.Select(column => (Ordinal: reader.GetOrdinal(column.Property.Name), column.Property, column.Read)).ToArray();
+            var rows = new List<T>();
+            while (await reader.ReadAsync(ct))
+            {
+                var row = new T();
+                foreach (var (ordinal, property, read) in bound)
+                    property.SetValue(row, read(reader, ordinal));
+                rows.Add(row);
+            }
+            return [.. rows];
+        }
+    }
+    private static Func<DbDataReader, int, object?> FieldReader(Type type) =>
+        typeof(MediaFactReader).GetMethod(type.IsValueType && Nullable.GetUnderlyingType(type) is null ? nameof(RequiredField) : nameof(OptionalField),
+            BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(Nullable.GetUnderlyingType(type) ?? type).CreateDelegate<Func<DbDataReader, int, object?>>();
+    private static object? RequiredField<TValue>(DbDataReader reader, int ordinal) => reader.GetFieldValue<TValue>(ordinal);
+    private static object? OptionalField<TValue>(DbDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetFieldValue<TValue>(ordinal);
 
     private static RomContainerFacts.Chd Chd(ChdRow row, MetadataRow[] metadata)
     {

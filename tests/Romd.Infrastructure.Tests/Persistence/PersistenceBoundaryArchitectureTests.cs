@@ -26,6 +26,7 @@ public sealed class PersistenceBoundaryArchitectureTests
     private const string Npgsql = "Npgsql";
     private const string DbContext = "RomdDbContext";
     private const string CommandText = "CommandText";
+    private const string RawSqlCommandBuilder = "IRawSqlCommandBuilder";
     private const string RuntimeSourceRoot = "src";
     private const string Infrastructure = "src/Romd.Infrastructure/";
     private const string Persistence = "src/Romd.Persistence/";
@@ -289,8 +290,7 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "MediaFacts/MediaFactPublisher.cs", "MediaFactPublisher", "InsertVerificationAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "MediaFacts/MediaFactPublisher.cs", "MediaFactPublisher", "PublishCoreAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "MediaFacts/MediaFactPublisher.cs", "MediaFactPublisher", "PublishCoreAsync", "ExecuteSqlRawAsync"),
-        Sql(Persistence + "MediaFacts/MediaFactReader.cs", "MediaFactReader", "ReadCoreAsync", "ExecuteSqlRawAsync"),
-        Sql(Persistence + "MediaFacts/MediaFactReader.cs", "MediaFactReader", "Rows", "SqlQueryRaw"),
+        Sql(Persistence + "MediaFacts/MediaFactReader.cs", "MediaFactReader", "ReadCoreAsync", RawSqlCommandBuilder),
         Sql(Persistence + "MediaFacts/MediaRepresentationCleanup.cs", "MediaRepresentationCleanup", "CollectAsync", "SqlQuery"),
         Sql(Persistence + "MediaFacts/MediaRepresentationCleanup.cs", "MediaRepresentationCleanup", "CollectAsync", "SqlQueryRaw"),
         Sql(Persistence + "MediaFacts/RomMediaCreationStore.cs", "RomMediaCreationStore", "StageAsync", "ExecuteSqlInterpolatedAsync", 2),
@@ -471,7 +471,7 @@ public sealed class PersistenceBoundaryArchitectureTests
     }
 
     [Fact]
-    public void ObserveRawSqlSites_EfRawSqlAndCommandTextAssignments_RecordsExactOccurrences()
+    public void ObserveRawSqlSites_EfRawSqlCommandTextAndRawCommandBuilder_RecordsExactOccurrences()
     {
         const string path = "src/Romd.Infrastructure/Experimental/FeatureQuery.cs";
         const string source = """
@@ -490,11 +490,15 @@ public sealed class PersistenceBoundaryArchitectureTests
                     await using var initialized = new NpgsqlCommand { CommandText = "SELECT 4" };
                     return await context.Database.ExecuteSqlRawAsync("SELECT 5");
                 }
+
+                public RawSqlCommand Batch(RomdDbContext context) =>
+                    context.GetService<IRawSqlCommandBuilder>().Build("SELECT 6; SELECT 7", [], context.Model);
             }
             """;
 
         Format(GroupOccurrences(ObserveRawSqlSites(source, path))).ShouldBe(
         [
+            $"{path} | FeatureQuery.Batch | IRawSqlCommandBuilder | count=1",
             $"{path} | FeatureQuery.ProbeAsync | CommandText | count=2",
             $"{path} | FeatureQuery.ProbeAsync | ExecuteSqlRawAsync | count=1",
             $"{path} | FeatureQuery.Search | FromSqlRaw | count=2"
@@ -616,6 +620,7 @@ public sealed class PersistenceBoundaryArchitectureTests
                 Left: IdentifierNameSyntax { Identifier.ValueText: CommandText },
                 Parent: InitializerExpressionSyntax
             } => CommandText,
+            IdentifierNameSyntax { Identifier.ValueText: RawSqlCommandBuilder } => RawSqlCommandBuilder,
             _ => null
         };
 
