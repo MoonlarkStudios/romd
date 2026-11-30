@@ -51,13 +51,14 @@ public sealed class PathImportStaging(
 
         Reset(dataDirectory, job.Id, workspace);
         var selection = await serverImports.ReadSelectionAsync(job.Id, ct);
+        bool deferOfflineSource = selection is null && !job.ImportMove;
         var inspected = selection is null
-            ? PathImportFiles.Inspect(dataDirectory, sourcePath, job.ImportMove, archives, validator, fileSystem, ct)
+            ? PathImportFiles.Inspect(dataDirectory, sourcePath, job.ImportMove, archives, validator, fileSystem, ct, deferOfflineSource)
             : PathImportFiles.InspectSelection(dataDirectory, sourcePath, selection, validator, fileSystem);
         if (inspected.IsError)
         {
             // An accepted copy-mode path import may be redelivered while its source is still offline.
-            if (!job.ImportMove && selection is null && inspected.FirstError.Code == ImportErrors.PathNotFoundCode)
+            if (deferOfflineSource && inspected.FirstError.Code == ImportErrors.PathNotFoundCode)
                 throw SourceFileFence.Unavailable(new DirectoryNotFoundException(inspected.FirstError.Description));
             return inspected.Errors;
         }
@@ -72,6 +73,8 @@ public sealed class PathImportStaging(
                 (file, token) => onFile(file.RelativePath, token), BeforeSourceOpen);
             if (staged.Entries.Count == 0)
             {
+                if (deferOfflineSource && SourceFileFence.IsMissingOrEmpty(plan.Facts.SourceRoot))
+                    throw SourceFileFence.Unavailable();
                 Reset(dataDirectory, job.Id, workspace);
                 return new StagedSource(false, issues.ToImmutable());
             }

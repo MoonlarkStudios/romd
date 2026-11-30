@@ -89,7 +89,7 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
                 if (StagedRootInode is { } inode && root.Inode == inode)
                     return false;
             }
-            return !Directory.EnumerateFileSystemEntries(ImportRoot).Any();
+            return IsMissingOrEmpty(ImportRoot);
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -97,7 +97,19 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
         }
     }
 
-    internal static IOException Unavailable(Exception error) => new("The import source folder is not available.", error);
+    internal static bool IsMissingOrEmpty(string root)
+    {
+        try
+        {
+            return !Directory.EnumerateFileSystemEntries(root).Any();
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true;
+        }
+    }
+
+    internal static IOException Unavailable(Exception? error = null) => new("The import source folder is not available.", error);
 
     private bool RootRemounted()
     {

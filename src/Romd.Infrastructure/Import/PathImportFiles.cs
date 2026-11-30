@@ -37,7 +37,7 @@ internal static class PathImportFiles
 
     internal static ErrorOr<InspectedPathImport> Inspect(
         string dataDirectory, string sourcePath, bool move, IArchiveExtractorResolver archives, IPathValidator validator,
-        IFileSystem fileSystem, CancellationToken ct)
+        IFileSystem fileSystem, CancellationToken ct, bool deferOfflineSource = false)
     {
         var rootValidation = validator.ValidateImportRoot(sourcePath);
         if (rootValidation.IsError)
@@ -48,7 +48,12 @@ internal static class PathImportFiles
             return enumeration.Errors;
         var (files, skipped) = enumeration.Value;
         if (files.Count == 0)
+        {
+            // Before staging has an identity for the source, an empty directory can be an uncovered mount point.
+            if (deferOfflineSource && SourceFileFence.IsMissingOrEmpty(sourceRoot))
+                throw SourceFileFence.Unavailable();
             return ImportErrors.NoFilesFound(sourcePath);
+        }
         if (files.Any(file => file.RelativePath.Length > JobItem.MaxFileNameLength))
             return Error.Validation("Import.PathTooLong", "Upload relative paths must fit the 1000-character outcome journal.");
         var preflight = CheckCapacity(dataDirectory, fileSystem, files.Count,

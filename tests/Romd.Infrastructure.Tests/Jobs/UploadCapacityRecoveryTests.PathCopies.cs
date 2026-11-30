@@ -276,8 +276,13 @@ public sealed partial class UploadCapacityRecoveryTests
         File.Exists(manifestPath).ShouldBeFalse();
     }
 
-    [Fact]
-    public async Task PathImport_CopyMode_SourceStaysOfflineAtRedelivery_DefersUntilRemount()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task PathImport_CopyMode_SourceStaysOfflineAtRedelivery_DefersUntilRemount(
+        bool leavesEmptyMountPoint, bool beforeFirstOriginal)
     {
         string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
         string source = Directory.CreateDirectory(Path.Combine(allowed, "share")).FullName;
@@ -290,19 +295,24 @@ public sealed partial class UploadCapacityRecoveryTests
         var resolver = new ArchiveExtractorResolver([new ZipArchiveExtractor()]);
         Guid id = await AcceptPathImportAsync(source, move: false, resolver);
         string offline = source + ".offline";
+        string interruptedFile = beforeFirstOriginal ? "a.rom" : "z.rom";
 
         await using (var host = Host())
             await Runner(host, resolver, beforeSourceOpen: path =>
             {
-                if (Path.GetFileName(path) == "z.rom")
+                if (Path.GetFileName(path) == interruptedFile)
                     Directory.Move(source, offline);
             }).RunAsync(id, "interrupted-copy", default);
         await AdvanceToNextDeliveryAsync();
 
+        if (leavesEmptyMountPoint)
+            Directory.CreateDirectory(source);
         await using (var host = Host())
             await Runner(host, resolver).RunAsync(id, "still-offline", default);
         await AdvanceToNextDeliveryAsync();
 
+        if (leavesEmptyMountPoint)
+            Directory.Delete(source);
         Directory.Move(offline, source);
         await using (var host = Host())
             await Runner(host, resolver).RunAsync(id, "remounted", default);

@@ -329,11 +329,13 @@ absolute `path` under an allowed import root. Copy mode is the default and
 works with a read-only source. It copies only archives into the job workspace
 and reads every other file in place, so keep the source mounted and unchanged
 until the job finishes: a file that changes or is deleted fails its item, even
-when the folder is left empty. An unmounted source
-folder, including one that leaves an empty mount point, defers the job before
-or during ingestion within the upload retry budget (one day, or eight deferrals
-without progress) and then fails it; the job resumes if the folder returns in time. A share remounted on another
-device still matches its files, unless the mount does not keep inode numbers
+when the staged folder is left empty. An unmounted source folder, including one
+that leaves an empty mount point, defers the job before or during ingestion
+within the upload retry budget (one day, or eight deferrals without progress).
+The job resumes if the folder returns in time and fails if the retry budget runs
+out. Before staging records the source identity, an accepted copy-mode job treats
+an empty source folder as temporarily unavailable under the same budget. A share
+remounted on another device still matches its files, unless the mount does not keep inode numbers
 across remounts (for example CIFS with `noserverino`): then every remaining file
 fails and the import must be run again. This request imports ROMs for tracked titles
 and processes any DAT catalogs in the source.
