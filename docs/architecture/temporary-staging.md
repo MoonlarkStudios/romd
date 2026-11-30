@@ -262,30 +262,30 @@ place. Staging also reads each such file's header to classify it and records
 that classification, so a redelivered job never re-reads an original to classify
 it. An unreadable file is reported as a job issue, like a failed copy, and the
 rest of the import goes on.
-Workspace copies resume per file. Staging writes each copy under a fresh name
-in a job-owned directory beside the workspace (`temp/jobs/{jobId}.partials`),
-so no partial copy can collide with a planned file or folder. That directory
-shares the workspace's filesystem, so the final rename is atomic. Staging
-checks that the open original kept the size, mtime,
-device, inode and change time it had when it was opened, flushes the copy to
-disk and renames it into place. Only then does it append the original's
-identity and the renamed copy's own identity to a copy journal beside the
-workspace (`{jobId}.copies.json`), so a killed worker loses at most the copy in
-flight. A redelivered attempt, or the retry after an I/O fault, keeps a copy
-only when the journal records it and both the original's and the copy's
-identities still match in every field. A copy whose name comes back with older
-bytes, as after a power loss that kept the newer journal, no longer matches its
-record and is copied again; so is one recorded without its own identity. Staging checks that identity
-again just before it adopts the copy, after reporting progress for the file,
-because the original can change while earlier files are staged. A copy whose
-original changed, even by a same-size rewrite that restored its mtime, or one
-renamed into place but never recorded, is copied again; for a saved selection,
-an original that no longer has the selected size and mtime fails its item. Where the platform reports no
-inode or change time, every copy is made again. Before copying, staging empties
-the partial-copy directory and removes unrecorded copies and any file, folder or
-link the plan does not include, such as an earlier attempt's extraction output,
-without following links out of the workspace. Workspace disposal, a full reset
-and the orphaned-job sweep remove the partial-copy directory with the journal.
+Workspace copies resume per file. Staging writes each copy under a fresh name in
+a job-owned directory beside the workspace (`temp/jobs/{jobId}.partials`), so no
+partial copy can collide with a planned file or folder. That directory shares
+the workspace's filesystem, so the final rename is atomic. Staging checks that
+the open original kept the size, mtime, device, inode and change time it had
+when it was opened, flushes the copy to disk and renames it into place. Only
+then does it append the original's identity and the renamed copy's own identity
+to a copy journal beside the workspace (`{jobId}.copies.json`), so a killed
+worker loses at most the copy in flight. A redelivered attempt, or the retry
+after an I/O fault, keeps a copy only when the journal records it and both the
+original's and the copy's identities still match in every field. Staging checks
+the original's identity again just before it adopts the copy, after reporting
+progress for the file, because the original can change while earlier files are
+staged. A copy whose original changed, even by a same-size rewrite that restored
+its mtime, is copied again; for a saved selection, an original that no longer
+has the selected size and mtime fails its item. A copy is also made again when
+it was renamed into place but never recorded, was recorded without its own
+identity, or its name came back with older bytes, as after a power loss that
+kept the newer journal. Where the platform reports no inode or change time,
+every copy is made again. Before copying, staging empties the partial-copy
+directory and removes unrecorded copies and any file, folder or link the plan
+does not include, such as an earlier attempt's extraction output, without
+following links out of the workspace. Workspace disposal, a full reset and the
+orphaned-job sweep remove the partial-copy directory with the journal.
 Acceptance and the worker size the workspace for the bytes they copy, plus
 max(1 GiB, 10%) headroom; this pool and extraction keep their own space checks.
 A redelivered attempt counts the files already in the workspace as free space,

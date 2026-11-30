@@ -595,9 +595,9 @@ these copy warnings separately from file outcomes recorded during ingestion.
 If no copy succeeds, the job reports the copy errors and stops before extraction.
 
 Any fault or cancellation removes the manifest and extraction checkpoint. The
-next attempt keeps only recorded copies whose originals are unchanged and copies
-the rest again. A partial copy is never renamed into place, so extraction never
-sees one; see [temporary staging](temporary-staging.md#path-import-workspaces).
+next attempt keeps only recorded copies that, like their originals, are
+unchanged and copies the rest again. A partial copy is never renamed into
+place, so extraction never sees one; see [temporary staging](temporary-staging.md#path-import-workspaces).
 Recoverable I/O failures use the bounded upload retry protocol; a source that is
 missing, disallowed or empty on the worker fails the job permanently with the
 validation message.
