@@ -8,6 +8,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.error
 
 import install_scanner
 import secret_scan
@@ -37,12 +38,17 @@ class ScannerInstallationTests(unittest.TestCase):
                 package.addfile(member, None if data is None else io.BytesIO(data))
         return stream.getvalue()
 
-    def install(self, target):
+    def install(self, target, responses=None):
+        responses = [io.BytesIO(self.package)] if responses is None else responses
         with patch.object(install_scanner, 'scanner_pin', return_value=self.pin), \
                 patch.object(install_scanner.platform, 'system', return_value='Linux'), \
                 patch.object(install_scanner.platform, 'machine', return_value='x86_64'), \
-                patch.object(install_scanner.urllib.request, 'urlopen', return_value=io.BytesIO(self.package)):
-            return install_scanner.install(target)
+                patch.object(install_scanner.time, 'sleep'), \
+                patch.object(install_scanner.urllib.request, 'urlopen', side_effect=responses) as urlopen:
+            try:
+                return install_scanner.install(target)
+            finally:
+                self.requests = urlopen.call_count
 
     def test_retains_authenticated_archive_binary_and_receipt_with_private_modes(self):
         target = self.root / 'installed'
@@ -58,6 +64,19 @@ class ScannerInstallationTests(unittest.TestCase):
                            (target / install_scanner.ARCHIVE_NAME, 0o600),
                            (target / 'receipt.json', 0o600)):
             self.assertEqual(mode, path.stat().st_mode & 0o777)
+
+    def expired_redirect(self):
+        return urllib.error.HTTPError('https://release-assets.example.test', 618, 'jwt:expired', None, None)
+
+    def test_transient_download_failure_is_retried_with_a_fresh_request(self):
+        binary = self.install(self.root / 'installed', [self.expired_redirect(), io.BytesIO(self.package)])
+        self.assertEqual(self.binary, binary.read_bytes())
+        self.assertEqual(2, self.requests)
+
+    def test_persistent_download_failure_stops_after_bounded_attempts(self):
+        with self.assertRaisesRegex(urllib.error.HTTPError, 'jwt:expired'):
+            self.install(self.root / 'failed', [self.expired_redirect() for _ in range(5)])
+        self.assertEqual(install_scanner.ATTEMPTS, self.requests)
 
     def test_wrong_checksum_is_rejected_before_retaining_any_bytes(self):
         self.pin['archives']['linux_x64'] = '0' * 64
