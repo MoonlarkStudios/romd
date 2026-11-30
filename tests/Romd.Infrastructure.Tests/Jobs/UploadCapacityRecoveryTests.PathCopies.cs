@@ -337,6 +337,91 @@ public sealed partial class UploadCapacityRecoveryTests
     }
 
     [Theory]
+    [InlineData("missing", false)]
+    [InlineData("missing", true)]
+    [InlineData("empty", false)]
+    [InlineData("empty", true)]
+    [InlineData("replaced", false)]
+    [InlineData("replaced", true)]
+    public async Task PathImport_CopyMode_MixedSelectionLosesTheSourceAfterArchiveCopy_DefersUntilRemount(
+        string mountPoint, bool beforeRevalidation)
+    {
+        string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
+        string source = Directory.CreateDirectory(Path.Combine(allowed, "share")).FullName;
+        if (mountPoint == "replaced" && SourceFileIdentity.DirectoryOf(source).Inode is null)
+            return; // Distinguishing a nonempty replacement requires the source directory identity.
+
+        _options.AllowedImportPaths.Returns([allowed]);
+        // The enumerator visits root entries before descending, so the archive settles before the loose file is opened.
+        string loose = Directory.CreateDirectory(Path.Combine(source, "loose")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(loose, "original.rom"), [2]);
+        using (var zip = ZipFile.Open(Path.Combine(source, "archive.zip"), ZipArchiveMode.Create))
+        using (var member = zip.CreateEntry("member.rom").Open())
+            member.Write([1]);
+
+        var resolver = new ArchiveExtractorResolver([new ZipArchiveExtractor()]);
+        Guid id = await AcceptPathImportAsync(source, move: false, resolver);
+        string offline = source + ".offline";
+        bool archiveCopied = false;
+        var files = new PathCopyFailureFileSystem
+        {
+            AfterTargetSettled = _ =>
+            {
+                archiveCopied = true;
+                if (beforeRevalidation)
+                    Unmount();
+            }
+        };
+
+        await using (var host = Host())
+            await Runner(host, resolver, sourceFiles: files.FileSystem, beforeSourceOpen: _ => Unmount())
+                .RunAsync(id, "mixed-source-offline", default);
+        Directory.Exists(offline).ShouldBeTrue();
+        await AssertDeferredAsync();
+
+        if (mountPoint != "replaced")
+        {
+            await using var host = Host();
+            await Runner(host, resolver).RunAsync(id, "still-offline", default);
+            await AssertDeferredAsync();
+        }
+
+        if (mountPoint != "missing")
+            Directory.Delete(source, recursive: true);
+        Directory.Move(offline, source);
+        await using (var host = Host())
+            await Runner(host, resolver).RunAsync(id, "remounted", default);
+
+        _attempts.ShouldBe(["member.rom", "original.rom"], ignoreOrder: true);
+        await using var observed = _database.CreateContext();
+        (await observed.Jobs.OfType<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+        (await observed.JobItems.Select(item => item.FileName).ToListAsync()).Select(ImportManifest.NormalizeRelativePath)
+            .ShouldBe(["archive/member.rom", "loose/original.rom"], ignoreOrder: true);
+
+        void Unmount()
+        {
+            archiveCopied.ShouldBeTrue();
+            Directory.Move(source, offline);
+            if (mountPoint != "missing")
+                Directory.CreateDirectory(source);
+            if (mountPoint == "replaced")
+                File.WriteAllBytes(Path.Combine(source, "unrelated.rom"), [3]);
+        }
+
+        async Task AssertDeferredAsync()
+        {
+            await using var db = _database.CreateContext();
+            var row = await db.Jobs.OfType<UploadJobEntity>().SingleAsync();
+            row.Phase.ShouldBe("Copying");
+            row.GetErrors().ShouldBeEmpty();
+            _attempts.ShouldBeEmpty();
+            (await db.JobItems.CountAsync()).ShouldBe(0);
+            File.Exists(ImportManifest.PathFor(_root, id)).ShouldBeFalse();
+            _clock.SetUtcNow(row.NextAttemptAtUtc.ShouldNotBeNull());
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task PathImport_SourceFolderGoneAfterTheLastCopySettles_KeepsTheWorkspaceCopiesAndIngestsThem(bool move)
