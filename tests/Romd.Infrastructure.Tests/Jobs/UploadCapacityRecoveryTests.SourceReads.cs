@@ -210,8 +210,10 @@ public sealed partial class UploadCapacityRecoveryTests
         }
     }
 
-    [Fact]
-    public async Task PathImport_CopyMode_UnmountedImportRoot_DefersThenCompletesAfterRemount()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PathImport_CopyMode_UnmountedImportRoot_DefersThenCompletesAfterRemount(bool leavesEmptyMountPoint)
     {
         string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
         string source = Directory.CreateDirectory(Path.Combine(allowed, "nas")).FullName;
@@ -234,6 +236,8 @@ public sealed partial class UploadCapacityRecoveryTests
             false, new[] { "a.rom", "z.rom" }.Select(name => SourceEntry(allowed, "nas/" + name, name)).ToList()), default);
         string unmounted = source + ".unmounted";
         Directory.Move(source, unmounted);
+        if (leavesEmptyMountPoint)
+            Directory.CreateDirectory(source);
 
         await using (var host = Host())
             await Runner(host).RunAsync(job.Id, "unmounted", default);
@@ -250,6 +254,8 @@ public sealed partial class UploadCapacityRecoveryTests
         }
         _attempts.ShouldBeEmpty();
 
+        if (leavesEmptyMountPoint)
+            Directory.Delete(source);
         Directory.Move(unmounted, source);
         _clock.SetUtcNow(due);
         await using (var host = Host())
@@ -344,10 +350,41 @@ public sealed partial class UploadCapacityRecoveryTests
         (await File.ReadAllBytesAsync(unreadable)).ShouldBe(new byte[] { 1 });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PathImport_CopyMode_EveryRemainingOriginalMissing_DefersOnlyWhenTheRootMovedDevice(bool remounted)
+    {
+        var (job, source) = await StagedInPlaceAsync(remounted, ("a.rom", [1], FileType.Rom), ("z.rom", [2], FileType.Rom));
+        if (remounted && SourceFileIdentity.DeviceOf(source) is null)
+            return; // No device is reported here, so a remount cannot be told apart.
+        File.Delete(Path.Combine(source, "a.rom"));
+        File.Delete(Path.Combine(source, "z.rom"));
+        await File.WriteAllTextAsync(Path.Combine(source, "notes.txt"), "not part of the import");
+
+        await using (var host = Host())
+            await Runner(host).RunAsync(job.Id, "originals-missing", default);
+
+        _attempts.ShouldBeEmpty();
+        await using var observed = _database.CreateContext();
+        var row = await observed.Set<UploadJobEntity>().SingleAsync();
+        if (remounted)
+        {
+            // Another device with none of the originals is a share that is not mounted yet.
+            row.Phase.ShouldBe("Classifying");
+            row.NextAttemptAtUtc.ShouldNotBeNull();
+            (await observed.JobItems.CountAsync()).ShouldBe(0);
+            return;
+        }
+        row.NextAttemptAtUtc.ShouldBeNull();
+        (await observed.JobItems.Select(item => (JobItemOutcome)item.Outcome).ToListAsync())
+            .ShouldBe([JobItemOutcome.Failed, JobItemOutcome.Failed]);
+    }
+
     [Fact]
     public async Task PathImport_CopyMode_UnsupportedArchiveGoneBeforeIngest_FailsOnlyItsItem()
     {
-        var (job, source) = await StagedInPlaceAsync(("a.rom", [1], FileType.Rom), ("game.rar", [2, 2], FileType.Archive));
+        var (job, source) = await StagedInPlaceAsync(false, ("a.rom", [1], FileType.Rom), ("game.rar", [2, 2], FileType.Archive));
         File.Delete(Path.Combine(source, "game.rar"));
 
         await using (var host = Host())
@@ -364,9 +401,11 @@ public sealed partial class UploadCapacityRecoveryTests
 
     /// <summary>
     ///     A copy-mode job past staging: every file is read in place from allowed/nas with the
-    ///     identity and classification its manifest records.
+    ///     identity and classification its manifest records. A remounted root is now on another
+    ///     device than the one staging recorded.
     /// </summary>
-    private async Task<(UploadJob Job, string Source)> StagedInPlaceAsync(params (string Name, byte[] Bytes, FileType Type)[] files)
+    private async Task<(UploadJob Job, string Source)> StagedInPlaceAsync(
+        bool remounted, params (string Name, byte[] Bytes, FileType Type)[] files)
     {
         string allowed = Directory.CreateDirectory(Path.Combine(_root, "allowed")).FullName;
         string source = Directory.CreateDirectory(Path.Combine(allowed, "nas")).FullName;
@@ -386,7 +425,10 @@ public sealed partial class UploadCapacityRecoveryTests
         await using (var db = _database.CreateContext())
             await new UploadJobRepository(db, _clock).CommitCheckpointAsync(db, job);
         await ImportManifest.WriteAsync(ImportManifest.PathFor(_root, job.Id), new(ImportManifest.CurrentVersion, allowed, "nas",
-            false, files.Select(file => SourceEntry(allowed, "nas/" + file.Name, file.Name, file.Type)).ToList()), default);
+            false, files.Select(file => SourceEntry(allowed, "nas/" + file.Name, file.Name, file.Type)).ToList())
+        {
+            SourceRootDevice = SourceFileIdentity.DeviceOf(source) + (remounted ? 1UL : 0UL)
+        }, default);
         return (job, source);
     }
 

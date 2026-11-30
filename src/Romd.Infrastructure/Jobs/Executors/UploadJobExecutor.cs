@@ -229,8 +229,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         roms.RemoveAll(input => completed.Contains((JobItemKind.Rom, input.RelativePath)));
         if (job.PhaseEnum == UploadPhase.IngestingRoms && dats.Count > 0)
             throw new JobPermanentFailureException("The completed DAT phase has missing file outcomes.");
-        if (sourceManifest is not null && dats.Concat(roms).Any(input => input.Source is not null) &&
-            !Directory.Exists(sourceManifest.SourceDirectory()))
+        if (sourceManifest is not null && SourceFolderUnavailable(sourceManifest, dats.Concat(roms)))
         {
             // An unmounted share would otherwise fail every remaining item. Retry after remount.
             context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)),
@@ -643,6 +642,23 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar),
                 new SourceFileFence(root, identity) { StagedRootDevice = manifest.SourceRootDevice }, classification);
         }
+    }
+
+    /// <summary>
+    ///     Whether the import folder looks unmounted for the originals still to read in place: it is
+    ///     gone, or none of them is there and it is empty or on another device than at staging, as an
+    ///     unmounted share's mount point is. Otherwise a missing original fails only its own item.
+    /// </summary>
+    private static bool SourceFolderUnavailable(ImportManifest manifest, IEnumerable<IngestInput> remaining)
+    {
+        var sources = remaining.Where(input => input.Source is not null).ToList();
+        if (sources.Count == 0)
+            return false;
+        string root = manifest.SourceDirectory();
+        if (!Directory.Exists(root))
+            return true;
+        return !sources.Any(input => File.Exists(input.Path)) &&
+            (!Directory.EnumerateFileSystemEntries(root).Any() || SourceFileIdentity.DeviceOf(root) != manifest.SourceRootDevice);
     }
 
     /// <summary>
