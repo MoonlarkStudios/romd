@@ -82,20 +82,17 @@ public sealed class RomWholeReconciliationEncoding
         catch { processing.Dispose(); throw; }
     }
     // Planning reaches Encode only with a current-build inspection captured; a vanished or missing one asks it to plan again.
+    // Every captured row, from any decoder build, is read from one snapshot.
     private async Task<ErrorOr<RomLogicalInspection>> RetainedInspectionAsync(MediaReconciliationCapture capture, MediaReconciliationInput.Logical source,
         RomWholeEncodingProfile settings, CancellationToken ct)
     {
-        List<RomLogicalInspection> current = [];
-        foreach (Guid id in capture.Sources.LogicalInspectionIds)
-        {
-            var read = await _inspections.ReadAsync(id, ct);
-            if (read.IsError)
-                return read.Errors;
-            if (read.Value is not { } row)
-                return MediaReconciliationErrors.Changed;
-            if (row.RomId == source.Output.RomId && row.Observation.Identity == source.Output.Identity && row.Observation.InspectorBuild == _profile.OriginalInspectionDecoder.Build)
-                current.Add(row.Observation);
-        }
+        var read = await _inspections.ReadManyAsync(capture.Sources.LogicalInspectionIds, ct);
+        if (read.IsError)
+            return read.Errors;
+        if (!read.Value.Select(row => row.Observation.Id).ToHashSet().SetEquals(capture.Sources.LogicalInspectionIds))
+            return MediaReconciliationErrors.Changed;
+        var current = read.Value.Where(row => row.RomId == source.Output.RomId && row.Observation.Identity == source.Output.Identity &&
+            row.Observation.InspectorBuild == _profile.OriginalInspectionDecoder.Build).Select(row => row.Observation).ToArray();
         var retained = current.OrderByDescending(row => row.ObservedAt).ThenBy(row => row.Id).FirstOrDefault();
         if (retained is null)
             return MediaReconciliationErrors.Changed;

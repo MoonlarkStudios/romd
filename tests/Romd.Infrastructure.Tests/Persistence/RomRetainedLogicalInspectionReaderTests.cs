@@ -61,6 +61,28 @@ public sealed class RomRetainedLogicalInspectionReaderTests : IAsyncLifetime
         (await db.Set<Romd.Persistence.Entities.MediaReconciliationRequestEntity>().CountAsync()).ShouldBe(0);
     }
 
+    [Fact]
+    public async Task ReadManyAsync_RequestedAmongOtherBuildsObservations_ReturnsOnlyTheRequestedRetainedRows()
+    {
+        await using var db = _database.CreateContext();
+        var seed = await SeedAsync(db, false);
+        var older = new RomLogicalInspection(Guid.NewGuid(), Identity, "raw-structure/v1", "older-fixture-inspector", seed.Observation.ObservedAt, new byte[32]);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            (await Store(db).StageAsync(1, Receipt(seed.Source), older)).IsError.ShouldBeFalse();
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+
+        var requested = await Read(db).ReadManyAsync([seed.Observation.Id, Guid.NewGuid(), seed.Observation.Id]);
+
+        requested.Value.ShouldHaveSingleItem().Observation.SameObservation(seed.Observation).ShouldBeTrue();
+        (await Read(db).ReadManyAsync([older.Id, seed.Observation.Id])).Value.Select(row => row.Observation.Id)
+            .ShouldBe([older.Id, seed.Observation.Id], ignoreOrder: true);
+        (await Read(db).ReadManyAsync([])).Value.ShouldBeEmpty();
+        (await Read(db).ReadManyAsync([seed.Observation.Id, Guid.Empty])).FirstError.ShouldBe(RomRetainedLogicalInspectionErrors.InvalidIdentity);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

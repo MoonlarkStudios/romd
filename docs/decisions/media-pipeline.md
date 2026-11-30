@@ -167,14 +167,15 @@ and encoders, so every consumer of it must be bounded together.
   container instead of inspecting the source again. Planning reaches Encode
   only when a captured inspection carries the current original-inspection
   decoder build; otherwise it plans Inspect first. Prescreen observations never
-  carry that build. The encoder reads the captured current-build observations,
-  requires the kind's layout and keeps the staged SHA-256 check. Its output is
-  still fully decoded in a separate child and must reproduce the retained layout
-  and prefix. Stored CHD extraction re-checks the logical hash, so a CHD source
-  is decoded once before encoding. The creation cites the current decoder's proof
-  for the exact staged source, and publication refuses a capture that cites an
-  older build's. Publication records the staged source checksums and adds no
-  source proof or inspection.
+  carry that build. The encoder reads only the captured observations, from one
+  snapshot whatever the number of retained decoder builds, uses the
+  current-build ones, requires the kind's layout and keeps the staged SHA-256
+  check. Its output is still fully decoded in a separate child and must
+  reproduce the retained layout and prefix. Stored CHD extraction re-checks the
+  logical hash, so a CHD source is decoded once before encoding. The creation
+  cites the current decoder's proof for the exact staged source, and publication
+  refuses a capture that cites an older build's. Publication records the staged
+  source checksums and adds no source proof or inspection.
 - Source, encoded-output and verification reservations share an aggregate
   ceiling. Bounded output is reserved before the encoder starts and grows only
   after admission; reservations last through verification and publication. A
@@ -286,6 +287,8 @@ and encoders, so every consumer of it must be bounded together.
     decodes a stored CHD source once, and rejects a retained inspection without
     the kind's layout, current-build inspections that disagree, or an output
     that contradicts its layout or prefix
+  - the captured inspections are read in one snapshot with a fixed number of
+    queries and linear rows, whatever the number of retained decoder builds
 - **`MediaReconciliationPlanningTests` and `MediaReconciliationSchemaTests`:**
   without a current-build inspection planning inspects before encoding, an
   upgraded source's creation cites the current decoder's proof, and publication

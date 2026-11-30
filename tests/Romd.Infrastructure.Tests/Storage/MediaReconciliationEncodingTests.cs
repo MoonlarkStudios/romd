@@ -638,8 +638,9 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
             _supervisor = new RecordingMediaWorkerSupervisor(supervisorOverride ?? new MediaWorkerSupervisor(Child.Options, () => new MediaWorkerProcessLifetime(), runtime: Runtime, chdCandidate: Deployment.Assets?.Native),
                 line => { Operations.Enqueue(line[..line.IndexOf(':')]); write(line); });
             _rvz = new(Child.Options, _supervisor, Runtime);
-            Inspections.ReadAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
-                .Returns(call => (ErrorOr<RomRetainedLogicalInspection?>)_inspections.GetValueOrDefault(call.Arg<Guid>()));
+            Inspections.ReadManyAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>())
+                .Returns(call => ErrorOrFactory.From<IReadOnlyList<RomRetainedLogicalInspection>>(call.Arg<IReadOnlyCollection<Guid>>()
+                    .Where(_inspections.ContainsKey).Select(id => _inspections[id]).ToArray()));
             Files.RetrieveByIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(call => Payloads.TryGetValue(call.Arg<int>(), out var bytes) ? new MemoryStream(bytes) : null);
             var cas = Substitute.For<IContentAddressableStore>();
             cas.OpenRandomAccessAsync(Arg.Any<StorageKey>(), Arg.Any<CancellationToken>()).Returns(call => _objects.TryGetValue(call.Arg<StorageKey>(), out var bytes) ? new Bytes(bytes) : null);
@@ -719,11 +720,11 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
         }
         public RomCdReconciliationAdoption Adoption(IMediaReconciliationMediaProfile executionProfile, IMediaWorkerSupervisor? supervisor)
             => new(Composition, Capabilities, executionProfile, _staging, Files, _reader, supervisor ?? _supervisor, Runtime, TimeProvider.System);
-        public MediaReconciliationEncoding Encoding(IMediaReconciliationMediaProfile executionProfile)
+        public MediaReconciliationEncoding Encoding(IMediaReconciliationMediaProfile executionProfile, IRomRetainedLogicalInspectionReader? inspections = null)
         {
             var facts = Substitute.For<IMediaFactReader>();
             facts.ReadAsync(Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>()).Returns(_graphs);
-            var whole = new RomWholeReconciliationEncoding(_staging, Files, Runtime, Child.Options, Inspections, () => _rvz,
+            var whole = new RomWholeReconciliationEncoding(_staging, Files, Runtime, Child.Options, inspections ?? Inspections, () => _rvz,
                 () => new ChdVerifier(Child.Options, _supervisor, Runtime, Deployment.Assets!.Native),
                 () => new ChdArtifactEncoder(_supervisor, Child.Options, Deployment.Assets!.Tool!), executionProfile, TimeProvider.System);
             var cd = new RomCdReconciliationEncoding(_staging, Files, _reader, _supervisor, Runtime, Deployment, TimeProvider.System);
