@@ -727,6 +727,46 @@ public sealed class PathImportStagingTests : IDisposable
     }
 
     [Fact]
+    public async Task Stage_SavedServerSelectionChangesDuringRedeliveryProgress_RefusesTheFileInsteadOfAdoptingTheKeptCopy()
+    {
+        if (!TracksChanges)
+            return; // Without change time no copy is kept to adopt.
+        var (job, lease) = await AcceptedAsync(move: true);
+        await using var owned = lease;
+        var selection = Substitute.For<IServerImportStore>();
+        selection.ReadSelectionAsync(job.Id, Arg.Any<CancellationToken>()).Returns(
+            new ServerImportSelection([Stamp("good.rom"), Stamp("bad.rom")]));
+        var staging = Staging(serverImports: selection);
+        (await staging.StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+        string good = Path.Combine(SourceRoot, "good.rom");
+        var selected = File.GetLastWriteTimeUtc(good);
+
+        // Pruning kept the copy; the selected version is replaced after it, while progress reports the file.
+        var redelivered = await staging.StageAsync(job, Workspace(job.Id), (path, _) =>
+        {
+            if (path == "good.rom")
+            {
+                File.WriteAllBytes(good, [4, 3, 2, 1]);
+                File.SetLastWriteTimeUtc(good, selected.AddSeconds(1));
+            }
+            return Task.CompletedTask;
+        }, default);
+
+        var issue = redelivered.Value.Issues.ShouldHaveSingleItem();
+        issue.Item.ShouldBe(good);
+        issue.Message.ShouldContain("changed after the folder was checked");
+        WorkspaceFiles(job.Id).ShouldBe(["bad.rom"]);
+        await AssertManifestEntriesAsync(job.Id, "bad.rom");
+        PartialCopies(job.Id).ShouldBeEmpty();
+
+        ServerImportFile Stamp(string name)
+        {
+            var file = new FileInfo(Path.Combine(SourceRoot, name));
+            return new ServerImportFile(name, file.Length, file.LastWriteTimeUtc);
+        }
+    }
+
+    [Fact]
     public async Task Stage_Redelivery_CountsTheWorkspaceItKeepsOrRemovesAsFreeSpace()
     {
         var (job, lease) = await AcceptedAsync(move: true);
