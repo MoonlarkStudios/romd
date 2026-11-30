@@ -56,6 +56,28 @@ public sealed class ImportManifestTests : IDisposable
         entry.ShouldBe(new ImportManifestEntry("originals/a.rom", "a.rom", 4, Stamp));
     }
 
+    [Fact]
+    public async Task StagedRoot_RoundTripsThroughTheFlatVersion3Fields()
+    {
+        // The exact shape version 3 wrote for a source folder measured at staging.
+        await File.WriteAllTextAsync(ManifestPath, """
+            {"Version":3,"AllowedRoot":"/allowed","SourceRoot":"originals","Move":false,"Entries":[],
+             "ServerFolder":false,"SourceRootDevice":7,"SourceRootInode":42}
+            """);
+
+        var read = (await ImportManifest.ReadAsync(ManifestPath, default)).ShouldNotBeNull();
+        read.StagedRoot.ShouldBe(new SourceRootIdentity(7, 42));
+
+        await ImportManifest.WriteAsync(ManifestPath, read with { StagedRoot = new(7, null) }, default);
+        string written = await File.ReadAllTextAsync(ManifestPath);
+        written.ShouldContain("\"SourceRootDevice\":7");
+        written.ShouldContain("\"SourceRootInode\":null");
+        (await ImportManifest.ReadAsync(ManifestPath, default)).ShouldNotBeNull().StagedRoot.ShouldBe(new SourceRootIdentity(7, null));
+
+        await ImportManifest.WriteAsync(ManifestPath, read with { StagedRoot = null }, default);
+        (await ImportManifest.ReadAsync(ManifestPath, default)).ShouldNotBeNull().StagedRoot.ShouldBeNull();
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

@@ -16,7 +16,7 @@ namespace Romd.Infrastructure.Import;
 ///     The entries staging admitted, and the import folder's device and inode measured before
 ///     copy-mode staging began.
 /// </summary>
-internal sealed record StagedEntries(List<ImportManifestEntry> Entries, (ulong? Device, ulong? Inode)? Root);
+internal sealed record StagedEntries(List<ImportManifestEntry> Entries, SourceRootIdentity? Root);
 
 internal sealed record InspectedPathImport(
     string DataDirectory, string RequestedPath, string AllowedRoot, ImmutableArray<ImportFile> Files, PathImportFacts Facts,
@@ -118,13 +118,13 @@ internal static class PathImportFiles
     internal static async Task<StagedEntries> PopulateAsync(
         InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, IFileClassifier classifier,
         IPathValidator validator, IFileSystem fileSystem, TimeProvider clock, Action<ImportCopyIssue> recordIssue,
-        Func<(ulong? Device, ulong? Inode), (ulong? Device, ulong? Inode)> measuredRoot, CancellationToken ct,
+        Func<SourceRootIdentity, SourceRootIdentity> measuredRoot, CancellationToken ct,
         Func<ImportFile, CancellationToken, Task>? beforeCopy = null, Action<string>? beforeSourceOpen = null)
     {
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
         Directory.CreateDirectory(workDirectory);
         var copied = new List<ImportManifestEntry>(plan.Files.Length);
-        (ulong? Device, ulong? Inode)? root = move ? null : MeasureRoot(plan, measuredRoot);
+        SourceRootIdentity? root = move ? null : MeasureRoot(plan, measuredRoot);
         foreach (var file in plan.Files)
         {
             ct.ThrowIfCancellationRequested();
@@ -279,15 +279,13 @@ internal static class PathImportFiles
     /// </summary>
     internal static Task WriteManifestAsync(
         InspectedPathImport plan, Guid jobId, bool move, bool serverFolder, List<ImportManifestEntry> entries,
-        (ulong? Device, ulong? Inode)? sourceRoot, CancellationToken ct)
+        SourceRootIdentity? sourceRoot, CancellationToken ct)
     {
-        var (rootDevice, rootInode) = sourceRoot ?? (null, null);
         var manifest = new ImportManifest(ImportManifest.CurrentVersion, plan.AllowedRoot,
             ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, plan.Facts.SourceRoot)), move, entries)
         {
             ServerFolder = serverFolder,
-            SourceRootDevice = rootDevice,
-            SourceRootInode = rootInode
+            StagedRoot = sourceRoot
         };
         return ImportManifest.WriteAsync(ImportManifest.PathFor(plan.DataDirectory, jobId), manifest, ct);
     }
@@ -296,8 +294,7 @@ internal static class PathImportFiles
     ///     Measures the import folder. One that is gone reports the folder as unavailable, as the
     ///     delivery fence does, and stays retryable I/O so the job defers.
     /// </summary>
-    internal static (ulong? Device, ulong? Inode) MeasureRoot(
-        InspectedPathImport plan, Func<(ulong? Device, ulong? Inode), (ulong? Device, ulong? Inode)> measuredRoot)
+    internal static SourceRootIdentity MeasureRoot(InspectedPathImport plan, Func<SourceRootIdentity, SourceRootIdentity> measuredRoot)
     {
         try
         {

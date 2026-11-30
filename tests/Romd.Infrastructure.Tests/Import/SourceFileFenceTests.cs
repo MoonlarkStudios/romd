@@ -110,7 +110,7 @@ public sealed class SourceFileFenceTests : IDisposable
         // A remount moves the root and every file under it to a new device number.
         var remounted = fence with
         {
-            StagedRootDevice = SourceFileIdentity.DeviceOf(_root),
+            StagedRoot = new(SourceFileIdentity.DeviceOf(_root), null),
             Measured = identity => identity with { Device = identity.Device + 1 }
         };
         if (replaced)
@@ -132,7 +132,7 @@ public sealed class SourceFileFenceTests : IDisposable
             return;
         var moved = new SourceFileFence(_root, staged.Staged with { Device = staged.Staged.Device + 1 })
         {
-            StagedRootDevice = SourceFileIdentity.DeviceOf(_root)
+            StagedRoot = new(SourceFileIdentity.DeviceOf(_root), null)
         };
 
         Should.Throw<InvalidDataException>(() => moved.Open(OriginalPath)).Message.ShouldContain("changed after it was staged");
@@ -172,15 +172,14 @@ public sealed class SourceFileFenceTests : IDisposable
         string share = Directory.CreateDirectory(Path.Combine(_root, "share")).FullName;
         string path = Path.Combine(share, "game.rom");
         await File.WriteAllBytesAsync(path, Original);
-        var (device, inode) = SourceFileIdentity.DirectoryOf(share);
-        var fence = new SourceFileFence(share, SourceFileIdentity.Of(path)) { StagedRootDevice = device, StagedRootInode = inode };
+        var fence = new SourceFileFence(share, SourceFileIdentity.Of(path)) { StagedRoot = SourceFileIdentity.DirectoryOf(share) };
         if (mountPoint == "parent-device")
         {
-            if (fence.StagedRootDevice is null)
+            if (fence.StagedRoot.Device is null)
                 return; // No device is reported here, so a mount point cannot be told apart.
             // Staged while the share was mounted on its own device; its mount point now shows the
             // parent's device and whatever lies under it.
-            fence = fence with { StagedRootDevice = fence.StagedRootDevice + 1 };
+            fence = fence with { StagedRoot = fence.StagedRoot with { Device = fence.StagedRoot.Device + 1 } };
             await File.WriteAllTextAsync(Path.Combine(share, "underneath.txt"), "not the share");
         }
         await using var reading = fence.Open(path);
@@ -215,13 +214,12 @@ public sealed class SourceFileFenceTests : IDisposable
     public void Open_SoleFileDeletedFromTheStagedRoot_FailsItsItem(bool remounted)
     {
         // Deleting the only original leaves the staged root empty, which is not an unmounted share.
-        var (device, inode) = SourceFileIdentity.DirectoryOf(_root);
-        if (inode is null)
+        var root = SourceFileIdentity.DirectoryOf(_root);
+        if (root.Inode is null)
             return; // No inode is reported here, so an empty root cannot be told apart from a mount point.
         var fence = Fence() with
         {
-            StagedRootDevice = device,
-            StagedRootInode = inode,
+            StagedRoot = root,
             Measured = identity => remounted ? identity with { Device = identity.Device + 1 } : identity
         };
         File.Delete(OriginalPath);
@@ -236,10 +234,10 @@ public sealed class SourceFileFenceTests : IDisposable
     {
         var fence = Fence() with
         {
-            StagedRootDevice = SourceFileIdentity.DeviceOf(_root),
+            StagedRoot = new(SourceFileIdentity.DeviceOf(_root), null),
             Measured = identity => identity with { Device = identity.Device + 1 }
         };
-        if (fence.StagedRootDevice is null)
+        if (fence.StagedRoot.Device is null)
             return;
         File.WriteAllBytes(Path.Combine(_root, "other.rom"), Original);
         File.Delete(OriginalPath);

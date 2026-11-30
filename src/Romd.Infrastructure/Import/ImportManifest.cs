@@ -75,14 +75,28 @@ public sealed record ImportManifest(
 
     public bool ServerFolder { get; init; }
 
-    /// <summary>The source folder's device at staging, so a remounted share still matches its originals.</summary>
-    public ulong? SourceRootDevice { get; init; }
-
     /// <summary>
-    ///     The source folder's inode at staging, so the folder itself, emptied by deleting its
-    ///     originals, is never taken for an empty mount point.
+    ///     The source folder's device and inode at staging, recorded only for reads in place: the
+    ///     device so a remounted share still matches its originals, the inode so the folder itself,
+    ///     emptied by deleting its originals, is never taken for an empty mount point.
     /// </summary>
-    public ulong? SourceRootInode { get; init; }
+    [JsonIgnore]
+    public SourceRootIdentity? StagedRoot { get; init; }
+
+    // Stored as the two flat fields version 3 has always written, so manifests in flight read back unchanged.
+    [JsonInclude]
+    private ulong? SourceRootDevice
+    {
+        get => StagedRoot?.Device;
+        init => StagedRoot = SourceRootIdentity.Recorded(value, StagedRoot?.Inode);
+    }
+
+    [JsonInclude]
+    private ulong? SourceRootInode
+    {
+        get => StagedRoot?.Inode;
+        init => StagedRoot = SourceRootIdentity.Recorded(StagedRoot?.Device, value);
+    }
 
     /// <summary>The import's source folder; while it is missing, reads in place defer instead of failing.</summary>
     internal string SourceDirectory() => Path.GetFullPath(Path.Combine(AllowedRoot, SourceRoot));

@@ -8,16 +8,12 @@ namespace Romd.Infrastructure.Import;
 public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Staged)
 {
     /// <summary>
-    ///     The import root's device at staging. A network share can come back on another device after
-    ///     a remount; then the file's size, mtime, inode and change time must still match.
+    ///     The import root's device and inode at staging. A network share can come back on another
+    ///     device after a remount; then the file's size, mtime, inode and change time must still
+    ///     match. The inode tells the root itself, emptied by deleting its originals, apart from an
+    ///     empty mount point that is another directory.
     /// </summary>
-    public ulong? StagedRootDevice { get; init; }
-
-    /// <summary>
-    ///     The import root's inode at staging, so the root itself, emptied by deleting its originals,
-    ///     is told apart from an empty mount point that is another directory.
-    /// </summary>
-    public ulong? StagedRootInode { get; init; }
+    public SourceRootIdentity? StagedRoot { get; init; }
 
     /// <summary>
     ///     Applied to the root's and every file's identity the fence measures (not to the root's
@@ -79,14 +75,14 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
         {
             if (!Directory.Exists(ImportRoot))
                 return true;
-            if (StagedRootDevice is { } staged)
+            if (StagedRoot is { Device: { } staged } recorded)
             {
                 var root = Measured(SourceFileIdentity.Of(ImportRoot));
                 if (root.Device != staged &&
                     Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(ImportRoot)) is { Length: > 0 } parent &&
                     root.Device == SourceFileIdentity.DeviceOf(parent))
                     return true;
-                if (StagedRootInode is { } inode && root.Inode == inode)
+                if (recorded.Inode is { } inode && root.Inode == inode)
                     return false;
             }
             return IsMissingOrEmpty(ImportRoot);
@@ -113,7 +109,7 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
 
     private bool RootRemounted()
     {
-        if (StagedRootDevice is not { } staged)
+        if (StagedRoot?.Device is not { } staged)
             return false;
         try
         {

@@ -339,7 +339,7 @@ public sealed partial class UploadCapacityRecoveryTests
         bool unmount = true;
 
         // The first original passed its checks; the folder goes before staging measures it.
-        (ulong? Device, ulong? Inode) UnmountOnce((ulong? Device, ulong? Inode) root)
+        SourceRootIdentity UnmountOnce(SourceRootIdentity root)
         {
             if (!unmount)
                 return root;
@@ -696,7 +696,7 @@ public sealed partial class UploadCapacityRecoveryTests
         await ImportManifest.WriteAsync(ImportManifest.PathFor(_root, job.Id), new(ImportManifest.CurrentVersion, allowed, "nas",
             false, files.Select(file => SourceEntry(allowed, "nas/" + file.Name, file.Name, file.Type)).ToList())
         {
-            SourceRootDevice = SourceFileIdentity.DeviceOf(source) + (remounted ? 1UL : 0UL)
+            StagedRoot = new(SourceFileIdentity.DeviceOf(source) + (remounted ? 1UL : 0UL), null)
         }, default);
         return (job, source);
     }

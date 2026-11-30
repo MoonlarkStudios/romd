@@ -1093,7 +1093,7 @@ public sealed partial class UploadCapacityRecoveryTests : IDisposable
         Action<Exception>? onExecutorFailure = null, JobExecutionClaimOptions? claimOptions = null,
         IFileSystem? sourceFiles = null, ArchiveExtractionLimits? extractionLimits = null, IFileClassifier? classifier = null,
         Action<string>? beforeSourceOpen = null,
-        Func<(ulong? Device, ulong? Inode), (ulong? Device, ulong? Inode)>? measuredRoot = null)
+        Func<SourceRootIdentity, SourceRootIdentity>? measuredRoot = null)
     {
         if (classifier is null)
         {

@@ -37,8 +37,7 @@ public sealed class PathImportStaging(
     ///     Applied to the import folder's device and inode each time staging measures them, so tests
     ///     can stand in for a remount.
     /// </summary>
-    internal Func<(ulong? Device, ulong? Inode), (ulong? Device, ulong? Inode)> MeasuredRoot { get; init; } =
-        static root => root;
+    internal Func<SourceRootIdentity, SourceRootIdentity> MeasuredRoot { get; init; } = static root => root;
 
     public async Task<ErrorOr<StagedSource>> StageAsync(
         UploadJob job, string workspace, Func<string, CancellationToken, Task> onFile, CancellationToken ct)

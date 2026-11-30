@@ -46,12 +46,12 @@ public sealed record SourceFileIdentity(
     internal static ulong? DeviceOf(string directory) => DirectoryOf(directory).Device;
 
     /// <summary>A directory's device and inode now, from one stat, where the platform reports them.</summary>
-    internal static (ulong? Device, ulong? Inode) DirectoryOf(string directory)
+    internal static SourceRootIdentity DirectoryOf(string directory)
     {
         if (!NativeStat)
-            return (null, null);
+            return new(null, null);
         var identity = Parse(StatPath(directory));
-        return (identity.Device, identity.Inode);
+        return new(identity.Device, identity.Inode);
     }
 
     /// <summary>Stats the regular file a path names now; a FIFO, device or directory is not a source file.</summary>

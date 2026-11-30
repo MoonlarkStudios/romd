@@ -186,8 +186,7 @@ public sealed class PathImportStagingTests : IDisposable
             .Select(path => Path.GetRelativePath(Workspace(job.Id), path)).ShouldBe([Path.Combine("nested", "game.zip")]);
         File.ReadAllBytes(Path.Combine(Workspace(job.Id), "nested", "game.zip")).ShouldBe(File.ReadAllBytes(archive));
         var manifest = (await ImportManifest.ReadAsync(ImportManifest.PathFor(DataRoot, job.Id), default)).ShouldNotBeNull();
-        manifest.SourceRootDevice.ShouldBe(SourceFileIdentity.DeviceOf(SourceRoot));
-        manifest.SourceRootInode.ShouldBe(SourceFileIdentity.DirectoryOf(SourceRoot).Inode);
+        (manifest.StagedRoot ?? new(null, null)).ShouldBe(SourceFileIdentity.DirectoryOf(SourceRoot));
         manifest.Entries.Select(entry => (entry.WorkspaceRelativePath, entry.Kind)).ShouldBe([
             ("bad.rom", ImportManifestEntryKind.Source),
             ("good.rom", ImportManifestEntryKind.Source),
@@ -216,7 +215,7 @@ public sealed class PathImportStagingTests : IDisposable
         await using var _ = lease;
         bool changed = false;
         var staging = Staging(beforeSourceOpen: _ => changed = true, measuredRoot: root => !changed ? root
-            : change == "remounted" ? (root.Device + 1, root.Inode) : (root.Device, root.Inode + 1));
+            : change == "remounted" ? root with { Device = root.Device + 1 } : root with { Inode = root.Inode + 1 });
 
         var observed = await CaptureAsync(() => staging.StageAsync(job, Workspace(job.Id), NoProgress, default));
 
@@ -444,7 +443,7 @@ public sealed class PathImportStagingTests : IDisposable
     private static readonly ArchiveExtractorResolver Archives = new([new ZipArchiveExtractor()]);
 
     private PathImportStaging Staging(IPathValidator? validator = null, Action<string>? beforeSourceOpen = null,
-        Func<(ulong? Device, ulong? Inode), (ulong? Device, ulong? Inode)>? measuredRoot = null) => new(options,
+        Func<SourceRootIdentity, SourceRootIdentity>? measuredRoot = null) => new(options,
         validator ?? new PathValidator(options), files.FileSystem, new FixedClock(), NullLogger<PathImportStaging>.Instance,
         Substitute.For<IServerImportStore>(), Archives, new FileClassifier(Archives))
         {
