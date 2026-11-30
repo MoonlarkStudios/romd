@@ -241,7 +241,6 @@ public sealed partial class MediaReconciliationSchemaTests
         var sourceRetained = (await new MediaFactReader(reader).ReadAsync([source.Id]))[source.Id];
         sourceRetained.Verifications.Select(row => row.Id).ShouldBe([originalProof.Id, currentSourceProof.Id], ignoreOrder: true);
         sourceRetained.Outputs.Single().RomId.ShouldBe(commit ? null : romId);
-        // Only the target's inspection is new; publication stages no source proof or inspection.
         (await reader.Database.SqlQuery<int>($"""SELECT count(*)::integer AS "Value" FROM romd."LogicalInspections" """).SingleAsync()).ShouldBe(commit ? 3 : 2);
         var sourceFile = await reader.Files.SingleAsync(row => row.Id == 1);
         sourceFile.ArtifactMd5.ShouldBe(commit ? identity.Md5 : null);

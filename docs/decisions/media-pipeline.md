@@ -172,8 +172,9 @@ and encoders, so every consumer of it must be bounded together.
   still fully decoded in a separate child and must reproduce the retained layout
   and prefix. Stored CHD extraction re-checks the logical hash, so a CHD source
   is decoded once before encoding. The creation cites the current decoder's proof
-  for the exact staged source, never an older build's. Publication records the
-  staged source checksums and adds no source proof or inspection.
+  for the exact staged source, and publication refuses a capture that cites an
+  older build's. Publication records the staged source checksums and adds no
+  source proof or inspection.
 - Source, encoded-output and verification reservations share an aggregate
   ceiling. Bounded output is reserved before the encoder starts and grows only
   after admission; reservations last through verification and publication. A
@@ -283,10 +284,12 @@ and encoders, so every consumer of it must be bounded together.
   - blocked publication keeps its reservation
   - whole-file encoding with a current-build inspection starts no source child,
     decodes a stored CHD source once, and rejects a retained inspection without
-    the kind's layout or an output that contradicts its layout or prefix
+    the kind's layout, current-build inspections that disagree, or an output
+    that contradicts its layout or prefix
 - **`MediaReconciliationPlanningTests` and `MediaReconciliationSchemaTests`:**
-  without a current-build inspection planning inspects before encoding, and an
-  upgraded source's creation cites the current decoder's proof.
+  without a current-build inspection planning inspects before encoding, an
+  upgraded source's creation cites the current decoder's proof, and publication
+  refuses an older build's inspection or cited proof.
 - **`RvzEncodingServiceTests`:** canonical RVZ encoding.
 - **`MediaLayoutPrescreenTests`:** the prescreen never excludes a layout the
   supervised probes can observe, across short, unaligned and signal-bearing inputs.

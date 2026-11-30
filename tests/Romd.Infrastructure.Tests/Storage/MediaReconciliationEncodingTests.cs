@@ -191,6 +191,52 @@ public sealed partial class MediaReconciliationEncodingTests(ITestOutputHelper t
     [Theory]
     [InlineData("layout")]
     [InlineData("prefix")]
+    public async Task Acquire_CurrentBuildInspectionsDisagree_RefusesAsMismatchBeforeProcessingAndPayloadAccess(string disagreement)
+    {
+        await using var f = CreateFixture(false, null);
+        byte[] original = SyntheticNintendoIso.GameCube();
+        var source = f.Original(original, "disc.iso", MediaReconciliationSourceRole.Whole, 1);
+        string build = f.Profile.OriginalInspectionDecoder.Build;
+        byte[] prefix = original[..32], otherPrefix = original[..32];
+        if (disagreement == "prefix")
+            otherPrefix[0] ^= 0xff;
+        var first = new RomLogicalInspection(Guid.NewGuid(), source.Output.Identity, "logical/v1", build, DateTimeOffset.UnixEpoch, prefix, new RomNintendoLayoutFacts(0, 0, 0));
+        var second = new RomLogicalInspection(Guid.NewGuid(), source.Output.Identity, "logical/v2", build, DateTimeOffset.UnixEpoch, otherPrefix,
+            disagreement == "layout" ? new RomNintendoLayoutFacts(1, 1, 0) : new RomNintendoLayoutFacts(0, 0, 0));
+
+        var acquired = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("gamecube-disc", f.Retained(source, first, second)));
+
+        acquired.FirstError.ShouldBe(RomMediaVerificationErrors.Mismatch);
+        f.Files.ReceivedCalls().ShouldBeEmpty();
+        using var capacity = await f.Runtime.AcquireAsync();
+    }
+
+    [Fact]
+    public async Task Encode_RetainedInspectionStampedByAnotherWorkersLaterClock_StillPublishesItsComparison()
+    {
+        await using var f = CreateFixture(false, null);
+        byte[] original = SyntheticNintendoIso.GameCube();
+        var source = f.Original(original, "disc.iso", MediaReconciliationSourceRole.Whole, 1);
+        var inspected = await f.InspectAsync(original);
+        // The import worker's clock ran ahead of this one; only this lease's own measurement bounds the comparison time.
+        var skewed = new RomLogicalInspection(inspected.Id, inspected.Identity, inspected.Profile, inspected.InspectorBuild, DateTimeOffset.UtcNow.AddDays(1),
+            inspected.Prefix, inspected.Layout);
+        var acquired = await f.Encoding(f.Profile).AcquireAsync(f.Attempt("gamecube-disc", f.Retained(source, skewed)));
+        acquired.IsError.ShouldBeFalse();
+        await using var lease = acquired.Value;
+
+        var result = await lease.EncodeAndVerifyAsync(_ => Task.CompletedTask);
+
+        result.IsError.ShouldBeFalse(result.IsError ? result.FirstError.ToString() : null);
+        var encoded = result.Value.ShouldBeOfType<MediaReconciliationEncoded.Whole>();
+        encoded.SourceInspection.ShouldBeSameAs(skewed);
+        encoded.ComparedAt.ShouldBeLessThan(skewed.ObservedAt);
+        (await lease.ReleaseProcessingAsync()).IsError.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("layout")]
+    [InlineData("prefix")]
     public async Task Encode_OutputContradictsRetainedInspection_RejectsMeasurement(string contradiction)
     {
         await using var f = CreateFixture(false, null);

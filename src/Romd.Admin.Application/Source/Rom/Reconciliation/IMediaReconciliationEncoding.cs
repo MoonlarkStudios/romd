@@ -38,7 +38,8 @@ public abstract class MediaReconciliationEncoded
         {
             ArgumentNullException.ThrowIfNull(sourceInspection);
             ArgumentNullException.ThrowIfNull(sourceArtifact);
-            if (sourceInspection.Identity != measurement.Representation.Measurement.Outputs.Single().Identity || comparedAt < sourceInspection.ObservedAt ||
+            // The retained inspection was stamped by an earlier, possibly different worker's clock; only this lease's measurement bounds comparedAt.
+            if (sourceInspection.Identity != measurement.Representation.Measurement.Outputs.Single().Identity ||
                 sourceArtifact.Sha256.IsEmpty || sourceArtifact.Md5.IsEmpty || sourceArtifact.Sha1.IsEmpty ||
                 measurement.Representation.Manifest is not RomReconstructionManifest.WholeFile ||
                 measurement.Representation.Container.Encoding is not (RomRepresentationEncoding.Rvz or RomRepresentationEncoding.Chd) ||

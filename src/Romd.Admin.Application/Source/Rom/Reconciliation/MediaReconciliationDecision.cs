@@ -177,9 +177,11 @@ public sealed class MediaReconciliationDecision
             return false;
         if (encoded is MediaReconciliationEncoded.Whole whole)
         {
+            // The creation cites the source's proof; one from any decoder but the source's current one is never published.
             var source = capture.Sources.Inputs.OfType<MediaReconciliationInput.Logical>().SingleOrDefault();
             if (source is null || whole.SourceInspection.InspectorBuild != _media.OriginalInspectionDecoder.Build ||
-                !capture.Sources.LogicalInspectionIds.Contains(whole.SourceInspection.Id))
+                !capture.Sources.LogicalInspectionIds.Contains(whole.SourceInspection.Id) ||
+                !source.Graph.Verifications.Single(proof => proof.Id == source.VerificationId).Decoder.Equals(Decoder(source.Graph.Container.Encoding, kind)))
                 return false;
         }
         return true;
