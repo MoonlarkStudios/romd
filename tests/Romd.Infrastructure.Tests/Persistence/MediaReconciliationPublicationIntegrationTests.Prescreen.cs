@@ -15,6 +15,7 @@ using Romd.Persistence.MediaFacts;
 using Romd.Persistence.Repositories;
 using Romd.Persistence.Repositories.Reconciliation;
 using Romd.PostgreSql.TestSupport;
+using Romd.Storage.Exceptions;
 using Shouldly;
 using Xunit;
 
@@ -60,6 +61,37 @@ public sealed partial class MediaReconciliationPublicationIntegrationTests
         await using var reimported = database.CreateContext();
         (await PrescreenRows(reimported).CountAsync()).ShouldBe(1);
         await ShouldHaveReconciliationRowsAsync(reimported, 1);
+    }
+
+    [Theory]
+    [InlineData("truncated-after-sample")]
+    [InlineData("corrupted-tail")]
+    public async Task Reconcile_LegacyCartridgeWithDamagedRetainedObject_RecordsNoPrescreenAndRefusesTheObjectAsSupervisedInspectionDoes(string damage)
+    {
+        await using var db = database.CreateContext();
+        var work = new EfUnitOfWork(db);
+        await using var media = new PublicationMedia(db, work, new NativeToolOptions());
+        byte[] bytes = Cartridge(64 << 10);
+        int rom = await SeedLegacyCartridgeAsync(db, work, media, bytes);
+        // Both keep every sampled byte, so only the whole retained object's size and SHA-256 reveal the damage.
+        media.ReplaceRetainedObject(MediaFactFixtures.Identity(bytes).Sha256,
+            damage == "truncated-after-sample" ? bytes[..(40 << 10)] : [.. bytes[..^1], (byte)~bytes[^1]]);
+        Guid job = await StageLegacyDemandAsync(db, work, rom);
+        var claim = await ClaimAsync(db, job);
+        var (execution, planning) = LegacyReconciliation(db, work, media);
+        var executor = new MediaReconciliationJobExecutor(execution, planning, Substitute.For<IMediaReconciliationSelections>(),
+            media.Originals, Substitute.For<IRomMediaVerification>(), Substitute.For<IMediaReconciliationEncoding>(), Substitute.For<IMediaReconciliationAdoption>(),
+            Substitute.For<IMediaReconciliationPublication>(), TimeProvider.System);
+
+        // The supervised inspection's materialization reaches the end of the object, where the store refuses its SHA-256.
+        using (JobExecutionFenceScope.Enter(job, claim.FenceToken, TimeProvider.System))
+            await Should.ThrowAsync<ContentCorruptedException>(() => executor.ExecuteAsync(claim.Job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None)));
+
+        claim.Job.Outcome.ShouldBeNull();
+        media.ChildTrace.ShouldBeEmpty();
+        await using var observer = database.CreateContext();
+        (await PrescreenRows(observer).CountAsync()).ShouldBe(0);
+        (await observer.Database.SqlQuery<int>($"SELECT count(*)::integer AS \"Value\" FROM romd.\"MediaReconciliationAttempts\"").SingleAsync()).ShouldBe(1);
     }
 
     [Theory]

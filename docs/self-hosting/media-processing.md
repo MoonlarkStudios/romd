@@ -809,8 +809,10 @@ locked facts settle `kind-ineligible` with no media-kind candidate, such as a
 cartridge whose bytes pass the identity prescreen, stages none and starts no job.
 A job for an identity original that has no observation, such as a cartridge
 imported before the prescreen, applies the same prescreen to the stored bytes
-before it captures anything. When the bytes pass, the job records the observation
-and settles `kind-ineligible` without a media slot, staging copy or child. An
+before it captures anything. When the bytes pass, the job reads the whole stored
+object once to verify its size and SHA-256, then records the observation and
+settles `kind-ineligible` without a media slot, staging copy or child. A damaged
+object records nothing and fails supervised inspection as before. An
 original that already has an observation, or whose plan still inspects after the
 prescreen row, keeps the supervised inspection. Acceptance
 records intent; it does not choose a source, capture policy, pin files or run a

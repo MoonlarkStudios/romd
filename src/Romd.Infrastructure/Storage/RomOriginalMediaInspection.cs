@@ -1,9 +1,11 @@
 using ErrorOr;
+using Romd.Admin.Application.Hashing;
 using Romd.Admin.Application.Source.Rom;
 using Romd.Admin.Application.Source.Rom.Reconciliation;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Application.Common.Content;
 using Romd.Domain.Source.Rom;
+using Romd.Infrastructure.Hashing;
 
 namespace Romd.Infrastructure.Storage;
 
@@ -22,8 +24,16 @@ public sealed class RomOriginalMediaInspection(IAggregateTempFileFactory staging
         {
             // Dated by the bound proof, as import dates it, so a legacy original records the row its import would have recorded.
             var proof = source.Graph.Verifications.Single(row => row.Id == source.VerificationId);
-            await using var input = await files.RetrieveByIdAsync(source.Graph.FileId, ct);
-            return input is null ? null : await IdentityLayoutPrescreen.ObserveAsync(input, source.Output.Identity, proof.ObservedAt, ct);
+            await using var retained = await files.RetrieveByIdAsync(source.Graph.FileId, ct);
+            if (retained is null)
+                return null;
+            await using var input = new MultiHashReadStream(retained, HashAlgorithms.Sha256, leaveOpen: true);
+            if (await IdentityLayoutPrescreen.ObserveAsync(input, source.Output.Identity, proof.ObservedAt, ct) is not { } observation)
+                return null;
+            // The sample only decides; a settling observation also binds the whole object to its retained size and SHA-256, as
+            // supervised materialization does, so damage after the sampled bytes records nothing and the supervised path refuses it.
+            await input.CopyToAsync(Stream.Null, ct);
+            return input.BytesRead == source.Graph.ArtifactSize && input.GetComputedHashes().Sha256 == source.Graph.ArtifactSha256 ? observation : null;
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {

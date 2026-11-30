@@ -53,8 +53,12 @@ and encoders, so every consumer of it must be bounded together.
   reconciliation replays it instead of adding a row per release. Reconciliation
   reads those bytes from CAS before any capture, media slot, staging copy or
   child, at most once per execution, and journals no attempt, because the
-  observation is no decoder measurement. Any other result, including an
-  unreadable object, leaves inspection to the child, as does an original that
+  observation is no decoder measurement. Before it records a settling
+  observation, it reads the rest of the object once, unbuffered, and requires
+  the retained size and SHA-256, as supervised materialization does; the sample
+  alone would let damage after the sampled bytes settle the original. Any other
+  result, including an unreadable or damaged object, leaves inspection to the
+  child, whose source materialization refuses a damaged one, as does an original that
   already has an observation, since a planned inspection then needs the current
   decoder's measurement. The observation grants no encoding authority; the CAS
   SHA-256 still binds the bytes.
@@ -308,11 +312,13 @@ and encoders, so every consumer of it must be bounded together.
   candidate stages demand under every platform context; overlapping imports of
   two tracks from one retained CHD both commit and stage demand; a legacy
   cartridge settles `kind-ineligible` on the prescreen with no attempt, media
-  slot or child, and a re-import replays the same observation; a foreign
+  slot or child, and a re-import replays the same observation; a legacy
+  cartridge whose retained object is truncated or corrupted after the sampled
+  bytes records no prescreen row and fails supervised materialization; a foreign
   observation or subject is refused as a measurement, not replanned.
 - **`RomOriginalMediaInspectionTests` and `MediaReconciliationJobExecutorTests`:**
   reconciliation's prescreen matches the import observation without capacity,
-  staging, capture or a child; signal-bearing, unreadable or refused originals,
+  staging, capture or a child; signal-bearing, unreadable, damaged or refused originals,
   originals with a retained observation and plans that still inspect after the
   prescreen row keep the supervised inspection in one pass.
 - **Review:** the reconciliation family preserves durable source custody,

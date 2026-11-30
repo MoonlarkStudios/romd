@@ -118,6 +118,27 @@ public sealed class RomOriginalMediaInspectionTests
         }
     }
 
+    [Theory]
+    [InlineData("truncated-after-sample")]
+    [InlineData("corrupted-tail")]
+    public async Task Prescreen_RetainedObjectDiffersAfterTheSample_ObservesNothingAndLeavesTheSupervisedRefusal(string damage)
+    {
+        using var f = new ChdVerifierTests.Fixture();
+        byte[] bytes = Cartridge(64 << 10);
+        var source = Source(bytes);
+        // Both keep every sampled byte, so only the whole retained object's size and SHA-256 reveal the damage.
+        byte[] retained = damage == "truncated-after-sample" ? bytes[..(40 << 10)] : [.. bytes[..^1], (byte)~bytes[^1]];
+        var originals = Substitute.For<IRomOriginalMediaIdentifier>();
+        var media = new RomOriginalMediaInspection(f.Files, Catalog(source), Files(retained), f.Runtime, f.Options, originals);
+
+        (await media.PrescreenAsync(source)).ShouldBeNull();
+
+        var acquired = await media.AcquireAsync(Guid.NewGuid(), source, new("decoder"));
+        await using var lease = acquired.Value;
+        (await lease.InspectAsync()).FirstError.Code.ShouldBe("Temp.SourceIdentity");
+        originals.ReceivedCalls().ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task Prescreen_CancelledRead_PropagatesCancellation()
     {

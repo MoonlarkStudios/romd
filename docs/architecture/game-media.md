@@ -133,11 +133,14 @@ observe a layout in content of at least the inspection minimum; other identity
 files keep reconciliation inspection. Reconciliation applies the same prescreen to
 a measured identity original that has no observation, such as one imported before
 the prescreen, reading the leading bytes from CAS before any capture, media slot,
-staging copy or child. It records the row that import would have recorded and
-replans, usually to `kind-ineligible`. It prescreens at most once per execution,
-so a plan that still inspects after the row, or an original that already has an
-observation, keeps supervised inspection. `RomRepresentationPublisher` atomically
-records facts, ownership, preference and the upload outcome, then makes one
+staging copy or child. When they settle the original, it reads the rest of the
+object once to verify its retained size and SHA-256, records the row that import
+would have recorded and replans, usually to `kind-ineligible`. A damaged object
+records nothing and falls to supervised inspection, which refuses it. It
+prescreens at most once per execution, so a plan that still inspects after the
+row, or an original that already has an observation, keeps supervised inspection.
+`RomRepresentationPublisher` atomically records facts, ownership, preference and
+the upload outcome, then makes one
 `Import` demand decision with `conversionRequested: false` through the worker's
 `IMediaReconciliationImportDemand`. Under the subject lock it joins non-terminal
 work, and otherwise stages demand unless the locked decision settles
