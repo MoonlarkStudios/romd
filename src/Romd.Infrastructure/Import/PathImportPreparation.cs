@@ -18,7 +18,9 @@ public sealed class PathImportPreparation(
         var inspected = PathImportFiles.Inspect(options.DataDirectory, sourcePath, move, archives, validator, fileSystem, ct);
         if (inspected.IsError)
             return inspected.Errors;
-        var fits = await entryBudget.ValidateAsync(inspected.Value.Files, ct);
+        // Like the worker, charge the workspace entry budget only for the files staging copies there.
+        var fits = await entryBudget.ValidateAsync(
+            inspected.Value.Files.Where(file => PathImportFiles.CopiesIntoWorkspace(file, move, archives)).ToArray(), ct);
         return fits.IsError ? fits.Errors : inspected.Value;
     }
 

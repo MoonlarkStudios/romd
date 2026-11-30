@@ -264,6 +264,9 @@ it. An unreadable file is reported as a job issue, like a failed copy, and the
 rest of the import goes on.
 Acceptance and the worker size the workspace for the bytes they copy, plus
 max(1 GiB, 10%) headroom; this pool and extraction keep their own space checks.
+Both also charge the extraction entry budget only for the files they copy and
+those archives' extraction output. The source file-count limit still counts
+every file.
 An archive named like a folder that is read in place extracts into a
 `.extracted` directory, so each workspace-relative path still names one file.
 

@@ -24,6 +24,7 @@ using Romd.Infrastructure.Jobs.Lifecycle;
 using Romd.Infrastructure.Storage;
 using Romd.Infrastructure.Upload;
 using Romd.Infrastructure.Tests.Helpers;
+using Romd.Infrastructure.Tests.Import;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Repositories;
@@ -436,6 +437,43 @@ public sealed partial class UploadCapacityRecoveryTests
             .ShouldBe([JobItemOutcome.Failed, JobItemOutcome.Failed]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PathImport_MixedSelection_ChargesTheEntryBudgetOnlyForStagedFiles(bool move)
+    {
+        // A three-entry zip needs five workspace entries (itself, its folder and its entries). The
+        // folder roms/ and its three ROMs add four more only when move mode copies them.
+        string source = Directory.CreateDirectory(Path.Combine(_root, "allowed", "mixed-originals")).FullName;
+        _options.AllowedImportPaths.Returns([Path.GetDirectoryName(source)!]);
+        Directory.CreateDirectory(Path.Combine(source, "roms"));
+        foreach (string name in new[] { "r1.rom", "r2.rom", "r3.rom" })
+            await File.WriteAllBytesAsync(Path.Combine(source, "roms", name), [1]);
+        ImportEntryBudgetCheckTests.WriteZip(Path.Combine(source, "game.zip"), 3);
+        var limits = new ArchiveExtractionLimits { MaxTotalEntries = 6 };
+        var resolver = new ArchiveExtractorResolver([new ZipArchiveExtractor()]);
+
+        var accepted = await TryAcceptPathImportAsync(source, move, resolver, limits);
+
+        if (move)
+        {
+            accepted.FirstError.Code.ShouldBe("Import.ExtractionBudgetInsufficient");
+            accepted.FirstError.Description.ShouldContain("needs at least 9 workspace entries");
+            await using var rejected = _database.CreateContext();
+            (await rejected.Jobs.CountAsync()).ShouldBe(0);
+            return;
+        }
+        accepted.IsError.ShouldBeFalse();
+        await using (var host = Host(configure: AddMoveCleanup))
+            await Runner(host, resolver, extractionLimits: limits).RunAsync(accepted.Value, "mixed-entry-budget", default);
+
+        _attempts.ShouldBe(["game-0.rom", "game-1.rom", "game-2.rom", "r1.rom", "r2.rom", "r3.rom"], ignoreOrder: true);
+        await using var observed = _database.CreateContext();
+        (await observed.Jobs.OfType<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+        File.Exists(Path.Combine(source, "game.zip")).ShouldBeTrue();
+        File.Exists(Path.Combine(source, "roms", "r1.rom")).ShouldBeTrue();
+    }
+
     [Fact]
     public async Task PathImport_CopyMode_UnsupportedArchiveGoneBeforeIngest_FailsOnlyItsItem()
     {
@@ -517,18 +555,21 @@ public sealed partial class UploadCapacityRecoveryTests
     }
 
     private async Task<Guid> AcceptPathImportAsync(
-        string source, bool move, Romd.Admin.Application.Ingestion.Extraction.IArchiveExtractorResolver resolver)
+        string source, bool move, Romd.Admin.Application.Ingestion.Extraction.IArchiveExtractorResolver resolver) =>
+        (await TryAcceptPathImportAsync(source, move, resolver)).Value;
+
+    private async Task<ErrorOr<Guid>> TryAcceptPathImportAsync(string source, bool move,
+        Romd.Admin.Application.Ingestion.Extraction.IArchiveExtractorResolver resolver, ArchiveExtractionLimits? limits = null)
     {
         var files = new FileSystem();
         var preparation = new PathImportPreparation(_options, new PathValidator(_options), files,
-            new ImportEntryBudgetCheck(resolver, new ArchiveExtractionLimits(), files, ImportEntryBudgetCheck.ScanDeadline), resolver);
+            new ImportEntryBudgetCheck(resolver, limits ?? new(), files, ImportEntryBudgetCheck.ScanDeadline), resolver);
         await using var db = _database.CreateContext();
-        var accepted = await new ImportFromPathCommandHandler(Substitute.For<ITrackedTitleReader>(),
+        return await new ImportFromPathCommandHandler(Substitute.For<ITrackedTitleReader>(),
             Substitute.For<IReferenceCatalogService>(), Substitute.For<ICurrentUser>(), preparation,
             new JobWorkspaceExclusion(_options), new UploadJobRepository(db, _clock), new EfUnitOfWork(db),
             _clock, NullLogger<ImportFromPathCommandHandler>.Instance, new JobRepository(db, _clock))
             .HandleAsync(new(source, MaxParallelRoms: 1, Move: move));
-        return accepted.Value;
     }
 
     private void AddMoveCleanup(IServiceCollection services) =>

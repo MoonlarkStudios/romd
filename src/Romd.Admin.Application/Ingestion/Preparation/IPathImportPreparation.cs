@@ -19,8 +19,9 @@ public interface IPathImportPlan
 /// <summary>
 ///     Admin-side path-import acceptance. Inspection validates the source, its capacity and its
 ///     extraction entry budget so the request fails fast; the worker re-inspects and copies it, so
-///     acceptance never waits for bytes. Capacity counts only the bytes the worker copies: every
-///     file in move mode, only archives in copy mode.
+///     acceptance never waits for bytes. Capacity and the entry budget count only what the worker
+///     copies: every file in move mode, only archives in copy mode. The source file-count limit
+///     still counts every file.
 /// </summary>
 public interface IPathImportPreparation
 {
