@@ -1,11 +1,15 @@
+using System.IO.Abstractions;
+using ErrorOr;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Export;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Application.Common.Configuration;
 using Romd.Application.Common.Content;
+using Romd.Application.Common.Readiness;
 using Romd.Application.Common.ReferenceCatalog;
 using Romd.Domain.Jobs;
+using Romd.Infrastructure.Export;
 
 namespace Romd.Infrastructure.Jobs.Executors;
 
@@ -14,7 +18,7 @@ public sealed class ExportJobExecutor(
     IExportArchiveWriter archiveWriter,
     IRomdOptions romdOptions,
     ILogger<ExportJobExecutor> logger, IRomContentCatalog contentCatalog, RomDeliveryPolicy deliveryPolicy,
-    TimeProvider clock, IReferenceCatalogService? referenceCatalog = null, IRomChdDeliveryAdmission? chdAdmission = null) : IJobExecutor<ExportJob>
+    TimeProvider clock, IFileSystem fileSystem, ReadinessOptions readiness, IReferenceCatalogService? referenceCatalog = null, IRomChdDeliveryAdmission? chdAdmission = null) : IJobExecutor<ExportJob>
 {
     private const int _checkpointInterval = 10;
 
@@ -94,12 +98,30 @@ public sealed class ExportJobExecutor(
             return;
         }
 
+        var exportsDir = Path.Combine(romdOptions.DataDirectory, "exports");
+        Directory.CreateDirectory(exportsDir);
+
+        // Stored members make the archive size known before the first byte. The check repeats after each
+        // member because imports share the volume and can take the space while the archive is written.
+        var exportsDrive = fileSystem.DriveInfo.New(Path.GetFullPath(exportsDir));
+        long remainingBytes = ExportArchiveSize.TotalBytes(
+            planned.Value.Entries.Select(entry => (entry.Path, entry.Target!.SizeBytes)));
+        ErrorOr<Success> RequireFreeSpace() => ExportArchiveSize.RequireFree(
+            remainingBytes, exportsDrive.AvailableFreeSpace, readiness.MinimumFreeDiskBytes);
+        async Task RecordArchiveErrorAsync(Error error)
+        {
+            job.RecordError("archive", error.Description, occurredAt: clock.GetUtcNow());
+            await context.CheckpointAsync(ct);
+        }
+        if (RequireFreeSpace() is { IsError: true } insufficient)
+        {
+            await RecordArchiveErrorAsync(insufficient.FirstError);
+            return;
+        }
+
         // Begin packaging
         job.BeginPackaging();
         await context.CheckpointAsync(ct);
-
-        var exportsDir = Path.Combine(romdOptions.DataDirectory, "exports");
-        Directory.CreateDirectory(exportsDir);
 
         // Attempts never share a writable artifact. Only the fenced checkpoint publishes its path;
         // a stale attempt can clean up its own partial file without deleting a successor's output.
@@ -133,9 +155,16 @@ public sealed class ExportJobExecutor(
             }
             foreach (var missing in planned.Value.MissingEntries)
                 await RecordEntryAsync(missing, written: false);
+            async Task RecordArchivedEntryAsync(ExportArchiveEntry entry, bool written)
+            {
+                await RecordEntryAsync(entry, written);
+                remainingBytes -= ExportArchiveSize.BodyBytes(entry.Path, entry.Target!.SizeBytes);
+                if (RequireFreeSpace() is { IsError: true } exhausted)
+                    throw new ArchiveSpaceExhaustedException(exhausted.FirstError);
+            }
             await using (var zipStream = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None))
             {
-                await archiveWriter.WriteAsync(zipStream, planned.Value.Entries, RecordEntryAsync, skipMissing: true, ct: ct);
+                await archiveWriter.WriteAsync(zipStream, planned.Value.Entries, RecordArchivedEntryAsync, skipMissing: true, ct: ct);
             }
 
             // Storing phase
@@ -146,6 +175,11 @@ public sealed class ExportJobExecutor(
             logger.LogInformation(
                 "Export job {JobId}: completed. {Processed} files packaged, {Skipped} skipped",
                 job.Id, job.ProcessedFiles - job.SkippedFiles, job.SkippedFiles);
+        }
+        catch (ArchiveSpaceExhaustedException exhausted)
+        {
+            File.Delete(zipPath);
+            await RecordArchiveErrorAsync(exhausted.Error);
         }
         catch
         {
@@ -161,4 +195,12 @@ public sealed class ExportJobExecutor(
         }
     }
 
+    /// <summary>
+    ///     Unwinds the archive writer from its per-entry callback, which has no other way to stop it. Never
+    ///     leaves <see cref="ExecuteAsync" />: the job records the error and completes without an artifact.
+    /// </summary>
+    private sealed class ArchiveSpaceExhaustedException(Error error) : Exception(error.Description)
+    {
+        public Error Error { get; } = error;
+    }
 }
