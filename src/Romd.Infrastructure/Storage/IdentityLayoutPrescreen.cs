@@ -12,7 +12,8 @@ internal static class IdentityLayoutPrescreen
 {
     /// <summary>
     /// A null-layout observation when the leading bytes of <paramref name="input"/>, positioned at offset zero, prove that no
-    /// supervised probe can observe a layout; otherwise null. Reads at most the prefix and the sector-16 descriptor header.
+    /// supervised probe can observe a layout; otherwise null. Samples only the prefix and the sector-16 descriptor header; it seeks to
+    /// the header on a seekable input and reads through to it otherwise, and leaves the input positioned after the bytes it read.
     /// </summary>
     internal static async Task<RomLogicalInspection?> ObserveAsync(Stream input, RomLogicalIdentity identity, DateTimeOffset observedAt, CancellationToken ct)
     {

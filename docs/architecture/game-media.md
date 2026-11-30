@@ -136,7 +136,9 @@ the prescreen, reading the leading bytes from CAS before any capture, media slot
 staging copy or child. When they settle the original, it reads the rest of the
 object once to verify its retained size and SHA-256, records the row that import
 would have recorded and replans, usually to `kind-ineligible`. A damaged object
-records nothing and falls to supervised inspection, which refuses it. It
+records nothing and falls to supervised inspection, which refuses it. As at
+import, the media byte limits don't apply: an original over them that the rule
+settles is read once to verify it and settles too. It
 prescreens at most once per execution, so a plan that still inspects after the
 row, or an original that already has an observation, keeps supervised inspection.
 `RomRepresentationPublisher` atomically records facts, ownership, preference and
