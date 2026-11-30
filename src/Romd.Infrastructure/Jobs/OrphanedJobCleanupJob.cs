@@ -225,11 +225,45 @@ public sealed class OrphanedJobCleanupJob
         var age = _timeProvider.GetUtcNow().UtcDateTime - retryWindowStartedAt;
         if (age > MaxWorkspaceAge)
         {
-            _logger.LogWarning(
-                "Aging out move-mode import manifest {Manifest} ({Hours:F1} hours old, job phase {Phase}); any remaining source files stay retained and must be removed manually",
-                fileName, age.TotalHours, job?.Phase ?? "unknown");
+            LogManifestAgeOut(fileName, age, job?.Phase, job?.ImportMove ?? await TryReadMoveAsync(manifestPath, ct));
             File.Delete(manifestPath + ".pending");
             File.Delete(manifestPath);
+        }
+    }
+
+    private static async Task<bool?> TryReadMoveAsync(string manifestPath, CancellationToken ct)
+    {
+        try
+        {
+            return await ImportManifest.ReadAsync(manifestPath, ct) is { IsSupportedVersion: true } manifest
+                ? manifest.Move
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    private void LogManifestAgeOut(string fileName, TimeSpan age, string? phase, bool? move)
+    {
+        switch (move)
+        {
+            case true:
+                _logger.LogWarning(
+                    "Aging out move-mode import manifest {Manifest} ({Hours:F1} hours old, job phase {Phase}); any remaining source files stay retained and must be removed manually",
+                    fileName, age.TotalHours, phase ?? "unknown");
+                break;
+            case false:
+                _logger.LogWarning(
+                    "Aging out copy-mode import manifest {Manifest} ({Hours:F1} hours old, job phase {Phase}); copy imports leave source files in place",
+                    fileName, age.TotalHours, phase ?? "unknown");
+                break;
+            default:
+                _logger.LogWarning(
+                    "Aging out unreadable import manifest {Manifest} ({Hours:F1} hours old, job phase {Phase}); source files stay retained, and a move import may have left originals to remove manually",
+                    fileName, age.TotalHours, phase ?? "unknown");
+                break;
         }
     }
 

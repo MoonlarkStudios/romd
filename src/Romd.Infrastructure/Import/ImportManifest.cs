@@ -32,6 +32,10 @@ public sealed record ImportManifestEntry(
     /// <summary>All leaf files from a fully extracted server-folder archive.</summary>
     public IReadOnlyList<string>? ArchiveMembers { get; init; }
 
+    /// <summary>
+    ///     Where ingestion reads this entry. A version 2 entry has no kind and deserializes as
+    ///     <see cref="ImportManifestEntryKind.Workspace" />, the copy every version 2 import made.
+    /// </summary>
     public ImportManifestEntryKind Kind { get; init; }
 }
 
