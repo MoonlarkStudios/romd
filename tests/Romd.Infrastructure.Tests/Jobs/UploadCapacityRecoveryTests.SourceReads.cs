@@ -1,5 +1,6 @@
 using System.IO.Abstractions;
 using System.IO.Compression;
+using System.Runtime.Versioning;
 using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -194,7 +195,7 @@ public sealed partial class UploadCapacityRecoveryTests
         string unreadable = Path.Combine(source, "a.rom");
         await File.WriteAllBytesAsync(unreadable, [1]);
         await File.WriteAllBytesAsync(Path.Combine(source, "z.rom"), [2]);
-        if (!TryMakeUnreadable(unreadable))
+        if (OperatingSystem.IsWindows() || !TryMakeUnreadable(unreadable))
             return; // Permissions do not restrict this process, so no file can be unreadable.
         try
         {
@@ -241,7 +242,7 @@ public sealed partial class UploadCapacityRecoveryTests
             await new UploadJobRepository(db, _clock).CommitCheckpointAsync(db, job);
         await ImportManifest.WriteAsync(ImportManifest.PathFor(_root, job.Id), new(ImportManifest.CurrentVersion, allowed, "nas",
             false, new[] { "a.rom", "z.rom" }.Select(name => SourceEntry(allowed, "nas/" + name, name)).ToList()), default);
-        if (!TryMakeUnreadable(unreadable))
+        if (OperatingSystem.IsWindows() || !TryMakeUnreadable(unreadable))
             return; // Permissions do not restrict this process, so no file can be unreadable.
         try
         {
@@ -267,11 +268,10 @@ public sealed partial class UploadCapacityRecoveryTests
         (await File.ReadAllBytesAsync(unreadable)).ShouldBe(new byte[] { 1 });
     }
 
-    /// <summary>Removes every permission; false where that leaves the file readable (Windows, root).</summary>
+    /// <summary>Removes every permission; false where that leaves the file readable (root).</summary>
+    [UnsupportedOSPlatform("windows")]
     private static bool TryMakeUnreadable(string path)
     {
-        if (OperatingSystem.IsWindows())
-            return false;
         File.SetUnixFileMode(path, UnixFileMode.None);
         try
         {
