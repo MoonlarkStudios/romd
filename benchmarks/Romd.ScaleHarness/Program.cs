@@ -11,21 +11,25 @@ Console.CancelKeyPress += (_, e) =>
     shutdown.Cancel();
 };
 
-Console.WriteLine(options.UsesLibraryPreviewDataset
-    ? $"Scale:    {options.Scale.Name} ({options.Scale.Titles:N0} Titles; preview-specific child populations recorded in manifest)"
+Console.WriteLine(options.UsesLibraryPreviewDataset || options.UsesCatalogRebuildDataset
+    ? $"Scale:    {options.Scale.Name} ({options.Scale.Titles:N0} Titles; fixture-specific child populations recorded in manifest)"
     : $"Scale:    {options.Scale.Name} ({options.Scale.DatGames:N0} DatGames, {options.Scale.Titles:N0} Titles, {options.Scale.DatRoms:N0} DatRoms)");
 Console.WriteLine($"Database: {options.DatabaseDescription}");
 
 var manifest = await DatasetManifest.TryReadAsync(options.ManifestPath, shutdown.Token);
 bool databaseExists = await DatasetGenerator.DatabaseExistsAsync(options, shutdown.Token);
+// A first build can only be measured against a platform with no projection, so that fixture is never reused.
 if (options.Regenerate
+    || options.UsesCatalogRebuildDataset
     || manifest is null
     || !manifest.Matches(options.Scale, options.DatabaseName, options.DatasetKind)
     || !databaseExists)
 {
     Console.WriteLine($"Generating dataset (spec v{ScaleParameters.SpecVersion})...");
     var generator = new DatasetGenerator(options);
-    manifest = await generator.GenerateAsync(shutdown.Token);
+    manifest = options.UsesCatalogRebuildDataset
+        ? await generator.GenerateCatalogRebuildAsync(shutdown.Token)
+        : await generator.GenerateAsync(shutdown.Token);
     Console.WriteLine($"Dataset generated in {manifest.GenerationSeconds:F1}s ({manifest.RowCounts.Values.Sum():N0} rows).");
 }
 else
@@ -53,6 +57,7 @@ var selected = options.Scenario == "all"
     {
         "library-preview" => [new LibraryPreviewScenario(options.PreviewIterations)],
         "catalog-memory" => [new CatalogMemoryScenario(options.PreviewIterations)],
+        "catalog-rebuild" => [new CatalogRebuildScenario()],
         _ => scenarios.Where(s => s.Name == options.Scenario).ToArray()
     };
 
@@ -78,11 +83,16 @@ foreach (var scenario in selected)
             : $"  {c.Case,-42} rows={c.Rows,10:N0}  p50={c.P50Ms,10:N1}ms  " +
               $"p95={c.P95Ms,10:N1}ms  commands={c.CommandCount,4:N0}  " +
               $"max-params={c.MaxParametersPerCommand,5:N0}");
+        if (c.CatalogRebuild is { } rebuild)
+        {
+            Console.WriteLine($"  {"",-42} fence-hold={rebuild.FenceHoldMs,10:N1}ms  wal={rebuild.WalBytes,14:N0}B  " +
+                              $"unbound-cd={rebuild.UnboundCdRepresentationsBefore:N0}->{rebuild.UnboundCdRepresentations:N0}/{rebuild.CdRepresentations:N0}");
+        }
     }
 }
 
 var harnessReport = new HarnessReport(
-    ReportVersion: 6,
+    ReportVersion: 7,
     DatasetSpecVersion: ScaleParameters.SpecVersion,
     GeneratedAt: DateTimeOffset.UtcNow,
     Scale: options.Scale.Name,

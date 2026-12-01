@@ -97,6 +97,14 @@ public static class ReportWriter
                 }
             }
 
+            foreach (var c in scenario.Cases)
+            {
+                if (c.CatalogRebuild is { } rebuild)
+                {
+                    AppendCatalogRebuild(sb, c.Case, rebuild);
+                }
+            }
+
             var notes = scenario.Cases.SelectMany(c => c.Notes.Select(n => (c.Case, Note: n))).ToList();
             if (notes.Count > 0)
             {
@@ -110,6 +118,34 @@ public static class ReportWriter
         }
 
         return sb.ToString();
+    }
+
+    private static void AppendCatalogRebuild(StringBuilder sb, string caseName, CatalogRebuildMeasurement rebuild)
+    {
+        sb.AppendLine();
+        sb.AppendLine($"### {caseName}");
+        sb.AppendLine();
+        sb.AppendLine($"- Topology fence: waited {rebuild.FenceWaitMs:N1} ms, held {rebuild.FenceHoldMs:N1} ms from acquire to commit");
+        sb.AppendLine($"- WAL: {FormatBytes(rebuild.WalBytes)} ({rebuild.WalBytes:N0} bytes); SQL statements: {rebuild.Statements:N0}");
+        sb.AppendLine($"- CD representations with no binding: {rebuild.UnboundCdRepresentationsBefore:N0} before the rebuild, " +
+                      $"{rebuild.UnboundCdRepresentations:N0} after it, of {rebuild.CdRepresentations:N0} stored");
+        sb.AppendLine($"- Shared fence probe: {rebuild.SharedFenceProbe.Attempts:N0} acquires, {rebuild.SharedFenceProbe.Refused:N0} refused, " +
+                      $"longest wait {rebuild.SharedFenceProbe.LongestWaitMs:N1} ms");
+        sb.AppendLine();
+        sb.AppendLine("| Table | Inserted | Updated | Deleted |");
+        sb.AppendLine("|---|---:|---:|---:|");
+        foreach (var row in rebuild.Rows)
+        {
+            sb.AppendLine($"| {row.Table} | {row.Inserted:N0} | {row.Updated:N0} | {row.Deleted:N0} |");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("| Phase | ms | Commands |");
+        sb.AppendLine("|---|---:|---:|");
+        foreach (var phase in rebuild.Phases)
+        {
+            sb.AppendLine($"| {phase.Name} | {phase.Ms:N1} | {phase.Commands:N0} |");
+        }
     }
 
     private static string FormatBytes(long bytes)

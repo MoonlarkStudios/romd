@@ -27,7 +27,8 @@ public sealed class ScenarioRunner
         string caseName,
         int iterations,
         Func<IServiceProvider, CancellationToken, Task<long>> operation,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool captureSql = true)
     {
         var latencies = new List<double>(iterations);
         var allocations = new List<long>(iterations);
@@ -42,7 +43,7 @@ public sealed class ScenarioRunner
         {
             await using var scope = _context.Provider.CreateAsyncScope();
 
-            bool capture = i == 0;
+            bool capture = captureSql && i == 0;
             if (capture)
             {
                 _context.SqlCapture.Begin();
