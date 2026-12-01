@@ -90,7 +90,8 @@ public sealed class ArchiveDeliveryEndpointsTests
             var result = await Invoke("PrepareExportJobDownload", job.Id, new DefaultHttpContext(), handler, tickets, CancellationToken.None);
 
             var issued = result.ShouldBeAssignableTo<IValueHttpResult<AdminDownloadTicket>>().Value.ShouldNotBeNull();
-            tickets.Resolve(issued.DownloadUrl.Split('/').Last()).ShouldNotBeNull().CompletedExportPath.ShouldBe(Path.GetFullPath(path));
+            tickets.Resolve(issued.DownloadUrl.Split('/').Last()).ShouldNotBeNull().CompletedExport.ShouldNotBeNull().Path
+                .ShouldBe(Path.GetFullPath(path));
             Environment.CurrentDirectory.ShouldBe(cwd);
         }
         finally { if (File.Exists(path)) File.Delete(path); }
@@ -263,7 +264,7 @@ public sealed class ArchiveDeliveryEndpointsTests
             var ticket = prepared.ShouldBeAssignableTo<IValueHttpResult<AdminDownloadTicket>>().Value.ShouldNotBeNull();
             ticket.DownloadUrl.ShouldNotContain(path);
             string token = ticket.DownloadUrl.Split('/').Last();
-            tickets.Resolve(token).ShouldNotBeNull().CompletedExportPath.ShouldBe(path);
+            tickets.Resolve(token).ShouldNotBeNull().CompletedExport.ShouldNotBeNull().Path.ShouldBe(path);
             var writer = Substitute.For<IExportArchiveWriter>();
             var storage = Substitute.For<IFileStorageService>();
             var reader = Substitute.For<IRomContentReader>();
@@ -272,7 +273,12 @@ public sealed class ArchiveDeliveryEndpointsTests
             var denied = await Invoke("PrepareExportJobDownload", job.Id, new DefaultHttpContext(), authorization, tickets, CancellationToken.None);
             denied.ShouldBeAssignableTo<IStatusCodeHttpResult>().StatusCode.ShouldBe(403);
             if (change == "expired")
-                clock.Advance(TimeSpan.FromMinutes(2));
+            {
+                clock.Advance(TimeSpan.FromMinutes(3));
+                tickets.Resolve(token).ShouldNotBeNull();
+                clock.Advance(ticket.ExpiresAt - clock.GetUtcNow());
+                tickets.TryIssueCompletedExport(new(path, job.CompletedAt!.Value)).ShouldBeNull();
+            }
             if (change == "missing")
                 File.Delete(path);
 

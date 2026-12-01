@@ -11644,6 +11644,9 @@
           "200": {
             "description": "OK"
           },
+          "206": {
+            "description": "Partial Content"
+          },
           "404": {
             "description": "Not Found",
             "content": {

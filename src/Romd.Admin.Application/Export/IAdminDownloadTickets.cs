@@ -1,11 +1,13 @@
 namespace Romd.Admin.Application.Export;
 
 public sealed record AdminDownloadPlan(string Filename, IReadOnlyList<ExportArchiveEntry> Entries, bool IsArchive,
-    string? CompletedExportPath = null);
+    CompletedExportArtifact? CompletedExport = null);
+public sealed record CompletedExportArtifact(string Path, DateTimeOffset CompletedAt);
 public sealed record AdminDownloadTicket(string DownloadUrl, DateTimeOffset ExpiresAt);
 
 public interface IAdminDownloadTickets
 {
     AdminDownloadTicket Issue(AdminDownloadPlan plan);
+    AdminDownloadTicket? TryIssueCompletedExport(CompletedExportArtifact artifact);
     AdminDownloadPlan? Resolve(string token);
 }

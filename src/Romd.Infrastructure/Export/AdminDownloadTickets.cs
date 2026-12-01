@@ -13,19 +13,32 @@ public sealed class AdminDownloadTickets(TimeProvider time) : IAdminDownloadTick
 
     public AdminDownloadTicket Issue(AdminDownloadPlan plan)
     {
-        bool completed = plan.CompletedExportPath is not null;
-        if (completed
-            ? !plan.IsArchive || plan.Entries.Count != 0 || !Path.IsPathFullyQualified(plan.CompletedExportPath!)
-                || plan.Filename != ExportArchivePaths.SafeFilename(plan.Filename)
-            : plan.Entries.Count is 0 or > 10_000)
+        if (plan.CompletedExport is not null || plan.Entries.Count is 0 or > 10_000)
             throw new ArgumentException("Invalid download plan.", nameof(plan));
-        var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        var expires = time.GetUtcNow().Add(Lifetime);
         var snapshot = plan with { Entries = Array.AsReadOnly(plan.Entries.ToArray()) };
-        _cache.Set(token, (snapshot, expires), new MemoryCacheEntryOptions
+        return Remember(snapshot, time.GetUtcNow(), Lifetime, snapshot.Entries.Count);
+    }
+
+    public AdminDownloadTicket? TryIssueCompletedExport(CompletedExportArtifact artifact)
+    {
+        if (!Path.IsPathFullyQualified(artifact.Path))
+            throw new ArgumentException("A completed export requires an absolute path.", nameof(artifact));
+
+        var now = time.GetUtcNow();
+        var remaining = artifact.CompletedAt + ExportArtifactRetention.MaximumAge - now;
+        return remaining > TimeSpan.Zero
+            ? Remember(new("romd-export.zip", [], IsArchive: true, artifact), now, remaining, size: 1)
+            : null;
+    }
+
+    private AdminDownloadTicket Remember(AdminDownloadPlan plan, DateTimeOffset now, TimeSpan lifetime, int size)
+    {
+        var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        var expires = now.Add(lifetime);
+        _cache.Set(token, (plan, expires), new MemoryCacheEntryOptions
         {
-            AbsoluteExpirationRelativeToNow = Lifetime,
-            Size = completed ? 1 : plan.Entries.Count
+            AbsoluteExpirationRelativeToNow = lifetime,
+            Size = size
         });
         return new($"/api/download-tickets/{token}", expires);
     }

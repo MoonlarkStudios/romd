@@ -8919,6 +8919,10 @@ export type RedeemAdminDownloadResponses = {
      * OK
      */
     200: unknown;
+    /**
+     * Partial Content
+     */
+    206: unknown;
 };
 
 export type SearchGamesData = {

@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using ErrorOr;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
 using Romd.Admin.Application.Export;
 using Romd.Admin.Application.Export.Commands.QueueLibraryExport;
 using Romd.Admin.Application.Export.Queries.AuthorizeExportDownload;
@@ -44,6 +47,7 @@ public static class ExportEndpoints
         tickets.MapGet("{token}", RedeemDownload)
             .WithName("RedeemAdminDownload")
             .Produces(StatusCodes.Status200OK, contentType: "application/zip")
+            .Produces(StatusCodes.Status206PartialContent, contentType: "application/zip")
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .AllowAnonymous();
@@ -190,18 +194,30 @@ public static class ExportEndpoints
         var plan = tickets.Resolve(token);
         if (plan is null)
             return DownloadUnavailable();
-        if (plan.CompletedExportPath is { } completed)
+        if (plan.CompletedExport is { } completed)
         {
-            if (!plan.IsArchive || plan.Entries.Count != 0 || !Path.IsPathFullyQualified(completed))
+            if (!plan.IsArchive || plan.Entries.Count != 0 || !Path.IsPathFullyQualified(completed.Path))
                 return DownloadUnavailable();
+            FileStream artifact;
             try
             {
-                var artifact = new FileStream(completed, FileMode.Open, FileAccess.Read, FileShare.Read,
+                artifact = new FileStream(completed.Path, FileMode.Open, FileAccess.Read, FileShare.Read,
                     bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-                return Results.File(artifact, "application/zip", plan.Filename);
             }
             catch (FileNotFoundException) { return DownloadUnavailable(); }
             catch (DirectoryNotFoundException) { return DownloadUnavailable(); }
+            try
+            {
+                // The worker writes each attempt to its own path and never replaces a published archive.
+                string attemptHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(completed.Path)));
+                return Results.File(artifact, "application/zip", plan.Filename, enableRangeProcessing: true,
+                    lastModified: File.GetLastWriteTimeUtc(artifact.SafeFileHandle), entityTag: new EntityTagHeaderValue($"\"{attemptHash}\""));
+            }
+            catch
+            {
+                await artifact.DisposeAsync();
+                throw;
+            }
         }
         if (!plan.IsArchive)
         {
@@ -260,10 +276,9 @@ public static class ExportEndpoints
         var result = await handler.HandleAsync(new AuthorizeExportDownloadQuery(jobId), ct);
         if (result.IsError)
             return result.Errors.ToProblem();
-        if (result.Value.ExportPath is not { } path || !File.Exists(path))
+        if (result.Value.ExportPath is not { } path || result.Value.CompletedAt is not { } completedAt || !File.Exists(path))
             return new[] { ExportErrors.NotFound() }.ToProblem();
-        path = Path.GetFullPath(path);
-        context.Response.Headers.CacheControl = "private, no-store";
-        return TicketCreated(context, tickets.Issue(new("romd-export.zip", [], true, path)));
+        var ticket = tickets.TryIssueCompletedExport(new(Path.GetFullPath(path), completedAt));
+        return ticket is null ? new[] { ExportErrors.NotFound() }.ToProblem() : TicketCreated(context, ticket);
     }
 }

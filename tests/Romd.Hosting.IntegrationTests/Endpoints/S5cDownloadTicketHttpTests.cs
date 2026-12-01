@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -68,6 +70,50 @@ public sealed class S5cDownloadTicketHttpTests(IntegrationTestFixture fixture)
         }
         finally { File.Delete(path); }
     }
+    [Fact]
+    public async Task ExportJob_RangeWithCurrentOrStaleIfRange_ResumesOnlyTheCurrentArchive()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"romd-export-{Guid.NewGuid():N}.zip");
+        byte[] bytes = [1, 2, 3, 4, 5];
+        try
+        {
+            await File.WriteAllBytesAsync(path, bytes);
+            var lastModified = DateTimeOffset.UtcNow.AddMinutes(-1);
+            lastModified = DateTimeOffset.FromUnixTimeSeconds(lastModified.ToUnixTimeSeconds());
+            File.SetLastWriteTimeUtc(path, lastModified.UtcDateTime);
+            var job = Completed(path);
+            await SeedAsync(ExportJobEntity.FromDomain(job));
+            using var admin = fixture.CreateAuthenticatedClient();
+            using var created = await admin.PostAsJsonAsync("/api/download-tickets", new { target = "ExportJob", id = job.Id.ToString("D") });
+            created.StatusCode.ShouldBe(HttpStatusCode.Created);
+            var url = created.Headers.Location.ShouldNotBeNull();
+            using var anonymous = fixture.CreateClient();
+            using var original = await anonymous.GetAsync(url);
+            original.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var etag = original.Headers.ETag.ShouldNotBeNull();
+            etag.IsWeak.ShouldBeFalse();
+            original.Content.Headers.LastModified.ShouldBe(lastModified);
+            original.Headers.AcceptRanges.ShouldBe(["bytes"]);
+
+            using var resume = new HttpRequestMessage(HttpMethod.Get, url);
+            resume.Headers.Range = new RangeHeaderValue(2, 3);
+            resume.Headers.IfRange = new RangeConditionHeaderValue(etag);
+            using var resumed = await anonymous.SendAsync(resume);
+            resumed.StatusCode.ShouldBe(HttpStatusCode.PartialContent);
+            resumed.Content.Headers.ContentRange!.ToString().ShouldBe("bytes 2-3/5");
+            (await resumed.Content.ReadAsByteArrayAsync()).ShouldBe(bytes[2..4]);
+
+            using var stale = new HttpRequestMessage(HttpMethod.Get, url);
+            stale.Headers.Range = new RangeHeaderValue(2, 3);
+            stale.Headers.IfRange = new RangeConditionHeaderValue(new EntityTagHeaderValue("\"old-attempt\""));
+            using var full = await anonymous.SendAsync(stale);
+            full.StatusCode.ShouldBe(HttpStatusCode.OK);
+            full.Content.Headers.ContentRange.ShouldBeNull();
+            (await full.Content.ReadAsByteArrayAsync()).ShouldBe(bytes);
+        }
+        finally { File.Delete(path); }
+    }
+
     [Theory]
     [InlineData(RomdRoleType.User)]
     [InlineData(RomdRoleType.Manager)]

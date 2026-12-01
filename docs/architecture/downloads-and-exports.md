@@ -118,8 +118,9 @@ The browser handles progress, disk storage, and errors after handoff. An expired
 or failed capability can be retried by requesting a fresh ticket.
 
 Admin tickets are opaque random 256-bit capabilities held in a bounded in-memory
-cache in the Admin host. They contain an immutable, authorized file snapshot and
-expire after two minutes. They are reusable until expiry so browser retries work.
+cache in the Admin host. They contain an immutable, authorized file snapshot.
+Title, release and file tickets expire after two minutes. All tickets can be used
+more than once until they expire so browser retries work.
 Restart or eviction invalidates them. Authorization changes do not revoke an
 already issued ticket before expiry. They never contain an application bearer
 token and cannot be redeemed by the Consumer host. Responses are private/no-store.
@@ -138,8 +139,12 @@ canonical, nonempty job GUID as `id`. The ticket redeems at
 `/api/download-tickets/{token}`. Issuance checks the existing creator,
 library and materialization-generation authorization, then binds the completed
 ZIP path. Omit `format` or send null: any nonnull override is invalid because the archive
-already contains the format chosen when its job was created. A missing completed artifact returns
-`404`. The browser uses a fresh ticket for each download action.
+already contains the format chosen when its job was created. The ticket expires
+24 hours after the job completed, at the artifact's cleanup cutoff. A missing
+artifact or a request for a ticket past that cutoff returns `404`. The finished
+ZIP supports byte ranges. It has a strong `ETag` tied to the export attempt and a
+`Last-Modified` timestamp from the file. A matching `If-Range` lets the browser
+resume, while an outdated validator returns the whole archive.
 
 Consumer saving uses signed content grants for the chosen manifest-item format.
 The signed payload binds its filename, SHA-256 and length. Older grants without
