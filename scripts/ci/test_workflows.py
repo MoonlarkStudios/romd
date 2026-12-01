@@ -59,6 +59,19 @@ class WorkflowPolicyTests(unittest.TestCase):
                         text.replace('production-drill-images-${{ github.run_id }}', 'other-images', 1),
                         text.replace('bash scripts/ci/drill_images.sh load', 'echo skipped'),
                         text.replace('python3 scripts/ci/nuget_locks.py', 'echo locks'),
+                        text.replace('      console: ${{ steps.scope.outputs.console }}\n', ''),
+                        text.replace('      native: ${{ steps.scope.outputs.native }}', '      native: true'),
+                        text.replace('  console:\n', "  console:\n    if: ${{ needs.source-checks.outputs.console == 'true' }}\n"),
+                        text.replace('SELECTED: ${{ needs.source-checks.outputs.native }}',
+                                     'SELECTED: ${{ needs.source-checks.outputs.console }}'),
+                        text.replace('      - name: Verify console job selection\n',
+                                     '      - name: Verify console job selection\n        continue-on-error: true\n'),
+                        text.replace("        if: ${{ needs.source-checks.outputs.native == 'true' }}\n        run: scripts/native",
+                                     "        if: ${{ needs.source-checks.outputs.console == 'true' }}\n        run: scripts/native"),
+                        text.replace("        if: ${{ needs.source-checks.outputs.console == 'true' }}\n        run: python3 scripts/validation",
+                                     "        if: ${{ false }}\n        run: python3 scripts/validation"),
+                        text.replace("        if: ${{ needs.source-checks.outputs.console == 'true' }}\n        run: python3 scripts/ci/apt_install.py",
+                                     "        if: ${{ failure() }}\n        run: python3 scripts/ci/apt_install.py"),
                         text.replace('--job source-checks --evidence-parent', '--job backend --evidence-parent')):
             with self.subTest(changed=changed):
                 self.assertNotEqual(text, changed)
