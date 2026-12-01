@@ -459,7 +459,8 @@ python3 scripts/deployment/smoke.py --build
 ```
 
 The Compose contract check also runs with Podman through the mise-pinned Compose
-client; `mise run contracts:check` adds the CHD harness and OpenAPI drift checks.
+client; `mise run contracts:check` adds the CHD harness, OpenAPI drift and
+consumer API compatibility checks.
 
 The smoke drill includes readiness, HTTPS discovery, PKCE login, restart and
 Compose-mode backup/restore. See the production runbook for operator checks.

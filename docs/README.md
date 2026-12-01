@@ -89,6 +89,7 @@ How the system works and the invariants to preserve.
 
 For API work, start with the contract area you are changing:
 [client compatibility](decisions/api-contract-policy.md#first-party-audience-and-repo-atomic-compatibility),
+[consumer API stability](decisions/consumer-api-stability.md),
 [resource shape](decisions/api-contract-policy.md#resource-model),
 [pagination](decisions/api-contract-policy.md#pagination), or
 [conditional writes](decisions/api-contract-policy.md#idempotency-and-concurrency).

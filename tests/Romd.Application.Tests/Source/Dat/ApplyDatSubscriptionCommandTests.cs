@@ -402,7 +402,7 @@ public sealed class ApplyDatSubscriptionCommandTests
                 TransactionOpened.ShouldBeTrue();
                 Phase("copy", call.Arg<CancellationToken>());
                 call.Arg<JobWorkspaceInput>().FileName.ShouldBe("reviewed-catalog.dat");
-                return Task.FromResult(PreparedWorkspace);
+                return Task.FromResult<IPreparedJobWorkspace>(PreparedWorkspace);
             });
             _uploadAcceptance.AddStagedAsync(Arg.Any<UploadJob>(), Arg.Any<CancellationToken>()).Returns(call =>
             { Job = call.Arg<UploadJob>(); Phase("stage", call.Arg<CancellationToken>()); return Task.CompletedTask; });
@@ -435,7 +435,7 @@ public sealed class ApplyDatSubscriptionCommandTests
 
         public ApplyDatSubscriptionCommandHandler Handler { get; }
         public IUnitOfWork Work { get; } = Substitute.For<IUnitOfWork>();
-        public IPreparedJobWorkspace PreparedWorkspace { get; } = Substitute.For<IPreparedJobWorkspace>();
+        public IPreparedUpload PreparedWorkspace { get; } = Substitute.For<IPreparedUpload>();
         public DatSubscriptionCheckSnapshot? Row { get; set; }
         public Func<int, DatSubscriptionCheckSnapshot?>? ReadAt { get; set; }
         public DatFile? Active { get; set; }

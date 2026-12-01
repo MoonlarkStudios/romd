@@ -13,8 +13,9 @@ advisories**; see [repository settings](repository-settings.md).
 
 The early `source-checks` job verifies workflow policy, the checksum-pinned
 Gitleaks installation and its positive/negative controls, new commit secrets,
-portable and both Linux NuGet graphs, and registered C# style checks. Builds
-wait for this job. Each backend runner still restores its own portable locked
+portable and both Linux NuGet graphs, registered C# style checks, and the
+[consumer API compatibility gate](../decisions/consumer-api-stability.md#guardrails)
+with checksum-pinned `oasdiff`. Builds wait for this job. Each backend runner still restores its own portable locked
 assets before building. NuGet cache keys include the SDK, package/project inputs
 and every lockfile; locked restore remains authoritative.
 
@@ -25,9 +26,10 @@ that cannot change, because branch protection and release verification match it.
 
 The guidance, console, native, backend, infrastructure/integration partitions,
 web/OpenAPI and deployment contract suites remain required. The gate requires
-every job to succeed. A drill outside the selected scope records that decision
-without loading images or installing tools. A failed or skipped job cannot
-produce a passing gate.
+every job to succeed. A drill, or the console or native job, outside the
+selected scope records that decision without checking out the repository,
+loading images or installing tools. A failed or skipped job cannot produce a
+passing gate.
 
 ## Backend test partitions
 
@@ -147,6 +149,29 @@ execution lease, as in the source harness.
 Re-running a single drill job more than a day after its run started fails at
 the image download because the artifact has expired; re-run all jobs instead.
 
+## Console and native job selection
+
+The same selector decides whether a pull request runs the work of the `console`
+and `native` jobs:
+
+- The **console** job runs when the pull request changes
+  `clients/romd_console/`, `brand/`, `reference-data/`, `scripts/presentation/`
+  or `tools/Romd.ReferenceData.Tool/`. The backend job runs the same reference
+  catalog and presentation checks from the repository root on every pull
+  request.
+- The **native** job runs when it changes `native/`, `build/`,
+  `scripts/native/`, `scripts/containers/`, a `Moonlark.*` project,
+  `.gitmodules`, `.editorconfig`, `Directory.Packages.props` or `global.json`.
+  A regression test requires every input of the shared native build key to
+  select it.
+- The paths that select both drills select both jobs.
+
+A job outside the scope still starts, prints `Selected: false` and succeeds, so
+the gate receives a result for it. The workflow policy accepts only that exact
+condition on each step, and validation routing accepts it only for the checks
+registered to those two jobs. Main pushes and release verification always run
+both jobs.
+
 ## Native build for backend tests
 
 The backend, infrastructure and integration jobs need the linux-x64 libchdr
@@ -159,7 +184,8 @@ container scripts. A pull request restores the build `main` saved for an
 identical key; a miss builds and saves it. Main pushes never restore, so the
 runs a release depends on always build from source.
 
-The `native` job is independent: on every run it builds from source, checks
+The `native` job is independent: whenever it is
+[selected](#console-and-native-job-selection) it builds from source, checks
 binding drift and runs the registered native tests. Add any new build input to
 the key in the same change that introduces it.
 

@@ -8,13 +8,16 @@ import json
 import os
 from pathlib import Path
 import platform
+import sys
 import tarfile
+import time
 import urllib.request
 
 
 ARCHIVE_NAME = "scanner.tar.gz"
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_BINARY_BYTES = 64 * 1024 * 1024
+ATTEMPTS = 3
 
 
 def scanner_pin():
@@ -47,6 +50,19 @@ def scanner_binary(archive):
         return binary
 
 
+def download(url):
+    """Fetch the archive; each attempt is a new request, so it follows a newly signed redirect."""
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return response.read(MAX_ARCHIVE_BYTES + 1)
+        except OSError as error:
+            if attempt == ATTEMPTS:
+                raise
+            print(f"Scanner download attempt {attempt} failed ({error}); retrying", file=sys.stderr, flush=True)
+            time.sleep(5 * attempt)
+
+
 def install(destination: Path) -> Path:
     os.umask(0o077)
     pin = scanner_pin()
@@ -57,8 +73,7 @@ def install(destination: Path) -> Path:
     destination.mkdir(parents=True, exist_ok=False, mode=0o700)
     name = f"gitleaks_{pin['version']}_{target}.tar.gz"
     url = f"https://github.com/gitleaks/gitleaks/releases/download/v{pin['version']}/{name}"
-    with urllib.request.urlopen(url, timeout=60) as response:
-        archive = response.read(MAX_ARCHIVE_BYTES + 1)
+    archive = download(url)
     digest = hashlib.sha256(archive).hexdigest()
     if digest != pin["archives"][target]:
         raise ValueError("Scanner archive checksum differs from reviewed pin")

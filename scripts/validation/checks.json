@@ -1243,6 +1243,49 @@
       "required_ci": true
     },
     {
+      "id": "openapi.consumer-compatibility",
+      "groups": [
+        "contracts"
+      ],
+      "cwd": ".",
+      "prerequisites": [
+        "mise-pinned oasdiff",
+        "Release tags (full-history checkout)"
+      ],
+      "local": [
+        "python3",
+        "scripts/validation/consumer_api_compatibility.py"
+      ],
+      "ci": [
+        "python3",
+        "scripts/validation/consumer_api_compatibility.py"
+      ],
+      "ci_job": "source-checks",
+      "required_ci": true
+    },
+    {
+      "id": "openapi.consumer-compatibility-smoke",
+      "groups": [
+        "contracts"
+      ],
+      "cwd": ".",
+      "prerequisites": [
+        "mise-pinned oasdiff"
+      ],
+      "local": [
+        "python3",
+        "scripts/validation/consumer_api_compatibility.py",
+        "--smoke-test"
+      ],
+      "ci": [
+        "python3",
+        "scripts/validation/consumer_api_compatibility.py",
+        "--smoke-test"
+      ],
+      "ci_job": "source-checks",
+      "required_ci": true
+    },
+    {
       "id": "native.fuzz-runner-tests",
       "groups": [
         "backend"

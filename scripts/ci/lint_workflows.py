@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import sys
 import yaml
+from change_scope import SCOPES
 from network_probes import PROBES
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -339,6 +340,27 @@ def production_drill_errors(build, drills):
     return errors
 
 
+DIAGNOSTICS = ('${{ failure() }}', '${{ failure() || cancelled() }}')
+
+
+def scoped_job_errors(jobs):
+    """A path-scoped job always reports to the gate; only its own tested selection skips its work."""
+    errors = []
+    selection = jobs['production-drills']['steps'][0]
+    for name in ('console', 'native'):
+        job = jobs[name]
+        verify, *work = job['steps']
+        selected = "${{ needs.source-checks.outputs.%s == 'true' }}" % name
+        diagnostics = [step for step in work if step.get('if') in DIAGNOSTICS]
+        if ('if' in job or job.get('continue-on-error', False) is not False
+                or not required_step(verify) or verify.get('run') != selection['run']
+                or verify.get('env') != {'SELECTED': '${{ needs.source-checks.outputs.%s }}' % name}
+                or not all(required_step(step, selected) for step in work if step not in diagnostics)
+                or not all(step.get('uses', '').startswith('actions/upload-artifact@') for step in diagnostics)):
+            errors.append(f'ci.yml/{name}: only the tested {name} selection may skip this job')
+    return errors
+
+
 def early_errors(text, name):
     if name != 'ci.yml':
         return []
@@ -348,9 +370,8 @@ def early_errors(text, name):
         errors = []
         if 'if' in source or source.get('continue-on-error', False) is not False:
             errors.append('ci.yml/source-checks: early checks cannot be optional')
-        if source.get('outputs') != {'chd': '${{ steps.scope.outputs.chd }}',
-                                     'packaged': '${{ steps.scope.outputs.packaged }}'}:
-            errors.append('ci.yml/source-checks: missing exact drill selection outputs')
+        if source.get('outputs') != {scope: '${{ steps.scope.outputs.%s }}' % scope for scope in SCOPES}:
+            errors.append('ci.yml/source-checks: missing exact scope selection outputs')
         commands = {'python3 scripts/ci/change_scope.py',
                     'python3 scripts/ci/secret_scan.py --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"',
                     'python3 scripts/ci/nuget_locks.py',
@@ -361,13 +382,14 @@ def early_errors(text, name):
             errors.append('ci.yml/source-checks: scope, secret, complete lock and registered style checks must execute')
         if not any(step.get('id') == 'scope' and step.get('run') == 'python3 scripts/ci/change_scope.py'
                    for step in source.get('steps', [])):
-            errors.append('ci.yml/source-checks: drill outputs must come from the tested scope selector')
+            errors.append('ci.yml/source-checks: scope outputs must come from the tested scope selector')
         for job_name in ('console', 'native', 'native-artifact', 'backend', 'infrastructure', 'integration', 'web',
                          'production-compose'):
             needs = jobs[job_name].get('needs', [])
             if 'source-checks' not in ([needs] if isinstance(needs, str) else needs):
                 errors.append(f'ci.yml/{job_name}: expensive work must wait for early checks')
-        return errors + production_drill_errors(jobs['production-compose'], jobs['production-drills'])
+        return (errors + production_drill_errors(jobs['production-compose'], jobs['production-drills'])
+                + scoped_job_errors(jobs))
     except (yaml.YAMLError, KeyError, ValueError, TypeError, AttributeError, StopIteration):
         return ['ci.yml: invalid early verification or production drill routing']
 
