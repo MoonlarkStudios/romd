@@ -60,6 +60,8 @@ public sealed partial class DatasetGenerator
         await MigrateAsync(cancellationToken);
         if (_options.UsesLibraryPreviewDataset)
             return await GenerateLibraryPreviewAsync(stopwatch, cancellationToken);
+        if (_options.UsesMaterializationDataset)
+            return await GenerateMaterializationAsync(stopwatch, cancellationToken);
 
         await using var connection = new NpgsqlConnection(_options.ScaleConnectionString);
         await connection.OpenAsync(cancellationToken);
