@@ -287,12 +287,17 @@ class PullRequestBaseTests(unittest.TestCase):
         # An exception the pull request adds is judged for the pull request alone.
         self.assertEqual((0, 0, 0, None), self.gate((lock(), [entry()]), (lock(), [])))
 
-    def test_base_exceptions_that_are_missing_invalid_unused_or_expired_fail_closed(self):
-        expiry = datetime(2026, 12, 1, tzinfo=timezone.utc)
-        for label, entries, now in (('missing', None, NOW), ('invalid', 'exceptions: []', NOW),
-                                    ('unused', [entry(package='left-pad')], NOW), ('expired', [entry()], expiry)):
+    def test_base_exceptions_that_are_missing_invalid_or_unused_fail_closed(self):
+        for label, entries in (('missing', None), ('invalid', 'exceptions: []'),
+                               ('unused', [entry(package='left-pad')])):
             with self.subTest(label):
-                self.assertEqual((1, 1, 0, 'error'), self.gate((lock(), []), (lock(), entries), now))
+                self.assertEqual((1, 1, 0, 'error'), self.gate((lock(), []), (lock(), entries)))
+
+    def test_exception_that_expired_on_the_base_blocks_there_and_is_inherited(self):
+        expiry = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        self.assertEqual((0, 0, 1, 'compared'), self.gate((lock(), [entry()]), (lock(), [entry()]), expiry))
+        # The base still reached the package through development dependencies only, so shipping it blocks.
+        self.assertEqual((1, 1, 0, 'compared'), self.gate((shipped(), [entry()]), (lock(), [entry()]), expiry))
 
 
 if __name__ == '__main__':

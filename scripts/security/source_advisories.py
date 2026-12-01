@@ -578,11 +578,7 @@ def audit(root, output, scanners=None, base=None):
                     try:
                         base_work = Path(temporary) / (name + '-base')
                         base_work.mkdir(mode=0o700)
-                        found = scanner(base(), base_work)[0]
-                        # An exception that lapsed on the base is the base's to renew before it excuses anything.
-                        require(not any(f.get('exception', {}).get('reason') == 'expired' for f in found),
-                                'Base advisory exception has expired')
-                        known = [f for f in found if blocks(f)]
+                        known = [f for f in scanner(base(), base_work)[0] if blocks(f)]
                         inherited = [f for f in blocking if any(inherits(f, b) for b in known)]
                         compared = {'base': {'status': 'compared'}}
                     except SCAN_ERRORS as error:

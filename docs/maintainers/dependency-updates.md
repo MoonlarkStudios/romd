@@ -44,9 +44,11 @@ NuGet project or the Go reader), package, version and advisory, stays in the
 results with `onBase: true`, prints a warning and does not fail the run. A new
 vulnerable version, a new advisory, and a finding that the base's lockfile,
 exceptions or VEX had cleared all still block, so a pull request that deletes
-an applied exception must also fix its advisory. If the base cannot be checked
-out or audited, its exceptions file is missing or invalid, or one of its
-exceptions has expired, nothing in that ecosystem is excused.
+an applied exception must also fix its advisory. An exception that has expired
+on the base no longer clears its finding there, so that finding blocks on the
+base and is on the base for the pull request too. If the base cannot be checked
+out or audited, or its exceptions file is missing or invalid, nothing in that
+ecosystem is excused.
 
 Each `web/pnpm-lock.yaml` finding also records `reachability`: `production`
 when a workspace package's production dependencies reach the package version,
