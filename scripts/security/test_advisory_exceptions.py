@@ -1,5 +1,6 @@
 import copy
 from datetime import datetime, timezone
+from functools import partial
 import json
 from pathlib import Path
 import tempfile
@@ -211,6 +212,7 @@ class GateDispositionTests(unittest.TestCase):
                 with patch.object(source, 'run', return_value=result) as run, \
                         patch.object(exceptions, 'load', side_effect=loaded if isinstance(loaded, Exception) else None,
                                      return_value=loaded), \
+                        patch.object(exceptions, 'apply', partial(exceptions.apply, now=NOW)), \
                         patch.dict('sys.modules', yaml=type('yaml', (), {'safe_load': staticmethod(json.loads)})):
                     findings = source.scan_pnpm(root, work)[0]
                 # The audit itself is unchanged: full lockfile, no production-only or ignore flags.
