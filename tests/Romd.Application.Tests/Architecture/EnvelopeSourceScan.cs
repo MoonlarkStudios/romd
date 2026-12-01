@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Romd.Hosting.IntegrationTests.Hosting;
+namespace Romd.Application.Tests.Architecture;
 
 /// <summary>
 ///     Finds endpoint code that builds an error body outside the shared envelope helpers

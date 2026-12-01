@@ -745,6 +745,8 @@ public static class DependencyInjection
     public static IServiceCollection AddRomdExportExecution(this IServiceCollection services)
     {
         services.AddScoped<ExportArtifactCleanupJob>();
+        // The worker registers no readiness checks, yet an export leaves the volume the same free-space floor they report on.
+        services.TryAddSingleton(new ReadinessOptions());
         services.AddScoped<IJobExecutor<ExportJob>, ExportJobExecutor>();
 
         return services;
