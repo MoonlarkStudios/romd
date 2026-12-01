@@ -11,7 +11,7 @@ using Romd.Contracts.Management.Models.Media;
 using Shouldly;
 using Xunit;
 
-namespace Romd.Hosting.IntegrationTests.Hosting;
+namespace Romd.Application.Tests.Architecture;
 
 public sealed class Int64ContractPolicyTests
 {

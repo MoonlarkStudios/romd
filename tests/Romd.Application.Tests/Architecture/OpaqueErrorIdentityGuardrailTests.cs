@@ -7,7 +7,7 @@ using Romd.Consumer.Application.Browse;
 using Shouldly;
 using Xunit;
 
-namespace Romd.Hosting.IntegrationTests.Hosting;
+namespace Romd.Application.Tests.Architecture;
 
 /// <summary>Public error factories must not accept database identities that can leak into error text.</summary>
 public sealed class OpaqueErrorIdentityGuardrailTests

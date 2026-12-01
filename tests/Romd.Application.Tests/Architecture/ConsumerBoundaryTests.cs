@@ -11,9 +11,9 @@ using Romd.Consumer.Application.Libraries;
 using Romd.Consumer.Application.Vfs;
 using Shouldly;
 using Xunit;
-using static Romd.Hosting.IntegrationTests.Infrastructure.RepositoryPaths;
+using static Romd.Application.Tests.Architecture.RepositoryPaths;
 
-namespace Romd.Hosting.IntegrationTests.Hosting;
+namespace Romd.Application.Tests.Architecture;
 
 public sealed class ConsumerBoundaryTests
 {
