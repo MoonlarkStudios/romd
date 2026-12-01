@@ -5,11 +5,12 @@ using Romd.Application.Common.Concurrency;
 namespace Romd.Persistence;
 
 /// <summary>
-///     Transaction-scoped PostgreSQL advisory lock shared by every catalog-topology writer
-///     (DAT delete/activation, title moves, derivation, and source-link writers). Row locks cannot
-///     serialize writers that touch different tables; one advisory key can. Consumers that write
-///     against the current topology take it in shared mode. A pending replacement ingest holds the
-///     <see cref="DatSourceLock" /> instead and never waits here. The caller-owned transaction releases it.
+///     Transaction-scoped PostgreSQL advisory lock shared by the catalog-topology writers that delete or
+///     regroup (DAT delete/activation, source status, lifecycle and subscription changes, title merges,
+///     catalog rebuilds, and disc-set and layout decisions). Row locks cannot serialize writers that touch
+///     different tables; one advisory key can. Consumers that write against the current topology take it in
+///     shared mode. Ingest derivation and game moves do not take it, and a pending replacement ingest holds
+///     the <see cref="DatSourceLock" /> instead. The caller-owned transaction releases it.
 /// </summary>
 public static class CatalogTopologyFence
 {

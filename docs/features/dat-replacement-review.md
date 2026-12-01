@@ -102,10 +102,13 @@ replacement uses the existing durable job/dispatch contract; its `ExistingDatId`
 is the persisted baseline version. Pending ingestion and activation each reject
 a different active version, including a change while queued. Pending ingestion
 holds the DAT source lock from that check to its commit and never takes the
-catalog topology fence, so consumer writes, merges and rebuilds don't wait
-behind it. While it runs, a lifecycle action or status change on the same source
-answers busy at once; if another change already holds the source, the ingest
-attempt fails and the job retries. Activation takes the fence.
+catalog topology fence, so consumer writes, merges and rebuilds don't wait on
+the fence behind it. A merge that absorbs a title the ingest has linked a game
+to answers busy until the ingest commits. While the ingest runs, a lifecycle
+action or status change on the same source answers busy at once. If another
+change already holds the source, the ingest writes nothing and the job waits one
+to two minutes for the source before it tries again; that wait does not spend
+the job's retry budget. Activation takes the fence.
 A replay of an already-active candidate remains a no-op.
 Pending ingestion marks the routed platform's catalog Dirty without rebuilding
 it. After activation commits, the job runs its own rebuild of each platform that

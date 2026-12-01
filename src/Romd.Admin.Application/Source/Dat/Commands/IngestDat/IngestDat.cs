@@ -235,9 +235,11 @@ public sealed class IngestDatCommandHandler : ICommandHandler<IngestDatCommand, 
                 {
                     if (command.ExpectedActiveDatId is int expectedActiveId)
                     {
-                        // The source lock, not the topology fence, keeps the reviewed baseline to this
-                        // commit: a pending version is additive, and consumers and merges must not queue
-                        // behind its game stream. Activation rechecks the baseline under the fence.
+                        // The source lock, not the topology fence, keeps checks, status changes and
+                        // lifecycle actions off the source to this commit: consumers and merges must
+                        // not queue behind the game stream. Derivation below still links and unlinks
+                        // live entries, as a fresh upload does. Activation rechecks the baseline under
+                        // the fence.
                         if (!await _repository.TryAcquireSourceLockAsync(command.ReplacesDatSourceId!.Value, ct))
                         {
                             rejected = true;

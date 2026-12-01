@@ -594,10 +594,11 @@ public sealed class DatRepository : IDatRepository, ITitleSourceAssignmentStore
                 "DAT mutation write-lock acquisition requires a caller-owned transaction.");
         }
 
-        // One transaction-scoped advisory lock serializes every catalog-topology writer
-        // (DAT delete/activation, title moves, derivation, and source-link writers) so the
-        // read-before-delete state derived after this call is exactly the state the mutation
-        // consumes. PostgreSQL row locks cannot provide that boundary across tables.
+        // One transaction-scoped advisory lock serializes the catalog-topology writers that take
+        // it (DAT delete/activation, source status, lifecycle and subscription changes, title
+        // merges, catalog rebuilds, and disc-set and layout decisions), so read-before-delete
+        // state derived after this call is not changed by them. PostgreSQL row locks cannot
+        // provide that boundary across tables. Ingest derivation and game moves do not take it.
         await CatalogTopologyFence.AcquireAsync(_context, cancellationToken);
     }
 
