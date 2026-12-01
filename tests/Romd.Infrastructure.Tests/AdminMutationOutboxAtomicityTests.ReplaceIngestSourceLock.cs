@@ -192,6 +192,58 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         (await merged.Titles.AnyAsync(title => title.Id == 101)).ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task ReplaceIngest_PausedInItsGameStream_SamePlatformRebuildCommitsAndTheIngestStillLeavesThePlatformDirty()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await SeedCatalogMutationGraphAsync(database.Context, routed: true);
+        await SeedFileAsync(database.Context, fileId: 51, createdAt: DateTimeOffset.UtcNow);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var ingestContext = database.CreateReadContext();
+        var ingest = await StartReplaceIngestPausedInItsGameStreamAsync(
+            ingestContext, release.Task, limit.Token, FullDerivationBatch("Source Title"));
+        try
+        {
+            (await RealProjection(database).RebuildPlatformAsync(10, limit.Token)).ShouldBeTrue();
+            await using var rebuilt = database.CreateReadContext();
+            (await rebuilt.Platforms.SingleAsync(platform => platform.Id == 10)).CatalogRebuildState
+                .ShouldBe(CatalogRebuildState.Clean);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await Task.WhenAny(ingest);
+        }
+
+        (await ingest).IsError.ShouldBeFalse();
+        await using var read = database.CreateReadContext();
+        (await read.Platforms.SingleAsync(platform => platform.Id == 10)).CatalogRebuildState
+            .ShouldBe(CatalogRebuildState.Dirty);
+    }
+
+    [Fact]
+    public async Task ReplaceIngest_RedeliveredAfterItsCommitWhileTheSourceLockIsHeld_ReturnsThePendingVersion()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await SeedPlatformFileAndDatAsync(database.Context, datId: 7, fileId: 17, platformId: 10);
+        await SeedFileAsync(database.Context, fileId: 51, createdAt: DateTimeOffset.UtcNow);
+        int sourceId = (await database.Context.DatSources.AsNoTracking().SingleAsync()).Id;
+        await SeedVersionAsync(
+            database.Context, datId: 8, fileId: 51, sourceId, platformId: 10,
+            lifecycle: DatFileLifecycle.PendingActivation);
+        await using var holder = database.CreateReadContext();
+        await using var held = await holder.Database.BeginTransactionAsync();
+        (await DatSourceLock.TryAcquireAsync(holder, sourceId, CancellationToken.None)).ShouldBeTrue();
+
+        var result = await NewReplaceIngestHandler(database, database.UnitOfWork, storedFileId: 51)
+            .HandleAsync(IngestDatCommand.Create(new MemoryStream([1]), "redelivered.dat", platformId: 10,
+                replacesDatSourceId: sourceId, expectedActiveDatId: 7).Value);
+
+        result.IsError.ShouldBeFalse();
+        result.Value.DatFile.Id.ShouldBe(8);
+    }
+
     /// <summary>Replaces the mutation graph's source 21, reviewed against its active DAT 7.</summary>
     private static IngestDatCommand ReplaceMutationDatCommand() => IngestDatCommand.Create(
         new MemoryStream([1]), "replacement.dat", platformId: 10, replacesDatSourceId: 21, expectedActiveDatId: 7).Value;
