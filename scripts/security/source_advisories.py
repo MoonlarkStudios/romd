@@ -5,9 +5,17 @@ Arbitrary diagnostics, environment, registry credentials and absolute checkout
 paths are excluded from normalized results. The Go reader's VEX and Trivy report
 are retained separately. Errors fail closed; final release digest scanning remains
 a separate gate.
+
+Every blocking advisory fails the run, except on a pull request. There
+ROMD_ADVISORY_BASE names the base revision, and an advisory that also blocks on
+that revision is reported without failing: the pull request did not add it, and
+the runs for main, the daily schedule and a release still fail on it. The base
+is judged by its own advisory exceptions, and a package the pull request newly
+ships is not the base's finding. A base that cannot be audited excuses nothing.
 """
 import argparse
 from collections import Counter
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from functools import partial
 import json
@@ -65,6 +73,27 @@ def advisory_url(value):
 def finding(ecosystem, scope, package, version, advisory, rating):
     return dict(ecosystem=ecosystem, scope=token(scope), package=token(package),
                 version=token(version), advisory=advisory_url(advisory), severity=severity(rating))
+
+
+def blocks(finding):
+    """Only the Go reader's VEX and a reviewed exception can stop a finding from blocking."""
+    return finding['severity'] in BLOCKED_SEVERITIES and finding.get('blocked', True)
+
+
+def identity(finding):
+    return tuple(finding[field] for field in ('ecosystem', 'scope', 'package', 'version', 'advisory'))
+
+
+def inherits(finding, base):
+    """Whether `finding` is the base's finding `base` and no more exposed than it was there."""
+    return identity(finding) == identity(base) and (
+        finding.get('reachability') in (None, 'development') or base.get('reachability') == 'production')
+
+
+def failure(error):
+    """A scanner error for the report: its type, and its text only when this module wrote it."""
+    return {'status': 'error', 'error': type(error).__name__,
+            **({'reason': str(error)} if isinstance(error, ScanError) else {})}
 
 
 def run(command, cwd, *, accepted=(0,), environment=None):
@@ -226,6 +255,15 @@ def npm_environment(work):
     return environment
 
 
+def reachability(lock, package, version):
+    """Whether something ROMD ships reaches the package, only development dependencies do, or the lockfile cannot say."""
+    try:
+        production, development = advisory_exceptions.pnpm_reachability(lock, package, version)
+    except ValueError:
+        return 'unproven'
+    return 'production' if production else 'development' if development else 'unproven'
+
+
 def scan_pnpm(root, work, now):
     # Use only the committed lockfile and neutral config. Workspace importers and
     # all resolved prod/dev/optional packages remain in the copied lockfile.
@@ -240,12 +278,16 @@ def scan_pnpm(root, work, now):
     findings = parse_pnpm(decode(result))
     require(result.returncode == int(bool(findings)), 'pnpm exit status contradicts advisory report')
     # Every package is still audited. A reviewed exception changes only whether its one finding blocks.
+    # The exceptions are the scanned revision's own: a pull request's base is judged by the base's file.
     import yaml
     try:
-        advisory_exceptions.apply(findings, yaml.safe_load((root / 'web/pnpm-lock.yaml').read_text()),
-                                  advisory_exceptions.load(), now)
+        lock = yaml.safe_load((root / 'web/pnpm-lock.yaml').read_text())
+        advisory_exceptions.apply(findings, lock,
+                                  advisory_exceptions.load(root / 'scripts/security/source-advisory-exceptions.json'), now)
     except ValueError as error:
         raise ScanError(str(error)) from error
+    for item in findings:
+        item['reachability'] = reachability(lock, item['package'], item['version'])
     return findings, {'lockfile': 'web/pnpm-lock.yaml', 'developmentAndOptionalDependencies': True}
 
 
@@ -467,7 +509,48 @@ def scan_go_reader(root, work):
     return findings, coverage
 
 
-def audit(root, output, scanners=None):
+SCAN_ERRORS = (ValueError, OSError, KeyError, TypeError, AttributeError)
+
+
+@contextmanager
+def base_checkout(root, revision):
+    """Yield a function that checks `revision` out on first use and returns that checkout.
+
+    Scanners list tracked files and build from the Dockerfile, so the base needs a real
+    worktree. It shares the audited tree's scanner cache: Trivy and its database load once.
+    """
+    with tempfile.TemporaryDirectory(prefix='romd-advisory-base-') as temporary:
+        directory = Path(temporary) / 'base'
+        ready = []
+
+        def checkout():
+            if not ready:
+                try:
+                    require(not directory.exists(), 'Earlier base checkout failed')
+                    commit = run(['git', 'rev-parse', '--verify', '--quiet', '--end-of-options',
+                                  revision + '^{commit}'], root).stdout.strip()
+                    run(['git', 'worktree', 'add', '--detach', directory, commit], root)
+                except ScanError as error:
+                    raise ScanError('Base revision could not be checked out') from error
+                shared = root / '.artifacts/source-security'
+                shared.mkdir(parents=True, exist_ok=True)
+                (directory / '.artifacts').mkdir(exist_ok=True)
+                (directory / '.artifacts/source-security').symlink_to(shared, target_is_directory=True)
+                ready.append(directory)
+            return directory
+
+        try:
+            yield checkout
+        finally:
+            # A worktree that outlives the run is left for `git worktree prune`; the audit's result stands.
+            if directory.exists():
+                with suppress(OSError, subprocess.TimeoutExpired):
+                    subprocess.run(['git', 'worktree', 'remove', '--force', str(directory)], cwd=root,
+                                   capture_output=True, timeout=120)
+
+
+def audit(root, output, scanners=None, base=None):
+    """Audit `root`. With `base`, a function returning the base revision's checkout, block only on what `root` adds."""
     blocked_severities = list(BLOCKED_SEVERITIES)
     # Read once: the report's timestamp is the moment its exceptions were judged.
     now = datetime.now(timezone.utc)
@@ -475,6 +558,7 @@ def audit(root, output, scanners=None):
                             'go-reader': scan_go_reader}
     report = {'schemaVersion': 1, 'checkedAt': now.isoformat(),
               'status': 'running', 'blockedSeverities': blocked_severities,
+              'comparison': 'pull-request' if base else 'none',
               'ecosystems': {name: {'status': 'not-run'} for name in scanners}}
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + '\n')
@@ -487,17 +571,36 @@ def audit(root, output, scanners=None):
                 findings, coverage = scanner(root, work)
                 unique = sorted({json.dumps(f, sort_keys=True) for f in findings})
                 findings = [json.loads(f) for f in unique]
-                # Only the Go reader's VEX and a reviewed exception can stop a finding from blocking.
-                blocked = sum(f['severity'] in blocked_severities and f.get('blocked', True) for f in findings)
+                blocking = [f for f in findings if blocks(f)]
+                compared, inherited = {}, []
+                if base and blocking:
+                    # Same scanner and policy, pointed at the base revision's inputs and its own exceptions.
+                    try:
+                        base_work = Path(temporary) / (name + '-base')
+                        base_work.mkdir(mode=0o700)
+                        known = [f for f in scanner(base(), base_work)[0] if blocks(f)]
+                        inherited = [f for f in blocking if any(inherits(f, b) for b in known)]
+                        compared = {'base': {'status': 'compared'}}
+                    except SCAN_ERRORS as error:
+                        compared = {'base': failure(error)}
+                        print(f'{name}: base revision could not be audited ({type(error).__name__}); '
+                              'every advisory blocks', flush=True)
+                for f in inherited:
+                    f['onBase'] = True
+                blocked = len(blocking) - len(inherited)
                 excepted = sum(f.get('exception', {}).get('status') == 'applied' for f in findings)
-                report['ecosystems'][name] = dict(status='failed' if blocked else 'passed',
-                                                  coverage=coverage, findings=findings, blocked=blocked)
+                report['ecosystems'][name] = dict(status='failed' if blocked else 'passed', coverage=coverage,
+                                                  findings=findings, blocked=blocked, **compared,
+                                                  **({'onBase': len(inherited)} if base else {}))
                 print(f'{name}: {len(findings)} advisories, {blocked} blocking'
+                      + (f', {len(inherited)} already on the base' if inherited else '')
                       + (f', {excepted} under a reviewed exception' if excepted else ''), flush=True)
-            except (ValueError, OSError, KeyError, TypeError, AttributeError) as error:
-                report['ecosystems'][name] = {'status': 'error', 'error': type(error).__name__}
-                if isinstance(error, ScanError):
-                    report['ecosystems'][name]['reason'] = str(error)
+                annotation = '::warning::' if os.environ.get('GITHUB_ACTIONS') == 'true' else ''
+                for f in inherited:
+                    print(f'{annotation}{name}: {f["package"]} {f["version"]} {f["severity"]} {f["advisory"]} '
+                          'is already on the base and does not block this pull request', flush=True)
+            except SCAN_ERRORS as error:
+                report['ecosystems'][name] = failure(error)
                 print(f'{name}: scanner/coverage error ({type(error).__name__}); no clean result', flush=True)
             statuses = [r['status'] for r in report['ecosystems'].values()]
             report['status'] = ('failed' if any(s in ('failed', 'error') for s in statuses)
@@ -515,7 +618,15 @@ def main():
     for name in ('dotnet', 'node', 'pnpm'):
         actual = run([name, '--version'], ROOT).stdout.strip().removeprefix('v')
         require(actual == tools[name], 'Use the repository-pinned toolchain via mise exec')
-    return audit(ROOT, args.output)
+    revision = os.environ.get('ROMD_ADVISORY_BASE')
+    # Hosted, only a pull request has a base. A called workflow reports its caller's event.
+    if revision and os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('GITHUB_EVENT_NAME') != 'pull_request':
+        print('ROMD_ADVISORY_BASE ignored: this hosted run is not a pull_request, so every advisory blocks', flush=True)
+        revision = None
+    if not revision:
+        return audit(ROOT, args.output)
+    with base_checkout(ROOT, revision) as base:
+        return audit(ROOT, args.output, base=base)
 
 
 if __name__ == '__main__':

@@ -64,6 +64,18 @@ def policy_errors(text, name):
                 if not any(step.get('run') == expected and 'if' not in step
                            and step.get('continue-on-error', False) is False for step in job.get('steps', [])):
                     errors.append(f'{name}: executable registered source advisory route missing')
+                # The base comparison excuses advisories the base already has. Only a pull request may use it:
+                # the gate step sets it from the event, in the default shell, and no other env block names it.
+                base = {'ROMD_ADVISORY_BASE': "${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}"}
+                if ('ROMD_ADVISORY_BASE' in workflow.get('env', {}) or 'ROMD_ADVISORY_BASE' in job.get('env', {})
+                        or any((step.get('env') != base or 'shell' in step) if step.get('run') == expected
+                               else 'ROMD_ADVISORY_BASE' in step.get('env', {}) for step in job.get('steps', []))):
+                    errors.append(f'{name}: only a pull request run may compare advisories with its base')
+                # HEAD^1 is the base only on the event's own revision: a pull request's merge commit and its parents.
+                checkouts = [step.get('with') for step in job.get('steps', [])
+                             if step.get('uses', '').startswith('actions/checkout@')]
+                if checkouts != [{'persist-credentials': False, 'fetch-depth': 2}]:
+                    errors.append(f'{name}: the advisory job must check out the event revision with its first parent')
         for job_name, job in workflow.get('jobs', {}).items():
             runner = job.get('runs-on', [])
             if 'uses' not in job and 'runs-on' in job and runner not in ('ubuntu-24.04', ['ubuntu-24.04']):
