@@ -147,7 +147,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     }
 
     [Fact]
-    public async Task RecordAsync_RomDeletedWhileRecording_WaitsAndLeavesItOutInsteadOfFailing()
+    public async Task RecordAsync_OldMemberBeingDeleted_RollsBackOnlyTheContendedBatch()
     {
         await using var db = _database.CreateContext();
         await SeedRomsAsync(db, 2);
@@ -155,18 +155,26 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         await index.RecordAsync(FirstJob, [Archive("pack.zip", Recorded, true, ("pack/a.sfc", 1), ("pack/b.sfc", 2))], default);
         await using var deleter = _database.CreateContext();
         await using var deletion = await deleter.Database.BeginTransactionAsync();
-        await deleter.RomFiles.Where(rom => rom.Id == 1).ExecuteDeleteAsync();
+        await deleter.RomFiles.Where(rom => rom.Id == 2).ExecuteDeleteAsync();
 
-        // Recording the same members again touches the rows the delete cascaded to; the ROM lock comes first.
-        var recording = index.RecordAsync(SecondJob, [Archive("pack.zip", Recorded, true, ("pack/a.sfc", 1), ("pack/b.sfc", 2))], default);
-        await WaitForLockWaitersAsync(1, () => false);
-        recording.IsCompleted.ShouldBeFalse();
+        var rewritten = Fingerprint(inode: 9002);
+        // ROM 2 appears only in an old member. The first batch must still try to lock it before replacing members.
+        var sameBatch = Enumerable.Range(1, ImportSourceIndex.BatchSize - 1)
+            .Select(number => Loose($"game-{number}.sfc", Recorded, 1));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await index.RecordAsync(SecondJob,
+            [Archive("pack.zip", rewritten, true, ("pack/a.sfc", 1)), .. sameBatch, Loose("later.sfc", Recorded, 1)], deadline.Token);
+
+        var existing = await index.FindUnchangedAsync([new("/imports/pack.zip", Recorded), new("/imports/later.sfc", Recorded)], default);
+        ShouldBe(existing["/imports/pack.zip"], [new("pack/a.sfc", 1), new("pack/b.sfc", 2)], true, FirstJob);
+        ShouldBe(existing["/imports/later.sfc"], [ImportSourceMember.LooseFile(1)], true, SecondJob);
+        (await db.Set<ImportSourceEntryEntity>().CountAsync()).ShouldBe(2);
+        (await index.FindUnchangedAsync([new("/imports/pack.zip", rewritten)], default)).ShouldBeEmpty();
+
         await deletion.CommitAsync();
-        await recording;
 
-        (await db.Set<ImportSourceEntryEntity>().SingleAsync()).MemberCount.ShouldBe(2);
-        (await db.Set<ImportSourceEntryRomEntity>().SingleAsync()).RomId.ShouldBe(2);
-        (await index.FindUnchangedAsync([new("/imports/pack.zip", Recorded)], default)).ShouldBeEmpty();
+        (await index.FindUnchangedAsync([new("/imports/pack.zip", Recorded), new("/imports/later.sfc", Recorded)], default))
+            .Keys.ShouldBe(["/imports/later.sfc"]);
     }
 
     [Fact]
@@ -175,19 +183,25 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         await using var db = _database.CreateContext();
         await SeedRomsAsync(db, 2);
         var rewritten = Fingerprint(inode: 9002);
-        // Holding ROM 1 stops the first import in the middle of recording.
-        await using var holder = _database.CreateContext();
-        await using var held = await holder.Database.BeginTransactionAsync();
-        await holder.Database.ExecuteSqlRawAsync("""SELECT 1 FROM romd."Roms" WHERE "Id" = 1 FOR UPDATE""");
-        await using var firstDb = _database.CreateContext();
+        var pause = new PauseAfterEntryWrite();
+        await using var firstDb = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(pause)));
         await using var secondDb = _database.CreateContext();
-
-        var first = new ImportSourceIndex(firstDb).RecordAsync(FirstJob, [Loose("loose.sfc", Recorded, 1)], default);
-        await WaitForLockWaitersAsync(1, () => false);
-        var second = new ImportSourceIndex(secondDb).RecordAsync(SecondJob, [Loose("loose.sfc", rewritten, 2)], default);
-        await WaitForLockWaitersAsync(2, () => second.IsCompleted);
-        await held.CommitAsync();
-        await Task.WhenAll(first, second);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var first = new ImportSourceIndex(firstDb).RecordAsync(FirstJob, [Loose("loose.sfc", Recorded, 1)], deadline.Token);
+        Task? second = null;
+        try
+        {
+            // The first writer holds the source entry through its member writes.
+            await pause.EntryWritten.WaitAsync(deadline.Token);
+            second = new ImportSourceIndex(secondDb).RecordAsync(SecondJob, [Loose("loose.sfc", rewritten, 2)], deadline.Token);
+            await WaitForBlockedSourceWriteAsync(second, deadline.Token);
+            second.IsCompleted.ShouldBeFalse();
+        }
+        finally
+        {
+            pause.Release();
+            await (second is null ? first : Task.WhenAll(first, second));
+        }
 
         var entry = await db.Set<ImportSourceEntryEntity>().SingleAsync();
         var (kept, keptRom, replaced) = entry.JobId == FirstJob ? (Recorded, 1, rewritten) : (rewritten, 2, Recorded);
@@ -303,7 +317,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         commands.Writes[1].ShouldStartWith("SELECT 1 FROM romd.\"Roms\"");
         // The ROMs of the rows being replaced are locked too, not only the new ones.
         commands.Writes[1].ShouldContain("SELECT \"RomId\" FROM romd.\"ImportSourceEntryRoms\"");
-        commands.Writes[1].ShouldContain("ORDER BY \"Id\" FOR KEY SHARE");
+        commands.Writes[1].ShouldContain("ORDER BY \"Id\" FOR KEY SHARE NOWAIT");
         commands.Writes[2].ShouldStartWith("DELETE FROM romd.\"ImportSourceEntryRoms\"");
         commands.Writes[3].ShouldStartWith("INSERT INTO romd.\"ImportSourceEntryRoms\"");
     }
@@ -520,15 +534,17 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         match.JobId.ShouldBe(jobId);
     }
 
-    private async Task WaitForLockWaitersAsync(int waiters, Func<bool> finished)
+    private async Task WaitForBlockedSourceWriteAsync(Task writer, CancellationToken ct)
     {
         await using var observer = _database.CreateContext();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        while (!finished() && await observer.Database.SqlQueryRaw<int>("""
-                   SELECT count(*)::int AS "Value" FROM pg_stat_activity
-                   WHERE datname = current_database() AND wait_event_type = 'Lock'
-                   """).SingleAsync(timeout.Token) < waiters)
-            await Task.Delay(20, timeout.Token);
+        while (!writer.IsCompleted && !await observer.Database.SqlQueryRaw<bool>("""
+                   SELECT EXISTS (
+                       SELECT FROM pg_stat_activity
+                       WHERE datname = current_database() AND wait_event_type = 'Lock'
+                           AND query LIKE 'INSERT INTO romd."ImportSourceEntries"%'
+                   ) AS "Value"
+                   """).SingleAsync(ct))
+            await Task.Delay(20, ct);
     }
 
     private static async Task<string[]> TablesAsync(RomdDbContext db) => await db.Database.SqlQueryRaw<string>("""
@@ -556,6 +572,25 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     }
 
     private sealed record CapturedQuery(string Sql, NpgsqlParameter[] Parameters);
+
+    private sealed class PauseAfterEntryWrite : DbCommandInterceptor
+    {
+        private readonly TaskCompletionSource _entryWritten = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task EntryWritten => _entryWritten.Task;
+        public void Release() => _release.TrySetResult();
+
+        public override async ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
+            int result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.StartsWith("INSERT INTO romd.\"ImportSourceEntries\"", StringComparison.Ordinal))
+            {
+                _entryWritten.TrySetResult();
+                await _release.Task.WaitAsync(cancellationToken);
+            }
+            return result;
+        }
+    }
 
     private sealed class CommandLog : DbCommandInterceptor
     {

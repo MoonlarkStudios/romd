@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
+using OpenIddict.EntityFrameworkCore;
 using Romd.Admin.Application.Enrichment;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Catalog;
@@ -269,11 +270,23 @@ public sealed class PostgreSqlRolePrivilegeTests
         }
     }
 
-    [Fact]
-    public async Task ImportSourceIndex_WorkerOwnsIt_ApiRolesHoldNothing_AdminRomDeleteStillCascades()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImportSourceIndex_MigratedOrProvisioned_OnlyWorkerHasAccessAndAdminRomDeleteCascades(bool provision)
     {
         await using var postgres = await RomdPostgreSqlContainer.StartWithRomdRolesAsync();
-        await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
+        if (provision)
+            await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
+        else
+        {
+            // Observe privileges immediately after migration commits, before worker startup reapplies grants.
+            var options = new DbContextOptionsBuilder<RomdDbContext>();
+            PostgreSqlConfiguration.Configure(options, postgres.ProvisionerConnectionString);
+            options.UseOpenIddict();
+            await using var provisioner = new RomdDbContext(options.Options);
+            await provisioner.Database.MigrateAsync();
+        }
         string[] privileges = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"];
         foreach (string name in new[] { "ImportSourceEntries", "ImportSourceEntryRoms" })
         {

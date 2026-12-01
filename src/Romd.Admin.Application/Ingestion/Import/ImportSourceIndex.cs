@@ -111,9 +111,10 @@ public interface IImportSourceIndex
         IReadOnlyCollection<ImportSourceProbe> sources, CancellationToken ct);
 
     /// <summary>
-    ///     Replaces what the index holds for each source with this import's result. A member whose ROM no
-    ///     longer exists is left out, which keeps its source from matching. Imports that record the same
-    ///     source at once take turns, and the last one's result stands.
+    ///     Records each batch independently. A member whose ROM no longer exists is left out, which keeps
+    ///     its source from matching. If a batch cannot immediately lock a ROM it needs, the batch leaves
+    ///     its previous cache entries in place and recording continues with the next batch. Imports that
+    ///     record the same source at once take turns, and the last successful recording stands.
     /// </summary>
     Task RecordAsync(Guid jobId, IReadOnlyCollection<ImportSourceRecord> sources, CancellationToken ct);
 }

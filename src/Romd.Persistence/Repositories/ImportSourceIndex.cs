@@ -1,5 +1,6 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Hashing;
 using Romd.Persistence.Entities;
@@ -118,14 +119,22 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                     "ChangeTimeNanoseconds" = EXCLUDED."ChangeTimeNanoseconds", "MemberCount" = EXCLUDED."MemberCount",
                     "TrackingApplied" = EXCLUDED."TrackingApplied", "JobId" = EXCLUDED."JobId"
                 """, ct);
-            // The key-share lock keeps each ROM from being deleted until the transaction ends. It covers the
-            // ROMs of the rows about to be replaced as well as the new ones, and it is taken before any
-            // member row is touched, as a ROM delete locks the ROM before it cascades to them.
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                SELECT 1 FROM romd."Roms"
-                WHERE "Id" = ANY (ARRAY(SELECT "RomId" FROM romd."ImportSourceEntryRoms" WHERE "PathKey" = ANY({keys})) || {romIds})
-                ORDER BY "Id" FOR KEY SHARE
-                """, ct);
+            // Protect both old and new members before touching their rows, since a delete can cascade.
+            // A bulk delete can lock ROMs in a different order. If a required lock is busy, dispose the
+            // transaction to roll back this cache batch and release any locks taken before the conflict.
+            try
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    SELECT 1 FROM romd."Roms"
+                    WHERE "Id" = ANY (ARRAY(SELECT "RomId" FROM romd."ImportSourceEntryRoms" WHERE "PathKey" = ANY({keys})) || {romIds})
+                    ORDER BY "Id" FOR KEY SHARE NOWAIT
+                    """, ct);
+            }
+            catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.LockNotAvailable)
+            {
+                ct.ThrowIfCancellationRequested();
+                continue;
+            }
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 DELETE FROM romd."ImportSourceEntryRoms" WHERE "PathKey" = ANY({keys})
                 """, ct);

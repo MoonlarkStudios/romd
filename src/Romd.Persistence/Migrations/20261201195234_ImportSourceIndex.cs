@@ -67,6 +67,21 @@ namespace Romd.Persistence.Migrations
                 schema: "romd",
                 table: "ImportSourceEntryRoms",
                 column: "RomId");
+
+            // Remove inherited default grants in the same transaction that creates the tables.
+            // The worker's startup grant policy also reapplies these restrictions on later starts.
+            migrationBuilder.Sql("""
+                DO $import_source_index$
+                BEGIN
+                    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_admin') THEN
+                        REVOKE ALL PRIVILEGES ON romd."ImportSourceEntries", romd."ImportSourceEntryRoms" FROM romd_admin;
+                    END IF;
+                    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_consumer') THEN
+                        REVOKE ALL PRIVILEGES ON romd."ImportSourceEntries", romd."ImportSourceEntryRoms" FROM romd_consumer;
+                    END IF;
+                END
+                $import_source_index$;
+                """);
         }
 
         /// <inheritdoc />
