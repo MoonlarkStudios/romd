@@ -1,3 +1,4 @@
+using ErrorOr;
 using Romd.Application.Common.Content;
 
 namespace Romd.Admin.Application.Export;
@@ -11,8 +12,11 @@ public sealed record ExportArchiveEntry(int FileId, string Path, int? RomId = nu
 
 public interface IExportArchiveWriter
 {
-    Task WriteAsync(Stream destination, IReadOnlyList<ExportArchiveEntry> entries,
-        Func<ExportArchiveEntry, bool, Task>? onEntry = null, bool skipMissing = false,
+    /// <param name="onEntry">
+    ///     Runs after each entry with whether it was written. An error stops the archive before the next entry and is returned.
+    /// </param>
+    Task<ErrorOr<Success>> WriteAsync(Stream destination, IReadOnlyList<ExportArchiveEntry> entries,
+        Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>? onEntry = null, bool skipMissing = false,
         CancellationToken ct = default);
 }
 

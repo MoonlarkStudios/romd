@@ -1,4 +1,5 @@
 using System.IO.Abstractions;
+using ErrorOr;
 using Romd.Application.Common.Readiness;
 using Romd.Application.Common.ReferenceCatalog;
 using Romd.Application.Common.Systems;
@@ -163,10 +164,10 @@ public sealed class ExportJobExecutorFormatTests
                 .Returns([new ExportFileData(1, "Title", 1, "Platform", 7, 3, "game.iso")]);
             var writer = Substitute.For<IExportArchiveWriter>();
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
                 {
                     await call.ArgAt<Stream>(0).WriteAsync(new byte[] { 1, 2, 3 });
-                    await call.ArgAt<Func<ExportArchiveEntry, bool, Task>>(2)(
+                    return await call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>>(2)(
                         call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1).Single(), true);
                 });
             var options = Substitute.For<IRomdOptions>();
@@ -217,13 +218,13 @@ public sealed class ExportJobExecutorFormatTests
             var writer = Substitute.For<IExportArchiveWriter>();
             bool priorWasPresentAtWriter = false;
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
                 {
                     priorWasPresentAtWriter = File.Exists(prior);
                     await call.ArgAt<Stream>(0).WriteAsync(new byte[] { 1, 2, 3 });
                     if (failWriter)
                         throw new IOException("fixture writer failure");
-                    await call.ArgAt<Func<ExportArchiveEntry, bool, Task>>(2)(
+                    return await call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>>(2)(
                         call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1).Single(), true);
                 });
             var options = Substitute.For<IRomdOptions>();
@@ -312,15 +313,17 @@ public sealed class ExportJobExecutorFormatTests
             OriginalContent(8, 4, logical, 100));
             var writer = Substitute.For<IExportArchiveWriter>();
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>())
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>())
                 .Returns(async call =>
                 {
                     var entries = call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1);
                     entries.Count.ShouldBe(2);
                     entries.Single(entry => entry.RomId == 7).Target.ShouldNotBeNull().Format.ShouldBe(RomDeliveryFormat.Rvz);
                     entries.Single(entry => entry.RomId == 8).Target.ShouldNotBeNull().Format.ShouldBe(RomDeliveryFormat.Original);
+                    ErrorOr<Success> recorded = Result.Success;
                     foreach (var entry in entries)
-                        await call.ArgAt<Func<ExportArchiveEntry, bool, Task>>(2)(entry, entry.RomId != 7);
+                        recorded = await call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>>(2)(entry, entry.RomId != 7);
+                    return recorded;
                 });
             var options = Substitute.For<IRomdOptions>();
             options.DataDirectory.Returns(directory);
@@ -357,7 +360,7 @@ public sealed class ExportJobExecutorFormatTests
             SetCatalogContent(catalog, OriginalContent(7, 3, hash, 100));
             var writer = Substitute.For<IExportArchiveWriter>();
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, cancellation.Token).Returns(async call =>
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, cancellation.Token).Returns(async Task<ErrorOr<Success>> (call) =>
                 {
                     await call.ArgAt<Stream>(0).WriteAsync(new byte[] { 1, 2, 3 });
                     if (cancelled)
@@ -398,11 +401,11 @@ public sealed class ExportJobExecutorFormatTests
                 .Returns([new ExportFileData(1, "Title", 1, "Platform", 7, 3, "game.iso")]);
             var writer = Substitute.For<IExportArchiveWriter>();
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>())
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>())
                 .Returns(async call =>
                 {
                     await call.ArgAt<Stream>(0).WriteAsync(new byte[] { 1, 2, 3 });
-                    await call.ArgAt<Func<ExportArchiveEntry, bool, Task>>(2)(
+                    return await call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>>(2)(
                         call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1).Single(), true);
                 });
             var options = Substitute.For<IRomdOptions>();
@@ -431,7 +434,7 @@ public sealed class ExportJobExecutorFormatTests
             await writer.Received(1).WriteAsync(Arg.Any<Stream>(),
                 Arg.Is<IReadOnlyList<ExportArchiveEntry>>(entries => entries.Single().Path == "Platform/Title/game.rvz"
                     && entries.Single().Target!.Format == RomDeliveryFormat.Rvz && entries.Single().Target!.Sha256 == artifact),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, CancellationToken.None);
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, CancellationToken.None);
             File.ReadAllBytes(job.ExportPath.ShouldNotBeNull()).ShouldBe(new byte[] { 1, 2, 3 });
         }
         finally
@@ -528,6 +531,49 @@ public sealed class ExportJobExecutorFormatTests
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
     }
 
+    [Fact]
+    public async Task ExecuteAsync_PartialArchiveCannotBeDeletedAfterSpaceRunsOut_StillRecordsTheSpaceError()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        string directory = Path.Combine(Path.GetTempPath(), "romd-archive-undeletable-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var files = Substitute.For<IExportRepository>();
+            files.GetExportFilesAsync(Arg.Any<ExportScope>(), Arg.Any<CancellationToken>())
+                .Returns([new ExportFileData(1, "Title", 1, "Platform", 7, 3, "game.iso")]);
+            long available = long.MaxValue;
+            var reader = Substitute.For<IRomContentReader>();
+            reader.OpenAsync(Arg.Any<RomDeliveryTarget>(), Arg.Any<CancellationToken>(), Arg.Any<TimeSpan?>(), Arg.Any<RomReadDemand>())
+                .Returns(call =>
+                {
+                    // File.Delete refuses a directory, so the open archive's name is handed to one.
+                    string partial = Directory.GetFiles(Path.Combine(directory, "exports")).Single();
+                    File.Delete(partial);
+                    Directory.CreateDirectory(partial);
+                    available = 0;
+                    return new MemoryStream(new byte[call.ArgAt<RomDeliveryTarget>(0).SizeBytes]);
+                });
+            var options = Substitute.For<IRomdOptions>();
+            options.DataDirectory.Returns(directory);
+            var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow);
+            job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
+
+            await new ExportJobExecutor(files, new ExportArchiveWriter(Substitute.For<IFileStorageService>(), reader), options,
+                    Substitute.For<ILogger<ExportJobExecutor>>(), IdentityCatalog(), DeliveryPolicy, clock: TimeProvider.System,
+                    fileSystem: FreeSpace(() => available), readiness: new())
+                .ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
+
+            var error = job.Errors.ShouldHaveSingleItem();
+            error.Item.ShouldBe("archive");
+            error.Message.ShouldContain("0 bytes available");
+            job.ExportPath.ShouldBeNull();
+            job.Complete(completedAt: DateTimeOffset.UtcNow);
+            job.PhaseEnum.ShouldBe(ExportPhase.CompletedWithErrors);
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
     private static IFileSystem AmpleSpace() => FreeSpace(() => long.MaxValue);
 
     private static IFileSystem FreeSpace(Func<long> availableBytes)
@@ -574,10 +620,10 @@ public sealed class ExportJobExecutorFormatTests
             var writer = Substitute.For<IExportArchiveWriter>();
             IReadOnlyList<ExportArchiveEntry>? written = null;
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
                 {
                     written = call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1);
-                    await call.ArgAt<Func<ExportArchiveEntry, bool, Task>>(2)(written.Single(), true);
+                    return await call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>>(2)(written.Single(), true);
                 });
             var options = Substitute.For<IRomdOptions>();
             options.DataDirectory.Returns(directory);
@@ -665,10 +711,10 @@ public sealed class ExportJobExecutorFormatTests
             var writer = Substitute.For<IExportArchiveWriter>();
             IReadOnlyList<ExportArchiveEntry>? written = null;
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
                 {
                     written = call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1);
-                    await call.ArgAt<Func<ExportArchiveEntry, bool, Task>>(2)(written.Single(), true);
+                    return await call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>>(2)(written.Single(), true);
                 });
             var options = Substitute.For<IRomdOptions>();
             options.DataDirectory.Returns(directory);
@@ -722,10 +768,10 @@ public sealed class ExportJobExecutorFormatTests
             var writer = Substitute.For<IExportArchiveWriter>();
             IReadOnlyList<ExportArchiveEntry>? written = null;
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>()).Returns(call =>
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>()).Returns(call =>
                 {
                     written = call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1);
-                    return Task.CompletedTask;
+                    return Task.FromResult<ErrorOr<Success>>(Result.Success);
                 });
             var options = Substitute.For<IRomdOptions>();
             options.DataDirectory.Returns(directory);
@@ -765,11 +811,11 @@ public sealed class ExportJobExecutorFormatTests
             var writer = Substitute.For<IExportArchiveWriter>();
             IReadOnlyList<ExportArchiveEntry>? written = null;
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
                 {
                     written = call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1);
-                    await actualWriter.WriteAsync(call.ArgAt<Stream>(0), written,
-                        call.ArgAt<Func<ExportArchiveEntry, bool, Task>?>(2), true, call.ArgAt<CancellationToken>(4));
+                    return await actualWriter.WriteAsync(call.ArgAt<Stream>(0), written,
+                        call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(2), true, call.ArgAt<CancellationToken>(4));
                 });
             var options = Substitute.For<IRomdOptions>();
             options.DataDirectory.Returns(directory);

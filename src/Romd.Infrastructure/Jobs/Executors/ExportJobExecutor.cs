@@ -155,16 +155,22 @@ public sealed class ExportJobExecutor(
             }
             foreach (var missing in planned.Value.MissingEntries)
                 await RecordEntryAsync(missing, written: false);
-            async Task RecordArchivedEntryAsync(ExportArchiveEntry entry, bool written)
+            async Task<ErrorOr<Success>> RecordArchivedEntryAsync(ExportArchiveEntry entry, bool written)
             {
                 await RecordEntryAsync(entry, written);
                 remainingBytes -= ExportArchiveSize.BodyBytes(entry.Path, entry.Target!.SizeBytes);
-                if (RequireFreeSpace() is { IsError: true } exhausted)
-                    throw new ArchiveSpaceExhaustedException(exhausted.FirstError);
+                return RequireFreeSpace();
             }
+            ErrorOr<Success> archived;
             await using (var zipStream = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None))
             {
-                await archiveWriter.WriteAsync(zipStream, planned.Value.Entries, RecordArchivedEntryAsync, skipMissing: true, ct: ct);
+                archived = await archiveWriter.WriteAsync(zipStream, planned.Value.Entries, RecordArchivedEntryAsync, skipMissing: true, ct: ct);
+            }
+            if (archived.IsError)
+            {
+                DeletePartialArchive(zipPath);
+                await RecordArchiveErrorAsync(archived.FirstError);
+                return;
             }
 
             // Storing phase
@@ -176,31 +182,22 @@ public sealed class ExportJobExecutor(
                 "Export job {JobId}: completed. {Processed} files packaged, {Skipped} skipped",
                 job.Id, job.ProcessedFiles - job.SkippedFiles, job.SkippedFiles);
         }
-        catch (ArchiveSpaceExhaustedException exhausted)
-        {
-            File.Delete(zipPath);
-            await RecordArchiveErrorAsync(exhausted.Error);
-        }
         catch
         {
             // Clean up partial zip on failure
-            if (File.Exists(zipPath))
-            {
-                try
-                { File.Delete(zipPath); }
-                catch { /* best effort */ }
-            }
+            DeletePartialArchive(zipPath);
 
             throw;
         }
     }
 
-    /// <summary>
-    ///     Unwinds the archive writer from its per-entry callback, which has no other way to stop it. Never
-    ///     leaves <see cref="ExecuteAsync" />: the job records the error and completes without an artifact.
-    /// </summary>
-    private sealed class ArchiveSpaceExhaustedException(Error error) : Exception(error.Description)
+    private static void DeletePartialArchive(string zipPath)
     {
-        public Error Error { get; } = error;
+        if (File.Exists(zipPath))
+        {
+            try
+            { File.Delete(zipPath); }
+            catch { /* best effort */ }
+        }
     }
 }
