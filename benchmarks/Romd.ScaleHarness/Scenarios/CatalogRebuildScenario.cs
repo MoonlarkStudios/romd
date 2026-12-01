@@ -92,6 +92,9 @@ public sealed class CatalogRebuildScenario : IScenario
                 break;
         }
 
+        // WAL is server-wide: left as it is, this database's dead rows would have autovacuum writing into the next
+        // run's figures, whichever database that run uses.
+        await SettleServerAsync(runner, cancellationToken);
         return new ScenarioReport(Name, cases);
     }
 

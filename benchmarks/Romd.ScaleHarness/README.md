@@ -89,7 +89,10 @@ Reading the numbers:
 - WAL is server-wide. Before each case, outside the measurement, the scenario
   runs `VACUUM (ANALYZE)` on the whole database and then `CHECKPOINT`. With
   nothing left for autovacuum to do, it cannot write WAL inside the case, and
-  every case pays the same first-touch full-page images.
+  every case pays the same first-touch full-page images. It vacuums once more
+  after the last case, so the database a run leaves behind does not have
+  autovacuum writing into the next run's figures. Any other database on the
+  server with autovacuum work due still would.
 - A statement is counted at each terminator outside a quoted literal or
   identifier, a dollar-quoted body or a comment, so a hand-written
   multi-statement command counts the same on one line or many.
