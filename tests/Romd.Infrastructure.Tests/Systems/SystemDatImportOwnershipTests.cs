@@ -354,7 +354,7 @@ public sealed class SystemDatImportOwnershipTests : IDisposable
 
     private sealed class ObservedPreparation(IUploadWorkspacePreparation inner, ObservedWork work) : IUploadWorkspacePreparation
     {
-        public async Task<ErrorOr<IPreparedJobWorkspace>> PrepareAsync(JobWorkspaceInput input, Stream source,
+        public async Task<ErrorOr<IPreparedUpload>> PrepareAsync(JobWorkspaceInput input, Stream source,
             IJobWorkspaceLease lease, CancellationToken ct = default)
         {
             work.JobId = input.JobId;
