@@ -485,10 +485,11 @@ accurately display availability. No signing private keys belong on either host.
 The consumer has no catalog reader. Subscription next-check times and failure
 counts are persisted in the current fresh baseline.
 
-Same-platform catalog rebuilds hold the platform row lock before reading source
-state. A savepoint protects the installed projection while failure/cancellation
-status commits under that same lock. This prevents an older failed attempt from
-overwriting a newer successful rebuild; unrelated platforms keep separate locks.
+Catalog rebuilds take the global topology fence exclusively, then lock the
+platform row before reading source state. Rebuilds on different platforms also
+serialize on the fence. A savepoint protects the installed projection while
+failure or cancellation status commits under those locks. This prevents an
+older failed attempt from overwriting a newer successful rebuild.
 
 ### Account lifecycle
 

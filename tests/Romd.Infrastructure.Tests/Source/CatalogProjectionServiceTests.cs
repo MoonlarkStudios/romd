@@ -890,7 +890,7 @@ public sealed partial class CatalogProjectionServiceTests : IDisposable
         }
 
         using var cancellation = new CancellationTokenSource();
-        var interceptor = new CancelAfterCatalogFileDeleteInterceptor(cancellation);
+        var interceptor = new CancelAfterCatalogReleaseDeleteInterceptor(cancellation);
         using (var cancelingDb = CreateDb(interceptor))
         {
             await Should.ThrowAsync<OperationCanceledException>(
@@ -952,7 +952,12 @@ public sealed partial class CatalogProjectionServiceTests : IDisposable
         }
 
         using (var firstDb = CreateDb())
+        {
             (await CreateService(firstDb).RebuildPlatformAsync(PlatformId)).ShouldBeTrue();
+            // Move the claim to a new release so the rebuild actually removes the old region link.
+            await firstDb.DatRoms.Where(rom => rom.Id == 1)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(rom => rom.Sha1, NewSha1(0x12)));
+        }
         var gate = new RegionLinkInsertGate();
         using var rebuildDb = CreateDb(gate);
         await using var mergeDb = _connection.CreateContext();
@@ -961,7 +966,7 @@ public sealed partial class CatalogProjectionServiceTests : IDisposable
         await mergeDb.Database.ExecuteSqlRawAsync("SET deadlock_timeout = '1min'");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
-        // The rebuild has deleted the platform's region links and is about to link the release to the source again.
+        // The rebuild pruned the old release and is about to link the new release to the same source region.
         var rebuild = CreateService(rebuildDb).RebuildPlatformAsync(PlatformId, timeout.Token);
         await gate.Reached.WaitAsync(timeout.Token);
         var (merge, mergeWaited) = await _connection.StartWaitingForALockAsync(mergeDb,
@@ -977,6 +982,7 @@ public sealed partial class CatalogProjectionServiceTests : IDisposable
         platform.CatalogRebuildState.ShouldBe(CatalogRebuildState.Dirty);
         platform.CatalogRebuildError.ShouldBeNull();
         // The rebuild's deletion rolled back, so the merge moved the release's link to its target.
+        (await assertDb.CatalogReleases.Select(release => release.Fingerprint).SingleAsync()).ShouldBe($"sha1-v1:{NewSha1(0x11)}");
         (await assertDb.CatalogReleaseRegions.Select(link => link.RegionId).SingleAsync()).ShouldBe(target);
         (await assertDb.Regions.AnyAsync(row => row.Id == source)).ShouldBeFalse();
     }
@@ -1116,18 +1122,18 @@ public sealed partial class CatalogProjectionServiceTests : IDisposable
         }
     }
 
-    private sealed class CancelAfterCatalogFileDeleteInterceptor(
+    private sealed class CancelAfterCatalogReleaseDeleteInterceptor(
         CancellationTokenSource cancellation) : DbCommandInterceptor
     {
         private int _hasCanceled;
 
-        public override async ValueTask<int> NonQueryExecutedAsync(
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
             DbCommand command,
             CommandExecutedEventData eventData,
-            int result,
+            DbDataReader result,
             CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.StartsWith("DELETE FROM romd.\"CatalogReleaseFiles\"", StringComparison.Ordinal)
+            if (command.CommandText.Contains("DELETE FROM romd.\"CatalogReleases\"", StringComparison.Ordinal)
                 && Interlocked.Exchange(ref _hasCanceled, 1) == 0)
             {
                 await cancellation.CancelAsync();

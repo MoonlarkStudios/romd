@@ -105,8 +105,8 @@ public sealed class RomCdImportStore(RomdDbContext db, IMediaFactPublisher facts
         int[] files = graphs.Values.Select(graph => graph.FileId).Concat(graphs.Values.SelectMany(graph => graph.Descriptors).Select(row => row.FileId)).Distinct().Order().ToArray();
         await db.Database.ExecuteSqlRawAsync("""SELECT 1 FROM romd."Files" WHERE "Id"=ANY(@ids) ORDER BY "Id" FOR NO KEY UPDATE""",
             [new NpgsqlParameter("ids", files)], ct);
-        // Catalog projection replaces file rows and their bindings. Logical ownership still retains complete graphs.
-        // Expose those locked facts; Application chooses whether their physical parameters should be retained.
+        // A removed catalog file cascades to its binding. Logical ownership still retains complete graphs.
+        // Expose those locked facts so Application can decide whether to retain their physical parameters.
         var retained = graphs.Values.Where(graph => graph.Manifest is RomReconstructionManifest.CdTracks manifest &&
             graph.Outputs.Count == plan.Binding.Bins.Count && graph.Outputs.All(output => output.Selector is RomOutputSelector.Member selector &&
                 plan.Binding.Bins.Any(bin => bin.Requirement.Name == manifest.Members[selector.Ordinal].Path &&

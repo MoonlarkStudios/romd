@@ -128,8 +128,8 @@ public sealed class RebuildTimeline : DbCommandInterceptor, IDbTransactionInterc
     }
 
     /// <summary>
-    ///     Names a command by its leading verb and the first table it names. A natural-key diff that sends other
-    ///     statements for the release tables shows up under their verb; anything unrecognised is "other".
+    ///     Names a command by its leading verb and the first table it names, with a shared phase for
+    ///     array-backed child writes that apply several operations in one round trip.
     /// </summary>
     public static string Classify(string sql)
     {
@@ -151,7 +151,11 @@ public sealed class RebuildTimeline : DbCommandInterceptor, IDbTransactionInterc
         foreach (string child in ChildTables)
         {
             if (table.SequenceEqual(child))
+            {
+                if (sql.Contains("FROM unnest(", StringComparison.Ordinal))
+                    return "child-diff";
                 return $"child-{sql.AsSpan().TrimStart()[..6].ToString().ToLowerInvariant()}";
+            }
         }
 
         return "other";
