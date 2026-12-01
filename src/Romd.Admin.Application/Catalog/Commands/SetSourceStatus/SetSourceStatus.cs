@@ -126,6 +126,18 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
                 }
 
                 await _datRepository.AcquireMutationWriteLockAsync(command.DatId, token);
+                // A delete or status change that committed since the reads above is visible now.
+                var locked = await _sourceLifecycle.GetStatusAsync(catalogSourceId, token);
+                if (locked is null)
+                {
+                    return CatalogErrors.SourceNotFound();
+                }
+
+                if (locked == command.Status)
+                {
+                    return new SourceStatusResult(command.Status, Changed: false);
+                }
+
                 await _catalogProjection.RefreshCatalogSourcePayloadAsync(catalogSourceId, token);
                 await _sourceLifecycle.PreserveOwnedTitleIdentitiesAsync(catalogSourceId, token);
                 await _sourceLifecycle.SetStatusAsync(catalogSourceId, command.Status, token);
@@ -143,7 +155,7 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
 
                 return new SourceStatusResult(command.Status, Changed: true);
             }, _logger, ct);
-            if (result.IsError)
+            if (result.IsError || !result.Value.Changed)
             {
                 return result;
             }
