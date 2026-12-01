@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using ErrorOr;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -1069,13 +1070,15 @@ public sealed class MediaDeliveryCharacterizationTests(MediaDeliveryCharacteriza
     {
         public List<ExportArchiveEntry> Entries { get; } = [];
 
-        public async Task WriteAsync(Stream destination, IReadOnlyList<ExportArchiveEntry> entries,
-            Func<ExportArchiveEntry, bool, Task>? onEntry = null, bool skipMissing = false, CancellationToken ct = default)
+        public async Task<ErrorOr<Success>> WriteAsync(Stream destination, IReadOnlyList<ExportArchiveEntry> entries,
+            Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>? onEntry = null, bool skipMissing = false,
+            CancellationToken ct = default)
         {
             Entries.AddRange(entries);
             foreach (var entry in entries)
-                if (onEntry is not null)
-                    await onEntry(entry, true);
+                if (onEntry is not null && await onEntry(entry, true) is { IsError: true } stopped)
+                    return stopped.Errors;
+            return Result.Success;
         }
     }
 }

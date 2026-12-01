@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Romd.Application.Common.Configuration;
@@ -33,7 +34,7 @@ public sealed class ExportJobExecutorAuthorizationTests
             repository,
             Substitute.For<IExportArchiveWriter>(),
             Substitute.For<IRomdOptions>(),
-            Substitute.For<ILogger<ExportJobExecutor>>(), content, RomMediaPolicyComposition.CreateDeliveryPolicy(), clock: TimeProvider.System);
+            Substitute.For<ILogger<ExportJobExecutor>>(), content, RomMediaPolicyComposition.CreateDeliveryPolicy(), clock: TimeProvider.System, fileSystem: Substitute.For<IFileSystem>(), readiness: new());
         var job = Rehydrate(scopeKind, libraryId, generation);
         var context = new JobContext(null, _ => Task.CompletedTask, CancellationToken.None);
 

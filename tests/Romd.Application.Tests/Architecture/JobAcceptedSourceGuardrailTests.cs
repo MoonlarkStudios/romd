@@ -1,9 +1,9 @@
 using System.Text.RegularExpressions;
 using Shouldly;
 using Xunit;
-using static Romd.Hosting.IntegrationTests.Infrastructure.RepositoryPaths;
+using static Romd.Application.Tests.Architecture.RepositoryPaths;
 
-namespace Romd.Hosting.IntegrationTests.Hosting;
+namespace Romd.Application.Tests.Architecture;
 
 /// <summary>One producer for accepted work, with no legacy exceptions.</summary>
 public sealed class JobAcceptedSourceGuardrailTests

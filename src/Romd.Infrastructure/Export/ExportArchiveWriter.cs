@@ -1,3 +1,4 @@
+using ErrorOr;
 using Romd.Application.Common.Content;
 using System.IO.Compression;
 using Romd.Admin.Application.Export;
@@ -7,8 +8,8 @@ namespace Romd.Infrastructure.Export;
 
 public sealed class ExportArchiveWriter(IFileStorageService storage, IRomContentReader roms) : IExportArchiveWriter
 {
-    public async Task WriteAsync(Stream destination, IReadOnlyList<ExportArchiveEntry> entries,
-        Func<ExportArchiveEntry, bool, Task>? onEntry = null, bool skipMissing = false,
+    public async Task<ErrorOr<Success>> WriteAsync(Stream destination, IReadOnlyList<ExportArchiveEntry> entries,
+        Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>? onEntry = null, bool skipMissing = false,
         CancellationToken ct = default)
     {
         ExportArchivePaths.Validate(entries);
@@ -32,10 +33,11 @@ public sealed class ExportArchiveWriter(IFileStorageService storage, IRomContent
                     await source.CopyToAsync(output, ct);
                 }
                 await outputStream.FlushAsync(ct);
-                if (onEntry is not null)
-                    await onEntry(entry, source is not null);
+                if (onEntry is not null && await onEntry(entry, source is not null) is { IsError: true } stopped)
+                    return stopped.Errors;
             }
         }
         await outputStream.FlushAsync(ct);
+        return Result.Success;
     }
 }
