@@ -695,7 +695,7 @@ public sealed class PostgreSqlRolePrivilegeTests
             var requirements = await assessments.Requirements().ToListAsync();
             requirements.ShouldContain(x => x.Kind == EnrichmentRequirementKind.Identity && x.Subject == "igdb" && x.Cause == "Discover");
             requirements.ShouldContain(x => x.Kind == EnrichmentRequirementKind.Operation && x.SatisfiedBy == "Idle");
-            (await assessments.SummariesForCounts().ToListAsync()).ShouldHaveSingleItem().TitleId.ShouldBe(titleId);
+            (await assessments.WholeScopeSummaries().ToListAsync()).ShouldHaveSingleItem().TitleId.ShouldBe(titleId);
         }
 
         await using (var admin = RuntimeContext(postgres.AdminConnectionString))

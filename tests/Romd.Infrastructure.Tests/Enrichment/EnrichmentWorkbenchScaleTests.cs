@@ -164,7 +164,7 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
         await using (var command = new EnrichmentAssessmentQuery(db,
             db.Titles.Where(title => db.TrackedTitles.Any(tracked => tracked.TitleId == title.Id)),
             providers: new EnrichmentProviderAvailability(["igdb", "steamgriddb"], ["igdb", "steamgriddb"], []))
-            .Summaries().CreateDbCommand())
+            .WholeScopeSummaries().CreateDbCommand())
         {
             command.CommandText = "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + command.CommandText;
             await db.Database.OpenConnectionAsync();

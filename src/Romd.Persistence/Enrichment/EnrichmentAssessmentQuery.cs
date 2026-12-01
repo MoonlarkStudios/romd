@@ -14,13 +14,14 @@ public sealed class EnrichmentAssessmentQuery(RomdDbContext db, IQueryable<Title
 {
     public IQueryable<int> AutomaticTitleIds() => new EnrichmentAssessmentQuery(db,
         (scope ?? db.Titles).Where(x => db.TrackedTitles.Any(t => t.TitleId == x.Id)), options, providers)
-        .Summaries().Where(x => x.CanEnrichAutomatically).Select(x => x.TitleId);
+        .WholeScopeSummaries().Where(x => x.CanEnrichAutomatically).Select(x => x.TitleId);
 
+    /// <summary>For a scope a page bounds. A scope that can hold a whole catalog uses <see cref="WholeScopeSummaries"/>.</summary>
     public IQueryable<EnrichmentAssessmentSummary> Summaries() => Summaries(Requirements());
 
     // A facts plan cached for a page must not receive an entire catalog. Keep this in one
     // statement so all batches share its snapshot and the normal command deadline.
-    public IQueryable<EnrichmentAssessmentSummary> SummariesForCounts() => Summaries(RequirementsForCounts());
+    public IQueryable<EnrichmentAssessmentSummary> WholeScopeSummaries() => Summaries(WholeScopeRequirements());
 
     private static IQueryable<EnrichmentAssessmentSummary> Summaries(IQueryable<EnrichmentRequirement> requirements)
         => requirements.GroupBy(x => x.TitleId).Select(group => new EnrichmentAssessmentSummary
@@ -32,9 +33,10 @@ public sealed class EnrichmentAssessmentQuery(RomdDbContext db, IQueryable<Title
             HasOperationalBlocker = group.Count(x => x.State == EnrichmentRequirementState.Blocked) > 0
         });
 
+    /// <summary>For a scope a page bounds. A scope that can hold a whole catalog uses <see cref="WholeScopeRequirements"/>.</summary>
     public IQueryable<EnrichmentRequirement> Requirements() => Requirements(boundTitleArrays: false);
 
-    internal IQueryable<EnrichmentRequirement> RequirementsForCounts() => Requirements(boundTitleArrays: true);
+    internal IQueryable<EnrichmentRequirement> WholeScopeRequirements() => Requirements(boundTitleArrays: true);
 
     private IQueryable<EnrichmentRequirement> Requirements(bool boundTitleArrays)
     {
