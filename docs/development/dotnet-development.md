@@ -238,8 +238,12 @@ records the titles a deferred bulk enrichment run left unresolved. The additive
 representation references that media fact reads filter on. The
 `20261201000000_SetBasedProviderIdentityFingerprints` migration changes functions
 only: trust checks build the identity fingerprint only when they compare it, and
-requirement facts build a batch's fingerprints in one call. Current readiness is
-version 102.
+requirement facts build a batch's fingerprints in one call. The
+`20261202000000_TitleIdentityFingerprints` migration adds one stored fingerprint
+row per title and triggers on every fingerprint input that mark the affected rows
+stale. The fingerprint functions return a fresh stored value and compute from
+live facts otherwise; nothing writes a fresh value yet. Version 103 is left for
+a migration still in review. Current readiness is version 104.
 The SQL resources executed by the baseline are immutable and SHA-256 pinned by
 `FreshMediaBaselineResourceTests`;
 subsequent schema changes require a new migration. `RuntimeFactGrants.sql` is
