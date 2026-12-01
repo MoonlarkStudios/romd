@@ -160,6 +160,9 @@ public interface IDatRepository
     /// </summary>
     Task<int> GetCatalogSourceIdAsync(int datSourceId, CancellationToken cancellationToken = default);
 
+    /// <summary>Finds the catalog source for an anchor that may have been deleted.</summary>
+    Task<int?> FindCatalogSourceIdAsync(int datSourceId, CancellationToken cancellationToken = default);
+
     /// <summary>
     ///     Stages a batch of new games stitched to their catalog-owned source entries. Entry
     ///     identity comes from ITitleDerivationService assignments; this method never creates

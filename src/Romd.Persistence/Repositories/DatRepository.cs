@@ -467,13 +467,15 @@ public sealed class DatRepository : IDatRepository, ITitleSourceAssignmentStore
             .ExecuteDeleteAsync(cancellationToken);
     }
 
-    public async Task<int> GetCatalogSourceIdAsync(int datSourceId, CancellationToken cancellationToken = default)
-    {
-        return await _context.DatSources
+    public async Task<int> GetCatalogSourceIdAsync(int datSourceId, CancellationToken cancellationToken = default) =>
+        await FindCatalogSourceIdAsync(datSourceId, cancellationToken) ??
+        throw new InvalidOperationException($"DAT source {datSourceId} does not exist.");
+
+    public Task<int?> FindCatalogSourceIdAsync(int datSourceId, CancellationToken cancellationToken = default) =>
+        _context.DatSources
             .Where(s => s.Id == datSourceId)
-            .Select(s => s.CatalogSourceId)
-            .SingleAsync(cancellationToken);
-    }
+            .Select(s => (int?)s.CatalogSourceId)
+            .SingleOrDefaultAsync(cancellationToken);
 
     public Task<IStagedDatGameBatch> AddGamesBatchStagedAsync(
         IReadOnlyList<DatGameWithEntry> games,

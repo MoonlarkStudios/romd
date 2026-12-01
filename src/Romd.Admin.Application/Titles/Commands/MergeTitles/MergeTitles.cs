@@ -144,8 +144,8 @@ public sealed class MergeTitlesCommandHandler : ICommandHandler<MergeTitlesComma
         }
         catch (Exception error) when (_unitOfWork.ConflictOf(error) is TransactionConflict.LockTimeout)
         {
-            // A running catalog update outlasted the merge's bounded fence wait, or an import in progress has
-            // linked a game to the source title; nothing was written.
+            // A catalog update outlasted the bounded fence wait, or a concurrent write is holding
+            // the source title or one of its links.
             return CatalogErrors.CatalogBusy(_clock.GetUtcNow().Add(CatalogTopologyBusyException.RetryDelay));
         }
         catch (PersistenceConflictException)

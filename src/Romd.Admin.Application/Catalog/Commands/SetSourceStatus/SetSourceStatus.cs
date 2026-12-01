@@ -103,7 +103,10 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
                 return CatalogErrors.DatNotFound();
             }
 
-            int catalogSourceId = await _datRepository.GetCatalogSourceIdAsync(existing.DatSourceId, ct);
+            if (await _datRepository.FindCatalogSourceIdAsync(existing.DatSourceId, ct) is not int catalogSourceId)
+            {
+                return CatalogErrors.SourceNotFound();
+            }
 
             var current = await _sourceLifecycle.GetStatusAsync(catalogSourceId, ct);
             if (current is null)

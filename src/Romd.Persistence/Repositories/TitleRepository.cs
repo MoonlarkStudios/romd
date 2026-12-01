@@ -365,14 +365,16 @@ public sealed partial class TitleRepository
     {
         RequireTransaction();
         await CatalogTopologyFence.AcquireAsync(_context, CatalogTopologyFence.RequestWaitLimit, cancellationToken);
-        await LockAbsorbedTitleAsync(source.Id, cancellationToken);
-        // The absorbed source state must still be current. Lock in ID order, as artwork merge does,
-        // so opposing merges cannot deadlock on the two title rows.
+        // The absorbed source state must still be current. Lock in the same ID order as game
+        // moves, including the exclusive lock that protects new links to the absorbed title.
         foreach (var snapshot in new[] { source, target }.OrderBy(snapshot => snapshot.Id))
         {
+            if (snapshot.Id == source.Id)
+                await LockAbsorbedTitleAsync(snapshot.Id, cancellationToken);
             await LockSnapshotAsync(snapshot, cancellationToken);
         }
 
+        await LockAbsorbedLinksAsync(source.Id, cancellationToken);
         await ApplyEnrichmentStagedAsync(target, cancellationToken);
     }
 
@@ -387,6 +389,17 @@ public sealed partial class TitleRepository
     private Task LockAbsorbedTitleAsync(int titleId, CancellationToken cancellationToken) =>
         _context.Database.ExecuteSqlAsync(
             $"""SELECT 1 FROM romd."Titles" WHERE "Id" = {titleId} FOR UPDATE NOWAIT""", cancellationToken);
+
+    /// <summary>
+    ///     A BIOS unlink can hold a link row without locking its parent title. Lock the links before reading
+    ///     the assignments so a merge either moves a link that still exists or leaves it to the ingest.
+    /// </summary>
+    private Task LockAbsorbedLinksAsync(int titleId, CancellationToken cancellationToken) =>
+        _context.Database.ExecuteSqlAsync(
+            $"""
+            SELECT 1 FROM romd."TitleSourceLinks" WHERE "TitleId" = {titleId}
+            ORDER BY "SourceEntryId" FOR UPDATE NOWAIT
+            """, cancellationToken);
 
     public async Task<IReadOnlyList<string>> GetUnlinkedProvidersAsync(int titleId,
         CancellationToken cancellationToken = default) =>

@@ -23,7 +23,16 @@ public sealed class ApplyDatSourceLifecycleCommandHandler(IDatRepository dats, I
     {
         if (!DatSourceLifecycleIntent.IsValid(command.Action))
             return DatSourceLifecycleIntent.InvalidAction();
-        return await unitOfWork.ExecuteInTransactionAsync<Success>(async token =>
+        try
+        {
+            return await unitOfWork.ExecuteInTransactionAsync<Success>(ApplyAsync, logger, ct);
+        }
+        catch (Exception error) when (unitOfWork.ConflictOf(error) is TransactionConflict.LockTimeout)
+        {
+            return DatSourceLifecycleIntent.Busy();
+        }
+
+        async Task<ErrorOr<Success>> ApplyAsync(CancellationToken token)
         {
             var dat = await dats.GetByIdAsync(command.DatId, token);
             if (dat is null)
@@ -38,6 +47,8 @@ public sealed class ApplyDatSourceLifecycleCommandHandler(IDatRepository dats, I
             dat = await dats.GetByIdAsync(command.DatId, token);
             if (dat is null)
                 return DatSourceLifecycleIntent.Missing();
+            // Another source's replacement can hold a link to the same title. A conflicting title lock
+            // answers Busy so this request does not hold the topology fence while that ingest runs.
             await source.LockAffectedTitlesAsync(dat.DatSourceId, token);
             var impact = await source.ReadImpactAsync(command.DatId, dat.DatSourceId, dat.Name, command.Action, token);
             if (impact.Busy)
@@ -71,6 +82,6 @@ public sealed class ApplyDatSourceLifecycleCommandHandler(IDatRepository dats, I
             await outbox.EnqueueAsync(AdminRealtimeEventTypes.HealthStatsChanged, token);
             await outbox.EnqueueAsync(AdminRealtimeEventTypes.StorageStatsChanged, token);
             return Result.Success;
-        }, logger, ct);
+        }
     }
 }

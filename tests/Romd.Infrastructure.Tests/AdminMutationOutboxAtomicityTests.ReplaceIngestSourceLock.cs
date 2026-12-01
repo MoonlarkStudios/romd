@@ -14,6 +14,7 @@ using Romd.Infrastructure.Catalog;
 using Romd.Infrastructure.Tests.Helpers;
 using Romd.Persistence;
 using Romd.Persistence.Catalog;
+using Romd.Persistence.Entities;
 using Romd.Persistence.Repositories;
 using Shouldly;
 using Xunit;
@@ -193,6 +194,136 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     }
 
     [Fact]
+    public async Task MergeTitles_GameUnlinkedAsBiosByAPausedReplaceIngest_IsRefusedAndCannotRestoreTheLink()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await SeedCatalogMutationGraphAsync(database.Context, routed: true);
+        await SeedFileAsync(database.Context, fileId: 51, createdAt: DateTimeOffset.UtcNow);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var ingestContext = database.CreateReadContext();
+        var ingest = await StartReplaceIngestPausedInItsGameStreamAsync(
+            ingestContext, release.Task, limit.Token, FullDerivationBatch("Source Game"), firstGameIsBios: true);
+        try
+        {
+            (await LinkedTitleIdAsync(ingestContext, "Source Game")).ShouldBeNull();
+            using var atOnce = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+            atOnce.CancelAfter(TimeSpan.FromSeconds(5));
+
+            var result = await NewMergeHandler(database, database.UnitOfWork)
+                .HandleAsync(await MergeCommandAsync(database.Context, 101, 202), atOnce.Token);
+
+            result.FirstError.Code.ShouldBe("Catalog.Busy");
+        }
+        finally
+        {
+            release.TrySetResult();
+            await Task.WhenAny(ingest);
+        }
+
+        (await ingest).IsError.ShouldBeFalse();
+        var retried = await NewMergeHandler(database, database.UnitOfWork)
+            .HandleAsync(await MergeCommandAsync(database.Context, 101, 202), limit.Token);
+        retried.IsError.ShouldBeFalse();
+        await using var read = database.CreateReadContext();
+        (await LinkedTitleIdAsync(read, "Source Game")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task MergeTitles_AbsorbedTitleHasHigherId_LeavesItAvailableWhileWaitingForTheLowerTitle()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await SeedCatalogMutationGraphAsync(database.Context, routed: true);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = limit.Token;
+        await using var move = database.CreateReadContext();
+        await using var moveTransaction = await move.Database.BeginTransactionAsync(ct);
+        (await new TitleRepository(move).LockAsync(101, ct)).ShouldBeTrue();
+        await using var merge = database.CreateReadContext();
+        await using var mergeTransaction = await merge.Database.BeginTransactionAsync(ct);
+        int mergePid = await merge.Database.SqlQueryRaw<int>("""SELECT pg_backend_pid() AS "Value" """).SingleAsync(ct);
+        var repository = new TitleRepository(merge);
+        var target = (await repository.GetAggregateAsync(101, ct)).ShouldNotBeNull();
+        var source = (await repository.GetAggregateAsync(202, ct)).ShouldNotBeNull();
+
+        var staged = repository.ApplyMergeStagedAsync(target, source, ct);
+        try
+        {
+            await using var observer = database.CreateReadContext();
+            while (!staged.IsCompleted && !await observer.Database.SqlQuery<bool>(
+                       $"SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = {mergePid} AND NOT granted) AS \"Value\"")
+                       .SingleAsync(ct))
+                await Task.Delay(10, ct);
+            staged.IsCompleted.ShouldBeFalse();
+
+            // The move owns the low title and can still take the high title while the merge waits.
+            await move.Database.ExecuteSqlRawAsync(
+                """SELECT 1 FROM romd."Titles" WHERE "Id" = 202 FOR NO KEY UPDATE NOWAIT""", ct);
+        }
+        finally
+        {
+            await moveTransaction.RollbackAsync(CancellationToken.None);
+            await staged;
+        }
+    }
+
+    [Fact]
+    public async Task ApplySourceLifecycle_AnotherSourceHasAnOpenLinkToTheSameTitle_ReturnsBusyAndReleasesTheFence()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var context = database.Context;
+        await SeedCatalogMutationGraphAsync(context, routed: true);
+        var now = DateTimeOffset.UtcNow;
+        await SeedFileAsync(context, fileId: 51, createdAt: now);
+        await SeedFileAsync(context, fileId: 52, createdAt: now);
+        context.CatalogSources.Add(new CatalogSourceEntity { Id = 24, Kind = "Dat", Status = "Active", CreatedAt = now });
+        context.DatSources.Add(new DatSourceEntity { Id = 25, CatalogSourceId = 24, CreatedAt = now });
+        await SeedVersionAsync(context, datId: 9, fileId: 52, sourceId: 25, platformId: 10, lifecycle: DatFileLifecycle.Active);
+        context.SourceEntries.Add(new SourceEntryEntity
+        {
+            Id = 31,
+            CatalogSourceId = 24,
+            PlatformId = 10,
+            EntryKey = "Other Source Game",
+            Name = "Other Source Game",
+            CreatedAt = now
+        });
+        context.DatGames.Add(new DatGameEntity { Id = 41, DatFileId = 9, SourceEntryId = 31, Name = "Other Source Game", CreatedAt = now });
+        context.TitleSourceLinks.Add(new TitleSourceLinkEntity { SourceEntryId = 31, TitleId = 101, CreatedAt = now });
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var ingestContext = database.CreateReadContext();
+        var ingest = await StartReplaceIngestPausedInItsGameStreamAsync(
+            ingestContext, release.Task, limit.Token, FullDerivationBatch("Source Title"));
+        try
+        {
+            var lifecycle = new ApplyDatSourceLifecycleCommandHandler(
+                new DatRepository(context, TimeProvider.System), SourceLocks(database), new SourceLifecycleStore(context),
+                Substitute.For<ITitleOrphanCleanup>(), RealProjection(database), new LibraryRepository(context),
+                database.Outbox, database.UnitOfWork, NullLogger<ApplyDatSourceLifecycleCommandHandler>.Instance);
+            using var atOnce = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+            atOnce.CancelAfter(TimeSpan.FromSeconds(5));
+
+            var result = await lifecycle.HandleAsync(new ApplyDatSourceLifecycleCommand(9, "Delete", "unreviewed"), atOnce.Token);
+
+            result.FirstError.Code.ShouldBe("SourceLifecycle.Busy");
+            await using var consumer = database.CreateReadContext();
+            await using var transaction = await consumer.Database.BeginTransactionAsync(atOnce.Token);
+            await CatalogTopologyFence.AcquireSharedAsync(consumer, TimeSpan.FromSeconds(1), atOnce.Token);
+            (await consumer.DatFiles.AnyAsync(dat => dat.Id == 9, atOnce.Token)).ShouldBeTrue();
+        }
+        finally
+        {
+            release.TrySetResult();
+            await Task.WhenAny(ingest);
+        }
+
+        (await ingest).IsError.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task ReplaceIngest_PausedInItsGameStream_SamePlatformRebuildCommitsAndTheIngestStillLeavesThePlatformDirty()
     {
         await using var database = await TestDatabase.CreateAsync();
@@ -267,11 +398,12 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     ///     open until <paramref name="release" /> completes.
     /// </summary>
     private static async Task<Task<ErrorOr<DatIngestResult>>> StartReplaceIngestPausedInItsGameStreamAsync(
-        RomdDbContext context, Task release, CancellationToken limit, IReadOnlyList<string>? gameNames = null)
+        RomdDbContext context, Task release, CancellationToken limit, IReadOnlyList<string>? gameNames = null,
+        bool firstGameIsBios = false)
     {
         var streaming = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var handler = NewReplaceIngestHandler(context, new EfUnitOfWork(context), storedFileId: 51,
-            games: datFileId => PausedDatGameStream(streaming, release.WaitAsync(limit), datFileId, gameNames ?? []));
+            games: datFileId => PausedDatGameStream(streaming, release.WaitAsync(limit), datFileId, gameNames ?? [], firstGameIsBios));
         var ingest = handler.HandleAsync(ReplaceMutationDatCommand(), limit);
         await Task.WhenAny(streaming.Task, ingest);
         streaming.Task.IsCompleted.ShouldBeTrue("the ingest ended before it read its game stream");
@@ -279,11 +411,11 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     }
 
     private static async IAsyncEnumerable<ErrorOr<DatGame>> PausedDatGameStream(
-        TaskCompletionSource streaming, Task release, int datFileId, IReadOnlyList<string> gameNames)
+        TaskCompletionSource streaming, Task release, int datFileId, IReadOnlyList<string> gameNames, bool firstGameIsBios)
     {
-        foreach (string name in gameNames)
+        for (int i = 0; i < gameNames.Count; i++)
         {
-            yield return DatGame.CreateNew(datFileId, name);
+            yield return DatGame.CreateNew(datFileId, gameNames[i], isBios: firstGameIsBios && i == 0);
         }
 
         streaming.SetResult();

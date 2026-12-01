@@ -31,7 +31,7 @@ public sealed partial class DatSourceManagement
                 JOIN romd."SourceEntries" e ON e."Id" = l."SourceEntryId"
                 JOIN romd."DatSources" s ON s."CatalogSourceId" = e."CatalogSourceId"
                 WHERE l."TitleId" = t."Id" AND s."Id" = {sourceId})
-            ORDER BY t."Id" FOR UPDATE OF t
+            ORDER BY t."Id" FOR UPDATE OF t NOWAIT
             """, ct);
     }
 

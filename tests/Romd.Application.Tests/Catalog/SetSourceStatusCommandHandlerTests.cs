@@ -262,6 +262,19 @@ public sealed class SetSourceStatusCommandHandlerTests
         await _transaction.DidNotReceive().CommitAsync(Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task HandleAsync_SourceDeletedAfterDatRead_ReportsMissingBeforeOpeningTransaction()
+    {
+        SetupExistingDat(currentStatus: CatalogSourceStatus.Active);
+        _datRepository.FindCatalogSourceIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns((int?)null);
+
+        var result = await CreateHandler().HandleAsync(Command(CatalogSourceStatus.Disabled));
+
+        result.FirstError.Type.ShouldBe(ErrorType.NotFound);
+        await _sourceLifecycle.DidNotReceiveWithAnyArgs().GetStatusAsync(default, default);
+        await _unitOfWork.DidNotReceiveWithAnyArgs().BeginTransactionAsync(default);
+    }
+
     private static SetSourceStatusCommand Command(CatalogSourceStatus status) =>
         SetSourceStatusCommand.Create(DatId, status.ToString()).Value;
 
@@ -269,7 +282,7 @@ public sealed class SetSourceStatusCommandHandlerTests
     {
         var datFile = DatFile.CreateNew("PSX", "PSX DAT", DatType.NoIntro, "psx.dat", fileId: 1, now: DateTimeOffset.UnixEpoch);
         _datRepository.GetByIdAsync(DatId, Arg.Any<CancellationToken>()).Returns(datFile);
-        _datRepository.GetCatalogSourceIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+        _datRepository.FindCatalogSourceIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(CatalogSourceId);
         _sourceLifecycle.GetStatusAsync(CatalogSourceId, Arg.Any<CancellationToken>())
             .Returns(currentStatus);
