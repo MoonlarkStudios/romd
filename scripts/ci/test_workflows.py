@@ -116,8 +116,14 @@ class WorkflowPolicyTests(unittest.TestCase):
                         text.replace('  dependencies:\n', '  dependencies:\n    continue-on-error: true\n'),
                         text.replace('  dependencies:\n', '  dependencies:\n    permissions: {contents: write}\n'),
                         text.replace('  dependencies:\n', '  duplicate-ci:\n    uses: ./.github/workflows/ci.yml\n  dependencies:\n'),
-                        text.replace('run: python3 scripts/validation/run.py', 'run: echo python3 scripts/validation/run.py')):
+                        text.replace('run: python3 scripts/validation/run.py', 'run: echo python3 scripts/validation/run.py'),
+                        # Only a pull request may compare against its base; main, the schedule and a release block on everything.
+                        text.replace("github.event_name == 'pull_request' && 'HEAD^1' || ''", "'HEAD^1'"),
+                        text.replace("github.event_name == 'pull_request' && 'HEAD^1'", "github.event_name != 'schedule' && 'HEAD^1'"),
+                        text.replace('      ROMD_CONTAINER_ENGINE: docker\n',
+                                     '      ROMD_CONTAINER_ENGINE: docker\n      ROMD_ADVISORY_BASE: HEAD^1\n')):
             with self.subTest(changed=changed):
+                self.assertNotEqual(text, changed)
                 self.assertTrue(policy_errors(changed, 'dependencies.yml'))
         self.assertTrue(concurrency_errors(text.replace('github.run_id', 'github.ref'), 'dependencies.yml'))
 

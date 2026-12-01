@@ -9,7 +9,9 @@ self-hosted machines or an additional scanning service.
 Every pull request and main push runs `.github/workflows/ci.yml` and
 `.github/workflows/dependencies.yml`. Release verification calls those same
 workflows from the tagged source. Main requires **CI gate** and **Dependency
-advisories**; see [repository settings](repository-settings.md).
+advisories**; see [repository settings](repository-settings.md). On a pull
+request the advisory check blocks only on advisories the change adds; see
+[continuous advisory checks](dependency-updates.md#continuous-advisory-checks).
 
 The early `source-checks` job verifies workflow policy, the checksum-pinned
 Gitleaks installation and its positive/negative controls, new commit secrets,

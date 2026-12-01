@@ -64,6 +64,12 @@ def policy_errors(text, name):
                 if not any(step.get('run') == expected and 'if' not in step
                            and step.get('continue-on-error', False) is False for step in job.get('steps', [])):
                     errors.append(f'{name}: executable registered source advisory route missing')
+                # The base comparison excuses advisories the base already has. Only a pull request may use it.
+                base = {'ROMD_ADVISORY_BASE': "${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}"}
+                if ('ROMD_ADVISORY_BASE' in workflow.get('env', {}) or 'ROMD_ADVISORY_BASE' in job.get('env', {})
+                        or any(step.get('env', {}) != (base if step.get('run') == expected else {})
+                               and 'ROMD_ADVISORY_BASE' in step.get('env', {}) for step in job.get('steps', []))):
+                    errors.append(f'{name}: only a pull request run may compare advisories with its base')
         for job_name, job in workflow.get('jobs', {}).items():
             runner = job.get('runs-on', [])
             if 'uses' not in job and 'runs-on' in job and runner not in ('ubuntu-24.04', ['ubuntu-24.04']):

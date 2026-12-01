@@ -25,12 +25,31 @@ Make that status check required in the
 The check reports all returned advisory severities and blocks **HIGH, CRITICAL
 and UNKNOWN**, matching the existing release severity policy. Missing or changed
 scanner schemas, unsupported platforms, failed downloads, network failures and
-incomplete inventories fail closed. No baseline is applied. The only exceptions
+incomplete inventories fail closed. No stored baseline is applied. The only exceptions
 are the reviewed, expiring entries in
 [source advisory exceptions](release-metadata.md#source-advisory-exceptions):
 each names one advisory for one exact npm package version that the lockfile
 proves is development-only, and its finding stays in the report. NuGet restore auditing is also enabled for direct and transitive
 packages; restore warnings alone do not replace the dedicated gate.
+
+A pull request run blocks only on the advisories its change adds. The workflow
+sets `ROMD_ADVISORY_BASE` to the first parent of the merge commit for
+`pull_request` events only, and `scripts/ci/lint_workflows.py` rejects any
+other use. When the checkout has a blocking advisory, the pull request's
+scanner, policy and exceptions also audit a temporary worktree of that
+revision. A finding that blocks there too, with the same ecosystem, lockfile,
+package, version and advisory, stays in the results with `onBase: true`,
+prints a warning and does not fail the run. A new vulnerable version, a new
+advisory, and a finding that the base's lockfile or VEX had cleared all still
+block. If the base cannot be checked out or audited, nothing is excused.
+
+Pushes to `main`, the daily run, manual runs and the release call never set the
+variable, so they fail on every blocking advisory. A newly published advisory
+therefore turns `main` and the daily run red without blocking unrelated pull
+requests. A maintainer fixes it on `main` with an update, or a reviewed
+exception, before the next release; the release workflow cannot publish while
+it remains. To reproduce a pull request result locally, run
+`ROMD_ADVISORY_BASE=origin/main mise run dependencies:check`.
 
 JavaScript coverage compares every tracked/current `package.json` and lockfile
 with the audited pnpm importers and browser package. A new manifest or lockfile

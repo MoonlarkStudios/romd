@@ -29,6 +29,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A pull request run audits its base too: the first parent of the merge commit.
+          fetch-depth: 2
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: '3.13'
@@ -48,6 +50,10 @@ jobs:
           docker info > /dev/null
           docker buildx version
       - name: Run registered source advisory gate
+        env:
+          # Set only for a pull request, which then blocks on the advisories it adds.
+          # Main, the daily schedule and a release block on every advisory.
+          ROMD_ADVISORY_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: python3 scripts/validation/run.py --ci --job dependencies --evidence-parent coverage/dependencies
       - name: Retain advisory results and Go reader VEX evidence
         if: ${{ always() }}
