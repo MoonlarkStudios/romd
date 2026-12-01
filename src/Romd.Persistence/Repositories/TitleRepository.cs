@@ -365,6 +365,7 @@ public sealed partial class TitleRepository
     {
         RequireTransaction();
         await CatalogTopologyFence.AcquireAsync(_context, CatalogTopologyFence.RequestWaitLimit, cancellationToken);
+        await LockAbsorbedTitleAsync(source.Id, cancellationToken);
         // The absorbed source state must still be current. Lock in ID order, as artwork merge does,
         // so opposing merges cannot deadlock on the two title rows.
         foreach (var snapshot in new[] { source, target }.OrderBy(snapshot => snapshot.Id))
@@ -374,6 +375,18 @@ public sealed partial class TitleRepository
 
         await ApplyEnrichmentStagedAsync(target, cancellationToken);
     }
+
+    /// <summary>
+    ///     A source link inserted by an open ingest holds a key-share lock on its title. The merge cannot see that
+    ///     link to move it, and deleting the absorbed title would wait for the ingest and then cascade over it.
+    ///     <c>FOR UPDATE</c> admits the merge only once no such insert is open, so every link is committed and
+    ///     moved. <c>NOWAIT</c> because the fence is already held: an ingest keeps its titles locked for its whole
+    ///     game stream, and waiting for it here would queue consumers behind the merge. A held title surfaces as a
+    ///     lock timeout, which the merge answers as a busy catalog.
+    /// </summary>
+    private Task LockAbsorbedTitleAsync(int titleId, CancellationToken cancellationToken) =>
+        _context.Database.ExecuteSqlAsync(
+            $"""SELECT 1 FROM romd."Titles" WHERE "Id" = {titleId} FOR UPDATE NOWAIT""", cancellationToken);
 
     public async Task<IReadOnlyList<string>> GetUnlinkedProvidersAsync(int titleId,
         CancellationToken cancellationToken = default) =>

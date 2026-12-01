@@ -7,6 +7,7 @@ using Romd.Admin.Application.Source.Dat;
 using Romd.Admin.Application.Source.Dat.Commands.ApplyDatSourceLifecycle;
 using Romd.Admin.Application.Source.Dat.Commands.IngestDat;
 using Romd.Admin.Application.Titles;
+using Romd.Admin.Application.Titles.Matching;
 using Romd.Domain.Catalog;
 using Romd.Domain.Source.Dat;
 using Romd.Infrastructure.Catalog;
@@ -152,20 +153,74 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             .ShouldBe(CatalogRebuildState.Dirty);
     }
 
+    [Fact]
+    public async Task MergeTitles_SourceTitleLinkedByAPausedReplaceIngest_IsRefusedAtOnceAndTheLinkSurvives()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await SeedCatalogMutationGraphAsync(database.Context, routed: true);
+        await SeedFileAsync(database.Context, fileId: 51, createdAt: DateTimeOffset.UtcNow);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var ingestContext = database.CreateReadContext();
+        var ingest = await StartReplaceIngestPausedInItsGameStreamAsync(
+            ingestContext, release.Task, limit.Token, FullDerivationBatch("Source Title"));
+
+        var merge = NewMergeHandler(database, database.UnitOfWork)
+            .HandleAsync(await MergeCommandAsync(database.Context, 101, 202), limit.Token);
+        // A merge that waits for the ingest holds the fence meanwhile, and its delete of title 101 then cascades over
+        // the link the ingest committed.
+        await Task.WhenAny(merge, Task.Delay(TimeSpan.FromSeconds(5), limit.Token));
+        bool answeredWhileIngesting = merge.IsCompleted;
+        release.TrySetResult();
+        (await ingest).IsError.ShouldBeFalse();
+        var refused = await merge;
+
+        await using (var read = database.CreateReadContext())
+        {
+            (await LinkedTitleIdAsync(read, "Source Title")).ShouldBe(101);
+        }
+
+        refused.FirstError.Code.ShouldBe("Catalog.Busy");
+        answeredWhileIngesting.ShouldBeTrue();
+
+        var retried = await NewMergeHandler(database, database.UnitOfWork)
+            .HandleAsync(await MergeCommandAsync(database.Context, 101, 202), limit.Token);
+
+        retried.IsError.ShouldBeFalse();
+        await using var merged = database.CreateReadContext();
+        (await LinkedTitleIdAsync(merged, "Source Title")).ShouldBe(202);
+        (await merged.Titles.AnyAsync(title => title.Id == 101)).ShouldBeFalse();
+    }
+
     /// <summary>Replaces the mutation graph's source 21, reviewed against its active DAT 7.</summary>
     private static IngestDatCommand ReplaceMutationDatCommand() => IngestDatCommand.Create(
         new MemoryStream([1]), "replacement.dat", platformId: 10, replacesDatSourceId: 21, expectedActiveDatId: 7).Value;
 
     /// <summary>
-    ///     Starts a replacement ingest on its own connection and returns once it reads its game stream: the pending
-    ///     version is flushed and the transaction stays open until <paramref name="release" /> completes.
+    ///     Derivation writes entries, titles and links one full batch at a time, so a stream that pauses after these
+    ///     games has them flushed in its open transaction. The first game is <paramref name="firstGame" />.
+    /// </summary>
+    private static IReadOnlyList<string> FullDerivationBatch(string firstGame) =>
+        [firstGame, .. Enumerable.Range(1, TitleMatchingContract.MaxBatchSize - 1).Select(index => $"Paused Game {index}")];
+
+    private static async Task<int?> LinkedTitleIdAsync(RomdDbContext read, string entryKey) =>
+        await (from entry in read.SourceEntries
+            where entry.EntryKey == entryKey
+            join link in read.TitleSourceLinks on entry.Id equals link.SourceEntryId into links
+            from link in links.DefaultIfEmpty()
+            select (int?)link.TitleId).SingleAsync();
+
+    /// <summary>
+    ///     Starts a replacement ingest on its own connection and returns once it has read
+    ///     <paramref name="gameNames" /> from its game stream: the pending version is flushed and the transaction stays
+    ///     open until <paramref name="release" /> completes.
     /// </summary>
     private static async Task<Task<ErrorOr<DatIngestResult>>> StartReplaceIngestPausedInItsGameStreamAsync(
-        RomdDbContext context, Task release, CancellationToken limit)
+        RomdDbContext context, Task release, CancellationToken limit, IReadOnlyList<string>? gameNames = null)
     {
         var streaming = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var handler = NewReplaceIngestHandler(context, new EfUnitOfWork(context), storedFileId: 51,
-            games: () => PausedDatGameStream(streaming, release.WaitAsync(limit)));
+            games: datFileId => PausedDatGameStream(streaming, release.WaitAsync(limit), datFileId, gameNames ?? []));
         var ingest = handler.HandleAsync(ReplaceMutationDatCommand(), limit);
         await Task.WhenAny(streaming.Task, ingest);
         streaming.Task.IsCompleted.ShouldBeTrue("the ingest ended before it read its game stream");
@@ -173,10 +228,14 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     }
 
     private static async IAsyncEnumerable<ErrorOr<DatGame>> PausedDatGameStream(
-        TaskCompletionSource streaming, Task release)
+        TaskCompletionSource streaming, Task release, int datFileId, IReadOnlyList<string> gameNames)
     {
+        foreach (string name in gameNames)
+        {
+            yield return DatGame.CreateNew(datFileId, name);
+        }
+
         streaming.SetResult();
         await release;
-        yield break;
     }
 }

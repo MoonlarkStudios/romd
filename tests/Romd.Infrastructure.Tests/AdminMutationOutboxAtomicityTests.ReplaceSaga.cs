@@ -824,7 +824,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     private static IngestDatCommandHandler NewReplaceIngestHandler(
         RomdDbContext context, IUnitOfWork unitOfWork, int storedFileId,
         ILogger<IngestDatCommandHandler>? logger = null, ICatalogProjectionService? projection = null,
-        Func<IAsyncEnumerable<ErrorOr.ErrorOr<DatGame>>>? games = null)
+        Func<int, IAsyncEnumerable<ErrorOr.ErrorOr<DatGame>>>? games = null)
     {
         // Content addressing: the upload's hash is the stored file's hash.
         var tempFile = new AtomicityTempFile([1], NewSha256(storedFileId));
@@ -844,7 +844,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
                 DatType = DatType.NoIntro
             });
         datReader.StreamGamesAsync(Arg.Any<Stream>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns(_ => games?.Invoke() ?? EmptyDatGameStream());
+            .Returns(call => games?.Invoke(call.ArgAt<int>(1)) ?? EmptyDatGameStream());
         var regionResolver = Substitute.For<ITaxonomyResolver<Region>>();
         regionResolver.ResolveAsync(Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(Array.Empty<int>());

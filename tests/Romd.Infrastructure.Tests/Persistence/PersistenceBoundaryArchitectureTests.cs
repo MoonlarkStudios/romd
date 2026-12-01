@@ -162,6 +162,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireWithinAsync", "ExecuteSqlAsync", 2),
         // Parameterized collection row lock serializes item mutations before membership is read.
         Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "LockForItemMutationStagedAsync", "SqlQuery"),
+        // Parameterized row lock on the title a merge absorbs, so no open ingest's link to it is deleted with it.
+        Sql(Persistence + "Repositories/TitleRepository.cs", "TitleRepository", "LockAbsorbedTitleAsync", "ExecuteSqlAsync"),
         // Parameterized visible-job root lock revalidates cancellation under the caller's transaction.
         Sql(Persistence + "Repositories/JobCancellationStore.cs", "JobCancellationStore", "LockVisibleForCancellationStagedAsync", "SqlQuery"),
         // Set-based matching against the existing per-job selections avoids a second folder history.
