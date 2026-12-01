@@ -10,7 +10,7 @@ checks the exception file before any scan uses it.
 The exception file uses JSON syntax, which is valid YAML: Trivy reads it as
 its YAML ignore format, and the gate validates it without a YAML parser.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import re
@@ -23,8 +23,7 @@ FIELDS = ('id', 'purls', 'statement', 'owner', 'expired_at')
 GATE_EXIT_CODE = 3
 
 
-def load_exceptions(path=IGNORE_FILE, now=None):
-    now = now or datetime.now(timezone.utc)
+def load_exceptions(path, now):
     path = Path(path)
     try:
         document = json.loads(path.read_text())
