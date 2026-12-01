@@ -33,7 +33,6 @@ public sealed class JsonResponseCompressionTests
     [InlineData("/api/probe", "application/json", "\"identity\"", null, false, "gzip")]
     [InlineData("/api/probe", "application/json", null, "private, no-store", false, "gzip")]
     [InlineData("/api/probe", "application/json", null, null, true, "gzip")]
-    [InlineData("/api/probe", "application/json", null, null, false, "gzip;q=0")]
     [InlineData("/api/probe", "application/octet-stream", null, null, false, "gzip")]
     [InlineData("/api/download-tickets/probe", "application/problem+json", null, null, false, "gzip")]
     [InlineData("/delivery/probe", "application/problem+json", null, null, false, "gzip")]
@@ -51,6 +50,22 @@ public sealed class JsonResponseCompressionTests
 
         response.Content.Headers.ContentEncoding.ShouldBeEmpty();
         (response.Headers.ETag?.ToString()).ShouldBe(etag);
+        (await response.Content.ReadAsStringAsync()).ShouldBe(Payload);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("gzip;q=0")]
+    [InlineData("gzip;q=0, *;q=1")]
+    [InlineData("*;q=1, gzip;q=0")]
+    public async Task Read_IdentityVariant_StillVariesByAcceptEncoding(string? acceptEncoding)
+    {
+        await using var app = await StartAsync("application/json");
+        using var client = CreateClient(app, acceptEncoding);
+        using var response = await client.GetAsync("/api/probe");
+
+        response.Content.Headers.ContentEncoding.ShouldBeEmpty();
+        response.Headers.Vary.ShouldContain("Accept-Encoding");
         (await response.Content.ReadAsStringAsync()).ShouldBe(Payload);
     }
 
@@ -74,11 +89,12 @@ public sealed class JsonResponseCompressionTests
         return app;
     }
 
-    private static HttpClient CreateClient(WebApplication app, string acceptEncoding = "gzip")
+    private static HttpClient CreateClient(WebApplication app, string? acceptEncoding = "gzip")
     {
         var client = app.GetTestClient();
         client.BaseAddress = new Uri("https://localhost");
-        client.DefaultRequestHeaders.AcceptEncoding.ParseAdd(acceptEncoding);
+        if (acceptEncoding is not null)
+            client.DefaultRequestHeaders.AcceptEncoding.ParseAdd(acceptEncoding);
         return client;
     }
 }

@@ -613,12 +613,16 @@ public sealed partial class ConsumerDeliveryEndpointsTests
         var seed = await fixture.SeedDeliveryDataAsync();
         await fixture.SeedBiosDataAsync(seed);
         using var client = fixture.CreateAuthenticatedClient(Guid.NewGuid(), "player@localhost", seed.LibraryId);
+        client.DefaultRequestHeaders.AcceptEncoding.ParseAdd("gzip");
 
-        var response = await client.GetAsync("/api/systems/snes/bios");
+        using var response = await client.GetAsync("/api/systems/snes/bios");
         string json = await response.Content.ReadAsStringAsync();
         var body = JsonSerializer.Deserialize<ContractConsumerPlatformBios>(json, ConsumerJsonOptions);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Content.Headers.ContentEncoding.ShouldBeEmpty();
+        response.Headers.CacheControl.ShouldNotBeNull().Private.ShouldBeTrue();
+        response.Headers.CacheControl.NoStore.ShouldBeTrue();
         body.ShouldNotBeNull();
         body.SystemKey.ShouldBe("snes");
         body.Items.Count.ShouldBe(2);
