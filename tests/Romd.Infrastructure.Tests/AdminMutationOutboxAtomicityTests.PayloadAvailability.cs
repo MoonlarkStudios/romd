@@ -120,6 +120,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         var handler = new SetSourceStatusCommandHandler(
             new DatRepository(database.Context, TimeProvider.System),
             new SourceLifecycleStore(database.Context),
+            SourceLocks(database),
             CatalogProjectionTestFactory.Create(database.Context),
             new LibraryRepository(database.Context),
             database.Outbox,
@@ -136,6 +137,39 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         (await read.SourceEntries.SingleAsync(entry => entry.Id == 30)).HasLocalPayload.ShouldBeTrue();
         (await read.Titles.SingleAsync(title => title.Id == 101)).HasLocalPayload
             .ShouldBe(failCommit);
+    }
+
+    [Fact]
+    public async Task SetSourceStatus_SourceLockAndFenceHeld_ReturnsBusyWithoutWaitingOnTheFence()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await SeedCatalogMutationGraphAsync(database.Context, routed: true);
+        await using var holder = database.CreateReadContext();
+        await using var held = await holder.Database.BeginTransactionAsync();
+        // The raw key pins family 145 for every source-lock caller. The fence is held too, so a handler that
+        // reaches it waits until the limit below cancels it.
+        (await holder.Database.SqlQuery<bool>($"SELECT pg_try_advisory_xact_lock(145, 21) AS \"Value\"").SingleAsync())
+            .ShouldBeTrue();
+        await CatalogTopologyFence.AcquireAsync(holder, CancellationToken.None);
+        var handler = new SetSourceStatusCommandHandler(
+            new DatRepository(database.Context, TimeProvider.System),
+            new SourceLifecycleStore(database.Context),
+            SourceLocks(database),
+            CatalogProjectionTestFactory.Create(database.Context),
+            new LibraryRepository(database.Context),
+            database.Outbox,
+            database.UnitOfWork,
+            NullLogger<SetSourceStatusCommandHandler>.Instance);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        var result = await handler.HandleAsync(
+            SetSourceStatusCommand.Create(7, nameof(CatalogSourceStatus.Disabled)).Value, limit.Token);
+
+        result.FirstError.Code.ShouldBe("SourceLifecycle.Busy");
+        result.FirstError.Type.ShouldBe(ErrorOr.ErrorType.Conflict);
+        await using var read = database.CreateReadContext();
+        (await read.CatalogSources.SingleAsync(source => source.Id == 20)).Status
+            .ShouldBe(nameof(CatalogSourceStatus.Active));
     }
 
     [Theory]
@@ -363,6 +397,10 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         await transaction.CommitAsync();
         context.ChangeTracker.Clear();
     }
+
+    private static DatSourceManagement SourceLocks(TestDatabase database) =>
+        new(database.Context, database.UnitOfWork, new DatRepository(database.Context, TimeProvider.System),
+            new SourceLifecycleStore(database.Context));
 
     private static async Task AddLocalPayloadAsync(
         RomdDbContext context,

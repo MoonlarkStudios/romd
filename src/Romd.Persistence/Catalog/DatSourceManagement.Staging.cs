@@ -19,7 +19,7 @@ public sealed partial class DatSourceManagement
     public Task<bool> TryLockSourceAsync(int sourceId, CancellationToken ct)
     {
         RequireMutationTransaction();
-        return db.Database.SqlQuery<bool>($"SELECT pg_try_advisory_xact_lock(145, {sourceId}) AS \"Value\"").SingleAsync(ct);
+        return DatSourceLock.TryAcquireAsync(db, sourceId, ct);
     }
 
     public Task LockAffectedTitlesAsync(int sourceId, CancellationToken ct)
