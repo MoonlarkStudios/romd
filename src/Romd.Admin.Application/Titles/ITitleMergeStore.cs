@@ -6,7 +6,7 @@ namespace Romd.Admin.Application.Titles;
 public interface ITitleMergeStore
 {
     /// <summary>
-    ///     Locks both title snapshots and the links the merge depends on. Checks reviewed DAT evidence under
+    ///     Locks both title snapshots and the links and entries the merge depends on. Checks reviewed DAT evidence under
     ///     those locks, then stages the merge target written by <see cref="Title.Absorb" />. Returns false if the
     ///     DAT evidence is stale. Contended rows refuse the merge and the caller owns transaction settlement.
     /// </summary>

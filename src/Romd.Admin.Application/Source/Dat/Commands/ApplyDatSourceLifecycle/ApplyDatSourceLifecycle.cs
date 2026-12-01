@@ -47,8 +47,8 @@ public sealed class ApplyDatSourceLifecycleCommandHandler(IDatRepository dats, I
             dat = await dats.GetByIdAsync(command.DatId, token);
             if (dat is null)
                 return DatSourceLifecycleIntent.Missing();
-            // Another source's replacement can hold a link to the same title. A conflicting title lock
-            // answers Busy so this request does not hold the topology fence while that ingest runs.
+            // Another source's replacement can change ownership through the same title. A conflicting
+            // row lock answers Busy immediately and releases the topology fence.
             await source.LockAffectedTitlesAsync(dat.DatSourceId, token);
             var impact = await source.ReadImpactAsync(command.DatId, dat.DatSourceId, dat.Name, command.Action, token);
             if (impact.Busy)

@@ -213,7 +213,22 @@ names the state it owns:
 | `UpdatePrimaryMediaStagedAsync` | `ITitleMediaStore` | Set primary media | `IsPrimary` for one media type | Other media, links, layers, ratings, metadata |
 | `RemoveMediaStagedAsync` | `ITitleMediaStore` | Delete title media | Deletes one media row and persists the snapshot's recalculated `IsPrimary` flags for the remaining rows | Links, layers, ratings, metadata fields, persistence-owned title columns |
 | `ApplyEnrichmentStagedAsync` | `ITitleMetadataStore` | Single and bulk enrichment | Upserted links and layers, appended media, rematerialized state | Children absent from the snapshot; persistence-owned title columns |
-| `ApplyMergeStagedAsync` | `ITitleMergeStore` | Merge titles | Revalidates source and target in ID order, then the enrichment write for the target | Source deletion, which stays a separate step (`DeleteAbsorbedSourceAsync`) |
+| `TryApplyMergeStagedAsync` | `ITitleMergeStore` | Merge titles | Locks both snapshots and the linked entries needed by the merge, validates any DAT grouping evidence, then stages the enrichment write for the target | Source deletion, which stays a separate step (`DeleteAbsorbedSourceAsync`) |
+
+After taking the catalog topology fence, a merge locks title snapshots in ID
+order. It uses `FOR UPDATE NOWAIT` on the absorbed title to exclude new links.
+A plain merge takes `FOR NO KEY UPDATE NOWAIT` on the survivor. A merge with
+reviewed DAT grouping evidence uses `FOR UPDATE NOWAIT` on both titles because
+the evidence depends on both sets of links. It locks each affected link and
+source entry in source-entry ID order before reading evidence or assignments.
+A contended row returns Busy. Stale grouping evidence leaves the target
+untouched.
+
+A reviewed DAT source lifecycle change also locks the affected titles and their
+links and entries before checking the review token. An entry from a different
+source can affect coverage or ownership. Locking entries keeps a replacement
+ingest from adding an owned game to an existing link during the reviewed
+operation.
 
 `ITitleMetadataStore` also owns `UpdateMaterializedMetadataStagedAsync` (field
 overrides, requeue, rematerialization) and `UpdateUserMetadataStagedAsync` (user

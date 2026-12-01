@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Catalog.Commands.SetSourceStatus;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Source.Dat;
@@ -19,6 +20,7 @@ using Romd.Persistence;
 using Romd.Persistence.Catalog;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Repositories;
+using Romd.PostgreSql.TestSupport;
 using Shouldly;
 using Xunit;
 
@@ -278,25 +280,8 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         await using var database = await TestDatabase.CreateAsync();
         var context = database.Context;
         await SeedCatalogMutationGraphAsync(context, routed: true);
-        var now = DateTimeOffset.UtcNow;
-        await SeedFileAsync(context, fileId: 51, createdAt: now);
-        await SeedFileAsync(context, fileId: 52, createdAt: now);
-        context.CatalogSources.Add(new CatalogSourceEntity { Id = 24, Kind = "Dat", Status = "Active", CreatedAt = now });
-        context.DatSources.Add(new DatSourceEntity { Id = 25, CatalogSourceId = 24, CreatedAt = now });
-        await SeedVersionAsync(context, datId: 9, fileId: 52, sourceId: 25, platformId: 10, lifecycle: DatFileLifecycle.Active);
-        context.SourceEntries.Add(new SourceEntryEntity
-        {
-            Id = 31,
-            CatalogSourceId = 24,
-            PlatformId = 10,
-            EntryKey = "Other Source Game",
-            Name = "Other Source Game",
-            CreatedAt = now
-        });
-        context.DatGames.Add(new DatGameEntity { Id = 41, DatFileId = 9, SourceEntryId = 31, Name = "Other Source Game", CreatedAt = now });
-        context.TitleSourceLinks.Add(new TitleSourceLinkEntity { SourceEntryId = 31, TitleId = 101, CreatedAt = now });
-        await context.SaveChangesAsync();
-        context.ChangeTracker.Clear();
+        await SeedFileAsync(context, fileId: 51, createdAt: DateTimeOffset.UtcNow);
+        await SeedSecondSourceSharingTitleAsync(context);
         var store = SourceLocks(database);
         var review = await store.PreviewAsync(9, "Delete", default);
         review.Value.StillCovered.ShouldBe(1);
@@ -336,6 +321,141 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             (await store.PreviewAsync(9, "Delete", limit.Token)).Value.CatalogOnlyWithoutDefinition.ShouldBe(1);
             (await lifecycle.HandleAsync(command, limit.Token)).FirstError.Code.ShouldBe("SourceLifecycle.Stale");
         }
+    }
+
+    [Fact]
+    public async Task ApplySourceLifecycle_ReviewedDeleteBlocksDisabledSourceReplacementFromAddingOwnershipThroughAnExistingLink()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var context = database.Context;
+        await SeedCatalogMutationGraphAsync(context, routed: true);
+        await SeedSecondSourceSharingTitleAsync(context);
+        var now = DateTimeOffset.UtcNow;
+        await SeedFileAsync(context, fileId: 51, createdAt: now);
+        await SeedFileAsync(context, fileId: 53, createdAt: now);
+        context.StageOriginalRom(new OriginalRomFixture
+        {
+            Id = 54,
+            FileId = 53,
+            OriginalFilename = "owned.rom",
+            Sha1 = Sha1One,
+            Md5 = Md5One,
+            Crc32 = CrcOne,
+            CreatedAt = now
+        });
+        await context.PublishOriginalRomsAsync();
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+        await context.CatalogSources.Where(source => source.Id == 20)
+            .ExecuteUpdateAsync(update => update.SetProperty(source => source.Status, nameof(CatalogSourceStatus.Disabled)));
+
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var ct = limit.Token;
+        var store = SourceLocks(database);
+        var review = (await store.PreviewAsync(9, "Delete", ct)).Value;
+        review.CatalogOnlyWithoutDefinition.ShouldBe(1);
+        review.OwnedWithoutDefinition.ShouldBe(0);
+        int lifecyclePid = await context.OpenBackendProcessIdAsync(ct);
+        await using var ingestContext = database.CreateReadContext();
+        int ingestPid = await ingestContext.OpenBackendProcessIdAsync(ct);
+
+        var reviewed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var projection = Substitute.For<ICatalogProjectionService>();
+        var persistedProjection = RealProjection(database);
+        projection.RefreshCatalogSourcePayloadAsync(24, Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            reviewed.TrySetResult();
+            await resume.Task.WaitAsync(call.Arg<CancellationToken>());
+            await persistedProjection.RefreshCatalogSourcePayloadAsync(24, call.Arg<CancellationToken>());
+        });
+        projection.MarkPlatformDirtyAsync(10, Arg.Any<CancellationToken>(), Arg.Any<IReadOnlyCollection<int>?>()).Returns(call =>
+            persistedProjection.MarkPlatformDirtyAsync(10, call.Arg<CancellationToken>(), call.Arg<IReadOnlyCollection<int>?>()));
+        var lifecycle = new ApplyDatSourceLifecycleCommandHandler(
+            new DatRepository(context, TimeProvider.System), store, new SourceLifecycleStore(context),
+            Substitute.For<ITitleOrphanCleanup>(), projection, new LibraryRepository(context), database.Outbox,
+            database.UnitOfWork, NullLogger<ApplyDatSourceLifecycleCommandHandler>.Instance);
+        var removal = lifecycle.HandleAsync(new(9, "Delete", review.ReviewToken), ct);
+        Task<ErrorOr<DatIngestResult>>? ingest = null;
+        try
+        {
+            await Task.WhenAny(reviewed.Task, removal).WaitAsync(ct);
+            reviewed.Task.IsCompleted.ShouldBeTrue("the source review must pass before the replacement starts");
+            ingest = NewReplaceIngestHandler(ingestContext, new EfUnitOfWork(ingestContext), storedFileId: 51,
+                    games: ExistingGameWithOwnedRom)
+                .HandleAsync(ReplaceMutationDatCommand(), ct);
+            await using var observer = database.CreateReadContext();
+            string? blockedQuery = null;
+            while (!ingest.IsCompleted && blockedQuery is null)
+            {
+                blockedQuery = await observer.Database.SqlQuery<string>($"""
+                    SELECT query AS "Value" FROM pg_stat_activity
+                    WHERE pid = {ingestPid} AND {lifecyclePid} = ANY(pg_blocking_pids(pid))
+                    """).SingleOrDefaultAsync(ct);
+                if (blockedQuery is null)
+                    await Task.Delay(10, ct);
+            }
+            bool attached = await observer.DatRoms.AnyAsync(rom => rom.RomFileId == 54, ct);
+            blockedQuery.ShouldNotBeNull($"the replacement must wait before the reviewed deletion commits (already attached: {attached})")
+                .ShouldContain("LastReconcileRunId");
+            attached.ShouldBeFalse();
+            await AssertDatGameForeignKeyWaitsAsync(database, ct);
+        }
+        finally
+        {
+            resume.TrySetResult();
+            await Task.WhenAny(removal);
+            if (ingest is not null)
+                await Task.WhenAny(ingest);
+        }
+
+        (await removal).IsError.ShouldBeFalse();
+        (await ingest.ShouldNotBeNull()).IsError.ShouldBeFalse();
+        await using var read = database.CreateReadContext();
+        (await read.DatFiles.AnyAsync(dat => dat.Id == 9, ct)).ShouldBeFalse();
+        (await read.DatRoms.AnyAsync(rom => rom.RomFileId == 54, ct)).ShouldBeTrue();
+        (await LinkedTitleIdAsync(read, "Source Game")).ShouldBe(101);
+    }
+
+    private static async Task AssertDatGameForeignKeyWaitsAsync(TestDatabase database, CancellationToken ct)
+    {
+        await using var insert = database.CreateReadContext();
+        await using var transaction = await insert.Database.BeginTransactionAsync(ct);
+        await insert.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout = '500ms'", ct);
+        insert.DatGames.Add(new DatGameEntity { Id = 76, DatFileId = 7, SourceEntryId = 30, Name = "Existing-link FK probe" });
+        var error = await Should.ThrowAsync<Exception>(() => insert.SaveChangesAsync(ct));
+        PostgreSqlTransactionConflicts.Classify(error).ShouldBe(TransactionConflict.LockTimeout, error.ToString());
+        error.ToString().ShouldContain("SourceEntries");
+    }
+
+    private static async Task SeedSecondSourceSharingTitleAsync(RomdDbContext context)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await SeedFileAsync(context, fileId: 52, createdAt: now);
+        context.CatalogSources.Add(new CatalogSourceEntity { Id = 24, Kind = "Dat", Status = "Active", CreatedAt = now });
+        context.DatSources.Add(new DatSourceEntity { Id = 25, CatalogSourceId = 24, CreatedAt = now });
+        await SeedVersionAsync(context, datId: 9, fileId: 52, sourceId: 25, platformId: 10, lifecycle: DatFileLifecycle.Active);
+        context.SourceEntries.Add(new SourceEntryEntity
+        {
+            Id = 31,
+            CatalogSourceId = 24,
+            PlatformId = 10,
+            EntryKey = "Other Source Game",
+            Name = "Other Source Game",
+            CreatedAt = now
+        });
+        context.DatGames.Add(new DatGameEntity { Id = 41, DatFileId = 9, SourceEntryId = 31, Name = "Other Source Game", CreatedAt = now });
+        context.TitleSourceLinks.Add(new TitleSourceLinkEntity { SourceEntryId = 31, TitleId = 101, CreatedAt = now });
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+    }
+
+    private static async IAsyncEnumerable<ErrorOr<DatGame>> ExistingGameWithOwnedRom(int datFileId)
+    {
+        await Task.CompletedTask;
+        var game = DatGame.CreateNew(datFileId, "Source Game");
+        game.AddRom(DatRom.CreateNew("owned.rom", 1, CrcOne, Md5One, Sha1One));
+        yield return game;
     }
 
     private sealed class PauseBeforeTitleLock(int titleId) : DbCommandInterceptor
