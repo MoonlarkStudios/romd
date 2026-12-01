@@ -4,20 +4,16 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Romd.Persistence.Migrations;
 
 /// <summary>
-///     A stored provider-identity fingerprint per title. A row is fresh when its three values are set and stale
-///     when they are null; in any snapshot a fresh value equals the live one. Every change to a fingerprint input
-///     marks the titles it can reach stale in the writer's transaction. Nothing writes a fresh value yet, so every
-///     read still computes from live facts.
+///     Stored provider-identity fingerprints and the invalidations that make them stale. In any snapshot a row in
+///     the fresh view equals the live facts. Every input change hides its affected rows in the writer's transaction.
 /// </summary>
 [DbContext(typeof(RomdDbContext))]
 [Migration("20261202000000_TitleIdentityFingerprints")]
 public sealed class TitleIdentityFingerprints : Migration
 {
-    // Advisory lock (147, 0). A writer of a fingerprint input holds it shared from its trigger to its commit. A
-    // refresh must hold it exclusively, by try-lock, from before it reads facts until it commits. A refresh then
-    // sees every committed input, and no input changes under it. A counter on the row could not give that: a
-    // writer whose trigger ran before another writer's link committed never learns which title to mark.
-    private const string Guard = "PERFORM pg_advisory_xact_lock_shared(147, 0);";
+    // Reserve this two-int advisory lock family for fingerprint refresh. File publication uses family 147 and
+    // can use any value in its second key. Writers share this guard and refresh tries it exclusively.
+    private const string GuardKey = "151, 0";
 
     protected override void Up(MigrationBuilder migrationBuilder)
     {
@@ -35,6 +31,25 @@ public sealed class TitleIdentityFingerprints : Migration
             );
 
             INSERT INTO romd."TitleIdentityFingerprints" ("TitleId") SELECT "Id" FROM romd."Titles";
+
+            CREATE INDEX "IX_TitleIdentityFingerprints_Populated"
+                ON romd."TitleIdentityFingerprints" ("TitleId") WHERE "Fingerprint" IS NOT NULL;
+
+            -- A writer only inserts its own key. An invalidation never waits for another writer's cache row or
+            -- locks the title through a foreign key. Refresh removes these markers under the exclusive guard.
+            CREATE TABLE romd."TitleIdentityFingerprintInvalidations" (
+              "TitleId" integer NOT NULL,
+              "WriterXid" xid8 NOT NULL,
+              CONSTRAINT "PK_TitleIdentityFingerprintInvalidations" PRIMARY KEY ("TitleId", "WriterXid")
+            );
+
+            CREATE VIEW romd."FreshTitleIdentityFingerprints" WITH (security_invoker = true) AS
+              SELECT stored."TitleId", stored."PolicyVersion", stored."Fingerprint", stored."HasDatMatches"
+              FROM romd."TitleIdentityFingerprints" stored
+              WHERE stored."Fingerprint" IS NOT NULL
+                AND NOT EXISTS (
+                  SELECT FROM romd."TitleIdentityFingerprintInvalidations" invalidation
+                  WHERE invalidation."TitleId" = stored."TitleId");
             """);
 
         // The only copy of the encoding. It is the set-based function's previous body plus the DAT match flag.
@@ -76,21 +91,25 @@ public sealed class TitleIdentityFingerprints : Migration
             $function$;
             """);
 
-        // Stored when the row is fresh for this policy, live otherwise. The live call is inlined, so a stale title
-        // costs what it did before plus one lookup of its row.
+        // Compute the remaining titles in one live batch, including when every row is stale at rollout.
         migrationBuilder.Sql("""
             CREATE OR REPLACE FUNCTION romd.provider_identity_fingerprints(title_ids integer[], policy_version text)
              RETURNS TABLE ("TitleId" integer, "Fingerprint" text)
              LANGUAGE sql
              STABLE
             AS $function$
-              SELECT t."Id", COALESCE(stored."Fingerprint", (
-                SELECT live."Fingerprint"
-                FROM romd.provider_identity_fingerprints_live(ARRAY[t."Id"], policy_version) live))
-              FROM romd."Titles" t
-              LEFT JOIN romd."TitleIdentityFingerprints" stored
-                ON stored."TitleId" = t."Id" AND stored."PolicyVersion" = policy_version
-              WHERE t."Id" = ANY(title_ids);
+              WITH candidates AS MATERIALIZED (
+                SELECT t."Id", stored."Fingerprint"
+                FROM romd."Titles" t
+                LEFT JOIN romd."FreshTitleIdentityFingerprints" stored
+                  ON stored."TitleId" = t."Id" AND stored."PolicyVersion" = policy_version
+                WHERE t."Id" = ANY(title_ids)
+              )
+              SELECT "Id", "Fingerprint" FROM candidates WHERE "Fingerprint" IS NOT NULL
+              UNION ALL
+              SELECT live."TitleId", live."Fingerprint"
+              FROM romd.provider_identity_fingerprints_live(
+                ARRAY(SELECT "Id" FROM candidates WHERE "Fingerprint" IS NULL), policy_version) live;
             $function$;
 
             CREATE OR REPLACE FUNCTION romd.provider_identity_fingerprint(title_id integer, policy_version text)
@@ -98,37 +117,64 @@ public sealed class TitleIdentityFingerprints : Migration
              LANGUAGE sql
              STABLE
             AS $function$
-              SELECT stored_or_live."Fingerprint"
-              FROM romd.provider_identity_fingerprints(ARRAY[title_id], policy_version) stored_or_live;
+              SELECT COALESCE(
+                (SELECT stored."Fingerprint" FROM romd."FreshTitleIdentityFingerprints" stored
+                  WHERE stored."TitleId" = title_id AND stored."PolicyVersion" = policy_version),
+                (SELECT live."Fingerprint" FROM romd.provider_identity_fingerprints_live(ARRAY[title_id], policy_version) live));
             $function$;
             """);
 
-        // Fresh rows only, locked in title order. A stale row needs no write: the guard keeps a refresh from
-        // running while this transaction is open. Deleting a title locks its row and then, by cascade, its
-        // fingerprint row, so this takes the title's row first as well.
-        migrationBuilder.Sql("""
+        migrationBuilder.Sql($$"""
+            CREATE FUNCTION romd.title_identity_try_lock_refresh()
+             RETURNS boolean
+             LANGUAGE plpgsql
+            AS $function$
+            BEGIN
+              IF current_setting('transaction_isolation') <> 'read committed' THEN
+                RAISE EXCEPTION 'Fingerprint refresh requires a read committed transaction';
+              END IF;
+              RETURN pg_try_advisory_xact_lock({{GuardKey}});
+            END
+            $function$;
+
+            -- PL/pgSQL reads the graph after this shared lock is acquired. Read committed gives those reads a
+            -- new snapshot when a refresh has just committed. A fixed snapshot could miss the value it published
+            -- or links from an input to the title.
+            CREATE FUNCTION romd.title_identity_input_guard()
+             RETURNS boolean
+             LANGUAGE plpgsql
+            AS $function$
+            BEGIN
+              IF current_setting('transaction_isolation') <> 'read committed' THEN
+                RAISE EXCEPTION 'Fingerprint inputs require a read committed transaction';
+              END IF;
+              PERFORM pg_advisory_xact_lock_shared({{GuardKey}});
+              RETURN EXISTS (SELECT FROM romd."TitleIdentityFingerprints" WHERE "Fingerprint" IS NOT NULL);
+            END
+            $function$;
+
+            -- Take the shared guard before title deletion can lock a fingerprint row by cascade. The refresh
+            -- owns only cache rows and can read title and input rows without locking them.
+            CREATE FUNCTION romd.title_identity_title_deleting()
+             RETURNS trigger
+             LANGUAGE plpgsql
+            AS $function$
+            BEGIN
+              PERFORM pg_advisory_xact_lock_shared({{GuardKey}});
+              RETURN NULL;
+            END
+            $function$;
+
             CREATE FUNCTION romd.title_identity_fingerprints_mark_stale(title_ids integer[])
              RETURNS void
              LANGUAGE plpgsql
             AS $function$
-            DECLARE
-              fresh integer[] := ARRAY(
-                SELECT stored."TitleId" FROM romd."TitleIdentityFingerprints" stored
-                WHERE stored."TitleId" = ANY(title_ids) AND stored."Fingerprint" IS NOT NULL);
             BEGIN
-              IF cardinality(fresh) = 0 THEN
-                RETURN;
-              END IF;
-              PERFORM FROM romd."Titles" title WHERE title."Id" = ANY(fresh) ORDER BY title."Id" FOR KEY SHARE;
-              UPDATE romd."TitleIdentityFingerprints" stored
-              SET "PolicyVersion" = NULL, "Fingerprint" = NULL, "HasDatMatches" = NULL
-              FROM (
-                SELECT fresh_row."TitleId" FROM romd."TitleIdentityFingerprints" fresh_row
-                WHERE fresh_row."TitleId" = ANY(fresh) AND fresh_row."Fingerprint" IS NOT NULL
-                ORDER BY fresh_row."TitleId"
-                FOR NO KEY UPDATE
-              ) locked
-              WHERE stored."TitleId" = locked."TitleId";
+              INSERT INTO romd."TitleIdentityFingerprintInvalidations" ("TitleId", "WriterXid")
+              SELECT fresh."TitleId", pg_current_xact_id()
+              FROM romd."FreshTitleIdentityFingerprints" fresh
+              WHERE fresh."TitleId" = ANY(title_ids)
+              ON CONFLICT DO NOTHING;
             END
             $function$;
 
@@ -173,7 +219,7 @@ public sealed class TitleIdentityFingerprints : Migration
             $function$;
             """);
 
-        migrationBuilder.Sql($$"""
+        migrationBuilder.Sql("""
             CREATE FUNCTION romd.title_identity_title_added()
              RETURNS trigger
              LANGUAGE plpgsql
@@ -197,7 +243,7 @@ public sealed class TitleIdentityFingerprints : Migration
               games integer[] := '{}';
               roms integer[] := '{}';
             BEGIN
-              {{Guard}}
+              IF NOT romd.title_identity_input_guard() THEN RETURN NULL; END IF;
               CASE TG_TABLE_NAME
                 WHEN 'Titles' THEN
                   titles := ARRAY[OLD."Id", NEW."Id"];
@@ -213,19 +259,6 @@ public sealed class TitleIdentityFingerprints : Migration
                     entries := ARRAY[OLD."SourceEntryId", NEW."SourceEntryId"];
                     games := ARRAY[OLD."Id", NEW."Id"];
                   END IF;
-                WHEN 'DatRoms' THEN
-                  -- The release's own title, and every title that owns the ROM through another declaration.
-                  titles := ARRAY(
-                    SELECT link."TitleId"
-                    FROM romd."DatGames" release
-                    JOIN romd."TitleSourceLinks" link ON link."SourceEntryId" = release."SourceEntryId"
-                    WHERE release."Id" IN (OLD."DatGameId", NEW."DatGameId")
-                    UNION
-                    SELECT link."TitleId"
-                    FROM romd."DatRoms" declared
-                    JOIN romd."DatGames" release ON release."Id" = declared."DatGameId"
-                    JOIN romd."TitleSourceLinks" link ON link."SourceEntryId" = release."SourceEntryId"
-                    WHERE declared."RomFileId" IN (OLD."RomFileId", NEW."RomFileId"));
                 WHEN 'DatFiles' THEN
                   files := ARRAY[OLD."Id", NEW."Id"];
                 WHEN 'SourceEntries' THEN
@@ -251,7 +284,7 @@ public sealed class TitleIdentityFingerprints : Migration
             DECLARE
               titles integer[] := '{}';
             BEGIN
-              {{Guard}}
+              IF NOT romd.title_identity_input_guard() THEN RETURN NULL; END IF;
               IF TG_TABLE_NAME = 'DatGames' THEN
                 titles := romd.title_identity_reachable_titles('{}', '{}',
                   ARRAY(SELECT deleted."SourceEntryId" FROM old_rows deleted WHERE NOT deleted."IsBios"), '{}', '{}');
@@ -267,9 +300,86 @@ public sealed class TitleIdentityFingerprints : Migration
               RETURN NULL;
             END
             $function$;
+
+            -- Ingest links all declarations for one ROM in one UPDATE. Reach that ROM's owners once, even when
+            -- the statement links many declarations. An unlinked declaration cannot contribute any evidence.
+            CREATE FUNCTION romd.title_identity_input_dat_roms_changed()
+             RETURNS trigger
+             LANGUAGE plpgsql
+            AS $function$
+            DECLARE
+              games integer[];
+              roms integer[];
+            BEGIN
+              IF TG_OP = 'UPDATE' THEN
+                SELECT array_agg(DISTINCT changed.game_id), array_agg(DISTINCT changed.rom_id)
+                INTO games, roms
+                FROM old_rows prior FULL JOIN new_rows current_row USING ("Id")
+                CROSS JOIN LATERAL (VALUES (prior."DatGameId", prior."RomFileId"),
+                  (current_row."DatGameId", current_row."RomFileId")) changed(game_id, rom_id)
+                WHERE changed.rom_id IS NOT NULL
+                  AND (prior."DatGameId", prior."RomFileId", prior."Sha1") IS DISTINCT FROM
+                      (current_row."DatGameId", current_row."RomFileId", current_row."Sha1");
+              ELSIF TG_OP = 'INSERT' THEN
+                SELECT array_agg(DISTINCT "DatGameId"), array_agg(DISTINCT "RomFileId") INTO games, roms
+                FROM new_rows WHERE "RomFileId" IS NOT NULL;
+              ELSE
+                SELECT array_agg(DISTINCT "DatGameId"), array_agg(DISTINCT "RomFileId") INTO games, roms
+                FROM old_rows WHERE "RomFileId" IS NOT NULL;
+              END IF;
+              IF games IS NULL OR NOT romd.title_identity_input_guard() THEN RETURN NULL; END IF;
+              PERFORM romd.title_identity_fingerprints_mark_stale(ARRAY(
+                SELECT link."TitleId"
+                FROM romd."DatGames" release
+                JOIN romd."TitleSourceLinks" link ON link."SourceEntryId" = release."SourceEntryId"
+                WHERE release."Id" = ANY(games)
+                UNION
+                SELECT link."TitleId"
+                FROM romd."DatRoms" declared
+                JOIN romd."DatGames" release ON release."Id" = declared."DatGameId"
+                JOIN romd."TitleSourceLinks" link ON link."SourceEntryId" = release."SourceEntryId"
+                WHERE declared."RomFileId" = ANY(roms)));
+              RETURN NULL;
+            END
+            $function$;
             """);
 
         migrationBuilder.Sql(string.Join('\n', Triggers.Select(trigger => trigger.Create)));
+
+        migrationBuilder.Sql("""
+            REVOKE ALL ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
+                romd."FreshTitleIdentityFingerprints" FROM PUBLIC;
+            REVOKE EXECUTE ON FUNCTION romd.title_identity_try_lock_refresh() FROM PUBLIC;
+
+            DO $grants$
+            BEGIN
+              IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_admin') THEN
+                REVOKE ALL ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
+                  romd."FreshTitleIdentityFingerprints" FROM romd_admin;
+                GRANT SELECT ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
+                  romd."FreshTitleIdentityFingerprints" TO romd_admin;
+                GRANT INSERT ("TitleId") ON romd."TitleIdentityFingerprints" TO romd_admin;
+                GRANT INSERT ON romd."TitleIdentityFingerprintInvalidations" TO romd_admin;
+              END IF;
+              IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_consumer') THEN
+                REVOKE ALL ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
+                  romd."FreshTitleIdentityFingerprints" FROM romd_consumer;
+                GRANT SELECT ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
+                  romd."FreshTitleIdentityFingerprints" TO romd_consumer;
+              END IF;
+              IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_worker') THEN
+                REVOKE ALL ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
+                  romd."FreshTitleIdentityFingerprints" FROM romd_worker;
+                GRANT SELECT ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
+                  romd."FreshTitleIdentityFingerprints" TO romd_worker;
+                GRANT INSERT ("TitleId"), UPDATE ("PolicyVersion", "Fingerprint", "HasDatMatches")
+                  ON romd."TitleIdentityFingerprints" TO romd_worker;
+                GRANT INSERT, DELETE ON romd."TitleIdentityFingerprintInvalidations" TO romd_worker;
+                GRANT EXECUTE ON FUNCTION romd.title_identity_try_lock_refresh() TO romd_worker;
+              END IF;
+            END
+            $grants$;
+            """);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
@@ -278,7 +388,11 @@ public sealed class TitleIdentityFingerprints : Migration
         migrationBuilder.Sql("""
             DROP FUNCTION romd.title_identity_input_rows_changed();
             DROP FUNCTION romd.title_identity_input_changed();
+            DROP FUNCTION romd.title_identity_input_dat_roms_changed();
+            DROP FUNCTION romd.title_identity_input_guard();
             DROP FUNCTION romd.title_identity_title_added();
+            DROP FUNCTION romd.title_identity_title_deleting();
+            DROP FUNCTION romd.title_identity_try_lock_refresh();
             DROP FUNCTION romd.title_identity_reachable_titles(integer[], integer[], integer[], integer[], integer[]);
             DROP FUNCTION romd.title_identity_fingerprints_mark_stale(integer[]);
             DROP FUNCTION romd.provider_identity_fingerprints(integer[], text);
@@ -287,15 +401,19 @@ public sealed class TitleIdentityFingerprints : Migration
         migrationBuilder.Sql(SetBasedProviderIdentityFingerprints.FingerprintsSql);
         migrationBuilder.Sql("""
             DROP FUNCTION romd.provider_identity_fingerprints_live(integer[], text);
+            DROP VIEW romd."FreshTitleIdentityFingerprints";
+            DROP TABLE romd."TitleIdentityFingerprintInvalidations";
             DROP TABLE romd."TitleIdentityFingerprints";
             """);
     }
 
-    // A row filter names only the changed row's own values. A release that is a BIOS, a ROM declaration with no
-    // stored ROM and an unconfirmed external ID never reach a fingerprint, whatever any other row says.
+    // A row filter names only the changed row's own values. A BIOS release and an unconfirmed external ID never
+    // reach a fingerprint, whatever any other row says.
     private static readonly (string Create, string Drop)[] Triggers =
     [
         Statement("Titles", "title_added", "INSERT", "NEW TABLE AS new_rows", "title_identity_title_added"),
+        Trigger("Titles", "title_deleting",
+            """BEFORE DELETE ON romd."Titles" FOR EACH STATEMENT EXECUTE FUNCTION romd.title_identity_title_deleting()"""),
         RowUpdate("Titles", ["Id", "Name", "PlatformId"]),
         RowUpdate("Platforms", ["Id", "Name", "ShortName"]),
         Statement("TitleSourceLinks", "input_insert", "INSERT", "NEW TABLE AS new_rows"),
@@ -307,9 +425,9 @@ public sealed class TitleIdentityFingerprints : Migration
         Row("DatGames", "input_insert", "INSERT", """NOT NEW."IsBios" """),
         RowUpdate("DatGames", ["Id", "SourceEntryId", "DatFileId", "Name", "Year", "IsBios"], """NOT (OLD."IsBios" AND NEW."IsBios")"""),
         Statement("DatGames", "input_delete", "DELETE", "OLD TABLE AS old_rows"),
-        Row("DatRoms", "input_insert", "INSERT", """NEW."RomFileId" IS NOT NULL"""),
-        RowUpdate("DatRoms", ["DatGameId", "RomFileId", "Sha1"], """(OLD."RomFileId" IS NOT NULL OR NEW."RomFileId" IS NOT NULL)"""),
-        Row("DatRoms", "input_delete", "DELETE", """OLD."RomFileId" IS NOT NULL"""),
+        Statement("DatRoms", "input_insert", "INSERT", "NEW TABLE AS new_rows", "title_identity_input_dat_roms_changed"),
+        Statement("DatRoms", "input_update", "UPDATE", "OLD TABLE AS old_rows NEW TABLE AS new_rows", "title_identity_input_dat_roms_changed"),
+        Statement("DatRoms", "input_delete", "DELETE", "OLD TABLE AS old_rows", "title_identity_input_dat_roms_changed"),
         RowUpdate("DatFiles", ["Id", "Lifecycle", "PlatformId"]),
         RowUpdate("SourceEntries", ["Id", "CatalogSourceId"]),
         RowUpdate("CatalogSources", ["Id", "Status"]),

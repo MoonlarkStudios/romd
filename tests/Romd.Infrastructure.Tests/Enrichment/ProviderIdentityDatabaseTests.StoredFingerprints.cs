@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Romd.Domain.Catalog;
@@ -140,6 +141,7 @@ public sealed partial class ProviderIdentityDatabaseTests
         await RefreshStoredFingerprintsAsync(db);
         (await dats.LinkDatRomsToRomFileAsync(FamilyRomSha1, 50)).ShouldBe(4);
         await AssertStoredNullOrLiveAsync(db, staleTitles: [1]);
+        (await ReadInvalidatedTitleIdsAsync(db)).ShouldBe([1]);
 
         // Confirming a provider match writes the title's external ID.
         await RefreshStoredFingerprintsAsync(db);
@@ -184,28 +186,156 @@ public sealed partial class ProviderIdentityDatabaseTests
         await Seed(writer);
         await SeedIdentityVariantsAsync(writer);
         await using var refresher = _database.CreateContext();
-        Task<bool> TryGuardAsync() => refresher.Database.SqlQuery<bool>($"""
-            SELECT pg_try_advisory_lock(147, 0) AND pg_advisory_unlock(147, 0) AS "Value"
-            """).SingleAsync();
-
-        (await TryGuardAsync()).ShouldBeTrue();
+        (await TryFingerprintRefreshAsync(refresher)).ShouldBeTrue();
         await using (var transaction = await writer.Database.BeginTransactionAsync())
         {
             await writer.DatFiles.Where(file => file.Id == 2).ExecuteUpdateAsync(set => set.SetProperty(file => file.Lifecycle, "Superseded"));
-            (await TryGuardAsync()).ShouldBeFalse("a refresh could read facts this change is about to replace");
+            (await TryFingerprintRefreshAsync(refresher)).ShouldBeFalse("a refresh could read facts this change is about to replace");
             await transaction.CommitAsync();
         }
-        (await TryGuardAsync()).ShouldBeTrue();
+        (await TryFingerprintRefreshAsync(refresher)).ShouldBeTrue();
 
         // A new title has no stored value to protect, so adding one does not hold the guard.
         await using (var transaction = await writer.Database.BeginTransactionAsync())
         {
             writer.Titles.Add(new TitleEntity { Id = 9, PlatformId = 1, Name = "New", NormalizedName = "new", EnrichmentStatus = "None" });
             await writer.SaveChangesAsync();
-            (await TryGuardAsync()).ShouldBeTrue();
+            (await TryFingerprintRefreshAsync(refresher)).ShouldBeTrue();
             await transaction.CommitAsync();
         }
         (await ReadStoredAsync(writer)).Single(row => row.TitleId == 9).Fingerprint.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task StoredFingerprints_FileLockHeld_UsesIndependentGuard()
+    {
+        await using var db = _database.CreateContext();
+        await Seed(db);
+        await using var filePublisher = _database.CreateContext();
+        await using var fileTransaction = await filePublisher.Database.BeginTransactionAsync();
+        await Sql(filePublisher, "SELECT pg_advisory_xact_lock(147, 0)");
+
+        await using var inputTransaction = await db.Database.BeginTransactionAsync();
+        await Sql(db, "SET LOCAL lock_timeout = '1s'");
+        await Sql(db, """UPDATE romd."Titles" SET "Name" = 'Renamed' WHERE "Id" = 1""");
+        await inputTransaction.CommitAsync();
+        (await TryFingerprintRefreshAsync(db)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task StoredFingerprints_DeclarationIngestOverlapsDatDeletion_DoesNotWaitOnTheTitle()
+    {
+        await using var ingest = _database.CreateContext();
+        await Seed(ingest);
+        await SeedIdentityVariantsAsync(ingest);
+        await ingest.DatRoms.ExecuteUpdateAsync(set => set.SetProperty(rom => rom.RomFileId, (int?)null));
+        await RefreshStoredFingerprintsAsync(ingest);
+
+        // Lifecycle deletion locks its affected titles before deleting versions and their declarations.
+        await using var deletion = _database.CreateContext();
+        await using var deletionTransaction = await deletion.Database.BeginTransactionAsync();
+        await Sql(deletion, """SELECT "Id" FROM romd."Titles" WHERE "Id" = 1 FOR UPDATE""");
+
+        await using (var ingestTransaction = await ingest.Database.BeginTransactionAsync())
+        {
+            await Sql(ingest, "SET LOCAL lock_timeout = '1s'");
+            var dats = new DatRepository(ingest, TimeProvider.System);
+            (await dats.LinkDatRomsToRomFileAsync(FamilyRomSha1, 50)).ShouldBe(4);
+            await ingestTransaction.CommitAsync();
+        }
+
+        await deletion.DatFiles.Where(file => file.Id == 2).ExecuteDeleteAsync();
+        await deletionTransaction.CommitAsync();
+
+        await AssertStoredNullOrLiveAsync(ingest, staleTitles: [1]);
+    }
+
+    [Fact]
+    public async Task StoredFingerprints_ConcurrentChangesForTheSameTitle_InvalidateIndependently()
+    {
+        await using var first = _database.CreateContext();
+        await Seed(first);
+        await SeedIdentityVariantsAsync(first);
+        await RefreshStoredFingerprintsAsync(first);
+        await using var second = _database.CreateContext();
+
+        await using var firstTransaction = await first.Database.BeginTransactionAsync();
+        await Sql(first, """UPDATE romd."Titles" SET "Name" = 'Renamed' WHERE "Id" = 1""");
+        await using var secondTransaction = await second.Database.BeginTransactionAsync();
+        await Sql(second, "SET LOCAL lock_timeout = '1s'");
+        await Sql(second, """UPDATE romd."DatGames" SET "Year" = '1995' WHERE "Id" = 1""");
+        await secondTransaction.CommitAsync();
+        await firstTransaction.CommitAsync();
+
+        (await ReadInvalidatedTitleIdsAsync(first)).ShouldBe([1, 1]);
+        await AssertStoredNullOrLiveAsync(first, staleTitles: [1]);
+        await RefreshStoredFingerprintsAsync(first);
+        (await ReadInvalidatedTitleIdsAsync(first)).ShouldBeEmpty();
+        await AssertStoredNullOrLiveAsync(first, staleTitles: []);
+    }
+
+    [Fact]
+    public async Task StoredFingerprints_WriterChangesInputDuringRefresh_InvalidatesTheJustPublishedFingerprint()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await using var refresher = _database.CreateContext();
+        await Seed(refresher);
+        await SeedIdentityVariantsAsync(refresher);
+        await using var writer = _database.CreateContext();
+        await using var observer = _database.CreateContext();
+        await using var refreshTransaction = await refresher.Database.BeginTransactionAsync(timeout.Token);
+        (await TryFingerprintRefreshAsync(refresher)).ShouldBeTrue();
+
+        var before = await ReadLiveAsync(refresher);
+        await writer.Database.OpenConnectionAsync(timeout.Token);
+        int writerPid = ((NpgsqlConnection)writer.Database.GetDbConnection()).ProcessID;
+        var write = writer.DatGames.Where(game => game.Id == 1)
+            .ExecuteUpdateAsync(set => set.SetProperty(game => game.Year, "1995"), timeout.Token);
+        while (!await observer.Database.SqlQuery<int>($"SELECT cardinality(pg_blocking_pids({writerPid})) AS \"Value\"")
+                   .AnyAsync(count => count > 0, timeout.Token))
+            await Task.Delay(TimeSpan.FromMilliseconds(20), timeout.Token);
+
+        (await ReadLiveAsync(refresher)).ShouldBe(before);
+        await WriteStoredFingerprintsAsync(refresher);
+        await refreshTransaction.CommitAsync(timeout.Token);
+        (await write).ShouldBe(1);
+
+        (await ReadLiveAsync(observer)).ShouldNotBe(before);
+        await AssertStoredNullOrLiveAsync(observer, staleTitles: [1]);
+    }
+
+    [Fact]
+    public async Task StoredFingerprints_ReaderKeepsAnEarlierSnapshot_SeesTheEarlierLiveFingerprint()
+    {
+        await using var writer = _database.CreateContext();
+        await Seed(writer);
+        await SeedIdentityVariantsAsync(writer);
+        await RefreshStoredFingerprintsAsync(writer);
+        await using var reader = _database.CreateContext();
+        await using var snapshot = await reader.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead);
+        var before = await ReadLiveAsync(reader);
+
+        await Sql(writer, """UPDATE romd."DatGames" SET "Year" = '1995' WHERE "Id" = 1""");
+        await AssertStoredNullOrLiveAsync(writer, staleTitles: [1]);
+        (await ReadLiveAsync(writer)).ShouldNotBe(before);
+
+        (await ReadStoredAsync(reader)).ShouldBe(before);
+        (await ReadLiveAsync(reader)).ShouldBe(before);
+    }
+
+    [Theory]
+    [InlineData(IsolationLevel.RepeatableRead)]
+    [InlineData(IsolationLevel.Serializable)]
+    public async Task StoredFingerprints_WriteWithFixedSnapshot_RejectsTheInputChange(IsolationLevel isolation)
+    {
+        await using var db = _database.CreateContext();
+        await Seed(db);
+        await using var tx = await db.Database.BeginTransactionAsync(isolation);
+
+        var error = await Should.ThrowAsync<PostgresException>(() => Sql(db,
+            """UPDATE romd."Titles" SET "Name" = 'Renamed' WHERE "Id" = 1"""));
+
+        error.MessageText.ShouldBe("Fingerprint inputs require a read committed transaction");
     }
 
     [Fact]
@@ -232,7 +362,8 @@ public sealed partial class ProviderIdentityDatabaseTests
         {
             (await ReadAgreeingFingerprintsAsync(downgraded)).ShouldBe(fingerprints);
             (await downgraded.Database.SqlQuery<int>($"""
-                SELECT (SELECT count(*) FROM pg_class WHERE relnamespace = 'romd'::regnamespace AND relname = 'TitleIdentityFingerprints')::int
+                SELECT (SELECT count(*) FROM pg_class WHERE relnamespace = 'romd'::regnamespace AND relname IN
+                    ('TitleIdentityFingerprints', 'TitleIdentityFingerprintInvalidations', 'FreshTitleIdentityFingerprints'))::int
                   + (SELECT count(*) FROM pg_proc WHERE pronamespace = 'romd'::regnamespace
                       AND (proname LIKE 'title\_identity\_%' OR proname = 'provider_identity_fingerprints_live'))::int
                   + (SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'title\_identity\_%')::int AS "Value"
@@ -252,16 +383,36 @@ public sealed partial class ProviderIdentityDatabaseTests
 
     private sealed record StoredFingerprint(int TitleId, string? Fingerprint, bool? HasDatMatches);
 
-    // What the refresher will do: under the guard, write each title's live value for the current policy.
-    private static Task RefreshStoredFingerprintsAsync(RomdDbContext db) => db.Database.ExecuteSqlAsync($"""
+    private static Task<bool> TryFingerprintRefreshAsync(RomdDbContext db) => db.Database.SqlQuery<bool>($"""
+        SELECT romd.title_identity_try_lock_refresh() AS "Value"
+        """).SingleAsync();
+
+    private static async Task RefreshStoredFingerprintsAsync(RomdDbContext db)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        (await TryFingerprintRefreshAsync(db)).ShouldBeTrue();
+        await WriteStoredFingerprintsAsync(db);
+        await transaction.CommitAsync();
+    }
+
+    // Recompute all rows in the fixture. The worker will claim and recompute bounded batches.
+    private static Task WriteStoredFingerprintsAsync(RomdDbContext db) => db.Database.ExecuteSqlAsync($"""
         UPDATE romd."TitleIdentityFingerprints" stored
         SET "PolicyVersion" = {ProviderIdentityPolicy.Version}, "Fingerprint" = live."Fingerprint", "HasDatMatches" = live."HasDatMatches"
         FROM romd.provider_identity_fingerprints_live(ARRAY(SELECT "Id" FROM romd."Titles"), {ProviderIdentityPolicy.Version}) live
-        WHERE live."TitleId" = stored."TitleId"
+        WHERE live."TitleId" = stored."TitleId";
+        DELETE FROM romd."TitleIdentityFingerprintInvalidations"
         """);
 
     private static Task<List<StoredFingerprint>> ReadStoredAsync(RomdDbContext db) => db.Database.SqlQuery<StoredFingerprint>($"""
-        SELECT "TitleId", "Fingerprint", "HasDatMatches" FROM romd."TitleIdentityFingerprints" ORDER BY "TitleId"
+        SELECT stored."TitleId", fresh."Fingerprint", fresh."HasDatMatches"
+        FROM romd."TitleIdentityFingerprints" stored
+        LEFT JOIN romd."FreshTitleIdentityFingerprints" fresh USING ("TitleId")
+        ORDER BY stored."TitleId"
+        """).ToListAsync();
+
+    private static Task<List<int>> ReadInvalidatedTitleIdsAsync(RomdDbContext db) => db.Database.SqlQuery<int>($"""
+        SELECT "TitleId" AS "Value" FROM romd."TitleIdentityFingerprintInvalidations" ORDER BY "TitleId"
         """).ToListAsync();
 
     private static Task<List<StoredFingerprint>> ReadLiveAsync(RomdDbContext db) => db.Database.SqlQuery<StoredFingerprint>($"""
