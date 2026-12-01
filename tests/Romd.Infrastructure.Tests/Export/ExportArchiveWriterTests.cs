@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using ErrorOr;
 using NSubstitute;
 using Romd.Admin.Application.Export;
 using Romd.Admin.Application.Storage.Files;
@@ -45,7 +46,7 @@ public sealed class ExportArchiveWriterTests
         await writer.WriteAsync(skipped, [new(1, "disc.rvz", 47, target)], (_, written) =>
         {
             observedSkip = !written;
-            return Task.CompletedTask;
+            return Task.FromResult<ErrorOr<Success>>(Result.Success);
         }, skipMissing: true);
         observedSkip.ShouldBeTrue();
         skipped.Position = 0;
@@ -231,8 +232,24 @@ public sealed class ExportArchiveWriterTests
         await Should.ThrowAsync<FileNotFoundException>(() => writer.WriteAsync(output, [new(1, "file")]));
         using var skippedOutput = new MemoryStream();
         var skipped = false;
-        await writer.WriteAsync(skippedOutput, [new(1, "file")], (_, written) => { skipped = !written; return Task.CompletedTask; }, skipMissing: true);
+        await writer.WriteAsync(skippedOutput, [new(1, "file")], (_, written) => { skipped = !written; return Task.FromResult<ErrorOr<Success>>(Result.Success); }, skipMissing: true);
         skipped.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task WriteAsync_EntryCallbackFails_StopsBeforeTheNextEntryAndReturnsTheError()
+    {
+        var storage = Substitute.For<IFileStorageService>();
+        storage.RetrieveByIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(_ => new MemoryStream([1, 2, 3]));
+        using var output = new MemoryStream();
+        var stop = Error.Validation("Test.Stop", "The caller stopped the archive.");
+
+        var result = await new ExportArchiveWriter(storage, Substitute.For<Romd.Application.Common.Content.IRomContentReader>())
+            .WriteAsync(output, [new(1, "first.bin"), new(2, "second.bin")], (_, _) => Task.FromResult<ErrorOr<Success>>(stop));
+
+        result.FirstError.ShouldBe(stop);
+        await storage.Received(1).RetrieveByIdAsync(1, Arg.Any<CancellationToken>());
+        await storage.DidNotReceive().RetrieveByIdAsync(2, Arg.Any<CancellationToken>());
     }
 
     [Fact]
