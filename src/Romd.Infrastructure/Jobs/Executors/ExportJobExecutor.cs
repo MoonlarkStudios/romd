@@ -77,6 +77,23 @@ public sealed class ExportJobExecutor(
             await context.CheckpointAsync(ct);
         }
 
+        // A killed attempt never published its path, so its file is found by name. It goes before the free-space
+        // check, which would count it as used. The owned mutation holds the claim, so no successor's file exists
+        // yet. A file that cannot be deleted is left for the cleanup job.
+        var exportsDir = ExportAttemptFiles.DirectoryUnder(romdOptions.DataDirectory);
+        await context.ExecuteOwnedMutationAsync(token =>
+        {
+            foreach (var (path, _) in ExportAttemptFiles.Find(fileSystem, exportsDir).Where(attempt => attempt.JobId == job.Id))
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                { fileSystem.File.Delete(path); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                { logger.LogWarning(error, "Export job {JobId}: could not delete earlier attempt {Path}", job.Id, path); }
+            }
+            return Task.CompletedTask;
+        }, ct);
+
         if (files.Count == 0)
         {
             logger.LogInformation("Export job {JobId}: no files to export", job.Id);
@@ -98,7 +115,6 @@ public sealed class ExportJobExecutor(
             return;
         }
 
-        var exportsDir = Path.Combine(romdOptions.DataDirectory, "exports");
         Directory.CreateDirectory(exportsDir);
 
         // Stored members make the archive size known before the first byte, so the floor is required up front.
@@ -127,7 +143,7 @@ public sealed class ExportJobExecutor(
 
         // Attempts never share a writable artifact. Only the fenced checkpoint publishes its path;
         // a stale attempt can clean up its own partial file without deleting a successor's output.
-        var zipPath = Path.Combine(exportsDir, $"{job.Id:N}-{Guid.NewGuid():N}.zip");
+        var zipPath = ExportAttemptFiles.NewPath(exportsDir, job.Id);
 
         logger.LogInformation(
             "Export job {JobId}: packaging {FileCount} files from {TitleCount} titles",

@@ -102,6 +102,17 @@ public sealed class ExportJobRepository : IJobRepository<ExportJob>, IExportArti
             .ToListAsync(ct);
     }
 
+    public async Task<IReadOnlyList<ExportJobArtifactState>> GetArtifactStatesAsync(
+        IReadOnlyCollection<Guid> jobIds,
+        CancellationToken ct = default)
+    {
+        return await _context.Jobs
+            .OfType<ExportJobEntity>()
+            .Where(job => jobIds.Contains(job.Id))
+            .Select(job => new ExportJobArtifactState(job.Id, TerminalPhases.Contains(job.Phase), job.ExportPath))
+            .ToListAsync(ct);
+    }
+
     public async Task<bool> ClearExpiredArtifactStagedAsync(
         Guid jobId,
         string expectedPath,

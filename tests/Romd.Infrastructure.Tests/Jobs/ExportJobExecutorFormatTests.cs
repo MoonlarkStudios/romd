@@ -444,6 +444,166 @@ public sealed class ExportJobExecutorFormatTests
         }
     }
     [Fact]
+    public async Task ExecuteAsync_RedeliveredAfterWorkerKilledMidWrite_LeavesOneArchiveForTheJob()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "romd-archive-killed-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string exports = Path.Combine(directory, "exports");
+            var files = Substitute.For<IExportRepository>();
+            files.GetExportFilesAsync(Arg.Any<ExportScope>(), Arg.Any<CancellationToken>())
+                .Returns([new ExportFileData(1, "Title", 1, "Platform", 7, 3, "game.iso")]);
+            var killed = new TaskCompletionSource();
+            int attempts = 0;
+            var writer = Substitute.For<IExportArchiveWriter>();
+            writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>())
+                .Returns(async Task<ErrorOr<Success>> (call) =>
+                {
+                    var archive = call.ArgAt<Stream>(0);
+                    if (++attempts == 1)
+                    {
+                        // A killed worker leaves its bytes on disk, releases the handle and runs no cleanup.
+                        await archive.WriteAsync(new byte[] { 1, 2, 3 });
+                        await archive.DisposeAsync();
+                        killed.SetResult();
+                        await Task.Delay(Timeout.Infinite);
+                    }
+                    await archive.WriteAsync(new byte[] { 4, 5, 6 });
+                    return await call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>>(2)(
+                        call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1).Single(), true);
+                });
+            var options = Substitute.For<IRomdOptions>();
+            options.DataDirectory.Returns(directory);
+            string? killedAttempt = null;
+            // The killed attempt's bytes still occupy the volume, so the next archive only fits once they are gone.
+            var fileSystem = FreeSpace(() => killedAttempt is not null && File.Exists(killedAttempt) ? 0 : long.MaxValue);
+            var executor = new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), IdentityCatalog(),
+                DeliveryPolicy, clock: TimeProvider.System, fileSystem, readiness: new());
+            var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow);
+            job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
+            var durable = job;
+            JobContext Deliver(ExportJob attempt) => new(null, _ =>
+            {
+                durable = ExportJobEntity.FromDomain(attempt).ToDomain();
+                return Task.CompletedTask;
+            }, CancellationToken.None);
+            var firstDelivery = executor.ExecuteAsync(job, Deliver(job));
+            (await Task.WhenAny(firstDelivery, killed.Task)).ShouldBe(killed.Task);
+            killedAttempt = Directory.GetFiles(exports).ShouldHaveSingleItem();
+            var redelivered = durable;
+
+            await executor.ExecuteAsync(redelivered, Deliver(redelivered));
+
+            redelivered.Errors.ShouldBeEmpty();
+            string archivePath = redelivered.ExportPath.ShouldNotBeNull();
+            archivePath.ShouldNotBe(killedAttempt);
+            Directory.GetFiles(exports).ShouldBe([archivePath]);
+            File.ReadAllBytes(archivePath).ShouldBe(new byte[] { 4, 5, 6 });
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_EarlierAttemptFiles_DeletesOnlyThisJobsAttempts()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "romd-archive-sweep-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow);
+            job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
+            string exports = Directory.CreateDirectory(Path.Combine(directory, "exports")).FullName;
+            string earlierAttempt = Path.Combine(exports, $"{job.Id:N}-{Guid.NewGuid():N}.zip");
+            string otherJobsAttempt = Path.Combine(exports, $"{Guid.NewGuid():N}-{Guid.NewGuid():N}.zip");
+            string notAnAttempt = Path.Combine(exports, $"{job.Id:N}-notes.zip");
+            foreach (string path in new[] { earlierAttempt, otherJobsAttempt, notAnAttempt })
+                await File.WriteAllBytesAsync(path, new byte[] { 9 });
+
+            await SweepingExecutor(directory, CompletingWriter(), AmpleSpace())
+                .ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
+
+            Directory.GetFiles(exports).Order().ShouldBe(
+                new[] { otherJobsAttempt, notAnAttempt, job.ExportPath.ShouldNotBeNull() }.Order());
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SweepLosesOwnership_LeavesEarlierAttemptWithoutStartingWriter()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "romd-archive-sweep-fence-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow);
+            job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
+            string exports = Directory.CreateDirectory(Path.Combine(directory, "exports")).FullName;
+            string successorAttempt = Path.Combine(exports, $"{job.Id:N}-{Guid.NewGuid():N}.zip");
+            await File.WriteAllBytesAsync(successorAttempt, new byte[] { 8 });
+            var writer = CompletingWriter();
+            var context = new JobContext(null, _ => Task.CompletedTask, CancellationToken.None,
+                ownedMutationDelegate: (_, _) => throw new JobExecutionOwnershipLostException());
+
+            await Should.ThrowAsync<JobExecutionOwnershipLostException>(() =>
+                SweepingExecutor(directory, writer, AmpleSpace()).ExecuteAsync(job, context));
+
+            File.ReadAllBytes(successorAttempt).ShouldBe(new byte[] { 8 });
+            writer.ReceivedCalls().ShouldBeEmpty();
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_EarlierAttemptCannotBeDeleted_StillWritesTheArchive()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "romd-archive-sweep-held-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow);
+            job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
+            string exports = Directory.CreateDirectory(Path.Combine(directory, "exports")).FullName;
+            string heldAttempt = Path.Combine(exports, $"{job.Id:N}-{Guid.NewGuid():N}.zip");
+            await File.WriteAllBytesAsync(heldAttempt, new byte[] { 9 });
+            var fileSystem = AmpleSpace();
+            var heldFiles = Substitute.For<IFile>();
+            heldFiles.When(file => file.Delete(heldAttempt)).Do(_ => throw new IOException("The file is in use."));
+            fileSystem.File.Returns(heldFiles);
+
+            await SweepingExecutor(directory, CompletingWriter(), fileSystem)
+                .ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
+
+            heldFiles.Received(1).Delete(heldAttempt);
+            job.Errors.ShouldBeEmpty();
+            Directory.GetFiles(exports).Order().ShouldBe(new[] { heldAttempt, job.ExportPath.ShouldNotBeNull() }.Order());
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    private static ExportJobExecutor SweepingExecutor(string dataDirectory, IExportArchiveWriter writer, IFileSystem fileSystem)
+    {
+        var files = Substitute.For<IExportRepository>();
+        files.GetExportFilesAsync(Arg.Any<ExportScope>(), Arg.Any<CancellationToken>())
+            .Returns([new ExportFileData(1, "Title", 1, "Platform", 7, 3, "game.iso")]);
+        var options = Substitute.For<IRomdOptions>();
+        options.DataDirectory.Returns(dataDirectory);
+        return new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), IdentityCatalog(),
+            DeliveryPolicy, clock: TimeProvider.System, fileSystem, readiness: new());
+    }
+
+    private static IExportArchiveWriter CompletingWriter()
+    {
+        var writer = Substitute.For<IExportArchiveWriter>();
+        writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
+            Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                await call.ArgAt<Stream>(0).WriteAsync(new byte[] { 1, 2, 3 });
+                return await call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>>(2)(
+                    call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1).Single(), true);
+            });
+        return writer;
+    }
+
+    [Fact]
     public async Task ExecuteAsync_PlanLargerThanFreeSpace_RecordsRequiredAndAvailableBytesWithoutCreatingArchive()
     {
         string directory = Path.Combine(Path.GetTempPath(), "romd-archive-preflight-" + Guid.NewGuid().ToString("N"));
@@ -589,8 +749,11 @@ public sealed class ExportJobExecutorFormatTests
     {
         var drive = Substitute.For<IDriveInfo>();
         drive.AvailableFreeSpace.Returns(_ => availableBytes());
+        var real = new FileSystem();
         var fileSystem = Substitute.For<IFileSystem>();
         fileSystem.DriveInfo.New(Arg.Any<string>()).Returns(drive);
+        fileSystem.Directory.Returns(real.Directory);
+        fileSystem.File.Returns(real.File);
         return fileSystem;
     }
 
