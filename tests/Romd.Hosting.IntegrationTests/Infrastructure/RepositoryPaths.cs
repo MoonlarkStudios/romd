@@ -22,29 +22,8 @@ internal static class RepositoryPaths
         return path;
     }
 
-    public static string FindRepositoryDirectory(string relativePath)
-    {
-        string path = Path.Combine(FindRepositoryRoot(), relativePath);
-
-        if (!Directory.Exists(path))
-        {
-            throw new DirectoryNotFoundException($"Could not find repository directory '{relativePath}'.");
-        }
-
-        return path;
-    }
-
     public static string ToRepositoryRelativePath(string path) =>
         Path.GetRelativePath(FindRepositoryRoot(), path).Replace('\\', '/');
-
-    /// <summary>True for tracked source, false for build output under <c>bin/</c> or <c>obj/</c>.</summary>
-    public static bool IsRepositorySourceFile(string path)
-    {
-        string relativePath = ToRepositoryRelativePath(path);
-
-        return !relativePath.Contains("/bin/", StringComparison.Ordinal)
-               && !relativePath.Contains("/obj/", StringComparison.Ordinal);
-    }
 
     private static string LocateRoot()
     {
