@@ -28,7 +28,7 @@ internal static class ExportArchiveSize
     public static long TotalBytes(IEnumerable<(string Path, long SizeBytes)> entries) =>
         entries.Sum(entry => BodyBytes(entry.Path, entry.SizeBytes) + DirectoryBytes(entry.Path)) + EndRecordsBytes;
 
-    /// <summary>Requires room for the archive bytes still to be written while leaving the volume its free-space floor.</summary>
+    /// <summary>Requires room for the archive bytes still to be written while leaving the volume <paramref name="minimumFreeBytes" />.</summary>
     public static ErrorOr<Success> RequireFree(long archiveBytes, long availableBytes, long minimumFreeBytes) =>
         availableBytes - minimumFreeBytes >= archiveBytes
             ? Result.Success

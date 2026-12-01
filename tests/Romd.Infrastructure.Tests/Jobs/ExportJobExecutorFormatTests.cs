@@ -480,8 +480,10 @@ public sealed class ExportJobExecutorFormatTests
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
     }
 
-    [Fact]
-    public async Task ExecuteAsync_FreeSpaceDropsBelowFloorMidWrite_DeletesPartialArchiveAndRecordsRequiredAndAvailableBytes()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_FreeSpaceFallsMidWrite_StopsOnlyWhenTheRemainingBytesNoLongerFit(bool remainingBytesFit)
     {
         string directory = Path.Combine(Path.GetTempPath(), "romd-archive-floor-" + Guid.NewGuid().ToString("N"));
         try
@@ -496,14 +498,14 @@ public sealed class ExportJobExecutorFormatTests
                 OriginalContent(8, 4, Sha256.Parse(new string('b', 64)), 200));
             var readiness = new ReadinessOptions { MinimumFreeDiskBytes = 1000 };
             long required = ExportArchiveSize.TotalBytes([("Platform/Title/first.iso", 100), ("Platform/Title/second.iso", 200)])
-                - ExportArchiveSize.BodyBytes("Platform/Title/first.iso", 100) + readiness.MinimumFreeDiskBytes;
+                - ExportArchiveSize.BodyBytes("Platform/Title/first.iso", 100);
             long available = long.MaxValue;
             var reader = Substitute.For<IRomContentReader>();
             reader.OpenAsync(Arg.Any<RomDeliveryTarget>(), Arg.Any<CancellationToken>(), Arg.Any<TimeSpan?>(), Arg.Any<RomReadDemand>())
                 .Returns(call =>
                 {
-                    // A concurrent import takes the space while the first member is being written.
-                    available = required - 1;
+                    // While the first member is written, free space falls into the floor or below what is still to write.
+                    available = remainingBytesFit ? required + readiness.MinimumFreeDiskBytes - 1 : required - 1;
                     return new MemoryStream(new byte[call.ArgAt<RomDeliveryTarget>(0).SizeBytes]);
                 });
             var options = Substitute.For<IRomdOptions>();
@@ -516,10 +518,17 @@ public sealed class ExportJobExecutorFormatTests
                     fileSystem: FreeSpace(() => available), readiness)
                 .ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
 
+            if (remainingBytesFit)
+            {
+                job.Errors.ShouldBeEmpty();
+                Directory.GetFiles(Path.Combine(directory, "exports")).ShouldBe([job.ExportPath.ShouldNotBeNull()]);
+                job.ProcessedFiles.ShouldBe(2);
+                return;
+            }
             var error = job.Errors.ShouldHaveSingleItem();
             error.Item.ShouldBe("archive");
-            error.Message.ShouldContain($"{required:N0} bytes required");
-            error.Message.ShouldContain($"{required - 1:N0} bytes available");
+            error.Message.ShouldContain($": {required:N0} bytes required");
+            error.Message.ShouldContain($", {required - 1:N0} bytes available");
             await reader.Received(1).OpenAsync(Arg.Any<RomDeliveryTarget>(), Arg.Any<CancellationToken>(), Arg.Any<TimeSpan?>(),
                 Arg.Any<RomReadDemand>());
             Directory.GetFiles(Path.Combine(directory, "exports")).ShouldBeEmpty();
@@ -566,7 +575,7 @@ public sealed class ExportJobExecutorFormatTests
 
             var error = job.Errors.ShouldHaveSingleItem();
             error.Item.ShouldBe("archive");
-            error.Message.ShouldContain("0 bytes available");
+            error.Message.ShouldContain(", 0 bytes available");
             job.ExportPath.ShouldBeNull();
             job.Complete(completedAt: DateTimeOffset.UtcNow);
             job.PhaseEnum.ShouldBe(ExportPhase.CompletedWithErrors);

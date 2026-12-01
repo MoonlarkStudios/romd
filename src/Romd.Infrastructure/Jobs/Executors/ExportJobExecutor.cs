@@ -101,19 +101,21 @@ public sealed class ExportJobExecutor(
         var exportsDir = Path.Combine(romdOptions.DataDirectory, "exports");
         Directory.CreateDirectory(exportsDir);
 
-        // Stored members make the archive size known before the first byte. The check repeats after each
-        // member because imports share the volume and can take the space while the archive is written.
+        // Stored members make the archive size known before the first byte, so the floor is required up front.
+        // Imports share the volume and can take the space while the archive is written, so the check repeats
+        // after each member. There the floor is the tolerance for what the filesystem takes beyond the bytes
+        // written: the archive stops only once the bytes still to write no longer fit.
         var exportsDrive = fileSystem.DriveInfo.New(Path.GetFullPath(exportsDir));
         long remainingBytes = ExportArchiveSize.TotalBytes(
             planned.Value.Entries.Select(entry => (entry.Path, entry.Target!.SizeBytes)));
-        ErrorOr<Success> RequireFreeSpace() => ExportArchiveSize.RequireFree(
-            remainingBytes, exportsDrive.AvailableFreeSpace, readiness.MinimumFreeDiskBytes);
+        ErrorOr<Success> RequireFreeSpace(long minimumFreeBytes) => ExportArchiveSize.RequireFree(
+            remainingBytes, exportsDrive.AvailableFreeSpace, minimumFreeBytes);
         async Task RecordArchiveErrorAsync(Error error)
         {
             job.RecordError("archive", error.Description, occurredAt: clock.GetUtcNow());
             await context.CheckpointAsync(ct);
         }
-        if (RequireFreeSpace() is { IsError: true } insufficient)
+        if (RequireFreeSpace(readiness.MinimumFreeDiskBytes) is { IsError: true } insufficient)
         {
             await RecordArchiveErrorAsync(insufficient.FirstError);
             return;
@@ -159,7 +161,7 @@ public sealed class ExportJobExecutor(
             {
                 await RecordEntryAsync(entry, written);
                 remainingBytes -= ExportArchiveSize.BodyBytes(entry.Path, entry.Target!.SizeBytes);
-                return RequireFreeSpace();
+                return RequireFreeSpace(minimumFreeBytes: 0);
             }
             ErrorOr<Success> archived;
             await using (var zipStream = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None))
