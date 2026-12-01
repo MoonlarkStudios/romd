@@ -8,7 +8,7 @@ namespace Romd.Application.Tests.Architecture;
 /// <summary>
 ///     Source-scan guardrails for durable outbox events. Detached notifications are retired from
 ///     the migrated files, and Hosting has no remaining application-outbox references. The
-///     reflection guardrails over Hosting types live in <c>AdminEventOutboxBoundaryTests</c> in the
+///     guardrails that need Hosting types live in <c>AdminEventOutboxBoundaryTests</c> in the
 ///     hosting integration project.
 /// </summary>
 public sealed class AdminEventOutboxSourceBoundaryTests

@@ -20,9 +20,10 @@ using static Romd.Hosting.IntegrationTests.Infrastructure.RepositoryPaths;
 namespace Romd.Hosting.IntegrationTests.Hosting;
 
 /// <summary>
-///     Reflection guardrails for durable outbox events: Hosting owns relay helpers rather than
-///     application notifier ports. The source-scan guardrails live in
-///     <c>AdminEventOutboxSourceBoundaryTests</c> in the application test project.
+///     Guardrails for durable outbox events that need Hosting types: Hosting owns relay helpers
+///     rather than application notifier ports, and realtime contracts expose no raw identity. The
+///     guardrails that only scan source live in <c>AdminEventOutboxSourceBoundaryTests</c> in the
+///     application test project.
 /// </summary>
 public sealed class AdminEventOutboxBoundaryTests
 {
