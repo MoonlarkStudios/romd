@@ -276,16 +276,20 @@ public sealed class PostgreSqlRolePrivilegeTests
     public async Task ImportSourceIndex_MigratedOrProvisioned_OnlyWorkerHasAccessAndAdminRomDeleteCascades(bool provision)
     {
         await using var postgres = await RomdPostgreSqlContainer.StartWithRomdRolesAsync();
+        var options = new DbContextOptionsBuilder<RomdDbContext>();
+        PostgreSqlConfiguration.Configure(options, postgres.ProvisionerConnectionString);
+        options.UseOpenIddict();
+        await using (var db = new RomdDbContext(options.Options))
+            await db.Database.MigrateAsync();
         if (provision)
-            await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
-        else
         {
-            // Observe privileges immediately after migration commits, before worker startup reapplies grants.
-            var options = new DbContextOptionsBuilder<RomdDbContext>();
-            PostgreSqlConfiguration.Configure(options, postgres.ProvisionerConnectionString);
-            options.UseOpenIddict();
-            await using var provisioner = new RomdDbContext(options.Options);
-            await provisioner.Database.MigrateAsync();
+            // Prove startup removes privileges that have changed since the migration.
+            await ExecuteAsync(postgres.BootstrapConnectionString, """
+                GRANT SELECT ON romd."ImportSourceEntries", romd."ImportSourceEntryRoms" TO romd_admin, romd_consumer;
+                """);
+            Convert.ToInt32(await ScalarAsync(postgres.AdminConnectionString, """SELECT count(*) FROM romd."ImportSourceEntries" """))
+                .ShouldBe(0);
+            await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
         }
         string[] privileges = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"];
         foreach (string name in new[] { "ImportSourceEntries", "ImportSourceEntryRoms" })

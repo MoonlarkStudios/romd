@@ -776,6 +776,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddRomdJobExecution(this IServiceCollection services)
     {
+        services.AddScoped<IImportSourceIndex, ImportSourceIndex>();
         services.AddScoped<Import.ImportSourceCleanup>();
         services.AddScoped<Import.PathImportStaging>();
         services.AddScoped<ArchiveExtractionStep>();
@@ -1133,7 +1134,6 @@ public static class DependencyInjection
         services.AddScoped<IUploadJobRepository>(sp => sp.GetRequiredService<UploadJobRepository>());
         services.AddScoped<IUploadJobAcceptance>(sp => sp.GetRequiredService<UploadJobRepository>());
         services.AddScoped<IServerImportStore, ServerImportStore>();
-        services.AddScoped<IImportSourceIndex, ImportSourceIndex>();
         services.AddScoped<IJobRepository<UploadJob>, ClaimedJobRepository<UploadJob, UploadJobRepository>>();
         services.AddScoped<ReplaceDatJobRepository>();
         services.AddScoped<IJobRepository<ReplaceDatJob>, ClaimedJobRepository<ReplaceDatJob, ReplaceDatJobRepository>>();
