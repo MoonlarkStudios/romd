@@ -195,6 +195,12 @@ class GateDispositionTests(unittest.TestCase):
         # A finding without a disposition blocks, as before.
         self.assertEqual(1, self.audit([finding()])[0])
 
+    def test_exceptions_are_never_judged_against_an_implicit_clock(self):
+        with self.assertRaises(TypeError):
+            exceptions.apply([finding()], lock(), [entry()])
+        with self.assertRaises(TypeError):
+            source.scan_pnpm(Path('unused'), Path('unused'))
+
     def test_pnpm_scan_applies_exceptions_to_the_committed_lockfile_and_fails_closed_on_policy_errors(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -206,19 +212,21 @@ class GateDispositionTests(unittest.TestCase):
                     'metadata': {'vulnerabilities': dict(info=0, low=0, moderate=0, high=1, critical=0)}}
             result = source.subprocess.CompletedProcess([], 1, json.dumps(data), '')
 
-            def scan(loaded):
+            def scan(loaded, now=NOW):
                 work = Path(tempfile.mkdtemp(dir=root))
                 with patch.object(source, 'run', return_value=result) as run, \
                         patch.object(exceptions, 'load', side_effect=loaded if isinstance(loaded, Exception) else None,
                                      return_value=loaded), \
                         patch.dict('sys.modules', yaml=type('yaml', (), {'safe_load': staticmethod(json.loads)})):
-                    findings = source.scan_pnpm(root, work)[0]
+                    findings = source.scan_pnpm(root, work, now)[0]
                 # The audit itself is unchanged: full lockfile, no production-only or ignore flags.
                 self.assertFalse({'--prod', '--dev'} & set(run.call_args.args[0]))
                 self.assertIn('--ignore-unfixable=false', run.call_args.args[0])
                 return findings
 
             self.assertEqual([False], [item['blocked'] for item in scan([entry()])])
+            expiry = datetime(2026, 12, 1, tzinfo=timezone.utc)
+            self.assertEqual([True], [item['blocked'] for item in scan([entry()], expiry)])
             self.assertEqual([True], [item['blocked'] for item in scan([])])
             self.assertEqual([True], [item['blocked'] for item in scan([entry(developmentRoots=['vitest'])])])
             for failure in (ValueError('Advisory exceptions must be JSON'), [entry(package='left-pad')]):

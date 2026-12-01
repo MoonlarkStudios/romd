@@ -323,7 +323,7 @@ public sealed class ImportSystemDatCommandTests
             return Task.FromResult<IJobWorkspaceLease>(new Lease(this, jobId));
         }
 
-        public Task<ErrorOr<IPreparedJobWorkspace>> PrepareAsync(JobWorkspaceInput input, Stream source, IJobWorkspaceLease lease, CancellationToken ct = default)
+        public Task<ErrorOr<IPreparedUpload>> PrepareAsync(JobWorkspaceInput input, Stream source, IJobWorkspaceLease lease, CancellationToken ct = default)
         {
             TransactionOpened.ShouldBeTrue();
             TransactionDisposed.ShouldBeFalse();
@@ -333,9 +333,9 @@ public sealed class ImportSystemDatCommandTests
             source.Position.ShouldBe(0);
             Phase("copy", ct);
             if (PreparationError is { } error)
-                return Task.FromResult<ErrorOr<IPreparedJobWorkspace>>(error);
+                return Task.FromResult<ErrorOr<IPreparedUpload>>(error);
             Prepared = new(input.JobId);
-            return Task.FromResult<ErrorOr<IPreparedJobWorkspace>>(Prepared);
+            return Task.FromResult<ErrorOr<IPreparedUpload>>(Prepared);
         }
 
         public Task AddStagedAsync(UploadJob job, CancellationToken ct = default)
@@ -369,9 +369,11 @@ public sealed class ImportSystemDatCommandTests
             LeaseReleased.ShouldBe(LeaseAcquired);
         }
 
-        public sealed class PreparedWorkspace(Guid id) : IPreparedJobWorkspace
+        public sealed class PreparedWorkspace(Guid id) : IPreparedUpload
         {
             public Guid JobId => id;
+            public long Length => throw new NotSupportedException();
+            public Stream OpenRead() => throw new NotSupportedException();
             public bool Discarded { get; private set; }
             public Task DiscardAsync(CancellationToken ct = default) { Discarded = true; return Task.CompletedTask; }
         }

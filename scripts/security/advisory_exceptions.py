@@ -8,7 +8,7 @@ finding stays in the report with the exception's disposition. If the lockfile
 cannot prove development-only use, a production path or an unlisted path appears,
 or the exception expires, the finding blocks as any other would.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import posixpath
@@ -137,9 +137,8 @@ def disposition(entry, lock, now):
     return None
 
 
-def apply(findings, lock, exceptions, now=None):
+def apply(findings, lock, exceptions, now):
     """Mark each finding as blocking or excepted. An exception that matches nothing must be removed."""
-    now = now or datetime.now(timezone.utc)
     used = set()
     for finding in findings:
         finding['blocked'] = True

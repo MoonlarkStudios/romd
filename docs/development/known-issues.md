@@ -488,7 +488,7 @@ setting did not identify the work inside it. PostgreSQL's
 and [planning policy](https://www.postgresql.org/docs/18/sql-prepare.html)
 explain why an unprepared outer command can still encounter cached inner plans.
 
-Change: only workbench counts split the scoped ID array into disjoint ordinal
+Change: workbench counts split the scoped ID array into disjoint ordinal
 batches of at most 512 titles before calling the unchanged canonical facts
 function. The final per-title classification and aggregate remain one SQL
 statement with the same snapshot and command deadline. PostgreSQL 18's shipped
@@ -497,6 +497,14 @@ provides named value/ordinal columns; the EF mapping is read-only and provisions
 no view. No planner setting, SQL resource pin, migration or readiness version
 changes. Numeric ID-range bucketing was measured privately and rejected because
 widely spaced IDs increased invocation overhead.
+
+The other readers that assess a whole scope met the same cached plan and now use
+the same batches: the Automatic completion scope, the catalog enrichment-flag
+and artwork needs-match filters, and run review counts and pages. With 10,000
+tracked titles the catalog filter took about 0.7 seconds for the first two
+requests on a connection and about 6.5 seconds afterwards; batched, it stays
+near 1 second. Reads bounded by a page keep one array. A regression checks
+that each whole-scope reader selects the canonical titles in bounded arrays.
 
 Local controls retained all 20,000 titles, 10,000 tracked titles and the complete
 identity/artwork/history graph. The final implementation measured roughly

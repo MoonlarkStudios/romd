@@ -431,7 +431,7 @@ public sealed class SearchRepository(RomdDbContext context, IArtworkReader artwo
         // Enrichment status filter
         if (filters.ArtworkStatus == "NeedsMatch")
         {
-            var decisions = new Romd.Persistence.Enrichment.EnrichmentAssessmentQuery(context, query, enrichmentOptions?.Value, availability).Requirements()
+            var decisions = new Romd.Persistence.Enrichment.EnrichmentAssessmentQuery(context, query, enrichmentOptions?.Value, availability).WholeScopeRequirements()
                 .Where(x => x.Kind == EnrichmentRequirementKind.Identity && x.State == EnrichmentRequirementState.NeedsReview).Select(x => x.TitleId);
             query = query.Where(x => decisions.Contains(x.Id));
         }
@@ -453,7 +453,7 @@ public sealed class SearchRepository(RomdDbContext context, IArtworkReader artwo
         {
             // One assessment over the already-filtered scope; each flag narrows the same summaries (AND).
             var matching = flags.Aggregate(
-                new Romd.Persistence.Enrichment.EnrichmentAssessmentQuery(context, query, enrichmentOptions?.Value, availability).Summaries(),
+                new Romd.Persistence.Enrichment.EnrichmentAssessmentQuery(context, query, enrichmentOptions?.Value, availability).WholeScopeSummaries(),
                 (summaries, flag) => summaries.Where(EnrichmentFlagPredicate(flag)));
             query = query.Where(x => matching.Select(item => item.TitleId).Contains(x.Id));
         }

@@ -1,6 +1,9 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using NSubstitute;
+using Romd.Admin.Application.Enrichment;
 using Romd.Admin.Application.MetadataProviders;
+using Romd.Admin.Application.Search;
 using Romd.Application.Common.Artwork;
 using Romd.Application.Common.Concurrency;
 using Romd.Application.Common.Ids;
@@ -8,14 +11,19 @@ using Romd.Domain.Hashing;
 using Romd.Contracts.Management.Enrichment;
 using Romd.Contracts.Common.Models;
 using Romd.Application.Common.Pagination;
+using Romd.Contracts.Management.Artwork;
 using Romd.Domain.Catalog;
 using Romd.Infrastructure.Tests.Enrichment.Helpers;
+using Romd.Persistence;
+using Romd.Persistence.Artwork;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Enrichment;
 using Romd.Persistence.Repositories;
 using Romd.PostgreSql.TestSupport;
+using Romd.ScaleHarness;
 using Shouldly;
 using Xunit;
+using ArtworkCompletionJob = Romd.Domain.Jobs.ArtworkCompletionJob;
 using EnrichmentRequirementCause = Romd.Contracts.Management.Enrichment.EnrichmentRequirementCause;
 using EnrichmentRequirementSatisfiedBy = Romd.Contracts.Management.Enrichment.EnrichmentRequirementSatisfiedBy;
 using ContractEnrichmentRequirement = Romd.Contracts.Management.Enrichment.EnrichmentRequirement;
@@ -208,58 +216,20 @@ public sealed class EnrichmentWorkbenchTests : IDisposable
     {
         await Seed(0);
         await using var db = database.CreateContext();
-        int[] ids = Enumerable.Range(1, 1025).Where(id => id != 510)
-            .Concat([int.MinValue, -513, -512, -511, -1, 1_000_000_001, int.MaxValue]).ToArray();
-        db.Titles.AddRange(ids.Append(510).Select(id => new TitleEntity
-        {
-            Id = id,
-            PlatformId = 1,
-            Name = $"Boundary {id}",
-            NormalizedName = $"BOUNDARY {id}",
-            EnrichmentStatus = "None"
-        }));
-        db.TrackedTitles.AddRange(ids.Select(id => new TrackedTitleEntity { TitleId = id }));
-        db.TitleExternalIds.AddRange(
-            new() { TitleId = 513, Provider = "igdb", ExternalId = "confirmed", IsConfirmed = true },
-            new() { TitleId = 1024, Provider = "igdb", ExternalId = "blocked-artwork", IsConfirmed = true });
-        db.Set<ArtworkAcquisitionEntity>().Add(new() { TitleId = 1024, Role = ArtworkRole.Poster, Status = "Failed" });
-        db.Add(new TitleProviderMatchStateEntity { TitleId = 511, ProviderId = "igdb", SuppressAutomaticMatch = true });
-        db.Add(new TitleProviderMatchStateEntity { TitleId = 510, ProviderId = "igdb", DecisionJson = "invalid json" });
-        db.Add(new EnrichmentJobEntity
-        {
-            Id = Guid.NewGuid(),
-            TitleId = 512,
-            PlatformId = 1,
-            Phase = "Enriching",
-            SourceFilename = "Boundary 512",
-            ErrorsJson = "[]",
-            JobType = "enrichment"
-        });
-        await db.SaveChangesAsync();
-        await db.Set<ArtworkEnrichmentSettingsEntity>().ExecuteUpdateAsync(set => set.SetProperty(row => row.FillPosters, true));
-        var fingerprint = await db.Database.SqlQuery<string>($"SELECT romd.provider_identity_fingerprint(1025, {ProviderIdentityPolicy.Version}) AS \"Value\"").SingleAsync();
-        db.Add(new TitleProviderMatchStateEntity
-        {
-            TitleId = 1025,
-            ProviderId = "igdb",
-            MatcherVersion = ProviderIdentityPolicy.Version,
-            InputFingerprint = fingerprint,
-            DecisionJson = "{\"State\":\"NeedsReview\",\"Candidates\":[]}"
-        });
-        await db.SaveChangesAsync();
+        int[] ids = await SeedBoundaryCatalogAsync(db);
         await db.Database.OpenConnectionAsync();
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('plan_cache_mode', {planMode}, false)");
         var scope = db.Titles.Where(title => db.TrackedTitles.Any(tracked => tracked.TitleId == title.Id));
         var query = new EnrichmentAssessmentQuery(db, scope, providers: new(["igdb"], ["igdb"], []));
         var canonical = await query.Requirements().ToListAsync();
-        var bounded = await query.RequirementsForCounts().ToListAsync();
+        var bounded = await query.WholeScopeRequirements().ToListAsync();
         static object[] Rows(IEnumerable<EnrichmentRequirement> requirements) => requirements
             .OrderBy(row => row.TitleId).ThenBy(row => row.Kind).ThenBy(row => row.Subject)
             .Select(row => (object)new { row.TitleId, row.Kind, row.Subject, row.State, row.Cause, row.SatisfiedBy }).ToArray();
         Rows(bounded).ShouldBe(Rows(canonical));
         bounded.Select(row => row.TitleId).Distinct().Order().ShouldBe(ids.Order());
         var summaries = await query.Summaries().ToListAsync();
-        var boundedSummaries = await query.SummariesForCounts().ToListAsync();
+        var boundedSummaries = await query.WholeScopeSummaries().ToListAsync();
         static object[] Flags(IEnumerable<EnrichmentAssessmentSummary> rows) => rows.OrderBy(row => row.TitleId)
             .Select(row => (object)new { row.TitleId, row.NeedsReview, row.CanEnrichAutomatically, row.HasActiveWork, row.HasOperationalBlocker }).ToArray();
         Flags(boundedSummaries).ShouldBe(Flags(summaries));
@@ -274,6 +244,63 @@ public sealed class EnrichmentWorkbenchTests : IDisposable
         actual.Blocked.ShouldBeGreaterThan(0);
         // Untracked malformed evidence must be excluded before the scoped array is built.
         bounded.ShouldNotContain(row => row.TitleId == 510);
+    }
+
+    [Fact]
+    public async Task WholeScopeReaders_DisjointSignedAndSparseRanges_SelectCanonicalTitlesInBoundedArrays()
+    {
+        await Seed(0);
+        var commands = new SqlCaptureInterceptor();
+        await using var db = new RomdDbContext(database.CreateOptions(builder => builder.AddInterceptors(commands)));
+        int[] ids = await SeedBoundaryCatalogAsync(db);
+        var run = Guid.NewGuid();
+        var job = ArtworkCompletionJobEntity.FromDomain(ArtworkCompletionJob.Create(run, ids.Length, null, createdAt: DateTimeOffset.UtcNow));
+        job.ScopeJson = JsonSerializer.Serialize(new ArtworkCompletionRequest(Guid.Empty, Scope: "AllTracked", Mode: "Enrich"));
+        job.Phase = "Completed";
+        job.Processed = ids.Length;
+        db.Add(job);
+        await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO romd."ArtworkCompletionItems" ("JobId","TitleId","TitleName","RequireTracked","CompletedAt")
+            SELECT {run},t."Id",t."Name",true,0 FROM romd."Titles" t JOIN romd."TrackedTitles" tracked ON tracked."TitleId" = t."Id";
+            """);
+        var providers = new EnrichmentProviderAvailability(["igdb"], ["igdb"], []);
+        var canonical = new EnrichmentAssessmentQuery(db, db.Titles.Where(title => db.TrackedTitles.Any(tracked => tracked.TitleId == title.Id)), providers: providers);
+        var summaries = await canonical.Summaries().ToListAsync();
+        var needsMatch = await canonical.Requirements()
+            .Where(row => row.Kind == EnrichmentRequirementKind.Identity && row.State == EnrichmentRequirementState.NeedsReview)
+            .Select(row => row.TitleId).Distinct().ToListAsync();
+        var review = summaries.Where(row => row.NeedsReview).Select(row => row.TitleId).Order().ToArray();
+        var automatic = summaries.Where(row => row.CanEnrichAutomatically).Select(row => row.TitleId).Order().ToArray();
+        review.ShouldNotBeEmpty();
+        automatic.ShouldNotBeEmpty();
+        needsMatch.ShouldNotBeEmpty();
+        var store = new ArtworkCompletionStore(db, clock: TimeProvider.System, identityAdapters: [adapter]);
+        var search = new SearchRepository(db, new ArtworkReader(db), identityAdapters: [adapter]);
+        var measurement = await FunctionCallMeasurement.StartAsync(db, commands, output);
+        const string facts = "enrichment_requirement_facts_set";
+        int batches = (ids.Length + 511) / 512;
+        batches.ShouldBe(3);
+
+        (await measurement.ObserveAsync("automatic completion preview", async () =>
+            (await store.PreviewScopeAsync(new(Guid.NewGuid(), Scope: "Automatic", Mode: "Enrich"), default)).Value.Titles.ShouldBe(automatic.Length)))
+            .Calls(facts).ShouldBe(batches);
+        (await measurement.ObserveAsync("catalog scope enrichment=NeedsReview", async () =>
+            (await search.ScopeTitles(null, new TitleSearchFilters(Tracked: TrackedFilter.Tracked, Enrichment: [EnrichmentFlagFilter.NeedsReview]), providers)
+                .Select(title => title.Id).ToListAsync()).Order().ShouldBe(review)))
+            .Calls(facts).ShouldBe(batches);
+        (await measurement.ObserveAsync("catalog scope artwork=NeedsMatch", async () =>
+            (await search.ScopeTitles(null, new TitleSearchFilters(Tracked: TrackedFilter.Tracked, ArtworkStatus: "NeedsMatch"), providers)
+                .Select(title => title.Id).ToListAsync()).Order().ShouldBe(needsMatch.Order())))
+            .Calls(facts).ShouldBe(batches);
+        (await measurement.ObserveAsync("run counts", async () =>
+            (await store.GetAsync(run, default)).Value.Review.ShouldBe(review.Length)))
+            .Calls(facts).ShouldBe(batches);
+        // The Review page assesses the run once and its own page of titles once more.
+        (await measurement.ObserveAsync("run page status=Review", async () =>
+            (await store.ItemsAsync(run, 0, "Review", default)).Value.Items.Select(item => item.TitleId)
+                .ShouldBe(review.Where(id => id > 0).Take(50).Select(IdCoder.Encode))))
+            .Calls(facts).ShouldBe(batches + 1);
     }
 
     [Fact]
@@ -853,6 +880,51 @@ public sealed class EnrichmentWorkbenchTests : IDisposable
 
     private static (string Subject, EnrichmentRequirementSatisfiedBy? SatisfiedBy)[] SatisfiedBy(EnrichmentAssessment assessment, string kind) =>
         assessment.Requirements.Where(x => x.Kind == kind).Select(x => (x.Subject, x.SatisfiedBy)).ToArray();
+
+    // Titles on both sides of every 512-title array boundary, with one of each assessment state.
+    private static async Task<int[]> SeedBoundaryCatalogAsync(RomdDbContext db)
+    {
+        int[] ids = Enumerable.Range(1, 1025).Where(id => id != 510)
+            .Concat([int.MinValue, -513, -512, -511, -1, 1_000_000_001, int.MaxValue]).ToArray();
+        db.Titles.AddRange(ids.Append(510).Select(id => new TitleEntity
+        {
+            Id = id,
+            PlatformId = 1,
+            Name = $"Boundary {id}",
+            NormalizedName = $"BOUNDARY {id}",
+            EnrichmentStatus = "None"
+        }));
+        db.TrackedTitles.AddRange(ids.Select(id => new TrackedTitleEntity { TitleId = id }));
+        db.TitleExternalIds.AddRange(
+            new() { TitleId = 513, Provider = "igdb", ExternalId = "confirmed", IsConfirmed = true },
+            new() { TitleId = 1024, Provider = "igdb", ExternalId = "blocked-artwork", IsConfirmed = true });
+        db.Set<ArtworkAcquisitionEntity>().Add(new() { TitleId = 1024, Role = ArtworkRole.Poster, Status = "Failed" });
+        db.Add(new TitleProviderMatchStateEntity { TitleId = 511, ProviderId = "igdb", SuppressAutomaticMatch = true });
+        db.Add(new TitleProviderMatchStateEntity { TitleId = 510, ProviderId = "igdb", DecisionJson = "invalid json" });
+        db.Add(new EnrichmentJobEntity
+        {
+            Id = Guid.NewGuid(),
+            TitleId = 512,
+            PlatformId = 1,
+            Phase = "Enriching",
+            SourceFilename = "Boundary 512",
+            ErrorsJson = "[]",
+            JobType = "enrichment"
+        });
+        await db.SaveChangesAsync();
+        await db.Set<ArtworkEnrichmentSettingsEntity>().ExecuteUpdateAsync(set => set.SetProperty(row => row.FillPosters, true));
+        var fingerprint = await db.Database.SqlQuery<string>($"SELECT romd.provider_identity_fingerprint(1025, {ProviderIdentityPolicy.Version}) AS \"Value\"").SingleAsync();
+        db.Add(new TitleProviderMatchStateEntity
+        {
+            TitleId = 1025,
+            ProviderId = "igdb",
+            MatcherVersion = ProviderIdentityPolicy.Version,
+            InputFingerprint = fingerprint,
+            DecisionJson = "{\"State\":\"NeedsReview\",\"Candidates\":[]}"
+        });
+        await db.SaveChangesAsync();
+        return ids;
+    }
 
     private async Task Seed(int count)
     {

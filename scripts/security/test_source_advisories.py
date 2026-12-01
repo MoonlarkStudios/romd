@@ -1,4 +1,5 @@
 import copy
+from datetime import datetime, timezone
 import hashlib
 import io
 import json
@@ -14,6 +15,7 @@ import source_tools
 
 
 URL = 'https://github.com/advisories/GHSA-1234-1234-1234'
+NOW = datetime(2026, 11, 17, tzinfo=timezone.utc)
 
 
 class SourceAdvisoryTests(unittest.TestCase):
@@ -246,7 +248,7 @@ class SourceAdvisoryTests(unittest.TestCase):
             with patch.object(source, 'run', return_value=result) as run, \
                     patch.object(source.advisory_exceptions, 'load', return_value=[]), \
                     patch.dict('sys.modules', yaml=type('yaml', (), {'safe_load': staticmethod(str)})):
-                findings, coverage = source.scan_pnpm(root, work)
+                findings, coverage = source.scan_pnpm(root, work, NOW)
             command = run.call_args.args[0]
             self.assertNotIn('--prod', command)
             self.assertNotIn('--dev', command)
@@ -268,7 +270,7 @@ class SourceAdvisoryTests(unittest.TestCase):
             result = subprocess.CompletedProcess([], 1, json.dumps(data), '')
             with patch.object(source, 'run', return_value=result), \
                  self.assertRaisesRegex(source.ScanError, 'exit status contradicts'):
-                source.scan_pnpm(root, work)
+                source.scan_pnpm(root, work, NOW)
 
 
 class SourceToolTests(unittest.TestCase):
