@@ -1,6 +1,7 @@
 using ErrorOr;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Catalog;
+using Romd.Admin.Application.Catalog.Sources;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
 using Romd.Admin.Application.Libraries;
@@ -63,6 +64,7 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
 {
     private readonly IDatRepository _datRepository;
     private readonly ISourceLifecycle _sourceLifecycle;
+    private readonly IDatSourceLifecycleStore _sourceLocks;
     private readonly ICatalogProjectionService _catalogProjection;
     private readonly ILibraryRepository _libraryRepository;
     private readonly IAdminEventOutbox _outbox;
@@ -72,6 +74,7 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
     public SetSourceStatusCommandHandler(
         IDatRepository datRepository,
         ISourceLifecycle sourceLifecycle,
+        IDatSourceLifecycleStore sourceLocks,
         ICatalogProjectionService catalogProjection,
         ILibraryRepository libraryRepository,
         IAdminEventOutbox outbox,
@@ -80,6 +83,7 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
     {
         _datRepository = datRepository;
         _sourceLifecycle = sourceLifecycle;
+        _sourceLocks = sourceLocks;
         _catalogProjection = catalogProjection;
         _libraryRepository = libraryRepository;
         _outbox = outbox;
@@ -115,6 +119,11 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
             int platformCount = 0;
             var result = await _unitOfWork.ExecuteInTransactionAsync<SourceStatusResult>(async token =>
             {
+                // A check, import or lifecycle action owns the source: refuse instead of queueing on the fence.
+                if (!await _sourceLocks.TryLockSourceAsync(existing.DatSourceId, token))
+                {
+                    return DatSourceLifecycleIntent.Busy();
+                }
 
                 await _datRepository.AcquireMutationWriteLockAsync(command.DatId, token);
                 await _catalogProjection.RefreshCatalogSourcePayloadAsync(catalogSourceId, token);
@@ -134,6 +143,10 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
 
                 return new SourceStatusResult(command.Status, Changed: true);
             }, _logger, ct);
+            if (result.IsError)
+            {
+                return result;
+            }
 
             _logger.LogInformation(
                 "Catalog source {CatalogSourceId} status {OldStatus} -> {NewStatus}; {PlatformCount} platform(s) marked for convergence",

@@ -6,6 +6,7 @@ using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Catalog.Commands.BackfillBiosCatalog;
 using Romd.Admin.Application.Catalog.Commands.DecideOriginalDiscLayout;
 using Romd.Admin.Application.Catalog.Commands.SetSourceStatus;
+using Romd.Admin.Application.Catalog.Sources;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
 using Romd.Admin.Application.Enrichment;
@@ -243,7 +244,9 @@ public sealed class ApplicationTransactionSettlementTests
                     var store = Substitute.For<ISourceLifecycle>();
                     store.GetStatusAsync(2, Arg.Any<CancellationToken>()).Returns(CatalogSourceStatus.Active);
                     store.GetEntryPlatformIdsAsync(2, Arg.Any<CancellationToken>()).Returns(new List<int> { 1 });
-                    var handler = new SetSourceStatusCommandHandler(dats, store, Substitute.For<ICatalogProjectionService>(), Substitute.For<ILibraryRepository>(),
+                    var locks = Substitute.For<IDatSourceLifecycleStore>();
+                    locks.TryLockSourceAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
+                    var handler = new SetSourceStatusCommandHandler(dats, store, locks, Substitute.For<ICatalogProjectionService>(), Substitute.For<ILibraryRepository>(),
                         Substitute.For<IAdminEventOutbox>(), work, NullLogger<SetSourceStatusCommandHandler>.Instance);
                     return ct => Capture(handler.HandleAsync(SetSourceStatusCommand.Create(1, "Disabled").Value, ct));
                 }

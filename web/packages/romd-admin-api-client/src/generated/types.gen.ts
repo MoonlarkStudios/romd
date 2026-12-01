@@ -6082,6 +6082,10 @@ export type UpdateDatSourceStatusErrors = {
      * Not Found
      */
     404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
 };
 
 export type UpdateDatSourceStatusError = UpdateDatSourceStatusErrors[keyof UpdateDatSourceStatusErrors];
