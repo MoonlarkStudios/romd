@@ -4,6 +4,7 @@ Used for pre-publication rehearsal evidence and to select attestation subjects.
 Published releases are verified with `gh attestation verify`
 (scripts/release/verify_release.py).
 """
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -67,7 +68,7 @@ def verify_files(directory, bundle, revision, tag, *, rehearsal=False):
             raise ValueError('Rehearsal security commands are missing or failed')
         if 'trivy-version.json' not in files:
             raise ValueError('Rehearsal vulnerability database evidence is missing')
-        assert_fresh_database(json.loads((directory / 'trivy-version.json').read_text()))
+        assert_fresh_database(json.loads((directory / 'trivy-version.json').read_text()), datetime.now(timezone.utc))
     if bundle.name != bundles[0]['name'] or sha256(bundle) != bundles[0]['sha256']:
         raise ValueError('Downloaded deployment bundle checksum mismatch')
     # Independent valid attestations do not prove that these image subjects are

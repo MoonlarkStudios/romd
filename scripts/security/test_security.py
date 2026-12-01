@@ -62,7 +62,13 @@ class VulnerabilityPolicyTests(unittest.TestCase):
                      'owner': 'release-maintainer', 'expired_at': '2026-11-01T00:00:00Z'}, **changes)
 
     def test_reviewed_exception_file_is_valid_and_empty_by_default(self):
-        self.assertEqual([], load_exceptions(IGNORE_FILE))
+        self.assertEqual([], load_exceptions(IGNORE_FILE, self.now))
+
+    def test_expiry_and_freshness_are_never_judged_against_an_implicit_clock(self):
+        with self.assertRaises(TypeError):
+            load_exceptions(IGNORE_FILE)
+        with self.assertRaises(TypeError):
+            assert_fresh_database({'VulnerabilityDB': {'UpdatedAt': '2026-10-14T00:00:00Z'}})
 
     def test_exact_owned_exception_within_ninety_days_is_accepted_in_trivys_format(self):
         self.assertEqual([self.exception()], self.exceptions(self.exception()))

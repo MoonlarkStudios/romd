@@ -9,6 +9,7 @@ a separate gate.
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -225,7 +226,7 @@ def npm_environment(work):
     return environment
 
 
-def scan_pnpm(root, work):
+def scan_pnpm(root, work, now):
     # Use only the committed lockfile and neutral config. Workspace importers and
     # all resolved prod/dev/optional packages remain in the copied lockfile.
     staged = work / 'web'
@@ -242,7 +243,7 @@ def scan_pnpm(root, work):
     import yaml
     try:
         advisory_exceptions.apply(findings, yaml.safe_load((root / 'web/pnpm-lock.yaml').read_text()),
-                                  advisory_exceptions.load())
+                                  advisory_exceptions.load(), now)
     except ValueError as error:
         raise ScanError(str(error)) from error
     return findings, {'lockfile': 'web/pnpm-lock.yaml', 'developmentAndOptionalDependencies': True}
@@ -340,14 +341,14 @@ def scan_browser_npm(root, work):
     return findings, {'lockfile': scope, 'packages': len(packages) - 1, 'developmentAndOptionalDependencies': True}
 
 
-def scan_javascript(root, work):
+def scan_javascript(root, work, now):
     import yaml
     paths = run(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--',
                  *JAVASCRIPT_FILES, *('**/' + name for name in JAVASCRIPT_FILES)], root).stdout.split('\0')
     importers = yaml.safe_load((root / 'web/pnpm-lock.yaml').read_text()).get('importers')
     manifests = validate_javascript_coverage(filter(None, paths), importers)
     findings, coverage = [], []
-    for name, scanner in (('web', scan_pnpm), ('browser', scan_browser_npm)):
+    for name, scanner in (('web', partial(scan_pnpm, now=now)), ('browser', scan_browser_npm)):
         directory = work / name
         directory.mkdir()
         found, inventory = scanner(root, directory)
@@ -442,7 +443,7 @@ def scan_go_reader(root, work):
     from metadata import assert_fresh_database
     version = decode(run([scanner, 'version', '--cache-dir', root / '.artifacts/source-security/cache', '--format', 'json'],
                          work, environment=environment))
-    assert_fresh_database(version)
+    assert_fresh_database(version, datetime.now(timezone.utc))
     (work / 'trivy-version.json').write_text(json.dumps(version, indent=2) + '\n')
     findings = []
     for group in raw['Results']:
@@ -468,8 +469,11 @@ def scan_go_reader(root, work):
 
 def audit(root, output, scanners=None):
     blocked_severities = list(BLOCKED_SEVERITIES)
-    scanners = scanners or {'nuget': scan_nuget, 'npm': scan_javascript, 'pub': scan_pub, 'go-reader': scan_go_reader}
-    report = {'schemaVersion': 1, 'checkedAt': datetime.now(timezone.utc).isoformat(),
+    # Read once: the report's timestamp is the moment its exceptions were judged.
+    now = datetime.now(timezone.utc)
+    scanners = scanners or {'nuget': scan_nuget, 'npm': partial(scan_javascript, now=now), 'pub': scan_pub,
+                            'go-reader': scan_go_reader}
+    report = {'schemaVersion': 1, 'checkedAt': now.isoformat(),
               'status': 'running', 'blockedSeverities': blocked_severities,
               'ecosystems': {name: {'status': 'not-run'} for name in scanners}}
     output.parent.mkdir(parents=True, exist_ok=True)

@@ -145,8 +145,7 @@ def assert_coverage(sbom, role):
     return required
 
 
-def assert_fresh_database(version, now=None):
-    now = now or datetime.now(timezone.utc)
+def assert_fresh_database(version, now):
     updated = datetime.fromisoformat(version['VulnerabilityDB']['UpdatedAt'].replace('Z', '+00:00'))
     if updated.tzinfo is None or not -timedelta(hours=1) <= now - updated <= timedelta(hours=72):
         raise ValueError('Vulnerability database is stale or has an invalid future timestamp')
@@ -229,7 +228,7 @@ def generate(args):
             # Validate reviewed exceptions before any scan, and scan with this exact copy.
             ignore = work / 'trivyignore.yaml'
             ignore.write_bytes(args.ignore_file.read_bytes())
-            load_exceptions(ignore)
+            load_exceptions(ignore, datetime.now(timezone.utc))
             config, empty_ignore = work / 'empty-config.json', work / 'empty-ignore'
             # govulncheck comes from the Dockerfile's pinned, checksum-verified build.
             govulncheck = go_vex.export(HERE.parents[1], work, commands.run)['govulncheck']
@@ -341,7 +340,7 @@ def generate(args):
             report['subjects'].append({'kind': 'bundle', 'name': args.bundle.name, 'sha256': verified['sha256'],
                                        'sbom': 'bundle.cdx.json', 'scans': ['bundle.trivy.json'], 'policy': 'bundle.policy.json'})
             version = json.loads(commands.run([trivy, 'version', '--format', 'json'], 'scanner-database-version'))
-            assert_fresh_database(version)
+            assert_fresh_database(version, datetime.now(timezone.utc))
             json_write(args.output / 'trivy-version.json', version)
             report['result'] = 'passed'
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError, KeyError, TypeError) as error:
