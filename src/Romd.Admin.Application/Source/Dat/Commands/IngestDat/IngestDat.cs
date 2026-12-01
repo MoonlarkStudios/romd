@@ -3,6 +3,7 @@ using Romd.Domain.Jobs;
 using ErrorOr;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Catalog;
+using Romd.Admin.Application.Catalog.Sources;
 using Romd.Application.Common.Cqrs;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
@@ -234,7 +235,15 @@ public sealed class IngestDatCommandHandler : ICommandHandler<IngestDatCommand, 
                 {
                     if (command.ExpectedActiveDatId is int expectedActiveId)
                     {
-                        await _repository.AcquireMutationWriteLockAsync(expectedActiveId, ct);
+                        // The source lock, not the topology fence, keeps the reviewed baseline to this
+                        // commit: a pending version is additive, and consumers and merges must not queue
+                        // behind its game stream. Activation rechecks the baseline under the fence.
+                        if (!await _repository.TryAcquireSourceLockAsync(command.ReplacesDatSourceId!.Value, ct))
+                        {
+                            rejected = true;
+                            return DatSourceLifecycleIntent.ReplacementBusy();
+                        }
+
                         var active = await _repository.GetActiveBySourceIdAsync(command.ReplacesDatSourceId!.Value, ct);
                         if (active?.Id != expectedActiveId)
                         {

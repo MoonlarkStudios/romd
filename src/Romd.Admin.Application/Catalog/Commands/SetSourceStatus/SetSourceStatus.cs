@@ -122,7 +122,7 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
                 // A check, import or lifecycle action owns the source: refuse instead of queueing on the fence.
                 if (!await _sourceLocks.TryLockSourceAsync(existing.DatSourceId, token))
                 {
-                    return DatSourceLifecycleIntent.Busy();
+                    return DatSourceLifecycleIntent.StatusChangeBusy();
                 }
 
                 await _datRepository.AcquireMutationWriteLockAsync(command.DatId, token);

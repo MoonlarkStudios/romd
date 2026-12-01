@@ -105,8 +105,11 @@ non-idempotent business mutation.
 ### DAT Replacement Is The Reference Saga
 
 - **Pending ingest.** A replacement ingests the new DAT as a pending,
-  inactive version. Catalog truth is unchanged until activation, and an
-  interrupted ingest is safe to resume or discard.
+  inactive version. Like a fresh upload it only adds: the pending
+  version's claims are eligible for the catalog below the active
+  version's, so it marks the platform Dirty. The active version and its
+  graph stay as they are until activation, and an interrupted ingest is
+  safe to resume or discard.
 - **Atomic activation.** One commit activates the new version, supersedes
   the prior one, applies superseded-version retention (the newest
   superseded version is kept), invalidates catalog and materialization

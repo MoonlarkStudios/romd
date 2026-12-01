@@ -595,12 +595,14 @@ public sealed class DatRepository : IDatRepository, ITitleSourceAssignmentStore
         }
 
         // One transaction-scoped advisory lock serializes every catalog-topology writer
-        // (DAT delete/replace, title moves, derivation, and source-link writers) so the
+        // (DAT delete/activation, title moves, derivation, and source-link writers) so the
         // read-before-delete state derived after this call is exactly the state the mutation
         // consumes. PostgreSQL row locks cannot provide that boundary across tables.
         await CatalogTopologyFence.AcquireAsync(_context, cancellationToken);
     }
 
+    public Task<bool> TryAcquireSourceLockAsync(int datSourceId, CancellationToken cancellationToken = default) =>
+        DatSourceLock.TryAcquireAsync(_context, datSourceId, cancellationToken);
 
     public async Task<DatRom?> FindRomBySha1Async(Sha1 sha1, CancellationToken cancellationToken = default)
     {

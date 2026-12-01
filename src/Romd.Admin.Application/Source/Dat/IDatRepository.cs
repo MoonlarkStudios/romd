@@ -176,12 +176,22 @@ public interface IDatRepository
 
     /// <summary>
     ///     Acquires the catalog-topology fence for a DAT mutation inside the caller-owned
-    ///     transaction. Every topology writer (DAT delete/replace, title moves, derivation, and
+    ///     transaction. Every topology writer (DAT delete/activation, title moves, derivation, and
     ///     source-link writers) takes the same fence, so read-before-delete state derived after
     ///     this call is serialized with those writers and remains the exact state consumed by the
-    ///     mutation. The fence is released when the transaction ends.
+    ///     mutation. A pending replacement ingest is additive and takes
+    ///     <see cref="TryAcquireSourceLockAsync" /> instead. The fence is released when the
+    ///     transaction ends.
     /// </summary>
     Task AcquireMutationWriteLockAsync(int datFileId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Tries the DAT source lock inside the caller-owned transaction and never waits. Checks,
+    ///     lifecycle actions and status changes on the source try the same lock before the
+    ///     fence, so while it is held the source's active version and status stay as read. It is
+    ///     released when the transaction ends.
+    /// </summary>
+    Task<bool> TryAcquireSourceLockAsync(int datSourceId, CancellationToken cancellationToken = default);
 
     Task DeleteAsync(int id, CancellationToken cancellationToken = default);
 
