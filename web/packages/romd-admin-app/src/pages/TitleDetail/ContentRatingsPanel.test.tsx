@@ -666,11 +666,13 @@ describe('age ratings', () => {
       }),
     );
     await waitFor(() => expect(router.state.location.search).toBe(''));
-    expect(
-      screen.queryByRole('complementary', {
-        name: 'ESRB rating',
-      }),
-    ).toBeNull();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('complementary', {
+          name: 'ESRB rating',
+        }),
+      ).toBeNull(),
+    );
     expect(
       screen.getByRole('button', {
         name: 'ESRB rating',
