@@ -13,8 +13,8 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
     public const int BatchSize = 500;
 
     /// <summary>
-    ///     Member rows per write. A batch closes before it would hold more; a source with more members than
-    ///     this is written alone, because its rows change together.
+    ///     Total old and new member rows per write. A source with more rows than this is written alone,
+    ///     because its rows change together.
     /// </summary>
     public const int MaxMembersPerBatch = 5000;
 
@@ -82,7 +82,8 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         var recorded = Keyed(sources, source => source.AbsolutePath)
             .Select(source => (source.Key, Source: source.Value, Members: OrderedMembers(source.Value)))
             .ToArray();
-        foreach (var batch in WriteBatches(recorded))
+        var batches = new Stack<(Sha256 Key, ImportSourceRecord Source, ImportSourceMember[] Members)[]>(WriteBatches(recorded).Reverse());
+        while (batches.TryPop(out var batch))
         {
             var members = batch.SelectMany(source => source.Members.Select((member, index) => (source.Key, Index: index, Member: member)))
                 .ToArray();
@@ -105,7 +106,7 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             // Locks follow one order: entries by key, then ROMs by ID, then member rows. The entry lock makes
             // imports that record one source take turns, so the statements after it see the earlier
             // import's rows and replace them.
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
+            int[] oldMemberCounts = await db.Database.SqlQuery<int>($"""
                 INSERT INTO romd."ImportSourceEntries" ("PathKey", "RelativePath", "SizeBytes", "LastWriteTicks", "Device", "Inode",
                     "ChangeTimeNanoseconds", "MemberCount", "TrackingApplied", "JobId")
                 SELECT path_key, relative_path, size_bytes, last_write_ticks, device, inode, change_time, member_count,
@@ -118,7 +119,17 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                     "LastWriteTicks" = EXCLUDED."LastWriteTicks", "Device" = EXCLUDED."Device", "Inode" = EXCLUDED."Inode",
                     "ChangeTimeNanoseconds" = EXCLUDED."ChangeTimeNanoseconds", "MemberCount" = EXCLUDED."MemberCount",
                     "TrackingApplied" = EXCLUDED."TrackingApplied", "JobId" = EXCLUDED."JobId"
-                """, ct);
+                RETURNING COALESCE(old."MemberCount", 0) AS "Value"
+                """).ToArrayAsync(ct);
+            if (batch.Length > 1 && oldMemberCounts.Sum(count => (long)count) + members.LongLength > MaxMembersPerBatch)
+            {
+                // The locked upsert sees any concurrent writer's latest count. Roll it back before
+                // retrying smaller batches, without locking or expanding any old member rows.
+                int middle = batch.Length / 2;
+                batches.Push(batch[middle..]);
+                batches.Push(batch[..middle]);
+                continue;
+            }
             // Protect both old and new members before touching their rows, since a delete can cascade.
             // A bulk delete can lock ROMs in a different order. If a required lock is busy, dispose the
             // transaction to roll back this cache batch and release any locks taken before the conflict.

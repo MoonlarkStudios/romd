@@ -192,8 +192,12 @@ public sealed class PathImportStagingTests : IDisposable
             ("bad.rom", ImportManifestEntryKind.Source),
             ("good.rom", ImportManifestEntryKind.Source),
             ("nested/game.zip", ImportManifestEntryKind.Workspace)], ignoreOrder: true);
-        manifest.Entries.Single(entry => entry.Kind == ImportManifestEntryKind.Workspace)
-            .ShouldSatisfyAllConditions(entry => entry.Identity.ShouldBeNull(), entry => entry.Classification.ShouldBeNull());
+        var archiveEntry = manifest.Entries.Single(entry => entry.Kind == ImportManifestEntryKind.Workspace);
+        using var original = SourceFileIdentity.OpenRegularFile(archive);
+        bool stableIdentity = SourceFileIdentity.SupportsImportIndex(original.SafeFileHandle);
+        archiveEntry.StableSourceIdentity.ShouldBe(stableIdentity);
+        archiveEntry.Identity.ShouldBe(stableIdentity ? SourceFileIdentity.Of(original.SafeFileHandle) : null);
+        archiveEntry.Classification.ShouldBeNull();
         AssertOriginals();
     }
 

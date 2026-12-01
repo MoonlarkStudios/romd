@@ -303,6 +303,34 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     }
 
     [Fact]
+    public async Task RecordAsync_ReplacingArchivesWithManyOldMembers_SplitsBeforeExpandingTheirMembership()
+    {
+        var commands = new CommandLog();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(commands)));
+        await SeedRomsAsync(db, 2);
+        var index = new ImportSourceIndex(db);
+        var oldMembers = Enumerable.Range(0, ImportSourceIndex.MaxMembersPerBatch / 2)
+            .Select(number => new ImportSourceMember($"sub/game-{number:D4}.sfc", 1)).ToArray();
+        var archives = new[] { "left.zip", "right.zip" };
+        await index.RecordAsync(FirstJob, archives.Select(name => new ImportSourceRecord(
+            "/imports/" + name, "imports/" + name, Recorded, oldMembers, TrackingApplied: true)).ToArray(), default);
+        commands.Writes.Clear();
+        var rewritten = Fingerprint(inode: 9002);
+
+        await index.RecordAsync(SecondJob, archives.Select(name => Archive(name, rewritten, true, ("new.sfc", 2))).ToArray(), default);
+
+        commands.Writes.Count.ShouldBe(9); // One rolled-back upsert, then two individual four-statement batches.
+        commands.Writes.Take(2).ShouldAllBe(command => command.StartsWith("INSERT INTO romd.\"ImportSourceEntries\"", StringComparison.Ordinal));
+        (await db.Set<ImportSourceEntryRomEntity>().CountAsync()).ShouldBe(2);
+        var unchanged = await index.FindUnchangedAsync(archives.Select(name => new ImportSourceProbe("/imports/" + name, rewritten))
+            .ToArray(), default);
+        unchanged.Count.ShouldBe(2);
+        unchanged.Values.ShouldAllBe(match => match.JobId == SecondJob);
+        foreach (var match in unchanged.Values)
+            match.Members.ShouldBe([new("new.sfc", 2)]);
+    }
+
+    [Fact]
     public async Task RecordAsync_EachBatch_LocksEntriesByKeyThenRomsByIdBeforeItTouchesMemberRows()
     {
         var commands = new CommandLog();
@@ -580,8 +608,8 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         public Task EntryWritten => _entryWritten.Task;
         public void Release() => _release.TrySetResult();
 
-        public override async ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
-            int result, CancellationToken cancellationToken = default)
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
+            DbDataReader result, CancellationToken cancellationToken = default)
         {
             if (command.CommandText.StartsWith("INSERT INTO romd.\"ImportSourceEntries\"", StringComparison.Ordinal))
             {
@@ -603,6 +631,8 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             if (command.CommandText.Contains("FROM romd.\"ImportSourceEntries\"", StringComparison.Ordinal))
                 Lookups.Add(new(command.CommandText, command.Parameters.Cast<NpgsqlParameter>()
                     .Select(parameter => parameter.Clone()).ToArray()));
+            if (command.CommandText.StartsWith("INSERT INTO romd.\"ImportSourceEntries\"", StringComparison.Ordinal))
+                Writes.Add(command.CommandText);
             return ValueTask.FromResult(result);
         }
 

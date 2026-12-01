@@ -90,6 +90,49 @@ public sealed class ArchiveExtractionStepTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Extract_CopyArchivesWithOneIncompleteSource_OmitsItsRootOnReplay(bool nested)
+    {
+        byte[] content = IncompressibleBytes(128);
+        WriteZip(Path.Combine(_workspace, "good.zip"), ("good.rom", content));
+        string partial = Path.Combine(_workspace, "partial.zip");
+        if (nested)
+            WriteZip(partial, ("inner.zip", ZipBytes(("safe.rom", content), ("../escape.rom", content))));
+        else
+            WriteZip(partial, ("safe.rom", content), ("../escape.rom", content));
+
+        var roots = await CreateStep().ExtractRecursivelyAsync(_workspace, default, recordCopyArchiveRoots: true);
+
+        roots.ShouldHaveSingleItem().ShouldBe(new KeyValuePair<string, string>("good.zip", "good"));
+        Directory.EnumerateFiles(_workspace, "safe.rom", SearchOption.AllDirectories).ShouldHaveSingleItem();
+        (await CreateStep().ExtractRecursivelyAsync(_workspace, default, recordCopyArchiveRoots: true))
+            .ShouldBe(roots, ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task CreateCheckpoint_OptionalCopyProofWouldExceedTheCap_KeepsTheRequiredJournal()
+    {
+        string source = Path.Combine(_workspace, "game.zip");
+        WriteZip(source, ("game.rom", IncompressibleBytes(128)));
+        var limits = _defaultLimits;
+        var budget = new ExtractionBudget(limits, long.MaxValue, stagedEntryCount: 1);
+        using (await ArchiveExtractionJournal.CreateAsync(_workspace, limits, budget, [source], false,
+                   ArchiveExtractionJournal.DefaultMaxBytes, default))
+        {
+        }
+        long requiredLength = new FileInfo(JournalPath).Length;
+
+        using var checkpoint = await ArchiveExtractionJournal.CreateAsync(_workspace, limits, budget, [source],
+            recordArchiveRoots: false, requiredLength * 2, default, recordCopyArchiveRoots: true);
+
+        checkpoint.RecordsCopyArchiveRoots.ShouldBeFalse();
+        checkpoint.PublishedRoots.ShouldBeNull();
+        checkpoint.Next.ShouldNotBeNull().Source.ShouldBe("game.zip");
+        new FileInfo(JournalPath).Length.ShouldBe(requiredLength);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Restart_PublicationCheckpointFinishesSourceCleanup(bool sourceAlreadyDeleted)
     {
         string source = Path.Combine(_workspace, "game.zip");

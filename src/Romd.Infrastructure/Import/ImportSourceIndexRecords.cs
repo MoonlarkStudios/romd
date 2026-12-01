@@ -1,0 +1,58 @@
+using Romd.Admin.Application.Ingestion.Import;
+using Romd.Domain.Jobs;
+
+namespace Romd.Infrastructure.Import;
+
+/// <summary>Projects fully settled copy-mode sources into the cross-run import index.</summary>
+internal static class ImportSourceIndexRecords
+{
+    internal static IReadOnlyList<ImportSourceRecord> Create(UploadJob job, ImportManifest manifest,
+        IReadOnlyList<JobItem> outcomes, IReadOnlySet<string> exactReads, CancellationToken ct)
+    {
+        if (!manifest.ShouldIndex(job))
+            return [];
+
+        var successes = outcomes.Where(item => item is
+        { Kind: JobItemKind.Rom, Outcome: JobItemOutcome.Ingested or JobItemOutcome.Deduplicated, RomFileId: > 0 })
+            .ToDictionary(item => ImportManifest.NormalizeRelativePath(item.FileName), item => item.RomFileId!.Value, StringComparer.Ordinal);
+        bool trackingApplied = !job.ArchiveOnly && !job.TrackedOnly;
+        var records = new List<ImportSourceRecord>();
+        foreach (var entry in manifest.Entries)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (entry.SourceFingerprint() is not { } fingerprint)
+                continue;
+            var members = entry.Kind == ImportManifestEntryKind.Source
+                ? LooseMembers(entry.WorkspaceRelativePath, exactReads, successes)
+                : ArchiveMembers(entry, successes);
+            if (members is not null)
+                records.Add(new(manifest.SourcePathOf(entry), entry.SourceRelativePath, fingerprint, members, trackingApplied));
+        }
+        return records;
+    }
+
+    private static ImportSourceMember[]? LooseMembers(string path, IReadOnlySet<string> exactReads,
+        IReadOnlyDictionary<string, int> successes) =>
+        exactReads.Contains(path) && successes.TryGetValue(path, out int rom)
+            ? [ImportSourceMember.LooseFile(rom)]
+            : null;
+
+    private static ImportSourceMember[]? ArchiveMembers(ImportManifestEntry entry, IReadOnlyDictionary<string, int> successes)
+    {
+        if (entry.ArchiveRoot is not { Length: > 0 } root || entry.ArchiveMembers is not { Count: > 0 } leaves)
+            return null;
+
+        var members = new ImportSourceMember[leaves.Count];
+        string prefix = root + "/";
+        for (int i = 0; i < leaves.Count; i++)
+        {
+            string path = leaves[i];
+            if (path.Length <= prefix.Length || !path.StartsWith(prefix, StringComparison.Ordinal) ||
+                !successes.TryGetValue(path, out int rom))
+                return null;
+            // The next run can choose a different extraction directory. Only the path inside it travels.
+            members[i] = new(path[prefix.Length..], rom);
+        }
+        return members;
+    }
+}

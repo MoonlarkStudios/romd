@@ -47,10 +47,12 @@ public sealed class SourceFileFenceTests : IDisposable
     [InlineData(true)]
     public async Task Read_UnchangedSource_PassesSequentialAndRewoundReads(bool rewind)
     {
-        await using var stream = Fence().Open(OriginalPath);
+        var fence = Fence();
+        await using var stream = fence.Open(OriginalPath);
 
         stream.Length.ShouldBe(Original.Length);
         (await ReadToEndAsync(stream)).ShouldBe(Original);
+        fence.ReadExactStagedIdentity.ShouldBeTrue();
         if (rewind)
         {
             stream.Position = 0;
@@ -123,6 +125,7 @@ public sealed class SourceFileFenceTests : IDisposable
         }
         await using (var stream = fence.Open(OriginalPath))
             (await ReadToEndAsync(stream)).ShouldBe(Original);
+        fence.ReadExactStagedIdentity.ShouldBeFalse();
 
         // A same-size rewrite that keeps mtime still changes the change time.
         await ReplaceAsync("in-place");
@@ -167,6 +170,15 @@ public sealed class SourceFileFenceTests : IDisposable
     [InlineData(0x794C7630u, true)] // overlayfs
     public void LinuxFilesystemKeepsInodes_OnlyWhereInodeNumbersSurviveTheClientCache(uint type, bool keeps) =>
         SourceFileIdentity.LinuxFilesystemKeepsInodes(type).ShouldBe(keeps);
+
+    [Theory]
+    [InlineData(0xEF53u, true)] // ext4
+    [InlineData(0x01021994u, true)] // tmpfs
+    [InlineData(0x6969u, false)] // NFS
+    [InlineData(0x65735546u, false)] // FUSE
+    [InlineData(0u, false)] // unknown filesystem
+    public void LinuxFilesystemSupportsImportIndex_RequiresKnownStableFilesystem(uint type, bool supported) =>
+        SourceFileIdentity.LinuxFilesystemSupportsImportIndex(type).ShouldBe(supported);
 
     [Theory]
     [InlineData("smbfs", false)]

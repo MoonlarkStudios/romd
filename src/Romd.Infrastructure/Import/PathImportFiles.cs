@@ -214,7 +214,7 @@ internal static class PathImportFiles
     internal static async Task<StagedEntries> PopulateAsync(
         InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, IFileClassifier classifier,
         IPathValidator validator, IFileSystem fileSystem, TimeProvider clock, PathImportCopyJournal copies,
-        Action<ImportCopyIssue> recordIssue, Func<SourceRootIdentity, SourceRootIdentity> measuredRoot, CancellationToken ct,
+        Action<ImportCopyIssue> recordIssue, Func<SourceRootIdentity, SourceRootIdentity> measuredRoot, bool recordSourceIdentity, CancellationToken ct,
         Func<ImportFile, CancellationToken, Task>? beforeCopy = null, Action<string>? beforeSourceOpen = null,
         Action<string>? beforeCopyRecorded = null)
     {
@@ -241,7 +241,8 @@ internal static class PathImportFiles
                 await beforeCopy(file, ct);
             if (!CopiesIntoWorkspace(file, move, archives))
             {
-                if (await ReadInPlaceAsync(plan, file, classifier, fileSystem, recordIssue, clock, beforeSourceOpen, ct) is { } source)
+                if (await ReadInPlaceAsync(plan, file, classifier, fileSystem, recordIssue, clock, beforeSourceOpen,
+                        recordSourceIdentity, ct) is { } source)
                     copied.Add(source);
                 continue;
             }
@@ -252,7 +253,8 @@ internal static class PathImportFiles
                 // discarded and the file is copied, or refused, like one that was never copied.
                 if (FileUnchanged(kept.Identity, file.AbsolutePath))
                 {
-                    copied.Add(new ImportManifestEntry(sourcePath, workspacePath, kept.Identity.SizeBytes, kept.Identity.LastWriteTimeUtc));
+                    copied.Add(WorkspaceEntry(sourcePath, workspacePath, kept.Identity,
+                        recordSourceIdentity && CheckRetainedSourceIdentity(file.AbsolutePath, kept.Identity)));
                     continue;
                 }
                 File.Delete(targetPath);
@@ -264,6 +266,7 @@ internal static class PathImportFiles
                 // The original size+mtime fence remains authoritative for later move-mode deletion.
                 await using var opened = SourceFileIdentity.OpenRegularFile(file.AbsolutePath);
                 var identity = SourceFileIdentity.Of(opened.SafeFileHandle);
+                bool stableSourceIdentity = recordSourceIdentity && SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle);
                 if (plan.VerifyFileVersions && !MatchesVersion(identity, file))
                     throw new IOException("The source file changed after the folder was checked.");
 
@@ -284,7 +287,7 @@ internal static class PathImportFiles
                 var destination = SourceFileIdentity.OfRegularFile(targetPath);
                 beforeCopyRecorded?.Invoke(workspacePath);
                 await copies.RecordAsync(new(workspacePath, sourcePath, identity, destination), ct);
-                copied.Add(new ImportManifestEntry(sourcePath, workspacePath, identity.SizeBytes, identity.LastWriteTimeUtc));
+                copied.Add(WorkspaceEntry(sourcePath, workspacePath, identity, stableSourceIdentity));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
@@ -310,6 +313,26 @@ internal static class PathImportFiles
         return new StagedEntries(copied, root);
     }
 
+    private static ImportManifestEntry WorkspaceEntry(string sourcePath, string workspacePath, SourceFileIdentity identity,
+        bool stableSourceIdentity) => new(sourcePath, workspacePath, identity.SizeBytes, identity.LastWriteTimeUtc)
+        {
+            Identity = stableSourceIdentity ? identity : null,
+            StableSourceIdentity = stableSourceIdentity
+        };
+
+    private static bool CheckRetainedSourceIdentity(string path, SourceFileIdentity recorded)
+    {
+        try
+        {
+            using var opened = SourceFileIdentity.OpenRegularFile(path);
+            return SourceFileIdentity.Of(opened.SafeFileHandle) == recorded && SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     ///     Records the source's full identity and classification; ingestion reads it in place behind
     ///     that fence and never re-reads it to classify. Reading it proves it is readable, so an
@@ -320,7 +343,7 @@ internal static class PathImportFiles
     /// </summary>
     private static async Task<ImportManifestEntry?> ReadInPlaceAsync(InspectedPathImport plan, ImportFile file,
         IFileClassifier classifier, IFileSystem fileSystem, Action<ImportCopyIssue> recordIssue, TimeProvider clock,
-        Action<string>? beforeSourceOpen, CancellationToken ct)
+        Action<string>? beforeSourceOpen, bool recordSourceIdentity, CancellationToken ct)
     {
         try
         {
@@ -339,6 +362,7 @@ internal static class PathImportFiles
             {
                 Kind = ImportManifestEntryKind.Source,
                 Identity = identity,
+                StableSourceIdentity = recordSourceIdentity && SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle),
                 Classification = classification.Type
             };
         }

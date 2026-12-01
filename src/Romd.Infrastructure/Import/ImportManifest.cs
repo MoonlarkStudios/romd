@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Romd.Admin.Application.Ingestion.Classification;
+using Romd.Admin.Application.Ingestion.Import;
+using Romd.Domain.Jobs;
 
 namespace Romd.Infrastructure.Import;
 
@@ -30,8 +32,12 @@ public sealed record ImportManifestEntry(
     long SizeBytes,
     DateTime LastWriteTimeUtc)
 {
-    /// <summary>All leaf files from a fully extracted server-folder archive.</summary>
+    /// <summary>All workspace-relative leaf paths from a fully extracted archive.</summary>
     public IReadOnlyList<string>? ArchiveMembers { get; init; }
+
+    /// <summary>The workspace-relative directory containing a copy-mode archive's leaf files.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ArchiveRoot { get; init; }
 
     /// <summary>
     ///     Where ingestion reads this entry. A version 2 entry has no kind and deserializes as
@@ -39,8 +45,18 @@ public sealed record ImportManifestEntry(
     /// </summary>
     public ImportManifestEntryKind Kind { get; init; }
 
-    /// <summary>The full source identity a <see cref="ImportManifestEntryKind.Source" /> read is fenced against.</summary>
+    /// <summary>The original's identity for a source read in place or a cache-eligible archive copy.</summary>
     public SourceFileIdentity? Identity { get; init; }
+
+    /// <summary>Staging checked the opened file's filesystem and allows its native identity in the cross-run index.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool StableSourceIdentity { get; init; }
+
+    internal ImportSourceFingerprint? SourceFingerprint() =>
+        Identity is { } identity && StableSourceIdentity
+            ? ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc,
+                identity.Device, identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true)
+            : null;
 
     /// <summary>
     ///     How staging classified a <see cref="ImportManifestEntryKind.Source" /> entry. Ingestion reuses it on
@@ -107,6 +123,10 @@ public sealed record ImportManifest(
 
     internal string SourcePathOf(ImportManifestEntry entry) => Path.GetFullPath(Path.Combine(AllowedRoot, entry.SourceRelativePath));
 
+    internal bool ShouldIndex(UploadJob job) =>
+        IsSupportedVersion && !Move && !ServerFolder && !job.ImportMove && job.ImportSourcePath is { } source &&
+        Path.TrimEndingDirectorySeparator(SourceDirectory()) == Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
+
     public static string PathFor(string dataDirectory, Guid jobId) =>
         PathForWorkspace(Path.Combine(dataDirectory, "temp", "jobs", jobId.ToString("N")));
 
@@ -138,7 +158,11 @@ public sealed record ImportManifest(
 
             var files = Directory.EnumerateFiles(Path.Combine(workspace, target), "*", SearchOption.AllDirectories)
                 .Select(file => NormalizeRelativePath(Path.GetRelativePath(workspace, file))).ToArray();
-            entries.Add(entry with { ArchiveMembers = files });
+            entries.Add(entry with
+            {
+                ArchiveMembers = files,
+                ArchiveRoot = Move ? null : NormalizeRelativePath(target)
+            });
         }
 
         // The previous manifest remains valid if publication is interrupted. In that case

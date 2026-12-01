@@ -24,6 +24,12 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
     internal Func<SourceFileIdentity, SourceFileIdentity> Measured { get; init; } = static identity => identity;
 
     /// <summary>
+    ///     This delivery read through the exact staged identity. A remount accepted by the delivery
+    ///     fence can still import safely, but is insufficient proof for a later cross-run cache hit.
+    /// </summary>
+    internal bool ReadExactStagedIdentity { get; private set; }
+
+    /// <summary>
     ///     Opens the original for reading. A missing or unreadable file fails its item, and so does
     ///     anything but a regular file: a symbolic link is never followed and a FIFO or device is
     ///     rejected without waiting on it. A missing file under an unmounted import root is retryable
@@ -32,6 +38,7 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
     /// </summary>
     public Stream Open(string path)
     {
+        ReadExactStagedIdentity = false;
         FileStream stream;
         try
         {
@@ -195,7 +202,11 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
         {
             try
             {
-                return fence.Comparable(fence.Measured(SourceFileIdentity.Of(path))) == fence.Comparable(opened);
+                var current = fence.Measured(SourceFileIdentity.Of(path));
+                if (fence.Comparable(current) != fence.Comparable(opened))
+                    return false;
+                fence.ReadExactStagedIdentity = opened == fence.Staged && current == fence.Staged;
+                return true;
             }
             catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
             {

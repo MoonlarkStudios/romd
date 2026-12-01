@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -93,9 +94,55 @@ public sealed record SourceFileIdentity(
             throw StatFailure(Marshal.GetLastPInvokeError(), directory);
         if (!OperatingSystem.IsMacOS())
             return LinuxFilesystemKeepsInodes((uint)BitConverter.ToUInt64(statfs, 0));
+        return DarwinFilesystemKeepsInodes(DarwinFilesystemName(statfs));
+    }
+
+    /// <summary>
+    ///     Whether this open file is on a filesystem known to provide the identity the cross-run index needs.
+    ///     Check the handle because the import can cross a mount below its root, or even mount one file.
+    /// </summary>
+    internal static bool SupportsImportIndex(SafeFileHandle handle)
+    {
+        if (!NativeStat)
+            return false;
+
+        byte[] statfs = ArrayPool<byte>.Shared.Rent(4096);
+        bool added = false;
+        try
+        {
+            handle.DangerousAddRef(ref added);
+            int descriptor = checked((int)handle.DangerousGetHandle());
+            if ((DarwinX64 ? FstatFsDarwin64(descriptor, statfs) : FstatFs(descriptor, statfs)) != 0)
+                return false;
+            return OperatingSystem.IsMacOS()
+                ? DarwinFilesystemName(statfs) is "apfs" or "hfs" or "ufs" or "zfs"
+                : LinuxFilesystemSupportsImportIndex((uint)BitConverter.ToUInt64(statfs, 0));
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return false;
+        }
+        finally
+        {
+            if (added)
+                handle.DangerousRelease();
+            ArrayPool<byte>.Shared.Return(statfs);
+        }
+    }
+
+    internal static bool LinuxFilesystemSupportsImportIndex(uint type) => type is
+        0x0000EF53 or // ext2, ext3, ext4
+        0x58465342 or // XFS
+        0x9123683e or // Btrfs
+        0x2fc12fc1 or // ZFS
+        0x01021994 or // tmpfs
+        0x794c7630; // overlayfs
+
+    private static string DarwinFilesystemName(byte[] statfs)
+    {
         var name = statfs.AsSpan(72, 16);
         int end = name.IndexOf((byte)0);
-        return DarwinFilesystemKeepsInodes(Encoding.ASCII.GetString(end < 0 ? name : name[..end]));
+        return Encoding.ASCII.GetString(end < 0 ? name : name[..end]);
     }
 
     /// <summary>Stats the regular file a path names now; a FIFO, device or directory is not a source file.</summary>
@@ -242,6 +289,12 @@ public sealed record SourceFileIdentity(
 
     [DllImport("libc", EntryPoint = "statfs$INODE64", SetLastError = true)]
     private static extern int StatFsDarwin64([MarshalAs(UnmanagedType.LPUTF8Str)] string path, [Out] byte[] statfs);
+
+    [DllImport("libc", EntryPoint = "fstatfs", SetLastError = true)]
+    private static extern int FstatFs(int descriptor, [Out] byte[] statfs);
+
+    [DllImport("libc", EntryPoint = "fstatfs$INODE64", SetLastError = true)]
+    private static extern int FstatFsDarwin64(int descriptor, [Out] byte[] statfs);
 
     [DllImport("libc", EntryPoint = "open", SetLastError = true)]
     private static extern int OpenNative([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
