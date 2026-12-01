@@ -12,17 +12,23 @@ using Romd.Application.Common.Ids;
 using Romd.Contracts.Management.Enrichment;
 using Romd.Contracts.Common.Models;
 using Romd.Application.Common.Pagination;
+using Romd.Consumer.Application.Browse;
+using Romd.Consumer.Application.Browse.ReadModels;
+using Romd.Consumer.Application.Libraries;
 using Romd.Contracts.Management.Artwork;
 using Romd.Domain.Catalog;
 using Romd.Domain.Hashing;
 using Romd.Domain.Jobs;
+using Romd.Domain.Libraries;
 using Romd.Infrastructure.Tests.Persistence;
 using Romd.Persistence;
 using Romd.Persistence.Artwork;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Enrichment;
+using Romd.Persistence.MetadataProviders;
 using Romd.Persistence.Repositories;
 using Romd.PostgreSql.TestSupport;
+using Romd.ScaleHarness;
 using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
@@ -40,6 +46,7 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
 {
     private const int TrackedTitles = 10_000;
     private const int UntrackedTitles = 1_000;
+    private const string ProvisionalGenre = "Provisional genre";
     private readonly PostgreSqlTestDatabase database = PostgreSqlTestDatabase.Create();
     private readonly Guid actor = Guid.NewGuid();
 
@@ -355,6 +362,66 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
             "Timings are observations, not machine-dependent pass thresholds; provider availability is stubbed.");
     }
 
+    /// <summary>
+    /// Baseline for the provider-identity functions: calls and time per request, and EXPLAIN (ANALYZE, BUFFERS)
+    /// of each statement that reaches them. ROMD_ENRICHMENT_SCALE_TITLES replaces the tracked title count, and
+    /// the equal untracked count, with another multiple of 10 for a manual larger run.
+    /// </summary>
+    [Fact]
+    public async Task Read_ProvisionalIdentityEvidence_ReportsFunctionCallsAndPlans()
+    {
+        var titles = int.TryParse(Environment.GetEnvironmentVariable("ROMD_ENRICHMENT_SCALE_TITLES"), out var requested) ? requested : TrackedTitles;
+        await SeedAsync(untrackedTitles: titles, trackedTitles: titles);
+        await SeedArtworkAndHistoryAsync(titles);
+        await SeedProvisionalEvidenceAsync(titles);
+        var providers = new[] { AvailableProvider("igdb"), AvailableProvider("steamgriddb") };
+        var commands = new SqlCaptureInterceptor();
+        await using var db = new RomdDbContext(database.CreateOptions(builder => builder.AddInterceptors(commands)));
+        var measurement = await FunctionCallMeasurement.StartAsync(db, commands, output);
+        var workbench = new EnrichmentWorkbench(db, TimeProvider.System, new ArtworkReader(db), adapters: providers);
+        var store = new ArtworkCompletionStore(db, clock: TimeProvider.System, identityAdapters: providers);
+        var browse = new ConsumerBrowseRepository(db, new ConsumerReleaseSelector());
+
+        var counts = await measurement.ObserveAsync("workbench counts", async () =>
+            (await workbench.ReadCountsAsync(null, default)).Value.Total.ShouldBe(titles));
+        var batch = await measurement.ObserveAsync("512-title facts batch", async () =>
+            (await new EnrichmentAssessmentQuery(db, db.Titles.Where(title => title.Id <= 512),
+                providers: new EnrichmentProviderAvailability(["igdb", "steamgriddb"], ["igdb", "steamgriddb"], []))
+                .Summaries().ToListAsync()).Count.ShouldBe(512));
+        var genre = await measurement.ObserveAsync("consumer genre browse", async () =>
+        {
+            var page = (await browse.SearchCatalogAsync(new ConsumerLibraryScope(actor),
+                new ConsumerCatalogFilters(null, null, ProvisionalGenre, ConsumerCompletenessFilter.All, ConsumerTitleSortField.Name),
+                ConsumerReleasePreference.Default, null, 50))
+                .ShouldBeOfType<ConsumerLibraryReadResult<PagedList<ConsumerTitleCardData>>.Found>().Value;
+            page.Items.Count.ShouldBe(50);
+            page.HasNextPage.ShouldBeTrue();
+            page.Items.ShouldAllBe(item => item.Genre == ProvisionalGenre);
+        });
+        // Every tracked title, so the scope adds no facts call to the artwork presentation under measurement.
+        var preview = await measurement.ObserveAsync("completion preview", async () =>
+            (await store.PreviewScopeAsync(new(Guid.NewGuid(), Scope: "AllTracked", Mode: "Enrich"), default)).Value.Titles.ShouldBe(titles));
+
+        // Every caller that rebuilds a fingerprint, so a later change shows which of them it removed.
+        const string fingerprint = "provider_identity_fingerprint";
+        const string artworkCurrent = "provider_identity_artwork_current";
+        const string provisionalGame = "provider_provisional_game";
+        const string provisionalMetadataGame = "provider_provisional_metadata_game";
+        counts.Calls("enrichment_requirement_facts_set").ShouldBe((titles + 511) / 512);
+        counts.Calls(fingerprint).ShouldBe(titles / 2, "one per tracked title with a current match state");
+        batch.Calls(fingerprint).ShouldBe(256);
+        genre.Calls(provisionalMetadataGame).ShouldBeGreaterThanOrEqualTo(titles / 5, "every provisional metadata row");
+        genre.Calls(fingerprint).ShouldBe(genre.Calls(provisionalMetadataGame) + genre.Calls(artworkCurrent));
+        genre.Plans[0].ShouldContain(provisionalMetadataGame);
+        preview.Calls(provisionalGame).ShouldBeGreaterThan(0);
+        preview.Calls(provisionalMetadataGame).ShouldBeGreaterThan(0);
+        preview.Calls(fingerprint).ShouldBe(preview.Calls(artworkCurrent) + 2 * preview.Calls(provisionalGame) + preview.Calls(provisionalMetadataGame));
+
+        output.WriteLine($"Provisional fixture: {titles} tracked + {titles} untracked, one hash-matched ROM per tracked title, " +
+            $"{titles / 5} current provisional IGDB decisions with metadata and a poster, " +
+            $"{titles / 5} current provisional SteamGridDB decisions with a poster and a hero.");
+    }
+
     public static TheoryData<EnrichmentFlagFilter[]> RepresentativeCatalogFlags => new()
     {
         Array.Empty<EnrichmentFlagFilter>(),
@@ -412,27 +479,28 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
         return provider;
     }
 
-    private async Task<(Guid HistoryId, Guid ActiveId)> SeedArtworkAndHistoryAsync()
+    private async Task<(Guid HistoryId, Guid ActiveId)> SeedArtworkAndHistoryAsync(int trackedTitles = TrackedTitles)
     {
         await using var db = database.CreateContext();
         await db.Set<ArtworkEnrichmentSettingsEntity>().ExecuteUpdateAsync(set => set.SetProperty(x => x.FillPosters, true)
             .SetProperty(x => x.FillHeroes, true).SetProperty(x => x.FillLogos, true).SetProperty(x => x.FillBackdrops, true));
-        await db.Database.ExecuteSqlRawAsync("""
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO romd."TitleExternalIds" ("TitleId","Provider","ExternalId","IsConfirmed","MatchConfidence","CreatedAt","CreatedByUserId")
             SELECT "Id",'steamgriddb',"Id"::text,true,1,0,'00000000-0000-0000-0000-000000000000'::uuid FROM romd."Titles";
             INSERT INTO romd."ArtworkAssets" ("TitleId","Role","SourceId","ProviderGameId","ProviderAssetId","OriginalFileId","ContentVersion","ContentType","Width","Height","IsRejected","IsEligible","CreatedAt")
             SELECT t."Id",r.role,'steamgriddb',t."Id"::text,t."Id"::text,1,'v1','image/png',600,900,false,true,0
             FROM romd."Titles" t CROSS JOIN (VALUES ('Poster'),('Hero'),('Logo'),('Backdrop')) r(role)
-            WHERE t."Id" <= 10000 AND t."Id" % 2 = 0;
+            WHERE t."Id" <= {trackedTitles} AND t."Id" % 2 = 0;
             INSERT INTO romd."ArtworkVariants" ("AssetId","Name","FileId","ContentVersion","ContentType","Width","Height")
             SELECT "Id",'thumbnail',"OriginalFileId",'v1','image/png',120,180 FROM romd."ArtworkAssets";
             INSERT INTO romd."ArtworkSelections" ("TitleId","Role","Revision","Mode","FocalX","FocalY")
-            SELECT "Id",'Logo',0,'Empty',50,50 FROM romd."Titles" WHERE "Id" <= 10000 AND "Id" % 7 = 0;
+            SELECT "Id",'Logo',0,'Empty',50,50 FROM romd."Titles" WHERE "Id" <= {trackedTitles} AND "Id" % 7 = 0;
             INSERT INTO romd."ArtworkAcquisitions" ("TitleId","Role","Status","UpdatedAt")
-            SELECT "Id",'Poster','Unavailable',0 FROM romd."Titles" WHERE "Id" <= 10000 AND "Id" % 3 = 0;
+            SELECT "Id",'Poster','Unavailable',0 FROM romd."Titles" WHERE "Id" <= {trackedTitles} AND "Id" % 3 = 0;
             """);
         // Explicit confirmation of the second provider changes identity evidence.
-        for (var first = 1; first <= 20_000; first += 500)
+        var titles = await db.Titles.CountAsync();
+        for (var first = 1; first <= titles; first += 500)
         {
             var last = first + 499;
             await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -444,20 +512,20 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
         var active = Guid.NewGuid();
         foreach (var id in histories.Append(active))
         {
-            var row = ArtworkCompletionJobEntity.FromDomain(ArtworkCompletionJob.Create(id, id == active ? 500 : TrackedTitles, null, createdAt: DateTimeOffset.UtcNow));
+            var row = ArtworkCompletionJobEntity.FromDomain(ArtworkCompletionJob.Create(id, id == active ? 500 : trackedTitles, null, createdAt: DateTimeOffset.UtcNow));
             row.ScopeJson = JsonSerializer.Serialize(new ArtworkCompletionRequest(Guid.Empty, Scope: "AllTracked", Mode: "Enrich"));
             row.Phase = id == active ? "Enriching" : "CompletedWithErrors";
-            row.Processed = id == active ? 0 : TrackedTitles;
+            row.Processed = id == active ? 0 : trackedTitles;
             db.Add(row);
         }
         await db.SaveChangesAsync();
         foreach (var id in histories)
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO romd."ArtworkCompletionItems" ("JobId","TitleId","TitleName","RequireTracked","CompletedAt")
-                SELECT {id},"Id","Name",true,0 FROM romd."Titles" WHERE "Id" <= {TrackedTitles};
+                SELECT {id},"Id","Name",true,0 FROM romd."Titles" WHERE "Id" <= {trackedTitles};
                 INSERT INTO romd."ArtworkCompletionResults" ("JobId","TitleId","Role","Outcome")
                 SELECT {id},t."Id",r.role,CASE WHEN t."Id" % 3 = 0 THEN 'Failed' ELSE 'Updated' END
-                FROM romd."Titles" t CROSS JOIN (VALUES ('Poster'),('Hero'),('Logo'),('Backdrop')) r(role) WHERE t."Id" <= {TrackedTitles};
+                FROM romd."Titles" t CROSS JOIN (VALUES ('Poster'),('Hero'),('Logo'),('Backdrop')) r(role) WHERE t."Id" <= {trackedTitles};
                 """);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO romd."ArtworkCompletionItems" ("JobId","TitleId","TitleName","RequireTracked")
@@ -474,7 +542,86 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
         return (histories[0], active);
     }
 
-    private async Task SeedAsync(int untrackedTitles = UntrackedTitles)
+    /// <summary>
+    /// Adds the evidence the trust and provisional functions read per row: a library of the tracked titles, one
+    /// hash-matched ROM each, a current provisional IGDB decision on every fifth, and a current provisional
+    /// SteamGridDB decision on another fifth whose IGDB identity is trusted.
+    /// </summary>
+    private async Task SeedProvisionalEvidenceAsync(int trackedTitles)
+    {
+        await using var db = database.CreateContext();
+        var library = LibraryEntity.FromDomain(Library.CreateNew("Scale library", new LibraryConfiguration(), now: DateTimeOffset.UnixEpoch));
+        library.NeedsMaterialization = false;
+        db.Libraries.Add(library);
+        await db.SaveChangesAsync();
+        await db.Users.Where(user => user.Id == actor).ExecuteUpdateAsync(set => set.SetProperty(user => user.LibraryId, library.Id));
+        // Consumer cards refuse a system without a reference identity.
+        await db.Platforms.ExecuteUpdateAsync(set => set.SetProperty(platform => platform.CanonicalKey, "test")
+            .SetProperty(platform => platform.Ownership, Romd.Domain.ReferenceData.ReferenceOwnership.Installation)
+            .SetProperty(platform => platform.BaseName, platform => platform.Name)
+            .SetProperty(platform => platform.BaseCompactLabel, platform => platform.ShortName));
+        // Hash matching reads only a logical ROM's Id and Sha1, so these rows skip the media fact graph
+        // that publication requires. One command keeps the trigger bypass on a single session.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            SET session_replication_role = replica;
+            INSERT INTO romd."Roms" ("Id","OriginalFilename","ContentSha256","ContentSize","Sha1","Md5","Crc32","CreatedAt","CreatedByUserId")
+            SELECT n,'game-'||n||'.rom',sha256(('content-'||n)::bytea),1,substring(sha256(('sha1-'||n)::bytea) for 20),decode(md5('md5-'||n),'hex'),int4send(n),0,'00000000-0000-0000-0000-000000000000'::uuid
+            FROM generate_series(1,{trackedTitles}) n;
+            SET session_replication_role = DEFAULT;
+            """);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO romd."MaterializedLibraryTitles" ("LibraryId","TitleId","PlatformId","IsVisible","IsOwned","IsPlayable","EligibleReleaseCount","PlayableReleaseCount","ExposedReleaseCount","Availability")
+            SELECT {library.Id},n,1,true,true,true,1,1,1,'Playable' FROM generate_series(1,{trackedTitles}) n;
+            INSERT INTO romd."DatRoms" ("DatGameId","Name","Size","Sha1","RomFileId","CreatedAt","CreatedByUserId")
+            SELECT "Id","OriginalFilename",1,"Sha1","Id",0,'00000000-0000-0000-0000-000000000000'::uuid FROM romd."Roms";
+            UPDATE romd."TitleProviderMatchStates" SET "DecisionJson" = jsonb_build_object('State','NeedsReview','Explanation','Review the suggested game.',
+                'Candidates',jsonb_build_array(jsonb_build_object('Game',jsonb_build_object('Id','igdb-'||"TitleId",'Name','Game '||"TitleId"),'Score',120,'Eligible',true,'Evidence',jsonb_build_array(),'Conflicts',jsonb_build_array())),
+                'Dependencies',jsonb_build_array(),'ProvisionalGameId','igdb-'||"TitleId",'PosterPolicyVersion',{ProvisionalProviderMatchPolicy.MetadataVersion})::text
+            WHERE "ProviderId" = 'igdb' AND "TitleId" <= {trackedTitles} AND "TitleId" % 5 = 1;
+            INSERT INTO romd."TitleProvisionalMetadata" ("TitleId","ProviderId","ProviderGameId","MatchRevision","MetadataJson","RatingsJson")
+            SELECT "TitleId",'igdb','igdb-'||"TitleId","Revision",jsonb_build_object('Genre',{ProvisionalGenre},'Description','Provisional description'),'[]'::jsonb
+            FROM romd."TitleProviderMatchStates" WHERE "ProviderId" = 'igdb' AND "TitleId" <= {trackedTitles} AND "TitleId" % 5 = 1;
+            DELETE FROM romd."TitleExternalIds" WHERE "Provider" = 'steamgriddb' AND "TitleId" <= {trackedTitles} AND "TitleId" % 10 IN (5,7);
+            INSERT INTO romd."TitleProviderMatchStates" ("TitleId","ProviderId","Revision","GameJson","DecisionJson","InputFingerprint","MatcherVersion","AutomaticallyTrusted","SuppressAutomaticMatch","IdentityChanged","LastAttemptAt","Evidence")
+            SELECT t."Id",'steamgriddb',gen_random_uuid(),NULL,jsonb_build_object('State','NeedsReview','Explanation','Review the suggested game.',
+                'Candidates',jsonb_build_array(jsonb_build_object('Game',jsonb_build_object('Id','grid-'||t."Id",'Name',t."Name"),'Score',100,'Eligible',true,'Evidence',jsonb_build_array(),'Conflicts',jsonb_build_array())),
+                'Dependencies',jsonb_build_array(jsonb_build_object('ProviderId','igdb','GameId',t."Id"::text,'Revision',coalesce(igdb."Revision",'00000000-0000-0000-0000-000000000000'::uuid))),
+                'ProvisionalGameId','grid-'||t."Id",'PosterPolicyVersion',{ProvisionalProviderMatchPolicy.Version})::text,
+              '',{ProviderIdentityPolicy.Version},false,false,false,0,'Trusted IGDB identity'
+            FROM romd."Titles" t LEFT JOIN romd."TitleProviderMatchStates" igdb ON igdb."TitleId" = t."Id" AND igdb."ProviderId" = 'igdb'
+            WHERE t."Id" <= {trackedTitles} AND t."Id" % 10 IN (5,7);
+            INSERT INTO romd."ArtworkAssets" ("TitleId","Role","SourceId","ProviderGameId","ProviderAssetId","OriginalFileId","ContentVersion","ContentType","Width","Height","IsRejected","IsEligible","IsProvisional","CreatedAt")
+            SELECT "TitleId",'Poster','igdb',"ProviderGameId","ProviderGameId",1,'v1','image/png',600,900,false,false,true,0 FROM romd."TitleProvisionalMetadata"
+            UNION ALL
+            SELECT s."TitleId",r.role,'steamgriddb','grid-'||s."TitleId",'grid-'||s."TitleId",1,'v1','image/png',600,900,false,false,true,0
+            FROM romd."TitleProviderMatchStates" s CROSS JOIN (VALUES ('Poster'),('Hero')) r(role) WHERE s."ProviderId" = 'steamgriddb';
+            INSERT INTO romd."ArtworkVariants" ("AssetId","Name","FileId","ContentVersion","ContentType","Width","Height")
+            SELECT "Id",'thumbnail',"OriginalFileId",'v1','image/png',120,180 FROM romd."ArtworkAssets" WHERE "IsProvisional";
+            """);
+        // Hash matches and the withdrawn confirmations are identity inputs for every tracked title.
+        for (var first = 1; first <= trackedTitles; first += 500)
+        {
+            var last = Math.Min(first + 499, trackedTitles);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE romd."TitleProviderMatchStates" SET "InputFingerprint" = romd.provider_identity_fingerprint("TitleId",{ProviderIdentityPolicy.Version})
+                WHERE "TitleId" BETWEEN {first} AND {last};
+                """);
+        }
+        await db.Database.ExecuteSqlRawAsync("""
+            ANALYZE romd."MaterializedLibraryTitles";
+            ANALYZE romd."Roms";
+            ANALYZE romd."DatRoms";
+            ANALYZE romd."TitleProviderMatchStates";
+            ANALYZE romd."TitleProvisionalMetadata";
+            ANALYZE romd."TitleExternalIds";
+            ANALYZE romd."ArtworkAssets";
+            ANALYZE romd."ArtworkVariants";
+            """);
+        (await db.PresentedTitles().CountAsync(title => title.Genre == ProvisionalGenre)).ShouldBe(trackedTitles / 5);
+        (await db.ArtworkAssets.AvailableForPresentation().CountAsync(asset => asset.IsProvisional)).ShouldBe(trackedTitles / 5 * 3);
+    }
+
+    private async Task SeedAsync(int untrackedTitles = UntrackedTitles, int trackedTitles = TrackedTitles)
     {
         await using var db = database.CreateContext();
         db.Users.Add(new Romd.Persistence.Identity.RomdUser { Id = actor, UserName = "benchmark-curator", CreatedAt = DateTimeOffset.UtcNow });
@@ -495,13 +642,13 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
         await db.SaveChangesAsync();
         await db.Set<ArtworkEnrichmentSettingsEntity>().ExecuteUpdateAsync(s => s.SetProperty(x => x.FillPosters, false)
             .SetProperty(x => x.FillHeroes, false).SetProperty(x => x.FillLogos, false).SetProperty(x => x.FillBackdrops, false));
-        var total = TrackedTitles + untrackedTitles;
+        var total = trackedTitles + untrackedTitles;
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO romd."Titles" ("Id","PlatformId","Name","NormalizedName","Revision","EnrichmentStatus","CreatedAt","CreatedByUserId","HasLocalPayload","RetainWithoutCatalog","FieldProvenanceJson")
             SELECT n,1,'Game '||n,'GAME '||n,gen_random_uuid(),'None',0,'00000000-0000-0000-0000-000000000000'::uuid,false,false,json_build_object()::text
             FROM generate_series(1,{total}) n;
             INSERT INTO romd."TrackedTitles" ("TitleId","CreatedAt","UpdatedAt")
-            SELECT n,0,0 FROM generate_series(1,{TrackedTitles}) n;
+            SELECT n,0,0 FROM generate_series(1,{trackedTitles}) n;
             INSERT INTO romd."SourceEntries" ("Id","CatalogSourceId","EntryKey","Name","PlatformId","HasLocalPayload","CreatedAt","CreatedByUserId")
             SELECT n,1,'release-'||n,'Game '||((n-1)%{total}+1)||CASE WHEN n>{total} THEN ' (USA)' ELSE '' END,1,false,0,'00000000-0000-0000-0000-000000000000'::uuid
             FROM generate_series(1,{total * 2}) n;
@@ -533,7 +680,7 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
                 """);
         }
         await db.Database.ExecuteSqlRawAsync("ANALYZE romd.\"TitleProviderMatchStates\";");
-        (await db.Set<TitleProviderMatchStateEntity>().CountAsync(x => x.TitleId <= TrackedTitles && x.AutomaticallyTrusted)).ShouldBe(2_000);
+        (await db.Set<TitleProviderMatchStateEntity>().CountAsync(x => x.TitleId <= trackedTitles && x.AutomaticallyTrusted)).ShouldBe(trackedTitles / 5);
         (await db.DatGames.CountAsync(x => !x.IsBios)).ShouldBe(total * 2);
     }
 
