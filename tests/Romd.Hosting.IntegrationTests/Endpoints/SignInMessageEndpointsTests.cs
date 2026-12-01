@@ -31,6 +31,7 @@ public sealed class SignInMessageEndpointsTests(IntegrationTestFixture fixture)
         using var consumer = consumerFactory.CreateClient();
         using var browser = fixture.CreateClient();
         using var admin = fixture.CreateAuthenticatedClient();
+        admin.DefaultRequestHeaders.AcceptEncoding.ParseAdd("gzip");
 
         using var initial = await admin.GetAsync(SettingsPath);
         var blank = await AssertSettingsAsync(initial, string.Empty);
@@ -123,7 +124,10 @@ public sealed class SignInMessageEndpointsTests(IntegrationTestFixture fixture)
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         var settings = (await response.Content.ReadFromJsonAsync<SignInMessageSettings>()).ShouldNotBeNull();
         settings.Message.ShouldBe(message);
-        response.Headers.ETag?.Tag.ShouldBe(Tag(settings));
+        response.Content.Headers.ContentEncoding.ShouldBeEmpty();
+        var tag = response.Headers.ETag.ShouldNotBeNull();
+        tag.IsWeak.ShouldBeFalse();
+        tag.Tag.ShouldBe(Tag(settings));
         return settings;
     }
 

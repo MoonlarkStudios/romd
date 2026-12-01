@@ -1,0 +1,84 @@
+using System.IO.Compression;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Shouldly;
+using Xunit;
+
+namespace Romd.Hosting.IntegrationTests.Hosting;
+
+public sealed class JsonResponseCompressionTests
+{
+    private const string Payload = "{\"message\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}";
+
+    [Theory]
+    [InlineData("application/json")]
+    [InlineData("application/problem+json")]
+    public async Task Read_EligibleJsonAndGzipAccepted_CompressesTheSamePayload(string contentType)
+    {
+        await using var app = await StartAsync(contentType);
+        using var client = CreateClient(app);
+        using var response = await client.GetAsync("/api/probe");
+
+        response.Content.Headers.ContentEncoding.ShouldBe(["gzip"]);
+        response.Headers.Vary.ShouldContain("Accept-Encoding");
+        await using var stream = await response.Content.ReadAsStreamAsync();
+        await using var gzip = new GZipStream(stream, CompressionMode.Decompress);
+        using var reader = new StreamReader(gzip);
+        (await reader.ReadToEndAsync()).ShouldBe(Payload);
+    }
+
+    [Theory]
+    [InlineData("/api/probe", "application/json", "\"identity\"", null, false, "gzip")]
+    [InlineData("/api/probe", "application/json", null, "private, no-store", false, "gzip")]
+    [InlineData("/api/probe", "application/json", null, null, true, "gzip")]
+    [InlineData("/api/probe", "application/json", null, null, false, "gzip;q=0")]
+    [InlineData("/api/probe", "application/octet-stream", null, null, false, "gzip")]
+    [InlineData("/api/download-tickets/probe", "application/problem+json", null, null, false, "gzip")]
+    [InlineData("/delivery/probe", "application/problem+json", null, null, false, "gzip")]
+    [InlineData("/vfs/probe", "application/problem+json", null, null, false, "gzip")]
+    public async Task Read_IneligibleForGzip_PreservesIdentityBytesAndHeaders(string path, string contentType, string? etag,
+        string? cacheControl, bool range, string acceptEncoding)
+    {
+        await using var app = await StartAsync(contentType, etag, cacheControl);
+        using var client = CreateClient(app, acceptEncoding);
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        if (range)
+            request.Headers.Range = new(0, 1);
+
+        using var response = await client.SendAsync(request);
+
+        response.Content.Headers.ContentEncoding.ShouldBeEmpty();
+        (response.Headers.ETag?.ToString()).ShouldBe(etag);
+        (await response.Content.ReadAsStringAsync()).ShouldBe(Payload);
+    }
+
+    private static async Task<WebApplication> StartAsync(string contentType, string? etag = null, string? cacheControl = null)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddRomdJsonCompression();
+        var app = builder.Build();
+        app.UseRomdJsonCompression();
+        app.Run(async context =>
+        {
+            context.Response.ContentType = contentType;
+            if (etag is not null)
+                context.Response.Headers.ETag = etag;
+            if (cacheControl is not null)
+                context.Response.Headers.CacheControl = cacheControl;
+            await context.Response.WriteAsync(Payload);
+        });
+        await app.StartAsync();
+        return app;
+    }
+
+    private static HttpClient CreateClient(WebApplication app, string acceptEncoding = "gzip")
+    {
+        var client = app.GetTestClient();
+        client.BaseAddress = new Uri("https://localhost");
+        client.DefaultRequestHeaders.AcceptEncoding.ParseAdd(acceptEncoding);
+        return client;
+    }
+}
