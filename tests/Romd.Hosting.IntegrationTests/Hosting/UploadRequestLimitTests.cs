@@ -55,12 +55,12 @@ public sealed class UploadRequestLimitTests(UploadRequestLimitTests.KestrelFixtu
     }
 
     [Fact]
-    public async Task RomUpload_BodyAboveServerDefault_IsReadInFull()
+    public async Task RomUpload_BodyAboveServerDefault_IsAdmitted()
     {
         using var client = fixture.CreateAuthenticatedClient();
 
-        // The invalid name fails validation before job creation, which runs only after the form
-        // body has been read in full; a body-limit rejection would return 413 instead.
+        // Kestrel checks the declared body length on the first read, which reaches the file part's
+        // name; a body-limit rejection would return 413 instead of the invalid name's 400.
         using var response = await client.PostAsync("/api/upload/rom", Multipart(AboveFileRouteLimit, ".."));
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);

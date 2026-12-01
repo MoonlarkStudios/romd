@@ -40,7 +40,7 @@ CI_ONLY_STEPS = {
         dict(command='.artifacts/ci-python/bin/python -B -W error -m unittest discover -s scripts/ci', local='workflows:lint'),
     ('source-checks', 'Scan new commits for secrets'):
         dict(command='python3 scripts/ci/secret_scan.py', local='secrets:check'),
-    ('source-checks', 'Select expensive drills'):
+    ('source-checks', 'Select drills and area jobs'):
         dict(command='python3 scripts/ci/change_scope.py', reason='path-based PR-only selection; main and releases always full'),
     ('source-checks', 'Lint workflows'):
         dict(command='curl --fail', reason='downloads hash-pinned actionlint; local workflows:lint uses mise pin'),
@@ -115,6 +115,10 @@ CI_ONLY_STEPS = {
     ('production-compose', 'Export the verified source drill images'):
         dict(command='bash scripts/ci/drill_images.sh save', reason='same-run image handoff after source smoke'),
     ('production-drills', 'Verify production drill selection'):
+        dict(command='case "$SELECTED" in', reason='fail on missing or invalid upstream scope selection'),
+    ('console', 'Verify console job selection'):
+        dict(command='case "$SELECTED" in', reason='fail on missing or invalid upstream scope selection'),
+    ('native', 'Verify native job selection'):
         dict(command='case "$SELECTED" in', reason='fail on missing or invalid upstream scope selection'),
     ('production-drills', 'Load and verify the production drill images'):
         dict(command='bash scripts/ci/drill_images.sh load', reason='verify the source images before the selected drill'),
@@ -203,6 +207,11 @@ def execution_route(command, check):
 SCOPED_ROUTES = {
     'deployment.packaged-rehearsal': "${{ matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}",
 }
+# The same, for every required check routed to a job that only its own area's changes select.
+SCOPED_JOBS = {
+    'console': "${{ needs.source-checks.outputs.console == 'true' }}",
+    'native': "${{ needs.source-checks.outputs.native == 'true' }}",
+}
 
 
 def workflow_routes(text, check):
@@ -215,7 +224,7 @@ def workflow_routes(text, check):
         if 'if' in job or job.get('continue-on-error', False) is not False:
             continue
         for step in job.get('steps', []):
-            scoped = 'if' in step and step['if'] == SCOPED_ROUTES.get(check['id'])
+            scoped = step.get('if') in {SCOPED_ROUTES.get(check['id']), SCOPED_JOBS.get(check['ci_job'])} - {None}
             if ('if' not in step or scoped) and step.get('continue-on-error', False) is False:
                 if execution_route(step.get('run', ''), check):
                     return True

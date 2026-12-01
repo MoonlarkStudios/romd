@@ -31,15 +31,9 @@ public sealed class AcceptUploadCommandHandler(
         if (!Enum.IsDefined(command.Kind))
             throw new ArgumentOutOfRangeException(nameof(command));
         var input = command.Input;
-        if (input is null || input.Length == 0 || string.IsNullOrWhiteSpace(input.FileName)
+        if (input is null || string.IsNullOrWhiteSpace(input.FileName)
             || Path.GetFileName(input.FileName.Replace('\\', '/')) is "" or "." or "..")
             return UploadErrors.FileRequired();
-        if (command.Kind != UploadKind.Dat)
-        {
-            long maximum = options.MaxUploadBytes > 0 ? options.MaxUploadBytes : 64L * 1024 * 1024 * 1024;
-            if (input.Length > maximum)
-                return UploadErrors.FileTooLarge(maximum);
-        }
         if (command.Kind == UploadKind.Generic)
         {
             if (command.MaxParallelRoms is < 1 or > 32)
@@ -52,26 +46,16 @@ public sealed class AcceptUploadCommandHandler(
             && !await trackedTitles.HasTrackedAsync(cancellationToken: ct))
             return UploadErrors.NoTrackedTitles();
 
-        Stream? classification = null;
         Stream? content = null;
         IJobWorkspaceLease? lease = null;
         ITransaction? transaction = null;
         UploadJob? job = null;
+        IPreparedUpload? unpublished = null;
         bool committed = false;
         bool durableAcceptance = false;
         Exception? primary = null;
         try
         {
-            if (command.Kind != UploadKind.Generic)
-            {
-                classification = input.OpenRead();
-                var result = await classifier.ClassifyAsync(classification, input.FileName, ct);
-                if (command.Kind == UploadKind.Dat && result.Type != FileType.Dat)
-                    return UploadErrors.InvalidDatFile(result.Type);
-                if (command.Kind == UploadKind.Rom && result.Type == FileType.Dat)
-                    return UploadErrors.InvalidRomFile();
-            }
-            content = input.OpenRead();
             var actor = currentUser.UserId;
             string filename = Path.GetFileName(input.FileName.Replace('\\', '/'));
             // The clock and fresh identity are sampled even for replay, before either lookup.
@@ -114,9 +98,18 @@ public sealed class AcceptUploadCommandHandler(
             job.SetAllowUnidentified(settings.AllowUnidentified);
             job.SetArchiveOnly(settings.ArchiveOnly);
             job.SetTrackedOnly(settings.TrackedOnly);
-            var prepared = await workspace.PrepareAsync(new(job.Id, filename), content, lease, ct);
+            // Replay is settled, so only now is the file read, straight into the workspace.
+            content = input.OpenRead();
+            var bounded = Bounded(command.Kind, content);
+            var prepared = await workspace.PrepareAsync(new(job.Id, filename), bounded ?? content, lease, ct);
             if (prepared.IsError)
-                return prepared.Errors;
+                return bounded is not null && await ExceedsUploadLimitAsync(bounded, prepared.FirstError, ct)
+                    ? UploadErrors.FileTooLarge(MaximumUploadBytes)
+                    : prepared.Errors;
+            unpublished = prepared.Value;
+            if (await RefusalAsync(command.Kind, prepared.Value, input.FileName, ct) is { } refusal)
+                return refusal;
+            unpublished = null;
             transaction = await work.BeginTransactionAsync(ct);
             await acceptance.AddStagedAsync(job, ct);
             ct.ThrowIfCancellationRequested();
@@ -135,9 +128,19 @@ public sealed class AcceptUploadCommandHandler(
             // Complete inputs survive every acceptance fault, including a lost commit acknowledgement.
             // Keep the worker/orphan exclusion through transaction and owned-stream disposal.
             Exception? cleanup = null;
+            // Before the transaction nothing was published, so a refused or faulted copy is discarded under the lease.
+            if (unpublished is not null)
+            {
+                try
+                { await unpublished.DiscardAsync(CancellationToken.None); }
+                catch (Exception error)
+                {
+                    cleanup ??= error;
+                    logger.LogWarning(error, "Failed to discard the unpublished workspace for upload job {JobId}", job?.Id);
+                }
+            }
             await ReleaseAsync(transaction, "transaction");
             await ReleaseAsync(content, "upload stream");
-            await ReleaseAsync(classification, "classification stream");
             await ReleaseAsync(lease, "workspace lease");
             if (primary is null && !durableAcceptance && cleanup is not null)
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cleanup).Throw();
@@ -156,6 +159,48 @@ public sealed class AcceptUploadCommandHandler(
                 }
             }
         }
+    }
+
+    private long MaximumUploadBytes => options.MaxUploadBytes > 0 ? options.MaxUploadBytes : 64L * 1024 * 1024 * 1024;
+
+    /// <summary>DAT input keeps only its route's request limit; other input ends one byte past the upload maximum.</summary>
+    private ReadLimitStream? Bounded(UploadKind kind, Stream content) =>
+        kind == UploadKind.Dat || MaximumUploadBytes == long.MaxValue
+            ? null
+            : new ReadLimitStream(content, MaximumUploadBytes + 1);
+
+    /// <summary>
+    ///     When free space ran out first, reads the rest of the bounded input without writing it, so a
+    ///     file above the upload maximum keeps its size refusal. Reading stops one byte past that maximum.
+    /// </summary>
+    private static async Task<bool> ExceedsUploadLimitAsync(ReadLimitStream bounded, Error refusal, CancellationToken ct)
+    {
+        if (refusal.Code != UploadErrors.InsufficientStorage().Code)
+            return false;
+        await bounded.CopyToAsync(Stream.Null, ct);
+        return bounded.LimitReached;
+    }
+
+    /// <summary>
+    ///     Refuses an empty or oversized copy, then classifies the DAT and ROM workspace copy:
+    ///     DAT input must be a DAT, and ROM input must not be one.
+    /// </summary>
+    private async Task<Error?> RefusalAsync(UploadKind kind, IPreparedUpload prepared, string originalName, CancellationToken ct)
+    {
+        if (prepared.Length == 0)
+            return UploadErrors.FileRequired();
+        if (kind != UploadKind.Dat && prepared.Length > MaximumUploadBytes)
+            return UploadErrors.FileTooLarge(MaximumUploadBytes);
+        if (kind == UploadKind.Generic)
+            return null;
+        await using var copy = prepared.OpenRead();
+        var type = (await classifier.ClassifyAsync(copy, originalName, ct)).Type;
+        return kind switch
+        {
+            UploadKind.Dat when type != FileType.Dat => UploadErrors.InvalidDatFile(type),
+            UploadKind.Rom when type == FileType.Dat => UploadErrors.InvalidRomFile(),
+            _ => null
+        };
     }
 
     private static ErrorOr<Guid> Reuse(Job previous, UploadJob job, UploadJobOptions settings) =>

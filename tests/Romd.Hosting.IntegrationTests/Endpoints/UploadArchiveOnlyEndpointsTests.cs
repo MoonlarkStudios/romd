@@ -77,7 +77,7 @@ public sealed class UploadArchiveOnlyEndpointsTests(IntegrationTestFixture fixtu
     {
         var preparation = Substitute.For<IUploadWorkspacePreparation>();
         preparation.PrepareAsync(Arg.Any<JobWorkspaceInput>(), Arg.Any<Stream>(), Arg.Any<IJobWorkspaceLease>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult<ErrorOr<IPreparedJobWorkspace>>(UploadErrors.InsufficientStorage()));
+            .Returns(Task.FromResult<ErrorOr<IPreparedUpload>>(UploadErrors.InsufficientStorage()));
         using var factory = fixture.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IUploadWorkspacePreparation>();

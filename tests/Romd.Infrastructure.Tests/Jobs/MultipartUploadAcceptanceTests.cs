@@ -47,8 +47,7 @@ public sealed class MultipartUploadAcceptanceTests : IDisposable
         owner.Flushed.ShouldBeTrue();
         owner.DisposedUnderLease.ShouldBeTrue();
         (await File.ReadAllBytesAsync(InputPath(result.Value))).ShouldBe(Bytes);
-        input.Streams.Count.ShouldBe(kind == UploadKind.Generic ? 1 : 2);
-        input.Streams.ShouldAllBe(stream => !stream.CanRead);
+        input.Streams.ShouldHaveSingleItem().CanRead.ShouldBeFalse();
         using var worker = JobWorkspace.TryAcquireExecutionLock(_root, result.Value).ShouldNotBeNull();
     }
 
@@ -239,7 +238,7 @@ public sealed class MultipartUploadAcceptanceTests : IDisposable
     {
         public Guid? JobId { get; private set; }
         public bool Copied { get; private set; }
-        public async Task<ErrorOr<IPreparedJobWorkspace>> PrepareAsync(JobWorkspaceInput input, Stream source,
+        public async Task<ErrorOr<IPreparedUpload>> PrepareAsync(JobWorkspaceInput input, Stream source,
             IJobWorkspaceLease lease, CancellationToken ct = default)
         {
             JobId = input.JobId;
@@ -306,7 +305,6 @@ public sealed class MultipartUploadAcceptanceTests : IDisposable
     private sealed class Input(bool failOnRead = false) : IUploadInput
     {
         public string FileName => "pack.zip";
-        public long Length => Bytes.Length;
         public List<Stream> Streams { get; } = [];
         public Stream OpenRead()
         {
