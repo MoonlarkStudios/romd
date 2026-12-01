@@ -404,18 +404,25 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
 
         // Every caller that rebuilds a fingerprint, so a later change shows which of them it removed.
         const string fingerprint = "provider_identity_fingerprint";
+        const string fingerprints = "provider_identity_fingerprints";
         const string artworkCurrent = "provider_identity_artwork_current";
         const string provisionalGame = "provider_provisional_game";
         const string provisionalMetadataGame = "provider_provisional_metadata_game";
         counts.Calls("enrichment_requirement_facts_set").ShouldBe((titles + 511) / 512);
-        counts.Calls(fingerprint).ShouldBe(titles / 2, "one per tracked title with a current match state");
-        batch.Calls(fingerprint).ShouldBe(256);
+        counts.Calls(fingerprints).ShouldBe((titles + 511) / 512, "one set-based call per facts batch");
+        counts.Calls(fingerprint).ShouldBe(0);
+        batch.Calls(fingerprints).ShouldBe(1);
+        batch.Calls(fingerprint).ShouldBe(0);
         genre.Calls(provisionalMetadataGame).ShouldBeGreaterThanOrEqualTo(titles / 5, "every provisional metadata row");
-        genre.Calls(fingerprint).ShouldBe(genre.Calls(provisionalMetadataGame) + genre.Calls(artworkCurrent));
+        genre.Calls(artworkCurrent).ShouldBeGreaterThan(0);
+        genre.Calls(fingerprint).ShouldBe(genre.Calls(provisionalMetadataGame), "a confirmed artwork identity is trusted without one");
         genre.Plans[0].ShouldContain(provisionalMetadataGame);
+        preview.Calls(artworkCurrent).ShouldBeGreaterThan(0);
         preview.Calls(provisionalGame).ShouldBeGreaterThan(0);
         preview.Calls(provisionalMetadataGame).ShouldBeGreaterThan(0);
-        preview.Calls(fingerprint).ShouldBe(preview.Calls(artworkCurrent) + 2 * preview.Calls(provisionalGame) + preview.Calls(provisionalMetadataGame));
+        // A provisional game compares its candidate's fingerprint. Its IGDB trust check needs another only where
+        // that identity is automatic, which is half of the fixture's provisional SteamGridDB titles.
+        preview.Calls(fingerprint).ShouldBe(preview.Calls(provisionalGame) * 3 / 2 + preview.Calls(provisionalMetadataGame));
 
         output.WriteLine($"Provisional fixture: {titles} tracked + {titles} untracked, one hash-matched ROM per tracked title, " +
             $"{titles / 5} current provisional IGDB decisions with metadata and a poster, " +

@@ -25,12 +25,58 @@ Make that status check required in the
 The check reports all returned advisory severities and blocks **HIGH, CRITICAL
 and UNKNOWN**, matching the existing release severity policy. Missing or changed
 scanner schemas, unsupported platforms, failed downloads, network failures and
-incomplete inventories fail closed. No baseline is applied. The only exceptions
+incomplete inventories fail closed. No stored baseline is applied. The only exceptions
 are the reviewed, expiring entries in
 [source advisory exceptions](release-metadata.md#source-advisory-exceptions):
 each names one advisory for one exact npm package version that the lockfile
 proves is development-only, and its finding stays in the report. NuGet restore auditing is also enabled for direct and transitive
 packages; restore warnings alone do not replace the dedicated gate.
+
+A pull request run blocks only on the advisories its change adds. The workflow
+sets `ROMD_ADVISORY_BASE` to the first parent of the merge commit for
+`pull_request` events and leaves it empty for every other event. When an
+ecosystem has a blocking advisory, the pull request's scanner and severity
+policy also audit a temporary worktree of that revision, judged by that
+revision's own
+[advisory exceptions](release-metadata.md#source-advisory-exceptions). A
+finding that blocks there too, with the same ecosystem, scope (a lockfile, a
+NuGet project or the Go reader), package, version and advisory, stays in the
+results with `onBase: true`, prints a warning and does not fail the run. A new
+vulnerable version, a new advisory, and a finding that the base's lockfile,
+exceptions or VEX had cleared all still block, so a pull request that deletes
+an applied exception must also fix its advisory. An exception that has expired
+on the base no longer clears its finding there, so that finding blocks on the
+base and is on the base for the pull request too. If the base cannot be checked
+out or audited, or its exceptions file is missing or invalid, nothing in that
+ecosystem is excused.
+
+Each `web/pnpm-lock.yaml` finding also records `reachability`: `production`
+when a workspace package's production dependencies reach the package version,
+`development` when only development dependencies do, and `unproven` when the
+lockfile cannot establish either. Such a finding is on the base only if it is
+no more exposed than it was there: its own reachability is `development`, or
+the base's is `production`. A package that the base reached only through
+development dependencies and the pull request ships therefore blocks. The
+other ecosystems record no reachability, so within one Pub lockfile, release
+browser lockfile or NuGet project a newly shipped use of an already reported
+package version is not distinguished.
+
+`scripts/ci/lint_workflows.py` requires the gate step to set the variable to
+exactly that expression and to use the default shell, rejects the variable in
+any other `env` block of the workflow, and requires the job's only checkout to
+be the event revision with `fetch-depth: 2`, which is what makes the first
+parent the base. It does not examine what `run` scripts or actions do. As a
+second guard, on GitHub Actions the scanner ignores the variable, and prints
+that it did, unless the event is `pull_request`; a called workflow reports its
+caller's event, so the release call counts as its tag push.
+
+Pushes to `main`, the daily run, manual runs and the release call fail on
+every blocking advisory. A newly published advisory
+therefore turns `main` and the daily run red without blocking unrelated pull
+requests. A maintainer fixes it on `main` with an update, or a reviewed
+exception, before the next release; the release workflow cannot publish while
+it remains. To reproduce a pull request result locally, run
+`ROMD_ADVISORY_BASE=origin/main mise run dependencies:check`.
 
 JavaScript coverage compares every tracked/current `package.json` and lockfile
 with the audited pnpm importers and browser package. A new manifest or lockfile

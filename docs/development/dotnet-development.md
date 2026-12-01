@@ -235,8 +235,11 @@ lookups and logical ROM references on the SQL-owned media tables; SHA-1 stays
 non-unique. The additive `20261130030920_BulkEnrichmentUnresolvedTitles` migration
 records the titles a deferred bulk enrichment run left unresolved. The additive
 `20261130120000_MediaFactRepresentationIndexes` migration indexes the
-representation references that media fact reads filter on. Current readiness is
-version 101.
+representation references that media fact reads filter on. The
+`20261201000000_SetBasedProviderIdentityFingerprints` migration changes functions
+only: trust checks build the identity fingerprint only when they compare it, and
+requirement facts build a batch's fingerprints in one call. Current readiness is
+version 102.
 The SQL resources executed by the baseline are immutable and SHA-256 pinned by
 `FreshMediaBaselineResourceTests`;
 subsequent schema changes require a new migration. `RuntimeFactGrants.sql` is

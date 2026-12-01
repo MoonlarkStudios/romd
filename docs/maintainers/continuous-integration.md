@@ -9,7 +9,9 @@ self-hosted machines or an additional scanning service.
 Every pull request and main push runs `.github/workflows/ci.yml` and
 `.github/workflows/dependencies.yml`. Release verification calls those same
 workflows from the tagged source. Main requires **CI gate** and **Dependency
-advisories**; see [repository settings](repository-settings.md).
+advisories**; see [repository settings](repository-settings.md). On a pull
+request the advisory check blocks only on advisories the change adds; see
+[continuous advisory checks](dependency-updates.md#continuous-advisory-checks).
 
 The early `source-checks` job verifies workflow policy, the checksum-pinned
 Gitleaks installation and its positive/negative controls, new commit secrets,
@@ -69,7 +71,8 @@ Eight previously optional probes now run on every PR, main push and reusable
 release verification:
 
 - Two real nginx streaming probes exercise both shipped ingress templates:
-  bounded backpressure, no VFS, grant-download or CD-archive disk spooling,
+  bounded backpressure, no VFS, grant-download, ticket-download or CD-archive
+  disk spooling,
   ranges, conditional reads, encoded paths and replacement of forged
   forwarding headers. A buffered control must spool, proving the test can
   detect buffering regressions.
