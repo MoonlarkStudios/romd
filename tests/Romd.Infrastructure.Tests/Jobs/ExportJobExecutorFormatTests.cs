@@ -443,6 +443,7 @@ public sealed class ExportJobExecutorFormatTests
                 Directory.Delete(directory, recursive: true);
         }
     }
+
     [Fact]
     public async Task ExecuteAsync_RedeliveredAfterWorkerKilledMidWrite_LeavesOneArchiveForTheJob()
     {
@@ -576,6 +577,33 @@ public sealed class ExportJobExecutorFormatTests
             Directory.GetFiles(exports).Order().ShouldBe(new[] { heldAttempt, job.ExportPath.ShouldNotBeNull() }.Order());
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ExportsDirectoryCannotBeListed_StillCompletesAnExportWithNoFiles()
+    {
+        var files = Substitute.For<IExportRepository>();
+        files.GetExportFilesAsync(Arg.Any<ExportScope>(), Arg.Any<CancellationToken>()).Returns([]);
+        var options = Substitute.For<IRomdOptions>();
+        options.DataDirectory.Returns(Path.Combine(Path.GetTempPath(), "romd-archive-unlistable-" + Guid.NewGuid().ToString("N")));
+        var fileSystem = AmpleSpace();
+        var unlistable = Substitute.For<IDirectory>();
+        unlistable.Exists(Arg.Any<string>()).Returns(true);
+        unlistable.EnumerateFiles(Arg.Any<string>(), Arg.Any<string>())
+            .Returns(_ => throw new UnauthorizedAccessException("Access to the path is denied."));
+        fileSystem.Directory.Returns(unlistable);
+        var writer = Substitute.For<IExportArchiveWriter>();
+        var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow);
+        job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
+
+        await new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), IdentityCatalog(),
+                DeliveryPolicy, clock: TimeProvider.System, fileSystem, readiness: new())
+            .ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
+
+        unlistable.Received(1).EnumerateFiles(Arg.Any<string>(), Arg.Any<string>());
+        job.Errors.ShouldBeEmpty();
+        job.ExportPath.ShouldBeNull();
+        writer.ReceivedCalls().ShouldBeEmpty();
     }
 
     private static ExportJobExecutor SweepingExecutor(string dataDirectory, IExportArchiveWriter writer, IFileSystem fileSystem)

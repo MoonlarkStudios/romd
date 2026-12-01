@@ -79,18 +79,23 @@ public sealed class ExportJobExecutor(
 
         // A killed attempt never published its path, so its file is found by name. It goes before the free-space
         // check, which would count it as used. The owned mutation holds the claim, so no successor's file exists
-        // yet. A file that cannot be deleted is left for the cleanup job.
+        // yet. A file that cannot be listed or deleted is left for the cleanup job.
         var exportsDir = ExportAttemptFiles.DirectoryUnder(romdOptions.DataDirectory);
         await context.ExecuteOwnedMutationAsync(token =>
         {
-            foreach (var (path, _) in ExportAttemptFiles.Find(fileSystem, exportsDir).Where(attempt => attempt.JobId == job.Id))
+            try
             {
-                token.ThrowIfCancellationRequested();
-                try
-                { fileSystem.File.Delete(path); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                { logger.LogWarning(error, "Export job {JobId}: could not delete earlier attempt {Path}", job.Id, path); }
+                foreach (var (path, _) in ExportAttemptFiles.Find(fileSystem, exportsDir).Where(attempt => attempt.JobId == job.Id))
+                {
+                    token.ThrowIfCancellationRequested();
+                    try
+                    { fileSystem.File.Delete(path); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    { logger.LogWarning(error, "Export job {JobId}: could not delete earlier attempt {Path}", job.Id, path); }
+                }
             }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            { logger.LogWarning(error, "Export job {JobId}: could not list earlier attempts in {Path}", job.Id, exportsDir); }
             return Task.CompletedTask;
         }, ct);
 
