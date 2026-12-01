@@ -12,6 +12,10 @@ public static class ExportErrors
     public static Error FileUnavailable() => Error.Conflict("Export.FileUnavailable",
         "An archive file is no longer available. Refresh and try again.");
 
+    public static Error InsufficientSpace(long requiredBytes, long availableBytes) =>
+        Error.Validation("Export.InsufficientSpace",
+            $"Insufficient disk space on the export volume: {requiredBytes:N0} bytes required (the archive bytes still to write plus the space to keep free), {availableBytes:N0} bytes available.");
+
     public static Error CurrentUserRequired() =>
         Error.Unauthorized("Export.CurrentUserRequired", "An authenticated user is required.");
 

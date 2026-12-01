@@ -1,11 +1,15 @@
+using System.IO.Abstractions;
+using ErrorOr;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Export;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Application.Common.Configuration;
 using Romd.Application.Common.Content;
+using Romd.Application.Common.Readiness;
 using Romd.Application.Common.ReferenceCatalog;
 using Romd.Domain.Jobs;
+using Romd.Infrastructure.Export;
 
 namespace Romd.Infrastructure.Jobs.Executors;
 
@@ -14,7 +18,7 @@ public sealed class ExportJobExecutor(
     IExportArchiveWriter archiveWriter,
     IRomdOptions romdOptions,
     ILogger<ExportJobExecutor> logger, IRomContentCatalog contentCatalog, RomDeliveryPolicy deliveryPolicy,
-    TimeProvider clock, IReferenceCatalogService? referenceCatalog = null, IRomChdDeliveryAdmission? chdAdmission = null) : IJobExecutor<ExportJob>
+    TimeProvider clock, IFileSystem fileSystem, ReadinessOptions readiness, IReferenceCatalogService? referenceCatalog = null, IRomChdDeliveryAdmission? chdAdmission = null) : IJobExecutor<ExportJob>
 {
     private const int _checkpointInterval = 10;
 
@@ -94,12 +98,32 @@ public sealed class ExportJobExecutor(
             return;
         }
 
+        var exportsDir = Path.Combine(romdOptions.DataDirectory, "exports");
+        Directory.CreateDirectory(exportsDir);
+
+        // Stored members make the archive size known before the first byte, so the floor is required up front.
+        // Imports share the volume and can take the space while the archive is written, so the check repeats
+        // after each member. There the floor is the tolerance for what the filesystem takes beyond the bytes
+        // written: the archive stops only once the bytes still to write no longer fit.
+        var exportsDrive = fileSystem.DriveInfo.New(Path.GetFullPath(exportsDir));
+        long remainingBytes = ExportArchiveSize.TotalBytes(
+            planned.Value.Entries.Select(entry => (entry.Path, entry.Target!.SizeBytes)));
+        ErrorOr<Success> RequireFreeSpace(long minimumFreeBytes) => ExportArchiveSize.RequireFree(
+            remainingBytes, exportsDrive.AvailableFreeSpace, minimumFreeBytes);
+        async Task RecordArchiveErrorAsync(Error error)
+        {
+            job.RecordError("archive", error.Description, occurredAt: clock.GetUtcNow());
+            await context.CheckpointAsync(ct);
+        }
+        if (RequireFreeSpace(readiness.MinimumFreeDiskBytes) is { IsError: true } insufficient)
+        {
+            await RecordArchiveErrorAsync(insufficient.FirstError);
+            return;
+        }
+
         // Begin packaging
         job.BeginPackaging();
         await context.CheckpointAsync(ct);
-
-        var exportsDir = Path.Combine(romdOptions.DataDirectory, "exports");
-        Directory.CreateDirectory(exportsDir);
 
         // Attempts never share a writable artifact. Only the fenced checkpoint publishes its path;
         // a stale attempt can clean up its own partial file without deleting a successor's output.
@@ -133,9 +157,22 @@ public sealed class ExportJobExecutor(
             }
             foreach (var missing in planned.Value.MissingEntries)
                 await RecordEntryAsync(missing, written: false);
+            async Task<ErrorOr<Success>> RecordArchivedEntryAsync(ExportArchiveEntry entry, bool written)
+            {
+                await RecordEntryAsync(entry, written);
+                remainingBytes -= ExportArchiveSize.BodyBytes(entry.Path, entry.Target!.SizeBytes);
+                return RequireFreeSpace(minimumFreeBytes: 0);
+            }
+            ErrorOr<Success> archived;
             await using (var zipStream = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None))
             {
-                await archiveWriter.WriteAsync(zipStream, planned.Value.Entries, RecordEntryAsync, skipMissing: true, ct: ct);
+                archived = await archiveWriter.WriteAsync(zipStream, planned.Value.Entries, RecordArchivedEntryAsync, skipMissing: true, ct: ct);
+            }
+            if (archived.IsError)
+            {
+                DeletePartialArchive(zipPath);
+                await RecordArchiveErrorAsync(archived.FirstError);
+                return;
             }
 
             // Storing phase
@@ -150,15 +187,19 @@ public sealed class ExportJobExecutor(
         catch
         {
             // Clean up partial zip on failure
-            if (File.Exists(zipPath))
-            {
-                try
-                { File.Delete(zipPath); }
-                catch { /* best effort */ }
-            }
+            DeletePartialArchive(zipPath);
 
             throw;
         }
     }
 
+    private static void DeletePartialArchive(string zipPath)
+    {
+        if (File.Exists(zipPath))
+        {
+            try
+            { File.Delete(zipPath); }
+            catch { /* best effort */ }
+        }
+    }
 }

@@ -1,3 +1,6 @@
+using System.IO.Abstractions;
+using ErrorOr;
+using Romd.Application.Common.Readiness;
 using Romd.Application.Common.ReferenceCatalog;
 using Romd.Application.Common.Systems;
 using Microsoft.Extensions.Logging;
@@ -56,7 +59,7 @@ public sealed class ExportJobExecutorFormatTests
             });
 
             await Should.ThrowAsync<JobExecutionOwnershipLostException>(() =>
-                new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null))
+                new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, fileSystem: AmpleSpace(), readiness: new(), chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null))
                     .ExecuteAsync(job, context));
 
             ownershipChecked.ShouldBeTrue();
@@ -95,7 +98,7 @@ public sealed class ExportJobExecutorFormatTests
             }, CancellationToken.None);
 
             var error = await Record.ExceptionAsync(() =>
-                new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null))
+                new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, fileSystem: AmpleSpace(), readiness: new(), chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null))
                     .ExecuteAsync(job, context));
 
             (error is IOException or UnauthorizedAccessException).ShouldBeTrue();
@@ -134,7 +137,7 @@ public sealed class ExportJobExecutorFormatTests
                 });
 
             await Should.ThrowAsync<IOException>(() =>
-                new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), IdentityCatalog(), DeliveryPolicy, clock: TimeProvider.System, chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null))
+                new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), IdentityCatalog(), DeliveryPolicy, clock: TimeProvider.System, fileSystem: AmpleSpace(), readiness: new(), chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null))
                     .ExecuteAsync(job, context));
 
             mutationInvoked.ShouldBeFalse();
@@ -161,15 +164,15 @@ public sealed class ExportJobExecutorFormatTests
                 .Returns([new ExportFileData(1, "Title", 1, "Platform", 7, 3, "game.iso")]);
             var writer = Substitute.For<IExportArchiveWriter>();
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
                 {
                     await call.ArgAt<Stream>(0).WriteAsync(new byte[] { 1, 2, 3 });
-                    await call.ArgAt<Func<ExportArchiveEntry, bool, Task>>(2)(
+                    return await call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>>(2)(
                         call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1).Single(), true);
                 });
             var options = Substitute.For<IRomdOptions>();
             options.DataDirectory.Returns(directory);
-            var executor = new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), IdentityCatalog(), DeliveryPolicy, clock: TimeProvider.System, chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null));
+            var executor = new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), IdentityCatalog(), DeliveryPolicy, clock: TimeProvider.System, fileSystem: AmpleSpace(), readiness: new(), chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null));
             int checkpoints = 0;
             var context = new JobContext(null, _ =>
             {
@@ -215,13 +218,13 @@ public sealed class ExportJobExecutorFormatTests
             var writer = Substitute.For<IExportArchiveWriter>();
             bool priorWasPresentAtWriter = false;
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
                 {
                     priorWasPresentAtWriter = File.Exists(prior);
                     await call.ArgAt<Stream>(0).WriteAsync(new byte[] { 1, 2, 3 });
                     if (failWriter)
                         throw new IOException("fixture writer failure");
-                    await call.ArgAt<Func<ExportArchiveEntry, bool, Task>>(2)(
+                    return await call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>>(2)(
                         call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1).Single(), true);
                 });
             var options = Substitute.For<IRomdOptions>();
@@ -232,7 +235,7 @@ public sealed class ExportJobExecutorFormatTests
                 snapshots.Add(ExportJobEntity.FromDomain(job).ToDomain());
                 return Task.CompletedTask;
             }, CancellationToken.None);
-            var executor = new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null));
+            var executor = new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, fileSystem: AmpleSpace(), readiness: new(), chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null));
 
             if (failWriter)
                 await Should.ThrowAsync<IOException>(() => executor.ExecuteAsync(job, context));
@@ -277,7 +280,7 @@ public sealed class ExportJobExecutorFormatTests
             var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow, format: RomDeliveryFormat.Rvz);
             job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
 
-            await new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null))
+            await new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, fileSystem: AmpleSpace(), readiness: new(), chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null))
                 .ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
 
             job.Errors.ShouldHaveSingleItem().Item.ShouldBe("archive");
@@ -310,22 +313,24 @@ public sealed class ExportJobExecutorFormatTests
             OriginalContent(8, 4, logical, 100));
             var writer = Substitute.For<IExportArchiveWriter>();
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>())
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>())
                 .Returns(async call =>
                 {
                     var entries = call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1);
                     entries.Count.ShouldBe(2);
                     entries.Single(entry => entry.RomId == 7).Target.ShouldNotBeNull().Format.ShouldBe(RomDeliveryFormat.Rvz);
                     entries.Single(entry => entry.RomId == 8).Target.ShouldNotBeNull().Format.ShouldBe(RomDeliveryFormat.Original);
+                    ErrorOr<Success> recorded = Result.Success;
                     foreach (var entry in entries)
-                        await call.ArgAt<Func<ExportArchiveEntry, bool, Task>>(2)(entry, entry.RomId != 7);
+                        recorded = await call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>>(2)(entry, entry.RomId != 7);
+                    return recorded;
                 });
             var options = Substitute.For<IRomdOptions>();
             options.DataDirectory.Returns(directory);
             var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow, format: RomDeliveryFormat.Rvz);
             job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
 
-            await new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null))
+            await new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, fileSystem: AmpleSpace(), readiness: new(), chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null))
                 .ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
 
             job.TotalFiles.ShouldBe(3);
@@ -355,7 +360,7 @@ public sealed class ExportJobExecutorFormatTests
             SetCatalogContent(catalog, OriginalContent(7, 3, hash, 100));
             var writer = Substitute.For<IExportArchiveWriter>();
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, cancellation.Token).Returns(async call =>
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, cancellation.Token).Returns(async Task<ErrorOr<Success>> (call) =>
                 {
                     await call.ArgAt<Stream>(0).WriteAsync(new byte[] { 1, 2, 3 });
                     if (cancelled)
@@ -369,7 +374,7 @@ public sealed class ExportJobExecutorFormatTests
             options.DataDirectory.Returns(directory);
             var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow);
             job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
-            var executor = new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null));
+            var executor = new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, fileSystem: AmpleSpace(), readiness: new(), chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null));
             var context = new JobContext(null, _ => Task.CompletedTask, cancellation.Token);
 
             if (cancelled)
@@ -396,11 +401,11 @@ public sealed class ExportJobExecutorFormatTests
                 .Returns([new ExportFileData(1, "Title", 1, "Platform", 7, 3, "game.iso")]);
             var writer = Substitute.For<IExportArchiveWriter>();
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>())
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>())
                 .Returns(async call =>
                 {
                     await call.ArgAt<Stream>(0).WriteAsync(new byte[] { 1, 2, 3 });
-                    await call.ArgAt<Func<ExportArchiveEntry, bool, Task>>(2)(
+                    return await call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>>(2)(
                         call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1).Single(), true);
                 });
             var options = Substitute.For<IRomdOptions>();
@@ -414,7 +419,7 @@ public sealed class ExportJobExecutorFormatTests
             var logical = Sha256.Parse(new string('a', 64));
             var artifact = Sha256.Parse(new string('b', 64));
             SetCatalogContent(catalog, RvzContent(7, 3, logical, artifact, 100, 50));
-            var executor = new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null));
+            var executor = new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, fileSystem: AmpleSpace(), readiness: new(), chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null));
 
             await executor.ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
 
@@ -429,7 +434,7 @@ public sealed class ExportJobExecutorFormatTests
             await writer.Received(1).WriteAsync(Arg.Any<Stream>(),
                 Arg.Is<IReadOnlyList<ExportArchiveEntry>>(entries => entries.Single().Path == "Platform/Title/game.rvz"
                     && entries.Single().Target!.Format == RomDeliveryFormat.Rvz && entries.Single().Target!.Sha256 == artifact),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, CancellationToken.None);
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, CancellationToken.None);
             File.ReadAllBytes(job.ExportPath.ShouldNotBeNull()).ShouldBe(new byte[] { 1, 2, 3 });
         }
         finally
@@ -438,6 +443,157 @@ public sealed class ExportJobExecutorFormatTests
                 Directory.Delete(directory, recursive: true);
         }
     }
+    [Fact]
+    public async Task ExecuteAsync_PlanLargerThanFreeSpace_RecordsRequiredAndAvailableBytesWithoutCreatingArchive()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "romd-archive-preflight-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var files = Substitute.For<IExportRepository>();
+            files.GetExportFilesAsync(Arg.Any<ExportScope>(), Arg.Any<CancellationToken>())
+                .Returns([new ExportFileData(1, "Title", 1, "Platform", 7, 3, "game.iso")]);
+            var writer = Substitute.For<IExportArchiveWriter>();
+            var options = Substitute.For<IRomdOptions>();
+            options.DataDirectory.Returns(directory);
+            var readiness = new ReadinessOptions { MinimumFreeDiskBytes = 1000 };
+            long required = ExportArchiveSize.TotalBytes([("Platform/Title/game.iso", 100)]) + readiness.MinimumFreeDiskBytes;
+            long available = required - 1;
+            var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow);
+            job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
+
+            await new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), IdentityCatalog(), DeliveryPolicy,
+                    clock: TimeProvider.System, fileSystem: FreeSpace(() => available), readiness)
+                .ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
+
+            var error = job.Errors.ShouldHaveSingleItem();
+            error.Item.ShouldBe("archive");
+            error.Message.ShouldContain($"{required:N0} bytes required");
+            error.Message.ShouldContain($"{available:N0} bytes available");
+            job.PhaseEnum.ShouldBe(ExportPhase.Collecting);
+            job.ProcessedFiles.ShouldBe(0);
+            job.ExportPath.ShouldBeNull();
+            job.Complete(completedAt: DateTimeOffset.UtcNow);
+            job.PhaseEnum.ShouldBe(ExportPhase.CompletedWithErrors);
+            Directory.GetFiles(Path.Combine(directory, "exports")).ShouldBeEmpty();
+            await writer.DidNotReceiveWithAnyArgs().WriteAsync(default!, default!, default, default, default);
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_FreeSpaceFallsMidWrite_StopsOnlyWhenTheRemainingBytesNoLongerFit(bool remainingBytesFit)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "romd-archive-floor-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var files = Substitute.For<IExportRepository>();
+            files.GetExportFilesAsync(Arg.Any<ExportScope>(), Arg.Any<CancellationToken>()).Returns([
+                new ExportFileData(1, "Title", 1, "Platform", 7, 3, "first.iso"),
+                new ExportFileData(1, "Title", 1, "Platform", 8, 4, "second.iso")
+            ]);
+            var catalog = Substitute.For<IRomContentCatalog>();
+            SetCatalogContent(catalog, OriginalContent(7, 3, Sha256.Parse(new string('a', 64)), 100),
+                OriginalContent(8, 4, Sha256.Parse(new string('b', 64)), 200));
+            var readiness = new ReadinessOptions { MinimumFreeDiskBytes = 1000 };
+            long required = ExportArchiveSize.TotalBytes([("Platform/Title/first.iso", 100), ("Platform/Title/second.iso", 200)])
+                - ExportArchiveSize.BodyBytes("Platform/Title/first.iso", 100);
+            long available = long.MaxValue;
+            var reader = Substitute.For<IRomContentReader>();
+            reader.OpenAsync(Arg.Any<RomDeliveryTarget>(), Arg.Any<CancellationToken>(), Arg.Any<TimeSpan?>(), Arg.Any<RomReadDemand>())
+                .Returns(call =>
+                {
+                    // While the first member is written, free space falls into the floor or below what is still to write.
+                    available = remainingBytesFit ? required + readiness.MinimumFreeDiskBytes - 1 : required - 1;
+                    return new MemoryStream(new byte[call.ArgAt<RomDeliveryTarget>(0).SizeBytes]);
+                });
+            var options = Substitute.For<IRomdOptions>();
+            options.DataDirectory.Returns(directory);
+            var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow);
+            job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
+
+            await new ExportJobExecutor(files, new ExportArchiveWriter(Substitute.For<IFileStorageService>(), reader), options,
+                    Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System,
+                    fileSystem: FreeSpace(() => available), readiness)
+                .ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
+
+            if (remainingBytesFit)
+            {
+                job.Errors.ShouldBeEmpty();
+                Directory.GetFiles(Path.Combine(directory, "exports")).ShouldBe([job.ExportPath.ShouldNotBeNull()]);
+                job.ProcessedFiles.ShouldBe(2);
+                return;
+            }
+            var error = job.Errors.ShouldHaveSingleItem();
+            error.Item.ShouldBe("archive");
+            error.Message.ShouldContain($": {required:N0} bytes required");
+            error.Message.ShouldContain($", {required - 1:N0} bytes available");
+            await reader.Received(1).OpenAsync(Arg.Any<RomDeliveryTarget>(), Arg.Any<CancellationToken>(), Arg.Any<TimeSpan?>(),
+                Arg.Any<RomReadDemand>());
+            Directory.GetFiles(Path.Combine(directory, "exports")).ShouldBeEmpty();
+            job.ExportPath.ShouldBeNull();
+            job.PhaseEnum.ShouldBe(ExportPhase.Packaging);
+            job.Complete(completedAt: DateTimeOffset.UtcNow);
+            job.PhaseEnum.ShouldBe(ExportPhase.CompletedWithErrors);
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_PartialArchiveCannotBeDeletedAfterSpaceRunsOut_StillRecordsTheSpaceError()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        string directory = Path.Combine(Path.GetTempPath(), "romd-archive-undeletable-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var files = Substitute.For<IExportRepository>();
+            files.GetExportFilesAsync(Arg.Any<ExportScope>(), Arg.Any<CancellationToken>())
+                .Returns([new ExportFileData(1, "Title", 1, "Platform", 7, 3, "game.iso")]);
+            long available = long.MaxValue;
+            var reader = Substitute.For<IRomContentReader>();
+            reader.OpenAsync(Arg.Any<RomDeliveryTarget>(), Arg.Any<CancellationToken>(), Arg.Any<TimeSpan?>(), Arg.Any<RomReadDemand>())
+                .Returns(call =>
+                {
+                    // File.Delete refuses a directory, so the open archive's name is handed to one.
+                    string partial = Directory.GetFiles(Path.Combine(directory, "exports")).Single();
+                    File.Delete(partial);
+                    Directory.CreateDirectory(partial);
+                    available = 0;
+                    return new MemoryStream(new byte[call.ArgAt<RomDeliveryTarget>(0).SizeBytes]);
+                });
+            var options = Substitute.For<IRomdOptions>();
+            options.DataDirectory.Returns(directory);
+            var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow);
+            job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
+
+            await new ExportJobExecutor(files, new ExportArchiveWriter(Substitute.For<IFileStorageService>(), reader), options,
+                    Substitute.For<ILogger<ExportJobExecutor>>(), IdentityCatalog(), DeliveryPolicy, clock: TimeProvider.System,
+                    fileSystem: FreeSpace(() => available), readiness: new())
+                .ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
+
+            var error = job.Errors.ShouldHaveSingleItem();
+            error.Item.ShouldBe("archive");
+            error.Message.ShouldContain(", 0 bytes available");
+            job.ExportPath.ShouldBeNull();
+            job.Complete(completedAt: DateTimeOffset.UtcNow);
+            job.PhaseEnum.ShouldBe(ExportPhase.CompletedWithErrors);
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+    }
+
+    private static IFileSystem AmpleSpace() => FreeSpace(() => long.MaxValue);
+
+    private static IFileSystem FreeSpace(Func<long> availableBytes)
+    {
+        var drive = Substitute.For<IDriveInfo>();
+        drive.AvailableFreeSpace.Returns(_ => availableBytes());
+        var fileSystem = Substitute.For<IFileSystem>();
+        fileSystem.DriveInfo.New(Arg.Any<string>()).Returns(drive);
+        return fileSystem;
+    }
+
     private static ExportJob StoringJob(string path)
     {
         var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow, format: RomDeliveryFormat.Rvz);
@@ -473,16 +629,16 @@ public sealed class ExportJobExecutorFormatTests
             var writer = Substitute.For<IExportArchiveWriter>();
             IReadOnlyList<ExportArchiveEntry>? written = null;
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
                 {
                     written = call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1);
-                    await call.ArgAt<Func<ExportArchiveEntry, bool, Task>>(2)(written.Single(), true);
+                    return await call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>>(2)(written.Single(), true);
                 });
             var options = Substitute.For<IRomdOptions>();
             options.DataDirectory.Returns(directory);
             var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow, format: RomDeliveryFormat.Chd);
             job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
-            await new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, reference,
+            await new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, fileSystem: AmpleSpace(), readiness: new(), reference,
                 new SyntheticAdmission(content.Artifacts![0].ChdEvidence![0].Decoder))
                 .ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
 
@@ -564,17 +720,17 @@ public sealed class ExportJobExecutorFormatTests
             var writer = Substitute.For<IExportArchiveWriter>();
             IReadOnlyList<ExportArchiveEntry>? written = null;
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
                 {
                     written = call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1);
-                    await call.ArgAt<Func<ExportArchiveEntry, bool, Task>>(2)(written.Single(), true);
+                    return await call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>>(2)(written.Single(), true);
                 });
             var options = Substitute.For<IRomdOptions>();
             options.DataDirectory.Returns(directory);
             var export = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow, format: format);
             export.Start("delivery", startedAt: DateTimeOffset.UtcNow);
             var error = await Record.ExceptionAsync(() => new ExportJobExecutor(files, writer, options,
-                Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, reference, chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null)).ExecuteAsync(export,
+                Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, fileSystem: AmpleSpace(), readiness: new(), reference, chdAdmission: new ConsumerMediaAdmission(ConsumerMediaFixture.ManagedBuild, null)).ExecuteAsync(export,
                     new JobContext(null, _ => Task.CompletedTask, CancellationToken.None)));
 
             error.ShouldBeNull();
@@ -621,17 +777,17 @@ public sealed class ExportJobExecutorFormatTests
             var writer = Substitute.For<IExportArchiveWriter>();
             IReadOnlyList<ExportArchiveEntry>? written = null;
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>()).Returns(call =>
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>()).Returns(call =>
                 {
                     written = call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1);
-                    return Task.CompletedTask;
+                    return Task.FromResult<ErrorOr<Success>>(Result.Success);
                 });
             var options = Substitute.For<IRomdOptions>();
             options.DataDirectory.Returns(directory);
             var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow, format: RomDeliveryFormat.Chd);
             job.Start("delivery", startedAt: DateTimeOffset.UtcNow);
 
-            await new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, reference,
+            await new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, fileSystem: AmpleSpace(), readiness: new(), reference,
                 new SyntheticAdmission(content.Artifacts![0].ChdEvidence![0].Decoder))
                 .ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
 
@@ -664,17 +820,17 @@ public sealed class ExportJobExecutorFormatTests
             var writer = Substitute.For<IExportArchiveWriter>();
             IReadOnlyList<ExportArchiveEntry>? written = null;
             writer.WriteAsync(Arg.Any<Stream>(), Arg.Any<IReadOnlyList<ExportArchiveEntry>>(),
-                Arg.Any<Func<ExportArchiveEntry, bool, Task>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
+                Arg.Any<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(), true, Arg.Any<CancellationToken>()).Returns(async call =>
                 {
                     written = call.ArgAt<IReadOnlyList<ExportArchiveEntry>>(1);
-                    await actualWriter.WriteAsync(call.ArgAt<Stream>(0), written,
-                        call.ArgAt<Func<ExportArchiveEntry, bool, Task>?>(2), true, call.ArgAt<CancellationToken>(4));
+                    return await actualWriter.WriteAsync(call.ArgAt<Stream>(0), written,
+                        call.ArgAt<Func<ExportArchiveEntry, bool, Task<ErrorOr<Success>>>?>(2), true, call.ArgAt<CancellationToken>(4));
                 });
             var options = Substitute.For<IRomdOptions>();
             options.DataDirectory.Returns(directory);
             var export = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow, format: RomDeliveryFormat.Chd);
             export.Start("delivery", startedAt: DateTimeOffset.UtcNow);
-            await new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, reference,
+            await new ExportJobExecutor(files, writer, options, Substitute.For<ILogger<ExportJobExecutor>>(), catalog, DeliveryPolicy, clock: TimeProvider.System, fileSystem: AmpleSpace(), readiness: new(), reference,
                 Substitute.For<IRomChdDeliveryAdmission>()).ExecuteAsync(export,
                     new JobContext(null, _ => Task.CompletedTask, CancellationToken.None));
 
