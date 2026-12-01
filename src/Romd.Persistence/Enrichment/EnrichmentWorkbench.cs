@@ -47,7 +47,7 @@ public sealed class EnrichmentWorkbench(RomdDbContext db, TimeProvider clock, IA
         if (query?.Length > 200)
             return Error.Validation("Enrichment.InvalidQuery", "Use a search of at most 200 characters.");
         var providers = await EnrichmentProviderAvailability.ReadAsync(adapters ?? [], ct);
-        var summaries = new EnrichmentAssessmentQuery(db, TitleScope(query, systemId), options?.Value, providers).SummariesForCounts();
+        var summaries = new EnrichmentAssessmentQuery(db, TitleScope(query, systemId), options?.Value, providers).WholeScopeSummaries();
         // One statement counts the canonical flags without hydrating queue items or details.
         var counts = await summaries.GroupBy(_ => 1).Select(group => new EnrichmentWorkbenchCounts(
             group.Count(), group.Count(x => x.NeedsReview), group.Count(x => x.CanEnrichAutomatically),

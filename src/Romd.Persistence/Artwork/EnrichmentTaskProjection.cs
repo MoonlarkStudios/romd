@@ -120,7 +120,7 @@ internal sealed class EnrichmentTaskProjection(RomdDbContext db, EnrichmentOptio
     {
         if (status is not (null or "Review" or "Failed" or "Unfinished" or "Working"))
             throw new ArgumentOutOfRangeException(nameof(status), status, "Unsupported run filter.");
-        var now = status == "Review" ? Assessments(db.Titles.Where(title => db.Set<ArtworkCompletionItemEntity>()
+        var now = status == "Review" ? RunAssessments(db.Titles.Where(title => db.Set<ArtworkCompletionItemEntity>()
             .Any(item => item.JobId == id && item.TitleId == title.Id && item.TitleId > after)), providers) : null;
         DbParameter[] parameters = [Parameter("romd_run_jobs", new[] { id }), Parameter("romd_run_after", after),
             Parameter("romd_run_roots", status is null ? limit + 1 : int.MaxValue), Parameter("romd_run_limit", limit + 1)];
@@ -139,7 +139,8 @@ internal sealed class EnrichmentTaskProjection(RomdDbContext db, EnrichmentOptio
         if (rows.Count == 0)
             return [];
         var titleIds = rows.Select(row => row.TitleId).ToArray();
-        var current = await Assessments(db.Titles.Where(title => titleIds.Contains(title.Id)), providers).ToDictionaryAsync(x => x.TitleId, ct);
+        var current = await new EnrichmentAssessmentQuery(db, db.Titles.Where(title => titleIds.Contains(title.Id)), options, providers)
+            .Summaries().ToDictionaryAsync(x => x.TitleId, ct);
         return rows.Select(row => ToItem(row, current.GetValueOrDefault(row.TitleId))).ToArray();
     }
 
@@ -152,7 +153,7 @@ internal sealed class EnrichmentTaskProjection(RomdDbContext db, EnrichmentOptio
     /// <summary>All four counts and the recorded role totals of each run come from one statement and one snapshot.</summary>
     public async Task<IReadOnlyDictionary<Guid, Summary>> SummariesAsync(Guid[] ids, EnrichmentProviderAvailability providers, CancellationToken ct)
     {
-        var now = Assessments(db.Titles.Where(title => db.Set<ArtworkCompletionItemEntity>()
+        var now = RunAssessments(db.Titles.Where(title => db.Set<ArtworkCompletionItemEntity>()
             .Any(item => ids.Contains(item.JobId) && item.TitleId == title.Id)), providers);
         var rows = await ReadAsync(now, ReviewedSql + """
             SELECT p.root_job, NULL::text, NULL::text, 0,
@@ -173,8 +174,9 @@ internal sealed class EnrichmentTaskProjection(RomdDbContext db, EnrichmentOptio
                 .Select(x => new ArtworkRoleCount(x.Role!, x.Outcome!, x.Count)).ToArray()));
     }
 
-    private IQueryable<EnrichmentAssessmentSummary> Assessments(IQueryable<TitleEntity> titles, EnrichmentProviderAvailability providers) =>
-        new EnrichmentAssessmentQuery(db, titles, options, providers).Summaries();
+    // A run can hold every tracked title.
+    private IQueryable<EnrichmentAssessmentSummary> RunAssessments(IQueryable<TitleEntity> titles, EnrichmentProviderAvailability providers) =>
+        new EnrichmentAssessmentQuery(db, titles, options, providers).WholeScopeSummaries();
 
     // Statements that need current facts bind EF's assessment command as the "now" relation.
     private Task<List<T>> ReadAsync<T>(IQueryable<EnrichmentAssessmentSummary> now, string sql, Func<DbDataReader, T> read,
