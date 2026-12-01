@@ -114,15 +114,26 @@ public sealed partial class ProviderIdentityDatabaseTests
     };
 
     /// <summary>
-    /// Title 1 gains a hash match that a second source also declares, and a superseded version. Title 2 has two
-    /// releases, one undated, and confirmed links. Title 3 has no evidence. Title 4's only source is paused.
+    /// Evidence for every filter in the fingerprint, so a change to one fingerprint function that the other misses
+    /// changes some title. Title 1 has a BIOS release that declares its ROM, a hash match that a second source
+    /// also declares, a superseded version and a release in another platform's DAT. Title 2 has no hash match, a
+    /// release declared twice, an undated release, confirmed links and an unconfirmed one. Title 3 has no
+    /// evidence. Title 4's only source is paused.
     /// </summary>
     private static async Task SeedIdentityVariantsAsync(RomdDbContext db)
     {
         await AddFamilyRom(db);
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO romd."Platforms" ("Id", "Name", "ShortName", "CreatedAt", "CreatedByUserId",
+                "Ownership", "BuiltInVersion", "BaseName", "BaseCompactLabel", "CanonicalKey",
+                "BaseMonochrome", "Retired", "HasDescriptionOverride", "HasArtworkOverride")
+            VALUES (2, 'Other', 'other', 0, '00000000-0000-0000-0000-000000000000',
+                'Romd', 1, 'Other', 'Other', 'other', FALSE, FALSE, FALSE, FALSE);
+            """);
         db.DatSources.AddRange(
             new DatSourceEntity { Id = 2, CatalogSource = new CatalogSourceEntity { Id = 2, Kind = "Dat", Status = "Active" } },
-            new DatSourceEntity { Id = 3, CatalogSource = new CatalogSourceEntity { Id = 3, Kind = "Dat", Status = "Paused" } });
+            new DatSourceEntity { Id = 3, CatalogSource = new CatalogSourceEntity { Id = 3, Kind = "Dat", Status = "Paused" } },
+            new DatSourceEntity { Id = 4, CatalogSource = new CatalogSourceEntity { Id = 4, Kind = "Dat", Status = "Active" } });
         db.Titles.AddRange(
             new TitleEntity { Id = 2, PlatformId = 1, Name = "Other", NormalizedName = "other", EnrichmentStatus = "None" },
             new TitleEntity { Id = 3, PlatformId = 1, Name = "Bare", NormalizedName = "bare", EnrichmentStatus = "None" },
@@ -131,22 +142,30 @@ public sealed partial class ProviderIdentityDatabaseTests
             new SourceEntryEntity { Id = 3, CatalogSourceId = 2, EntryKey = "game", Name = "Game", PlatformId = 1 },
             new SourceEntryEntity { Id = 20, CatalogSourceId = 1, EntryKey = "other-usa", Name = "Other (USA)", PlatformId = 1 },
             new SourceEntryEntity { Id = 21, CatalogSourceId = 1, EntryKey = "other-europe", Name = "Other (Europe)", PlatformId = 1 },
-            new SourceEntryEntity { Id = 40, CatalogSourceId = 3, EntryKey = "paused", Name = "Paused", PlatformId = 1 });
+            new SourceEntryEntity { Id = 22, CatalogSourceId = 1, EntryKey = "other-usa-again", Name = "Other (USA)", PlatformId = 1 },
+            new SourceEntryEntity { Id = 40, CatalogSourceId = 3, EntryKey = "paused", Name = "Paused", PlatformId = 1 },
+            new SourceEntryEntity { Id = 60, CatalogSourceId = 4, EntryKey = "game-other-platform", Name = "Game (Other)", PlatformId = 2 });
         db.DatGames.AddRange(
             new DatGameEntity { Id = 20, DatFileId = 1, SourceEntryId = 20, Name = "Other (USA)" },
-            new DatGameEntity { Id = 21, DatFileId = 1, SourceEntryId = 21, Name = "Other (Europe)", Year = "1991" });
+            new DatGameEntity { Id = 21, DatFileId = 1, SourceEntryId = 21, Name = "Other (Europe)", Year = "1991" },
+            new DatGameEntity { Id = 22, DatFileId = 1, SourceEntryId = 22, Name = "Other (USA)" });
         db.TitleSourceLinks.AddRange(
             new TitleSourceLinkEntity { SourceEntryId = 20, TitleId = 2 },
             new TitleSourceLinkEntity { SourceEntryId = 21, TitleId = 2 },
-            new TitleSourceLinkEntity { SourceEntryId = 40, TitleId = 4 });
-        db.TitleExternalIds.AddRange(new[] { "b", "a" }.Select(provider =>
+            new TitleSourceLinkEntity { SourceEntryId = 22, TitleId = 2 },
+            new TitleSourceLinkEntity { SourceEntryId = 40, TitleId = 4 },
+            new TitleSourceLinkEntity { SourceEntryId = 60, TitleId = 1 });
+        db.TitleExternalIds.AddRange(new[] { "b", "a", "unconfirmed" }.Select(provider =>
             TitleExternalIdEntity.FromDomain(TitleExternalId.CreateNew(2, provider, provider, 1, createdAt: DateTimeOffset.UnixEpoch))));
         await db.SaveChangesAsync();
-        await db.TitleExternalIds.ExecuteUpdateAsync(set => set.SetProperty(link => link.IsConfirmed, true));
+        await db.TitleExternalIds.Where(link => link.Provider != "unconfirmed")
+            .ExecuteUpdateAsync(set => set.SetProperty(link => link.IsConfirmed, true));
         await AddDatVersion(db, 2, DatFileLifecycle.Active, 1990, datSourceId: 2, sourceEntryId: 3);
         await AddDatVersion(db, 4, DatFileLifecycle.Active, 1993, datSourceId: 3, sourceEntryId: 40);
         await AddDatVersion(db, 5, DatFileLifecycle.Superseded, 1985);
-        db.DatRoms.AddRange(MatchedRom(1), MatchedRom(102));
+        await AddDatVersion(db, 6, DatFileLifecycle.Active, 1995, datSourceId: 4, sourceEntryId: 60);
+        await db.DatFiles.Where(file => file.Id == 6).ExecuteUpdateAsync(set => set.SetProperty(file => file.PlatformId, 2));
+        db.DatRoms.AddRange(MatchedRom(1), MatchedRom(2), MatchedRom(102), MatchedRom(106));
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
     }
