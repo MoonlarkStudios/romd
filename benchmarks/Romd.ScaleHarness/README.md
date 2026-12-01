@@ -23,6 +23,92 @@ for the measured envelope, exact exclusions, safe setup and interpretation.
 The representative workload is opt-in; default infrastructure tests use only a
 60-title synthetic regression fixture. `all` retains its existing scenario set.
 
+## Catalog rebuild
+
+`--scenario catalog-rebuild` runs the production
+`CatalogProjectionService.RebuildPlatformAsync` on one disc platform three
+times, one iteration each: the first build, a rebuild with nothing changed, and
+the rebuild a one-title merge triggers. Each case records:
+
+- rows inserted, updated and deleted in `CatalogReleases`, its five child tables
+  and `CatalogCdLayoutBindings`, as `pg_stat_user_tables` deltas;
+- WAL bytes (`pg_current_wal_lsn` delta), checkpoints started inside the case,
+  commands and SQL statements;
+- how long the rebuild waited for the catalog topology fence and how long it held
+  it, from the acquire returning to the commit returning, split into phases that
+  sum to the hold;
+- stored CD representations with no `CatalogCdLayoutBindings` row, before and
+  after the rebuild, and the same count through
+  `CurrentCatalogCdLayoutBindings`;
+- a looping shared fence acquire with the 10-second request wait limit: attempts,
+  refusals and the longest wait.
+
+```bash
+mise exec -- dotnet run -c Release --project benchmarks/Romd.ScaleHarness -- \
+  --scale 30k --scenario catalog-rebuild --connection-string "$rebuildConnection"
+```
+
+Use `--scale 100k` for the larger platform. `rebuildConnection` is a task-owned,
+disposable PostgreSQL 18 server, as for the preview below, and its role must be
+allowed to `VACUUM` the database and to `CHECKPOINT`. The scenario drops and
+regenerates `romd_scale_<scale>_rebuild` on every run, because a first build can
+only be measured against a platform with no projection.
+
+Start that server with checkpoints out of the way, for example
+`postgres -c max_wal_size=16GB -c checkpoint_timeout=1h`. A first build at 100k
+writes about half a gigabyte of WAL, which crosses the stock 1 GB
+`max_wal_size` trigger partway through, and every page touched after a
+checkpoint is logged in full again. Each case reports the checkpoints that
+started inside it; a WAL figure is only comparable when that count is zero.
+
+The fixture is its own shape, not the admin or preview one. The scale is the
+number of releases on the one platform: every title is one release, asserted by
+one DAT game from one source, with a CUE and two BIN requirements. One release
+in a hundred has a published CD graph (a CHD with one track and a generated
+CUE) and a CUE plus one BIN. The scenario publishes their bindings through
+`CatalogCdLayoutStore` after the first build and again before each later case,
+outside the measurement. No ROM is owned, so the payload refresh does its
+empty-case work. The merge case moves the last title's source entry and release
+onto the title before it and deletes it, then measures the rebuild. It replays
+those writes by hand instead of running the handler, so keep
+`CatalogRebuildScenario.MergeLastTitleAsync` in step with
+`src/Romd.Admin.Application/Titles/Commands/MergeTitles/MergeTitles.cs`.
+
+Reading the numbers:
+
+- The fence times and phases are client-side timestamps from EF interceptors on
+  the rebuild's own context; nothing is added to production code. `source-read`
+  and `disc-proposals` are the two ports the service calls. `desired-compute` is
+  the time between the source read returning and the next command. The other
+  phases name a command by its leading verb and first table, and include the
+  client time before it, so `child-insert` holds EF change tracking and batch
+  building. Commands after the disc proposals are the flush and the payload
+  refresh.
+- Table counters are read after `pg_stat_force_next_flush()` on the writing
+  connection, so they are complete.
+- WAL is server-wide. Before each case, outside the measurement, the scenario
+  runs `VACUUM (ANALYZE)` on the whole database and then `CHECKPOINT`. With
+  nothing left for autovacuum to do, it cannot write WAL inside the case, and
+  every case pays the same first-touch full-page images. It vacuums once more
+  after the last case, so the database a run leaves behind does not have
+  autovacuum writing into the next run's figures. Any other database on the
+  server with autovacuum work due still would.
+- A statement is counted at each terminator outside a quoted literal or
+  identifier, a dollar-quoted body or a comment, so a hand-written
+  multi-statement command counts the same on one line or many.
+- The probe is the acquire a Play Later or play-session write makes
+  (`CatalogTopologyFence.AcquireSharedAsync`), not a complete Play Later write.
+- One iteration per case on a synthetic platform is a before/after comparison on
+  one machine, not a production latency figure.
+
+`CatalogRebuildScenario.UnboundCdRepresentationsSql` is the count of stored CD
+representations with no binding. It reads three tables and can be run as-is
+against a real database. A rebuild leaves every CD representation on its
+platform in that count today; whether anything else can leave one unbound has
+not been checked. `CdRepresentationsWithoutCurrentBindingSql` is the same count
+through the current view, which hides a binding that no longer matches its file
+or release. It is higher by the representations whose only bindings are stale.
+
 ## Library configuration preview
 
 Use `--scenario library-preview --scale 30k` to compare bounded title batches of
