@@ -22,14 +22,14 @@ namespace Romd.Persistence.Migrations
                     LastWriteTicks = table.Column<long>(type: "bigint", nullable: false),
                     Inode = table.Column<long>(type: "bigint", nullable: false),
                     ChangeTimeNanoseconds = table.Column<long>(type: "bigint", nullable: false),
-                    RomCount = table.Column<int>(type: "integer", nullable: false),
+                    MemberCount = table.Column<int>(type: "integer", nullable: false),
                     TrackingApplied = table.Column<bool>(type: "boolean", nullable: false),
                     JobId = table.Column<Guid>(type: "uuid", nullable: false)
                 },
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_ImportSourceEntries", x => x.PathKey);
-                    table.CheckConstraint("CK_ImportSourceEntries_RomCount", "\"RomCount\" > 0");
+                    table.CheckConstraint("CK_ImportSourceEntries_MemberCount", "\"MemberCount\" > 0");
                 });
 
             migrationBuilder.CreateTable(
@@ -38,11 +38,13 @@ namespace Romd.Persistence.Migrations
                 columns: table => new
                 {
                     PathKey = table.Column<byte[]>(type: "bytea", maxLength: 32, nullable: false),
+                    MemberIndex = table.Column<int>(type: "integer", nullable: false),
+                    MemberPath = table.Column<string>(type: "text", nullable: false),
                     RomId = table.Column<int>(type: "integer", nullable: false)
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_ImportSourceEntryRoms", x => new { x.PathKey, x.RomId });
+                    table.PrimaryKey("PK_ImportSourceEntryRoms", x => new { x.PathKey, x.MemberIndex });
                     table.ForeignKey(
                         name: "FK_ImportSourceEntryRoms_ImportSourceEntries_PathKey",
                         column: x => x.PathKey,

@@ -306,16 +306,16 @@ public sealed class PostgreSqlRolePrivilegeTests
             FROM generate_series(1,2) n;
             SET session_replication_role = DEFAULT;
             """);
-        var fingerprint = new ImportSourceFingerprint(1, DateTime.UnixEpoch.AddDays(1), 7, 9);
+        var fingerprint = ImportSourceFingerprint.From(1, DateTime.UnixEpoch.AddDays(1), 7, 9, inodesAreStable: true).ShouldNotBeNull();
         ImportSourceProbe[] probes = [new("/imports/pack.zip", fingerprint), new("/imports/loose.sfc", fingerprint)];
         await using var worker = RuntimeContext(postgres.WorkerConnectionString);
         var index = new ImportSourceIndex(worker);
 
-        // The upsert holds a key-share lock on each ROM, which needs the worker's own grants on Roms.
+        // Recording holds a key-share lock on each ROM, which needs the worker's own grants on Roms.
         await index.RecordAsync(Guid.NewGuid(),
         [
-            new("/imports/pack.zip", "imports/pack.zip", fingerprint, [1, 2], true),
-            new("/imports/loose.sfc", "imports/loose.sfc", fingerprint, [2], true)
+            new("/imports/pack.zip", "imports/pack.zip", fingerprint, [new("pack/a.sfc", 1), new("pack/b.sfc", 2)], true),
+            new("/imports/loose.sfc", "imports/loose.sfc", fingerprint, [ImportSourceMember.LooseFile(2)], true)
         ], default);
         (await index.FindUnchangedAsync(probes, default)).Count.ShouldBe(2);
 

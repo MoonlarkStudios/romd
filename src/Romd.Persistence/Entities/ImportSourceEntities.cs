@@ -20,10 +20,11 @@ internal sealed class ImportSourceEntryEntity
     public long ChangeTimeNanoseconds { get; set; }
 
     /// <summary>
-    ///     How many ROMs the file produced. Deleting a ROM removes its <see cref="ImportSourceEntryRomEntity" />
-    ///     row, so fewer rows than this count means a recorded ROM is gone.
+    ///     How many members the file produced. Deleting a ROM removes its
+    ///     <see cref="ImportSourceEntryRomEntity" /> rows, so fewer rows than this count means a recorded ROM
+    ///     is gone.
     /// </summary>
-    public int RomCount { get; set; }
+    public int MemberCount { get; set; }
 
     public bool TrackingApplied { get; set; }
     public Guid JobId { get; set; }
@@ -31,22 +32,29 @@ internal sealed class ImportSourceEntryEntity
     internal static void Configure(EntityTypeBuilder<ImportSourceEntryEntity> builder)
     {
         builder.ToTable("ImportSourceEntries", table =>
-            table.HasCheckConstraint("CK_ImportSourceEntries_RomCount", "\"RomCount\" > 0"));
+            table.HasCheckConstraint("CK_ImportSourceEntries_MemberCount", "\"MemberCount\" > 0"));
         builder.HasKey(row => row.PathKey);
         builder.Property(row => row.PathKey).ValueGeneratedNever();
     }
 }
 
-/// <summary>A ROM a source file produced. It has no reference to <c>Files</c>, so stored content is retained as before.</summary>
+/// <summary>
+///     The ROM one member of a source file produced. <see cref="MemberPath" /> is empty for a loose file and
+///     names the extracted file for an archive. <see cref="MemberIndex" /> is the member's position among the
+///     source's members in ordinal path order; it keys the row because a member path can be longer than a
+///     b-tree entry allows. The row has no reference to <c>Files</c>, so stored content is retained as before.
+/// </summary>
 internal sealed class ImportSourceEntryRomEntity
 {
     public Sha256 PathKey { get; set; }
+    public int MemberIndex { get; set; }
+    public string MemberPath { get; set; } = null!;
     public int RomId { get; set; }
 
     internal static void Configure(EntityTypeBuilder<ImportSourceEntryRomEntity> builder)
     {
         builder.ToTable("ImportSourceEntryRoms");
-        builder.HasKey(row => new { row.PathKey, row.RomId });
+        builder.HasKey(row => new { row.PathKey, row.MemberIndex });
         // Deleting a ROM cascades here by ROM ID.
         builder.HasIndex(row => row.RomId);
         builder.HasOne<ImportSourceEntryEntity>().WithMany().HasForeignKey(row => row.PathKey).OnDelete(DeleteBehavior.Cascade);

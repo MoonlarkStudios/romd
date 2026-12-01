@@ -2253,12 +2253,12 @@ namespace Romd.Persistence.Migrations
                     b.Property<long>("LastWriteTicks")
                         .HasColumnType("bigint");
 
+                    b.Property<int>("MemberCount")
+                        .HasColumnType("integer");
+
                     b.Property<string>("RelativePath")
                         .IsRequired()
                         .HasColumnType("text");
-
-                    b.Property<int>("RomCount")
-                        .HasColumnType("integer");
 
                     b.Property<long>("SizeBytes")
                         .HasColumnType("bigint");
@@ -2270,7 +2270,7 @@ namespace Romd.Persistence.Migrations
 
                     b.ToTable("ImportSourceEntries", "romd", t =>
                         {
-                            t.HasCheckConstraint("CK_ImportSourceEntries_RomCount", "\"RomCount\" > 0");
+                            t.HasCheckConstraint("CK_ImportSourceEntries_MemberCount", "\"MemberCount\" > 0");
                         });
                 });
 
@@ -2280,10 +2280,17 @@ namespace Romd.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("bytea");
 
+                    b.Property<int>("MemberIndex")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("MemberPath")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<int>("RomId")
                         .HasColumnType("integer");
 
-                    b.HasKey("PathKey", "RomId");
+                    b.HasKey("PathKey", "MemberIndex");
 
                     b.HasIndex("RomId");
 

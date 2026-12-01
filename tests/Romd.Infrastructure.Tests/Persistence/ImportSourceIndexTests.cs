@@ -20,8 +20,8 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
 {
     private static readonly Guid FirstJob = Guid.Parse("5b0f3c0e-3f0b-4d57-8a43-0f6a7d1f0001");
     private static readonly Guid SecondJob = Guid.Parse("5b0f3c0e-3f0b-4d57-8a43-0f6a7d1f0002");
-    private static readonly ImportSourceFingerprint Recorded = new(
-        4096, new DateTime(2026, 11, 30, 8, 15, 0, DateTimeKind.Utc).AddTicks(1234567), 9001, 1_796_026_500_123_456_789);
+    private static readonly DateTime LastWrite = new DateTime(2026, 11, 30, 8, 15, 0, DateTimeKind.Utc).AddTicks(1234567);
+    private static readonly ImportSourceFingerprint Recorded = Fingerprint();
     private readonly PostgreSqlTestDatabase _database = PostgreSqlTestDatabase.Create();
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -29,30 +29,31 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     public async Task DisposeAsync() => await _database.DisposeAsync();
 
     [Fact]
-    public async Task FindUnchangedAsync_RecordedSourceWithSameFingerprint_ReturnsItsRomsTrackingAndJob()
+    public async Task FindUnchangedAsync_RecordedSourceWithSameFingerprint_ReturnsItsMembersTrackingAndJob()
     {
         await using var db = _database.CreateContext();
         await SeedRomsAsync(db, 3);
         var index = new ImportSourceIndex(db);
         await index.RecordAsync(FirstJob,
         [
-            new("/imports/loose.sfc", "imports/loose.sfc", Recorded, [2], TrackingApplied: true),
-            new("/imports/pack.zip", "imports/pack.zip", Recorded with { Inode = 9002 }, [3, 1, 3], TrackingApplied: false)
+            Loose("loose.sfc", Recorded, 2),
+            Archive("pack.zip", Fingerprint(inode: 9002), trackingApplied: false, ("pack/b.sfc", 3), ("pack/a.sfc", 1), ("pack/copy/b.sfc", 3))
         ], default);
 
         var unchanged = await index.FindUnchangedAsync(
         [
-            new("/imports/pack.zip", Recorded with { Inode = 9002 }),
+            new("/imports/pack.zip", Fingerprint(inode: 9002)),
             new("/imports/loose.sfc", Recorded),
             new("/imports/never-imported.sfc", Recorded)
         ], default);
 
         unchanged.Keys.ShouldBe(["/imports/loose.sfc", "/imports/pack.zip"], ignoreOrder: true);
-        ShouldBe(unchanged["/imports/loose.sfc"], [2], trackingApplied: true, FirstJob);
-        // A ROM an archive produced twice is one ROM to keep alive.
-        ShouldBe(unchanged["/imports/pack.zip"], [1, 3], trackingApplied: false, FirstJob);
+        ShouldBe(unchanged["/imports/loose.sfc"], [new("", 2)], trackingApplied: true, FirstJob);
+        // Two members with the same content are two members of one ROM.
+        ShouldBe(unchanged["/imports/pack.zip"], [new("pack/a.sfc", 1), new("pack/b.sfc", 3), new("pack/copy/b.sfc", 3)],
+            trackingApplied: false, FirstJob);
         var pack = await db.Set<ImportSourceEntryEntity>().SingleAsync(entry => entry.RelativePath == "imports/pack.zip");
-        pack.RomCount.ShouldBe(2);
+        pack.MemberCount.ShouldBe(3);
         pack.PathKey.ShouldBe(ImportSourcePathKey.Of("/imports/pack.zip").Value);
     }
 
@@ -66,14 +67,14 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         await using var db = _database.CreateContext();
         await SeedRomsAsync(db, 1);
         var index = new ImportSourceIndex(db);
-        await index.RecordAsync(FirstJob, [new("/imports/loose.sfc", "imports/loose.sfc", Recorded, [1], true)], default);
+        await index.RecordAsync(FirstJob, [Loose("loose.sfc", Recorded, 1)], default);
         var now = part switch
         {
-            "size" => Recorded with { SizeBytes = Recorded.SizeBytes + 1 },
+            "size" => Fingerprint(sizeBytes: Recorded.SizeBytes + 1),
             // The smallest step the index stores: one 100 ns tick, and one nanosecond.
-            "mtime" => Recorded with { LastWriteTimeUtc = Recorded.LastWriteTimeUtc.AddTicks(1) },
-            "inode" => Recorded with { Inode = Recorded.Inode + 1 },
-            _ => Recorded with { ChangeTimeNanoseconds = Recorded.ChangeTimeNanoseconds + 1 }
+            "mtime" => Fingerprint(lastWriteTicks: 1),
+            "inode" => Fingerprint(inode: Recorded.Inode + 1),
+            _ => Fingerprint(changeTime: Recorded.ChangeTimeNanoseconds + 1)
         };
 
         (await index.FindUnchangedAsync([new("/imports/loose.sfc", now)], default)).ShouldBeEmpty();
@@ -86,13 +87,12 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         await using var db = _database.CreateContext();
         await SeedRomsAsync(db, 1);
         var index = new ImportSourceIndex(db);
-        var high = Recorded with { Inode = ulong.MaxValue };
-        await index.RecordAsync(FirstJob, [new("/imports/loose.sfc", "imports/loose.sfc", high, [1], true)], default);
+        await index.RecordAsync(FirstJob, [Loose("loose.sfc", Fingerprint(inode: ulong.MaxValue), 1)], default);
 
-        (await index.FindUnchangedAsync([new("/imports/loose.sfc", high)], default)).Count.ShouldBe(1);
-        (await index.FindUnchangedAsync([new("/imports/loose.sfc", high with { Inode = ulong.MaxValue - 1 })], default))
+        (await index.FindUnchangedAsync([new("/imports/loose.sfc", Fingerprint(inode: ulong.MaxValue))], default)).Count.ShouldBe(1);
+        (await index.FindUnchangedAsync([new("/imports/loose.sfc", Fingerprint(inode: ulong.MaxValue - 1))], default))
             .ShouldBeEmpty();
-        (await index.FindUnchangedAsync([new("/imports/loose.sfc", high with { Inode = long.MaxValue })], default))
+        (await index.FindUnchangedAsync([new("/imports/loose.sfc", Fingerprint(inode: long.MaxValue))], default))
             .ShouldBeEmpty();
     }
 
@@ -104,9 +104,9 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         var index = new ImportSourceIndex(db);
         await index.RecordAsync(FirstJob,
         [
-            new("/imports/pack.zip", "imports/pack.zip", Recorded, [1, 2], true),
-            new("/imports/copy-of-2.sfc", "imports/copy-of-2.sfc", Recorded, [2], true),
-            new("/imports/other.sfc", "imports/other.sfc", Recorded, [3], true)
+            Archive("pack.zip", Recorded, true, ("pack/a.sfc", 1), ("pack/b.sfc", 2), ("pack/copy/b.sfc", 2)),
+            Loose("copy-of-2.sfc", Recorded, 2),
+            Loose("other.sfc", Recorded, 3)
         ], default);
         ImportSourceProbe[] probes =
         [
@@ -119,21 +119,24 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         (await index.FindUnchangedAsync(probes, default)).Keys.ShouldBe(["/imports/other.sfc"]);
         // The entries stay as stale cache rows; only the deleted ROM's rows cascade.
         (await db.Set<ImportSourceEntryEntity>().CountAsync()).ShouldBe(3);
-        (await db.Set<ImportSourceEntryRomEntity>().Select(rom => rom.RomId).OrderBy(id => id).ToArrayAsync()).ShouldBe([1, 3]);
+        (await db.Set<ImportSourceEntryRomEntity>().Select(member => member.RomId).OrderBy(id => id).ToArrayAsync()).ShouldBe([1, 3]);
     }
 
     [Fact]
     public async Task RecordAsync_RomAlreadyDeleted_RecordsAnEntryThatNeverMatches()
     {
         await using var db = _database.CreateContext();
-        await SeedRomsAsync(db, 1);
+        await SeedRomsAsync(db, 2);
         var index = new ImportSourceIndex(db);
+        await index.RecordAsync(FirstJob, [Archive("pack.zip", Recorded, true, ("pack/a.sfc", 1), ("pack/b.sfc", 2))], default);
 
-        await index.RecordAsync(FirstJob, [new("/imports/pack.zip", "imports/pack.zip", Recorded, [1, 404], true)], default);
+        // The first member's earlier row must not survive to make up the count.
+        await index.RecordAsync(SecondJob, [Archive("pack.zip", Recorded, true, ("pack/a.sfc", 404), ("pack/b.sfc", 2))], default);
 
         (await index.FindUnchangedAsync([new("/imports/pack.zip", Recorded)], default)).ShouldBeEmpty();
-        (await db.Set<ImportSourceEntryEntity>().SingleAsync()).RomCount.ShouldBe(2);
-        (await db.Set<ImportSourceEntryRomEntity>().SingleAsync()).RomId.ShouldBe(1);
+        (await db.Set<ImportSourceEntryEntity>().SingleAsync()).MemberCount.ShouldBe(2);
+        var row = await db.Set<ImportSourceEntryRomEntity>().SingleAsync();
+        (row.MemberIndex, row.MemberPath, row.RomId).ShouldBe((1, "pack/b.sfc", 2));
     }
 
     [Fact]
@@ -142,55 +145,87 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         await using var db = _database.CreateContext();
         await SeedRomsAsync(db, 2);
         var index = new ImportSourceIndex(db);
+        await index.RecordAsync(FirstJob, [Archive("pack.zip", Recorded, true, ("pack/a.sfc", 1), ("pack/b.sfc", 2))], default);
         await using var deleter = _database.CreateContext();
         await using var deletion = await deleter.Database.BeginTransactionAsync();
         await deleter.RomFiles.Where(rom => rom.Id == 1).ExecuteDeleteAsync();
 
-        var recording = index.RecordAsync(FirstJob, [new("/imports/pack.zip", "imports/pack.zip", Recorded, [1, 2], true)], default);
-        await using (var observer = _database.CreateContext())
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            while (!await observer.Database.SqlQueryRaw<bool>("""
-                       SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-                           AND wait_event_type = 'Lock' AND query LIKE 'WITH source AS%') AS "Value"
-                       """).SingleAsync(timeout.Token))
-                await Task.Delay(20, timeout.Token);
-        }
+        // Recording the same members again touches the rows the delete cascaded to; the ROM lock comes first.
+        var recording = index.RecordAsync(SecondJob, [Archive("pack.zip", Recorded, true, ("pack/a.sfc", 1), ("pack/b.sfc", 2))], default);
+        await WaitForLockWaitersAsync(1, () => false);
         recording.IsCompleted.ShouldBeFalse();
         await deletion.CommitAsync();
         await recording;
 
-        (await db.Set<ImportSourceEntryEntity>().SingleAsync()).RomCount.ShouldBe(2);
+        (await db.Set<ImportSourceEntryEntity>().SingleAsync()).MemberCount.ShouldBe(2);
         (await db.Set<ImportSourceEntryRomEntity>().SingleAsync()).RomId.ShouldBe(2);
         (await index.FindUnchangedAsync([new("/imports/pack.zip", Recorded)], default)).ShouldBeEmpty();
     }
 
     [Fact]
-    public async Task RecordAsync_SourceRecordedAgain_ReplacesFingerprintRomsTrackingAndJob()
+    public async Task RecordAsync_TwoImportsRecordOnePathAtOnce_KeepOnlyTheLastImportsRoms()
+    {
+        await using var db = _database.CreateContext();
+        await SeedRomsAsync(db, 2);
+        var rewritten = Fingerprint(inode: 9002);
+        // Holding ROM 1 stops the first import in the middle of recording.
+        await using var holder = _database.CreateContext();
+        await using var held = await holder.Database.BeginTransactionAsync();
+        await holder.Database.ExecuteSqlRawAsync("""SELECT 1 FROM romd."Roms" WHERE "Id" = 1 FOR UPDATE""");
+        await using var firstDb = _database.CreateContext();
+        await using var secondDb = _database.CreateContext();
+
+        var first = new ImportSourceIndex(firstDb).RecordAsync(FirstJob, [Loose("loose.sfc", Recorded, 1)], default);
+        await WaitForLockWaitersAsync(1, () => false);
+        var second = new ImportSourceIndex(secondDb).RecordAsync(SecondJob, [Loose("loose.sfc", rewritten, 2)], default);
+        await WaitForLockWaitersAsync(2, () => second.IsCompleted);
+        await held.CommitAsync();
+        await Task.WhenAll(first, second);
+
+        var entry = await db.Set<ImportSourceEntryEntity>().SingleAsync();
+        var (kept, keptRom, replaced) = entry.JobId == FirstJob ? (Recorded, 1, rewritten) : (rewritten, 2, Recorded);
+        int[] rows = await db.Set<ImportSourceEntryRomEntity>().Select(member => member.RomId).OrderBy(id => id).ToArrayAsync();
+        var unchanged = await new ImportSourceIndex(db).FindUnchangedAsync([new("/imports/loose.sfc", kept)], default);
+        await db.RomFiles.Where(rom => rom.Id == keptRom).ExecuteDeleteAsync();
+
+        // The other import's ROM must not stand in for the deleted one.
+        (await new ImportSourceIndex(db).FindUnchangedAsync([new("/imports/loose.sfc", kept)], default)).ShouldBeEmpty();
+        (await new ImportSourceIndex(db).FindUnchangedAsync([new("/imports/loose.sfc", replaced)], default)).ShouldBeEmpty();
+        rows.ShouldBe([keptRom]);
+        unchanged["/imports/loose.sfc"].Members.ShouldBe([new("", keptRom)]);
+        // The second import waited for the first one's entry, so its result is the one that stands.
+        entry.JobId.ShouldBe(SecondJob);
+    }
+
+    [Fact]
+    public async Task RecordAsync_SourceRecordedAgain_ReplacesFingerprintMembersTrackingAndJob()
     {
         await using var db = _database.CreateContext();
         await SeedRomsAsync(db, 4);
         var index = new ImportSourceIndex(db);
         await index.RecordAsync(FirstJob,
         [
-            new("/imports/pack.zip", "imports/pack.zip", Recorded, [1, 2, 3], TrackingApplied: false),
-            new("/imports/untouched.sfc", "imports/untouched.sfc", Recorded, [4], TrackingApplied: true)
+            Archive("pack.zip", Recorded, false, ("pack/a.sfc", 1), ("pack/b.sfc", 2), ("pack/c.sfc", 3)),
+            Loose("untouched.sfc", Recorded, 4)
         ], default);
-        var rewritten = Recorded with { SizeBytes = 8192, ChangeTimeNanoseconds = Recorded.ChangeTimeNanoseconds + 5 };
+        var rewritten = Fingerprint(sizeBytes: 8192, changeTime: Recorded.ChangeTimeNanoseconds + 5);
 
-        await index.RecordAsync(SecondJob, [new("/imports/pack.zip", "moved/pack.zip", rewritten, [2, 4], TrackingApplied: true)], default);
+        await index.RecordAsync(SecondJob,
+            [new("/imports/pack.zip", "moved/pack.zip", rewritten, [new("pack/b.sfc", 4), new("pack/d.sfc", 2)], TrackingApplied: true)],
+            default);
 
         var unchanged = await index.FindUnchangedAsync(
         [
             new("/imports/pack.zip", rewritten), new("/imports/untouched.sfc", Recorded)
         ], default);
-        ShouldBe(unchanged["/imports/pack.zip"], [2, 4], trackingApplied: true, SecondJob);
-        ShouldBe(unchanged["/imports/untouched.sfc"], [4], trackingApplied: true, FirstJob);
+        ShouldBe(unchanged["/imports/pack.zip"], [new("pack/b.sfc", 4), new("pack/d.sfc", 2)], trackingApplied: true, SecondJob);
+        ShouldBe(unchanged["/imports/untouched.sfc"], [new("", 4)], trackingApplied: true, FirstJob);
         (await index.FindUnchangedAsync([new("/imports/pack.zip", Recorded)], default)).ShouldBeEmpty();
         var pack = await db.Set<ImportSourceEntryEntity>().SingleAsync(entry => entry.JobId == SecondJob);
         pack.RelativePath.ShouldBe("moved/pack.zip");
-        pack.RomCount.ShouldBe(2);
+        pack.MemberCount.ShouldBe(2);
         (await db.Set<ImportSourceEntryEntity>().CountAsync()).ShouldBe(2);
+        (await db.Set<ImportSourceEntryRomEntity>().CountAsync()).ShouldBe(3);
     }
 
     [Theory]
@@ -205,22 +240,95 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(commands)));
         await SeedRomsAsync(db, 2);
         var index = new ImportSourceIndex(db);
-        var records = Enumerable.Range(1, sources).Select(number => new ImportSourceRecord(
-            $"/imports/game-{number}.sfc", $"imports/game-{number}.sfc", Recorded with { Inode = (ulong)number }, [1 + number % 2], true))
-            .ToArray();
+        var records = Enumerable.Range(1, sources)
+            .Select(number => Loose($"game-{number}.sfc", Fingerprint(inode: (ulong)number), 1 + number % 2)).ToArray();
         int batches = (sources + ImportSourceIndex.BatchSize - 1) / ImportSourceIndex.BatchSize;
 
         await index.RecordAsync(FirstJob, records, default);
         var unchanged = await index.FindUnchangedAsync(
             records.Select(record => new ImportSourceProbe(record.AbsolutePath, record.Fingerprint)).ToArray(), default);
 
-        commands.Upserts.ShouldBe(batches);
+        commands.Writes.Count.ShouldBe(4 * batches);
         commands.Lookups.Count.ShouldBe(batches);
         unchanged.Count.ShouldBe(sources);
-        unchanged.ShouldAllBe(match => match.Value.RomIds.Count == 1 && match.Value.JobId == FirstJob);
-        unchanged[$"/imports/game-{sources}.sfc"].RomIds.ShouldBe([1 + sources % 2]);
+        unchanged.ShouldAllBe(match => match.Value.Members.Count == 1 && match.Value.JobId == FirstJob);
+        unchanged[$"/imports/game-{sources}.sfc"].Members.ShouldBe([new("", 1 + sources % 2)]);
         (await db.Set<ImportSourceEntryEntity>().CountAsync()).ShouldBe(sources);
         (await db.Set<ImportSourceEntryRomEntity>().CountAsync()).ShouldBe(sources);
+    }
+
+    [Fact]
+    public async Task RecordAsync_ArchivesWithManyMembers_ClosesABatchBeforeItsMemberRowsPassTheBound()
+    {
+        var commands = new CommandLog();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(commands)));
+        await SeedRomsAsync(db, 2);
+        var index = new ImportSourceIndex(db);
+        // 3,000 and 2,000 members fill one batch exactly. The source with more members than the bound is written alone.
+        int[] sizes = [3000, 2000, 1, ImportSourceIndex.MaxMembersPerBatch + 1, 1];
+        var records = sizes.Select((members, number) => new ImportSourceRecord(
+            $"/imports/pack-{number}.zip", $"imports/pack-{number}.zip", Fingerprint(inode: (ulong)number + 1),
+            Enumerable.Range(0, members).Select(member => new ImportSourceMember($"pack-{number}/game-{member:D5}.sfc", 1 + member % 2)).ToArray(),
+            TrackingApplied: true)).ToArray();
+
+        await index.RecordAsync(FirstJob, records, default);
+
+        commands.Writes.Count.ShouldBe(4 * 4);
+        (await db.Set<ImportSourceEntryRomEntity>().CountAsync()).ShouldBe(sizes.Sum());
+        var unchanged = await index.FindUnchangedAsync(
+            records.Select(record => new ImportSourceProbe(record.AbsolutePath, record.Fingerprint)).ToArray(), default);
+        unchanged.Count.ShouldBe(sizes.Length);
+        unchanged["/imports/pack-3.zip"].Members.ShouldBe(records[3].Members);
+    }
+
+    [Fact]
+    public async Task RecordAsync_EachBatch_LocksEntriesByKeyThenRomsByIdBeforeItTouchesMemberRows()
+    {
+        var commands = new CommandLog();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(commands)));
+        await SeedRomsAsync(db, 2);
+
+        await new ImportSourceIndex(db).RecordAsync(FirstJob, [Loose("b.sfc", Recorded, 2), Loose("a.sfc", Recorded, 1)], default);
+
+        commands.Writes.Count.ShouldBe(4);
+        commands.Writes[0].ShouldContain("INSERT INTO romd.\"ImportSourceEntries\"");
+        commands.Writes[0].ShouldContain("ORDER BY path_key");
+        commands.Writes[1].ShouldStartWith("SELECT 1 FROM romd.\"Roms\"");
+        // The ROMs of the rows being replaced are locked too, not only the new ones.
+        commands.Writes[1].ShouldContain("SELECT \"RomId\" FROM romd.\"ImportSourceEntryRoms\"");
+        commands.Writes[1].ShouldContain("ORDER BY \"Id\" FOR KEY SHARE");
+        commands.Writes[2].ShouldStartWith("DELETE FROM romd.\"ImportSourceEntryRoms\"");
+        commands.Writes[3].ShouldStartWith("INSERT INTO romd.\"ImportSourceEntryRoms\"");
+    }
+
+    [Fact]
+    public async Task RecordAsync_InsideACallersTransaction_IsRejected()
+    {
+        await using var db = _database.CreateContext();
+        await SeedRomsAsync(db, 1);
+        await using var transaction = await db.Database.BeginTransactionAsync();
+
+        await Should.ThrowAsync<InvalidOperationException>(() =>
+            new ImportSourceIndex(db).RecordAsync(FirstJob, [Loose("loose.sfc", Recorded, 1)], default));
+
+        (await db.Set<ImportSourceEntryEntity>().AnyAsync()).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task RecordAsync_MemberPathAtTheJournalLimit_IsStoredAndReturnedExactly()
+    {
+        await using var db = _database.CreateContext();
+        await SeedRomsAsync(db, 1);
+        var index = new ImportSourceIndex(db);
+        // 1,000 three-byte characters that do not compress: more bytes than a b-tree entry holds.
+        var random = new Random(152);
+        string member = string.Concat(Enumerable.Range(0, Romd.Domain.Jobs.JobItem.MaxFileNameLength)
+            .Select(_ => (char)random.Next(0x4E00, 0x9FA5)));
+
+        await index.RecordAsync(FirstJob, [Archive("pack.zip", Recorded, true, (member, 1), ("pack/a.sfc", 1))], default);
+
+        var unchanged = await index.FindUnchangedAsync([new("/imports/pack.zip", Recorded)], default);
+        unchanged["/imports/pack.zip"].Members.ShouldBe([new("pack/a.sfc", 1), new(member, 1)]);
     }
 
     [Fact]
@@ -234,51 +342,50 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         await index.RecordAsync(FirstJob, [], default);
 
         commands.Lookups.ShouldBeEmpty();
-        commands.Upserts.ShouldBe(0);
+        commands.Writes.ShouldBeEmpty();
     }
 
     [Fact]
-    public async Task RecordAsyncAndFindUnchangedAsync_OneSourceUnderTwoSpellings_AreRejectedBeforeAnyWrite()
+    public async Task RecordAsyncAndFindUnchangedAsync_OneSourceTwice_AreRejectedBeforeAnyWrite()
     {
         await using var db = _database.CreateContext();
         await SeedRomsAsync(db, 1);
         var index = new ImportSourceIndex(db);
 
         await Should.ThrowAsync<ArgumentException>(() => index.RecordAsync(FirstJob,
-        [
-            new("/imports/loose.sfc", "imports/loose.sfc", Recorded, [1], true),
-            new("/imports/nested/../loose.sfc", "imports/loose.sfc", Recorded, [1], true)
-        ], default));
+            [Loose("loose.sfc", Recorded, 1), Loose("other.sfc", Recorded, 1), Loose("loose.sfc", Fingerprint(inode: 9002), 1)], default));
         await Should.ThrowAsync<ArgumentException>(() => index.FindUnchangedAsync(
-        [
-            new("/imports/loose.sfc", Recorded), new("/imports/./loose.sfc", Recorded)
-        ], default));
+            [new("/imports/loose.sfc", Recorded), new("/imports/loose.sfc", Recorded)], default));
+        // A path that is not in its full form has no key at all.
+        await Should.ThrowAsync<ArgumentException>(() => index.RecordAsync(FirstJob,
+            [Loose("other.sfc", Recorded, 1), Loose("nested/../loose.sfc", Recorded, 1)], default));
 
         (await db.Set<ImportSourceEntryEntity>().AnyAsync()).ShouldBeFalse();
     }
 
     [Fact]
-    public async Task RecordAsync_SourceWithoutRoms_IsRejectedAndTheSchemaRefusesAnEmptyEntry()
+    public async Task RecordAsync_SourceWithoutMembersOrWithOneMemberTwice_IsRejectedAndTheSchemaRefusesAnEmptyEntry()
     {
         await using var db = _database.CreateContext();
         var index = new ImportSourceIndex(db);
 
-        // The empty source falls in the second batch; the first must not be written either.
-        var sources = Enumerable.Range(1, ImportSourceIndex.BatchSize)
-            .Select(number => new ImportSourceRecord($"/imports/game-{number}.sfc", $"imports/game-{number}.sfc", Recorded, [1], true))
-            .Append(new("/imports/empty.zip", "imports/empty.zip", Recorded, [], true)).ToArray();
-        await Should.ThrowAsync<ArgumentException>(() => index.RecordAsync(FirstJob, sources, default));
+        // The rejected source falls in the second batch; the first must not be written either.
+        var sources = Enumerable.Range(1, ImportSourceIndex.BatchSize).Select(number => Loose($"game-{number}.sfc", Recorded, 1)).ToArray();
+        await Should.ThrowAsync<ArgumentException>(() => index.RecordAsync(FirstJob,
+            [.. sources, new("/imports/empty.zip", "imports/empty.zip", Recorded, [], true)], default));
+        await Should.ThrowAsync<ArgumentException>(() => index.RecordAsync(FirstJob,
+            [.. sources, Archive("twice.zip", Recorded, true, ("twice/a.sfc", 1), ("twice/b.sfc", 1), ("twice/a.sfc", 2))], default));
 
         (await db.Set<ImportSourceEntryEntity>().AnyAsync()).ShouldBeFalse();
         db.Set<ImportSourceEntryEntity>().Add(new ImportSourceEntryEntity
         {
             PathKey = ImportSourcePathKey.Of("/imports/empty.zip").Value,
             RelativePath = "imports/empty.zip",
-            RomCount = 0,
+            MemberCount = 0,
             JobId = FirstJob
         });
         var rejected = await Should.ThrowAsync<DbUpdateException>(() => db.SaveChangesAsync());
-        rejected.InnerException.ShouldBeOfType<PostgresException>().ConstraintName.ShouldBe("CK_ImportSourceEntries_RomCount");
+        rejected.InnerException.ShouldBeOfType<PostgresException>().ConstraintName.ShouldBe("CK_ImportSourceEntries_MemberCount");
     }
 
     [Fact]
@@ -290,18 +397,18 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         await SeedRomsAsync(db, 3);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO romd."ImportSourceEntries" ("PathKey", "RelativePath", "SizeBytes", "LastWriteTicks", "Inode",
-                "ChangeTimeNanoseconds", "RomCount", "TrackingApplied", "JobId")
+                "ChangeTimeNanoseconds", "MemberCount", "TrackingApplied", "JobId")
             SELECT sha256(convert_to('/imports/game-' || n || '.sfc', 'UTF8')), 'imports/game-' || n || '.sfc',
                 {Recorded.SizeBytes}, {Recorded.LastWriteTimeUtc.Ticks}, n, {Recorded.ChangeTimeNanoseconds}, 1, TRUE, {FirstJob}
             FROM generate_series(1, {entries}) AS n;
-            INSERT INTO romd."ImportSourceEntryRoms" ("PathKey", "RomId")
-            SELECT sha256(convert_to('/imports/game-' || n || '.sfc', 'UTF8')), 1 + n % 3 FROM generate_series(1, {entries}) AS n;
+            INSERT INTO romd."ImportSourceEntryRoms" ("PathKey", "MemberIndex", "MemberPath", "RomId")
+            SELECT sha256(convert_to('/imports/game-' || n || '.sfc', 'UTF8')), 0, '', 1 + n % 3 FROM generate_series(1, {entries}) AS n;
             ANALYZE romd."ImportSourceEntries";
             ANALYZE romd."ImportSourceEntryRoms";
             """);
         // Probes spread across the whole key space, one full batch.
         var probes = Enumerable.Range(0, ImportSourceIndex.BatchSize).Select(step => 1 + step * (entries / ImportSourceIndex.BatchSize))
-            .Select(number => new ImportSourceProbe($"/imports/game-{number}.sfc", Recorded with { Inode = (ulong)number })).ToArray();
+            .Select(number => new ImportSourceProbe($"/imports/game-{number}.sfc", Fingerprint(inode: (ulong)number))).ToArray();
 
         var unchanged = await new ImportSourceIndex(db).FindUnchangedAsync(probes, default);
 
@@ -327,12 +434,51 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     }
 
     [Fact]
+    public async Task Schema_BothTables_HaveOnlyRequiredColumnsTheCascadeIndexAndNoReferenceToFiles()
+    {
+        await using var db = _database.CreateContext();
+
+        (await db.Database.SqlQueryRaw<string>("""
+            SELECT table_name || '.' || column_name AS "Value" FROM information_schema.columns
+            WHERE table_schema = 'romd' AND table_name LIKE 'ImportSource%' AND is_nullable = 'NO' ORDER BY 1
+            """).ToArrayAsync()).ShouldBe(
+        [
+            "ImportSourceEntries.ChangeTimeNanoseconds", "ImportSourceEntries.Inode", "ImportSourceEntries.JobId",
+            "ImportSourceEntries.LastWriteTicks", "ImportSourceEntries.MemberCount", "ImportSourceEntries.PathKey",
+            "ImportSourceEntries.RelativePath", "ImportSourceEntries.SizeBytes", "ImportSourceEntries.TrackingApplied",
+            "ImportSourceEntryRoms.MemberIndex", "ImportSourceEntryRoms.MemberPath", "ImportSourceEntryRoms.PathKey",
+            "ImportSourceEntryRoms.RomId"
+        ]);
+        (await db.Database.SqlQueryRaw<int>("""
+            SELECT count(*)::int AS "Value" FROM information_schema.columns
+            WHERE table_schema = 'romd' AND table_name LIKE 'ImportSource%' AND is_nullable <> 'NO'
+            """).SingleAsync()).ShouldBe(0);
+        (await db.Database.SqlQueryRaw<string>("""
+            SELECT indexdef AS "Value" FROM pg_indexes WHERE schemaname = 'romd' AND tablename LIKE 'ImportSource%' ORDER BY indexname
+            """).ToArrayAsync()).ShouldBe(
+        [
+            """CREATE INDEX "IX_ImportSourceEntryRoms_RomId" ON romd."ImportSourceEntryRoms" USING btree ("RomId")""",
+            """CREATE UNIQUE INDEX "PK_ImportSourceEntries" ON romd."ImportSourceEntries" USING btree ("PathKey")""",
+            """CREATE UNIQUE INDEX "PK_ImportSourceEntryRoms" ON romd."ImportSourceEntryRoms" USING btree ("PathKey", "MemberIndex")"""
+        ]);
+        // The only references are to the entry and to the ROM, both cascading. Nothing points at Files.
+        (await db.Database.SqlQueryRaw<string>("""
+            SELECT source.relname || ' -> ' || target.relname || ' ' || c.confdeltype::text AS "Value"
+            FROM pg_constraint c
+            JOIN pg_class source ON source.oid = c.conrelid
+            JOIN pg_class target ON target.oid = c.confrelid
+            WHERE c.contype = 'f' AND (source.relname LIKE 'ImportSource%' OR target.relname LIKE 'ImportSource%')
+            ORDER BY 1
+            """).ToArrayAsync()).ShouldBe(
+            ["ImportSourceEntryRoms -> ImportSourceEntries c", "ImportSourceEntryRoms -> Roms c"]);
+    }
+
+    [Fact]
     public async Task Migrate_DownAndUp_DropsAndRestoresBothTablesWithoutTouchingRoms()
     {
         await using var db = _database.CreateContext();
         await SeedRomsAsync(db, 1);
-        await new ImportSourceIndex(db).RecordAsync(FirstJob,
-            [new("/imports/loose.sfc", "imports/loose.sfc", Recorded, [1], true)], default);
+        await new ImportSourceIndex(db).RecordAsync(FirstJob, [Loose("loose.sfc", Recorded, 1)], default);
         var migrator = db.Database.GetService<IMigrator>();
 
         await migrator.MigrateAsync("20261201000000_SetBasedProviderIdentityFingerprints");
@@ -346,11 +492,35 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         (await db.Set<ImportSourceEntryEntity>().AnyAsync()).ShouldBeFalse();
     }
 
-    private static void ShouldBe(ImportSourceMatch match, int[] romIds, bool trackingApplied, Guid jobId)
+    private static ImportSourceFingerprint Fingerprint(
+        long sizeBytes = 4096, long lastWriteTicks = 0, ulong inode = 9001, long changeTime = 1_796_026_500_123_456_789) =>
+        ImportSourceFingerprint.From(sizeBytes, LastWrite.AddTicks(lastWriteTicks), inode, changeTime, inodesAreStable: true)
+            .ShouldNotBeNull();
+
+    private static ImportSourceRecord Loose(string name, ImportSourceFingerprint fingerprint, int romId) =>
+        new($"/imports/{name}", $"imports/{name}", fingerprint, [ImportSourceMember.LooseFile(romId)], TrackingApplied: true);
+
+    private static ImportSourceRecord Archive(
+        string name, ImportSourceFingerprint fingerprint, bool trackingApplied, params (string Path, int RomId)[] members) =>
+        new($"/imports/{name}", $"imports/{name}", fingerprint,
+            members.Select(member => new ImportSourceMember(member.Path, member.RomId)).ToArray(), trackingApplied);
+
+    private static void ShouldBe(ImportSourceMatch match, ImportSourceMember[] members, bool trackingApplied, Guid jobId)
     {
-        match.RomIds.ShouldBe(romIds);
+        match.Members.ShouldBe(members);
         match.TrackingApplied.ShouldBe(trackingApplied);
         match.JobId.ShouldBe(jobId);
+    }
+
+    private async Task WaitForLockWaitersAsync(int waiters, Func<bool> finished)
+    {
+        await using var observer = _database.CreateContext();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (!finished() && await observer.Database.SqlQueryRaw<int>("""
+                   SELECT count(*)::int AS "Value" FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock'
+                   """).SingleAsync(timeout.Token) < waiters)
+            await Task.Delay(20, timeout.Token);
     }
 
     private static async Task<string[]> TablesAsync(RomdDbContext db) => await db.Database.SqlQueryRaw<string>("""
@@ -382,7 +552,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     private sealed class CommandLog : DbCommandInterceptor
     {
         public List<CapturedQuery> Lookups { get; } = [];
-        public int Upserts { get; private set; }
+        public List<string> Writes { get; } = [];
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
             CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
@@ -396,8 +566,9 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
             CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.Contains("INSERT INTO romd.\"ImportSourceEntries\"", StringComparison.Ordinal))
-                Upserts++;
+            if (command.CommandText.Contains("romd.\"ImportSourceEntr", StringComparison.Ordinal)
+                || command.CommandText.Contains("FOR KEY SHARE", StringComparison.Ordinal))
+                Writes.Add(command.CommandText);
             return ValueTask.FromResult(result);
         }
     }

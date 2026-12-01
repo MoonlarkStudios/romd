@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Hashing;
@@ -10,6 +11,12 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
     /// <summary>Sources per statement.</summary>
     public const int BatchSize = 500;
 
+    /// <summary>
+    ///     Member rows per write. A batch closes before it would hold more; a source with more members than
+    ///     this is written alone, because its rows change together.
+    /// </summary>
+    public const int MaxMembersPerBatch = 5000;
+
     public async Task<IReadOnlyDictionary<string, ImportSourceMatch>> FindUnchangedAsync(
         IReadOnlyCollection<ImportSourceProbe> sources, CancellationToken ct)
     {
@@ -18,13 +25,14 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         foreach (var batch in keyed.Chunk(BatchSize))
         {
             var keys = batch.Select(source => source.Key).ToArray();
-            // One statement reads each entry with its ROM rows, so the count below sees one snapshot. Both
-            // tables are filtered by the same keys, so each is read through its path-key index. An entry
-            // whose ROMs are all gone has no row here and cannot match.
+            // One statement reads each entry with its member rows, so the count below sees one snapshot;
+            // that is why a batch is bounded by sources and not by the rows they recorded. Both tables are
+            // filtered by the same keys, so each is read through its path-key index. An entry whose ROMs
+            // are all gone has no row here and cannot match.
             var rows = await (
                 from entry in db.Set<ImportSourceEntryEntity>().Where(entry => keys.Contains(entry.PathKey))
-                join rom in db.Set<ImportSourceEntryRomEntity>().Where(rom => keys.Contains(rom.PathKey))
-                    on entry.PathKey equals rom.PathKey
+                join member in db.Set<ImportSourceEntryRomEntity>().Where(member => keys.Contains(member.PathKey))
+                    on entry.PathKey equals member.PathKey
                 select new
                 {
                     entry.PathKey,
@@ -32,14 +40,17 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                     entry.LastWriteTicks,
                     entry.Inode,
                     entry.ChangeTimeNanoseconds,
-                    entry.RomCount,
+                    entry.MemberCount,
                     entry.TrackingApplied,
                     entry.JobId,
-                    rom.RomId
+                    member.MemberIndex,
+                    member.MemberPath,
+                    member.RomId
                 }).ToListAsync(ct);
             var entries = rows.GroupBy(row => row.PathKey).ToDictionary(
-                produced => produced.Key,
-                produced => (Entry: produced.First(), RomIds: produced.Select(row => row.RomId).Order().ToArray()));
+                recorded => recorded.Key,
+                recorded => (Entry: recorded.First(), Members: recorded.OrderBy(row => row.MemberIndex)
+                    .Select(row => new ImportSourceMember(row.MemberPath, row.RomId)).ToArray()));
 
             foreach (var (key, source) in batch)
             {
@@ -49,9 +60,9 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                     && indexed.Entry.LastWriteTicks == fingerprint.LastWriteTimeUtc.Ticks
                     && indexed.Entry.Inode == StoredInode(fingerprint.Inode)
                     && indexed.Entry.ChangeTimeNanoseconds == fingerprint.ChangeTimeNanoseconds
-                    // A deleted ROM takes its row with it, so fewer rows than the count means a recorded ROM is gone.
-                    && indexed.RomIds.Length == indexed.Entry.RomCount)
-                    matches.Add(source.AbsolutePath, new(indexed.RomIds, indexed.Entry.TrackingApplied, indexed.Entry.JobId));
+                    // A deleted ROM takes its rows with it, so fewer rows than the count means a recorded ROM is gone.
+                    && indexed.Members.Length == indexed.Entry.MemberCount)
+                    matches.Add(source.AbsolutePath, new(indexed.Members, indexed.Entry.TrackingApplied, indexed.Entry.JobId));
             }
         }
 
@@ -60,66 +71,75 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
 
     public async Task RecordAsync(Guid jobId, IReadOnlyCollection<ImportSourceRecord> sources, CancellationToken ct)
     {
+        // Each batch commits on its own, and its later statements must see what another import committed
+        // while the first one waited for it. A caller's transaction could give neither.
+        if (db.Database.CurrentTransaction is not null)
+            throw new InvalidOperationException("Recording import sources requires its own transactions.");
         // Every source is checked before the first batch is written.
         var recorded = Keyed(sources, source => source.AbsolutePath)
-            .Select(source => (source.Key, Source: source.Value, RomIds: ProducedRomIds(source.Value)))
+            .Select(source => (source.Key, Source: source.Value, Members: OrderedMembers(source.Value)))
             .ToArray();
-        foreach (var batch in recorded.Chunk(BatchSize))
+        foreach (var batch in WriteBatches(recorded))
         {
-            var roms = batch.SelectMany(source => source.RomIds.Select(romId => (source.Key, RomId: romId))).ToArray();
+            var members = batch.SelectMany(source => source.Members.Select((member, index) => (source.Key, Index: index, Member: member)))
+                .ToArray();
             var keys = batch.Select(source => source.Key.ToArray()).ToArray();
             var relativePaths = batch.Select(source => source.Source.RelativePath).ToArray();
             var sizes = batch.Select(source => source.Source.Fingerprint.SizeBytes).ToArray();
             var lastWrites = batch.Select(source => source.Source.Fingerprint.LastWriteTimeUtc.Ticks).ToArray();
             var inodes = batch.Select(source => StoredInode(source.Source.Fingerprint.Inode)).ToArray();
             var changeTimes = batch.Select(source => source.Source.Fingerprint.ChangeTimeNanoseconds).ToArray();
-            var romCounts = batch.Select(source => source.RomIds.Length).ToArray();
+            var memberCounts = batch.Select(source => source.Members.Length).ToArray();
             var tracking = batch.Select(source => source.Source.TrackingApplied).ToArray();
-            var romKeys = roms.Select(rom => rom.Key.ToArray()).ToArray();
-            var romIds = roms.Select(rom => rom.RomId).ToArray();
+            var memberKeys = members.Select(member => member.Key.ToArray()).ToArray();
+            var memberIndexes = members.Select(member => member.Index).ToArray();
+            var memberPaths = members.Select(member => member.Member.MemberPath).ToArray();
+            var memberRomIds = members.Select(member => member.Member.RomId).ToArray();
+            var romIds = memberRomIds.Distinct().ToArray();
 
-            // One statement per batch, so an entry and its ROM rows change together. The two ROM changes
-            // touch different rows: rows this import no longer produced are deleted, and rows it produced
-            // are inserted unless they are already there. The key-share lock keeps each ROM from being
-            // deleted until the statement's transaction ends; a ROM deleted first is left out, and its
-            // entry then has fewer rows than its count.
+            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+            // Locks follow one order: entries by key, then ROMs by ID, then member rows. The entry lock makes
+            // imports that record one source take turns, so the statements after it see the earlier
+            // import's rows and replace them.
             await db.Database.ExecuteSqlInterpolatedAsync($"""
-                WITH source AS (
-                    SELECT * FROM unnest({keys}, {relativePaths}, {sizes}, {lastWrites}, {inodes}, {changeTimes}, {romCounts}, {tracking})
-                        AS source(path_key, relative_path, size_bytes, last_write_ticks, inode, change_time, rom_count, tracking_applied)
-                ), produced AS (
-                    SELECT * FROM unnest({romKeys}, {romIds}) AS produced(path_key, rom_id)
-                ), entry AS (
-                    INSERT INTO romd."ImportSourceEntries" ("PathKey", "RelativePath", "SizeBytes", "LastWriteTicks", "Inode",
-                        "ChangeTimeNanoseconds", "RomCount", "TrackingApplied", "JobId")
-                    SELECT path_key, relative_path, size_bytes, last_write_ticks, inode, change_time, rom_count,
-                        tracking_applied, {jobId}
-                    FROM source
-                    ON CONFLICT ("PathKey") DO UPDATE SET
-                        "RelativePath" = EXCLUDED."RelativePath", "SizeBytes" = EXCLUDED."SizeBytes",
-                        "LastWriteTicks" = EXCLUDED."LastWriteTicks", "Inode" = EXCLUDED."Inode",
-                        "ChangeTimeNanoseconds" = EXCLUDED."ChangeTimeNanoseconds", "RomCount" = EXCLUDED."RomCount",
-                        "TrackingApplied" = EXCLUDED."TrackingApplied", "JobId" = EXCLUDED."JobId"
-                ), stale AS (
-                    DELETE FROM romd."ImportSourceEntryRoms" AS existing
-                    USING source
-                    WHERE existing."PathKey" = source.path_key
-                        AND NOT EXISTS (
-                            SELECT 1 FROM produced
-                            WHERE produced.path_key = existing."PathKey" AND produced.rom_id = existing."RomId")
-                )
-                INSERT INTO romd."ImportSourceEntryRoms" ("PathKey", "RomId")
-                (SELECT produced.path_key, produced.rom_id
-                    FROM produced
-                    JOIN romd."Roms" AS rom ON rom."Id" = produced.rom_id
-                    FOR KEY SHARE OF rom)
-                ON CONFLICT DO NOTHING
+                INSERT INTO romd."ImportSourceEntries" ("PathKey", "RelativePath", "SizeBytes", "LastWriteTicks", "Inode",
+                    "ChangeTimeNanoseconds", "MemberCount", "TrackingApplied", "JobId")
+                SELECT path_key, relative_path, size_bytes, last_write_ticks, inode, change_time, member_count,
+                    tracking_applied, {jobId}
+                FROM unnest({keys}, {relativePaths}, {sizes}, {lastWrites}, {inodes}, {changeTimes}, {memberCounts}, {tracking})
+                    AS source(path_key, relative_path, size_bytes, last_write_ticks, inode, change_time, member_count, tracking_applied)
+                ORDER BY path_key
+                ON CONFLICT ("PathKey") DO UPDATE SET
+                    "RelativePath" = EXCLUDED."RelativePath", "SizeBytes" = EXCLUDED."SizeBytes",
+                    "LastWriteTicks" = EXCLUDED."LastWriteTicks", "Inode" = EXCLUDED."Inode",
+                    "ChangeTimeNanoseconds" = EXCLUDED."ChangeTimeNanoseconds", "MemberCount" = EXCLUDED."MemberCount",
+                    "TrackingApplied" = EXCLUDED."TrackingApplied", "JobId" = EXCLUDED."JobId"
                 """, ct);
+            // The key-share lock keeps each ROM from being deleted until the transaction ends. It covers the
+            // ROMs of the rows about to be replaced as well as the new ones, and it is taken before any
+            // member row is touched, as a ROM delete locks the ROM before it cascades to them.
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT 1 FROM romd."Roms"
+                WHERE "Id" = ANY (ARRAY(SELECT "RomId" FROM romd."ImportSourceEntryRoms" WHERE "PathKey" = ANY({keys})) || {romIds})
+                ORDER BY "Id" FOR KEY SHARE
+                """, ct);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                DELETE FROM romd."ImportSourceEntryRoms" WHERE "PathKey" = ANY({keys})
+                """, ct);
+            // A member whose ROM was deleted first is left out, and its entry then has fewer rows than its count.
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO romd."ImportSourceEntryRoms" ("PathKey", "MemberIndex", "MemberPath", "RomId")
+                SELECT member.path_key, member.member_index, member.member_path, member.rom_id
+                FROM unnest({memberKeys}, {memberIndexes}, {memberPaths}, {memberRomIds})
+                    AS member(path_key, member_index, member_path, rom_id)
+                JOIN romd."Roms" AS rom ON rom."Id" = member.rom_id
+                """, ct);
+            await transaction.CommitAsync(ct);
         }
     }
 
-    // Two spellings of one path share a key. A lookup could not say which probe matched, and an upsert
-    // cannot write one row twice in a statement, so a repeated source is a caller error.
+    // A path has one key, so a repeated source is a caller error: a lookup could not say which probe
+    // matched, and an upsert cannot write one row twice in a statement.
     private static (Sha256 Key, T Value)[] Keyed<T>(IReadOnlyCollection<T> sources, Func<T, string> absolutePath)
     {
         var keyed = sources.Select(source => (Key: ImportSourcePathKey.Of(absolutePath(source)).Value, Value: source)).ToArray();
@@ -128,12 +148,37 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         return keyed;
     }
 
-    private static int[] ProducedRomIds(ImportSourceRecord source)
+    // A member's position in this order is its row key, so recording the same members again writes the same rows.
+    private static ImportSourceMember[] OrderedMembers(ImportSourceRecord source)
     {
-        int[] romIds = source.RomIds.Distinct().ToArray();
-        return romIds.Length > 0
-            ? romIds
-            : throw new ArgumentException($"The import source '{source.RelativePath}' produced no ROM.", nameof(source));
+        var members = source.Members.OrderBy(member => member.MemberPath, StringComparer.Ordinal).ToArray();
+        if (members.Length == 0)
+            throw new ArgumentException($"The import source '{source.RelativePath}' produced no ROM.", nameof(source));
+        if (members.Zip(members.Skip(1)).Any(pair => pair.First.MemberPath == pair.Second.MemberPath))
+            throw new ArgumentException($"The import source '{source.RelativePath}' names one member twice.", nameof(source));
+        return members;
+    }
+
+    private static IEnumerable<(Sha256 Key, ImportSourceRecord Source, ImportSourceMember[] Members)[]> WriteBatches(
+        (Sha256 Key, ImportSourceRecord Source, ImportSourceMember[] Members)[] sources)
+    {
+        var batch = new List<(Sha256 Key, ImportSourceRecord Source, ImportSourceMember[] Members)>(BatchSize);
+        int members = 0;
+        foreach (var source in sources)
+        {
+            if (batch.Count == BatchSize || (batch.Count > 0 && members + source.Members.Length > MaxMembersPerBatch))
+            {
+                yield return batch.ToArray();
+                batch.Clear();
+                members = 0;
+            }
+
+            batch.Add(source);
+            members += source.Members.Length;
+        }
+
+        if (batch.Count > 0)
+            yield return batch.ToArray();
     }
 
     // PostgreSQL has no unsigned 64-bit integer; the inode's bits are stored and compared as a signed one.
