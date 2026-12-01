@@ -445,7 +445,8 @@ Useful verification commands:
 ```sh
 dotnet build
 dotnet test tests/Romd.Infrastructure.Tests/Romd.Infrastructure.Tests.csproj --filter "RomdHostingBoundaryTests|Realtime|HangfireJobStateSyncFilterTests|RecurringJobRegistrarTests|JobRunnerTests"
-dotnet test tests/Romd.Hosting.IntegrationTests/Romd.Hosting.IntegrationTests.csproj --filter "ConsumerBoundaryTests|OpenApiBoundaryTests|HostDeployableSmokeTests|RomdHostConfigurationTests|SignalRAdminRealtimeEventSinkTests"
+dotnet test tests/Romd.Application.Tests/Romd.Application.Tests.csproj --filter "ConsumerBoundaryTests"
+dotnet test tests/Romd.Hosting.IntegrationTests/Romd.Hosting.IntegrationTests.csproj --filter "OpenApiBoundaryTests|HostDeployableSmokeTests|RomdHostConfigurationTests|SignalRAdminRealtimeEventSinkTests"
 dotnet test --no-build
 ```
 

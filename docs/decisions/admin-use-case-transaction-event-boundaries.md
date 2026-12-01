@@ -190,7 +190,7 @@ existing clock abstraction, never inline `DateTime.UtcNow` or
   capabilities are removed. Require zero remaining measured migration debt,
   reject resurrected capabilities, and guard exact intentional protocol sites.
   Title-port aggregate writes must be staged.
-- **`AdminEventOutboxBoundaryTests`:**
+- **`AdminEventOutboxSourceBoundaryTests` and `AdminEventOutboxBoundaryTests`:**
   - no detached notification sites
   - Hosting holds no application-outbox references or notifier ports
   - realtime transport stays SignalR-only, with delivery in the relay
