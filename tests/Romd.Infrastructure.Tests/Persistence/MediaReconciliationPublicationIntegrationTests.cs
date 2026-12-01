@@ -298,6 +298,13 @@ public sealed partial class MediaReconciliationPublicationIntegrationTests(ITest
         internal string ChildTrace => string.Join("\n", childTrace);
         internal IReadOnlyList<string> ChildOperations => childTrace.Select(line => line[..line.IndexOf(':')]).ToArray();
         internal void ClearChildTrace() => childTrace.Clear();
+        /// <summary>Damages retained content in place of the stored object, keeping its CAS key, as an uncompressed object the store still opens.</summary>
+        internal void ReplaceRetainedObject(Romd.Domain.Hashing.Sha256 key, byte[] damaged)
+        {
+            string stored = Directory.EnumerateFiles(Path.Combine(root, "cas"), $"{key}.*", SearchOption.AllDirectories).Single();
+            File.Delete(stored);
+            File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(stored)!, $"{key}.raw"), damaged);
+        }
         private readonly RvzVerifier verifier;
         private readonly RomRepresentationDecoder decoder;
         private readonly ChdMediaAdapter? chdAdapter;

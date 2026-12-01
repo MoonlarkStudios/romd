@@ -9,6 +9,31 @@ namespace Romd.Persistence.Repositories.Reconciliation;
 
 public sealed partial class MediaReconciliationExecution
 {
+    public async Task<ErrorOr<Success>> RecordPrescreenAsync(Guid jobId, MediaReconciliationInput.Logical source, RomLogicalInspection observation,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(observation);
+        if (source.Role != MediaReconciliationSourceRole.Whole || source.Graph.Container is not RomContainerFacts.Identity || observation.Layout is not null ||
+            observation.Profile != LogicalMediaInspectionPolicy.PrescreenProfile || observation.InspectorBuild != LogicalMediaInspectionPolicy.PrescreenProfile ||
+            observation.Identity != source.Output.Identity)
+            return MediaReconciliationErrors.Measurement;
+        int rom = source.Output.RomId!.Value;
+        await using var transaction = await _work.BeginTransactionAsync(ct);
+        RequireOwnedTransaction(jobId);
+        var demand = await DemandAsync(_db, jobId, ct);
+        if (demand is null || demand.CancelRequested)
+            return MediaReconciliationErrors.Changed;
+        // Another ROM's source never satisfies this demand, so a replan cannot repair the mismatch.
+        if (!demand.Subject.Equals(new MediaReconciliationSubject.LogicalRom(rom)))
+            return MediaReconciliationErrors.Measurement;
+        var staged = await new LogicalInspectionFactWriter(_db).StageAsync(rom,
+            new(source.Graph.Id, source.Output.Id, source.Graph.FileId, source.VerificationId), observation, ct);
+        if (staged.IsError)
+            return staged.Errors;
+        await transaction.CommitAsync(ct);
+        return Result.Success;
+    }
     public async Task<ErrorOr<Success>> RecordVerificationAsync(MediaReconciliationAttempt attempt, RomMediaVerificationMeasurement measured,
         bool processTreeStopped, CancellationToken ct = default)
     {

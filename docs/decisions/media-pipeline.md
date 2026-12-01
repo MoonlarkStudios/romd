@@ -43,14 +43,29 @@ and encoders, so every consumer of it must be bounded together.
   encoding in a fresh child process: a dedicated media executable that
   references only `Romd.Media` and receives no database, secret or network
   configuration.
-- Identity preparation may apply one pure byte prescreen in the worker process.
-  It reads at most the first 32 bytes and 7 bytes at the sector-16 volume
-  descriptor and decodes nothing. When those bytes prove that no supervised probe
-  can observe a Nintendo, PS2 boot or PSP layout, preparation records a
-  null-layout observation under the stable `identity-prescreen/v1` profile and
-  build, so a re-import replays it instead of adding a row per release. Any other
-  result leaves inspection to the child. The observation grants no encoding
-  authority; the CAS SHA-256 still binds the bytes.
+- Identity preparation, and reconciliation of a measured identity original that
+  has no observation yet, may apply one pure byte prescreen in the worker process.
+  Its decision samples only the first 32 bytes and 7 bytes at the sector-16
+  volume descriptor and decodes nothing. When those bytes prove that no
+  supervised probe can observe a Nintendo, PS2 boot or PSP layout, the worker
+  records a null-layout observation under the stable `identity-prescreen/v1`
+  profile and build, bound to the original's retained proof, so a re-import or a
+  later reconciliation replays it instead of adding a row per release.
+  Reconciliation reads the sample from CAS before any capture, media slot,
+  staging copy or child, at most once per execution, and journals no attempt,
+  because the observation is no decoder measurement. Its hashing reader does not
+  seek, so it reads through to the sector-16 bytes; a settling reconciliation
+  prescreen then reads the rest, so it reads the whole object once, unbuffered,
+  and requires the retained size and SHA-256, as supervised materialization
+  does; the sample alone would let damage after the sampled bytes settle the
+  original. As at import, `Romd:Media:MaxArtifactBytes` and
+  `Romd:Media:MaxLogicalBytes` don't gate the prescreen: an original over them
+  that the rule settles is verified the same way and settles instead of failing
+  with `LimitExceeded`. Any other result, including an unreadable or damaged object, leaves
+  inspection to the child, whose source materialization refuses a damaged one,
+  as does an original that already has an observation, since a planned
+  inspection then needs the current decoder's measurement. The observation
+  grants no encoding authority; the CAS SHA-256 still binds the bytes.
 - The child decodes and hashes, then returns a small validated result: logical
   hashes and length, encoding profile and decoder build. Decoded bytes never
   stream back to the host. Verification of encoder output always runs in a
@@ -299,7 +314,18 @@ and encoders, so every consumer of it must be bounded together.
 - **`MediaReconciliationPublicationIntegrationTests`:** a prescreened import
   commits no reconciliation work; active subjects are joined; any media-kind
   candidate stages demand under every platform context; overlapping imports of
-  two tracks from one retained CHD both commit and stage demand.
+  two tracks from one retained CHD both commit and stage demand; a legacy
+  cartridge settles `kind-ineligible` on the prescreen with no attempt, media
+  slot or child, and a re-import replays the same observation; a legacy
+  cartridge whose retained object is truncated or corrupted after the sampled
+  bytes records no prescreen row and fails supervised materialization; a
+  foreign observation or subject is refused as a measurement, not replanned.
+- **`RomOriginalMediaInspectionTests` and `MediaReconciliationJobExecutorTests`:**
+  reconciliation's prescreen matches the import observation without capacity,
+  staging, capture or a child, including for an original over the media byte
+  limits; signal-bearing, unreadable, damaged or refused originals,
+  originals with a retained observation and plans that still inspect after the
+  prescreen row keep the supervised inspection in one pass.
 - **Review:** the reconciliation family preserves durable source custody,
   immutable per-build verification, typed output confinement and the operation
   fingerprint's deterministic/transient distinction. Automatic CD conversion
