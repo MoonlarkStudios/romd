@@ -255,12 +255,11 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     private static IReadOnlyList<string> FullDerivationBatch(string firstGame) =>
         [firstGame, .. Enumerable.Range(1, TitleMatchingContract.MaxBatchSize - 1).Select(index => $"Paused Game {index}")];
 
-    private static async Task<int?> LinkedTitleIdAsync(RomdDbContext read, string entryKey) =>
-        await (from entry in read.SourceEntries
-            where entry.EntryKey == entryKey
-            join link in read.TitleSourceLinks on entry.Id equals link.SourceEntryId into links
-            from link in links.DefaultIfEmpty()
-            select (int?)link.TitleId).SingleAsync();
+    private static async Task<int?> LinkedTitleIdAsync(RomdDbContext read, string entryKey)
+    {
+        int entryId = (await read.SourceEntries.SingleAsync(entry => entry.EntryKey == entryKey)).Id;
+        return (await read.TitleSourceLinks.SingleOrDefaultAsync(link => link.SourceEntryId == entryId))?.TitleId;
+    }
 
     /// <summary>
     ///     Starts a replacement ingest on its own connection and returns once it has read
