@@ -1,8 +1,11 @@
+using System.Data.Common;
 using ErrorOr;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Romd.Admin.Application.Catalog.Commands.SetSourceStatus;
+using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Source.Dat;
 using Romd.Admin.Application.Source.Dat.Commands.ApplyDatSourceLifecycle;
 using Romd.Admin.Application.Source.Dat.Commands.IngestDat;
@@ -230,7 +233,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     }
 
     [Fact]
-    public async Task MergeTitles_AbsorbedTitleHasHigherId_LeavesItAvailableWhileWaitingForTheLowerTitle()
+    public async Task MergeTitles_TargetLockIsContended_LeavesTheHigherSourceAvailableAndRefusesWithoutWaiting()
     {
         await using var database = await TestDatabase.CreateAsync();
         await SeedCatalogMutationGraphAsync(database.Context, routed: true);
@@ -239,36 +242,38 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         await using var move = database.CreateReadContext();
         await using var moveTransaction = await move.Database.BeginTransactionAsync(ct);
         (await new TitleRepository(move).LockAsync(101, ct)).ShouldBeTrue();
-        await using var merge = database.CreateReadContext();
+        var pause = new PauseBeforeTitleLock(101);
+        await using var merge = new RomdDbContext(new DbContextOptionsBuilder<RomdDbContext>()
+            .UseNpgsql(database.ConnectionString)
+            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
+            .AddInterceptors(pause)
+            .Options);
         await using var mergeTransaction = await merge.Database.BeginTransactionAsync(ct);
-        int mergePid = await merge.Database.SqlQueryRaw<int>("""SELECT pg_backend_pid() AS "Value" """).SingleAsync(ct);
         var repository = new TitleRepository(merge);
         var target = (await repository.GetAggregateAsync(101, ct)).ShouldNotBeNull();
         var source = (await repository.GetAggregateAsync(202, ct)).ShouldNotBeNull();
 
-        var staged = repository.ApplyMergeStagedAsync(target, source, ct);
+        var staged = repository.TryApplyMergeStagedAsync(target, source, null, ct);
         try
         {
-            await using var observer = database.CreateReadContext();
-            while (!staged.IsCompleted && !await observer.Database.SqlQuery<bool>(
-                       $"SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = {mergePid} AND NOT granted) AS \"Value\"")
-                       .SingleAsync(ct))
-                await Task.Delay(10, ct);
-            staged.IsCompleted.ShouldBeFalse();
-
-            // The move owns the low title and can still take the high title while the merge waits.
+            await Task.WhenAny(pause.Reached.Task, staged).WaitAsync(ct);
+            pause.Reached.Task.IsCompleted.ShouldBeTrue();
+            // Before the merge asks PostgreSQL for the lower title, the move can still take the higher one.
             await move.Database.ExecuteSqlRawAsync(
                 """SELECT 1 FROM romd."Titles" WHERE "Id" = 202 FOR NO KEY UPDATE NOWAIT""", ct);
         }
         finally
         {
-            await moveTransaction.RollbackAsync(CancellationToken.None);
-            await staged;
+            pause.Resume.TrySetResult();
+            var error = await Should.ThrowAsync<Exception>(() => staged);
+            PostgreSqlTransactionConflicts.Classify(error).ShouldBe(TransactionConflict.LockTimeout, error.ToString());
         }
     }
 
-    [Fact]
-    public async Task ApplySourceLifecycle_AnotherSourceHasAnOpenLinkToTheSameTitle_ReturnsBusyAndReleasesTheFence()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplySourceLifecycle_AnotherSourceIsChangingItsLink_ReturnsBusyAndReleasesTheFence(bool biosUnlink)
     {
         await using var database = await TestDatabase.CreateAsync();
         var context = database.Context;
@@ -292,21 +297,26 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         context.TitleSourceLinks.Add(new TitleSourceLinkEntity { SourceEntryId = 31, TitleId = 101, CreatedAt = now });
         await context.SaveChangesAsync();
         context.ChangeTracker.Clear();
+        var store = SourceLocks(database);
+        var review = await store.PreviewAsync(9, "Delete", default);
+        review.Value.StillCovered.ShouldBe(1);
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var ingestContext = database.CreateReadContext();
         var ingest = await StartReplaceIngestPausedInItsGameStreamAsync(
-            ingestContext, release.Task, limit.Token, FullDerivationBatch("Source Title"));
+            ingestContext, release.Task, limit.Token, FullDerivationBatch(biosUnlink ? "Source Game" : "Source Title"),
+            firstGameIsBios: biosUnlink);
+        var lifecycle = new ApplyDatSourceLifecycleCommandHandler(
+            new DatRepository(context, TimeProvider.System), store, new SourceLifecycleStore(context),
+            Substitute.For<ITitleOrphanCleanup>(), RealProjection(database), new LibraryRepository(context),
+            database.Outbox, database.UnitOfWork, NullLogger<ApplyDatSourceLifecycleCommandHandler>.Instance);
+        var command = new ApplyDatSourceLifecycleCommand(9, "Delete", review.Value.ReviewToken);
         try
         {
-            var lifecycle = new ApplyDatSourceLifecycleCommandHandler(
-                new DatRepository(context, TimeProvider.System), SourceLocks(database), new SourceLifecycleStore(context),
-                Substitute.For<ITitleOrphanCleanup>(), RealProjection(database), new LibraryRepository(context),
-                database.Outbox, database.UnitOfWork, NullLogger<ApplyDatSourceLifecycleCommandHandler>.Instance);
             using var atOnce = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
             atOnce.CancelAfter(TimeSpan.FromSeconds(5));
 
-            var result = await lifecycle.HandleAsync(new ApplyDatSourceLifecycleCommand(9, "Delete", "unreviewed"), atOnce.Token);
+            var result = await lifecycle.HandleAsync(command, atOnce.Token);
 
             result.FirstError.Code.ShouldBe("SourceLifecycle.Busy");
             await using var consumer = database.CreateReadContext();
@@ -321,6 +331,43 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         }
 
         (await ingest).IsError.ShouldBeFalse();
+        if (biosUnlink)
+        {
+            (await store.PreviewAsync(9, "Delete", limit.Token)).Value.CatalogOnlyWithoutDefinition.ShouldBe(1);
+            (await lifecycle.HandleAsync(command, limit.Token)).FirstError.Code.ShouldBe("SourceLifecycle.Stale");
+        }
+    }
+
+    private sealed class PauseBeforeTitleLock(int titleId) : DbCommandInterceptor
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
+        {
+            await PauseAsync(command, ct);
+            return result;
+        }
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken ct = default)
+        {
+            await PauseAsync(command, ct);
+            return result;
+        }
+
+        private async Task PauseAsync(DbCommand command, CancellationToken ct)
+        {
+            if (command.CommandText.Contains("romd.\"Titles\"", StringComparison.Ordinal) &&
+                (command.CommandText.Contains("FOR NO KEY UPDATE", StringComparison.Ordinal) ||
+                 command.CommandText.StartsWith("UPDATE", StringComparison.Ordinal)) &&
+                command.Parameters.Cast<DbParameter>().Any(parameter => parameter.Value is int id && id == titleId))
+            {
+                Reached.TrySetResult();
+                await Resume.Task.WaitAsync(ct);
+            }
+        }
     }
 
     [Fact]

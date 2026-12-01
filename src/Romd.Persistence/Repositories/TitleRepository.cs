@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Titles;
 using Romd.Domain.Catalog;
+using Romd.Persistence.Catalog;
 using Romd.Persistence.Entities;
 
 namespace Romd.Persistence.Repositories;
@@ -361,45 +362,41 @@ public sealed partial class TitleRepository
         }
     }
 
-    public async Task ApplyMergeStagedAsync(Title target, Title source, CancellationToken cancellationToken = default)
+    public async Task<bool> TryApplyMergeStagedAsync(
+        Title target, Title source, string? datGroupingEvidence, CancellationToken cancellationToken)
     {
         RequireTransaction();
         await CatalogTopologyFence.AcquireAsync(_context, CatalogTopologyFence.RequestWaitLimit, cancellationToken);
-        // The absorbed source state must still be current. Lock in the same ID order as game
-        // moves, including the exclusive lock that protects new links to the absorbed title.
+        // Game moves lock titles in ID order too. A conflicting writer may itself be waiting on an
+        // ingest, so a merge refuses any conflicting row while holding the topology fence.
         foreach (var snapshot in new[] { source, target }.OrderBy(snapshot => snapshot.Id))
         {
-            if (snapshot.Id == source.Id)
-                await LockAbsorbedTitleAsync(snapshot.Id, cancellationToken);
-            await LockSnapshotAsync(snapshot, cancellationToken);
+            // Use a lock that conflicts with a link insert on the absorbed title, and also on the
+            // survivor when the grouping evidence depends on its complete set of links.
+            bool protectLinks = snapshot.Id == source.Id || datGroupingEvidence is not null;
+            await LockMergeSnapshotAsync(snapshot, protectLinks, cancellationToken);
         }
 
-        await LockAbsorbedLinksAsync(source.Id, cancellationToken);
+        int[] linkedTitles = datGroupingEvidence is null ? [source.Id] : [source.Id, target.Id];
+        await TitleSourceLinkLock.AcquireAsync(_context, linkedTitles, cancellationToken);
+        if (datGroupingEvidence is not null &&
+            !await ValidateDatGroupingAsync(source.Id, target.Id, datGroupingEvidence, cancellationToken))
+            return false;
+
         await ApplyEnrichmentStagedAsync(target, cancellationToken);
+        return true;
     }
 
-    /// <summary>
-    ///     A source link inserted by an open ingest holds a key-share lock on its title. The merge cannot see that
-    ///     link to move it, and deleting the absorbed title would wait for the ingest and then cascade over it.
-    ///     <c>FOR UPDATE</c> admits the merge only once no such insert is open, so every link is committed and
-    ///     moved. <c>NOWAIT</c> because the fence is already held: an ingest keeps its titles locked for its whole
-    ///     game stream, and waiting for it here would queue consumers behind the merge. A held title surfaces as a
-    ///     lock timeout, which the merge answers as a busy catalog.
-    /// </summary>
-    private Task LockAbsorbedTitleAsync(int titleId, CancellationToken cancellationToken) =>
-        _context.Database.ExecuteSqlAsync(
-            $"""SELECT 1 FROM romd."Titles" WHERE "Id" = {titleId} FOR UPDATE NOWAIT""", cancellationToken);
-
-    /// <summary>
-    ///     A BIOS unlink can hold a link row without locking its parent title. Lock the links before reading
-    ///     the assignments so a merge either moves a link that still exists or leaves it to the ingest.
-    /// </summary>
-    private Task LockAbsorbedLinksAsync(int titleId, CancellationToken cancellationToken) =>
-        _context.Database.ExecuteSqlAsync(
-            $"""
-            SELECT 1 FROM romd."TitleSourceLinks" WHERE "TitleId" = {titleId}
-            ORDER BY "SourceEntryId" FOR UPDATE NOWAIT
-            """, cancellationToken);
+    private async Task LockMergeSnapshotAsync(Title title, bool protectLinks, CancellationToken ct)
+    {
+        var matches = protectLinks
+            ? _context.Database.SqlQuery<bool>(
+                $"""SELECT true AS "Value" FROM romd."Titles" WHERE "Id" = {title.Id} AND "Revision" = {title.Revision} FOR UPDATE NOWAIT""")
+            : _context.Database.SqlQuery<bool>(
+                $"""SELECT true AS "Value" FROM romd."Titles" WHERE "Id" = {title.Id} AND "Revision" = {title.Revision} FOR NO KEY UPDATE NOWAIT""");
+        if (!await matches.SingleOrDefaultAsync(ct))
+            throw StaleSnapshot(title.Id);
+    }
 
     public async Task<IReadOnlyList<string>> GetUnlinkedProvidersAsync(int titleId,
         CancellationToken cancellationToken = default) =>
@@ -489,9 +486,11 @@ public sealed partial class TitleRepository
             .ExecuteUpdateAsync(setters => setters.SetProperty(candidate => candidate.Revision,
                 candidate => candidate.Revision), cancellationToken);
         if (matched != 1)
-            throw new PersistenceConflictException(new DbUpdateConcurrencyException(
-                $"Title {title.Id} changed after it was loaded."));
+            throw StaleSnapshot(title.Id);
     }
+
+    private static PersistenceConflictException StaleSnapshot(int titleId) =>
+        new(new DbUpdateConcurrencyException($"Title {titleId} changed after it was loaded."));
 
     private void StageRevision(TitleEntity entity, Title title)
     {

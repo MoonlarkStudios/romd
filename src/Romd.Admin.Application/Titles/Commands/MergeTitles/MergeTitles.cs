@@ -145,7 +145,7 @@ public sealed class MergeTitlesCommandHandler : ICommandHandler<MergeTitlesComma
         catch (Exception error) when (_unitOfWork.ConflictOf(error) is TransactionConflict.LockTimeout)
         {
             // A catalog update outlasted the bounded fence wait, or a concurrent write is holding
-            // the source title or one of its links.
+            // one of the titles or links this merge depends on.
             return CatalogErrors.CatalogBusy(_clock.GetUtcNow().Add(CatalogTopologyBusyException.RetryDelay));
         }
         catch (PersistenceConflictException)
@@ -186,13 +186,8 @@ public sealed class MergeTitlesCommandHandler : ICommandHandler<MergeTitlesComma
         Domain.Catalog.Title source, SystemKeys systemKeys, CancellationToken ct) =>
         _unitOfWork.ExecuteInTransactionAsync<MergeOutcome>(async token =>
         {
-            if (command.DatGroupingEvidence is { } evidence &&
-                !await _mergeStore.ValidateDatGroupingAsync(source.Id, target.Id, evidence, token))
+            if (!await _mergeStore.TryApplyMergeStagedAsync(target, source, command.DatGroupingEvidence, token))
                 return CatalogErrors.DatGroupingChanged();
-
-            // The staged write rejects either snapshot if it changed after loading, before
-            // anything else is staged.
-            await _mergeStore.ApplyMergeStagedAsync(target, source, token);
 
             // 5. Move all games from source to target
             var sourceEntryIds = await _titleSourceAssignments.GetSourceEntryIdsByTitleAsync(command.SourceTitleId, token);

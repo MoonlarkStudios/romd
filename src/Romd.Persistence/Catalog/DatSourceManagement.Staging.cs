@@ -22,17 +22,19 @@ public sealed partial class DatSourceManagement
         return DatSourceLock.TryAcquireAsync(db, sourceId, ct);
     }
 
-    public Task LockAffectedTitlesAsync(int sourceId, CancellationToken ct)
+    public async Task LockAffectedTitlesAsync(int sourceId, CancellationToken ct)
     {
         RequireMutationTransaction();
-        return db.Database.ExecuteSqlInterpolatedAsync($"""
-            SELECT t."Id" FROM romd."Titles" t
+        var titleIds = await db.Database.SqlQuery<int>($"""
+            SELECT t."Id" AS "Value" FROM romd."Titles" t
             WHERE EXISTS (SELECT 1 FROM romd."TitleSourceLinks" l
                 JOIN romd."SourceEntries" e ON e."Id" = l."SourceEntryId"
                 JOIN romd."DatSources" s ON s."CatalogSourceId" = e."CatalogSourceId"
                 WHERE l."TitleId" = t."Id" AND s."Id" = {sourceId})
             ORDER BY t."Id" FOR UPDATE OF t NOWAIT
-            """, ct);
+            """).ToArrayAsync(ct);
+        // Coverage and ownership can depend on links from every source attached to a title.
+        await TitleSourceLinkLock.AcquireAsync(db, titleIds, ct);
     }
 
     public async Task<IReadOnlyList<int>> ReadVersionIdsAsync(int sourceId, CancellationToken ct)

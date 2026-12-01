@@ -6,11 +6,8 @@ namespace Romd.Persistence.Repositories;
 
 public sealed partial class TitleRepository
 {
-    public async Task<bool> ValidateDatGroupingAsync(int sourceTitleId, int targetTitleId, string evidence, CancellationToken cancellationToken)
+    private async Task<bool> ValidateDatGroupingAsync(int sourceTitleId, int targetTitleId, string evidence, CancellationToken cancellationToken)
     {
-        RequireTransaction();
-        await CatalogTopologyFence.AcquireAsync(_context, cancellationToken);
-
         var reader = new DatTitleGroupingReader(_context);
         var source = (await reader.ReadAsync(sourceTitleId, cancellationToken))?.Suggestion;
         if (source?.ParentTitleId == targetTitleId && source.Fingerprint == evidence)

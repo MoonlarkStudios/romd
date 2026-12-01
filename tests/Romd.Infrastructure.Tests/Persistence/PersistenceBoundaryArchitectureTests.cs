@@ -140,7 +140,7 @@ public sealed class PersistenceBoundaryArchitectureTests
         // One parameterized try-lock (key 145) shared by subscription, source lifecycle and source status writers.
         Sql(Persistence + "DatSourceLock.cs", "DatSourceLock", "TryAcquireAsync", "SqlQuery"),
         // Freeze reviewed personal state and FK additions without waiting under the topology fence.
-        Sql(Persistence + "Catalog/DatSourceManagement.Staging.cs", "DatSourceManagement", "LockAffectedTitlesAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Catalog/DatSourceManagement.Staging.cs", "DatSourceManagement", "LockAffectedTitlesAsync", "SqlQuery"),
         // Serializes reviewed reference updates with other checks and applies.
         Sql(Persistence + "ReferenceData/ReferenceCatalogService.cs", "ReferenceCatalogService", "LockAsync", "ExecuteSqlRawAsync"),
         Sql(
@@ -162,10 +162,10 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireWithinAsync", "ExecuteSqlAsync", 2),
         // Parameterized collection row lock serializes item mutations before membership is read.
         Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "LockForItemMutationStagedAsync", "SqlQuery"),
-        // Parameterized row lock on the title a merge absorbs, so no open ingest's link to it is deleted with it.
-        Sql(Persistence + "Repositories/TitleRepository.cs", "TitleRepository", "LockAbsorbedTitleAsync", "ExecuteSqlAsync"),
-        // Lock existing links before merge reads them so an open BIOS unlink cannot be undone.
-        Sql(Persistence + "Repositories/TitleRepository.cs", "TitleRepository", "LockAbsorbedLinksAsync", "ExecuteSqlAsync"),
+        // Lock mode depends on which titles need protection against FK inserts.
+        Sql(Persistence + "Repositories/TitleRepository.cs", "TitleRepository", "LockMergeSnapshotAsync", "SqlQuery", 2),
+        // Merge and lifecycle apply lock existing links so an open BIOS unlink cannot invalidate their reads.
+        Sql(Persistence + "Catalog/TitleSourceLinkLock.cs", "TitleSourceLinkLock", "AcquireAsync", "ExecuteSqlAsync"),
         // Parameterized visible-job root lock revalidates cancellation under the caller's transaction.
         Sql(Persistence + "Repositories/JobCancellationStore.cs", "JobCancellationStore", "LockVisibleForCancellationStagedAsync", "SqlQuery"),
         // Set-based matching against the existing per-job selections avoids a second folder history.
