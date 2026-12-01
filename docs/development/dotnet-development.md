@@ -240,7 +240,8 @@ representation references that media fact reads filter on. The
 only: trust checks build the identity fingerprint only when they compare it, and
 requirement facts build a batch's fingerprints in one call. The additive
 `20261201195234_ImportSourceIndex` migration adds the worker's path-import source
-index: one entry per source file and one row per member with the ROM it produced.
+index. Each source entry records its size, modification time, device, inode, and
+change time. Each member records the ROM it produced.
 Current readiness is version 103.
 The SQL resources executed by the baseline are immutable and SHA-256 pinned by
 `FreshMediaBaselineResourceTests`;

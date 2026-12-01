@@ -7,8 +7,8 @@ namespace Romd.Persistence.Entities;
 /// <summary>
 ///     The version of one path-import source file that the worker last ingested completely. Every
 ///     fingerprint column is required: a file without a full fingerprint is never recorded.
-///     <see cref="Inode" /> holds the unsigned inode number's bits. <see cref="JobId" /> names the import
-///     that wrote the row and is not a foreign key, so the entry outlives its job.
+///     <see cref="Device" /> and <see cref="Inode" /> hold the unsigned filesystem identifiers' bits.
+///     <see cref="JobId" /> names the import that wrote the row without a foreign key, so the entry outlives its job.
 /// </summary>
 internal sealed class ImportSourceEntryEntity
 {
@@ -16,6 +16,7 @@ internal sealed class ImportSourceEntryEntity
     public string RelativePath { get; set; } = null!;
     public long SizeBytes { get; set; }
     public long LastWriteTicks { get; set; }
+    public long Device { get; set; }
     public long Inode { get; set; }
     public long ChangeTimeNanoseconds { get; set; }
 

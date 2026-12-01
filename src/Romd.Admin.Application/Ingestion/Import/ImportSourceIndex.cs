@@ -31,38 +31,40 @@ public readonly record struct ImportSourcePathKey
 }
 
 /// <summary>
-///     The version of a source file the index compares: size, modification time, inode and change time.
+///     The version of a source file the index compares: size, modification time, device and inode, and change time.
 ///     <see cref="From" /> is the only way to make one, and it makes none for a file whose metadata cannot
 ///     prove it unchanged, so such a file is never recorded and never matches.
 /// </summary>
 public sealed record ImportSourceFingerprint
 {
-    private ImportSourceFingerprint(long sizeBytes, DateTime lastWriteTimeUtc, ulong inode, long changeTimeNanoseconds)
+    private ImportSourceFingerprint(long sizeBytes, DateTime lastWriteTimeUtc, ulong device, ulong inode, long changeTimeNanoseconds)
     {
         SizeBytes = sizeBytes;
         LastWriteTimeUtc = lastWriteTimeUtc;
+        Device = device;
         Inode = inode;
         ChangeTimeNanoseconds = changeTimeNanoseconds;
     }
 
     public long SizeBytes { get; }
     public DateTime LastWriteTimeUtc { get; }
+    public ulong Device { get; }
     public ulong Inode { get; }
     public long ChangeTimeNanoseconds { get; }
 
     /// <summary>
-    ///     The fingerprint of a measured file, or null when the platform reported no inode or no change time,
-    ///     or when <paramref name="inodesAreStable" /> is false. Pass true only when the import folder was
+    ///     The fingerprint of a measured file, or null when the platform reported no device, inode or change
+    ///     time, or when <paramref name="inodesAreStable" /> is false. Pass true only when the import folder was
     ///     measured and its filesystem keeps inode numbers: SMB, FUSE, WebDAV, FAT and exFAT mounts report an
     ///     inode for every file but can give an unchanged file a new one.
     /// </summary>
     public static ImportSourceFingerprint? From(
-        long sizeBytes, DateTime lastWriteTimeUtc, ulong? inode, long? changeTimeNanoseconds, bool inodesAreStable)
+        long sizeBytes, DateTime lastWriteTimeUtc, ulong? device, ulong? inode, long? changeTimeNanoseconds, bool inodesAreStable)
     {
         if (lastWriteTimeUtc.Kind != DateTimeKind.Utc)
             throw new ArgumentException("A source file's modification time is compared in UTC.", nameof(lastWriteTimeUtc));
-        return inodesAreStable && inode is { } knownInode && changeTimeNanoseconds is { } knownChangeTime
-            ? new(sizeBytes, lastWriteTimeUtc, knownInode, knownChangeTime)
+        return inodesAreStable && device is { } knownDevice && inode is { } knownInode && changeTimeNanoseconds is { } knownChangeTime
+            ? new(sizeBytes, lastWriteTimeUtc, knownDevice, knownInode, knownChangeTime)
             : null;
     }
 }

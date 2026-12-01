@@ -60,6 +60,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     [Theory]
     [InlineData("size")]
     [InlineData("mtime")]
+    [InlineData("device")]
     [InlineData("inode")]
     [InlineData("ctime")]
     public async Task FindUnchangedAsync_AnyFingerprintPartDiffers_SourceIsAbsent(string part)
@@ -73,6 +74,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             "size" => Fingerprint(sizeBytes: Recorded.SizeBytes + 1),
             // The smallest step the index stores: one 100 ns tick, and one nanosecond.
             "mtime" => Fingerprint(lastWriteTicks: 1),
+            "device" => Fingerprint(device: Recorded.Device + 1),
             "inode" => Fingerprint(inode: Recorded.Inode + 1),
             _ => Fingerprint(changeTime: Recorded.ChangeTimeNanoseconds + 1)
         };
@@ -82,17 +84,22 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     }
 
     [Fact]
-    public async Task FindUnchangedAsync_InodeAboveSignedRange_MatchesOnlyThatInode()
+    public async Task FindUnchangedAsync_DeviceAndInodeAboveSignedRange_MatchesOnlyExactIdentifiers()
     {
         await using var db = _database.CreateContext();
         await SeedRomsAsync(db, 1);
         var index = new ImportSourceIndex(db);
-        await index.RecordAsync(FirstJob, [Loose("loose.sfc", Fingerprint(inode: ulong.MaxValue), 1)], default);
+        var recorded = Fingerprint(device: ulong.MaxValue - 1, inode: ulong.MaxValue);
+        await index.RecordAsync(FirstJob, [Loose("loose.sfc", recorded, 1)], default);
 
-        (await index.FindUnchangedAsync([new("/imports/loose.sfc", Fingerprint(inode: ulong.MaxValue))], default)).Count.ShouldBe(1);
-        (await index.FindUnchangedAsync([new("/imports/loose.sfc", Fingerprint(inode: ulong.MaxValue - 1))], default))
+        (await index.FindUnchangedAsync([new("/imports/loose.sfc", recorded)], default)).Count.ShouldBe(1);
+        (await index.FindUnchangedAsync(
+            [new("/imports/loose.sfc", Fingerprint(device: ulong.MaxValue, inode: ulong.MaxValue))], default)).ShouldBeEmpty();
+        (await index.FindUnchangedAsync(
+            [new("/imports/loose.sfc", Fingerprint(device: ulong.MaxValue - 1, inode: ulong.MaxValue - 1))], default))
             .ShouldBeEmpty();
-        (await index.FindUnchangedAsync([new("/imports/loose.sfc", Fingerprint(inode: long.MaxValue))], default))
+        (await index.FindUnchangedAsync(
+            [new("/imports/loose.sfc", Fingerprint(device: ulong.MaxValue - 1, inode: long.MaxValue))], default))
             .ShouldBeEmpty();
     }
 
@@ -208,7 +215,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             Archive("pack.zip", Recorded, false, ("pack/a.sfc", 1), ("pack/b.sfc", 2), ("pack/c.sfc", 3)),
             Loose("untouched.sfc", Recorded, 4)
         ], default);
-        var rewritten = Fingerprint(sizeBytes: 8192, changeTime: Recorded.ChangeTimeNanoseconds + 5);
+        var rewritten = Fingerprint(sizeBytes: 8192, device: 18, changeTime: Recorded.ChangeTimeNanoseconds + 5);
 
         await index.RecordAsync(SecondJob,
             [new("/imports/pack.zip", "moved/pack.zip", rewritten, [new("pack/b.sfc", 4), new("pack/d.sfc", 2)], TrackingApplied: true)],
@@ -396,10 +403,11 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(commands)));
         await SeedRomsAsync(db, 3);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO romd."ImportSourceEntries" ("PathKey", "RelativePath", "SizeBytes", "LastWriteTicks", "Inode",
+            INSERT INTO romd."ImportSourceEntries" ("PathKey", "RelativePath", "SizeBytes", "LastWriteTicks", "Device", "Inode",
                 "ChangeTimeNanoseconds", "MemberCount", "TrackingApplied", "JobId")
             SELECT sha256(convert_to('/imports/game-' || n || '.sfc', 'UTF8')), 'imports/game-' || n || '.sfc',
-                {Recorded.SizeBytes}, {Recorded.LastWriteTimeUtc.Ticks}, n, {Recorded.ChangeTimeNanoseconds}, 1, TRUE, {FirstJob}
+                {Recorded.SizeBytes}, {Recorded.LastWriteTimeUtc.Ticks}, {checked((long)Recorded.Device)}, n,
+                {Recorded.ChangeTimeNanoseconds}, 1, TRUE, {FirstJob}
             FROM generate_series(1, {entries}) AS n;
             INSERT INTO romd."ImportSourceEntryRoms" ("PathKey", "MemberIndex", "MemberPath", "RomId")
             SELECT sha256(convert_to('/imports/game-' || n || '.sfc', 'UTF8')), 0, '', 1 + n % 3 FROM generate_series(1, {entries}) AS n;
@@ -443,8 +451,8 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             WHERE table_schema = 'romd' AND table_name LIKE 'ImportSource%' AND is_nullable = 'NO' ORDER BY 1
             """).ToArrayAsync()).ShouldBe(
         [
-            "ImportSourceEntries.ChangeTimeNanoseconds", "ImportSourceEntries.Inode", "ImportSourceEntries.JobId",
-            "ImportSourceEntries.LastWriteTicks", "ImportSourceEntries.MemberCount", "ImportSourceEntries.PathKey",
+            "ImportSourceEntries.ChangeTimeNanoseconds", "ImportSourceEntries.Device", "ImportSourceEntries.Inode",
+            "ImportSourceEntries.JobId", "ImportSourceEntries.LastWriteTicks", "ImportSourceEntries.MemberCount", "ImportSourceEntries.PathKey",
             "ImportSourceEntries.RelativePath", "ImportSourceEntries.SizeBytes", "ImportSourceEntries.TrackingApplied",
             "ImportSourceEntryRoms.MemberIndex", "ImportSourceEntryRoms.MemberPath", "ImportSourceEntryRoms.PathKey",
             "ImportSourceEntryRoms.RomId"
@@ -493,8 +501,8 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     }
 
     private static ImportSourceFingerprint Fingerprint(
-        long sizeBytes = 4096, long lastWriteTicks = 0, ulong inode = 9001, long changeTime = 1_796_026_500_123_456_789) =>
-        ImportSourceFingerprint.From(sizeBytes, LastWrite.AddTicks(lastWriteTicks), inode, changeTime, inodesAreStable: true)
+        long sizeBytes = 4096, long lastWriteTicks = 0, ulong device = 17, ulong inode = 9001, long changeTime = 1_796_026_500_123_456_789) =>
+        ImportSourceFingerprint.From(sizeBytes, LastWrite.AddTicks(lastWriteTicks), device, inode, changeTime, inodesAreStable: true)
             .ShouldNotBeNull();
 
     private static ImportSourceRecord Loose(string name, ImportSourceFingerprint fingerprint, int romId) =>

@@ -20,6 +20,7 @@ namespace Romd.Persistence.Migrations
                     RelativePath = table.Column<string>(type: "text", nullable: false),
                     SizeBytes = table.Column<long>(type: "bigint", nullable: false),
                     LastWriteTicks = table.Column<long>(type: "bigint", nullable: false),
+                    Device = table.Column<long>(type: "bigint", nullable: false),
                     Inode = table.Column<long>(type: "bigint", nullable: false),
                     ChangeTimeNanoseconds = table.Column<long>(type: "bigint", nullable: false),
                     MemberCount = table.Column<int>(type: "integer", nullable: false),

@@ -2244,6 +2244,9 @@ namespace Romd.Persistence.Migrations
                     b.Property<long>("ChangeTimeNanoseconds")
                         .HasColumnType("bigint");
 
+                    b.Property<long>("Device")
+                        .HasColumnType("bigint");
+
                     b.Property<long>("Inode")
                         .HasColumnType("bigint");
 

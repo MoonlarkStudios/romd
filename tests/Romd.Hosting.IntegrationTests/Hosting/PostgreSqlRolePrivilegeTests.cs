@@ -306,7 +306,7 @@ public sealed class PostgreSqlRolePrivilegeTests
             FROM generate_series(1,2) n;
             SET session_replication_role = DEFAULT;
             """);
-        var fingerprint = ImportSourceFingerprint.From(1, DateTime.UnixEpoch.AddDays(1), 7, 9, inodesAreStable: true).ShouldNotBeNull();
+        var fingerprint = ImportSourceFingerprint.From(1, DateTime.UnixEpoch.AddDays(1), 17, 7, 9, inodesAreStable: true).ShouldNotBeNull();
         ImportSourceProbe[] probes = [new("/imports/pack.zip", fingerprint), new("/imports/loose.sfc", fingerprint)];
         await using var worker = RuntimeContext(postgres.WorkerConnectionString);
         var index = new ImportSourceIndex(worker);

@@ -51,31 +51,34 @@ public sealed class ImportSourceIndexValueTests
     [Fact]
     public void From_EveryPartReportedOnAFilesystemThatKeepsInodes_KeepsThemExactly()
     {
-        var fingerprint = ImportSourceFingerprint.From(4096, LastWrite, ulong.MaxValue, 1_796_026_500_123_456_789, inodesAreStable: true)
+        var fingerprint = ImportSourceFingerprint.From(
+                4096, LastWrite, ulong.MaxValue - 1, ulong.MaxValue, 1_796_026_500_123_456_789, inodesAreStable: true)
             .ShouldNotBeNull();
 
-        (fingerprint.SizeBytes, fingerprint.LastWriteTimeUtc, fingerprint.Inode, fingerprint.ChangeTimeNanoseconds)
-            .ShouldBe((4096, LastWrite, ulong.MaxValue, 1_796_026_500_123_456_789));
-        fingerprint.ShouldBe(ImportSourceFingerprint.From(4096, LastWrite, ulong.MaxValue, 1_796_026_500_123_456_789, inodesAreStable: true));
+        (fingerprint.SizeBytes, fingerprint.LastWriteTimeUtc, fingerprint.Device, fingerprint.Inode, fingerprint.ChangeTimeNanoseconds)
+            .ShouldBe((4096, LastWrite, ulong.MaxValue - 1, ulong.MaxValue, 1_796_026_500_123_456_789));
+        fingerprint.ShouldBe(ImportSourceFingerprint.From(
+            4096, LastWrite, ulong.MaxValue - 1, ulong.MaxValue, 1_796_026_500_123_456_789, inodesAreStable: true));
     }
 
     [Theory]
-    [InlineData(null, 1L)]
-    [InlineData(1UL, null)]
-    [InlineData(null, null)]
-    public void From_InodeOrChangeTimeNotReported_HasNoFingerprint(ulong? inode, long? changeTimeNanoseconds) =>
-        ImportSourceFingerprint.From(4096, LastWrite, inode, changeTimeNanoseconds, inodesAreStable: true).ShouldBeNull();
+    [InlineData(null, 1UL, 1L)]
+    [InlineData(1UL, null, 1L)]
+    [InlineData(1UL, 1UL, null)]
+    [InlineData(null, null, null)]
+    public void From_DeviceInodeOrChangeTimeNotReported_HasNoFingerprint(ulong? device, ulong? inode, long? changeTimeNanoseconds) =>
+        ImportSourceFingerprint.From(4096, LastWrite, device, inode, changeTimeNanoseconds, inodesAreStable: true).ShouldBeNull();
 
     [Fact]
     public void From_FilesystemThatDoesNotKeepInodes_HasNoFingerprintThoughEveryPartIsReported() =>
-        ImportSourceFingerprint.From(4096, LastWrite, 9001, 1_796_026_500_123_456_789, inodesAreStable: false).ShouldBeNull();
+        ImportSourceFingerprint.From(4096, LastWrite, 17, 9001, 1_796_026_500_123_456_789, inodesAreStable: false).ShouldBeNull();
 
     [Theory]
     [InlineData(DateTimeKind.Local)]
     [InlineData(DateTimeKind.Unspecified)]
     public void From_ModificationTimeNotInUtc_IsRejected(DateTimeKind kind) =>
         Should.Throw<ArgumentException>(() => ImportSourceFingerprint.From(
-            4096, DateTime.SpecifyKind(LastWrite, kind), 9001, 1_796_026_500_123_456_789, inodesAreStable: true));
+            4096, DateTime.SpecifyKind(LastWrite, kind), 17, 9001, 1_796_026_500_123_456_789, inodesAreStable: true));
 
     [Fact]
     public void Fingerprint_HasNoPublicConstructor() =>

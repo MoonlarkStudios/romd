@@ -38,6 +38,7 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                     entry.PathKey,
                     entry.SizeBytes,
                     entry.LastWriteTicks,
+                    entry.Device,
                     entry.Inode,
                     entry.ChangeTimeNanoseconds,
                     entry.MemberCount,
@@ -58,7 +59,8 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                 if (entries.TryGetValue(key, out var indexed)
                     && indexed.Entry.SizeBytes == fingerprint.SizeBytes
                     && indexed.Entry.LastWriteTicks == fingerprint.LastWriteTimeUtc.Ticks
-                    && indexed.Entry.Inode == StoredInode(fingerprint.Inode)
+                    && indexed.Entry.Device == StoredFileIdentity(fingerprint.Device)
+                    && indexed.Entry.Inode == StoredFileIdentity(fingerprint.Inode)
                     && indexed.Entry.ChangeTimeNanoseconds == fingerprint.ChangeTimeNanoseconds
                     // A deleted ROM takes its rows with it, so fewer rows than the count means a recorded ROM is gone.
                     && indexed.Members.Length == indexed.Entry.MemberCount)
@@ -87,7 +89,8 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             var relativePaths = batch.Select(source => source.Source.RelativePath).ToArray();
             var sizes = batch.Select(source => source.Source.Fingerprint.SizeBytes).ToArray();
             var lastWrites = batch.Select(source => source.Source.Fingerprint.LastWriteTimeUtc.Ticks).ToArray();
-            var inodes = batch.Select(source => StoredInode(source.Source.Fingerprint.Inode)).ToArray();
+            var devices = batch.Select(source => StoredFileIdentity(source.Source.Fingerprint.Device)).ToArray();
+            var inodes = batch.Select(source => StoredFileIdentity(source.Source.Fingerprint.Inode)).ToArray();
             var changeTimes = batch.Select(source => source.Source.Fingerprint.ChangeTimeNanoseconds).ToArray();
             var memberCounts = batch.Select(source => source.Members.Length).ToArray();
             var tracking = batch.Select(source => source.Source.TrackingApplied).ToArray();
@@ -102,16 +105,16 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             // imports that record one source take turns, so the statements after it see the earlier
             // import's rows and replace them.
             await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO romd."ImportSourceEntries" ("PathKey", "RelativePath", "SizeBytes", "LastWriteTicks", "Inode",
+                INSERT INTO romd."ImportSourceEntries" ("PathKey", "RelativePath", "SizeBytes", "LastWriteTicks", "Device", "Inode",
                     "ChangeTimeNanoseconds", "MemberCount", "TrackingApplied", "JobId")
-                SELECT path_key, relative_path, size_bytes, last_write_ticks, inode, change_time, member_count,
+                SELECT path_key, relative_path, size_bytes, last_write_ticks, device, inode, change_time, member_count,
                     tracking_applied, {jobId}
-                FROM unnest({keys}, {relativePaths}, {sizes}, {lastWrites}, {inodes}, {changeTimes}, {memberCounts}, {tracking})
-                    AS source(path_key, relative_path, size_bytes, last_write_ticks, inode, change_time, member_count, tracking_applied)
+                FROM unnest({keys}, {relativePaths}, {sizes}, {lastWrites}, {devices}, {inodes}, {changeTimes}, {memberCounts}, {tracking})
+                    AS source(path_key, relative_path, size_bytes, last_write_ticks, device, inode, change_time, member_count, tracking_applied)
                 ORDER BY path_key
                 ON CONFLICT ("PathKey") DO UPDATE SET
                     "RelativePath" = EXCLUDED."RelativePath", "SizeBytes" = EXCLUDED."SizeBytes",
-                    "LastWriteTicks" = EXCLUDED."LastWriteTicks", "Inode" = EXCLUDED."Inode",
+                    "LastWriteTicks" = EXCLUDED."LastWriteTicks", "Device" = EXCLUDED."Device", "Inode" = EXCLUDED."Inode",
                     "ChangeTimeNanoseconds" = EXCLUDED."ChangeTimeNanoseconds", "MemberCount" = EXCLUDED."MemberCount",
                     "TrackingApplied" = EXCLUDED."TrackingApplied", "JobId" = EXCLUDED."JobId"
                 """, ct);
@@ -181,6 +184,6 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             yield return batch.ToArray();
     }
 
-    // PostgreSQL has no unsigned 64-bit integer; the inode's bits are stored and compared as a signed one.
-    private static long StoredInode(ulong inode) => unchecked((long)inode);
+    // PostgreSQL bigint stores the unsigned device and inode numbers' bits as signed integers.
+    private static long StoredFileIdentity(ulong value) => unchecked((long)value);
 }
