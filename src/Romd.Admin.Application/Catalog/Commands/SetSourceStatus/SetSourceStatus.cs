@@ -138,6 +138,7 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
                     return new SourceStatusResult(command.Status, Changed: false);
                 }
 
+                current = locked;
                 await _catalogProjection.RefreshCatalogSourcePayloadAsync(catalogSourceId, token);
                 await _sourceLifecycle.PreserveOwnedTitleIdentitiesAsync(catalogSourceId, token);
                 await _sourceLifecycle.SetStatusAsync(catalogSourceId, command.Status, token);

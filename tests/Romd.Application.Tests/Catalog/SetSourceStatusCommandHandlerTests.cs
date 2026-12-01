@@ -1,4 +1,5 @@
 using ErrorOr;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -233,6 +234,20 @@ public sealed class SetSourceStatusCommandHandlerTests
     }
 
     [Fact]
+    public async Task HandleAsync_StatusChangedBeforeTheLocks_LogsTheStatusReadUnderThem()
+    {
+        SetupExistingDat(currentStatus: CatalogSourceStatus.Active);
+        _sourceLifecycle.GetStatusAsync(CatalogSourceId, Arg.Any<CancellationToken>())
+            .Returns(CatalogSourceStatus.Active, CatalogSourceStatus.Discontinued);
+        var logger = new RecordingLogger();
+
+        var result = await CreateHandler(logger).HandleAsync(Command(CatalogSourceStatus.Disabled));
+
+        result.Value.Changed.ShouldBeTrue();
+        logger.Messages.ShouldContain(message => message.Contains("status Discontinued -> Disabled"));
+    }
+
+    [Fact]
     public async Task HandleAsync_StatusWriteThrows_ReturnsDatabaseFailedWithoutCommit()
     {
         SetupExistingDat(currentStatus: CatalogSourceStatus.Active);
@@ -262,7 +277,7 @@ public sealed class SetSourceStatusCommandHandlerTests
         _sourceLocks.TryLockSourceAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
     }
 
-    private SetSourceStatusCommandHandler CreateHandler() =>
+    private SetSourceStatusCommandHandler CreateHandler(ILogger<SetSourceStatusCommandHandler>? logger = null) =>
         new(
             _datRepository,
             _sourceLifecycle,
@@ -271,5 +286,17 @@ public sealed class SetSourceStatusCommandHandlerTests
             _libraryRepository,
             _outbox,
             _unitOfWork,
-            NullLogger<SetSourceStatusCommandHandler>.Instance);
+            logger ?? NullLogger<SetSourceStatusCommandHandler>.Instance);
+
+    private sealed class RecordingLogger : ILogger<SetSourceStatusCommandHandler>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
+    }
 }
