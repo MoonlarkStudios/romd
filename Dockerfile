@@ -356,6 +356,9 @@ USER $APP_UID
 ENTRYPOINT ["dotnet", "romd-worker.dll"]
 
 FROM nginx:1.30.7-alpine-slim@sha256:b6c9aa217a1a855d53b0fb502a9a19f356404584e0bd1fc3d62a989e8dfcb6ca AS romd-player
+# The pinned base predates Alpine's fixes for CVE-2026-124709 (OpenSSL) and CVE-2026-140044
+# (busybox), and no official nginx build has them yet. Drop this once a refreshed pin does.
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client libssl3 libcrypto3
 ARG ROMD_SOURCE_REVISION=development
 ARG ROMD_RELEASE_TAG=development
 LABEL org.opencontainers.image.revision=$ROMD_SOURCE_REVISION org.opencontainers.image.version=$ROMD_RELEASE_TAG \
