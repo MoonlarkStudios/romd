@@ -4,6 +4,7 @@ using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Catalog.Commands.SetSourceStatus;
+using Romd.Admin.Application.Catalog.Sources;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
 using Romd.Admin.Application.Libraries;
@@ -28,6 +29,7 @@ public sealed class SetSourceStatusCommandHandlerTests
 
     private readonly IDatRepository _datRepository = Substitute.For<IDatRepository>();
     private readonly ISourceLifecycle _sourceLifecycle = Substitute.For<ISourceLifecycle>();
+    private readonly IDatSourceLifecycleStore _sourceLocks = Substitute.For<IDatSourceLifecycleStore>();
     private readonly ICatalogProjectionService _catalogProjection = Substitute.For<ICatalogProjectionService>();
     private readonly ILibraryRepository _libraryRepository = Substitute.For<ILibraryRepository>();
     private readonly IAdminEventOutbox _outbox = Substitute.For<IAdminEventOutbox>();
@@ -169,6 +171,37 @@ public sealed class SetSourceStatusCommandHandlerTests
     }
 
     [Fact]
+    public async Task HandleAsync_StatusChanged_TakesTheSourceLockBeforeTheFence()
+    {
+        SetupExistingDat(currentStatus: CatalogSourceStatus.Active);
+
+        await CreateHandler().HandleAsync(Command(CatalogSourceStatus.Disabled));
+
+        Received.InOrder(() =>
+        {
+            _ = _sourceLocks.TryLockSourceAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+            _ = _datRepository.AcquireMutationWriteLockAsync(DatId, Arg.Any<CancellationToken>());
+        });
+    }
+
+    [Fact]
+    public async Task HandleAsync_SourceLockHeld_ReturnsBusyWithoutTheFenceOrCommit()
+    {
+        SetupExistingDat(currentStatus: CatalogSourceStatus.Active);
+        _sourceLocks.TryLockSourceAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await CreateHandler().HandleAsync(Command(CatalogSourceStatus.Disabled));
+
+        result.IsError.ShouldBeTrue();
+        result.FirstError.Type.ShouldBe(ErrorType.Conflict);
+        result.FirstError.Code.ShouldBe("SourceLifecycle.Busy");
+        await _datRepository.DidNotReceiveWithAnyArgs().AcquireMutationWriteLockAsync(default);
+        await _sourceLifecycle.DidNotReceiveWithAnyArgs().SetStatusAsync(default, default);
+        await _outbox.DidNotReceive().EnqueueAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _transaction.DidNotReceive().CommitAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task HandleAsync_StatusWriteThrows_ReturnsDatabaseFailedWithoutCommit()
     {
         SetupExistingDat(currentStatus: CatalogSourceStatus.Active);
@@ -195,12 +228,14 @@ public sealed class SetSourceStatusCommandHandlerTests
         _sourceLifecycle.GetStatusAsync(CatalogSourceId, Arg.Any<CancellationToken>())
             .Returns(currentStatus);
         _unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(_transaction);
+        _sourceLocks.TryLockSourceAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
     }
 
     private SetSourceStatusCommandHandler CreateHandler() =>
         new(
             _datRepository,
             _sourceLifecycle,
+            _sourceLocks,
             _catalogProjection,
             _libraryRepository,
             _outbox,
