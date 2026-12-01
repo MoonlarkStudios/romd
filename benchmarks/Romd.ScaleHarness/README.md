@@ -32,12 +32,14 @@ the rebuild a one-title merge triggers. Each case records:
 
 - rows inserted, updated and deleted in `CatalogReleases`, its five child tables
   and `CatalogCdLayoutBindings`, as `pg_stat_user_tables` deltas;
-- WAL bytes (`pg_current_wal_lsn` delta), commands and SQL statements;
+- WAL bytes (`pg_current_wal_lsn` delta), checkpoints started inside the case,
+  commands and SQL statements;
 - how long the rebuild waited for the catalog topology fence and how long it held
   it, from the acquire returning to the commit returning, split into phases that
   sum to the hold;
 - stored CD representations with no `CatalogCdLayoutBindings` row, before and
-  after the rebuild;
+  after the rebuild, and the same count through
+  `CurrentCatalogCdLayoutBindings`;
 - a looping shared fence acquire with the 10-second request wait limit: attempts,
   refusals and the longest wait.
 
@@ -48,9 +50,16 @@ mise exec -- dotnet run -c Release --project benchmarks/Romd.ScaleHarness -- \
 
 Use `--scale 100k` for the larger platform. `rebuildConnection` is a task-owned,
 disposable PostgreSQL 18 server, as for the preview below, and its role must be
-allowed to `CHECKPOINT`. The scenario drops and regenerates
-`romd_scale_<scale>_rebuild` on every run, because a first build can only be
-measured against a platform with no projection.
+allowed to `VACUUM` the database and to `CHECKPOINT`. The scenario drops and
+regenerates `romd_scale_<scale>_rebuild` on every run, because a first build can
+only be measured against a platform with no projection.
+
+Start that server with checkpoints out of the way, for example
+`postgres -c max_wal_size=16GB -c checkpoint_timeout=1h`. A first build at 100k
+writes about half a gigabyte of WAL, which crosses the stock 1 GB
+`max_wal_size` trigger partway through, and every page touched after a
+checkpoint is logged in full again. Each case reports the checkpoints that
+started inside it; a WAL figure is only comparable when that count is zero.
 
 The fixture is its own shape, not the admin or preview one. The scale is the
 number of releases on the one platform: every title is one release, asserted by
@@ -60,8 +69,10 @@ CUE) and a CUE plus one BIN. The scenario publishes their bindings through
 `CatalogCdLayoutStore` after the first build and again before each later case,
 outside the measurement. No ROM is owned, so the payload refresh does its
 empty-case work. The merge case moves the last title's source entry and release
-onto the title before it and deletes it, as `MergeTitles` does, then measures
-the rebuild.
+onto the title before it and deletes it, then measures the rebuild. It replays
+those writes by hand instead of running the handler, so keep
+`CatalogRebuildScenario.MergeLastTitleAsync` in step with
+`src/Romd.Admin.Application/Titles/Commands/MergeTitles/MergeTitles.cs`.
 
 Reading the numbers:
 
@@ -74,8 +85,14 @@ Reading the numbers:
   building. Commands after the disc proposals are the flush and the payload
   refresh.
 - Table counters are read after `pg_stat_force_next_flush()` on the writing
-  connection, so they are complete. WAL is server-wide and each case starts after
-  a `CHECKPOINT`, so it includes first-touch full-page images.
+  connection, so they are complete.
+- WAL is server-wide. Before each case, outside the measurement, the scenario
+  runs `VACUUM (ANALYZE)` on the whole database and then `CHECKPOINT`. With
+  nothing left for autovacuum to do, it cannot write WAL inside the case, and
+  every case pays the same first-touch full-page images.
+- A statement is counted at each terminator outside a quoted literal or
+  identifier, a dollar-quoted body or a comment, so a hand-written
+  multi-statement command counts the same on one line or many.
 - The probe is the acquire a Play Later or play-session write makes
   (`CatalogTopologyFence.AcquireSharedAsync`), not a complete Play Later write.
 - One iteration per case on a synthetic platform is a before/after comparison on
@@ -85,7 +102,9 @@ Reading the numbers:
 representations with no binding. It reads three tables and can be run as-is
 against a real database. A rebuild leaves every CD representation on its
 platform in that count today; whether anything else can leave one unbound has
-not been checked.
+not been checked. `CdRepresentationsWithoutCurrentBindingSql` is the same count
+through the current view, which hides a binding that no longer matches its file
+or release. It is higher by the representations whose only bindings are stale.
 
 ## Library configuration preview
 

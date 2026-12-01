@@ -33,6 +33,16 @@ public sealed class CatalogRebuildScenario : IScenario
           AND NOT EXISTS (SELECT 1 FROM romd."CatalogCdLayoutBindings" b WHERE b."RepresentationId" = r."Id")
         """;
 
+    /// <summary>
+    ///     The same count through <c>CurrentCatalogCdLayoutBindings</c>, which hides a binding that no longer matches
+    ///     its file or release. It exceeds the count above by the representations whose only bindings are stale.
+    /// </summary>
+    public const string CdRepresentationsWithoutCurrentBindingSql = """
+        SELECT count(*)::int AS "Value" FROM romd."Representations" r
+        WHERE EXISTS (SELECT 1 FROM romd."ReconstructionMembers" m WHERE m."RepresentationId" = r."Id" AND m."StoredRole" = 'Cue')
+          AND NOT EXISTS (SELECT 1 FROM romd."CurrentCatalogCdLayoutBindings" b WHERE b."RepresentationId" = r."Id")
+        """;
+
     private const string CdRepresentationsSql = """
         SELECT count(*)::int AS "Value" FROM romd."Representations" r
         WHERE EXISTS (SELECT 1 FROM romd."ReconstructionMembers" m WHERE m."RepresentationId" = r."Id" AND m."StoredRole" = 'Cue')
@@ -90,7 +100,7 @@ public sealed class CatalogRebuildScenario : IScenario
     {
         await SettleServerAsync(runner, ct);
         var before = await ReadCountersAsync(runner, ct);
-        var (_, unboundBefore) = await CountCdRepresentationsAsync(context, ct);
+        var cdBefore = await CountCdRepresentationsAsync(context, ct);
         IReadOnlyList<RebuildEvent> events = [];
         using var probeStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var probing = ProbeSharedFenceAsync(context.Provider, probeStop.Token);
@@ -134,7 +144,7 @@ public sealed class CatalogRebuildScenario : IScenario
             after.Tables[table].Inserted - before.Tables[table].Inserted,
             after.Tables[table].Updated - before.Tables[table].Updated,
             after.Tables[table].Deleted - before.Tables[table].Deleted)).ToList();
-        var (cdRepresentations, unbound) = await CountCdRepresentationsAsync(context, ct);
+        var cdAfter = await CountCdRepresentationsAsync(context, ct);
         return result with
         {
             Rows = rows.Sum(row => row.Inserted + row.Updated + row.Deleted),
@@ -144,11 +154,14 @@ public sealed class CatalogRebuildScenario : IScenario
                 .. result.Notes,
                 "Rows is the tuples inserted, updated and deleted in the release tables and the CD binding table together. " +
                 "The fence hold is client-side, from the acquire returning to the commit returning, and the phases sum to it. " +
-                "WAL is the server-wide pg_current_wal_lsn delta after a CHECKPOINT. The probe is the shared fence acquire " +
-                "a consumer write makes, not a complete Play Later write."
+                "WAL is the server-wide pg_current_wal_lsn delta after a VACUUM and a CHECKPOINT; a checkpoint that starts " +
+                "inside the case adds repeated full-page images to it. The probe is the shared fence acquire a consumer " +
+                "write makes, not a complete Play Later write."
             ],
-            CatalogRebuild = new CatalogRebuildMeasurement(rows, after.WalBytes - before.WalBytes, summary.Statements,
-                summary.FenceWaitMs, summary.FenceHoldMs, summary.Phases, cdRepresentations, unboundBefore, unbound, probe)
+            CatalogRebuild = new CatalogRebuildMeasurement(rows, after.WalBytes - before.WalBytes,
+                after.Checkpoints - before.Checkpoints, summary.Statements, summary.FenceWaitMs, summary.FenceHoldMs,
+                summary.Phases, cdAfter.Stored, cdBefore.Unbound, cdAfter.Unbound, cdBefore.WithoutCurrentBinding,
+                cdAfter.WithoutCurrentBinding, probe)
         };
     }
 
@@ -250,16 +263,21 @@ public sealed class CatalogRebuildScenario : IScenario
     }
 
     /// <summary>
-    ///     Fresh planner statistics for the tables the previous step rewrote, then a checkpoint so every case pays
-    ///     the same first-touch full-page images in its WAL figure.
+    ///     Vacuums and analyzes the whole database, so autovacuum has nothing due on the loaded source tables or on
+    ///     what the previous step rewrote and cannot run inside the case. The checkpoint then makes every case pay
+    ///     the same first-touch full-page images in its WAL figure. VACUUM has to be its own command.
     /// </summary>
     private static async Task SettleServerAsync(ScenarioRunner runner, CancellationToken ct)
     {
         await using var connection = runner.OpenRawConnection();
         await connection.OpenAsync(ct);
-        await using var command = connection.CreateCommand();
-        command.CommandText = $"ANALYZE {string.Join(", ", Tables.Select(table => $"romd.\"{table}\""))}; CHECKPOINT;";
-        await command.ExecuteNonQueryAsync(ct);
+        foreach (string sql in new[] { "VACUUM (ANALYZE)", "CHECKPOINT" })
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.CommandTimeout = 0;
+            await command.ExecuteNonQueryAsync(ct);
+        }
     }
 
     private static async Task<Counters> ReadCountersAsync(ScenarioRunner runner, CancellationToken ct)
@@ -269,7 +287,7 @@ public sealed class CatalogRebuildScenario : IScenario
         await using var command = new NpgsqlCommand("""
             SELECT relname, n_tup_ins, n_tup_upd, n_tup_del FROM pg_stat_user_tables
             WHERE schemaname = 'romd' AND relname = ANY(@tables);
-            SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0')::bigint;
+            SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0')::bigint, num_timed + num_requested FROM pg_stat_checkpointer;
             """, connection);
         command.Parameters.AddWithValue("tables", Tables);
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -278,7 +296,7 @@ public sealed class CatalogRebuildScenario : IScenario
             tables[reader.GetString(0)] = (reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3));
         await reader.NextResultAsync(ct);
         await reader.ReadAsync(ct);
-        return new Counters(tables, reader.GetInt64(0));
+        return new Counters(tables, reader.GetInt64(0), reader.GetInt64(1));
     }
 
     private static async Task VerifyProjectionAsync(ScenarioContext context, CancellationToken ct)
@@ -295,15 +313,19 @@ public sealed class CatalogRebuildScenario : IScenario
         }
     }
 
-    private static async Task<(int Stored, int Unbound)> CountCdRepresentationsAsync(ScenarioContext context, CancellationToken ct)
+    private static async Task<CdCounts> CountCdRepresentationsAsync(ScenarioContext context, CancellationToken ct)
     {
         await using var scope = context.Provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
-        return (await db.Database.SqlQueryRaw<int>(CdRepresentationsSql).SingleAsync(ct),
-            await db.Database.SqlQueryRaw<int>(UnboundCdRepresentationsSql).SingleAsync(ct));
+        return new(await db.Database.SqlQueryRaw<int>(CdRepresentationsSql).SingleAsync(ct),
+            await db.Database.SqlQueryRaw<int>(UnboundCdRepresentationsSql).SingleAsync(ct),
+            await db.Database.SqlQueryRaw<int>(CdRepresentationsWithoutCurrentBindingSql).SingleAsync(ct));
     }
 
-    private sealed record Counters(Dictionary<string, (long Inserted, long Updated, long Deleted)> Tables, long WalBytes);
+    private sealed record CdCounts(int Stored, int Unbound, int WithoutCurrentBinding);
+
+    private sealed record Counters(Dictionary<string, (long Inserted, long Updated, long Deleted)> Tables, long WalBytes,
+        long Checkpoints);
 
     private sealed record MissingBinding(int CatalogFileId, int ReleaseId, string ReleaseFingerprint, string FileFingerprint,
         string Path, long Size, byte[] Sha1, byte[] Md5, byte[] Crc, int RepresentationId, int Ordinal);

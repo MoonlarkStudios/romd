@@ -49,11 +49,13 @@ public sealed record SharedFenceProbe(int Attempts, int Refused, double LongestW
 
 /// <summary>
 ///     What one catalog rebuild wrote and how long it held the exclusive topology fence. The CD counts are the
-///     representations that keep a stored CUE, and those of them with no catalog binding before and after the rebuild.
+///     representations that keep a stored CUE, and those of them with no catalog binding before and after the
+///     rebuild: by the binding table, and through the current view that hides a stale binding.
 /// </summary>
 public sealed record CatalogRebuildMeasurement(
     IReadOnlyList<TableRowDelta> Rows,
     long WalBytes,
+    long CheckpointsStarted,
     int Statements,
     double FenceWaitMs,
     double FenceHoldMs,
@@ -61,6 +63,8 @@ public sealed record CatalogRebuildMeasurement(
     int CdRepresentations,
     int UnboundCdRepresentationsBefore,
     int UnboundCdRepresentations,
+    int CdRepresentationsWithoutCurrentBindingBefore,
+    int CdRepresentationsWithoutCurrentBinding,
     SharedFenceProbe SharedFenceProbe);
 
 public sealed record ScenarioReport(string Name, IReadOnlyList<CaseResult> Cases);

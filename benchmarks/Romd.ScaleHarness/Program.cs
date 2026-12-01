@@ -86,6 +86,7 @@ foreach (var scenario in selected)
         if (c.CatalogRebuild is { } rebuild)
         {
             Console.WriteLine($"  {"",-42} fence-hold={rebuild.FenceHoldMs,10:N1}ms  wal={rebuild.WalBytes,14:N0}B  " +
+                              $"checkpoints={rebuild.CheckpointsStarted:N0}  " +
                               $"unbound-cd={rebuild.UnboundCdRepresentationsBefore:N0}->{rebuild.UnboundCdRepresentations:N0}/{rebuild.CdRepresentations:N0}");
         }
     }

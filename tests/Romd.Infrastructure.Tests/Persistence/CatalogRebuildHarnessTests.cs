@@ -42,6 +42,56 @@ public sealed class CatalogRebuildHarnessTests
     public void Classify_RebuildCommand_NamesItsPhaseByVerbAndFirstTable(string sql, string phase) =>
         RebuildTimeline.Classify(sql).ShouldBe(phase);
 
+    [Theory]
+    [InlineData("INSERT INTO t (a) VALUES (@p0);\nINSERT INTO t (a) VALUES (@p1);\n", 2)]
+    [InlineData("DELETE FROM t WHERE id = ANY(@ids);\nUPDATE t SET a = 1;\nINSERT INTO t (a) VALUES (2)", 3)]
+    [InlineData("DELETE FROM t WHERE id = ANY(@ids); UPDATE t SET a = 1; INSERT INTO t (a) VALUES (2);", 3)]
+    [InlineData("UPDATE romd.\"Platforms\" SET \"Name\" = 'a;b' WHERE \"Id\" = $1", 1)]
+    [InlineData("SELECT 1; -- trailing; note\n/* closing; remark */", 1)]
+    [InlineData("DO $body$ BEGIN PERFORM 1; PERFORM 2; END $body$; SELECT \"a;b\" FROM t", 2)]
+    [InlineData("  \n", 0)]
+    public void CountStatements_BatchesAndRawCommands_CountsEachTopLevelStatement(string sql, int statements)
+    {
+        ScenarioRunner.CountStatements(sql).ShouldBe(statements);
+        ScenarioRunner.Statements(sql).Count().ShouldBe(statements);
+    }
+
+    [Fact]
+    public void Statements_OneLineRawCommand_YieldsEachStatementWithoutItsTerminator() =>
+        ScenarioRunner.Statements("DELETE FROM t WHERE id = ANY(@ids); UPDATE t SET a = ';'; INSERT INTO t (a) VALUES (2);")
+            .ShouldBe(["DELETE FROM t WHERE id = ANY(@ids)", "UPDATE t SET a = ';'", "INSERT INTO t (a) VALUES (2)"]);
+
+    [Fact]
+    public async Task CommandHooks_SyncAsyncScalarAndFailed_EachRecordOneCommandWithItsStatements()
+    {
+        var timeline = new RebuildTimeline();
+        using var command = new NpgsqlCommand(
+            "DELETE FROM romd.\"CatalogReleaseFiles\" WHERE \"Id\" = ANY(@ids); UPDATE romd.\"CatalogReleaseFiles\" SET \"Name\" = @n; " +
+            "INSERT INTO romd.\"CatalogReleaseFiles\" (\"Name\") VALUES (@n)");
+
+        timeline.Begin();
+        timeline.ReaderExecuting(command, null!, default);
+        timeline.DataReaderDisposing(command, null!, default);
+        await timeline.ReaderExecutingAsync(command, null!, default);
+        timeline.DataReaderDisposing(command, null!, default);
+        timeline.NonQueryExecuting(command, null!, default);
+        timeline.NonQueryExecuted(command, null!, 3);
+        await timeline.NonQueryExecutingAsync(command, null!, default);
+        await timeline.NonQueryExecutedAsync(command, null!, 3);
+        timeline.ScalarExecuting(command, null!, default);
+        timeline.ScalarExecuted(command, null!, null);
+        await timeline.ScalarExecutingAsync(command, null!, default);
+        await timeline.ScalarExecutedAsync(command, null!, null);
+        timeline.NonQueryExecuting(command, null!, default);
+        timeline.CommandFailed(command, null!);
+        await timeline.NonQueryExecutingAsync(command, null!, default);
+        await timeline.CommandFailedAsync(command, null!);
+        var events = timeline.End();
+
+        events.Count.ShouldBe(8);
+        events.ShouldAllBe(e => e.Kind == RebuildEventKind.Command && e.Phase == "child-delete" && e.Statements == 3);
+    }
+
     [Fact]
     public void Summarize_RebuildEvents_SplitsTheHoldIntoPhasesThatSumToIt()
     {
@@ -135,6 +185,7 @@ public sealed class CatalogRebuildHarnessTests
             ]);
             first.UnboundCdRepresentationsBefore.ShouldBe(3);
             first.UnboundCdRepresentations.ShouldBe(3);
+            first.CdRepresentationsWithoutCurrentBinding.ShouldBe(3);
 
             // Today's rebuild rewrites every child row of the platform and cascades over every CD binding, with
             // or without a change. A rebuild that writes only what changed lowers these numbers.
@@ -152,6 +203,9 @@ public sealed class CatalogRebuildHarnessTests
                 ]);
                 rewrite.UnboundCdRepresentationsBefore.ShouldBe(0);
                 rewrite.UnboundCdRepresentations.ShouldBe(3);
+                // Every published binding is current, so the view agrees with the binding table before and after.
+                rewrite.CdRepresentationsWithoutCurrentBindingBefore.ShouldBe(0);
+                rewrite.CdRepresentationsWithoutCurrentBinding.ShouldBe(3);
             }
         }
         finally

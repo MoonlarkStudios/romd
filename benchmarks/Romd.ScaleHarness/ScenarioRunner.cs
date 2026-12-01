@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
@@ -271,11 +272,120 @@ public sealed class ScenarioRunner
     }
 
     /// <summary>
-    ///     Splits a multi-statement command (EF batches, the media fact graph) into the statements EXPLAIN plans one at
-    ///     a time. EF and the fact reader end each statement with a terminator at the end of a line.
+    ///     Splits a multi-statement command (EF batches, the media fact graph, hand-written commands) into the
+    ///     statements EXPLAIN plans one at a time. A terminator inside a quoted literal or identifier, a dollar-quoted
+    ///     body or a comment does not end a statement, and it need not be at the end of a line. Backslash escapes in
+    ///     an <c>E''</c> literal and nested block comments are not recognised.
     /// </summary>
-    public static IEnumerable<string> Statements(string commandText) =>
-        Regex.Split(commandText, @";[ \t]*\r?\n").Select(statement => statement.Trim().TrimEnd(';').TrimEnd()).Where(statement => statement.Length > 0);
+    public static IEnumerable<string> Statements(string commandText)
+    {
+        for (int start = 0; start < commandText.Length;)
+        {
+            int end = StatementEnd(commandText, start, out bool hasContent);
+            if (hasContent)
+            {
+                yield return commandText[start..end].Trim();
+            }
+
+            start = end + 1;
+        }
+    }
+
+    /// <summary>The number of statements <see cref="Statements" /> yields, without allocating them.</summary>
+    public static int CountStatements(string commandText)
+    {
+        int count = 0;
+        for (int start = 0; start < commandText.Length;)
+        {
+            int end = StatementEnd(commandText, start, out bool hasContent);
+            if (hasContent)
+            {
+                count++;
+            }
+
+            start = end + 1;
+        }
+
+        return count;
+    }
+
+    private static readonly SearchValues<char> StatementDelimiters = SearchValues.Create(";'\"$-/");
+
+    /// <summary>
+    ///     Index of the terminator that ends the statement starting at <paramref name="start" />, or the text length
+    ///     when it has none. Comments and whitespace alone are not content.
+    /// </summary>
+    private static int StatementEnd(ReadOnlySpan<char> sql, int start, out bool hasContent)
+    {
+        hasContent = false;
+        int i = start;
+        while (i < sql.Length)
+        {
+            int next = sql[i..].IndexOfAny(StatementDelimiters);
+            int stop = next < 0 ? sql.Length : i + next;
+            hasContent = hasContent || !sql[i..stop].IsWhiteSpace();
+            if (next < 0)
+            {
+                break;
+            }
+
+            char delimiter = sql[stop];
+            var rest = sql[(stop + 1)..];
+            if (delimiter == ';')
+            {
+                return stop;
+            }
+
+            if (delimiter == '-' && rest.StartsWith("-"))
+            {
+                i = SkipPast(sql, stop + 2, "\n");
+            }
+            else if (delimiter == '/' && rest.StartsWith("*"))
+            {
+                i = SkipPast(sql, stop + 2, "*/");
+            }
+            else
+            {
+                hasContent = true;
+                i = delimiter switch
+                {
+                    '\'' => SkipPast(sql, stop + 1, "'"),
+                    '"' => SkipPast(sql, stop + 1, "\""),
+                    '$' when DollarQuoteTagLength(rest) is > 0 and var tag => SkipPast(sql, stop + tag, sql.Slice(stop, tag)),
+                    _ => stop + 1
+                };
+            }
+        }
+
+        return sql.Length;
+    }
+
+    /// <summary>
+    ///     Length of the opening tag of a dollar-quoted body, <c>$$</c> or <c>$name$</c>, given the text after its
+    ///     first dollar sign; zero when it is not one, as for a positional parameter.
+    /// </summary>
+    private static int DollarQuoteTagLength(ReadOnlySpan<char> afterDollar)
+    {
+        int name = 0;
+        while (name < afterDollar.Length && (char.IsLetter(afterDollar[name]) || afterDollar[name] == '_' ||
+                                              (name > 0 && char.IsDigit(afterDollar[name]))))
+        {
+            name++;
+        }
+
+        return name < afterDollar.Length && afterDollar[name] == '$' ? name + 2 : 0;
+    }
+
+    private static int SkipPast(ReadOnlySpan<char> sql, int from, ReadOnlySpan<char> closing)
+    {
+        if (from >= sql.Length)
+        {
+            return sql.Length;
+        }
+
+        int found = sql[from..].IndexOf(closing);
+        return found < 0 ? sql.Length : from + found + closing.Length;
+    }
 
     private static bool IsNonPlannable(string sql) =>
         sql.StartsWith("SET ", StringComparison.OrdinalIgnoreCase) ||

@@ -126,9 +126,12 @@ public static class ReportWriter
         sb.AppendLine($"### {caseName}");
         sb.AppendLine();
         sb.AppendLine($"- Topology fence: waited {rebuild.FenceWaitMs:N1} ms, held {rebuild.FenceHoldMs:N1} ms from acquire to commit");
-        sb.AppendLine($"- WAL: {FormatBytes(rebuild.WalBytes)} ({rebuild.WalBytes:N0} bytes); SQL statements: {rebuild.Statements:N0}");
+        sb.AppendLine($"- WAL: {FormatBytes(rebuild.WalBytes)} ({rebuild.WalBytes:N0} bytes), {rebuild.CheckpointsStarted:N0} checkpoints started " +
+                      $"inside the case; SQL statements: {rebuild.Statements:N0}");
         sb.AppendLine($"- CD representations with no binding: {rebuild.UnboundCdRepresentationsBefore:N0} before the rebuild, " +
                       $"{rebuild.UnboundCdRepresentations:N0} after it, of {rebuild.CdRepresentations:N0} stored");
+        sb.AppendLine($"- CD representations with no current binding: {rebuild.CdRepresentationsWithoutCurrentBindingBefore:N0} before the rebuild, " +
+                      $"{rebuild.CdRepresentationsWithoutCurrentBinding:N0} after it");
         sb.AppendLine($"- Shared fence probe: {rebuild.SharedFenceProbe.Attempts:N0} acquires, {rebuild.SharedFenceProbe.Refused:N0} refused, " +
                       $"longest wait {rebuild.SharedFenceProbe.LongestWaitMs:N1} ms");
         sb.AppendLine();

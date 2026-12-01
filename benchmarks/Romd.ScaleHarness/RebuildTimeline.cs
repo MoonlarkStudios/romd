@@ -157,6 +157,13 @@ public sealed class RebuildTimeline : DbCommandInterceptor, IDbTransactionInterc
         return "other";
     }
 
+    public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData,
+        InterceptionResult<DbDataReader> result)
+    {
+        Start(command);
+        return base.ReaderExecuting(command, eventData, result);
+    }
+
     public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
         InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
     {
@@ -164,11 +171,19 @@ public sealed class RebuildTimeline : DbCommandInterceptor, IDbTransactionInterc
         return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
     }
 
+    // A reader command ends when its rows are consumed; both the sync and the async disposal report here.
     public override InterceptionResult DataReaderDisposing(DbCommand command, DataReaderDisposingEventData eventData,
         InterceptionResult result)
     {
         Stop();
         return base.DataReaderDisposing(command, eventData, result);
+    }
+
+    public override InterceptionResult<int> NonQueryExecuting(DbCommand command, CommandEventData eventData,
+        InterceptionResult<int> result)
+    {
+        Start(command);
+        return base.NonQueryExecuting(command, eventData, result);
     }
 
     public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData,
@@ -178,11 +193,50 @@ public sealed class RebuildTimeline : DbCommandInterceptor, IDbTransactionInterc
         return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
     }
 
+    public override int NonQueryExecuted(DbCommand command, CommandExecutedEventData eventData, int result)
+    {
+        Stop();
+        return base.NonQueryExecuted(command, eventData, result);
+    }
+
     public override ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData eventData, int result,
         CancellationToken cancellationToken = default)
     {
         Stop();
         return base.NonQueryExecutedAsync(command, eventData, result, cancellationToken);
+    }
+
+    public override InterceptionResult<object> ScalarExecuting(DbCommand command, CommandEventData eventData,
+        InterceptionResult<object> result)
+    {
+        Start(command);
+        return base.ScalarExecuting(command, eventData, result);
+    }
+
+    public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(DbCommand command, CommandEventData eventData,
+        InterceptionResult<object> result, CancellationToken cancellationToken = default)
+    {
+        Start(command);
+        return base.ScalarExecutingAsync(command, eventData, result, cancellationToken);
+    }
+
+    public override object? ScalarExecuted(DbCommand command, CommandExecutedEventData eventData, object? result)
+    {
+        Stop();
+        return base.ScalarExecuted(command, eventData, result);
+    }
+
+    public override ValueTask<object?> ScalarExecutedAsync(DbCommand command, CommandExecutedEventData eventData, object? result,
+        CancellationToken cancellationToken = default)
+    {
+        Stop();
+        return base.ScalarExecutedAsync(command, eventData, result, cancellationToken);
+    }
+
+    public override void CommandFailed(DbCommand command, CommandErrorEventData eventData)
+    {
+        Stop();
+        base.CommandFailed(command, eventData);
     }
 
     public override Task CommandFailedAsync(DbCommand command, CommandErrorEventData eventData,
@@ -192,6 +246,13 @@ public sealed class RebuildTimeline : DbCommandInterceptor, IDbTransactionInterc
         return base.CommandFailedAsync(command, eventData, cancellationToken);
     }
 
+    public InterceptionResult TransactionCommitting(DbTransaction transaction, TransactionEventData eventData,
+        InterceptionResult result)
+    {
+        _started = Stopwatch.GetTimestamp();
+        return result;
+    }
+
     public ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction, TransactionEventData eventData,
         InterceptionResult result, CancellationToken cancellationToken = default)
     {
@@ -199,11 +260,12 @@ public sealed class RebuildTimeline : DbCommandInterceptor, IDbTransactionInterc
         return ValueTask.FromResult(result);
     }
 
+    public void TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData) => Committed();
+
     public Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
         CancellationToken cancellationToken = default)
     {
-        if (_recording)
-            _events.Add(new(RebuildEventKind.Commit, Commit, _started, Stopwatch.GetTimestamp()));
+        Committed();
         return Task.CompletedTask;
     }
 
@@ -213,9 +275,14 @@ public sealed class RebuildTimeline : DbCommandInterceptor, IDbTransactionInterc
             return;
         string sql = command.CommandText;
         _phase = Classify(sql);
-        // EF ends each statement of a batch with a terminator at the end of a line; a single statement has none.
-        _statements = Math.Max(1, sql.AsSpan().Count(";\n") + sql.AsSpan().Count(";\r\n"));
+        _statements = ScenarioRunner.CountStatements(sql);
         _started = Stopwatch.GetTimestamp();
+    }
+
+    private void Committed()
+    {
+        if (_recording)
+            _events.Add(new(RebuildEventKind.Commit, Commit, _started, Stopwatch.GetTimestamp()));
     }
 
     private void Stop()

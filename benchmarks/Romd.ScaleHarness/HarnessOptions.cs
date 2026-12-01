@@ -140,7 +140,6 @@ public sealed record HarnessOptions(
               --results-dir <path>         Private output directory (default: ignored project results/)
               --prepare-only               Generate/verify the fixture without running measurements
               --preview-iterations <n>     Measured preview or catalog-memory iterations (default: 5)
-              --scenario catalog-rebuild   Regenerates its own romd_scale_<scale>_rebuild database on every run
               --regenerate                 Drop and regenerate the dataset even if a matching one exists
             """);
     }
