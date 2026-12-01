@@ -160,6 +160,9 @@ interface SetSourceStatusParams {
   status: SourceLifecycleStatus;
 }
 
+/** The server refused the change with a reason the reader can act on, such as a running check or import. */
+class SourceStatusConflictError extends Error {}
+
 export function useSetDatSourceStatus() {
   const queryClient = useQueryClient();
 
@@ -175,6 +178,9 @@ export function useSetDatSourceStatus() {
       });
 
       if (response.error) {
+        if (response.response?.status === 409 && response.error.detail) {
+          throw new SourceStatusConflictError(response.error.detail);
+        }
         throw new Error('Failed to update source status');
       }
 
@@ -199,10 +205,13 @@ export function useSetDatSourceStatus() {
         queryKey: titleDetailKeys.all,
       });
     },
-    onError: (_error, { datName, status }) => {
+    onError: (error, { datName, status }) => {
       notifications.show({
         title: 'Status change failed',
-        message: `Could not set ${datName} to ${status}.`,
+        message:
+          error instanceof SourceStatusConflictError
+            ? error.message
+            : `Could not set ${datName} to ${status}.`,
         color: 'red',
       });
     },
