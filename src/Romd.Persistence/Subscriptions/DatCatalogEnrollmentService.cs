@@ -236,5 +236,5 @@ public sealed partial class DatCatalogEnrollmentService : IDatCatalogEnrollmentS
     private Task<bool> RunningAsync(DatSubscriptionEntity row, CancellationToken ct) => _db.Jobs.AnyAsync(x => x.Id == row.JobId && !Terminal.Contains(x.Phase), ct);
     private Task<bool> SourceEnabledAsync(int sourceId, CancellationToken ct) => _db.DatSources.AnyAsync(s => s.Id == sourceId && _db.CatalogSources.Any(c => c.Id == s.CatalogSourceId && c.Status == "Active"), ct);
     private Task<bool> LockCatalogAsync(string id, CancellationToken ct) => _db.Database.SqlQuery<bool>($"SELECT pg_try_advisory_xact_lock(146, hashtext({id})) AS \"Value\"").SingleAsync(ct);
-    private Task<bool> LockSourceAsync(int id, CancellationToken ct) => _db.Database.SqlQuery<bool>($"SELECT pg_try_advisory_xact_lock(145, {id}) AS \"Value\"").SingleAsync(ct);
+    private Task<bool> LockSourceAsync(int id, CancellationToken ct) => DatSourceLock.TryAcquireAsync(_db, id, ct);
 }

@@ -106,6 +106,7 @@ public static class DatEndpoints
             .WithDescription("Transition the DAT's catalog source lifecycle status")
             .Produces<Models.SourceStatus>()
             .ProducesProblems(StatusCodes.Status404NotFound)
+            .ProducesProblems(StatusCodes.Status409Conflict)
             .ProducesProblems(StatusCodes.Status400BadRequest)
             .RequireAuthorization(AuthorizationPolicies.RequireManager);
 

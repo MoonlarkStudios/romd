@@ -134,12 +134,11 @@ public sealed class PersistenceBoundaryArchitectureTests
         // Reviewed atomic hash upsert preserves file identity and locks cleanup out
         // until artwork publication commits. EF converters are applied explicitly.
         // Provider-owned singleton row lock serializes atomic reference-data initialization.
-        // Catalog enrollment serializes first acceptance and shares source locks with source lifecycle actions.
+        // Catalog enrollment serializes first acceptance; reviewed source removal shares its catalog lock (key 146).
         Sql(Persistence + "Subscriptions/DatCatalogEnrollmentService.cs", "DatCatalogEnrollmentService", "LockCatalogAsync", "SqlQuery"),
-        Sql(Persistence + "Subscriptions/DatCatalogEnrollmentService.cs", "DatCatalogEnrollmentService", "LockSourceAsync", "SqlQuery"),
-        // Reviewed source removal shares the existing subscription source lock (key 145).
         Sql(Persistence + "Catalog/DatSourceManagement.Staging.cs", "DatSourceManagement", "TryLockCatalogAsync", "SqlQuery"),
-        Sql(Persistence + "Catalog/DatSourceManagement.Staging.cs", "DatSourceManagement", "TryLockSourceAsync", "SqlQuery"),
+        // One parameterized try-lock (key 145) shared by subscription, source lifecycle and source status writers.
+        Sql(Persistence + "DatSourceLock.cs", "DatSourceLock", "TryAcquireAsync", "SqlQuery"),
         // Freeze reviewed personal state and FK additions until the source mutation commits.
         Sql(Persistence + "Catalog/DatSourceManagement.Staging.cs", "DatSourceManagement", "LockAffectedTitlesAsync", "ExecuteSqlInterpolatedAsync"),
         // Serializes reviewed reference updates with other checks and applies.
