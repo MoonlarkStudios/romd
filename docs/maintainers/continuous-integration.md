@@ -71,7 +71,8 @@ Eight previously optional probes now run on every PR, main push and reusable
 release verification:
 
 - Two real nginx streaming probes exercise both shipped ingress templates:
-  bounded backpressure, no VFS, grant-download or CD-archive disk spooling,
+  bounded backpressure, no VFS, grant-download, ticket-download or CD-archive
+  disk spooling,
   ranges, conditional reads, encoded paths and replacement of forged
   forwarding headers. A buffered control must spool, proving the test can
   detect buffering regressions.
@@ -126,8 +127,9 @@ for a pull request from its changed-path inventory:
   release, backup, image security or container scripts, or `deploy/`. An
   explicit list excludes files used only by the separate source advisory gate.
   Shared security policy and image/SBOM tools still select the rehearsal.
-- The **CHD drill** runs when it changes `native/`, `scripts/e2e/`, a
-  `Romd.Media*` or `Moonlark.*` project, or any path containing `chd`.
+- The **CHD drill** runs when it changes a shipped ingress template, `native/`,
+  `scripts/e2e/`, a `Romd.Media*` or `Moonlark.*` project, or any path containing
+  `chd`. The drill creates and redeems download tickets through ingress.
 - `Dockerfile`, `.dockerignore`, `compose.yaml`, workflows, `scripts/ci/` and
   `scripts/validation/` select both.
 
@@ -139,8 +141,9 @@ Main pushes always run both drills, so a change that skipped one on its pull
 request is verified on `main`. The release workflow does not repeat CI: it
 requires the successful `main` push run for the tagged commit. The image build
 and source deployment drill, and the deployment, ingress and CHD harness
-contract tests, run on every pull request. Extend the path lists only with
-regression tests.
+contract tests, run on every pull request. The source drill checks that the
+slashless download-ticket POST reaches the admin host. Extend the path lists
+only with regression tests.
 
 When either drill is selected, the source smoke job exports its four test
 images to a same-run artifact retained for one day. The packaged rehearsal and

@@ -26,6 +26,11 @@ SOURCE_ADVISORY_ONLY = {
     'scripts/security/test_source_advisories.py',
 }
 CHD = ('native/', 'scripts/e2e/')
+CHD_INGRESS_TEMPLATES = {
+    'deploy/ingress/templates/default.conf.template',
+    'deploy/examples/https/templates/default.conf.template',
+    'deploy/examples/cloudflare/templates/default.conf.template',
+}
 CHD_PROJECTS = ('Romd.Media', 'Moonlark.')
 # The console job also reads the shared brand kit and reference data, and runs their generators' checks.
 CONSOLE = ('clients/romd_console/', 'brand/', 'reference-data/', 'scripts/presentation/',
@@ -48,7 +53,8 @@ def scopes(path):
     required = set()
     if path.startswith(PACKAGED):
         required.add('packaged')
-    if path.startswith(CHD) or 'chd' in path.lower() or any(part.startswith(CHD_PROJECTS) for part in name.parts):
+    if (path.startswith(CHD) or path in CHD_INGRESS_TEMPLATES or 'chd' in path.lower()
+            or any(part.startswith(CHD_PROJECTS) for part in name.parts)):
         required.add('chd')
     if path.startswith(CONSOLE):
         required.add('console')
