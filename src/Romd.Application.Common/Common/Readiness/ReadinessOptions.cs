@@ -38,7 +38,7 @@ public sealed record ReadinessOptions
 
     /// <summary>
     ///     Minimum free space on the volume containing <c>Romd:DataDirectory</c> before disk counts
-    ///     as degraded. 1 GiB.
+    ///     as degraded. A library export is refused unless it leaves this much free. 1 GiB.
     /// </summary>
     public long MinimumFreeDiskBytes { get; init; } = 1L * 1024 * 1024 * 1024;
 }
