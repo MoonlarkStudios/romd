@@ -1,5 +1,6 @@
 import copy
 from datetime import datetime, timezone
+from functools import partial
 import json
 from pathlib import Path
 import tempfile
@@ -38,8 +39,23 @@ def lock():
                 'jiti@2.7.0': {}, 'picomatch@4.0.7': {}}}
 
 
+def shipped():
+    """The same workspace once its application depends on picomatch directly."""
+    changed = lock()
+    changed['importers']['packages/app']['dependencies']['picomatch'] = {'specifier': '^4', 'version': '4.0.7'}
+    return changed
+
+
 def finding(package='picomatch', version='4.0.7', advisory=ADVISORY, rating='HIGH'):
     return source.finding('npm', 'web/pnpm-lock.yaml', package, version, advisory, rating)
+
+
+def audited():
+    """pnpm's audit of either workspace: the one picomatch advisory."""
+    data = {'advisories': {'1': {'module_name': 'picomatch', 'severity': 'high', 'url': ADVISORY,
+                                 'findings': [{'version': '4.0.7'}]}},
+            'metadata': {'vulnerabilities': dict(info=0, low=0, moderate=0, high=1, critical=0)}}
+    return source.subprocess.CompletedProcess([], 1, json.dumps(data), '')
 
 
 class AdvisoryExceptionTests(unittest.TestCase):
@@ -207,14 +223,10 @@ class GateDispositionTests(unittest.TestCase):
             (root / 'web').mkdir()
             (root / 'web/pnpm-lock.yaml').write_text(json.dumps(lock()))  # JSON is valid YAML
             (root / 'web/package.json').write_text('{"packageManager":"pnpm@10.28.0"}')
-            data = {'advisories': {'1': {'module_name': 'picomatch', 'severity': 'high', 'url': ADVISORY,
-                                         'findings': [{'version': '4.0.7'}]}},
-                    'metadata': {'vulnerabilities': dict(info=0, low=0, moderate=0, high=1, critical=0)}}
-            result = source.subprocess.CompletedProcess([], 1, json.dumps(data), '')
 
             def scan(loaded, now=NOW):
                 work = Path(tempfile.mkdtemp(dir=root))
-                with patch.object(source, 'run', return_value=result) as run, \
+                with patch.object(source, 'run', return_value=audited()) as run, \
                         patch.object(exceptions, 'load', side_effect=loaded if isinstance(loaded, Exception) else None,
                                      return_value=loaded), \
                         patch.dict('sys.modules', yaml=type('yaml', (), {'safe_load': staticmethod(json.loads)})):
@@ -232,6 +244,55 @@ class GateDispositionTests(unittest.TestCase):
             for failure in (ValueError('Advisory exceptions must be JSON'), [entry(package='left-pad')]):
                 with self.subTest(failure=failure), self.assertRaises(source.ScanError):
                     scan(failure)
+
+
+class PullRequestBaseTests(unittest.TestCase):
+    """A pull request inherits a web workspace advisory only as its base judged it, and no more exposed."""
+
+    def gate(self, head, base, now=NOW):
+        """Compare two checkouts through the pnpm scanner. Each is its lockfile and its exceptions file:
+        a list of entries, raw text, or None for no file."""
+        with tempfile.TemporaryDirectory() as temporary:
+            roots = {}
+            for name, (lockfile, entries) in (('head', head), ('base', base)):
+                roots[name] = root = Path(temporary) / name
+                (root / 'web').mkdir(parents=True)
+                (root / 'web/pnpm-lock.yaml').write_text(json.dumps(lockfile))  # JSON is valid YAML
+                (root / 'web/package.json').write_text('{"packageManager":"pnpm@10.28.0"}')
+                (root / 'scripts/security').mkdir(parents=True)
+                if entries is not None:
+                    (root / 'scripts/security/source-advisory-exceptions.json').write_text(
+                        entries if isinstance(entries, str) else json.dumps({'exceptions': entries}))
+            report = Path(temporary) / 'report.json'
+            with patch.object(source, 'run', return_value=audited()), patch('builtins.print'), \
+                    patch.dict('sys.modules', yaml=type('yaml', (), {'safe_load': staticmethod(json.loads)})):
+                status = source.audit(roots['head'], report, {'npm': partial(source.scan_pnpm, now=now)},
+                                      base=lambda: roots['base'])
+            npm = json.loads(report.read_text())['ecosystems']['npm']
+            return status, npm['blocked'], npm['onBase'], npm.get('base', {}).get('status')
+
+    def test_advisory_the_base_already_blocked_on_is_inherited(self):
+        self.assertEqual((0, 0, 1, 'compared'), self.gate((lock(), []), (lock(), [])))
+        self.assertEqual((0, 0, 1, 'compared'), self.gate((shipped(), []), (shipped(), [])))
+        # Dropping the production dependency leaves the package less exposed than the base had it.
+        self.assertEqual((0, 0, 1, 'compared'), self.gate((lock(), []), (shipped(), [])))
+
+    def test_development_only_package_that_the_pull_request_ships_is_not_inherited(self):
+        self.assertEqual((1, 1, 0, 'compared'), self.gate((shipped(), []), (lock(), [])))
+
+    def test_base_is_judged_by_its_own_exceptions_not_the_pull_requests(self):
+        # The base excepted the finding, so it did not block there. Deleting the exception makes it block.
+        self.assertEqual((1, 1, 0, 'compared'), self.gate((lock(), []), (lock(), [entry()])))
+        self.assertEqual((1, 1, 0, 'compared'), self.gate((shipped(), []), (lock(), [entry()])))
+        # An exception the pull request adds is judged for the pull request alone.
+        self.assertEqual((0, 0, 0, None), self.gate((lock(), [entry()]), (lock(), [])))
+
+    def test_base_exceptions_that_are_missing_invalid_unused_or_expired_fail_closed(self):
+        expiry = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        for label, entries, now in (('missing', None, NOW), ('invalid', 'exceptions: []', NOW),
+                                    ('unused', [entry(package='left-pad')], NOW), ('expired', [entry()], expiry)):
+            with self.subTest(label):
+                self.assertEqual((1, 1, 0, 'error'), self.gate((lock(), []), (lock(), entries), now))
 
 
 if __name__ == '__main__':

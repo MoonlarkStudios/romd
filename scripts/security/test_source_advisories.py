@@ -318,6 +318,26 @@ class PullRequestComparisonTests(unittest.TestCase):
         status, data, _ = self.audit([self.high(version='1.0.1')], base=[self.high(version='1.0.0')])
         self.assertEqual((1, 1, 0), (status, data['ecosystems']['npm']['blocked'], data['ecosystems']['npm']['onBase']))
 
+    def test_finding_that_differs_from_the_base_in_any_identifying_field_blocks(self):
+        other = 'https://github.com/advisories/GHSA-5678-5678-5678'
+        for field, value in (('ecosystem', 'pub'), ('scope', 'scripts/release/browser/package-lock.json'),
+                             ('package', 'other'), ('version', '1.0.1'), ('advisory', other)):
+            with self.subTest(field=field):
+                status, data, _ = self.audit([self.high()], base=[self.high() | {field: value}])
+                self.assertEqual((1, 1, 0), (status, data['ecosystems']['npm']['blocked'],
+                                             data['ecosystems']['npm']['onBase']))
+
+    def test_finding_more_exposed_than_on_the_base_blocks(self):
+        """A package only tooling reached on the base is not the same finding once it ships."""
+        for head, base, inherited in (('production', 'development', False), ('production', 'unproven', False),
+                                      ('unproven', 'development', False), ('unproven', 'unproven', False),
+                                      ('production', 'production', True), ('unproven', 'production', True),
+                                      ('development', 'production', True), ('development', 'development', True),
+                                      ('development', 'unproven', True)):
+            with self.subTest(head=head, base=base):
+                status, data, _ = self.audit([self.high(reachability=head)], base=[self.high(reachability=base)])
+                self.assertEqual((int(not inherited), int(inherited)), (status, data['ecosystems']['npm']['onBase']))
+
     def test_finding_that_does_not_block_on_the_base_is_not_inherited(self):
         for quiet in (self.high(blocked=False), self.high(exception={'status': 'applied'}, blocked=False)):
             with self.subTest(quiet=quiet):
@@ -365,33 +385,55 @@ class PullRequestComparisonTests(unittest.TestCase):
         status, data, _ = self.audit(source.ScanError('Scanner failed'), base=[self.high()])
         self.assertEqual((1, 'error'), (status, data['ecosystems']['npm']['status']))
 
-    def test_only_a_named_base_revision_enables_the_comparison(self):
+    def compares(self, environment):
+        """Whether main() gives the audit a base revision under `environment`, and the lines it printed."""
         versions = subprocess.CompletedProcess([], 0, '', '')
         tools = {'tools': {'dotnet': '', 'node': '', 'pnpm': ''}}
+        with patch.dict(source.os.environ, environment, clear=True), \
+                patch.object(source, 'run', return_value=versions), \
+                patch.object(source.tomllib, 'loads', return_value=tools), \
+                patch.object(source, 'audit', return_value=0) as audit, \
+                patch('builtins.print') as printed, \
+                patch('sys.argv', ['source_advisories.py', '--output', 'report.json']):
+            self.assertEqual(0, source.main())
+        return audit.call_args.kwargs.get('base') is not None, [call.args[0] for call in printed.call_args_list]
+
+    def test_only_a_named_base_revision_enables_the_comparison(self):
         for environment, compared in (({}, False), ({'ROMD_ADVISORY_BASE': ''}, False),
                                       ({'ROMD_ADVISORY_BASE': 'HEAD^1'}, True)):
-            with self.subTest(environment=environment), \
-                    patch.dict(source.os.environ, environment, clear=True), \
-                    patch.object(source, 'run', return_value=versions), \
-                    patch.object(source.tomllib, 'loads', return_value=tools), \
-                    patch.object(source, 'audit', return_value=0) as audit, \
-                    patch('sys.argv', ['source_advisories.py', '--output', 'report.json']):
-                self.assertEqual(0, source.main())
-                self.assertEqual(compared, audit.call_args.kwargs.get('base') is not None)
+            with self.subTest(environment=environment):
+                self.assertEqual((compared, []), self.compares(environment))
 
-    def test_base_checkout_is_lazy_shares_the_scanner_cache_and_is_removed(self):
+    def test_hosted_run_that_is_not_a_pull_request_ignores_the_base_revision(self):
+        hosted = {'ROMD_ADVISORY_BASE': 'HEAD^1', 'GITHUB_ACTIONS': 'true'}
+        self.assertEqual((True, []), self.compares(hosted | {'GITHUB_EVENT_NAME': 'pull_request'}))
+        # A release reaches the gate through workflow_call, which reports its caller's event: a tag push.
+        for event in ('push', 'schedule', 'workflow_dispatch', 'pull_request_target', 'merge_group', None):
+            with self.subTest(event=event):
+                compared, lines = self.compares(hosted | ({'GITHUB_EVENT_NAME': event} if event else {}))
+                self.assertFalse(compared)
+                self.assertEqual(1, len(lines))
+                self.assertIn('ROMD_ADVISORY_BASE ignored', lines[0])
+
+    def repository(self, temporary):
+        """A checkout under `temporary` whose HEAD^1 committed 'base' and whose HEAD committed 'head'."""
+        root = Path(temporary) / 'checkout'
+        root.mkdir()
+
         def git(*arguments):
             subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.test',
                             '-c', 'commit.gpgsign=false', *arguments], cwd=root, check=True, capture_output=True)
+        git('init', '--quiet')
+        (root / '.gitignore').write_text('/.artifacts/\n')
+        for content in ('base', 'head'):
+            (root / 'lock').write_text(content)
+            git('add', '.')
+            git('commit', '--quiet', '-m', content)
+        return root, git
+
+    def test_base_checkout_is_lazy_shares_the_scanner_cache_and_is_removed(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary) / 'checkout'
-            root.mkdir()
-            git('init', '--quiet')
-            (root / '.gitignore').write_text('/.artifacts/\n')
-            for content in ('base', 'head'):
-                (root / 'lock').write_text(content)
-                git('add', '.')
-                git('commit', '--quiet', '-m', content)
+            root, _ = self.repository(temporary)
             with source.base_checkout(root, 'HEAD^1') as checkout:
                 self.assertEqual(['checkout'], [path.name for path in Path(temporary).iterdir()])
                 base = checkout()
@@ -405,6 +447,41 @@ class PullRequestComparisonTests(unittest.TestCase):
             self.assertEqual(1, listed.count('worktree '))
             with source.base_checkout(root, 'missing-revision') as checkout, self.assertRaises(source.ScanError):
                 checkout()
+
+    def test_base_revision_is_never_read_as_a_git_option(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, git = self.repository(temporary)
+            git('update-ref', 'refs/heads/-base', 'HEAD^1')
+            with source.base_checkout(root, '-base') as checkout:
+                self.assertEqual('base', (checkout() / 'lock').read_text())
+            with source.base_checkout(root, '--all') as checkout, self.assertRaises(source.ScanError):
+                checkout()
+
+    def test_failed_base_checkout_is_not_retried(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, _ = self.repository(temporary)
+            with source.base_checkout(root, 'HEAD^1') as checkout:
+                with patch.object(Path, 'symlink_to', side_effect=OSError('denied')), self.assertRaises(OSError):
+                    checkout()
+                with patch.object(source, 'run') as run, self.assertRaises(source.ScanError):
+                    checkout()
+                run.assert_not_called()
+
+    def test_base_worktree_that_cannot_be_removed_does_not_change_the_result(self):
+        spawn = subprocess.run
+
+        def stuck(command, **options):
+            if command[:3] == ['git', 'worktree', 'remove']:
+                raise subprocess.TimeoutExpired(command, 120)
+            return spawn(command, **options)
+        with tempfile.TemporaryDirectory() as temporary:
+            root, _ = self.repository(temporary)
+            with patch.object(source.subprocess, 'run', side_effect=stuck):
+                with source.base_checkout(root, 'HEAD^1') as checkout:
+                    self.assertEqual('base', (checkout() / 'lock').read_text())
+                with self.assertRaises(KeyError), source.base_checkout(root, 'HEAD^1') as checkout:
+                    checkout()
+                    raise KeyError('scan result')
 
 
 class SourceToolTests(unittest.TestCase):

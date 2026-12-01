@@ -109,6 +109,8 @@ class WorkflowPolicyTests(unittest.TestCase):
         text = (Path(__file__).resolve().parents[2] / '.github/workflows/dependencies.yml').read_text()
         self.assertEqual([], policy_errors(text, 'dependencies.yml'))
         self.assertEqual([], concurrency_errors(text, 'dependencies.yml'))
+        gate = '        run: python3 scripts/validation/run.py'
+        gate_env = text[text.index('        env:\n          # Set only for a pull request'):text.index(gate)]
         for changed in (text.replace('  pull_request:\n', ''),
                         text.replace('  workflow_call:\n', ''),
                         text.replace("    - cron: '23 6 * * *'", "    - cron: '23 6 * * 1'"),
@@ -121,7 +123,17 @@ class WorkflowPolicyTests(unittest.TestCase):
                         text.replace("github.event_name == 'pull_request' && 'HEAD^1' || ''", "'HEAD^1'"),
                         text.replace("github.event_name == 'pull_request' && 'HEAD^1'", "github.event_name != 'schedule' && 'HEAD^1'"),
                         text.replace('      ROMD_CONTAINER_ENGINE: docker\n',
-                                     '      ROMD_CONTAINER_ENGINE: docker\n      ROMD_ADVISORY_BASE: HEAD^1\n')):
+                                     '      ROMD_CONTAINER_ENGINE: docker\n      ROMD_ADVISORY_BASE: HEAD^1\n'),
+                        # The gate step pins the variable itself, so nothing set earlier or by its shell can turn it on.
+                        text.replace(gate_env, ''),
+                        text.replace(gate_env, '').replace('          docker buildx version\n',
+                                                           '          docker buildx version\n'
+                                                           '          echo "ROMD_ADVISORY_BASE=HEAD" >> "$GITHUB_ENV"\n'),
+                        text.replace(gate, '        shell: env ROMD_ADVISORY_BASE=HEAD bash -e {0}\n' + gate),
+                        # HEAD^1 is the base only on the event's own merge commit, fetched with its parents.
+                        text.replace('          fetch-depth: 2\n', ''),
+                        text.replace('          fetch-depth: 2\n', '          fetch-depth: 2\n'
+                                     '          ref: ${{ github.event.pull_request.head.sha || github.sha }}\n')):
             with self.subTest(changed=changed):
                 self.assertNotEqual(text, changed)
                 self.assertTrue(policy_errors(changed, 'dependencies.yml'))

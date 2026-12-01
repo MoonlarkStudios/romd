@@ -9,12 +9,13 @@ a separate gate.
 Every blocking advisory fails the run, except on a pull request. There
 ROMD_ADVISORY_BASE names the base revision, and an advisory that also blocks on
 that revision is reported without failing: the pull request did not add it, and
-the runs for main, the daily schedule and a release still fail on it. A base
-that cannot be audited excuses nothing.
+the runs for main, the daily schedule and a release still fail on it. The base
+is judged by its own advisory exceptions, and a package the pull request newly
+ships is not the base's finding. A base that cannot be audited excuses nothing.
 """
 import argparse
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from functools import partial
 import json
@@ -81,6 +82,12 @@ def blocks(finding):
 
 def identity(finding):
     return tuple(finding[field] for field in ('ecosystem', 'scope', 'package', 'version', 'advisory'))
+
+
+def inherits(finding, base):
+    """Whether `finding` is the base's finding `base` and no more exposed than it was there."""
+    return identity(finding) == identity(base) and (
+        finding.get('reachability') in (None, 'development') or base.get('reachability') == 'production')
 
 
 def failure(error):
@@ -248,6 +255,15 @@ def npm_environment(work):
     return environment
 
 
+def reachability(lock, package, version):
+    """Whether something ROMD ships reaches the package, only development dependencies do, or the lockfile cannot say."""
+    try:
+        production, development = advisory_exceptions.pnpm_reachability(lock, package, version)
+    except ValueError:
+        return 'unproven'
+    return 'production' if production else 'development' if development else 'unproven'
+
+
 def scan_pnpm(root, work, now):
     # Use only the committed lockfile and neutral config. Workspace importers and
     # all resolved prod/dev/optional packages remain in the copied lockfile.
@@ -262,12 +278,16 @@ def scan_pnpm(root, work, now):
     findings = parse_pnpm(decode(result))
     require(result.returncode == int(bool(findings)), 'pnpm exit status contradicts advisory report')
     # Every package is still audited. A reviewed exception changes only whether its one finding blocks.
+    # The exceptions are the scanned revision's own: a pull request's base is judged by the base's file.
     import yaml
     try:
-        advisory_exceptions.apply(findings, yaml.safe_load((root / 'web/pnpm-lock.yaml').read_text()),
-                                  advisory_exceptions.load(), now)
+        lock = yaml.safe_load((root / 'web/pnpm-lock.yaml').read_text())
+        advisory_exceptions.apply(findings, lock,
+                                  advisory_exceptions.load(root / 'scripts/security/source-advisory-exceptions.json'), now)
     except ValueError as error:
         raise ScanError(str(error)) from error
+    for item in findings:
+        item['reachability'] = reachability(lock, item['package'], item['version'])
     return findings, {'lockfile': 'web/pnpm-lock.yaml', 'developmentAndOptionalDependencies': True}
 
 
@@ -522,9 +542,11 @@ def base_checkout(root, revision):
         try:
             yield checkout
         finally:
+            # A worktree that outlives the run is left for `git worktree prune`; the audit's result stands.
             if directory.exists():
-                subprocess.run(['git', 'worktree', 'remove', '--force', str(directory)], cwd=root,
-                               capture_output=True, timeout=120)
+                with suppress(OSError, subprocess.TimeoutExpired):
+                    subprocess.run(['git', 'worktree', 'remove', '--force', str(directory)], cwd=root,
+                                   capture_output=True, timeout=120)
 
 
 def audit(root, output, scanners=None, base=None):
@@ -552,12 +574,16 @@ def audit(root, output, scanners=None, base=None):
                 blocking = [f for f in findings if blocks(f)]
                 compared, inherited = {}, []
                 if base and blocking:
-                    # Same scanner, policy and exceptions, pointed at the base revision's inputs.
+                    # Same scanner and policy, pointed at the base revision's inputs and its own exceptions.
                     try:
                         base_work = Path(temporary) / (name + '-base')
                         base_work.mkdir(mode=0o700)
-                        known = {identity(f) for f in scanner(base(), base_work)[0] if blocks(f)}
-                        inherited = [f for f in blocking if identity(f) in known]
+                        found = scanner(base(), base_work)[0]
+                        # An exception that lapsed on the base is the base's to renew before it excuses anything.
+                        require(not any(f.get('exception', {}).get('reason') == 'expired' for f in found),
+                                'Base advisory exception has expired')
+                        known = [f for f in found if blocks(f)]
+                        inherited = [f for f in blocking if any(inherits(f, b) for b in known)]
                         compared = {'base': {'status': 'compared'}}
                     except SCAN_ERRORS as error:
                         compared = {'base': failure(error)}
@@ -597,6 +623,10 @@ def main():
         actual = run([name, '--version'], ROOT).stdout.strip().removeprefix('v')
         require(actual == tools[name], 'Use the repository-pinned toolchain via mise exec')
     revision = os.environ.get('ROMD_ADVISORY_BASE')
+    # Hosted, only a pull request has a base. A called workflow reports its caller's event.
+    if revision and os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('GITHUB_EVENT_NAME') != 'pull_request':
+        print('ROMD_ADVISORY_BASE ignored: this hosted run is not a pull_request, so every advisory blocks', flush=True)
+        revision = None
     if not revision:
         return audit(ROOT, args.output)
     with base_checkout(ROOT, revision) as base:
