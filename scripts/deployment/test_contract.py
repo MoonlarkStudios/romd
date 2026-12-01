@@ -1451,7 +1451,9 @@ docker() {
         self.assertTrue(validate(config))
 
     def test_streamed_ingress_routes_skip_buffering_without_changing_other_routes(self):
-        streamed = {'/delivery/', '~* ^/api/releases/[^/]+/cd-archive(/|$)', '/vfs/'}
+        # nginx gzip weakens strong ETags and removes byte ranges, so ticket downloads opt out.
+        uncompressed = {'/api/download-tickets/'}
+        streamed = uncompressed | {'/delivery/', '~* ^/api/releases/[^/]+/cd-archive(/|$)', '/vfs/'}
         for template_path, tls in (('deploy/ingress/templates', True), ('deploy/examples/https/templates', True),
                                    ('deploy/examples/cloudflare/templates', False)):
             with self.subTest(template=template_path):
@@ -1463,8 +1465,8 @@ docker() {
                 directives = {path: [line.strip() for line in body.split(';') if line.strip()]
                               for path, body in locations}
                 for path in streamed:
-                    self.assertEqual(['proxy_buffering off', 'proxy_pass $romd_upstream$request_uri'],
-                                     directives[path], path)
+                    self.assertEqual(['proxy_buffering off', *(['gzip off'] if path in uncompressed else []),
+                                      'proxy_pass $romd_upstream$request_uri'], directives[path], path)
                 self.assertEqual(['proxy_pass $romd_upstream$request_uri'], directives['/'])
                 self.assertEqual(len(streamed), template.count('proxy_buffering'))
                 # The Cloudflare listener is plain HTTP on the tunnel network.
