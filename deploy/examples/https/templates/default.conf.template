@@ -54,12 +54,6 @@ server {
         proxy_buffering off;
         proxy_pass $romd_upstream$request_uri;
     }
-    # No gzip here: it weakens strong ETags and removes byte ranges from a download.
-    location /api/download-tickets/ {
-        proxy_buffering off;
-        gzip off;
-        proxy_pass $romd_upstream$request_uri;
-    }
     location ~* ^/api/releases/[^/]+/cd-archive(/|$) {
         proxy_buffering off;
         proxy_pass $romd_upstream$request_uri;
