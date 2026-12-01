@@ -115,9 +115,10 @@ public sealed class NginxIngressStreamingTests
         proxy.TemporaryResponseFileCount.ShouldBe(1);
 
         const string path = "/vfs/library/track%20100%25%20%231.bin";
-        // VFS reads, grant downloads and the whole-disc archive all stream. ASP.NET Core
-        // routes without regard to case, so the archive location must too.
-        foreach (string streamedPath in new[] { path, "/delivery/content/streaming-probe", "/api/Releases/streaming-probe/CD-Archive" })
+        // VFS reads, grant downloads, ticket downloads and the whole-disc archive all stream.
+        // ASP.NET Core routes without regard to case, so the archive location must too.
+        foreach (string streamedPath in new[] { path, "/delivery/content/streaming-probe",
+            "/api/download-tickets/streaming-probe", "/api/Releases/streaming-probe/CD-Archive" })
         {
             using (var slow = await client.GetAsync(streamedPath, HttpCompletionOption.ResponseHeadersRead, ct))
             {
