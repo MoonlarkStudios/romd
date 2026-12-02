@@ -67,7 +67,7 @@ public sealed class MaterializationPublicationScenario : IScenario
 
             await VerifyPublicationAsync(provider, projection, selectedSets, cancellationToken);
             if (selectedSets > 0 && selectedSets == maximumSets)
-                cases[^1] = result with { QueryPlans = await ExplainClaimsAsync(provider, runner, sql, cancellationToken) };
+                cases[^1] = result with { QueryPlans = await ExplainClaimsAsync(provider, runner, sql, scale, cancellationToken) };
         }
 
         // Dead tuples left by this run must not generate WAL in a later benchmark.
@@ -192,7 +192,7 @@ public sealed class MaterializationPublicationScenario : IScenario
     }
 
     private static async Task<IReadOnlyList<QueryPlan>> ExplainClaimsAsync(ServiceProvider provider, ScenarioRunner runner,
-        SqlCaptureInterceptor capture, CancellationToken ct)
+        SqlCaptureInterceptor capture, ScaleParameters scale, CancellationToken ct)
     {
         await using var scope = provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
@@ -200,7 +200,10 @@ public sealed class MaterializationPublicationScenario : IScenario
         IReadOnlyList<CapturedCommand> commands;
         try
         {
-            await new DiscSetService(db).ClaimsAsync(MaterializationDataset.DiscPlatform, ct, MaterializationDataset.DiscSource);
+            var keys = Enumerable.Range(1, MaterializationDataset.DiscSets(scale))
+                .SelectMany(id => MaterializationDataset.DiscSet(id, scale.Titles).Members)
+                .Select(member => (MaterializationDataset.DiscPlatform, MaterializationDataset.DiscSource, member.EntryKey));
+            await new DiscSetService(db).ReadPublicationClaimsAsync(keys, ct);
         }
         finally
         {

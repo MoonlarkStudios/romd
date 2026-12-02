@@ -42,10 +42,12 @@ public sealed partial class DiscSetTests : IDisposable
     {
         await Refresh();
         var accepted = await Decide(await First(), "accept");
+        var corrected = await Decide(accepted, "correct", [new(accepted.Correction!.Members[1].EntryKey, 1),
+            new(accepted.Correction.Members[0].EntryKey, 2)], 2, publish: false);
         await using var db = database.CreateContext();
         var repository = new LibraryRepository(db);
         var initialGeneration = (await repository.GetByIdAsync(1))!.MaterializationGeneration;
-        var definition = (await db.MaterializedLibraryDiscSets.SingleAsync()).DefinitionJson;
+        var original = await db.MaterializedLibraryDiscSets.SingleAsync();
         for (int attempt = 0; attempt < 2; attempt++)
         {
             var library = (await repository.GetByIdAsync(1))!;
@@ -58,9 +60,14 @@ public sealed partial class DiscSetTests : IDisposable
             using var publication = await repository.StageMaterializedProjectionsAndActivateAsync(
                 1, new([], releases), rows.Count, library.MaterializationRevision);
             publication.Applied.ShouldBeTrue();
-            db.ChangeTracker.Entries<MaterializedLibraryDiscSetEntity>().Single().State.ShouldBe(EntityState.Added);
+            var staged = await db.MaterializedLibraryDiscSets.SingleAsync();
+            staged.Id.ShouldBe(original.Id);
+            staged.Revision.ShouldBe(corrected.Revision);
+            staged.DefinitionJson.ShouldNotBe(original.DefinitionJson);
+            await using var otherReader = database.CreateContext();
+            (await otherReader.MaterializedLibraryDiscSets.SingleAsync()).Revision
+                .ShouldBe(attempt == 0 || rollback ? accepted.Revision : corrected.Revision);
             await unitOfWork.FlushAsync();
-            (await db.MaterializedLibraryDiscSets.SingleAsync()).DefinitionJson.ShouldBe(definition);
             if (rollback)
                 await transaction.RollbackAsync();
             else
@@ -70,8 +77,30 @@ public sealed partial class DiscSetTests : IDisposable
         db.ChangeTracker.Entries<MaterializedLibraryDiscSetEntity>().ShouldBeEmpty();
         db.ChangeTracker.Entries<MaterializedLibraryReleaseEntity>().ShouldBeEmpty();
         (await repository.GetByIdAsync(1))!.MaterializationGeneration.ShouldBe(initialGeneration + (rollback ? 0 : 2));
-        (await db.MaterializedLibraryDiscSets.SingleAsync()).DefinitionJson.ShouldBe(definition);
-        (await Read(accepted)).ShouldBeOfType<ConsumerLibraryReadResult<ConsumerDiscSetPlan>.Found>();
+        var published = await db.MaterializedLibraryDiscSets.SingleAsync();
+        published.Id.ShouldBe(original.Id);
+        published.Revision.ShouldBe(rollback ? accepted.Revision : corrected.Revision);
+        var read = (await Read(rollback ? accepted : corrected)).ShouldBeOfType<ConsumerLibraryReadResult<ConsumerDiscSetPlan>.Found>();
+        read.Value.Discs.Select(disc => disc.Release.ReleaseId).ShouldBe(rollback ? [1, 2] : [2, 1]);
+    }
+
+    [Fact]
+    public async Task PublicationClaims_ReadsOnlyRequestedKeysWithinTheirSourceAndPlatform()
+    {
+        const string first = "Game (USA) (Disc 1)";
+        const string second = "Game (USA) (Disc 2)";
+        await using var db = database.CreateContext();
+        db.CatalogSources.Add(new() { Id = 2, Kind = "Dat", Status = "Active" });
+        AddClaim(db, 3, first, source: 2);
+        await db.SaveChangesAsync();
+
+        var claims = await new DiscSetService(db).ReadPublicationClaimsAsync(
+            [(1, 1, first), (1, 2, "missing"), (2, 1, second), (1, 1, first)], default);
+
+        claims.Keys.ShouldBe([1]);
+        claims[1].Find(1, first).ShouldNotBeNull().ReleaseId.ShouldBe(1);
+        claims[1].Find(2, first).ShouldBeNull();
+        claims[1].Find(1, second).ShouldBeNull();
     }
 
     private readonly PostgreSqlTestDatabase database = PostgreSqlTestDatabase.Create();

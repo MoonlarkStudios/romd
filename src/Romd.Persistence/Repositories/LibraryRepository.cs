@@ -1,11 +1,8 @@
-using System.Text.Json;
-using Romd.Persistence.Catalog;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Romd.Consumer.Application.Libraries;
 using Romd.Admin.Application.Libraries;
 using Romd.Domain.Libraries;
-using Romd.Domain.Catalog;
 using Romd.Persistence.MetadataProviders;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Identity;
@@ -327,7 +324,6 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
                                 {
                                     MaterializedLibraryTitleEntity row => row.LibraryId == libraryId,
                                     MaterializedLibraryReleaseEntity row => row.LibraryId == libraryId,
-                                    MaterializedLibraryDiscSetEntity row => row.LibraryId == libraryId,
                                     _ => false
                                 }))
                 .ToArray();
@@ -359,41 +355,6 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             }
             if (failures is not null)
                 throw new AggregateException("Library publication tracking cleanup failed.", failures);
-        }
-    }
-
-    private async Task PublishDiscSetsAsync(int libraryId, MaterializedLibraryProjection projection, CancellationToken ct)
-    {
-        // Library row is already revision-locked by activation. Capture grouping under the same
-        // transaction as release projection replacement; do not consult pending config at read time.
-        var config = await context.Libraries.Where(x => x.Id == libraryId).Select(x => x.ConfigurationJson).SingleAsync(ct);
-        var selected = LibraryEntity.DeserializeConfig(config).SelectedDiscSetIds;
-        await context.MaterializedLibraryDiscSets.Where(x => x.LibraryId == libraryId).ExecuteDeleteAsync(ct);
-        var sets = await context.DiscSets.Where(x => selected.Contains(x.Id) && x.Decision == "accepted" && x.CorrectionJson != null).ToListAsync(ct);
-        foreach (var set in sets)
-        {
-            var definition = DiscSetService.Decode(set.CorrectionJson!);
-            var claims = await new DiscSetService(context).ClaimsAsync(set.PlatformId, ct, set.CatalogSourceId);
-            if (DiscSetDecisionPolicy.Resolve(definition, set.CatalogSourceId, new DiscSetClaims(claims)).Any(x => x.Issue != null))
-                continue;
-            var members = definition.Members.OrderBy(x => x.Ordinal).Select(m => new PublishedDiscSetMember(
-                claims.Single(c => c.SourceId == set.CatalogSourceId && c.EntryKey == m.EntryKey).ReleaseId,
-                m.Fingerprint, m.Ordinal, m.TitleId)).ToArray();
-            if (members.Length is < 1 or > 99 || members.Select(m => m.TitleId).Distinct().Count() != 1)
-                continue;
-            // Group selection cannot grant a policy override or borrow a member from another Library.
-            if (members.Any(m => projection.Releases.Count(r => r.CatalogReleaseId == m.ReleaseId
-                && r.TitleId == m.TitleId && r.PlatformId == set.PlatformId && r.IsEligible && r.IsExposed && !r.IsBlocked) != 1))
-                continue;
-            context.MaterializedLibraryDiscSets.Add(new()
-            {
-                LibraryId = libraryId,
-                DiscSetId = set.Id,
-                PlatformId = set.PlatformId,
-                TitleId = members[0].TitleId,
-                Revision = set.Revision,
-                DefinitionJson = JsonSerializer.Serialize(new PublishedDiscSetDefinition(definition.Name, definition.ExpectedDiscCount, members))
-            });
         }
     }
 

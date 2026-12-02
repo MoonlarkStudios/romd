@@ -80,18 +80,16 @@ public sealed class MaterializationPublicationHarnessTests
             var steadyStates = report.Cases.Skip(2).Select(sample => sample.Materialization!).ToArray();
             foreach (var steadyState in steadyStates)
             {
-                // This is the current behavior. After the disc-set diff changes, the two disc-set
-                // counters should be zero no matter how many selected sets the library has.
                 steadyState.Rows.ShouldBe(
                 [
                     new TableRowDelta("Libraries", 0, 1, 0),
                     new TableRowDelta("MaterializedLibraryTitles", 0, 0, 0),
                     new TableRowDelta("MaterializedLibraryReleases", 0, 0, 0),
-                    new TableRowDelta("MaterializedLibraryDiscSets", steadyState.DiscSets, 0, steadyState.DiscSets)
+                    new TableRowDelta("MaterializedLibraryDiscSets", 0, 0, 0)
                 ]);
             }
 
-            steadyStates[2].StatementsUnderFence.ShouldBeGreaterThan(steadyStates[1].StatementsUnderFence);
+            steadyStates[2].StatementsUnderFence.ShouldBe(steadyStates[1].StatementsUnderFence);
             steadyStates[1].StatementsUnderFence.ShouldBeGreaterThan(steadyStates[0].StatementsUnderFence);
             report.Cases[^1].QueryPlans.ShouldHaveSingleItem().Plan.ShouldContain("Execution Time:");
         }
