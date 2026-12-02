@@ -20,18 +20,32 @@ public partial class LibraryMaterializationClaims : Migration
 
         // A volatile function takes a fresh Read Committed snapshot for statements after taking a guard.
         migrationBuilder.Sql($$"""
+            CREATE FUNCTION romd.lock_platform_library_materialization_inputs(platform_ids integer[])
+            RETURNS void LANGUAGE plpgsql VOLATILE AS $function$
+            DECLARE
+                platform_id integer;
+            BEGIN
+                IF current_setting('transaction_isolation') <> 'read committed' THEN
+                    RAISE EXCEPTION 'Additive library invalidation requires Read Committed';
+                END IF;
+
+                -- Guard scope before checking for eligible libraries. A concurrent configuration edit
+                -- may make this writer relevant to a claim even if it finds no rows to invalidate.
+                PERFORM pg_advisory_xact_lock_shared({{PlatformClaimLockFamily}}, 0);
+                FOR platform_id IN
+                    SELECT DISTINCT scope.id FROM unnest(platform_ids) AS scope(id) ORDER BY scope.id
+                LOOP
+                    PERFORM pg_advisory_xact_lock_shared({{PlatformClaimLockFamily}}, platform_id);
+                END LOOP;
+            END
+            $function$;
+
             CREATE FUNCTION romd.mark_platform_library_materialization_changed(
                 platform_id integer, revoke_access boolean, changed_at bigint)
             RETURNS void LANGUAGE plpgsql VOLATILE AS $function$
             BEGIN
                 IF NOT revoke_access THEN
-                    IF current_setting('transaction_isolation') <> 'read committed' THEN
-                        RAISE EXCEPTION 'Additive library invalidation requires Read Committed';
-                    END IF;
-                    -- Guard scope before checking for eligible libraries. A concurrent configuration edit
-                    -- may make this writer relevant to a claim even if it finds no rows to invalidate.
-                    PERFORM pg_advisory_xact_lock_shared({{PlatformClaimLockFamily}}, 0);
-                    PERFORM pg_advisory_xact_lock_shared({{PlatformClaimLockFamily}}, platform_id);
+                    PERFORM romd.lock_platform_library_materialization_inputs(ARRAY[platform_id]);
                 END IF;
 
                 WITH affected AS MATERIALIZED (
@@ -146,6 +160,7 @@ public partial class LibraryMaterializationClaims : Migration
         migrationBuilder.Sql("""
             DROP FUNCTION romd.claim_library_materialization_revision(integer);
             DROP FUNCTION romd.mark_platform_library_materialization_changed(integer, boolean, bigint);
+            DROP FUNCTION romd.lock_platform_library_materialization_inputs(integer[]);
             """);
         migrationBuilder.DropColumn(name: "HasUnclaimedMaterializationUpdates", schema: "romd", table: "Libraries");
     }

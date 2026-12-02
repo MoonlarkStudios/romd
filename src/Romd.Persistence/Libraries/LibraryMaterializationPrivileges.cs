@@ -8,7 +8,8 @@ internal static class LibraryMaterializationPrivileges
         DECLARE
             functions CONSTANT text :=
                 'romd.mark_platform_library_materialization_changed(integer, boolean, bigint),
-                 romd.claim_library_materialization_revision(integer)';
+                 romd.claim_library_materialization_revision(integer),
+                 romd.lock_platform_library_materialization_inputs(integer[])';
             runtime text;
         BEGIN
             EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', functions);

@@ -4,7 +4,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Hashing;
-using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Source.Dat;
 using Romd.Admin.Application.Source.Rom.Commands.DeleteRom;
 using Romd.Admin.Application.Source.Rom.Commands.IngestRom;
@@ -141,7 +140,6 @@ public sealed partial class AdminMutationOutboxAtomicityTests
                 new Romd.Infrastructure.Jobs.JobAuditContext(), TimeProvider.System,
                 Romd.Infrastructure.Tests.Storage.MediaInfrastructureTestServices.ImportDemand(database.Context, TimeProvider.System)),
             database.Outbox,
-            new LibraryRepository(database.Context),
             new TrackedTitleRepository(database.Context, TimeProvider.System), new TrackedTitleRepository(database.Context, TimeProvider.System),
             catalogReader,
             projection,

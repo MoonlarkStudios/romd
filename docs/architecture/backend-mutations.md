@@ -481,6 +481,11 @@ flag when it is set. A claim tries its advisory and row locks without joining
 a wait queue and finishes outside the caller's snapshot or topology fence.
 Activation and review acceptance require the claimed revision to still match.
 
+Plain ROM and CD ingest lock the union of linked-platform and tracking
+effects in library ID order. They rotate a library revision once when both
+effects apply. Actual tracking membership changes still rotate the revision
+immediately, including when a library has an unclaimed linked-ROM batch.
+
 ## Background-work acceptance
 
 Background actions return 202 through the host's `JobAccepted` helper: a

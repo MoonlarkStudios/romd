@@ -4,7 +4,6 @@ using NSubstitute;
 using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
-using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Source.Dat;
 using Romd.Admin.Application.Source.Rom;
 using Romd.Admin.Application.Source.Rom.Commands.IngestRom;
@@ -51,7 +50,7 @@ public sealed class IngestRomPreparationFailureTests
         audit.IsSystem.Returns(true);
         var publisher = new RomRepresentationPublisher(storage, work, roms, TestRomMediaPolicies.Create(), TestRomEncodings.Create(), locks, null,
             Substitute.For<IMediaFactPublisher>(), Substitute.For<IRomMediaObservationStore>(), Substitute.For<IRomMediaCreationStore>(), audit, TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationImportDemand>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
-        var handler = new IngestRomCommandHandler(roms, Substitute.For<IDatRepository>(), catalog, tempFiles, preparation, Substitute.For<Romd.Admin.Application.Source.Rom.Compressed.IRomCdIngestor>(), publisher, outbox, Substitute.For<ILibraryRepository>(), Substitute.For<ITrackedTitleReader>(),
+        var handler = new IngestRomCommandHandler(roms, Substitute.For<IDatRepository>(), catalog, tempFiles, preparation, Substitute.For<Romd.Admin.Application.Source.Rom.Compressed.IRomCdIngestor>(), publisher, outbox, Substitute.For<ITrackedTitleReader>(),
             Substitute.For<ITrackedTitleRepository>(),
             Substitute.For<IRomPayloadAssertionImpactReader>(), Substitute.For<ITitlePayloadAvailabilityProjection>(),
             NullLogger<IngestRomCommandHandler>.Instance, clock: TimeProvider.System);

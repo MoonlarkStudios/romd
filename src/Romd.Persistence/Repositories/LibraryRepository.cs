@@ -83,7 +83,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             .ExecuteUpdateAsync(s => s
                 .SetProperty(l => l.IsDefault, false)
                 .SetProperty(l => l.MaterializationRevision, revision)
-                .SetProperty(l => l.UpdatedAt, now), ct);
+                .SetProperty(l => l.UpdatedAt, l => l.UpdatedAt > now ? l.UpdatedAt : now), ct);
     }
 
     public async Task<string?> ValidateConfigurationReferencesAsync(

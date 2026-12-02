@@ -83,7 +83,6 @@ public sealed partial class AdminMutationOutboxAtomicityTests
                 new Romd.Infrastructure.Jobs.JobAuditContext(), TimeProvider.System,
                 Romd.Infrastructure.Tests.Storage.MediaInfrastructureTestServices.ImportDemand(database.Context, TimeProvider.System)),
             database.Outbox,
-            Substitute.For<ILibraryRepository>(),
             Substitute.For<ITrackedTitleReader>(), Substitute.For<ITrackedTitleRepository>(),
             Substitute.For<IRomPayloadAssertionImpactReader>(),
             Substitute.For<ITitlePayloadAvailabilityProjection>(),
@@ -130,31 +129,8 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             JobExecutionFenceScope.Enter(uploadClaim.Job.Id, uploadClaim.FenceToken, TimeProvider.System);
         var uploadItem = uploadClaim is null ? null : new UploadItemContext(uploadClaim.Job.Id, "folder/game");
 
-        var tempFile = new AtomicityTempFile([1], NewSha256(41));
-        var tempFiles = Substitute.For<ITempFileFactory>();
-        tempFiles.CreateAsync(Arg.Any<Stream>(), Arg.Any<CancellationToken>(), Arg.Any<Func<ReadOnlyMemory<byte>, bool>?>(), Arg.Any<Func<ReadOnlyMemory<byte>, CancellationToken, Task>?>(), Arg.Is<Func<ReadOnlyMemory<byte>, int>?>(selector => selector != null)).Returns(tempFile);
-        var hashing = Substitute.For<IHashingService>();
-        hashing.ComputeDatHashesAsync(Arg.Any<Stream>(), Arg.Any<CancellationToken>())
-            .Returns(new DatHashResult(Sha1One, Md5One, CrcOne, 1));
         var fileStorage = Substitute.For<IFileStorageService>();
-
-        var catalogReader = new RomCatalogOwnershipReader(database.Context);
-        var handler = new IngestRomCommandHandler(
-            Romd.PostgreSql.TestSupport.MediaTestServices.CreateRomRepository(database.Context),
-            new DatRepository(database.Context, TimeProvider.System),
-            catalogReader,
-            tempFiles,
-            Romd.Infrastructure.Tests.Storage.MediaInfrastructureTestServices.ManagedPreparation(hashing, () => new Romd.Infrastructure.Storage.RvzVerifier(new()), new Romd.Infrastructure.Tests.Storage.MediaInfrastructureTestServices.EmptyReferences()), Substitute.For<Romd.Admin.Application.Source.Rom.Compressed.IRomCdIngestor>(),
-            MediaTestServices.CreatePublisher(database.Context, fileStorage, database.UnitOfWork, TestRomMediaPolicies.Create(),
-                Romd.Infrastructure.Storage.RomEncodingComposition.CreateRegistry(), Substitute.For<IFileMutationLock>(), new JobItemRepository(database.Context),
-                new Romd.Infrastructure.Jobs.JobAuditContext(), TimeProvider.System,
-                Romd.Infrastructure.Tests.Storage.MediaInfrastructureTestServices.ImportDemand(database.Context, TimeProvider.System)),
-            database.Outbox,
-            new LibraryRepository(database.Context),
-            new TrackedTitleRepository(database.Context, TimeProvider.System), new TrackedTitleRepository(database.Context, TimeProvider.System),
-            catalogReader,
-            Substitute.For<ITitlePayloadAvailabilityProjection>(),
-            NullLogger<IngestRomCommandHandler>.Instance, clock: TimeProvider.System);
+        var handler = NewExistingRomIngestHandler(database, fileStorage);
 
         var command = new IngestRomCommand(new MemoryStream([1]), "existing.rom", AllowUnidentified: true,
             UploadItem: uploadItem);
@@ -176,6 +152,93 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         (await readContext.Jobs.OfType<MaterializationJobEntity>().AnyAsync()).ShouldBeFalse();
         (await GetEventTypesAsync(readContext)).ShouldBe(
             failCommit ? [] : StatsEventTypes());
+    }
+
+    [Fact]
+    public async Task IngestRom_ConcurrentDirectTrackingWithOneLibraryAlreadyPending_CommitsBothWrites()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await SeedExistingRomCatalogMatchAsync(database.Context);
+        await new LibraryRepository(database.Context).MarkUpdatesAvailableByPlatformAsync(10);
+        database.Context.Libraries.Add(new LibraryEntity { Id = 61, Name = "Other Library", CreatedAt = DateTimeOffset.UtcNow });
+        database.Context.Titles.Add(new TitleEntity
+        {
+            Id = 51,
+            PlatformId = 10,
+            Name = "Other Title",
+            NormalizedName = "other title",
+            EnrichmentStatus = EnrichmentStatus.None.ToString(),
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+        await database.Context.SaveChangesAsync();
+        database.Context.ChangeTracker.Clear();
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = deadline.Token;
+        await using var trackerDb = database.CreateReadContext();
+        await using var observer = database.CreateReadContext();
+        int ingestPid = await database.Context.OpenBackendProcessIdAsync(ct);
+        int trackingPid = await trackerDb.OpenBackendProcessIdAsync(ct);
+        await using var transaction = await trackerDb.Database.BeginTransactionAsync(ct);
+        await trackerDb.Database.ExecuteSqlRawAsync("SET LOCAL deadlock_timeout = '1min'", ct);
+        (await trackerDb.Database.SqlQuery<int>($"""
+            SELECT "Id" AS "Value" FROM romd."Libraries" WHERE "Id" = {60} FOR UPDATE
+            """).SingleAsync(ct)).ShouldBe(60);
+
+        var handler = NewExistingRomIngestHandler(database, Substitute.For<IFileStorageService>());
+        var ingest = handler.HandleAsync(new IngestRomCommand(new MemoryStream([1]), "existing.rom"), ct);
+        try
+        {
+            // Advance the direct writer when ingest reaches the lower library row. A split
+            // additive-then-tracking update already holds the higher row at this point.
+            while (!ingest.IsCompleted && !await observer.Database.SqlQuery<bool>($"""
+                SELECT {trackingPid} = ANY(pg_blocking_pids({ingestPid})) AS "Value"
+                """).SingleAsync(ct))
+                await Task.Delay(10, ct);
+            ingest.IsCompleted.ShouldBeFalse("Ingest must reach the pending library row before the direct writer advances.");
+
+            var tracking = new TrackedTitleRepository(trackerDb, TimeProvider.System);
+            (await tracking.TrackByTitleIdsAsync([51], ct)).ShouldBe(1);
+            await transaction.CommitAsync(ct);
+            var result = await ingest;
+            result.IsError.ShouldBeFalse(result.IsError ? result.FirstError.Description : null);
+        }
+        finally
+        {
+            await deadline.CancelAsync();
+            await ((Task)ingest).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+
+        (await observer.TrackedTitles.OrderBy(title => title.TitleId).Select(title => title.TitleId).ToArrayAsync())
+            .ShouldBe([50, 51]);
+        (await observer.DatRoms.SingleAsync()).RomFileId.ShouldBe(9);
+        (await observer.Libraries.AllAsync(library => library.HasUnclaimedMaterializationUpdates)).ShouldBeTrue();
+    }
+
+    private static IngestRomCommandHandler NewExistingRomIngestHandler(TestDatabase database, IFileStorageService fileStorage)
+    {
+        var tempFile = new AtomicityTempFile([1], NewSha256(41));
+        var tempFiles = Substitute.For<ITempFileFactory>();
+        tempFiles.CreateAsync(Arg.Any<Stream>(), Arg.Any<CancellationToken>(), Arg.Any<Func<ReadOnlyMemory<byte>, bool>?>(), Arg.Any<Func<ReadOnlyMemory<byte>, CancellationToken, Task>?>(), Arg.Is<Func<ReadOnlyMemory<byte>, int>?>(selector => selector != null)).Returns(tempFile);
+        var hashing = Substitute.For<IHashingService>();
+        hashing.ComputeDatHashesAsync(Arg.Any<Stream>(), Arg.Any<CancellationToken>())
+            .Returns(new DatHashResult(Sha1One, Md5One, CrcOne, 1));
+        var catalogReader = new RomCatalogOwnershipReader(database.Context);
+        return new IngestRomCommandHandler(
+            Romd.PostgreSql.TestSupport.MediaTestServices.CreateRomRepository(database.Context),
+            new DatRepository(database.Context, TimeProvider.System),
+            catalogReader,
+            tempFiles,
+            Romd.Infrastructure.Tests.Storage.MediaInfrastructureTestServices.ManagedPreparation(hashing, () => new Romd.Infrastructure.Storage.RvzVerifier(new()), new Romd.Infrastructure.Tests.Storage.MediaInfrastructureTestServices.EmptyReferences()), Substitute.For<Romd.Admin.Application.Source.Rom.Compressed.IRomCdIngestor>(),
+            MediaTestServices.CreatePublisher(database.Context, fileStorage, database.UnitOfWork, TestRomMediaPolicies.Create(),
+                Romd.Infrastructure.Storage.RomEncodingComposition.CreateRegistry(), Substitute.For<IFileMutationLock>(), new JobItemRepository(database.Context),
+                new Romd.Infrastructure.Jobs.JobAuditContext(), TimeProvider.System,
+                Romd.Infrastructure.Tests.Storage.MediaInfrastructureTestServices.ImportDemand(database.Context, TimeProvider.System)),
+            database.Outbox,
+            new TrackedTitleRepository(database.Context, TimeProvider.System), new TrackedTitleRepository(database.Context, TimeProvider.System),
+            catalogReader,
+            Substitute.For<ITitlePayloadAvailabilityProjection>(),
+            NullLogger<IngestRomCommandHandler>.Instance, clock: TimeProvider.System);
     }
 
     [Theory]
