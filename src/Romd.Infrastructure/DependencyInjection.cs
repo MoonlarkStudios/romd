@@ -776,6 +776,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddRomdJobExecution(this IServiceCollection services)
     {
+        services.AddScoped<IImportSourceIndex, ImportSourceIndex>();
         services.AddScoped<Import.ImportSourceCleanup>();
         services.AddScoped<Import.PathImportStaging>();
         services.AddScoped<ArchiveExtractionStep>();

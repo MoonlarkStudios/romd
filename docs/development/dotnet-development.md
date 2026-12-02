@@ -238,15 +238,17 @@ records the titles a deferred bulk enrichment run left unresolved. The additive
 representation references that media fact reads filter on. The
 `20261201000000_SetBasedProviderIdentityFingerprints` migration changes functions
 only: trust checks build the identity fingerprint only when they compare it, and
-requirement facts build a batch's fingerprints in one call. The
+requirement facts build a batch's fingerprints in one call. The additive
+`20261201195234_ImportSourceIndex` migration adds the worker's path-import source
+index. Each source entry records its size, modification time, device, inode, and
+change time. Each member records the ROM it produced. The
 `20261202000000_TitleIdentityFingerprints` migration adds one stored fingerprint
 row per title and input triggers that append a stale marker per affected title
 and transaction. The fingerprint functions use the fresh view when it has a
 value for the policy version and otherwise compute from live facts. The
 invalidation table has no title foreign key, so two input writers can mark the
 same title without locking each other or acquiring a title lock in a trigger.
-Version 103 is left for a migration still in review. Current readiness is
-version 104.
+Current readiness is version 104.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

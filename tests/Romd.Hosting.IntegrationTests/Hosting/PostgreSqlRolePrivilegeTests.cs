@@ -8,7 +8,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
+using OpenIddict.EntityFrameworkCore;
 using Romd.Admin.Application.Enrichment;
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Catalog;
 using Romd.Domain.Hashing;
 using Romd.Domain.Source.Rom;
@@ -351,6 +353,79 @@ public sealed class PostgreSqlRolePrivilegeTests
                 """)).ShouldBe(0);
             Convert.ToInt32(await ScalarAsync(postgres.WorkerConnectionString, $"SELECT count(*) FROM {table}")).ShouldBe(0);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImportSourceIndex_MigratedOrProvisioned_OnlyWorkerHasAccessAndAdminRomDeleteCascades(bool provision)
+    {
+        await using var postgres = await RomdPostgreSqlContainer.StartWithRomdRolesAsync();
+        var options = new DbContextOptionsBuilder<RomdDbContext>();
+        PostgreSqlConfiguration.Configure(options, postgres.ProvisionerConnectionString);
+        options.UseOpenIddict();
+        await using (var db = new RomdDbContext(options.Options))
+            await db.Database.MigrateAsync();
+        if (provision)
+        {
+            // Prove startup removes privileges that have changed since the migration.
+            await ExecuteAsync(postgres.BootstrapConnectionString, """
+                GRANT SELECT ON romd."ImportSourceEntries", romd."ImportSourceEntryRoms" TO romd_admin, romd_consumer;
+                """);
+            Convert.ToInt32(await ScalarAsync(postgres.AdminConnectionString, """SELECT count(*) FROM romd."ImportSourceEntries" """))
+                .ShouldBe(0);
+            await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
+        }
+        string[] privileges = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"];
+        foreach (string name in new[] { "ImportSourceEntries", "ImportSourceEntryRoms" })
+        {
+            string table = $"romd.\"{name}\"";
+            foreach ((string connection, string role) in new[]
+            {
+                (postgres.WorkerConnectionString, "romd_worker"), (postgres.AdminConnectionString, "romd_admin"),
+                (postgres.ConsumerConnectionString, "romd_consumer")
+            })
+            {
+                Convert.ToString(await ScalarAsync(connection, "SELECT current_user")).ShouldBe(role);
+                foreach (string privilege in privileges)
+                    Convert.ToBoolean(await ScalarAsync(connection, $"SELECT has_table_privilege(current_user, '{table}', '{privilege}')"))
+                        .ShouldBe(role == "romd_worker" && privilege is "SELECT" or "INSERT" or "UPDATE" or "DELETE", $"{role} {name} {privilege}");
+                if (role != "romd_worker")
+                {
+                    await AssertDeniedAsync(connection, $"SELECT count(*) FROM {table}");
+                    await AssertDeniedAsync(connection, $"DELETE FROM {table} WHERE false");
+                }
+                await AssertDeniedAsync(connection, $"TRUNCATE {table}");
+                await AssertDeniedAsync(connection, $"ALTER TABLE {table} ADD COLUMN forbidden integer");
+                await AssertDeniedAsync(connection, $"DROP TABLE {table}");
+            }
+        }
+        // The index reads only a logical ROM's Id, so these rows skip the media fact graph.
+        await ExecuteAsync(postgres.BootstrapConnectionString, """
+            SET session_replication_role = replica;
+            INSERT INTO romd."Roms" ("Id","OriginalFilename","ContentSha256","ContentSize","Sha1","Md5","Crc32","CreatedAt","CreatedByUserId")
+            SELECT n,'game-'||n||'.rom',sha256(('content-'||n)::bytea),1,substring(sha256(('sha1-'||n)::bytea) for 20),decode(md5('md5-'||n),'hex'),int4send(n),0,'00000000-0000-0000-0000-000000000000'::uuid
+            FROM generate_series(1,2) n;
+            SET session_replication_role = DEFAULT;
+            """);
+        var fingerprint = ImportSourceFingerprint.From(1, DateTime.UnixEpoch.AddDays(1), 17, 7, 9, inodesAreStable: true).ShouldNotBeNull();
+        ImportSourceProbe[] probes = [new("/imports/pack.zip", fingerprint), new("/imports/loose.sfc", fingerprint)];
+        await using var worker = RuntimeContext(postgres.WorkerConnectionString);
+        var index = new ImportSourceIndex(worker);
+
+        // Recording holds a key-share lock on each ROM, which needs the worker's own grants on Roms.
+        await index.RecordAsync(Guid.NewGuid(),
+        [
+            new("/imports/pack.zip", "imports/pack.zip", fingerprint, [new("pack/a.sfc", 1), new("pack/b.sfc", 2)], true),
+            new("/imports/loose.sfc", "imports/loose.sfc", fingerprint, [ImportSourceMember.LooseFile(2)], true)
+        ], default);
+        (await index.FindUnchangedAsync(probes, default)).Count.ShouldBe(2);
+
+        // The admin host deletes ROMs and holds nothing on the index; the cascade runs as the table owner.
+        await ExecuteAsync(postgres.AdminConnectionString, "DELETE FROM romd.\"Roms\" WHERE \"Id\" = 1");
+
+        (await index.FindUnchangedAsync(probes, default)).Keys.ShouldBe(["/imports/loose.sfc"]);
+        Convert.ToInt32(await ScalarAsync(postgres.WorkerConnectionString, "SELECT count(*) FROM romd.\"ImportSourceEntryRoms\"")).ShouldBe(2);
     }
 
     [Fact]

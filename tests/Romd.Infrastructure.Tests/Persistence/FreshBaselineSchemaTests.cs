@@ -52,6 +52,7 @@ public sealed class FreshBaselineSchemaTests
             "20261130030920_BulkEnrichmentUnresolvedTitles",
             "20261130120000_MediaFactRepresentationIndexes",
             "20261201000000_SetBasedProviderIdentityFingerprints",
+            "20261201195234_ImportSourceIndex",
             "20261202000000_TitleIdentityFingerprints"
         ]);
         (await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
@@ -95,6 +96,7 @@ public sealed class FreshBaselineSchemaTests
             "20261130030920_BulkEnrichmentUnresolvedTitles",
             "20261130120000_MediaFactRepresentationIndexes",
             "20261201000000_SetBasedProviderIdentityFingerprints",
+            "20261201195234_ImportSourceIndex",
             "20261202000000_TitleIdentityFingerprints"
         ]);
 
