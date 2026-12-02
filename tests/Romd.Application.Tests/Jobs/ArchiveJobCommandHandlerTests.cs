@@ -35,6 +35,29 @@ public sealed class SetJobArchivedCommandHandlerTests
     }
 
     [Fact]
+    public async Task HandleAsync_CompletedExport_UsesConfiguredClockForDownloadStatus()
+    {
+        var completedAt = DateTimeOffset.UnixEpoch.AddHours(1);
+        var job = ExportJob.CreateAllCatalog(createdAt: completedAt.AddMinutes(-10));
+        job.Start("test-export", startedAt: completedAt.AddMinutes(-5));
+        job.BeginPackaging();
+        job.BeginStoring();
+        job.SetExportPath(Path.GetFullPath("completed.zip"));
+        job.Complete(completedAt: completedAt);
+        _jobs.GetByIdAsync(job.Id, Arg.Any<CancellationToken>()).Returns(job);
+        _jobs.SetArchivedAsync(job.Id, true, Arg.Any<JobVisibilityScope>(), Arg.Any<CancellationToken>()).Returns(job);
+        var clock = Substitute.For<TimeProvider>();
+        var cutoff = completedAt.AddHours(24);
+        clock.GetUtcNow().Returns(cutoff.AddTicks(-1), cutoff);
+        var handler = Handler(User(Guid.NewGuid(), RomdRoleType.Admin), clock);
+
+        (await handler.HandleAsync(new(job.Id, true))).Value
+            .ShouldBeOfType<Romd.Contracts.Management.Models.ExportJob>().HasDownload.ShouldBeTrue();
+        (await handler.HandleAsync(new(job.Id, true))).Value
+            .ShouldBeOfType<Romd.Contracts.Management.Models.ExportJob>().HasDownload.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task HandleAsync_ActiveJob_IsAConflict()
     {
         var userId = Guid.NewGuid();
@@ -137,9 +160,10 @@ public sealed class SetJobArchivedCommandHandlerTests
         await transaction.Received(1).DisposeAsync();
     }
 
-    private SetJobArchivedCommandHandler Handler(ICurrentUser currentUser)
+    private SetJobArchivedCommandHandler Handler(ICurrentUser currentUser, TimeProvider? clock = null)
     {
-        return new(_jobs, _unitOfWork, currentUser, TestSystemCatalog.Create(), Microsoft.Extensions.Logging.Abstractions.NullLogger<SetJobArchivedCommandHandler>.Instance);
+        return new(_jobs, _unitOfWork, currentUser, TestSystemCatalog.Create(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SetJobArchivedCommandHandler>.Instance, clock);
     }
 
     private static ICurrentUser User(Guid userId, RomdRoleType role = RomdRoleType.User)

@@ -39,7 +39,7 @@ public sealed class RecurringJobRegistrarTests
 
         await registrar.StartAsync(CancellationToken.None);
 
-        registrations.Count.ShouldBe(9);
+        registrations.Count.ShouldBe(10);
         recurringJobs.Received(1).RemoveIfExists("server-import-inbox");
         registrations.ShouldContain(job => job.Id == "dat-subscription-checks"
             && job.TargetType == typeof(DatSubscriptionCheckJob)
@@ -62,6 +62,10 @@ public sealed class RecurringJobRegistrarTests
             && job.MethodName == nameof(TitlePayloadAvailabilitySweepJob.ExecuteAsync)
             && job.Job.Args.Count == 1
             && job.CronExpression == "*/30 * * * *");
+        registrations.ShouldContain(job => job.Id == "provider-identity-fingerprint-refresh"
+            && job.TargetType == typeof(ProviderIdentityFingerprintRefreshSchedule)
+            && job.MethodName == nameof(ProviderIdentityFingerprintRefreshSchedule.ExecuteAsync)
+            && job.CronExpression == Cron.Minutely());
         registrations.ShouldContain(job => job.Id == "purge-archived-jobs"
             && job.TargetType == typeof(IJobRepository)
             && job.MethodName == nameof(IJobRepository.PurgeArchivedAsync)

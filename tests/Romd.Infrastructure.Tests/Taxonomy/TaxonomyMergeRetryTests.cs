@@ -6,6 +6,7 @@ using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Taxonomy;
 using Romd.Admin.Application.Taxonomy.ReadModels;
+using Romd.Application.Common.Concurrency;
 using Romd.Domain.Taxonomy;
 using Romd.Persistence;
 using Shouldly;
@@ -55,6 +56,21 @@ public sealed class TaxonomyMergeRetryTests
         await _repository.DidNotReceive().DeleteAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
         await _transaction.DidNotReceive().CommitAsync(Arg.Any<CancellationToken>());
         await _transaction.Received(2).DisposeAsync();
+    }
+
+    [Fact]
+    public async Task MergeAsync_FenceWaitTimesOut_DoesNotLockRowsOrRetry()
+    {
+        _repository.AcquireMergeFenceAsync(Arg.Any<CancellationToken>()).ThrowsAsync(
+            new CatalogTopologyBusyException(Postgres(PostgresErrorCodes.LockNotAvailable)));
+
+        var merged = await _service.MergeAsync("dat-source", "dat-target", default);
+
+        merged.FirstError.Code.ShouldBe("Taxonomy.MergeConflict");
+        await _repository.Received(1).AcquireMergeFenceAsync(Arg.Any<CancellationToken>());
+        await _repository.DidNotReceiveWithAnyArgs().LockAsync(default!, default);
+        await _transaction.DidNotReceive().CommitAsync(Arg.Any<CancellationToken>());
+        await _transaction.Received(1).DisposeAsync();
     }
 
     [Fact]

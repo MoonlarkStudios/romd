@@ -5,10 +5,12 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Contracts.Management.Models;
 using Romd.Domain.Hashing;
 using Romd.Domain.Identity;
 using Romd.Hosting.IntegrationTests.Infrastructure;
+using Romd.Infrastructure.Import;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Shouldly;
@@ -148,12 +150,25 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         Directory.CreateDirectory(Path.Combine(sourceRoot, "game"));
         string stagedFile = Path.Combine(sourceRoot, "game", "foo.rom");
         await File.WriteAllBytesAsync(stagedFile, stagedRomBytes);
-        await using (var zipStream = File.Create(Path.Combine(sourceRoot, "game.zip")))
+        string archivePath = Path.Combine(sourceRoot, "game.zip");
+        await using (var zipStream = File.Create(archivePath))
         using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create))
         {
             await using var entryStream = archive.CreateEntry("foo.rom").Open();
             entryStream.Write(archiveRomBytes);
         }
+        if (!move)
+            await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
+        var probes = new[] { stagedFile, archivePath }.Select(path =>
+        {
+            if (PathImportFiles.ReadCacheIdentity(path, TimeProvider.System) is not { } identity)
+                return null;
+            var fingerprint = ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc, identity.Device,
+                identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true);
+            return fingerprint is null ? null : new ImportSourceProbe(path, fingerprint);
+        }).OfType<ImportSourceProbe>().ToArray();
+        if (!move && new DriveInfo(sourceRoot).DriveFormat is "apfs" or "ext4")
+            probes.Length.ShouldBe(2);
 
         using var client = fixture.CreateAuthenticatedClient();
         using var response = await client.PostAsJsonAsync(
@@ -169,12 +184,28 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         var archiveSha1 = Sha1.FromBytes(SHA1.HashData(archiveRomBytes));
         await using var scope = fixture.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
-        var storedHashes = await db.Set<RomFileEntity>().AsNoTracking().Select(r => r.Sha1).ToListAsync();
-        storedHashes.ShouldContain(stagedSha1);
-        storedHashes.ShouldContain(archiveSha1);
-        (await db.Set<JobItemEntity>().AsNoTracking().Where(item => item.JobId == accepted.JobId)
-                .Select(item => item.FileName).ToListAsync())
-            .ShouldBe([Path.Combine("game", "foo.rom"), Path.Combine("game.extracted", "foo.rom")], ignoreOrder: true);
+        var stored = await db.Set<RomFileEntity>().AsNoTracking()
+            .Where(rom => rom.Sha1 == stagedSha1 || rom.Sha1 == archiveSha1)
+            .ToDictionaryAsync(rom => rom.Sha1, rom => rom.Id);
+        var outcomes = await db.Set<JobItemEntity>().AsNoTracking().Where(item => item.JobId == accepted.JobId)
+            .ToDictionaryAsync(item => item.FileName, item => item.RomFileId);
+        outcomes.Count.ShouldBe(2);
+        outcomes[Path.Combine("game", "foo.rom")].ShouldBe(stored[stagedSha1]);
+        outcomes[Path.Combine("game.extracted", "foo.rom")].ShouldBe(stored[archiveSha1]);
+        int indexRows = await db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM romd."ImportSourceEntries" WHERE "JobId" = {accepted.JobId}
+            """).SingleAsync();
+        indexRows.ShouldBe(move ? 0 : probes.Length);
+        var matches = await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>().FindUnchangedAsync(probes, default);
+        matches.Keys.ShouldBe(move ? [] : probes.Select(probe => probe.AbsolutePath), ignoreOrder: true);
+        foreach (var match in matches)
+        {
+            match.Value.JobId.ShouldBe(accepted.JobId);
+            match.Value.TrackingApplied.ShouldBeTrue();
+            bool archive = match.Key == archivePath;
+            match.Value.Members.ShouldHaveSingleItem().ShouldBe(
+                new ImportSourceMember(archive ? "foo.rom" : string.Empty, stored[archive ? archiveSha1 : stagedSha1]));
+        }
 
         string manifestPath = Path.Combine(
             fixture.DataDirectoryPath, "temp", "jobs", $"{accepted.JobId:N}.import.json");

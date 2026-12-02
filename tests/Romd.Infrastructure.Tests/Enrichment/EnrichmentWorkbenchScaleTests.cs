@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using NSubstitute;
 using Romd.Admin.Application.MetadataProviders;
 using Romd.Admin.Application.Enrichment;
@@ -366,6 +368,8 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
     /// Baseline for the provider-identity functions: calls and time per request, and EXPLAIN (ANALYZE, BUFFERS)
     /// of each statement that reaches them. ROMD_ENRICHMENT_SCALE_TITLES replaces the tracked title count, and
     /// the equal untracked count, with another multiple of 10 for a manual larger run.
+    /// ROMD_ENRICHMENT_FINGERPRINT_BASELINE=1 runs the previous query definitions against the same fixture.
+    /// ROMD_ENRICHMENT_FINGERPRINT_STALE=1 leaves the stored rows empty to measure live fallback.
     /// </summary>
     [Fact]
     public async Task Read_ProvisionalIdentityEvidence_ReportsFunctionCallsAndPlans()
@@ -373,7 +377,15 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
         var titles = int.TryParse(Environment.GetEnvironmentVariable("ROMD_ENRICHMENT_SCALE_TITLES"), out var requested) ? requested : TrackedTitles;
         await SeedAsync(untrackedTitles: titles, trackedTitles: titles);
         await SeedArtworkAndHistoryAsync(titles);
-        await SeedProvisionalEvidenceAsync(titles);
+        var baseline = Environment.GetEnvironmentVariable("ROMD_ENRICHMENT_FINGERPRINT_BASELINE") == "1";
+        var stale = Environment.GetEnvironmentVariable("ROMD_ENRICHMENT_FINGERPRINT_STALE") == "1";
+        await SeedProvisionalEvidenceAsync(titles, storeFingerprints: !stale);
+        if (baseline)
+        {
+            await using var previous = database.CreateContext();
+            await previous.GetService<IMigrator>().MigrateAsync("20261202010000_ProviderIdentityFingerprintRefreshJobs");
+        }
+        output.WriteLine($"Query definitions: {(baseline ? "previous" : "current")}. Fingerprints: {(stale ? "stale" : "fresh")}.");
         var providers = new[] { AvailableProvider("igdb"), AvailableProvider("steamgriddb") };
         var commands = new SqlCaptureInterceptor();
         await using var db = new RomdDbContext(database.CreateOptions(builder => builder.AddInterceptors(commands)));
@@ -382,6 +394,8 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
         var store = new ArtworkCompletionStore(db, clock: TimeProvider.System, identityAdapters: providers);
         var browse = new ConsumerBrowseRepository(db, new ConsumerReleaseSelector());
 
+        await measurement.ObserveAsync("workbench page", async () =>
+            (await workbench.ReadAsync("All", null, 50, null, default)).IsError.ShouldBeFalse());
         var counts = await measurement.ObserveAsync("workbench counts", async () =>
             (await workbench.ReadCountsAsync(null, default)).Value.Total.ShouldBe(titles));
         var batch = await measurement.ObserveAsync("512-title facts batch", async () =>
@@ -402,27 +416,52 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
         var preview = await measurement.ObserveAsync("completion preview", async () =>
             (await store.PreviewScopeAsync(new(Guid.NewGuid(), Scope: "AllTracked", Mode: "Enrich"), default)).Value.Titles.ShouldBe(titles));
 
-        // Every caller that rebuilds a fingerprint, so a later change shows which of them it removed.
         const string fingerprint = "provider_identity_fingerprint";
         const string fingerprints = "provider_identity_fingerprints";
+        const string liveFallback = "provider_identity_fingerprint_live";
+        const string liveBatch = "provider_identity_fingerprints_live";
         const string artworkCurrent = "provider_identity_artwork_current";
         const string provisionalGame = "provider_provisional_game";
         const string provisionalMetadataGame = "provider_provisional_metadata_game";
         counts.Calls("enrichment_requirement_facts_set").ShouldBe((titles + 511) / 512);
-        counts.Calls(fingerprints).ShouldBe((titles + 511) / 512, "one set-based call per facts batch");
+        counts.Calls(fingerprints).ShouldBe((titles + 511) / 512);
         counts.Calls(fingerprint).ShouldBe(0);
         batch.Calls(fingerprints).ShouldBe(1);
         batch.Calls(fingerprint).ShouldBe(0);
-        genre.Calls(provisionalMetadataGame).ShouldBeGreaterThanOrEqualTo(titles / 5, "every provisional metadata row");
+        if (!stale)
+        {
+            counts.Calls(liveBatch).ShouldBe(0);
+            batch.Calls(liveBatch).ShouldBe(0);
+        }
+
         genre.Calls(artworkCurrent).ShouldBeGreaterThan(0);
-        genre.Calls(fingerprint).ShouldBe(genre.Calls(provisionalMetadataGame), "a confirmed artwork identity is trusted without one");
-        genre.Plans[0].ShouldContain(provisionalMetadataGame);
+        genre.Plans.ShouldNotBeEmpty();
+        if (baseline)
+        {
+            genre.Calls(provisionalMetadataGame).ShouldBeGreaterThanOrEqualTo(titles / 5, "every provisional metadata row");
+            genre.Calls(fingerprint).ShouldBe(genre.Calls(provisionalMetadataGame));
+            genre.Plans[0].ShouldContain(provisionalMetadataGame);
+        }
+        else
+        {
+            // The first statement filters genres and returns metadata and ratings. Artwork hydration later
+            // in the request still checks the provisional artwork for up to 51 titles.
+            genre.Plans[0].ShouldNotContain(provisionalMetadataGame);
+            genre.Calls(provisionalMetadataGame).ShouldBeLessThanOrEqualTo(51);
+            genre.Calls(fingerprint).ShouldBe(0);
+            if (stale)
+                genre.Calls(liveFallback).ShouldBeGreaterThan(0);
+            else
+                genre.Calls(liveFallback).ShouldBe(0);
+        }
         preview.Calls(artworkCurrent).ShouldBeGreaterThan(0);
         preview.Calls(provisionalGame).ShouldBeGreaterThan(0);
         preview.Calls(provisionalMetadataGame).ShouldBeGreaterThan(0);
-        // A provisional game compares its candidate's fingerprint. Its IGDB trust check needs another only where
-        // that identity is automatic, which is half of the fixture's provisional SteamGridDB titles.
-        preview.Calls(fingerprint).ShouldBe(preview.Calls(provisionalGame) * 3 / 2 + preview.Calls(provisionalMetadataGame));
+        // Only the live IGDB trust walk still calls the scalar fingerprint in the current definitions.
+        // Half of the fixture's provisional SteamGridDB titles have an automatic IGDB identity.
+        var trustFingerprints = preview.Calls(provisionalGame) / 2;
+        var candidateFingerprints = baseline ? preview.Calls(provisionalGame) + preview.Calls(provisionalMetadataGame) : 0;
+        preview.Calls(fingerprint).ShouldBe(trustFingerprints + candidateFingerprints);
 
         output.WriteLine($"Provisional fixture: {titles} tracked + {titles} untracked, one hash-matched ROM per tracked title, " +
             $"{titles / 5} current provisional IGDB decisions with metadata and a poster, " +
@@ -554,7 +593,7 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
     /// hash-matched ROM each, a current provisional IGDB decision on every fifth, and a current provisional
     /// SteamGridDB decision on another fifth whose IGDB identity is trusted.
     /// </summary>
-    private async Task SeedProvisionalEvidenceAsync(int trackedTitles)
+    private async Task SeedProvisionalEvidenceAsync(int trackedTitles, bool storeFingerprints)
     {
         await using var db = database.CreateContext();
         var library = LibraryEntity.FromDomain(Library.CreateNew("Scale library", new LibraryConfiguration(), now: DateTimeOffset.UnixEpoch));
@@ -614,12 +653,28 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
                 WHERE "TitleId" BETWEEN {first} AND {last};
                 """);
         }
+        if (storeFingerprints)
+        {
+            await using var refresh = await db.Database.BeginTransactionAsync();
+            (await db.Database.SqlQuery<bool>($"""
+                SELECT romd.title_identity_try_lock_refresh() AS "Value"
+                """).SingleAsync()).ShouldBeTrue();
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE romd."TitleIdentityFingerprints" stored
+                SET "PolicyVersion" = {ProviderIdentityPolicy.Version}, "Fingerprint" = live."Fingerprint", "HasDatMatches" = live."HasDatMatches"
+                FROM romd.provider_identity_fingerprints_live(ARRAY(SELECT "Id" FROM romd."Titles"), {ProviderIdentityPolicy.Version}) live
+                WHERE live."TitleId" = stored."TitleId";
+                DELETE FROM romd."TitleIdentityFingerprintInvalidations"
+                """);
+            await refresh.CommitAsync();
+        }
         await db.Database.ExecuteSqlRawAsync("""
             ANALYZE romd."MaterializedLibraryTitles";
             ANALYZE romd."Roms";
             ANALYZE romd."DatRoms";
             ANALYZE romd."TitleProviderMatchStates";
             ANALYZE romd."TitleProvisionalMetadata";
+            ANALYZE romd."TitleIdentityFingerprints";
             ANALYZE romd."TitleExternalIds";
             ANALYZE romd."ArtworkAssets";
             ANALYZE romd."ArtworkVariants";

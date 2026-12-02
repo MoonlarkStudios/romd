@@ -900,6 +900,26 @@ public sealed class RomdHostingBoundaryTests
     }
 
     [Fact]
+    public void FingerprintRefreshRegistration_OnlyWorkerOwnsTheSchedulerAndExecution()
+    {
+        foreach (var services in new[]
+        {
+            RomdBoundaryTestServices.CreateConsumerStyleServices(), RomdBoundaryTestServices.CreateAdminApiStyleServices()
+        })
+        {
+            services.ShouldNotContainService<ProviderIdentityFingerprintRefreshSchedule>();
+            services.ShouldNotContainService<ProviderIdentityFingerprintRefreshJobHangfireHandler>();
+            services.ShouldNotContainService<IProviderIdentityFingerprintRefreshStore>();
+        }
+
+        var worker = RomdBoundaryTestServices.CreateWorkerStyleServices();
+        worker.ShouldContainService<ProviderIdentityFingerprintRefreshSchedule>();
+        worker.ShouldContainService<ProviderIdentityFingerprintRefreshJobHangfireHandler>();
+        worker.ShouldContainService<IJobExecutor<ProviderIdentityFingerprintRefreshJob>>();
+        worker.ShouldContainService<IProviderIdentityFingerprintRefreshStore>();
+    }
+
+    [Fact]
     public void ConsumerStyleRegistration_DoesNotRegisterSeedersRecurringJobsOrHangfireServer()
     {
         var services = RomdBoundaryTestServices.CreateConsumerStyleServices();

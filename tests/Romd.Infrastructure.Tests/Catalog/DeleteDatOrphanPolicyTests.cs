@@ -511,7 +511,7 @@ public sealed partial class DeleteDatOrphanPolicyTests : IDisposable
     }
 
     [Fact]
-    public async Task SourceDelete_ConcurrentPersonalEdit_CompletesBeforeRevalidationAndRequiresNewReview()
+    public async Task SourceDelete_ConcurrentPersonalEdit_RefusesWhileHeldAndRequiresNewReviewAfterCommit()
     {
         await using var db = CreateDb();
         SeedSourceWithVersion(db, 1, 1, 7, 17);
@@ -527,18 +527,14 @@ public sealed partial class DeleteDatOrphanPolicyTests : IDisposable
         await using var edit = await editor.Database.BeginTransactionAsync();
         await editor.Titles.Where(t => t.Id == 201).ExecuteUpdateAsync(u => u.SetProperty(t => t.FieldSourceOverridesJson, "{\"Name\":\"manual\"}"));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var (removal, blocked) = await _connection.StartWaitingForALockAsync(db,
-            ct => ApplySourceAsync(provider, 7, "Delete", preview.ReviewToken, ct), timeout.Token);
-        Exception? failure = null;
-        try
-        {
-            await edit.CommitAsync();
-            var result = await removal.WaitAsync(TimeSpan.FromSeconds(10));
-            blocked.ShouldBeTrue();
-            result.FirstError.Code.ShouldBe("SourceLifecycle.Stale");
-        }
-        catch (Exception error) { failure = error; throw; }
-        finally { await PostgreSqlLockQueue.CancelAndJoinAsync(timeout, failure, removal); }
+        var refused = await ApplySourceAsync(provider, 7, "Delete", preview.ReviewToken, timeout.Token);
+        refused.FirstError.Code.ShouldBe("SourceLifecycle.Busy");
+        refused.FirstError.Description.ShouldBe("Another operation is using this source or its catalog data. Wait for it to finish, then review again.");
+        await edit.CommitAsync();
+
+        var retried = await ApplySourceAsync(provider, 7, "Delete", preview.ReviewToken, timeout.Token);
+
+        retried.FirstError.Code.ShouldBe("SourceLifecycle.Stale");
         await using var observer = CreateDb();
         (await observer.Titles.SingleAsync(t => t.Id == 201)).FieldSourceOverridesJson.ShouldBe("{\"Name\":\"manual\"}");
         (await observer.DatFiles.CountAsync()).ShouldBe(1);

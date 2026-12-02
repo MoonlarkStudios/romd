@@ -120,8 +120,9 @@ Reading the numbers:
   the time between the source read returning and the next command. The other
   phases name a command by its leading verb and first table, and include the
   client time before it, so `child-insert` holds EF change tracking and batch
-  building. Commands after the disc proposals are the flush and the payload
-  refresh.
+  building in a baseline checkout. The natural-key rebuild reports array-backed
+  writes as `child-diff`. Commands after the disc proposals are the flush and
+  the payload refresh.
 - Table counters are read after `pg_stat_force_next_flush()` on the writing
   connection, so they are complete.
 - WAL is server-wide. Before each case, outside the measurement, the scenario

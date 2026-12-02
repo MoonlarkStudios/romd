@@ -29,9 +29,9 @@ public sealed class S6DownloadTicketErrorContractTests(IntegrationTestFixture fi
         AdminDownloadPlan? plan = reason switch
         {
             "unknown-ticket" => null,
-            "invalid-completed-plan" => new("private.zip", [], true, "private/relative/path.zip"),
-            "missing-completed-file" => new("private.zip", [], true, Path.Combine(Path.GetTempPath(), nonexistent + ".zip")),
-            "missing-completed-directory" => new("private.zip", [], true, Path.Combine(Path.GetTempPath(), nonexistent, "private.zip")),
+            "invalid-completed-plan" => new("private.zip", [], true, new("private/relative/path.zip", DateTimeOffset.UnixEpoch)),
+            "missing-completed-file" => new("private.zip", [], true, new(Path.Combine(Path.GetTempPath(), nonexistent + ".zip"), DateTimeOffset.UnixEpoch)),
+            "missing-completed-directory" => new("private.zip", [], true, new(Path.Combine(Path.GetTempPath(), nonexistent, "private.zip"), DateTimeOffset.UnixEpoch)),
             "missing-file-stream" => new("private.bin", [new(1, "private.bin")], false),
             "missing-archive-entry" => new("private.zip", [new(1, "private.bin")], true),
             _ => throw new ArgumentOutOfRangeException(nameof(reason))
@@ -44,7 +44,7 @@ public sealed class S6DownloadTicketErrorContractTests(IntegrationTestFixture fi
         var context = new DefaultHttpContext();
         var method = typeof(ExportEndpoints).GetMethod("RedeemDownload", BindingFlags.Static | BindingFlags.NonPublic)!;
         var result = await (Task<IResult>)method.Invoke(null,
-            [token, context, tickets, writer, storage, reader, CancellationToken.None])!;
+            [token, context, tickets, writer, storage, reader, TimeProvider.System, CancellationToken.None])!;
 
         result.ShouldBeAssignableTo<IStatusCodeHttpResult>().StatusCode.ShouldBe(404);
         var problem = result.ShouldBeAssignableTo<IValueHttpResult<ProblemDetails>>().Value.ShouldNotBeNull();

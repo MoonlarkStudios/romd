@@ -2232,6 +2232,71 @@ namespace Romd.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.ImportSourceEntryEntity", b =>
+                {
+                    b.Property<byte[]>("PathKey")
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.Property<long>("ChangeTimeNanoseconds")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("Device")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("Inode")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("JobId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("LastWriteTicks")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("MemberCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RelativePath")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("TrackingApplied")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("PathKey");
+
+                    b.ToTable("ImportSourceEntries", "romd", t =>
+                        {
+                            t.HasCheckConstraint("CK_ImportSourceEntries_MemberCount", "\"MemberCount\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.ImportSourceEntryRomEntity", b =>
+                {
+                    b.Property<byte[]>("PathKey")
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.Property<int>("MemberIndex")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("MemberPath")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("RomId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("PathKey", "MemberIndex");
+
+                    b.HasIndex("RomId");
+
+                    b.ToTable("ImportSourceEntryRoms", "romd");
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.JobDispatchEntity", b =>
                 {
                     b.Property<Guid>("JobId")
@@ -2390,6 +2455,10 @@ namespace Romd.Persistence.Migrations
 
                     b.HasIndex("JobType", "Phase", "HangfireJobId", "CreatedAt", "Id")
                         .HasDatabaseName("IX_Jobs_Diagnostics_BulkEnrichment");
+
+                    b.HasIndex(new[] { "JobType" }, "IX_Jobs_ActiveFingerprintRefresh")
+                        .IsUnique()
+                        .HasFilter("\"JobType\" = 'provider-identity-fingerprint-refresh' AND \"CompletedAt\" IS NULL");
 
                     b.ToTable("Jobs", "romd");
 
@@ -5681,6 +5750,13 @@ namespace Romd.Persistence.Migrations
                     b.HasDiscriminator().HasValue("metadata-rematerialization");
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.ProviderIdentityFingerprintRefreshJobEntity", b =>
+                {
+                    b.HasBaseType("Romd.Persistence.Entities.JobEntity");
+
+                    b.HasDiscriminator().HasValue("provider-identity-fingerprint-refresh");
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.ReplaceDatJobEntity", b =>
                 {
                     b.HasBaseType("Romd.Persistence.Entities.JobEntity");
@@ -6205,6 +6281,21 @@ namespace Romd.Persistence.Migrations
                     b.HasOne("Romd.Persistence.Entities.GameLanguageEntity", null)
                         .WithMany()
                         .HasForeignKey("GameLanguageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.ImportSourceEntryRomEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.ImportSourceEntryEntity", null)
+                        .WithMany()
+                        .HasForeignKey("PathKey")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Entities.RomFileEntity", null)
+                        .WithMany()
+                        .HasForeignKey("RomId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

@@ -8,6 +8,10 @@ using Romd.Admin.Application.Common.Persistence;
 using Romd.Domain.Catalog;
 using Romd.Domain.Hashing;
 using Romd.Persistence;
+using Romd.Persistence.Catalog;
+using DesiredFile = Romd.Persistence.Catalog.CatalogProjectionChildren.File;
+using DesiredFileSource = Romd.Persistence.Catalog.CatalogProjectionChildren.FileSource;
+using DesiredSource = Romd.Persistence.Catalog.CatalogProjectionChildren.Source;
 using Romd.Persistence.Entities;
 
 namespace Romd.Infrastructure.Source;
@@ -15,7 +19,7 @@ namespace Romd.Infrastructure.Source;
 /// <summary>
 ///     Rebuilds the canonical catalog projection for a platform from its effective source claims.
 ///     Releases are upserted by content fingerprint so their identity is stable across DAT
-///     replacement; their files, source provenance and taxonomy are rebuilt each pass.
+///     replacement; their files, source provenance and taxonomy are reconciled by natural key.
 /// </summary>
 public sealed class CatalogProjectionService(
     RomdDbContext context,
@@ -48,10 +52,9 @@ public sealed class CatalogProjectionService(
             try
             {
                 var desired = await BuildDesiredReleasesAsync(platformId, cancellationToken);
-                await DeletePlatformChildRowsAsync(platformId, cancellationToken);
                 await UpsertReleasesAsync(platformId, desired, cancellationToken);
                 await ClearInvalidTrackedTitlePinsAsync(platformId, cancellationToken);
-                await InsertChildRowsAsync(platformId, desired, cancellationToken);
+                await ApplyChildDifferencesAsync(platformId, desired, cancellationToken);
                 await UpdateTitleStatesAsync(platformId, cancellationToken);
                 var discClaims = await discSets.ReadClaimsAsync(platformId, cancellationToken);
                 await discSets.RefreshStagedAsync(platformId, DiscSetProposalBuilder.Create(discClaims), cancellationToken);
@@ -83,8 +86,8 @@ public sealed class CatalogProjectionService(
             catch (Exception ex) when (!commitAttempted && PostgreSqlTransactionConflicts.Classify(ex) is not TransactionConflict.None)
             {
                 primary = ex;
-                // A taxonomy merge can deadlock with this pass (see TaxonomyService.MergeAsync). Losing leaves the old graph,
-                // and nothing about the catalog failed: the platform stays Dirty, so the recovery dispatcher rebuilds it.
+                // A competing transaction won the lock conflict. Preserve the previous graph and leave the platform
+                // Dirty for the recovery dispatcher.
                 logger.LogWarning(
                     ex,
                     "Catalog projection rebuild for platform {PlatformId} lost a lock conflict; recovery will rebuild it",
@@ -360,26 +363,6 @@ public sealed class CatalogProjectionService(
         return desired;
     }
 
-    private async Task DeletePlatformChildRowsAsync(int platformId, CancellationToken cancellationToken)
-    {
-        // Deleting CatalogReleaseFiles cascades CatalogReleaseFileSources at the DB level.
-        await context.CatalogReleaseFiles
-            .Where(file => context.CatalogReleases.Any(r => r.Id == file.CatalogReleaseId && r.PlatformId == platformId))
-            .ExecuteDeleteAsync(cancellationToken);
-
-        await context.CatalogReleaseSources
-            .Where(src => context.CatalogReleases.Any(r => r.Id == src.CatalogReleaseId && r.PlatformId == platformId))
-            .ExecuteDeleteAsync(cancellationToken);
-
-        await context.CatalogReleaseRegions
-            .Where(rgn => context.CatalogReleases.Any(r => r.Id == rgn.CatalogReleaseId && r.PlatformId == platformId))
-            .ExecuteDeleteAsync(cancellationToken);
-
-        await context.CatalogReleaseLanguages
-            .Where(lng => context.CatalogReleases.Any(r => r.Id == lng.CatalogReleaseId && r.PlatformId == platformId))
-            .ExecuteDeleteAsync(cancellationToken);
-    }
-
     private async Task UpsertReleasesAsync(
         int platformId,
         IReadOnlyList<DesiredRelease> desired,
@@ -400,7 +383,7 @@ public sealed class CatalogProjectionService(
 
         foreach (var release in desired)
         {
-            long sizeBytes = release.Files.Sum(file => file.Size);
+            long sizeBytes = release.Files.Sum(file => file.Payload.Size);
             int fileCount = release.Files.Count;
 
             if (existingByFingerprint.TryGetValue(release.Fingerprint, out var entity))
@@ -444,94 +427,22 @@ public sealed class CatalogProjectionService(
         await context.SaveChangesAsync(cancellationToken);
     }
 
-    private async Task InsertChildRowsAsync(
+    private async Task ApplyChildDifferencesAsync(
         int platformId,
         IReadOnlyList<DesiredRelease> desired,
         CancellationToken cancellationToken)
     {
+        // Pruning obsolete releases already cascaded to their children.
         if (desired.Count == 0)
-        {
             return;
-        }
 
-        // After upsert+prune the platform's releases are exactly the desired set, so scoping by
-        // platform (rather than an IN-list over every fingerprint) yields the same mapping.
         var releaseIdByFingerprint = await context.CatalogReleases
-            .AsNoTracking()
-            .Where(r => r.PlatformId == platformId)
-            .ToDictionaryAsync(r => r.Fingerprint, r => r.Id, StringComparer.Ordinal, cancellationToken);
-
-        // Insert files first to obtain their IDs for file-source provenance.
-        var fileEntities = new List<(DesiredRelease Release, DesiredFile File, CatalogReleaseFileEntity Entity)>();
-        foreach (var release in desired)
-        {
-            int releaseId = releaseIdByFingerprint[release.Fingerprint];
-            foreach (var file in release.Files)
-            {
-                var entity = new CatalogReleaseFileEntity
-                {
-                    CatalogReleaseId = releaseId,
-                    FileFingerprint = file.FileFingerprint,
-                    Name = file.Name,
-                    Size = file.Size,
-                    Crc = file.Crc,
-                    Md5 = file.Md5,
-                    Sha1 = file.Sha1,
-                    Status = file.Status,
-                    IsDisk = file.IsDisk
-                };
-                context.CatalogReleaseFiles.Add(entity);
-                fileEntities.Add((release, file, entity));
-            }
-
-            foreach (var source in release.Sources)
-            {
-                context.CatalogReleaseSources.Add(new CatalogReleaseSourceEntity
-                {
-                    CatalogReleaseId = releaseId,
-                    SourceEntryId = source.SourceEntryId,
-                    ProviderClaimKey = source.ProviderClaimKey,
-                    AssertedTitleId = source.AssertedTitleId
-                });
-            }
-
-            foreach (int regionId in release.RegionIds)
-            {
-                context.CatalogReleaseRegions.Add(new CatalogReleaseRegionEntity
-                {
-                    CatalogReleaseId = releaseId,
-                    RegionId = regionId
-                });
-            }
-
-            foreach (int languageId in release.LanguageIds)
-            {
-                context.CatalogReleaseLanguages.Add(new CatalogReleaseLanguageEntity
-                {
-                    CatalogReleaseId = releaseId,
-                    GameLanguageId = languageId
-                });
-            }
-        }
-
-        await context.SaveChangesAsync(cancellationToken);
-
-        foreach (var (_, file, entity) in fileEntities)
-        {
-            foreach (var source in file.Sources)
-            {
-                context.CatalogReleaseFileSources.Add(new CatalogReleaseFileSourceEntity
-                {
-                    CatalogReleaseFileId = entity.Id,
-                    SourceEntryId = source.SourceEntryId,
-                    ProviderClaimKey = source.ProviderClaimKey,
-                    RequirementKind = source.RequirementKind.ToString(),
-                    ProviderRequirementKey = source.ProviderRequirementKey
-                });
-            }
-        }
-
-        await context.SaveChangesAsync(cancellationToken);
+            .Where(release => release.PlatformId == platformId)
+            .Select(release => new { release.Fingerprint, release.Id })
+            .ToDictionaryAsync(release => release.Fingerprint, release => release.Id, StringComparer.Ordinal, cancellationToken);
+        var children = desired.Select(release => new CatalogProjectionChildren.Release(releaseIdByFingerprint[release.Fingerprint],
+            release.Files, release.Sources, release.RegionIds, release.LanguageIds)).ToArray();
+        await CatalogProjectionChildren.ApplyAsync(context, platformId, children, cancellationToken);
     }
 
     private Task ClearInvalidTrackedTitlePinsAsync(int platformId, CancellationToken cancellationToken)
@@ -618,13 +529,7 @@ public sealed class CatalogProjectionService(
         return byFingerprint.Values
             .Select(b => new DesiredFile(
                 b.FileFingerprint,
-                b.Name,
-                b.Size,
-                b.Crc,
-                b.Md5,
-                b.Sha1,
-                b.Status,
-                b.IsDisk,
+                new(b.Name, b.Size, b.Crc, b.Md5, b.Sha1, b.Status, b.IsDisk),
                 b.Sources))
             .ToList();
     }
@@ -691,25 +596,6 @@ public sealed class CatalogProjectionService(
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     private sealed record ReleaseFingerprint(string Value, Sha1? PrimarySha1);
-
-    private sealed record DesiredFile(
-        string FileFingerprint,
-        string Name,
-        long Size,
-        Crc32? Crc,
-        Md5? Md5,
-        Sha1? Sha1,
-        string? Status,
-        bool IsDisk,
-        IReadOnlyList<DesiredFileSource> Sources);
-
-    private sealed record DesiredSource(int SourceEntryId, string ProviderClaimKey, int? AssertedTitleId);
-
-    private sealed record DesiredFileSource(
-        int SourceEntryId,
-        string ProviderClaimKey,
-        CatalogSourceRequirementKind RequirementKind,
-        string ProviderRequirementKey);
 
     private sealed record DesiredRelease(
         string Fingerprint,

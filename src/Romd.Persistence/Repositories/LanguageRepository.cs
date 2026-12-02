@@ -118,6 +118,9 @@ public sealed class LanguageRepository : ILanguageRepository
     public Task LimitLockWaitsAsync(TimeSpan timeout, CancellationToken ct = default) =>
         TaxonomyEntryProjection.LimitLockWaitsAsync(_context, timeout, ct);
 
+    public Task AcquireMergeFenceAsync(CancellationToken ct) =>
+        CatalogTopologyFence.AcquireSharedAsync(_context, CatalogTopologyFence.RequestWaitLimit, ct);
+
     public Task<IReadOnlySet<int>> LockAsync(IReadOnlyCollection<(int Id, TaxonomyRowLock Mode)> rows, CancellationToken ct = default) =>
         TaxonomyEntryProjection.LockRowsAsync(_context, rows, (id, mode) => mode switch
         {

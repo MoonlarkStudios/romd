@@ -240,7 +240,7 @@ public sealed class ApplicationTransactionSettlementTests
                 {
                     var dats = Substitute.For<IDatRepository>();
                     dats.GetByIdAsync(1, Arg.Any<CancellationToken>()).Returns(DatFile.CreateNew("DAT", "DAT", DatType.NoIntro, "catalog.dat", 1, DateTimeOffset.UnixEpoch));
-                    dats.GetCatalogSourceIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(2);
+                    dats.FindCatalogSourceIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(2);
                     var store = Substitute.For<ISourceLifecycle>();
                     store.GetStatusAsync(2, Arg.Any<CancellationToken>()).Returns(CatalogSourceStatus.Active);
                     store.GetEntryPlatformIdsAsync(2, Arg.Any<CancellationToken>()).Returns(new List<int> { 1 });

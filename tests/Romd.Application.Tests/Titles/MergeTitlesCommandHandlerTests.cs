@@ -50,6 +50,7 @@ public sealed partial class MergeTitlesCommandHandlerTests
             IsTracked = false
         });
         assignments.GetSourceEntryIdsByTitleAsync(101, Arg.Any<CancellationToken>()).Returns([41, 42]);
+        titlesMerge.TryApplyMergeStagedAsync(target, source, null, Arg.Any<CancellationToken>()).Returns(true);
         unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(transaction);
         projection.RebuildPlatformAsync(7, Arg.Any<CancellationToken>()).Returns(true);
         assignments
@@ -91,7 +92,7 @@ public sealed partial class MergeTitlesCommandHandlerTests
                 values[1].SourceEntryId == 42 &&
                 values[1].TitleId == 202),
             Arg.Any<CancellationToken>());
-        await titlesMerge.Received(1).ApplyMergeStagedAsync(target, source, Arg.Any<CancellationToken>());
+        await titlesMerge.Received(1).TryApplyMergeStagedAsync(target, source, null, Arg.Any<CancellationToken>());
         await trackedTitles.Received(1).ConsolidateAsync(101, 202, Arg.Any<CancellationToken>());
         await titlesMerge.Received(1).DeleteAbsorbedSourceAsync(101, Arg.Any<CancellationToken>());
         await transaction.Received(1).CommitAsync(Arg.Any<CancellationToken>());
@@ -125,6 +126,7 @@ public sealed partial class MergeTitlesCommandHandlerTests
             IsTracked = false
         });
         assignments.GetSourceEntryIdsByTitleAsync(101, Arg.Any<CancellationToken>()).Returns([41]);
+        titlesMerge.TryApplyMergeStagedAsync(target, source, null, Arg.Any<CancellationToken>()).Returns(true);
         unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(transaction);
         projection.RebuildPlatformAsync(7, Arg.Any<CancellationToken>())
             .Returns<Task<bool>>(_ => throw new InvalidOperationException("rebuild interrupted"));
@@ -180,8 +182,10 @@ public sealed partial class MergeTitlesCommandHandlerTests
         assignments.GetSourceEntryIdsByTitleAsync(101, Arg.Any<CancellationToken>()).Returns([41]);
         unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(Substitute.For<ITransaction>());
         projection.RebuildPlatformAsync(7, Arg.Any<CancellationToken>()).Returns(true);
+        var merge = Substitute.For<ITitleMergeStore>();
+        merge.TryApplyMergeStagedAsync(Arg.Any<Title>(), Arg.Any<Title>(), null, Arg.Any<CancellationToken>()).Returns(true);
         var handler = new MergeTitlesCommandHandler(TestSystemCatalog.Create(),
-            titles, Substitute.For<ITitleMergeStore>(), titlesDetails,
+            titles, merge, titlesDetails,
             Substitute.For<ITrackedTitleRepository>(),
             assignments,
             unitOfWork,
@@ -203,12 +207,13 @@ public sealed partial class MergeTitlesCommandHandlerTests
     public async Task HandleAsync_StaleDatGroupingEvidence_RejectsBeforeMovingPlayerOrReleaseReferences()
     {
         var (handler, merge, _) = CreateHandler(NewTitle(101, 7, "Clone"), NewTitle(202, 7, "Parent"));
-        merge.ValidateDatGroupingAsync(101, 202, "previous evidence", Arg.Any<CancellationToken>()).Returns(false);
+        merge.TryApplyMergeStagedAsync(Arg.Any<Title>(), Arg.Any<Title>(), "previous evidence", Arg.Any<CancellationToken>()).Returns(false);
 
         var result = await handler.HandleAsync(new MergeTitlesCommand(101, 202, Current, Guid.Empty.ToString(), "previous evidence"));
 
         result.FirstError.ShouldBe(CatalogErrors.DatGroupingChanged());
-        await merge.DidNotReceive().ApplyMergeStagedAsync(Arg.Any<Title>(), Arg.Any<Title>(), Arg.Any<CancellationToken>());
+        await merge.Received(1).TryApplyMergeStagedAsync(Arg.Any<Title>(), Arg.Any<Title>(), "previous evidence", Arg.Any<CancellationToken>());
+        await merge.DidNotReceive().StageArtworkMergeAsync(101, 202, Arg.Any<CancellationToken>());
         await merge.DidNotReceive().ReassignTitleReferencesAsync(101, 202, Arg.Any<CancellationToken>());
     }
 
@@ -222,7 +227,7 @@ public sealed partial class MergeTitlesCommandHandlerTests
 
         result.FirstError.Code.ShouldBe("Titles.PreconditionFailed");
         ((int)result.FirstError.Type).ShouldBe(412);
-        await merge.DidNotReceive().ApplyMergeStagedAsync(Arg.Any<Title>(), Arg.Any<Title>(), Arg.Any<CancellationToken>());
+        await merge.DidNotReceive().TryApplyMergeStagedAsync(Arg.Any<Title>(), Arg.Any<Title>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -234,7 +239,7 @@ public sealed partial class MergeTitlesCommandHandlerTests
 
         result.FirstError.Code.ShouldBe(CatalogErrors.MergeSourceChangedCode);
         result.FirstError.Type.ShouldBe(ErrorOr.ErrorType.Conflict);
-        await merge.DidNotReceive().ApplyMergeStagedAsync(Arg.Any<Title>(), Arg.Any<Title>(), Arg.Any<CancellationToken>());
+        await merge.DidNotReceive().TryApplyMergeStagedAsync(Arg.Any<Title>(), Arg.Any<Title>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -245,8 +250,8 @@ public sealed partial class MergeTitlesCommandHandlerTests
     {
         var target = NewTitle(202, 7, "Target");
         var (handler, merge, titles) = CreateHandler(NewTitle(101, 7, "Source"), target);
-        merge.ApplyMergeStagedAsync(target, Arg.Any<Title>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromException(new PersistenceConflictException(new InvalidOperationException("stale"))));
+        merge.TryApplyMergeStagedAsync(target, Arg.Any<Title>(), null, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<bool>(new PersistenceConflictException(new InvalidOperationException("stale"))));
         // Both the initial read and conflict classification honor caller cancellation.
         using var request = new CancellationTokenSource();
         titles.GetAggregateAsync(202, request.Token)
@@ -267,8 +272,8 @@ public sealed partial class MergeTitlesCommandHandlerTests
         unitOfWork.ConflictOf(busy).Returns(TransactionConflict.LockTimeout);
         var target = NewTitle(202, 7, "Target");
         var (handler, merge, _) = CreateHandler(NewTitle(101, 7, "Source"), target, unitOfWork, new FixedClock(now));
-        merge.ApplyMergeStagedAsync(target, Arg.Any<Title>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromException(busy));
+        merge.TryApplyMergeStagedAsync(target, Arg.Any<Title>(), null, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<bool>(busy));
 
         var result = await handler.HandleAsync(new MergeTitlesCommand(101, 202, Current, Guid.Empty.ToString()));
 
@@ -297,6 +302,7 @@ public sealed partial class MergeTitlesCommandHandlerTests
         var titles = Substitute.For<ITitleAggregateReader>();
         var merge = Substitute.For<ITitleMergeStore>();
         var details = Substitute.For<ITitleDetailReader>();
+        merge.TryApplyMergeStagedAsync(target, source, null, Arg.Any<CancellationToken>()).Returns(true);
         details.GetDetailAsync(target.Id, Arg.Any<CancellationToken>()).Returns(new TitleDetailData
         {
             Id = target.Id,

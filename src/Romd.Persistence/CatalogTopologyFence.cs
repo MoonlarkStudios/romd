@@ -5,19 +5,20 @@ using Romd.Application.Common.Concurrency;
 namespace Romd.Persistence;
 
 /// <summary>
-///     Transaction-scoped PostgreSQL advisory lock shared by every catalog-topology writer
-///     (DAT delete/replace, title moves, derivation, and source-link writers). Row locks cannot
-///     serialize writers that touch different tables; one advisory key can. Consumers that write
-///     against the current topology and workers publishing a library take it in shared mode.
-///     The caller-owned transaction releases it.
+///     Transaction-scoped PostgreSQL advisory lock shared by the catalog-topology writers that delete or
+///     regroup (DAT delete/activation, source status, lifecycle and subscription changes, title merges,
+///     catalog rebuilds, and disc-set and layout decisions). Row locks cannot serialize writers that touch
+///     different tables; one advisory key can. Consumers that write against the current topology and workers
+///     publishing a library take it in shared mode. Ingest derivation and game moves do not take it, and a
+///     pending replacement ingest holds the <see cref="DatSourceLock" /> instead. The caller-owned transaction releases it.
 /// </summary>
 public static class CatalogTopologyFence
 {
     private const string LockName = "romd.catalog-topology";
 
     /// <summary>
-    ///     How long a request waits for the fence. A replacement ingest or rebuild can hold it for minutes; this is well
-    ///     under the 30-second command timeout, so a request queued behind one answers a retryable refusal instead.
+    ///     How long a request waits for the fence. A catalog rebuild can hold it for minutes; this is well under the
+    ///     30-second command timeout, so a request queued behind one answers a retryable refusal instead.
     /// </summary>
     public static readonly TimeSpan RequestWaitLimit = TimeSpan.FromSeconds(10);
 

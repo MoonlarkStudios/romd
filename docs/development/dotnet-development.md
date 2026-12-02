@@ -238,8 +238,37 @@ records the titles a deferred bulk enrichment run left unresolved. The additive
 representation references that media fact reads filter on. The
 `20261201000000_SetBasedProviderIdentityFingerprints` migration changes functions
 only: trust checks build the identity fingerprint only when they compare it, and
-requirement facts build a batch's fingerprints in one call. Current readiness is
-version 102.
+requirement facts build a batch's fingerprints in one call. The additive
+`20261201195234_ImportSourceIndex` migration adds the worker's path-import source
+index. Each source entry records its size, modification time, device, inode, and
+change time. Each member records the ROM it produced. The
+`20261202000000_TitleIdentityFingerprints` migration adds one stored fingerprint
+row per title and input triggers that append a stale marker per affected title
+and transaction. The fingerprint functions use the fresh view when it has a
+value for the policy version and otherwise compute from live facts. The
+invalidation table has no title foreign key, so two input writers can mark the
+same title without locking each other or acquiring a title lock in a trigger.
+The additive `20261202010000_ProviderIdentityFingerprintRefreshJobs` migration
+enforces a single active worker-internal refresh job. The function-only
+`20261202020000_UseFreshProviderIdentityFingerprints` migration joins fresh
+fingerprint evidence into provisional presentation queries. Requirement facts
+read fresh evidence through the existing batched fingerprint query.
+Current readiness is version 106.
+
+Fingerprint input writes use read committed transactions. Their triggers take
+the shared fingerprint advisory guard and read input relationships after
+acquiring it. A refresher must use a separate statement to acquire the exclusive
+guard with `romd.title_identity_try_lock_refresh()` inside a read committed
+transaction before reading any inputs. It updates a bounded batch of existing
+fingerprint rows and deletes their invalidation markers in the same commit.
+The worker locks its execution claim first. After taking the exclusive guard
+it locks only cache rows. Title deletion takes the shared guard before the
+fingerprint row cascades. Invalidation rows left by deleted titles can be
+removed under the exclusive guard.
+Admin input triggers can create the empty cache rows and append invalidations.
+Only the worker runtime can populate the fingerprints and remove invalidations.
+Worker provisioning reapplies these grants before publishing readiness, including
+after a restore that recreated the objects with default privileges.
 The SQL resources executed by the baseline are immutable and SHA-256 pinned by
 `FreshMediaBaselineResourceTests`;
 subsequent schema changes require a new migration. `RuntimeFactGrants.sql` is

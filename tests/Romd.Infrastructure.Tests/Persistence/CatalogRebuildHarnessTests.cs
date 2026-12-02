@@ -36,6 +36,7 @@ public sealed class CatalogRebuildHarnessTests
     [InlineData("DELETE FROM romd.\"CatalogReleaseFiles\" AS c WHERE EXISTS (SELECT 1 FROM romd.\"CatalogReleases\" AS r)", "child-delete")]
     [InlineData("INSERT INTO romd.\"CatalogReleaseSources\" (\"CatalogReleaseId\") VALUES (@p0);\nINSERT INTO romd.\"CatalogReleaseFiles\" (\"Name\") VALUES (@p1);\n", "child-insert")]
     [InlineData("SELECT f.\"Id\" FROM romd.\"CatalogReleaseFileSources\" AS f", "child-select")]
+    [InlineData("WITH changes AS (SELECT * FROM unnest(@p0)) INSERT INTO romd.\"CatalogReleaseFiles\" SELECT * FROM changes", "child-diff")]
     [InlineData("UPDATE romd.\"TrackedTitles\" AS t SET \"PinnedCatalogReleaseId\" = NULL", "title-state")]
     [InlineData("SELECT d.\"Id\" FROM romd.\"DiscSets\" AS d", "other")]
     [InlineData("SELECT 1", "other")]
@@ -187,25 +188,25 @@ public sealed class CatalogRebuildHarnessTests
             first.UnboundCdRepresentations.ShouldBe(3);
             first.CdRepresentationsWithoutCurrentBinding.ShouldBe(3);
 
-            // Today's rebuild rewrites every child row of the platform and cascades over every CD binding, with
-            // or without a change. A rebuild that writes only what changed lowers these numbers.
-            foreach (var rewrite in result.Cases.Skip(1).Select(sample => sample.CatalogRebuild!))
+            // The merge already moves the release and its live title link. The rebuild only updates the
+            // derived title on that release's provenance row.
+            foreach (var (sample, sourceUpdates) in new[] { (result.Cases[1], 0), (result.Cases[2], 1) })
             {
-                rewrite.Rows.Select(row => (row.Table, row.Inserted, row.Updated, row.Deleted)).ShouldBe(
+                var delta = sample.CatalogRebuild!;
+                delta.Rows.Select(row => (row.Table, row.Inserted, row.Updated, row.Deleted)).ShouldBe(
                 [
                     ("CatalogReleases", 0, 0, 0),
-                    ("CatalogReleaseFiles", 897, 0, 897),
-                    ("CatalogReleaseFileSources", 897, 0, 897),
-                    ("CatalogReleaseSources", 300, 0, 300),
-                    ("CatalogReleaseRegions", 300, 0, 300),
-                    ("CatalogReleaseLanguages", 300, 0, 300),
-                    ("CatalogCdLayoutBindings", 0, 0, 3)
+                    ("CatalogReleaseFiles", 0, 0, 0),
+                    ("CatalogReleaseFileSources", 0, 0, 0),
+                    ("CatalogReleaseSources", 0, sourceUpdates, 0),
+                    ("CatalogReleaseRegions", 0, 0, 0),
+                    ("CatalogReleaseLanguages", 0, 0, 0),
+                    ("CatalogCdLayoutBindings", 0, 0, 0)
                 ]);
-                rewrite.UnboundCdRepresentationsBefore.ShouldBe(0);
-                rewrite.UnboundCdRepresentations.ShouldBe(3);
-                // Every published binding is current, so the view agrees with the binding table before and after.
-                rewrite.CdRepresentationsWithoutCurrentBindingBefore.ShouldBe(0);
-                rewrite.CdRepresentationsWithoutCurrentBinding.ShouldBe(3);
+                delta.UnboundCdRepresentationsBefore.ShouldBe(0);
+                delta.UnboundCdRepresentations.ShouldBe(0);
+                delta.CdRepresentationsWithoutCurrentBindingBefore.ShouldBe(0);
+                delta.CdRepresentationsWithoutCurrentBinding.ShouldBe(0);
             }
         }
         finally

@@ -218,7 +218,17 @@ confirmation and unlink suppression remain authoritative. Metadata fetched for a
 previous provider game is distinguished from current enrichment.
 
 Provider discovery and database assessment share the current-input fingerprint
-and recursive trust predicate. Automatic trust depends on active, non-BIOS local
+and recursive trust predicate. Requirement facts join fresh fingerprints for the
+active matcher policy in batches and recompute live fingerprints for any stale
+titles. Provisional IGDB metadata and artwork use the same evidence, including
+the DAT match flag. The metadata join also checks the current match revision and
+game before exposing fields and ratings. SteamGridDB uses the fresh fingerprint
+for the candidate when available and validates IGDB trust and the dependency
+revision live. Confirmed associations retain their precedence. The worker
+refreshes stale fingerprints in bounded batches. Input changes mark the
+affected rows stale in the same transaction as the change.
+
+Automatic trust depends on active, non-BIOS local
 catalog evidence, local name/system, explicit confirmations, matcher version, and
 current bridge association revisions. Provider-enriched dates are excluded.
 For DAT-backed sources, matching reads the active version of each active

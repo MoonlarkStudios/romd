@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OpenIddict.EntityFrameworkCore;
 using Romd.Persistence.MediaFacts;
+using Romd.Persistence.MetadataProviders;
 using Romd.Persistence.Search;
 
 namespace Romd.Persistence;
@@ -33,6 +34,8 @@ public sealed class PostgreSqlSchemaProvisioner(
         await context.Database.MigrateAsync(cancellationToken);
         await context.Database.ExecuteSqlRawAsync(_runtimeIdentityGrantSql, cancellationToken);
         await context.Database.ExecuteSqlRawAsync(_discReferenceGrantSql, cancellationToken);
+        await context.Database.ExecuteSqlRawAsync(_importSourceIndexGrantSql, cancellationToken);
+        await context.Database.ExecuteSqlRawAsync(TitleIdentityFingerprintPrivileges.ApplySql, cancellationToken);
         await context.Database.ExecuteSqlRawAsync(MediaFactSchema.RuntimeGrantsSql, cancellationToken);
         await VerifySearchDocumentsAsync(context, cancellationToken);
         await context.Database.ExecuteSqlRawAsync(_publishVersionSql, cancellationToken);
@@ -162,6 +165,24 @@ public sealed class PostgreSqlSchemaProvisioner(
             END IF;
         END
         $disc_reference$;
+        """;
+
+    // Only the worker stages and ingests path imports, so only it reads and writes their source index.
+    // The index holds server file paths; neither API host gets the schema-wide default grants on it.
+    // Deleting a ROM from an API host still cascades: PostgreSQL runs that delete as the table owner.
+    private const string _importSourceIndexGrantSql = $$"""
+        DO $import_source_index$
+        BEGIN
+            IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_admin') THEN
+                REVOKE ALL PRIVILEGES ON {{PostgreSqlConfiguration.SchemaName}}."ImportSourceEntries",
+                    {{PostgreSqlConfiguration.SchemaName}}."ImportSourceEntryRoms" FROM romd_admin;
+            END IF;
+            IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_consumer') THEN
+                REVOKE ALL PRIVILEGES ON {{PostgreSqlConfiguration.SchemaName}}."ImportSourceEntries",
+                    {{PostgreSqlConfiguration.SchemaName}}."ImportSourceEntryRoms" FROM romd_consumer;
+            END IF;
+        END
+        $import_source_index$;
         """;
 
     private static readonly string _publishVersionSql = $$"""

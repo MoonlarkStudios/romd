@@ -60,6 +60,7 @@ try
 
     // Unhandled exceptions become sanitized ProblemDetails envelopes (no exception details).
     app.UseRomdExceptionHandling();
+    app.UseRomdJsonCompression();
 
     app.UseRomdHubQueryStringToken();
     app.UseRomdInteractiveAuthenticationForms();

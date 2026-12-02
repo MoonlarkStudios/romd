@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -27,6 +28,7 @@ public sealed record SourceFileIdentity(
     private const uint FuseMagic = 0x65735546;
     private const uint MsdosMagic = 0x4D44;
     private const uint ExfatMagic = 0x2011BAB0;
+    internal static readonly TimeSpan ImportIndexQuietWindow = TimeSpan.FromSeconds(2);
 
     private static int ELoop => OperatingSystem.IsMacOS() ? 62 : 40;
     private static int EOpNotSupp => OperatingSystem.IsMacOS() ? 102 : 95;
@@ -93,9 +95,67 @@ public sealed record SourceFileIdentity(
             throw StatFailure(Marshal.GetLastPInvokeError(), directory);
         if (!OperatingSystem.IsMacOS())
             return LinuxFilesystemKeepsInodes((uint)BitConverter.ToUInt64(statfs, 0));
+        return DarwinFilesystemKeepsInodes(DarwinFilesystemName(statfs));
+    }
+
+    /// <summary>
+    ///     Whether this open file is on a filesystem known to provide the identity the cross-run index needs.
+    ///     Check the handle because the import can cross a mount below its root, or even mount one file.
+    /// </summary>
+    internal static bool SupportsImportIndex(SafeFileHandle handle, SourceFileIdentity identity, DateTimeOffset observedAt)
+    {
+        if (!NativeStat || !ChangeTimeIsSettled(identity.ChangeTimeNanoseconds, observedAt))
+            return false;
+
+        byte[] statfs = ArrayPool<byte>.Shared.Rent(4096);
+        bool added = false;
+        try
+        {
+            handle.DangerousAddRef(ref added);
+            int descriptor = checked((int)handle.DangerousGetHandle());
+            if ((DarwinX64 ? FstatFsDarwin64(descriptor, statfs) : FstatFs(descriptor, statfs)) != 0)
+                return false;
+            return OperatingSystem.IsMacOS()
+                ? DarwinFilesystemSupportsImportIndex(DarwinFilesystemName(statfs), identity.ChangeTimeNanoseconds)
+                : LinuxFilesystemSupportsImportIndex((uint)BitConverter.ToUInt64(statfs, 0), identity.ChangeTimeNanoseconds);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return false;
+        }
+        finally
+        {
+            if (added)
+                handle.DangerousRelease();
+            ArrayPool<byte>.Shared.Return(statfs);
+        }
+    }
+
+    // ext-family magic also covers seconds-only inodes.
+    private static bool HasSubsecondChangeTime(long? changeTime) =>
+        changeTime is { } nanoseconds && nanoseconds % 1_000_000_000 != 0;
+
+    // Linux can preserve ctime through two writes in the same jiffy. Take the cutoff before the
+    // first measurement, so an old timestamp demonstrates a later mutation would cross its bucket.
+    internal static bool ChangeTimeIsSettled(long? changeTime, DateTimeOffset observedAt) =>
+        changeTime is { } nanoseconds && nanoseconds <=
+        (Int128)(observedAt.UtcTicks - DateTime.UnixEpoch.Ticks - ImportIndexQuietWindow.Ticks) * TimeSpan.NanosecondsPerTick;
+
+    internal static bool LinuxFilesystemSupportsImportIndex(uint type, long? changeTime) => HasSubsecondChangeTime(changeTime) && type is
+        0x0000EF53 or // ext2, ext3, ext4
+        0x58465342 or // XFS
+        0x9123683e or // Btrfs
+        0x2fc12fc1 or // ZFS
+        0x01021994; // tmpfs
+
+    internal static bool DarwinFilesystemSupportsImportIndex(string type, long? changeTime) =>
+        HasSubsecondChangeTime(changeTime) && type is "apfs" or "zfs";
+
+    private static string DarwinFilesystemName(byte[] statfs)
+    {
         var name = statfs.AsSpan(72, 16);
         int end = name.IndexOf((byte)0);
-        return DarwinFilesystemKeepsInodes(Encoding.ASCII.GetString(end < 0 ? name : name[..end]));
+        return Encoding.ASCII.GetString(end < 0 ? name : name[..end]);
     }
 
     /// <summary>Stats the regular file a path names now; a FIFO, device or directory is not a source file.</summary>
@@ -242,6 +302,12 @@ public sealed record SourceFileIdentity(
 
     [DllImport("libc", EntryPoint = "statfs$INODE64", SetLastError = true)]
     private static extern int StatFsDarwin64([MarshalAs(UnmanagedType.LPUTF8Str)] string path, [Out] byte[] statfs);
+
+    [DllImport("libc", EntryPoint = "fstatfs", SetLastError = true)]
+    private static extern int FstatFs(int descriptor, [Out] byte[] statfs);
+
+    [DllImport("libc", EntryPoint = "fstatfs$INODE64", SetLastError = true)]
+    private static extern int FstatFsDarwin64(int descriptor, [Out] byte[] statfs);
 
     [DllImport("libc", EntryPoint = "open", SetLastError = true)]
     private static extern int OpenNative([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);

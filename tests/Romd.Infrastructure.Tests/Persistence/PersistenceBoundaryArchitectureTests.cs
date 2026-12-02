@@ -122,6 +122,12 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "MetadataProviders/HashBackedDatFamilyReader.cs", "HashBackedDatFamilyReader", "ReadAsync", "SqlQuery", count: 2),
         // Read published facts and current DAT-authorized provisional gaps in one statement.
         Sql(Persistence + "MetadataProviders/TitleMetadataPresentation.cs", "TitleMetadataPresentation", "PresentedTitles", "FromSqlInterpolated"),
+        // Read the cache backlog as one snapshot. Refresh takes a separate advisory statement before the
+        // bounded locked read, then publishes live fingerprints and clears their markers in the owning transaction.
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "ReadBacklogAsync", "SqlQuery"),
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "TryRefreshStagedAsync", "SqlQuery", count: 2),
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "TryRefreshStagedAsync", "ExecuteSqlAsync", count: 2),
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "RemoveOrphansAsync", "ExecuteSqlAsync"),
         // Join parameterized bundled hardware facts before ordering the system keyset and bounded era suggestions.
         Sql(Persistence + "Repositories/ConsumerBrowseRepository.cs", "ConsumerBrowseRepository", "ProjectPlatformSummaries", "SqlQuery"),
         // Serializes retryable session upserts for one user inside the application-owned transaction.
@@ -141,8 +147,13 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Catalog/DatSourceManagement.Staging.cs", "DatSourceManagement", "TryLockCatalogAsync", "SqlQuery"),
         // One parameterized try-lock (key 145) shared by subscription, source lifecycle and source status writers.
         Sql(Persistence + "DatSourceLock.cs", "DatSourceLock", "TryAcquireAsync", "SqlQuery"),
-        // Freeze reviewed personal state and FK additions until the source mutation commits.
-        Sql(Persistence + "Catalog/DatSourceManagement.Staging.cs", "DatSourceManagement", "LockAffectedTitlesAsync", "ExecuteSqlInterpolatedAsync"),
+        // Freeze reviewed personal state and FK additions without waiting under the topology fence.
+        Sql(Persistence + "Catalog/DatSourceManagement.Staging.cs", "DatSourceManagement", "LockAffectedTitlesAsync", "SqlQuery"),
+        // Parameterized child deltas use the rebuild caller's transaction, topology fence and savepoint.
+        Sql(Persistence + "Catalog/CatalogProjectionChildren.cs", "CatalogProjectionChildren", "WriteFileGraphAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Catalog/CatalogProjectionChildren.cs", "CatalogProjectionChildren", "WriteSourcesAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Catalog/CatalogProjectionChildren.cs", "CatalogProjectionChildren", "ApplyRegionsAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Catalog/CatalogProjectionChildren.cs", "CatalogProjectionChildren", "ApplyLanguagesAsync", "ExecuteSqlInterpolatedAsync"),
         // Serializes reviewed reference updates with other checks and applies.
         Sql(Persistence + "ReferenceData/ReferenceCatalogService.cs", "ReferenceCatalogService", "LockAsync", "ExecuteSqlRawAsync"),
         Sql(
@@ -164,10 +175,20 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireWithinAsync", "ExecuteSqlAsync", 2),
         // Parameterized collection row lock serializes item mutations before membership is read.
         Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "LockForItemMutationStagedAsync", "SqlQuery"),
+        // Lock mode depends on which titles need protection against FK inserts.
+        Sql(Persistence + "Repositories/TitleRepository.cs", "TitleRepository", "LockMergeSnapshotAsync", "SqlQuery", 2),
+        // Merge and lifecycle apply lock links and entries against BIOS unlinks and new DAT game references.
+        Sql(Persistence + "Catalog/TitleSourceLinkLock.cs", "TitleSourceLinkLock", "AcquireAsync", "ExecuteSqlAsync"),
+        // Report the exact former title of each deleted BIOS link for the same-commit payload rollup.
+        Sql(Persistence + "Catalog/TitleSourceUnlink.cs", "TitleSourceUnlink", "ForBiosAsync", "SqlQuery"),
         // Parameterized visible-job root lock revalidates cancellation under the caller's transaction.
         Sql(Persistence + "Repositories/JobCancellationStore.cs", "JobCancellationStore", "LockVisibleForCancellationStagedAsync", "SqlQuery"),
         // Set-based matching against the existing per-job selections avoids a second folder history.
         Sql(Persistence + "Repositories/ServerImportStore.cs", "ServerImportStore", "FindUnsubmittedFilesAsync", "SqlQuery"),
+        // The upsert reads the prior member counts under its entry locks before replacing members.
+        Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "SqlQuery"),
+        // Parameterized set-based statements lock the batch's ROMs in ID order and replace its member rows.
+        Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "ExecuteSqlInterpolatedAsync", 4),
         // Parameterized key-share lock retains selected cover media through the caller-owned collection transaction.
         Sql(Persistence + "Queries/CollectionCoverMediaReader.cs", "CollectionCoverMediaReader", "LockStagedAsync", "SqlQuery"),
         // Parameterized read intersects title links with the selected claims before applying the per-release lookahead.
@@ -202,7 +223,7 @@ public sealed class PersistenceBoundaryArchitectureTests
             "PostgreSqlSchemaProvisioner",
             "StartAsync",
             "ExecuteSqlRawAsync",
-            4),
+            6),
         // Parameterized tracking mutation + scoped invalidation + deduplicated job acceptance
         // are one PostgreSQL statement; changed IDs remain server-side even for platform batches.
         // Keep refresh timestamps strictly newer than publication at millisecond storage precision.

@@ -78,7 +78,9 @@ export function ConfirmSourceStatusModal({
       });
       if (result.error) {
         setError(
-          'The source could not be changed. Its coverage may have changed or processing may be running. Review the refreshed impact before trying again.',
+          result.error.errorCode === 'SourceLifecycle.Busy' && result.error.detail
+            ? result.error.detail
+            : 'The source could not be changed. Its coverage may have changed or processing may be running. Review the refreshed impact before trying again.',
         );
         await impact.refetch();
         return;

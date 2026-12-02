@@ -39,12 +39,14 @@ public sealed class DurableJobDispatchTests
         { "upload", "upload" }, { "replace_dat", "upload" }, { "export", "default" },
         { "enrichment", "enrichment_interactive" }, { "bulk_enrichment", "enrichment" }, { "metadata-rematerialization", "enrichment" },
         { "artwork-completion", "enrichment" }, { "artwork-import", "enrichment_interactive" },
-        { "materialization", "materialization" }, { "media-reconciliation", "media" }
+        { "materialization", "materialization" }, { "media-reconciliation", "media" },
+        { ProviderIdentityFingerprintRefreshJob.Type, "default" }
     };
 
     [Fact]
     public void DispatchRoutes_EveryJobType_HasAnExpectedQueue() =>
-        DispatchRoutes.Select(route => (string)route[0]).Order().ShouldBe(JobFilters.Types.Order());
+        DispatchRoutes.Select(route => (string)route[0]).Order()
+            .ShouldBe(JobFilters.Types.Append(ProviderIdentityFingerprintRefreshJob.Type).Order());
 
     [Theory]
     [MemberData(nameof(DispatchRoutes))]
