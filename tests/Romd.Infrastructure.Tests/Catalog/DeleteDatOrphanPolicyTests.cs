@@ -529,6 +529,7 @@ public sealed partial class DeleteDatOrphanPolicyTests : IDisposable
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var refused = await ApplySourceAsync(provider, 7, "Delete", preview.ReviewToken, timeout.Token);
         refused.FirstError.Code.ShouldBe("SourceLifecycle.Busy");
+        refused.FirstError.Description.ShouldBe("Another catalog change is in progress. Wait for it to finish, then review again.");
         await edit.CommitAsync();
 
         var retried = await ApplySourceAsync(provider, 7, "Delete", preview.ReviewToken, timeout.Token);

@@ -29,7 +29,7 @@ public sealed class ApplyDatSourceLifecycleCommandHandler(IDatRepository dats, I
         }
         catch (Exception error) when (unitOfWork.ConflictOf(error) is TransactionConflict.LockTimeout)
         {
-            return DatSourceLifecycleIntent.Busy();
+            return DatSourceLifecycleIntent.CatalogChangeBusy();
         }
 
         async Task<ErrorOr<Success>> ApplyAsync(CancellationToken token)

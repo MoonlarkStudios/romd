@@ -100,8 +100,18 @@ it('holds the dialog open and refreshes impact after a stale review', async () =
 it('shows the server reason and refreshes impact when apply finds the source busy', async () => {
   const user = userEvent.setup();
   const close = vi.fn();
-  const detail = 'A source check or import is running. Wait for it to finish, then try again.';
-  vi.mocked(applySourceLifecycle).mockResolvedValue({
+  const detail = 'Another catalog change is in progress. Wait for it to finish, then review again.';
+  vi.mocked(previewSourceLifecycle)
+    .mockResolvedValueOnce({
+      data: impact,
+    } as Awaited<ReturnType<typeof previewSourceLifecycle>>)
+    .mockResolvedValueOnce({
+      data: {
+        ...impact,
+        reviewToken: 'review-2',
+      },
+    } as Awaited<ReturnType<typeof previewSourceLifecycle>>);
+  vi.mocked(applySourceLifecycle).mockResolvedValueOnce({
     error: {
       errorCode: 'SourceLifecycle.Busy',
       detail,
@@ -125,6 +135,21 @@ it('shows the server reason and refreshes impact when apply finds the source bus
   expect(await screen.findByText(detail)).toBeInTheDocument();
   expect(close).not.toHaveBeenCalled();
   await waitFor(() => expect(previewSourceLifecycle).toHaveBeenCalledTimes(2));
+  const confirm = screen.getByRole('button', {
+    name: 'Disable source',
+  });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  await user.click(confirm);
+  await waitFor(() => expect(close).toHaveBeenCalled());
+  expect(applySourceLifecycle).toHaveBeenLastCalledWith({
+    path: {
+      datId: 'dat',
+    },
+    body: {
+      action: 'Disabled',
+      reviewToken: 'review-2',
+    },
+  });
 });
 it('prevents mutation while a source job is running', async () => {
   vi.mocked(previewSourceLifecycle).mockResolvedValue({
