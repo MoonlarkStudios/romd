@@ -824,7 +824,8 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     private static IngestDatCommandHandler NewReplaceIngestHandler(
         RomdDbContext context, IUnitOfWork unitOfWork, int storedFileId,
         ILogger<IngestDatCommandHandler>? logger = null, ICatalogProjectionService? projection = null,
-        Func<int, IAsyncEnumerable<ErrorOr.ErrorOr<DatGame>>>? games = null)
+        Func<int, IAsyncEnumerable<ErrorOr.ErrorOr<DatGame>>>? games = null,
+        ILibraryRepository? libraries = null)
     {
         // Content addressing: the upload's hash is the stored file's hash.
         var tempFile = new AtomicityTempFile([1], NewSha256(storedFileId));
@@ -865,7 +866,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             Substitute.For<IBiosGrouper>(),
             unitOfWork,
             new AdminRealtimeOutbox(context, TimeProvider.System),
-            Substitute.For<ILibraryRepository>(),
+            libraries ?? Substitute.For<ILibraryRepository>(),
             regionResolver,
             languageResolver,
             projection ?? new RebuildSuppressingCatalogProjection(CatalogProjectionTestFactory.Create(context)),
