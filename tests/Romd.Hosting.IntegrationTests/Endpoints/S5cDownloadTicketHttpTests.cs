@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Romd.Domain.Identity;
 using Romd.Domain.Jobs;
 using Romd.Hosting.IntegrationTests.Infrastructure;
@@ -172,14 +174,58 @@ public sealed class S5cDownloadTicketHttpTests(IntegrationTestFixture fixture)
             beyond.Content.Headers.ContentRange!.ToString().ShouldBe("bytes */5");
             using var rangeProblem = await ProblemEnvelope.ReadAsync(beyond, 416, "Export.DownloadRangeNotSatisfiable");
 
-            foreach (string range in new[] { "bytes=not-a-range", "bytes=0-0,2-3" })
+            foreach (string range in new[] { "bytes=not-a-range", "bytes=0-0,2-3", "items=0-0", "items=50-100" })
             {
                 using var unsupportedRange = new HttpRequestMessage(HttpMethod.Get, url);
                 unsupportedRange.Headers.TryAddWithoutValidation("Range", range);
                 using var entireArchive = await anonymous.SendAsync(unsupportedRange);
                 entireArchive.StatusCode.ShouldBe(HttpStatusCode.OK);
+                entireArchive.Content.Headers.ContentRange.ShouldBeNull();
                 (await entireArchive.Content.ReadAsByteArrayAsync()).ShouldBe(bytes);
             }
+
+            using var upperCaseRange = new HttpRequestMessage(HttpMethod.Get, url);
+            upperCaseRange.Headers.TryAddWithoutValidation("Range", "BYTES=1-2");
+            using var upperCaseResponse = await anonymous.SendAsync(upperCaseRange);
+            upperCaseResponse.StatusCode.ShouldBe(HttpStatusCode.PartialContent);
+            upperCaseResponse.Content.Headers.ContentRange!.ToString().ShouldBe("bytes 1-2/5");
+            (await upperCaseResponse.Content.ReadAsByteArrayAsync()).ShouldBe(bytes[1..3]);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task ExportJob_FutureFileTimestamp_UsesCompletionAndConfiguredClock()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"romd-future-timestamp-export-{Guid.NewGuid():N}.zip");
+        var now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddDays(2).ToUnixTimeSeconds());
+        var completedAt = now.AddMinutes(-2);
+        try
+        {
+            await File.WriteAllBytesAsync(path, [1, 2, 3]);
+            File.SetLastWriteTimeUtc(path, now.AddDays(1).UtcDateTime);
+            var job = Completed(path, completedAt);
+            await SeedAsync(ExportJobEntity.FromDomain(job));
+            await using var host = fixture.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton<TimeProvider>(new FixedClock(now));
+            }));
+            using var admin = host.CreateClient().WithTestUser(Guid.NewGuid(), roles: [RomdRoleType.Admin]);
+            using var anonymous = host.CreateClient();
+            using var created = await admin.PostAsJsonAsync("/api/download-tickets", new { target = "ExportJob", id = job.Id.ToString("D") });
+            created.StatusCode.ShouldBe(HttpStatusCode.Created);
+            var url = created.Headers.Location.ShouldNotBeNull();
+            using var first = await anonymous.GetAsync(url);
+            first.StatusCode.ShouldBe(HttpStatusCode.OK);
+            first.Content.Headers.LastModified.ShouldBe(completedAt);
+
+            using var unchanged = new HttpRequestMessage(HttpMethod.Get, url);
+            unchanged.Headers.IfModifiedSince = now;
+            using var second = await anonymous.SendAsync(unchanged);
+            second.StatusCode.ShouldBe(HttpStatusCode.NotModified);
+            second.Content.Headers.LastModified.ShouldBe(completedAt);
+            second.Headers.ETag.ShouldBe(first.Headers.ETag);
         }
         finally { File.Delete(path); }
     }
@@ -252,5 +298,10 @@ public sealed class S5cDownloadTicketHttpTests(IntegrationTestFixture fixture)
         var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
         db.Add(row);
         await db.SaveChangesAsync();
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 }

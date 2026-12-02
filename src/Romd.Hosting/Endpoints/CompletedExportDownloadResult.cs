@@ -4,7 +4,8 @@ using Microsoft.Net.Http.Headers;
 namespace Romd.Host.Endpoints;
 
 internal sealed class CompletedExportDownloadResult(
-    FileStream archive, string filename, DateTimeOffset lastModified, EntityTagHeaderValue entityTag) : IResult
+    FileStream archive, string filename, DateTimeOffset lastModified, DateTimeOffset completedAt,
+    EntityTagHeaderValue entityTag, TimeProvider clock) : IResult
 {
     public async Task ExecuteAsync(HttpContext context)
     {
@@ -15,14 +16,19 @@ internal sealed class CompletedExportDownloadResult(
             return;
         }
 
-        var modified = DateTimeOffset.FromUnixTimeSeconds(lastModified.ToUnixTimeSeconds());
+        var now = clock.GetUtcNow();
+        // A skewed filesystem can report a future timestamp. Prefer the archive's stable completion time.
+        var safeModified = lastModified;
+        if (safeModified > now)
+            safeModified = completedAt <= now ? completedAt : now;
+        var modified = DateTimeOffset.FromUnixTimeSeconds(safeModified.ToUnixTimeSeconds());
         var requestHeaders = context.Request.GetTypedHeaders();
         var responseHeaders = context.Response.GetTypedHeaders();
         responseHeaders.LastModified = modified;
         responseHeaders.ETag = entityTag;
         context.Response.Headers.AcceptRanges = "bytes";
 
-        if (EvaluatePreconditions(context.Request.Headers, requestHeaders, modified, DateTimeOffset.UtcNow) is { } precondition)
+        if (EvaluatePreconditions(context.Request.Headers, requestHeaders, modified, now) is { } precondition)
         {
             await archive.DisposeAsync();
             await precondition.ExecuteAsync(context);
@@ -30,8 +36,9 @@ internal sealed class CompletedExportDownloadResult(
         }
 
         var ifRange = requestHeaders.IfRange;
-        bool allowRange = !context.Request.Headers.ContainsKey(HeaderNames.IfRange) ||
-            ifRange?.EntityTag?.Compare(entityTag, useStrongComparison: true) == true || ifRange?.LastModified == modified;
+        bool byteRange = string.Equals(requestHeaders.Range?.Unit.Value, "bytes", StringComparison.OrdinalIgnoreCase);
+        bool allowRange = byteRange && (!context.Request.Headers.ContainsKey(HeaderNames.IfRange) ||
+            ifRange?.EntityTag?.Compare(entityTag, useStrongComparison: true) == true || ifRange?.LastModified == modified);
 
         // The validators are already applied in RFC 9110 order. The file result still handles streaming and range bounds.
         await Results.File(archive, "application/zip", filename, enableRangeProcessing: allowRange).ExecuteAsync(context);

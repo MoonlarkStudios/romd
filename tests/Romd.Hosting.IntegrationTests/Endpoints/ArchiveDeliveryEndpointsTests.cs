@@ -149,7 +149,7 @@ public sealed class ArchiveDeliveryEndpointsTests
 
         var context = new DefaultHttpContext();
         var redeemed = await Invoke("RedeemDownload", token, context, tickets,
-            new ExportArchiveWriter(storage, reader), storage, reader, CancellationToken.None);
+            new ExportArchiveWriter(storage, reader), storage, reader, TimeProvider.System, CancellationToken.None);
         byte[] zip = await ExecuteAsync(redeemed, context);
         using var archive = new ZipArchive(new MemoryStream(zip));
         archive.Entries.Select(entry => entry.FullName).ShouldBe(plan.Entries.Select(entry => entry.Path));
@@ -283,7 +283,7 @@ public sealed class ArchiveDeliveryEndpointsTests
                 File.Delete(path);
 
             var context = new DefaultHttpContext();
-            var redeemed = await Invoke("RedeemDownload", token, context, tickets, writer, storage, reader, CancellationToken.None);
+            var redeemed = await Invoke("RedeemDownload", token, context, tickets, writer, storage, reader, clock, CancellationToken.None);
 
             if (change == "revoked")
                 (await ExecuteAsync(redeemed, context)).ShouldBe(bytes);
@@ -320,7 +320,7 @@ public sealed class ArchiveDeliveryEndpointsTests
         context.Response.Body = output;
 
         var result = await Invoke("RedeemDownload", "token", context, tickets,
-            new ExportArchiveWriter(storage, reader), storage, reader, CancellationToken.None);
+            new ExportArchiveWriter(storage, reader), storage, reader, TimeProvider.System, CancellationToken.None);
 
         result.ShouldBeAssignableTo<PushStreamHttpResult>();
         await result.ExecuteAsync(context);

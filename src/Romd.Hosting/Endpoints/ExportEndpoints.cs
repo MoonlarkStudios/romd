@@ -247,7 +247,7 @@ public static class ExportEndpoints
 
     private static async Task<IResult> RedeemDownload(string token, HttpContext context,
         IAdminDownloadTickets tickets, IExportArchiveWriter writer, IFileStorageService storage, IRomContentReader romContent,
-        CancellationToken ct)
+        [FromServices] TimeProvider clock, CancellationToken ct)
     {
         context.Response.Headers.CacheControl = "private, no-store";
         context.Response.Headers["Referrer-Policy"] = "no-referrer";
@@ -272,7 +272,8 @@ public static class ExportEndpoints
                 // The worker writes each attempt to its own path and never replaces a published archive.
                 string attemptHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(completed.Path)));
                 return new CompletedExportDownloadResult(artifact, plan.Filename,
-                    File.GetLastWriteTimeUtc(artifact.SafeFileHandle), new EntityTagHeaderValue($"\"{attemptHash}\""));
+                    File.GetLastWriteTimeUtc(artifact.SafeFileHandle), completed.CompletedAt,
+                    new EntityTagHeaderValue($"\"{attemptHash}\""), clock);
             }
             catch
             {

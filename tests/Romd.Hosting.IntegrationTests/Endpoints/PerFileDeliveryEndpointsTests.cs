@@ -305,6 +305,7 @@ public sealed class PerFileDeliveryEndpointsTests
         builder.Services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.Converters.Add(new Romd.Hosting.Serialization.StrictJsonStringEnumConverter()));
         builder.Services.AddTestAuthentication();
+        builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddSingleton<IAuthorizationHandler, MinimumRoleHandler>();
         builder.Services.AddSingleton(_roms);
         builder.Services.AddSingleton(_catalog);
