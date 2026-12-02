@@ -154,7 +154,7 @@ public sealed class PathImportStaging(
                         identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true) is not { } fingerprint)
                     continue;
                 identities.Add(file.AbsolutePath, identity);
-                probes.Add(new(file.AbsolutePath, fingerprint));
+                probes.Add(new(file.AbsolutePath, fingerprint) { RequiresTracking = !job.ArchiveOnly });
             }
             var matches = await sourceIndex.FindUnchangedAsync(probes, ct);
             var cached = new Dictionary<string, UnchangedImportSource>(StringComparer.Ordinal);

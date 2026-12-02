@@ -30,7 +30,8 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
 
     internal sealed record DeferredCd(string SourcePath, string JournalPath, SourceFileIdentity Identity,
         ImportSourceCd? Indexed, ImportSourceCd? Recovered);
-    internal sealed record DeferredCdOutcomes(IReadOnlyList<JobItem> Reused, IReadOnlyList<string> BusyPaths);
+    internal sealed record DeferredCdOutcomes(IReadOnlyList<JobItem> Reused, IReadOnlyList<string> BusyPaths,
+        IReadOnlyList<string> RecoveredPaths);
 
     private sealed record DeferredAdmission(
         IEnumerable<DeferredMember> Reusable, IReadOnlyDictionary<string, RetainedRomTrackingEvidence>? PriorTracking = null);
@@ -131,6 +132,7 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
 
         var outcomes = new List<JobItem>();
         var busyPaths = new List<string>();
+        var recoveredPaths = new List<string>();
         foreach (var candidate in candidates)
         {
             ct.ThrowIfCancellationRequested();
@@ -140,7 +142,7 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
             bool busy = false;
             // A receipt is an alternate, never a replacement for a current indexed proof. Each
             // attempt gets its own transaction so locks from a stale binding leave before fallback.
-            foreach (var source in new[] { candidate.Indexed, candidate.Recovered })
+            foreach (var (source, recovered) in new[] { (candidate.Indexed, false), (candidate.Recovered, true) })
             {
                 if (source is null)
                     continue;
@@ -169,13 +171,15 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
                     throw new UploadOutcomeUncertainException("The deferred unchanged CD source outcome was not acknowledged.", error);
                 }
                 outcomes.Add(outcome);
+                if (recovered)
+                    recoveredPaths.Add(candidate.JournalPath);
                 busy = false;
                 break;
             }
             if (busy)
                 busyPaths.Add(candidate.JournalPath);
         }
-        return new(outcomes, busyPaths);
+        return new(outcomes, busyPaths, recoveredPaths);
 
         bool StillMatches(DeferredCd candidate) =>
             PathImportFiles.ReadCacheIdentity(candidate.SourcePath, clock) == candidate.Identity;

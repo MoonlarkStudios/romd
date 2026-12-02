@@ -73,19 +73,9 @@ public sealed partial class CatalogCdLayoutBoundaryTests
         await using var db = database.CreateContext();
         var index = new ImportSourceIndex(db);
         await index.RecordAsync(oldJob, [oldRecord], default);
-        var priorItem = JobItem.ForRom(oldJob, "disc.chd", graph.ArtifactSize, RomIngestOutcome.Ingested,
-            null, [1], 1, null, Observed, archiveOnly: false).WithUploadIdentity();
-        db.Jobs.Add(UploadJobEntity.FromDomain(historicalUpload));
-        db.JobItems.Add(JobItemEntity.FromDomain(priorItem));
-        db.Set<ImportSourceCdReceiptEntity>().Add(new()
-        {
-            JobItemId = priorItem.Id,
-            SourceWitness = fingerprint.Witness(path),
-            CdSource = JsonSerializer.Serialize(new ImportSourceCd(oldProof, members))
-        });
-        await db.SaveChangesAsync();
+        await SaveReceiptAsync(historicalUpload, oldProof, Observed, archiveOnly: false);
 
-        var probe = new ImportSourceProbe(path, fingerprint);
+        var probe = new ImportSourceProbe(path, fingerprint) { RequiresTracking = true };
         (await index.FindUnchangedAsync([probe], default))[path].JobId.ShouldBe(oldJob);
 
         var replacement = Publication(graph.Id, Guid.NewGuid()) with
@@ -101,6 +91,18 @@ public sealed partial class CatalogCdLayoutBoundaryTests
             await transaction.CommitAsync();
         }
         var newProof = oldProof with { Binding = ImportSourceCdBinding.From(replacement.Requirement) };
+        var archiveUpload = UploadJob.Create("disc.chd", Observed.AddSeconds(1));
+        await SaveReceiptAsync(archiveUpload, newProof, Observed.AddSeconds(1), archiveOnly: true);
+        // The old indexed ordinary proof cannot hide a newer archive receipt for archive mode.
+        // The same receipt has no tracking authority for an ordinary import.
+        var archiveMatch = (await index.FindUnchangedAsync([probe with { RequiresTracking = false }], default))[path];
+        archiveMatch.JobId.ShouldBe(oldJob);
+        var archiveReceipt = archiveMatch.CdRecovery.ShouldNotBeNull();
+        archiveReceipt.JobId.ShouldBe(archiveUpload.Id);
+        archiveReceipt.TrackingApplied.ShouldBeFalse();
+        archiveReceipt.Source.Proof.Binding.ShouldBe(newProof.Binding);
+        (await index.FindUnchangedAsync([probe], default))[path].CdRecovery.ShouldBeNull();
+
         var newRecord = oldRecord with { CdProof = newProof };
         await index.RecordAsync(newJob, [newRecord], default);
         (await index.FindUnchangedAsync([probe], default))[path].JobId.ShouldBe(newJob);
@@ -129,5 +131,22 @@ public sealed partial class CatalogCdLayoutBoundaryTests
         await using var cacheProbe = await db.Database.BeginTransactionAsync();
         var reader = new ImportSourceCdReader(db, new RomCdImportCatalogReader(db));
         (await reader.LockCurrentBindingStagedAsync(new(match.CdProof!, match.Members), default)).ShouldBe(ImportSourceCdReuse.Reusable);
+
+        async Task SaveReceiptAsync(UploadJob upload, ImportSourceCdProof proof, DateTimeOffset createdAt, bool archiveOnly)
+        {
+            var item = JobItem.ForRom(upload.Id, "disc.chd", graph.ArtifactSize, RomIngestOutcome.Ingested,
+                null, [1], 1, null, createdAt, archiveOnly).WithUploadIdentity();
+            db.Jobs.Add(UploadJobEntity.FromDomain(upload));
+            db.JobItems.Add(JobItemEntity.FromDomain(item));
+            db.Set<ImportSourceCdRecoveryEntity>().Add(new()
+            {
+                JobId = upload.Id,
+                CreatedAt = createdAt,
+                ArchiveOnly = archiveOnly,
+                SourceWitness = fingerprint.Witness(path),
+                CdSource = JsonSerializer.Serialize(new ImportSourceCd(proof, members))
+            });
+            await db.SaveChangesAsync();
+        }
     }
 }

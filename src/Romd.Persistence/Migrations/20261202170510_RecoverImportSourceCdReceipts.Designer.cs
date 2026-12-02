@@ -2251,9 +2251,31 @@ namespace Romd.Persistence.Migrations
 
                     b.HasKey("JobItemId");
 
-                    b.HasIndex("SourceWitness");
-
                     b.ToTable("ImportSourceCdReceipts", "romd");
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.ImportSourceCdRecoveryEntity", b =>
+                {
+                    b.Property<byte[]>("SourceWitness")
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.Property<bool>("ArchiveOnly")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("CdSource")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("JobId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("SourceWitness", "ArchiveOnly");
+
+                    b.ToTable("ImportSourceCdRecoveries", "romd");
                 });
 
             modelBuilder.Entity("Romd.Persistence.Entities.ImportSourceEntryEntity", b =>

@@ -16,6 +16,7 @@ using Romd.Infrastructure.Import;
 using Romd.Media.TestSupport;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
+using Romd.Persistence.Repositories;
 using Shouldly;
 using Xunit;
 using Xunit.Abstractions;
@@ -113,6 +114,17 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         using var untrack = await client.PutAsJsonAsync($"/api/titles/{IdCoder.Encode(titleId)}/tracking", new { tracked = false });
         untrack.IsSuccessStatusCode.ShouldBeTrue(await untrack.Content.ReadAsStringAsync());
         (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
+        if (identity is not null)
+        {
+            var archivedAt = TimeProvider.System.GetUtcNow().AddDays(-31);
+            (await db.Jobs.Where(row => row.Id == ordinaryJobId).ExecuteUpdateAsync(setters => setters
+                .SetProperty(row => row.IsArchived, true).SetProperty(row => row.ArchivedAt, archivedAt))).ShouldBe(1);
+            (await new JobRepository(db, TimeProvider.System).PurgeArchivedAsync(TimeSpan.FromDays(30))).ShouldBe(1);
+            (await db.JobItems.AnyAsync(row => row.JobId == ordinaryJobId)).ShouldBeFalse();
+            var receipts = scope.ServiceProvider.GetRequiredService<IImportSourceCdReader>();
+            (await receipts.ReadReceiptsAsync(ordinaryJobId, default)).ShouldBeEmpty();
+            (await ReadIndexAsync(path)).CdRecovery.ShouldNotBeNull().JobId.ShouldBe(ordinaryJobId);
+        }
 
         long priorDemand = await ReadDemandAsync();
         string siblingPath = Path.Combine(directory, siblingName);
@@ -219,7 +231,7 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             var fingerprint = ImportSourceFingerprint.From(stamped.SizeBytes, stamped.LastWriteTimeUtc,
                 stamped.Device, stamped.Inode, stamped.ChangeTimeNanoseconds, inodesAreStable: true).ShouldNotBeNull();
             var index = scope.ServiceProvider.GetRequiredService<IImportSourceIndex>();
-            var matches = await index.FindUnchangedAsync([new(sourcePath, fingerprint)], default);
+            var matches = await index.FindUnchangedAsync([new(sourcePath, fingerprint) { RequiresTracking = true }], default);
             matches.ShouldContainKey(sourcePath);
             return matches[sourcePath];
         }

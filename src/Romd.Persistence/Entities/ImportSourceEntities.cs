@@ -84,8 +84,24 @@ internal sealed class ImportSourceCdReceiptEntity
         builder.HasKey(row => row.JobItemId);
         builder.Property(row => row.JobItemId).ValueGeneratedNever();
         builder.Property(row => row.CdSource).HasColumnType("jsonb");
-        builder.HasIndex(row => row.SourceWitness);
         builder.HasOne<JobItemEntity>().WithOne().HasForeignKey<ImportSourceCdReceiptEntity>(row => row.JobItemId)
             .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+/// <summary>One unpromoted proof per exact source and tracking mode, independent of job history.</summary>
+internal sealed class ImportSourceCdRecoveryEntity
+{
+    public Sha256 SourceWitness { get; set; }
+    public bool ArchiveOnly { get; set; }
+    public Guid JobId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public string CdSource { get; set; } = null!;
+
+    internal static void Configure(EntityTypeBuilder<ImportSourceCdRecoveryEntity> builder)
+    {
+        builder.ToTable("ImportSourceCdRecoveries");
+        builder.HasKey(row => new { row.SourceWitness, row.ArchiveOnly });
+        builder.Property(row => row.CdSource).HasColumnType("jsonb");
     }
 }

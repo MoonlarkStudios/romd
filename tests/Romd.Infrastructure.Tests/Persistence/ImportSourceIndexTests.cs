@@ -711,6 +711,8 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             """).ToArrayAsync()).ShouldBe(
         [
             "ImportSourceCdReceipts.CdSource", "ImportSourceCdReceipts.JobItemId", "ImportSourceCdReceipts.SourceWitness",
+            "ImportSourceCdRecoveries.ArchiveOnly", "ImportSourceCdRecoveries.CdSource", "ImportSourceCdRecoveries.CreatedAt",
+            "ImportSourceCdRecoveries.JobId", "ImportSourceCdRecoveries.SourceWitness",
             "ImportSourceEntries.ChangeTimeNanoseconds", "ImportSourceEntries.Device", "ImportSourceEntries.Inode",
             "ImportSourceEntries.JobId", "ImportSourceEntries.LastWriteTicks", "ImportSourceEntries.MemberCount", "ImportSourceEntries.PathKey",
             "ImportSourceEntries.RelativePath", "ImportSourceEntries.SizeBytes", "ImportSourceEntries.TrackingApplied",
@@ -725,13 +727,13 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             SELECT indexdef AS "Value" FROM pg_indexes WHERE schemaname = 'romd' AND tablename LIKE 'ImportSource%' ORDER BY indexname
             """).ToArrayAsync()).ShouldBe(
         [
-            """CREATE INDEX "IX_ImportSourceCdReceipts_SourceWitness" ON romd."ImportSourceCdReceipts" USING btree ("SourceWitness")""",
             """CREATE INDEX "IX_ImportSourceEntryRoms_RomId" ON romd."ImportSourceEntryRoms" USING btree ("RomId")""",
             """CREATE UNIQUE INDEX "PK_ImportSourceCdReceipts" ON romd."ImportSourceCdReceipts" USING btree ("JobItemId")""",
+            """CREATE UNIQUE INDEX "PK_ImportSourceCdRecoveries" ON romd."ImportSourceCdRecoveries" USING btree ("SourceWitness", "ArchiveOnly")""",
             """CREATE UNIQUE INDEX "PK_ImportSourceEntries" ON romd."ImportSourceEntries" USING btree ("PathKey")""",
             """CREATE UNIQUE INDEX "PK_ImportSourceEntryRoms" ON romd."ImportSourceEntryRoms" USING btree ("PathKey", "MemberIndex")"""
         ]);
-        // Receipts follow their durable job items. Member ownership follows the entry and ROM, with no Files FK.
+        // Job receipts cascade. Pending proofs have no job or file foreign key.
         (await db.Database.SqlQueryRaw<string>("""
             SELECT source.relname || ' -> ' || target.relname || ' ' || c.confdeltype::text AS "Value"
             FROM pg_constraint c
@@ -797,7 +799,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
 
         await migrator.MigrateAsync();
 
-        (await TablesAsync(db)).ShouldBe(["ImportSourceCdReceipts", "ImportSourceEntries", "ImportSourceEntryRoms"]);
+        (await TablesAsync(db)).ShouldBe(["ImportSourceCdReceipts", "ImportSourceCdRecoveries", "ImportSourceEntries", "ImportSourceEntryRoms"]);
         (await db.Set<ImportSourceEntryEntity>().AnyAsync()).ShouldBeFalse();
         (await db.Set<ImportSourceCdReceiptEntity>().AnyAsync()).ShouldBeFalse();
     }

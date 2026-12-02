@@ -85,7 +85,11 @@ public sealed record ImportSourceFingerprint
 }
 
 /// <summary>A source file as it is now, to compare with what the index recorded for its path.</summary>
-public sealed record ImportSourceProbe(string AbsolutePath, ImportSourceFingerprint Fingerprint);
+public sealed record ImportSourceProbe(string AbsolutePath, ImportSourceFingerprint Fingerprint)
+{
+    /// <summary>Recovered receipt evidence must cover ordinary tracking for this import.</summary>
+    public bool RequiresTracking { get; init; }
+}
 
 /// <summary>
 ///     One file a source produced and the ROM it became. A loose file is its own only member, with an empty

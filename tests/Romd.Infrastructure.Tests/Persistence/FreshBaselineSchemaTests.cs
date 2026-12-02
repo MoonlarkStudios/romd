@@ -211,7 +211,7 @@ public sealed class FreshBaselineSchemaTests
     }
 
     [Fact]
-    public async Task Provision_ExistingUploads_ClearsAgeOnlyForPendingCdProofPromotion()
+    public async Task Provision_ExistingCdReceipts_BackfillsProofAndClearsOnlyPromotionRetryAge()
     {
         await using var database = PostgreSqlTestDatabase.CreateEmpty();
         await using var db = database.CreateContext();
@@ -219,6 +219,16 @@ public sealed class FreshBaselineSchemaTests
         const string proofBusy = "The CD source proof is waiting for its current catalog binding.";
         var busy = SeedUpload(proofBusy);
         var stillIngesting = SeedUpload("The upload outcome could not be read.");
+        var receipt = JobItem.ForRom(busy.Id, "disc.chd", 43, RomIngestOutcome.Ingested, null,
+            [1], null, null, DateTimeOffset.UnixEpoch, archiveOnly: false).WithUploadIdentity();
+        db.JobItems.Add(JobItemEntity.FromDomain(receipt));
+        var witness = Sha256.FromSpan(Convert.FromHexString(new string('1', 64)));
+        db.Set<ImportSourceCdReceiptEntity>().Add(new()
+        {
+            JobItemId = receipt.Id,
+            SourceWitness = witness,
+            CdSource = """{"proof": "legacy"}"""
+        });
         await db.SaveChangesAsync();
 
         await database.ProvisionAsync();
@@ -229,6 +239,11 @@ public sealed class FreshBaselineSchemaTests
         upgraded[busy.Id].DeferralCount.ShouldBe(0);
         upgraded[stillIngesting.Id].FirstDeferralAt.ShouldBe(DateTimeOffset.UnixEpoch);
         upgraded[stillIngesting.Id].DeferralCount.ShouldBe(1);
+        var pending = await db.Set<ImportSourceCdRecoveryEntity>().SingleAsync();
+        pending.SourceWitness.ShouldBe(witness);
+        pending.JobId.ShouldBe(busy.Id);
+        pending.ArchiveOnly.ShouldBeFalse();
+        pending.CdSource.ShouldContain("legacy");
 
         UploadJob SeedUpload(string reason)
         {

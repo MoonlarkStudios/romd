@@ -223,6 +223,7 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
         ImportSourceEntryEntity.Configure(modelBuilder.Entity<ImportSourceEntryEntity>());
         ImportSourceEntryRomEntity.Configure(modelBuilder.Entity<ImportSourceEntryRomEntity>());
         ImportSourceCdReceiptEntity.Configure(modelBuilder.Entity<ImportSourceCdReceiptEntity>());
+        ImportSourceCdRecoveryEntity.Configure(modelBuilder.Entity<ImportSourceCdRecoveryEntity>());
         AccountLinkEntity.Configure(modelBuilder.Entity<AccountLinkEntity>());
         AdminAuditEventEntity.Configure(modelBuilder.Entity<AdminAuditEventEntity>());
         PlatformFieldDefaultEntity.Configure(modelBuilder.Entity<PlatformFieldDefaultEntity>());

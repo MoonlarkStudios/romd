@@ -476,14 +476,15 @@ public sealed class PostgreSqlRolePrivilegeTests
         {
             // Prove startup removes privileges that have changed since the migration.
             await ExecuteAsync(postgres.BootstrapConnectionString, """
-                GRANT SELECT ON romd."ImportSourceEntries", romd."ImportSourceEntryRoms", romd."ImportSourceCdReceipts" TO romd_admin, romd_consumer;
+                GRANT SELECT ON romd."ImportSourceEntries", romd."ImportSourceEntryRoms", romd."ImportSourceCdReceipts",
+                    romd."ImportSourceCdRecoveries" TO romd_admin, romd_consumer;
                 """);
             Convert.ToInt32(await ScalarAsync(postgres.AdminConnectionString, """SELECT count(*) FROM romd."ImportSourceEntries" """))
                 .ShouldBe(0);
             await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
         }
         string[] privileges = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"];
-        foreach (string name in new[] { "ImportSourceEntries", "ImportSourceEntryRoms", "ImportSourceCdReceipts" })
+        foreach (string name in new[] { "ImportSourceEntries", "ImportSourceEntryRoms", "ImportSourceCdReceipts", "ImportSourceCdRecoveries" })
         {
             string table = $"romd.\"{name}\"";
             foreach ((string connection, string role) in new[]

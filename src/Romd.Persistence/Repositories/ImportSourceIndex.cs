@@ -98,15 +98,18 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             return 0;
 
         var witnesses = probes.Select(probe => probe.Fingerprint.Witness(probe.AbsolutePath).ToArray()).ToArray();
+        var requiresTracking = probes.Select(probe => probe.RequiresTracking).ToArray();
+        var indexedJobs = probes.Select(probe => matches.GetValueOrDefault(probe.AbsolutePath)?.JobId ?? Guid.Empty).ToArray();
         var rows = await db.Database.SqlQuery<RecoverableCdRow>($"""
             SELECT (probe.ordinal - 1)::integer AS "ProbeIndex", prior."JobId", prior."CdSource"::text AS "CdSource", prior."ArchiveOnly"
-            FROM unnest({witnesses}) WITH ORDINALITY AS probe(witness, ordinal)
+            FROM unnest({witnesses}, {requiresTracking}, {indexedJobs}) WITH ORDINALITY
+                AS probe(witness, requires_tracking, indexed_job, ordinal)
             CROSS JOIN LATERAL (
-                SELECT item."JobId", receipt."CdSource", COALESCE(item."ArchiveOnly", TRUE) AS "ArchiveOnly"
-                FROM romd."ImportSourceCdReceipts" receipt
-                JOIN romd."JobItems" item ON item."Id" = receipt."JobItemId"
-                WHERE receipt."SourceWitness" = probe.witness
-                ORDER BY item."ArchiveOnly", item."CreatedAt" DESC, item."Id" DESC
+                SELECT recovery."JobId", recovery."CdSource", recovery."ArchiveOnly"
+                FROM romd."ImportSourceCdRecoveries" recovery
+                WHERE recovery."SourceWitness" = probe.witness AND recovery."JobId" <> probe.indexed_job
+                    AND (NOT probe.requires_tracking OR NOT recovery."ArchiveOnly")
+                ORDER BY recovery."CreatedAt" DESC, recovery."ArchiveOnly"
                 LIMIT 1
             ) AS prior
             ORDER BY probe.ordinal
@@ -116,15 +119,12 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         foreach (var row in rows)
         {
             var path = probes[row.ProbeIndex].AbsolutePath;
-            matches.TryGetValue(path, out var current);
-            if (current?.JobId == row.JobId)
-                continue;
             var cd = JsonSerializer.Deserialize<ImportSourceCd>(row.CdSource)
                 ?? throw new InvalidDataException("The committed CD source receipt has no proof.");
             if (cd.Members.Count > remainingMembers - addedMembers)
                 continue;
             var recovery = new ImportSourceCdRecovery(row.JobId, cd, TrackingApplied: !row.ArchiveOnly);
-            var match = current ?? new([], TrackingApplied: false, row.JobId);
+            var match = matches.GetValueOrDefault(path) ?? new([], TrackingApplied: false, row.JobId);
             matches[path] = match with { CdRecovery = recovery };
             addedMembers += cd.Members.Count;
         }
@@ -442,6 +442,20 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                     AS member(path_key, member_index, member_path, rom_id)
                 JOIN romd."Roms" AS rom ON rom."Id" = member.rom_id
                 """, ct);
+            if (cdSource is not null)
+            {
+                var source = batch[0].Source;
+                byte[] witness = source.Fingerprint.Witness(source.AbsolutePath).ToArray();
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    WITH promoted AS (
+                        SELECT "SourceWitness", "ArchiveOnly" FROM romd."ImportSourceCdRecoveries"
+                        WHERE "SourceWitness" = {witness} AND "ArchiveOnly" = {!source.TrackingApplied} AND "JobId" = {jobId}
+                        FOR UPDATE SKIP LOCKED
+                    )
+                    DELETE FROM romd."ImportSourceCdRecoveries" pending USING promoted
+                    WHERE pending."SourceWitness" = promoted."SourceWitness" AND pending."ArchiveOnly" = promoted."ArchiveOnly"
+                    """, ct);
+            }
             await transaction.CommitAsync(ct);
         }
         return result;
