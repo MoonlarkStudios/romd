@@ -70,11 +70,44 @@ public sealed class PostgreSqlRolePrivilegeTests
         await AssertWorkerAndAdminCanAssessEnrichmentAsync(postgres);
     }
 
-    [Fact]
-    public async Task FingerprintCache_AdminMutatesInputs_OnlyWorkerCanRefresh()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FingerprintCache_AdminMutatesInputs_OnlyWorkerCanRefresh(bool restored)
     {
         await using var postgres = await RomdPostgreSqlContainer.StartWithRomdRolesAsync();
         await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
+        if (restored)
+        {
+            await using var schema = RuntimeContext(postgres.ProvisionerConnectionString);
+            var history = (await schema.Database.GetAppliedMigrationsAsync()).ToArray();
+            (await schema.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
+            // pg_restore --no-privileges creates these objects using romd_owner's default ACLs.
+            await ExecuteAsync(postgres.ProvisionerConnectionString, """
+                GRANT SELECT, INSERT, UPDATE, DELETE
+                    ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
+                       romd."FreshTitleIdentityFingerprints" TO romd_admin, romd_worker;
+                GRANT EXECUTE ON FUNCTION romd.title_identity_try_lock_refresh() TO PUBLIC;
+
+                -- A repeat provision also replaces stray object and column grants.
+                GRANT UPDATE ("Fingerprint") ON romd."TitleIdentityFingerprints" TO romd_consumer;
+                GRANT UPDATE ("Fingerprint") ON romd."FreshTitleIdentityFingerprints" TO PUBLIC;
+                GRANT UPDATE ("WriterXid") ON romd."TitleIdentityFingerprintInvalidations" TO romd_admin;
+                GRANT EXECUTE ON FUNCTION romd.title_identity_try_lock_refresh() TO romd_admin, romd_consumer;
+                """);
+            Convert.ToBoolean(await ScalarAsync(postgres.AdminConnectionString, """
+                SELECT has_table_privilege('romd."TitleIdentityFingerprints"', 'UPDATE')
+                    AND has_function_privilege('romd.title_identity_try_lock_refresh()', 'EXECUTE')
+                """)).ShouldBeTrue();
+            Convert.ToBoolean(await ScalarAsync(postgres.ConsumerConnectionString, """
+                SELECT has_column_privilege('romd."TitleIdentityFingerprints"', 'Fingerprint', 'UPDATE')
+                """)).ShouldBeTrue();
+
+            await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
+
+            (await schema.Database.GetAppliedMigrationsAsync()).ShouldBe(history);
+            await AssertApplicationSchemaVersionReadableByEveryRuntimeRoleAsync(postgres);
+        }
         await using var admin = RuntimeContext(postgres.AdminConnectionString);
         var platform = new PlatformEntity { Name = "Fingerprint probe", ShortName = "fingerprint-probe" };
         admin.Platforms.Add(platform);
@@ -103,6 +136,8 @@ public sealed class PostgreSqlRolePrivilegeTests
                 """);
             await AssertDeniedAsync(reader, $"DELETE FROM {cache}");
             await AssertDeniedAsync(reader, $"DELETE FROM {invalidations}");
+            await AssertDeniedAsync(reader, $"""UPDATE {invalidations} SET "WriterXid" = pg_current_xact_id()""");
+            await AssertDeniedAsync(reader, $"""UPDATE {fresh} SET "Fingerprint" = 'forged'""");
             await AssertDeniedAsync(reader, refreshLock);
         }
         await AssertDeniedAsync(postgres.ConsumerConnectionString, $"""
@@ -112,6 +147,12 @@ public sealed class PostgreSqlRolePrivilegeTests
             INSERT INTO {cache} ("TitleId") VALUES ({title.Id})
             """);
 
+        await AssertDeniedAsync(postgres.WorkerConnectionString, $"DELETE FROM {cache}");
+        await AssertDeniedAsync(postgres.WorkerConnectionString, $"""UPDATE {cache} SET "TitleId" = "TitleId" """);
+        await AssertDeniedAsync(postgres.WorkerConnectionString, $"""
+            INSERT INTO {cache} ("TitleId", "PolicyVersion", "Fingerprint", "HasDatMatches")
+            VALUES ({title.Id}, 'forged', 'forged', false)
+            """);
         await using var worker = RuntimeContext(postgres.WorkerConnectionString);
         string consumer = postgres.ConsumerConnectionString;
         string fingerprintSql = $"SELECT romd.provider_identity_fingerprint({title.Id}, 'role-test')";
