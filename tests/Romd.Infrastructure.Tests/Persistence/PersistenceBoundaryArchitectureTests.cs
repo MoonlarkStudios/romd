@@ -206,6 +206,7 @@ public sealed class PersistenceBoundaryArchitectureTests
         // Keep refresh timestamps strictly newer than publication at millisecond storage precision.
         Sql(Persistence + "Repositories/LibraryRepository.cs", "LibraryRepository", "FlagPublicationRequestAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/LibraryRepository.cs", "LibraryRepository", "MarkPlatformChangedAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/LibraryMaterializationClaim.cs", "LibraryMaterializationClaim", "GetRevisionAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/TrackingLibraryInvalidation.cs", "TrackingLibraryInvalidation", "ApplyAsync", "SqlQueryRaw"),
         // Parameterized conditional insert locks a reusable pending signal with SKIP LOCKED until the caller commits.
         Sql(Persistence + "Realtime/AdminRealtimeSignalCoalescing.cs", "AdminRealtimeSignalCoalescing", "StageAsync", "ExecuteSqlInterpolatedAsync"),

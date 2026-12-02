@@ -11,11 +11,13 @@ public sealed partial class LibraryDraftEvaluator
 {
     private const int ExampleLimit = 6;
 
-    public async Task<ErrorOr<LibraryPublicationReview>> ReviewPublicationAsync(int libraryId, CancellationToken ct)
+    public async Task<ErrorOr<LibraryPublicationReview>> ReviewPublicationAsync(int libraryId, Guid reviewedRevision, CancellationToken ct)
     {
         var library = await libraries.GetByIdAsync(libraryId, ct);
         if (library is null)
             return LibraryErrors.NotFound();
+        if (library.MaterializationRevision != reviewedRevision)
+            return LibraryErrors.PublicationReviewExpired();
         if (!library.HasValidConfiguration)
             return Error.Conflict("Libraries.InvalidBaseline", "Repair the saved library rules before publishing.");
 

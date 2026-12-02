@@ -79,6 +79,8 @@ public sealed partial class LibraryMaterializationServiceTests
             Substitute.For<ILogger<LibraryMaterializationService>>());
 
         unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(transaction);
+        libraryRepo.ClaimMaterializationRevisionAsync(7, Arg.Any<CancellationToken>())
+            .Returns((ErrorOr.ErrorOr<Guid>)materializationToken);
         libraryRepo.GetByIdAsync(7, Arg.Any<CancellationToken>())
             .Returns(library, updatedLibrary);
         var publication = Substitute.For<IStagedLibraryPublication>();
@@ -138,6 +140,8 @@ public sealed partial class LibraryMaterializationServiceTests
         var publication = Substitute.For<IStagedLibraryPublication>();
         var primary = new InvalidOperationException("Publication primary failure.");
         var library = NewLibrary(7, "Cleanup", needsMaterialization: true);
+        repository.ClaimMaterializationRevisionAsync(7, Arg.Any<CancellationToken>())
+            .Returns((ErrorOr.ErrorOr<Guid>)library.MaterializationRevision);
         repository.GetByIdAsync(7, Arg.Any<CancellationToken>()).Returns(library);
         repository.StageMaterializedProjectionsAndActivateAsync(7, Arg.Any<MaterializedLibraryProjection>(),
             0, library.MaterializationRevision, Arg.Any<CancellationToken>()).Returns(publication);
@@ -190,6 +194,8 @@ public sealed partial class LibraryMaterializationServiceTests
             Substitute.For<ILogger<LibraryMaterializationService>>());
 
         unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(transaction);
+        libraryRepo.ClaimMaterializationRevisionAsync(7, Arg.Any<CancellationToken>())
+            .Returns((ErrorOr.ErrorOr<Guid>)library.MaterializationRevision);
         libraryRepo.GetByIdAsync(7, Arg.Any<CancellationToken>())
             .Returns(library);
 
@@ -216,6 +222,55 @@ public sealed partial class LibraryMaterializationServiceTests
             Arg.Any<CancellationToken>());
         await dataProvider.DidNotReceiveWithAnyArgs().GetCandidatesAsync(default!, default);
         await transaction.Received(1).CommitAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task MaterializeAsync_AdditiveChangeAfterCandidateCapture_DisallowsActivation()
+    {
+        await using var database = PostgreSqlTestDatabase.Create();
+        await using var context = database.CreateContext();
+        var publishedAt = DateTimeOffset.UnixEpoch;
+        context.Libraries.Add(new LibraryEntity
+        {
+            Id = 7,
+            Name = "Publishing",
+            ConfigurationJson = "{}",
+            ConfigurationState = LibraryConfigurationState.Valid.ToString(),
+            MaterializationGeneration = 1,
+            LastMaterializedAt = publishedAt,
+            UpdatedAt = publishedAt,
+            CreatedAt = publishedAt
+        });
+        await context.SaveChangesAsync();
+        var repository = new LibraryRepository(context);
+        await repository.MarkUpdatesAvailableByPlatformAsync(10);
+
+        var dataProvider = Substitute.For<IMaterializationDataProvider>();
+        dataProvider.GetCandidatesAsync(Arg.Any<LibraryConfiguration>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ReadCandidatesAndMarkAdditiveChangeAsync());
+        var service = new LibraryMaterializationService(
+            repository,
+            dataProvider,
+            CleanCatalogProjection(),
+            new AdminRealtimeOutbox(context, TimeProvider.System),
+            new EfUnitOfWork(context),
+            Substitute.For<ILogger<LibraryMaterializationService>>());
+
+        (await service.MaterializeAsync(7)).ShouldBe(MaterializationResult.Deferred());
+        var library = await context.Libraries.AsNoTracking().SingleAsync(entity => entity.Id == 7);
+        library.MaterializationGeneration.ShouldBe(1);
+        library.LastMaterializedAt.ShouldBe(publishedAt);
+        library.HasUnclaimedMaterializationUpdates.ShouldBeTrue();
+        library.NeedsMaterialization.ShouldBeFalse();
+
+        async Task<IReadOnlyList<TitleCandidates>> ReadCandidatesAndMarkAdditiveChangeAsync()
+        {
+            await using var writer = database.CreateContext();
+            var captured = await writer.Libraries.AsNoTracking().SingleAsync(entity => entity.Id == 7);
+            captured.HasUnclaimedMaterializationUpdates.ShouldBeFalse();
+            await new LibraryRepository(writer).MarkUpdatesAvailableByPlatformAsync(10);
+            return [];
+        }
     }
 
     [Fact]

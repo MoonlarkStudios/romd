@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Romd.Persistence.Catalog;
+using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Romd.Consumer.Application.Libraries;
@@ -180,6 +181,9 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     public async Task<bool> FlagReviewedPublicationAsync(int libraryId, Guid revision, CancellationToken ct) =>
         await FlagPublicationRequestAsync(libraryId, revision, ct) == 1;
 
+    public Task<ErrorOr<Guid>> ClaimMaterializationRevisionAsync(int libraryId, CancellationToken ct) =>
+        LibraryMaterializationClaim.GetRevisionAsync(context, libraryId, ct);
+
     private async Task<int> FlagPublicationRequestAsync(int libraryId, Guid? reviewedRevision, CancellationToken ct)
     {
         if (context.Database.CurrentTransaction is null)
@@ -194,7 +198,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             SET "NeedsMaterialization" = "NeedsMaterialization" OR {isReviewed},
                 "MaterializationRevision" = {revision},
                 "UpdatedAt" = GREATEST({now}, "LastMaterializedAt" + 1)
-            WHERE "Id" = {libraryId} AND (NOT {isReviewed} OR "MaterializationRevision" = {revision})
+            WHERE "Id" = {libraryId} AND (NOT {isReviewed} OR (
+                "MaterializationRevision" = {revision} AND NOT "HasUnclaimedMaterializationUpdates"))
             """, ct);
     }
 
@@ -220,34 +225,9 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
 
     private async Task MarkPlatformChangedAsync(int platformId, bool revokePublishedAccess, CancellationToken ct)
     {
-        // SQL evaluates the current configuration while locking each library, so a concurrent
-        // configuration edit cannot be missed and no call reads or deserializes every library.
-        // Id-ordered locks keep parallel ingests touching several libraries from deadlocking.
-        // Unparseable JSON is skipped, matching the fail-closed configuration read.
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var revision = Guid.NewGuid();
         await context.Database.ExecuteSqlInterpolatedAsync($"""
-            WITH affected AS MATERIALIZED (
-                SELECT library."Id"
-                FROM romd."Libraries" library
-                CROSS JOIN LATERAL (
-                    SELECT CASE WHEN pg_input_is_valid(library."ConfigurationJson", 'jsonb')
-                        THEN library."ConfigurationJson"::jsonb END AS config
-                ) policy
-                WHERE library."ConfigurationState" = {ValidConfigurationState}
-                  AND policy.config IS NOT NULL
-                  AND (policy.config->'TitleSelectionMode' = '1'::jsonb
-                       OR COALESCE(policy.config->'AllowedPlatformIds', '[]'::jsonb) = '[]'::jsonb
-                       OR policy.config->'AllowedPlatformIds' @> jsonb_build_array({platformId}))
-                ORDER BY library."Id"
-                FOR UPDATE OF library
-            )
-            UPDATE romd."Libraries" library
-            SET "NeedsMaterialization" = library."NeedsMaterialization" OR {revokePublishedAccess},
-                "MaterializationRevision" = {revision},
-                "UpdatedAt" = GREATEST({now}, library."LastMaterializedAt" + 1)
-            FROM affected
-            WHERE library."Id" = affected."Id"
+            SELECT romd.mark_platform_library_materialization_changed({platformId}, {revokePublishedAccess}, {now})
             """, ct);
     }
 
@@ -273,7 +253,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             var now = DateTimeOffset.UtcNow;
             var revision = Guid.NewGuid();
             int activated = await context.Libraries
-                .Where(l => l.Id == libraryId && l.MaterializationRevision == materializationToken)
+                .Where(l => l.Id == libraryId && l.MaterializationRevision == materializationToken &&
+                    !l.HasUnclaimedMaterializationUpdates)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(l => l.NeedsMaterialization, false)
                     .SetProperty(l => l.LastMaterializedAt, now)
@@ -529,7 +510,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             // Deleting the projection withdraws the publication, so repaired rules await a first refresh
             // instead of serving an empty snapshot.
             int invalidated = await context.Libraries
-                .Where(l => l.Id == libraryId && l.MaterializationRevision == materializationToken)
+                .Where(l => l.Id == libraryId && l.MaterializationRevision == materializationToken &&
+                    !l.HasUnclaimedMaterializationUpdates)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(l => l.ConfigurationState, LibraryConfigurationState.Invalid.ToString())
                     .SetProperty(l => l.ConfigurationError, error ?? "Library configuration is invalid.")

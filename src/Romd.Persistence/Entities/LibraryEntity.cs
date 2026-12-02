@@ -15,6 +15,7 @@ public sealed class LibraryEntity : EntityBase, IEditableEntity
     public string? ConfigurationError { get; set; }
     public bool IsDefault { get; set; }
     public bool NeedsMaterialization { get; set; }
+    public bool HasUnclaimedMaterializationUpdates { get; set; }
     public long MaterializationGeneration { get; set; }
     public Guid MaterializationRevision { get; set; } = Guid.NewGuid();
     public DateTimeOffset? LastMaterializedAt { get; set; }
@@ -60,6 +61,9 @@ public sealed class LibraryEntity : EntityBase, IEditableEntity
 
         builder.Property(l => l.MaterializationRevision)
             .HasDefaultValueSql("gen_random_uuid()");
+
+        builder.Property(l => l.HasUnclaimedMaterializationUpdates)
+            .HasDefaultValue(false);
 
         builder.Property(l => l.MaterializationGeneration)
             .HasDefaultValue(0L);

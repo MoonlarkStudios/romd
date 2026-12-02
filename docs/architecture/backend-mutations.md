@@ -437,11 +437,19 @@ retry by resaving the same stale aggregate; reload and recompute. Bulk SQL and
 new mutation paths must respect the revision protocol and preserve fields owned
 by catalog projections.
 
-Libraries carry `MaterializationRevision`. Invalidation rotates it atomically
-with the relevant write. Materialization reads that token before building its
-projection, then activates only if the token still matches. A new invalidation
-makes the previous materialization ineligible to activate even when both writes
-have the same `UpdatedAt`.
+Libraries carry `MaterializationRevision`. A publication, review, or preview
+claims the revision before reading inputs. The first additive platform
+invalidation after a claim rotates the revision and marks its update batch
+unclaimed. Further additive invalidations can reuse that batch until the next
+claim, avoiding repeat writes to the library row. Access-narrowing invalidation
+always rotates the revision and marks the library for materialization.
+
+Additive invalidation holds a shared transaction advisory lock even when it
+finds no rows to update. A short claim clears the flag under the exclusive
+lock so that skipped invalidation transactions have already committed before
+inputs are read. A claim tries both locks without joining a wait queue and
+finishes outside the caller's snapshot or topology fence. Activation and review
+acceptance require the claimed revision to still match.
 
 ## Background-work acceptance
 

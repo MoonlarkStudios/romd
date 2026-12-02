@@ -66,6 +66,7 @@ public sealed class PostgreSqlRolePrivilegeTests
         await AssertDiscReferenceAdmissionIsWorkerOnlyAsync(postgres);
         await AssertMeasurementPublicationIsWorkerOnlyAsync(postgres);
         await AssertWorkerAndAdminCanAssessEnrichmentAsync(postgres);
+        await AssertLibraryClaimsAreManagementOnlyAsync(postgres);
     }
 
     [Fact]
@@ -710,6 +711,30 @@ public sealed class PostgreSqlRolePrivilegeTests
         var builder = new DbContextOptionsBuilder<RomdDbContext>();
         PostgreSqlConfiguration.Configure(builder, connectionString);
         return new RomdDbContext(builder.Options);
+    }
+
+    private static async Task AssertLibraryClaimsAreManagementOnlyAsync(RomdPostgreSqlContainer postgres)
+    {
+        await using var admin = RuntimeContext(postgres.AdminConnectionString);
+        var library = new LibraryEntity { Name = "Publication claim probe", CreatedAt = DateTimeOffset.UtcNow };
+        admin.Libraries.Add(library);
+        await admin.SaveChangesAsync();
+        var revision = library.MaterializationRevision;
+
+        foreach (string runtime in new[] { postgres.WorkerConnectionString, postgres.AdminConnectionString })
+        {
+            await using var context = RuntimeContext(runtime);
+            var repository = new LibraryRepository(context);
+            await repository.MarkUpdatesAvailableByPlatformAsync(platformId: 1);
+            var claim = await repository.ClaimMaterializationRevisionAsync(library.Id, default);
+            claim.Value.ShouldNotBe(revision);
+            revision = claim.Value;
+        }
+
+        await AssertDeniedAsync(postgres.ConsumerConnectionString,
+            $"SELECT * FROM romd.claim_library_materialization_revision({library.Id})");
+        await AssertDeniedAsync(postgres.ConsumerConnectionString,
+            "SELECT romd.mark_platform_library_materialization_changed(1, false, 0::bigint)");
     }
 
     private static async Task ProvisionAsync(string provisionerConnectionString)

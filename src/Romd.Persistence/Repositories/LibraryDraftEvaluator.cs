@@ -95,10 +95,16 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
             search?.Length > 200 || afterId < 0)
             return LibraryErrors.InvalidConfiguration();
 
+        var claim = await libraries.ClaimMaterializationRevisionAsync(libraryId, ct);
+        if (claim.IsError)
+            return claim.Errors;
+
         await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
         var library = await libraries.GetByIdAsync(libraryId, ct);
         if (library is null)
             return LibraryErrors.NotFound();
+        if (library.MaterializationRevision != claim.Value)
+            return LibraryErrors.MaterializationInputsChanging();
         if (limit is < 1 or > 100)
             return FieldErrors.Validation("Libraries.InvalidLimit", "Use a limit between 1 and 100.", "limit");
         string fingerprint = KeysetCursor.Fingerprint("admin.library.configuration.preview", libraryId, library.MaterializationRevision, configuration, view, search?.Trim().ToLowerInvariant(), "id:asc");

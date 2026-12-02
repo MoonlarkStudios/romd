@@ -31,6 +31,7 @@ public sealed class LibraryMaterializationService(
 
     private async Task<MaterializationResult> MaterializeAsync(int libraryId, MaterializationJob? job, CancellationToken ct)
     {
+        var claim = await libraryRepo.ClaimMaterializationRevisionAsync(libraryId, ct);
         var library = await libraryRepo.GetByIdAsync(libraryId, ct);
         if (library is null)
         {
@@ -42,7 +43,8 @@ public sealed class LibraryMaterializationService(
 
         logger.LogInformation("Materializing library '{Name}' (ID: {Id})", library.Name, library.Id);
 
-        if (job?.ReviewedRevision is { } reviewed && library.MaterializationRevision != reviewed)
+        if (claim.IsError || library.MaterializationRevision != claim.Value ||
+            (job?.ReviewedRevision is { } reviewed && library.MaterializationRevision != reviewed))
             return await SettleAsync(library, job, PublicationOutcome.InputsChanged, null, MaterializationResult.Deferred(), ct);
         if (job is not null && !library.NeedsRefresh && library.HasValidConfiguration)
             return await SettleAsync(library, job, PublicationOutcome.AlreadyPublished, null, MaterializationResult.Deferred(), ct);
