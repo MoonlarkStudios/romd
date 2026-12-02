@@ -114,7 +114,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                     if (staged.Value.Manifest is { } manifest && manifest.UnchangedEntries().Any())
                     {
                         bool allowCachedUnidentified = job.AllowUnidentified && await CanUserUploadUnidentifiedRomsAsync(job.CreatedByUserId);
-                        retryWithoutCache = !await _sourceSkips.TryCommitAsync(job, manifest, allowCachedUnidentified, token);
+                        retryWithoutCache = !await _sourceSkips.TryRecordUnchangedOutcomesAsync(job, manifest, allowCachedUnidentified, token);
                     }
                     if (retryWithoutCache)
                         staged = await _staging.StageAsync(job, workDirectory, OnFileAsync, token);

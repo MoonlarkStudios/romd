@@ -80,7 +80,7 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
             throw new JobPermanentFailureException("The unchanged import source checkpoint disagrees with its durable outcomes.");
     }
 
-    internal async Task<bool> TryCommitAsync(UploadJob job, ImportManifest manifest, bool allowUnidentified, CancellationToken ct)
+    internal async Task<bool> TryRecordUnchangedOutcomesAsync(UploadJob job, ImportManifest manifest, bool allowUnidentified, CancellationToken ct)
     {
         // For restricted imports, a DAT in this job could change the meaning of a ROM before its
         // normal admission. A staged archive can contain such a DAT without having been extracted.
