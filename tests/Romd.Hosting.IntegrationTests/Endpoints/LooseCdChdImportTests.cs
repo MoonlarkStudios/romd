@@ -13,6 +13,7 @@ using Romd.Contracts.Management.Models;
 using Romd.Domain.Jobs;
 using Romd.Hosting.IntegrationTests.Infrastructure;
 using Romd.Infrastructure.Import;
+using Romd.Infrastructure.Jobs;
 using Romd.Media.TestSupport;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
@@ -92,7 +93,7 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             var blocker = blockingScope.ServiceProvider.GetRequiredService<RomdDbContext>();
             await using var transaction = await blocker.Database.BeginTransactionAsync();
             await LockCurrentGraphAsync(blocker);
-            fixture.AdvancePast(originalRetryAt);
+            await fixture.RedispatchAsync(ordinaryJobId, originalRetryAt);
             ordinary = await ReadCompletedAsync(ordinaryJobId);
 
             (await db.Database.SqlQueryRaw<Guid>("""
@@ -105,7 +106,7 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         }
         else
         {
-            fixture.AdvancePast(originalRetryAt);
+            await fixture.RedispatchAsync(ordinaryJobId, originalRetryAt);
             ordinary = await ReadCompletedAsync(ordinaryJobId);
         }
         ordinary.Outcome.ShouldBe((int)JobItemOutcome.Deduplicated);
@@ -159,7 +160,7 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             siblingProof.TrackingApplied.ShouldBeTrue();
             siblingProof.JobId.ShouldBe(rerunId);
             await transaction.CommitAsync();
-            fixture.AdvancePast(retryAt);
+            await fixture.RedispatchAsync(rerunId, retryAt);
         }
         else
             rerunId = await AcceptAsync(rescan: false);
@@ -296,7 +297,22 @@ public sealed class LooseCdChdImportFixture : IntegrationTestFixture
     public void LoseCommitAcknowledgement(Guid jobId) => _acknowledgementLoss.Arm(jobId);
     public void AllowCdReceiptReads() => _acknowledgementLoss.AllowReceiptReads();
     public void LoseItemOutcomeRead(Guid jobId, string fileName) => _itemOutcomeRead.Arm(jobId, fileName);
-    public void AdvancePast(DateTimeOffset retryAt) => _clock.AdvancePast(retryAt);
+    // The test holds the graph on behalf of the media worker. Give uploads the dedicated
+    // lane they have in production so unrelated queue work cannot block the redelivery.
+    protected override string[] WorkerQueues => [JobQueues.Upload];
+
+    public async Task RedispatchAsync(Guid jobId, DateTimeOffset retryAt)
+    {
+        await using var scope = Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
+        var dispatch = await db.JobDispatches.SingleAsync(row => row.JobId == jobId);
+        dispatch.AvailableAtUtc.ShouldBe(retryAt);
+        dispatch.DeliveredAtUtc.ShouldBeNull();
+        dispatch.ClaimToken.ShouldBeNull();
+
+        _clock.AdvancePast(retryAt);
+        await scope.ServiceProvider.GetRequiredService<JobDispatchService>().DispatchAsync(jobId);
+    }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
