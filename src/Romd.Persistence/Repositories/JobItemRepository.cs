@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Domain.Jobs;
 using Romd.Domain.Source.Dat;
@@ -96,7 +98,7 @@ public sealed class JobItemRepository : IJobItemRepository
         return row?.ToDomain();
     }
 
-    public async Task AddStagedAsync(JobItem item, CancellationToken ct = default)
+    public async Task AddStagedAsync(JobItem item, CancellationToken ct = default, ImportSourceCdReceipt? cdReceipt = null)
     {
         if (_context.Database.CurrentTransaction is null)
             throw new InvalidOperationException("An upload outcome requires the content transaction.");
@@ -120,7 +122,19 @@ public sealed class JobItemRepository : IJobItemRepository
         // even if a long import outlives the lease while blocking heartbeat renewal.
         if (await FindOutcomeAsync(item.JobId, item.Kind, item.FileName, ct) is not null)
             throw new InvalidOperationException("The upload member already has a durable outcome.");
+        if (cdReceipt is not null && (item.Kind != JobItemKind.Rom || item.RomFileId is not null || item.Reason is not null ||
+            item.Outcome is not (JobItemOutcome.Ingested or JobItemOutcome.Deduplicated) || cdReceipt.SourceWitness.IsEmpty))
+            throw new InvalidOperationException("Compound source proof belongs to a successful ordinary CD outcome.");
         _context.JobItems.Add(JobItemEntity.FromDomain(item));
+        if (cdReceipt is not null)
+        {
+            _context.Add(new ImportSourceCdReceiptEntity
+            {
+                JobItemId = item.Id,
+                SourceWitness = cdReceipt.SourceWitness,
+                CdSource = JsonSerializer.Serialize(cdReceipt.Source)
+            });
+        }
     }
 
     public async Task<IReadOnlyList<JobItem>> GetOutcomesAsync(Guid jobId, CancellationToken ct = default)

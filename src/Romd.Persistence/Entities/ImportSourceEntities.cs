@@ -70,3 +70,21 @@ internal sealed class ImportSourceEntryRomEntity
         builder.HasOne<RomFileEntity>().WithMany().HasForeignKey(row => row.RomId).OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+/// <summary>Worker-only proof committed with the successful upload outcome, even when its acknowledgement is lost.</summary>
+internal sealed class ImportSourceCdReceiptEntity
+{
+    public Guid JobItemId { get; set; }
+    public Sha256 SourceWitness { get; set; }
+    public string CdSource { get; set; } = null!;
+
+    internal static void Configure(EntityTypeBuilder<ImportSourceCdReceiptEntity> builder)
+    {
+        builder.ToTable("ImportSourceCdReceipts");
+        builder.HasKey(row => row.JobItemId);
+        builder.Property(row => row.JobItemId).ValueGeneratedNever();
+        builder.Property(row => row.CdSource).HasColumnType("jsonb");
+        builder.HasOne<JobItemEntity>().WithOne().HasForeignKey<ImportSourceCdReceiptEntity>(row => row.JobItemId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}

@@ -244,12 +244,14 @@ title IDs across ordinary imports of its exact fingerprint and ROM. A legacy ent
 can use its prior ordinary job's outcome as evidence. Archive members use the
 latest job's size receipts.
 
-A loose CD CHD records all retained logical BIN owners along with its
-representation and catalog binding. The worker checks the complete binding
-against the catalog after processing DATs and commits one deduplicated outcome
-for the source. That outcome has no single ROM ID. Only a fresh delivery that
-verified the source and proved its retained CD representation can populate the
-compound cache.
+A loose CD CHD records the ordered logical BIN owners and exact catalog CUE
+requirement in the same transaction as its ordinary outcome. A resumed job can
+populate the cache from that receipt when the manifest and current source
+identity still match. After processing DATs, the worker checks the complete
+binding against the current catalog and commits one deduplicated outcome for the
+source. That outcome has no single ROM ID. Replacing physical storage through
+media reconciliation preserves reuse when the same requirement and BIN owners
+are still bound.
 
 Copy-mode path imports can reuse complete prior ROM outcomes when an opened
 source has the same size, modification time, device, inode and change time.

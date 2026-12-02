@@ -418,8 +418,8 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             throw new ArgumentException($"The import source '{source.RelativePath}' produced no ROM.", nameof(source));
         if (members.Zip(members.Skip(1)).Any(pair => pair.First.MemberPath == pair.Second.MemberPath))
             throw new ArgumentException($"The import source '{source.RelativePath}' names one member twice.", nameof(source));
-        if (source.CdProof is { } cd && (cd.RepresentationId <= 0 || cd.CatalogFileId <= 0 || cd.TitleId <= 0 ||
-            cd.PlatformKeys.Count is < 1 or > 32 || members.Length > 99 ||
+        if (source.CdProof is { } cd && (cd.Binding is not { FileId: > 0, ReleaseId: > 0 } || cd.TitleId <= 0 ||
+            cd.PlatformKeys.Count is < 1 or > 32 || members.Length > 99 || cd.TrackPaths.Count != members.Length ||
             members.Any(member => member.MemberPath.Length == 0 || member.RomId <= 0)))
             throw new ArgumentException($"The import source '{source.RelativePath}' has invalid CD proof.", nameof(source));
         return members;

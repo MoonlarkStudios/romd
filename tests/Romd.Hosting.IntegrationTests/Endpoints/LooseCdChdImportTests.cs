@@ -1,8 +1,11 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Romd.Application.Common.Ids;
 using Romd.Contracts.Management.Models;
@@ -25,7 +28,7 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
     public async Task ImportFromPath_UnchangedLooseCdChd_PreservesUntrackUntilRescan()
     {
         string directory = Directory.CreateDirectory(Path.Combine(fixture.ImportRootPath, "cd")).FullName;
-        string path = Path.Combine(directory, "disc.chd");
+        string path = Path.Combine(directory, "disc.bin");
         File.Copy(NativeTestBuilds.LibchdrFixture("cd-edge-multi.chd"), path);
         await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
         var identity = PathImportFiles.ReadCacheIdentity(path, TimeProvider.System);
@@ -54,9 +57,12 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         first.RomFileId.ShouldBeNull("CD CHD intake retains several logical ROMs as one compound source");
         int titleId = first.ToDomain().MatchedTitleIds.ShouldHaveSingleItem();
         (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
-        var ordinary = await ImportAsync(rescan: false);
+        Guid ordinaryJobId = Guid.NewGuid();
+        fixture.LoseCommitAcknowledgement(ordinaryJobId);
+        var ordinary = await ImportAsync(rescan: false, requestId: ordinaryJobId);
         ordinary.Outcome.ShouldBe((int)JobItemOutcome.Deduplicated);
         ordinary.Reason.ShouldBeNull("an archive-only receipt cannot prove prior tracking");
+        fixture.LostAcknowledgements.ShouldBe(1);
         (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeTrue();
         using var untrack = await client.PutAsJsonAsync($"/api/titles/{IdCoder.Encode(titleId)}/tracking", new { tracked = false });
         untrack.IsSuccessStatusCode.ShouldBeTrue(await untrack.Content.ReadAsStringAsync());
@@ -73,11 +79,18 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             await CatalogTopologyFence.AcquireAsync(blocker, default);
             rerunId = await AcceptAsync(rescan: false);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            while (!await db.Set<UploadJobEntity>().AnyAsync(row => row.Id == rerunId && row.DeferralCount > 0, deadline.Token))
-                await Task.Delay(50, deadline.Token);
+            DateTimeOffset? retryAt = null;
+            while (retryAt is null)
+            {
+                retryAt = await db.Set<UploadJobEntity>().Where(row => row.Id == rerunId && row.DeferralCount > 0)
+                    .Select(row => row.NextAttemptAtUtc).SingleOrDefaultAsync(deadline.Token);
+                if (retryAt is null)
+                    await Task.Delay(50, deadline.Token);
+            }
             (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
             (await db.JobItems.AnyAsync(row => row.JobId == rerunId)).ShouldBeFalse();
             await transaction.CommitAsync();
+            fixture.AdvancePast(retryAt.Value);
         }
         else
             rerunId = await AcceptAsync(rescan: false);
@@ -104,14 +117,19 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         Task<long> ReadDemandAsync() => db.Set<MediaReconciliationSubjectEntity>()
             .Where(row => row.SubjectKind == "CatalogCdLayout").Select(row => row.RequestedVersion).SingleAsync();
 
-        async Task<JobItemEntity> ImportAsync(bool rescan, bool archiveOnly = false)
-            => await ReadCompletedAsync(await AcceptAsync(rescan, archiveOnly));
+        async Task<JobItemEntity> ImportAsync(bool rescan, bool archiveOnly = false, Guid? requestId = null)
+            => await ReadCompletedAsync(await AcceptAsync(rescan, archiveOnly, requestId));
 
-        async Task<Guid> AcceptAsync(bool rescan, bool archiveOnly = false)
+        async Task<Guid> AcceptAsync(bool rescan, bool archiveOnly = false, Guid? requestId = null)
         {
             using var response = await client.PostAsJsonAsync("/api/upload/from-path", new
             {
-                path = directory, systemKey = "psx", allowUnidentified = false, rescan, archiveOnly
+                path = directory,
+                systemKey = "psx",
+                allowUnidentified = false,
+                rescan,
+                archiveOnly,
+                requestId
             });
             response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
             var accepted = (await response.Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
@@ -136,10 +154,55 @@ public sealed class LooseCdChdImportCollection : ICollectionFixture<LooseCdChdIm
 
 public sealed class LooseCdChdImportFixture : IntegrationTestFixture
 {
+    private readonly CdCommitAcknowledgementLoss _acknowledgementLoss = new();
+    private readonly FixtureClock _clock = new();
+
+    public int LostAcknowledgements => _acknowledgementLoss.Observed;
+    public void LoseCommitAcknowledgement(Guid jobId) => _acknowledgementLoss.Arm(jobId);
+    public void AdvancePast(DateTimeOffset retryAt) => _clock.AdvancePast(retryAt);
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
         builder.UseSetting("Romd:Native:LibchdrDirectory", NativeTestBuilds.LibchdrDirectory);
         builder.UseSetting("Romd:Native:ChdmanDirectory", NativeTestBuilds.ChdmanDirectory);
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<TimeProvider>(_clock);
+            services.ConfigureDbContext<RomdDbContext>(options => options.AddInterceptors(_acknowledgementLoss));
+        });
+    }
+
+    private sealed class FixtureClock : TimeProvider
+    {
+        private long _offsetTicks;
+        public override DateTimeOffset GetUtcNow() => System.GetUtcNow().AddTicks(Interlocked.Read(ref _offsetTicks));
+        internal void AdvancePast(DateTimeOffset retryAt) =>
+            Interlocked.Exchange(ref _offsetTicks, (retryAt.AddSeconds(1) - System.GetUtcNow()).Ticks);
+    }
+
+    private sealed class CdCommitAcknowledgementLoss : DbTransactionInterceptor
+    {
+        private sealed record Target(Guid JobId);
+        private Target? _target;
+        private int _observed;
+
+        internal int Observed => Volatile.Read(ref _observed);
+        internal void Arm(Guid jobId) => Interlocked.Exchange(ref _target, new Target(jobId));
+
+        public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            var target = Volatile.Read(ref _target);
+            if (target is not null && eventData.Context is { } db &&
+                db.ChangeTracker.Entries<JobItemEntity>().Any(entry => entry.Entity.JobId == target.JobId &&
+                    entry.Entity.FileName == "disc.bin" && entry.Entity.RomFileId is null) &&
+                ReferenceEquals(Interlocked.CompareExchange(ref _target, null, target), target))
+            {
+                Interlocked.Increment(ref _observed);
+                throw new IOException("Synthetic loss of the successful CD commit acknowledgement.");
+            }
+            return Task.CompletedTask;
+        }
     }
 }

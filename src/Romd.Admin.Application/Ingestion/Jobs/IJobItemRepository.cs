@@ -1,3 +1,4 @@
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Jobs;
 
 namespace Romd.Admin.Application.Ingestion.Jobs;
@@ -53,7 +54,7 @@ public interface IJobItemRepository
     Task AddRangeStagedAsync(IReadOnlyList<JobItem> items, CancellationToken ct = default);
 
     /// <summary>Stages inside an existing content transaction and matching execution fence; the caller flushes/commits.</summary>
-    Task AddStagedAsync(JobItem item, CancellationToken ct = default);
+    Task AddStagedAsync(JobItem item, CancellationToken ct = default, ImportSourceCdReceipt? cdReceipt = null);
 
     /// <summary>
     /// Looks up the versioned journal key for an exact workspace member, without display names.

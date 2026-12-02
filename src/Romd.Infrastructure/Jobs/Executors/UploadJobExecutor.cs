@@ -384,7 +384,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         if (context.DeferredUntil is not null)
             return;
         if (sourceManifest?.ShouldIndex(job) == true && sourceManifest.Entries.Any(entry => entry.StableSourceIdentity))
-            await RecordImportSourcesAsync(job, context, sourceManifest, roms, freshArchiveRoots, ct);
+            await RecordImportSourcesAsync(job, context, sourceManifest, roms, outcomes, freshArchiveRoots, ct);
 
         // All sibling outcomes committed. Association candidates no longer depend on enumeration order.
         using (var descriptorScope = _scopeFactory.CreateScope())
@@ -415,13 +415,13 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
     }
 
     private async Task RecordImportSourcesAsync(UploadJob job, JobContext context, ImportManifest manifest,
-        List<IngestInput> roms, IReadOnlyDictionary<string, string>? freshArchiveRoots, CancellationToken ct)
+        List<IngestInput> roms, IReadOnlyList<JobItem> priorOutcomes, IReadOnlyDictionary<string, string>? freshArchiveRoots, CancellationToken ct)
     {
-        // Only the current delivery can attest exact loose reads and freshly extracted archive
-        // membership. Recovered upload outcomes still count toward normal import progress.
+        // Ordinary ROM and archive indexing needs a current-delivery read or extraction. CD receipts
+        // also prove an earlier delivery's exact source when its full identity still matches.
         var exactReads = roms.Where(rom => rom.Source?.ReadExactStagedIdentity == true)
             .Select(rom => ImportManifest.NormalizeRelativePath(rom.RelativePath)).ToHashSet(StringComparer.Ordinal);
-        if (exactReads.Count == 0 && freshArchiveRoots is not { Count: > 0 })
+        if (exactReads.Count == 0 && freshArchiveRoots is not { Count: > 0 } && !priorOutcomes.Any(IsOrdinaryCompoundOutcome))
             return;
 
         try
@@ -430,8 +430,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             using var scope = _scopeFactory.CreateScope();
             var items = scope.ServiceProvider.GetRequiredService<IJobItemRepository>();
             var outcomes = await items.GetOutcomesAsync(job.Id, ct);
-            var cdSources = roms.Where(rom => rom.CdSourceProof is not null).ToDictionary(
-                rom => ImportManifest.NormalizeRelativePath(rom.RelativePath), rom => rom.CdSourceProof!, StringComparer.Ordinal);
+            var cdSources = await ReadVerifiedCdSourcesAsync(scope.ServiceProvider, job.Id, manifest, outcomes, ct);
             var records = ImportSourceIndexRecords.Create(job, manifest, outcomes, exactReads, freshArchiveRoots, ct, cdSources);
             if (records.Count > 0)
                 await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>().RecordAsync(job.Id, records, ct);
@@ -442,6 +441,36 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             _logger.LogWarning(error, "Job {Id} could not record its source import index", job.Id);
         }
     }
+
+    private async Task<IReadOnlyDictionary<string, ImportSourceCd>?> ReadVerifiedCdSourcesAsync(
+        IServiceProvider services, Guid jobId, ImportManifest manifest, IReadOnlyList<JobItem> outcomes, CancellationToken ct)
+    {
+        var candidates = outcomes.Where(IsOrdinaryCompoundOutcome).ToArray();
+        if (candidates.Length == 0)
+            return null;
+        var receipts = await services.GetRequiredService<IImportSourceCdReader>().ReadReceiptsAsync(jobId, ct);
+        if (receipts.Count == 0)
+            return null;
+        var settled = candidates.Where(item => receipts.ContainsKey(item.Id))
+            .ToDictionary(item => ImportManifest.NormalizeRelativePath(item.FileName), item => receipts[item.Id], StringComparer.Ordinal);
+        var sources = new Dictionary<string, ImportSourceCd>(StringComparer.Ordinal);
+        foreach (var entry in manifest.SourceEntries())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!settled.TryGetValue(entry.WorkspaceRelativePath, out var receipt) || entry.SourceFingerprint() is not { } fingerprint)
+                continue;
+            string path = manifest.SourcePathOf(entry);
+            if (fingerprint.Witness(path) == receipt.SourceWitness && PathImportFiles.ReadCacheIdentity(path, _clock) == entry.Identity)
+                sources.Add(entry.WorkspaceRelativePath, receipt.Source);
+        }
+        return sources;
+    }
+
+    private static bool IsOrdinaryCompoundOutcome(JobItem item) => item is
+    {
+        Kind: JobItemKind.Rom, Outcome: JobItemOutcome.Ingested or JobItemOutcome.Deduplicated, RomFileId: null, Reason: null,
+        MatchedTitleIds.Count: 1
+    };
 
     private async Task TryEnqueueAutoEnrichmentAsync(int platformId, Guid? createdByUserId)
     {
@@ -623,7 +652,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                         rom.Source?.Staged.SizeBytes ?? new FileInfo(rom.Path).Length, Reason: JobItemReason.UnsupportedArchive)
                     : await _romProcessor.ProcessAsync(
                     rom.Path, allowUnidentified, job.ArchiveOnly, innerCt, job.TrackedOnly,
-                    new UploadItemContext(job.Id, rom.RelativePath), rom.Source, reuseDescriptors,
+                    new UploadItemContext(job.Id, rom.RelativePath) { Source = rom.Source }, rom.Source, reuseDescriptors,
                     deferred.PriorTracking?.GetValueOrDefault(rom.RelativePath));
 
                 if (result.RetryReason is { } reason)
@@ -631,7 +660,6 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                     Interlocked.CompareExchange(ref publicationRetry, reason, null);
                     return;
                 }
-                rom.CdSourceProof = result.CdSource;
 
                 await progressGate.WaitAsync(CancellationToken.None);
                 try
@@ -847,8 +875,5 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
     /// </summary>
     private sealed record IngestInput(
         string Path, string RelativePath, SourceFileFence? Source, FileType? StagedClassification = null,
-        int? DeferredRomId = null, Guid? DeferredPriorJobId = null, ImportSourceCd? DeferredCdSource = null)
-    {
-        public ImportSourceCd? CdSourceProof { get; set; }
-    }
+        int? DeferredRomId = null, Guid? DeferredPriorJobId = null, ImportSourceCd? DeferredCdSource = null);
 }

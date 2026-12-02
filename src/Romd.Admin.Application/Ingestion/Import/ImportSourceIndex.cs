@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using Romd.Admin.Application.Source.Rom;
 using Romd.Domain.Hashing;
 
 namespace Romd.Admin.Application.Ingestion.Import;
@@ -52,6 +54,19 @@ public sealed record ImportSourceFingerprint
     public ulong Inode { get; }
     public long ChangeTimeNanoseconds { get; }
 
+    /// <summary>Path and complete file identity proved by a particular source read.</summary>
+    public Sha256 Witness(string absolutePath)
+    {
+        Span<byte> fields = stackalloc byte[72];
+        ImportSourcePathKey.Of(absolutePath).Value.AsSpan().CopyTo(fields);
+        BinaryPrimitives.WriteInt64BigEndian(fields[32..], SizeBytes);
+        BinaryPrimitives.WriteInt64BigEndian(fields[40..], LastWriteTimeUtc.Ticks);
+        BinaryPrimitives.WriteUInt64BigEndian(fields[48..], Device);
+        BinaryPrimitives.WriteUInt64BigEndian(fields[56..], Inode);
+        BinaryPrimitives.WriteInt64BigEndian(fields[64..], ChangeTimeNanoseconds);
+        return Sha256.FromSpan(SHA256.HashData(fields));
+    }
+
     /// <summary>
     ///     The fingerprint of a measured file, or null when the platform reported no device, inode or change
     ///     time, or when <paramref name="inodesAreStable" /> is false. Pass true only when the import folder was
@@ -82,11 +97,24 @@ public sealed record ImportSourceMember(string MemberPath, int RomId)
     public static ImportSourceMember LooseFile(int romId) => new(string.Empty, romId);
 }
 
-/// <summary>The exact retained CD CHD and the catalog requirement it satisfied at intake.</summary>
-public sealed record ImportSourceCdProof(int RepresentationId, int CatalogFileId, int TitleId, IReadOnlyList<string> PlatformKeys);
+/// <summary>The exact catalog CUE requirement proved by successful compound intake.</summary>
+public sealed record ImportSourceCdBinding(int FileId, int ReleaseId, string ReleaseFingerprint, string FileFingerprint,
+    string Path, long Size, string Sha1, string Md5, string Crc32)
+{
+    public static ImportSourceCdBinding From(CatalogDescriptorRequirement cue) =>
+        new(cue.CatalogFileId, cue.ReleaseId, cue.ReleaseFingerprint, cue.FileFingerprint, cue.Path, cue.Size,
+            cue.Sha1.ToString(), cue.Md5.ToString(), cue.Crc32.ToString());
+}
+
+/// <summary>Exact title, CUE requirement and ordered logical tracks. Encoding changes can preserve this proof.</summary>
+public sealed record ImportSourceCdProof(ImportSourceCdBinding Binding, int TitleId, IReadOnlyList<string> PlatformKeys,
+    IReadOnlyList<string> TrackPaths);
 
 /// <summary>A loose CD CHD produces one outcome and several logical BIN owners.</summary>
 public sealed record ImportSourceCd(ImportSourceCdProof Proof, IReadOnlyList<ImportSourceMember> Members);
+
+/// <summary>Successful compound outcome evidence tied to the exact source read.</summary>
+public sealed record ImportSourceCdReceipt(Sha256 SourceWitness, ImportSourceCd Source);
 
 public enum ImportSourceCdReuse
 {
@@ -122,6 +150,7 @@ public sealed record ImportSourceMatch(IReadOnlyList<ImportSourceMember> Members
 public interface IImportSourceCdReader
 {
     Task<ImportSourceCdReuse> LockCurrentBindingStagedAsync(ImportSourceCd source, CancellationToken ct);
+    Task<IReadOnlyDictionary<Guid, ImportSourceCdReceipt>> ReadReceiptsAsync(Guid jobId, CancellationToken ct);
 }
 
 /// <summary>A previously ingested archive member, named relative to its original extraction root.</summary>

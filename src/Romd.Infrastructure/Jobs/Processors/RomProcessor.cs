@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Polly.Registry;
 using Romd.Admin.Application.Catalog;
-using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Resilience;
 using Romd.Admin.Application.Source.Rom;
@@ -115,10 +114,7 @@ public sealed class RomProcessor
         var result = await handler.HandleAsync(command, ct);
         var committed = await UploadOutcomeRecovery.ReadAsync(_serviceProvider, uploadItem, JobItemKind.Rom, CancellationToken.None);
         if (committed is not null)
-            return FromOutcome(committed) with
-            {
-                CdSource = !result.IsError && result.Value is RomIngestResult.CdArchive cd ? cd.SourceProof : null
-            };
+            return FromOutcome(committed);
         if (uploadItem is not null && !result.IsError)
             throw new UploadOutcomeUncertainException("Successful ROM ingestion did not publish an upload outcome.");
 
@@ -196,7 +192,4 @@ public readonly record struct RomProcessingResult(
     int? PlatformId = null,
     JobItem? JournaledOutcome = null,
     string? RetryReason = null,
-    JobItemReason? Reason = null)
-{
-    internal ImportSourceCd? CdSource { get; init; }
-}
+    JobItemReason? Reason = null);

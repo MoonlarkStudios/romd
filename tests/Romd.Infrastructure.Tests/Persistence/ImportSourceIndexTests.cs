@@ -701,7 +701,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     }
 
     [Fact]
-    public async Task Schema_BothTables_HaveExpectedColumnsTheCascadeIndexAndNoReferenceToFiles()
+    public async Task Schema_ImportSourceTables_HaveExpectedColumnsAndCascades()
     {
         await using var db = _database.CreateContext();
 
@@ -710,6 +710,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             WHERE table_schema = 'romd' AND table_name LIKE 'ImportSource%' AND is_nullable = 'NO' ORDER BY 1
             """).ToArrayAsync()).ShouldBe(
         [
+            "ImportSourceCdReceipts.CdSource", "ImportSourceCdReceipts.JobItemId", "ImportSourceCdReceipts.SourceWitness",
             "ImportSourceEntries.ChangeTimeNanoseconds", "ImportSourceEntries.Device", "ImportSourceEntries.Inode",
             "ImportSourceEntries.JobId", "ImportSourceEntries.LastWriteTicks", "ImportSourceEntries.MemberCount", "ImportSourceEntries.PathKey",
             "ImportSourceEntries.RelativePath", "ImportSourceEntries.SizeBytes", "ImportSourceEntries.TrackingApplied",
@@ -718,17 +719,18 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         ]);
         (await db.Database.SqlQueryRaw<string>("""
             SELECT table_name || '.' || column_name || ' ' || udt_name AS "Value" FROM information_schema.columns
-            WHERE table_schema = 'romd' AND table_name LIKE 'ImportSource%' AND is_nullable <> 'NO'
-            """).ToArrayAsync()).ShouldBe(["ImportSourceEntries.TrackingTitleIds _int4"]);
+            WHERE table_schema = 'romd' AND table_name LIKE 'ImportSource%' AND is_nullable <> 'NO' ORDER BY 1
+            """).ToArrayAsync()).ShouldBe(["ImportSourceEntries.CdProof jsonb", "ImportSourceEntries.TrackingTitleIds _int4"]);
         (await db.Database.SqlQueryRaw<string>("""
             SELECT indexdef AS "Value" FROM pg_indexes WHERE schemaname = 'romd' AND tablename LIKE 'ImportSource%' ORDER BY indexname
             """).ToArrayAsync()).ShouldBe(
         [
             """CREATE INDEX "IX_ImportSourceEntryRoms_RomId" ON romd."ImportSourceEntryRoms" USING btree ("RomId")""",
+            """CREATE UNIQUE INDEX "PK_ImportSourceCdReceipts" ON romd."ImportSourceCdReceipts" USING btree ("JobItemId")""",
             """CREATE UNIQUE INDEX "PK_ImportSourceEntries" ON romd."ImportSourceEntries" USING btree ("PathKey")""",
             """CREATE UNIQUE INDEX "PK_ImportSourceEntryRoms" ON romd."ImportSourceEntryRoms" USING btree ("PathKey", "MemberIndex")"""
         ]);
-        // The only references are to the entry and to the ROM, both cascading. Nothing points at Files.
+        // Receipts follow their durable job items. Member ownership follows the entry and ROM, with no Files FK.
         (await db.Database.SqlQueryRaw<string>("""
             SELECT source.relname || ' -> ' || target.relname || ' ' || c.confdeltype::text AS "Value"
             FROM pg_constraint c
@@ -737,7 +739,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             WHERE c.contype = 'f' AND (source.relname LIKE 'ImportSource%' OR target.relname LIKE 'ImportSource%')
             ORDER BY 1
             """).ToArrayAsync()).ShouldBe(
-            ["ImportSourceEntryRoms -> ImportSourceEntries c", "ImportSourceEntryRoms -> Roms c"]);
+            ["ImportSourceCdReceipts -> JobItems c", "ImportSourceEntryRoms -> ImportSourceEntries c", "ImportSourceEntryRoms -> Roms c"]);
     }
 
     [Fact]

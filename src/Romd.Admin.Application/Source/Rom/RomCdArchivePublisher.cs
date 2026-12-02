@@ -1,4 +1,5 @@
 using Romd.Admin.Application.Common.Persistence;
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Domain.Jobs;
@@ -12,6 +13,7 @@ public interface IRomCdArchivePublicationGate
     /// <summary>Revalidate catalog scope and create or retain the actual BIN owners inside the caller transaction, before artifact publication.</summary>
     Task<RomCdArchivePublicationAuthority> PrepareAsync(RomMeasuredRepresentation representation, CancellationToken ct);
     Task<JobItem?> CompleteAsync(RomRepresentationFacts retained, CancellationToken ct);
+    ImportSourceCdReceipt? SourceReceipt => null;
 }
 
 public sealed class RomCdArchivePublisher(IFileStorageService files, IUnitOfWork work, IMediaFactPublisher facts, IJobItemRepository outcomes)
@@ -94,7 +96,7 @@ public sealed class RomCdArchivePublisher(IFileStorageService files, IUnitOfWork
                 throw new InvalidDataException("Publication requires explicit retained or incoming artifact authority.");
             var outcome = await gate.CompleteAsync(retained, ct);
             await work.FlushAsync(ct);
-            await UploadOutcomeCommit.CommitAsync(work, transaction, outcomes, outcome, ct);
+            await UploadOutcomeCommit.CommitAsync(work, transaction, outcomes, outcome, ct, gate.SourceReceipt);
             return retained;
         }
         catch (Exception error) { failure = error; throw; }

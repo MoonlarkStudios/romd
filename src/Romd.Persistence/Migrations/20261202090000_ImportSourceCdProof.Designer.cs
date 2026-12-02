@@ -2235,6 +2235,25 @@ namespace Romd.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.ImportSourceCdReceiptEntity", b =>
+                {
+                    b.Property<Guid>("JobItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CdSource")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<byte[]>("SourceWitness")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.HasKey("JobItemId");
+
+                    b.ToTable("ImportSourceCdReceipts", "romd");
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.ImportSourceEntryEntity", b =>
                 {
                     b.Property<byte[]>("PathKey")
@@ -6300,6 +6319,15 @@ namespace Romd.Persistence.Migrations
                     b.HasOne("Romd.Persistence.Entities.GameLanguageEntity", null)
                         .WithMany()
                         .HasForeignKey("GameLanguageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.ImportSourceCdReceiptEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.JobItemEntity", null)
+                        .WithOne()
+                        .HasForeignKey("Romd.Persistence.Entities.ImportSourceCdReceiptEntity", "JobItemId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
