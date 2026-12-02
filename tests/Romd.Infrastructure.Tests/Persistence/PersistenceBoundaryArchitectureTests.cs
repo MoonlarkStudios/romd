@@ -209,6 +209,11 @@ public sealed class PersistenceBoundaryArchitectureTests
         // Parameterized claim tuples preserve the member scope. Disc-set deltas run in the caller's publication transaction.
         Sql(Persistence + "Catalog/DiscSetService.ReadFacts.cs", "DiscSetService", "ReadPublicationClaimsAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/LibraryRepository.DiscSets.cs", "LibraryRepository", "PublishDiscSetsAsync", "ExecuteSqlInterpolatedAsync", 2),
+        // Worker publication prepares and analyzes its connection-local staging tables before the topology fence.
+        // Each merge uses the library scope and compare token already locked by the caller's publication.
+        Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "CopyPublicationToTemporaryTablesAsync", "ExecuteSqlRawAsync", 2),
+        Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "MergeMaterializedTitlesAsync", "ExecuteSqlInterpolatedAsync", 2),
+        Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "MergeMaterializedReleasesAsync", "ExecuteSqlInterpolatedAsync", 2),
         Sql(Persistence + "Repositories/TrackingLibraryInvalidation.cs", "TrackingLibraryInvalidation", "ApplyAsync", "SqlQueryRaw"),
         // Parameterized conditional insert locks a reusable pending signal with SKIP LOCKED until the caller commits.
         Sql(Persistence + "Realtime/AdminRealtimeSignalCoalescing.cs", "AdminRealtimeSignalCoalescing", "StageAsync", "ExecuteSqlInterpolatedAsync"),
