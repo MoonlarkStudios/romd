@@ -120,14 +120,16 @@ still returns its job ID if transaction or lease cleanup subsequently fails.
 ## Library publication
 
 Materialization computes its candidate before opening the worker-owned publication
-transaction. `StageMaterializedProjectionsAndActivateAsync` copies candidate titles
-and releases into transaction-local PostgreSQL temporary tables before acquiring the
-shared topology fence. The worker runtime needs `TEMP` privilege on the database.
-Under the fence, the revision check locks and updates the library row before the
-projection writes. The method reports whether that check accepted
-the candidate. The caller commits publication, the job outcome, and the outbox
-event in one transaction. Invalidating a candidate likewise executes its SQL inside
-the caller's transaction.
+transaction. It copies candidate titles and releases into transaction-local
+PostgreSQL temporary tables before acquiring the shared topology fence. The
+worker runtime needs `TEMP` privilege on the database.
+After acquiring the fence, a materialization job locks its execution row and
+revalidates the lease. Cancellation and lease renewal can proceed while the
+worker queues for the fence. The revision check then locks and updates the
+library row before the projection writes. The factory returns the transaction
+and whether that check accepted the candidate. The caller commits publication,
+the job outcome, and the outbox event in one transaction. Invalidating a
+candidate likewise executes its SQL inside the caller's transaction.
 Publication and transaction cleanup preserve an acknowledged result or the
 original failure, including cancellation and lost acknowledgement. Rollback or
 disposal failure cannot turn cancellation into an ordinary processing error.

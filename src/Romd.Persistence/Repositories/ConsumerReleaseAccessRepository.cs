@@ -15,7 +15,7 @@ public sealed class ConsumerReleaseAccessRepository(RomdDbContext context)
         CancellationToken ct = default) =>
         _liveConsumerLibrary.ReadAsync<ConsumerReleaseAccessDecision>(
             request.Scope,
-            (libraryId, token) => GetAccessForLibraryAsync(libraryId, request.ReleaseId, null, token),
+            (libraryId, token) => GetAccessForLibraryAsync(libraryId, request.ReleaseId, null, null, token),
             ct);
 
     public Task<ConsumerLibraryReadResult<ConsumerReleaseAccessDecision>> GetPlaySessionAccessAsync(
@@ -24,20 +24,25 @@ public sealed class ConsumerReleaseAccessRepository(RomdDbContext context)
         CancellationToken ct = default) =>
         _liveConsumerLibrary.ReadInTransactionAsync<ConsumerReleaseAccessDecision>(
             request.Scope,
-            (libraryId, token) => GetAccessForLibraryAsync(libraryId, request.ReleaseId, requestedTitleId, token),
+            (libraryId, token) => GetAccessForLibraryAsync(libraryId, request.ReleaseId, requestedTitleId, request.Scope.UserId, token),
             ct);
 
     private async Task<ConsumerLibraryProjectionResult<ConsumerReleaseAccessDecision>> GetAccessForLibraryAsync(
         int libraryId,
         int releaseId,
         int? requestedTitleId,
+        Guid? assignmentUserId,
         CancellationToken ct)
     {
-        var rows = await context.MaterializedLibraryReleases
+        var releases = context.MaterializedLibraryReleases
             .AsNoTracking()
             .Where(release =>
                 release.LibraryId == libraryId &&
-                release.CatalogReleaseId == releaseId)
+                release.CatalogReleaseId == releaseId);
+        // Read Committed play writes need one snapshot for the assignment and release grant.
+        if (assignmentUserId is { } userId)
+            releases = releases.Where(release => context.Users.Any(user => user.Id == userId && user.LibraryId == release.LibraryId));
+        var rows = await releases
             .Select(release => new
             {
                 release.TitleId,

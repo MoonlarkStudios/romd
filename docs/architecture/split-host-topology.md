@@ -330,8 +330,9 @@ retry/age-out policy; rejected originals remain intact.
 Materialization publishes titles, releases, and disc sets with the library
 generation, job outcome, and outbox in one transaction. The worker copies the
 projection before waiting for the shared catalog topology fence, with no
-worker-imposed deadline on that wait. It acquires the fence before locking the
-library row. Separate libraries can publish concurrently, and consumer play
+worker-imposed deadline on that wait. The worker locks and revalidates its
+execution lease after acquiring the fence and before locking the library row.
+Separate libraries can publish concurrently, and consumer play
 writes can proceed while they hold the shared fence. Catalog rebuilds and
 other exclusive topology writers still serialize with publication.
 
