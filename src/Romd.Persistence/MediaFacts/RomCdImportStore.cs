@@ -68,27 +68,34 @@ public sealed class RomCdImportStore(RomdDbContext db, IMediaFactPublisher facts
         foreach (int[] batch in graphIds.Chunk(IMediaFactReader.MaximumBatchSize))
             foreach (var row in await new MediaFactReader(db).ReadLockedPublicationAsync(batch, ct))
                 graphs.Add(row.Key, row.Value);
-        RomRepresentationFacts? archive = prior is null ? null : graphs.GetValueOrDefault(prior.RepresentationId);
-        if (prior is not null && archive is null)
+        RomRepresentationFacts? previous = prior is null ? null : graphs.GetValueOrDefault(prior.RepresentationId);
+        if (prior is not null && previous is null)
             return RomPublicationErrors.RetryRequired();
-        if (archive is not null)
+        RomRepresentationFacts? currentArchive = null;
+        if (previous is not null)
         {
-            if (archive.Manifest is not RomReconstructionManifest.CdTracks manifest || archive.Outputs.Count != plan.Binding.Bins.Count)
-                return RomPublicationErrors.RetryRequired();
-            var owned = new List<RomRepresentationOutput>();
-            foreach (var output in archive.Outputs)
+            if (MatchCatalogOwners(previous, plan.Binding, roots) is { } matched)
             {
-                var member = manifest.Members[((RomOutputSelector.Member)output.Selector).Ordinal];
-                var bin = plan.Binding.Bins.SingleOrDefault(bin => bin.Requirement.Name == member.Path && bin.Track.Identity == output.Identity);
-                if (bin is null || output.RomId is { } old && old != roots[bin.Requirement.Name])
-                    return RomPublicationErrors.RetryRequired();
-                int id = roots[bin.Requirement.Name];
-                if (output.RomId is null)
-                    await db.RepresentationOutputs.Where(row => row.Id == output.Id).ExecuteUpdateAsync(set => set.SetProperty(row => row.RomId, (int?)id), ct);
-                owned.Add(new(output.Id, id, output.Selector, output.Identity));
+                foreach (var (output, id) in matched)
+                    if (output.RomId is null)
+                        await db.RepresentationOutputs.Where(row => row.Id == output.Id)
+                            .ExecuteUpdateAsync(set => set.SetProperty(row => row.RomId, (int?)id), ct);
+                previous = Copy(previous, matched.Select(match => new RomRepresentationOutput(
+                    match.Output.Id, match.RomId, match.Output.Selector, match.Output.Identity)).ToArray(), previous.Verifications);
+                graphs[previous.Id] = previous;
+                currentArchive = previous;
             }
-            archive = Copy(archive, owned, archive.Verifications);
-            graphs[archive.Id] = archive;
+            else
+            {
+                // A rebuild can keep a binding's file ID even when its BIN layout no longer matches.
+                // Keep the locked prior graph for withdrawal and ownership cleanup.
+                if (await CatalogCdLayoutRead.ReadAsync(db, plan.Binding.Cue.CatalogFileId, ct) is not null)
+                    return RomPublicationErrors.RetryRequired();
+                var measurement = plan.Measured.Measurement;
+                if (previous.ArtifactSha256 == measurement.ArtifactSha256 &&
+                    (previous.ArtifactSize != measurement.ArtifactSize || previous.Container.Fingerprint != plan.Measured.Container.Fingerprint))
+                    throw new InvalidDataException("An immutable CHD artifact cannot acquire contradictory observed header or metadata facts.");
+            }
         }
         RomRepresentationFacts? ordinaryCue = null;
         if (plan.OriginalCue is not null)
@@ -111,7 +118,25 @@ public sealed class RomCdImportStore(RomdDbContext db, IMediaFactPublisher facts
             graph.Outputs.Count == plan.Binding.Bins.Count && graph.Outputs.All(output => output.Selector is RomOutputSelector.Member selector &&
                 plan.Binding.Bins.Any(bin => bin.Requirement.Name == manifest.Members[selector.Ordinal].Path &&
                     bin.Track.Identity == output.Identity && output.RomId == roots[bin.Requirement.Name]))).OrderBy(graph => graph.Id).ToArray();
-        return new Scope(this, db.Database.CurrentTransaction!.TransactionId, plan, roots, prior, archive, retained, ordinaryCue, created, now);
+        return new Scope(this, db.Database.CurrentTransaction!.TransactionId, plan, roots, prior, previous, currentArchive, retained, ordinaryCue, created, now);
+    }
+
+    private static List<(RomRepresentationOutput Output, int RomId)>? MatchCatalogOwners(RomRepresentationFacts graph,
+        RomCdImportBinding binding, IReadOnlyDictionary<string, int> roots)
+    {
+        if (graph.Manifest is not RomReconstructionManifest.CdTracks manifest || graph.Outputs.Count != binding.Bins.Count)
+            return null;
+
+        var matched = new List<(RomRepresentationOutput, int)>(graph.Outputs.Count);
+        foreach (var output in graph.Outputs)
+        {
+            var member = manifest.Members[((RomOutputSelector.Member)output.Selector).Ordinal];
+            var bin = binding.Bins.SingleOrDefault(bin => bin.Requirement.Name == member.Path && bin.Track.Identity == output.Identity);
+            if (bin is null || output.RomId is { } old && old != roots[bin.Requirement.Name])
+                return null;
+            matched.Add((output, roots[bin.Requirement.Name]));
+        }
+        return matched;
     }
 
     private void RequireTransaction()
@@ -124,19 +149,20 @@ public sealed class RomCdImportStore(RomdDbContext db, IMediaFactPublisher facts
             graph.Container, graph.Manifest, outputs, verifications, graph.Descriptors, graph.Creations, graph.CdBootInspections);
 
     private sealed class Scope(RomCdImportStore owner, Guid transactionId, RomCdImportPlan plan, IReadOnlyDictionary<string, int> roots,
-        CatalogCdLayoutSnapshot? prior, RomRepresentationFacts? archive, IReadOnlyList<RomRepresentationFacts> retained, RomRepresentationFacts? ordinaryCue, bool createdLogicalOwners, DateTimeOffset now) : IRomCdImportScope
+        CatalogCdLayoutSnapshot? prior, RomRepresentationFacts? previous, RomRepresentationFacts? current,
+        IReadOnlyList<RomRepresentationFacts> retained, RomRepresentationFacts? ordinaryCue, bool createdLogicalOwners, DateTimeOffset now) : IRomCdImportScope
     {
         private int _completed;
         public IReadOnlyDictionary<string, int> BinRomIds { get; } = new System.Collections.ObjectModel.ReadOnlyDictionary<string, int>(
             plan.Binding.Bins.ToDictionary(bin => bin.Requirement.Name, bin => roots[bin.Requirement.Name], StringComparer.Ordinal));
-        public RomRepresentationFacts? CurrentArchive { get; } = archive;
+        public RomRepresentationFacts? CurrentArchive { get; } = current;
         public IReadOnlyList<RomRepresentationFacts> RetainedArchives { get; } = Array.AsReadOnly(retained.ToArray());
         public bool HasNewLogicalOwners { get; } = createdLogicalOwners;
         public Task<ErrorOr<RomCdImportRetained>> CompleteAsync(RomRepresentationFacts target, CancellationToken ct)
         {
             if (Interlocked.Exchange(ref _completed, 1) != 0)
                 throw new InvalidOperationException("CD import scope completion is single-use.");
-            return owner.CompleteAsync(transactionId, plan, roots, prior, CurrentArchive, ordinaryCue, target, now, ct);
+            return owner.CompleteAsync(transactionId, plan, roots, prior, previous, ordinaryCue, target, now, ct);
         }
     }
 

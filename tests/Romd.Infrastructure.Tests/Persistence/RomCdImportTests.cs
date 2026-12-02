@@ -528,6 +528,50 @@ public sealed class RomCdImportTests : IAsyncLifetime
         replacement.Identity.ShouldBe(originalDescriptor.Identity);
     }
 
+    [Fact]
+    public async Task Ingest_AfterCatalogBinRename_RebindsTheSameChdToTheNewLayout()
+    {
+        var temp = Temp();
+        await using var first = await MediaInfrastructureTestServices.MeasuredCdInputAsync(temp, Recipe, Decoder('a'), true, 0, 1, null);
+        await using var repeated = await MediaInfrastructureTestServices.MeasuredCdInputAsync(temp, Recipe, Decoder('a'), true, 0, 1, null);
+        await using var db = database.CreateContext();
+        await MediaInfrastructureTestServices.SeedCdCatalogAsync(db, first, exactCue: false);
+        Guid userId = await SeedRebuildableCatalogAsync(db);
+        var rebuild = CatalogProjectionTestFactory.Create(db);
+        (await rebuild.RebuildPlatformAsync(1)).ShouldBeTrue();
+        var services = Services(db, Cas(), temp, false, new AdminRealtimeOutbox(db, TimeProvider.System), new RomCdCueGenerator(temp));
+        var initial = await services.Ingestor.IngestAsync(first.Prepared, Intent(true, null), default);
+        initial.IsError.ShouldBeFalse(initial.IsError ? string.Join(';', initial.Errors) : "");
+        var binding = await BindingAsync(db);
+        var originalDescriptor = (await PublishedCueAsync(db, userId)).ShouldBeOfType<ConsumerReleaseManifestSource.Derived>().Descriptor;
+        var originalOutput = initial.Value.Archive.Outputs.Single();
+        string originalBin = first.BinNames.Single();
+        const string renamedBin = "renamed.bin";
+
+        await db.DatRoms.Where(rom => rom.Name == originalBin).ExecuteUpdateAsync(set => set.SetProperty(rom => rom.Name, renamedBin));
+        (await rebuild.RebuildPlatformAsync(1)).ShouldBeTrue();
+        (await BindingAsync(db)).ShouldBe(binding);
+        (await PublishedCueAsync(db, userId)).ShouldBeOfType<ConsumerReleaseManifestSource.Missing>();
+
+        var republished = await services.Ingestor.IngestAsync(repeated.Prepared, Intent(true, null), default);
+
+        republished.IsError.ShouldBeFalse(republished.IsError ? string.Join(';', republished.Errors) : "");
+        var archive = republished.Value.Archive;
+        archive.Id.ShouldNotBe(initial.Value.Archive.Id);
+        archive.FileId.ShouldBe(initial.Value.Archive.FileId);
+        archive.Manifest.ShouldBeOfType<RomReconstructionManifest.CdTracks>().Members
+            .OfType<RomCdBinMember>().Single().Path.ShouldBe(renamedBin);
+        var output = archive.Outputs.Single();
+        output.RomId.ShouldBe(originalOutput.RomId);
+        (await db.RomFiles.SingleAsync(rom => rom.Id == output.RomId)).PreferredOutputId.ShouldBe(output.Id);
+        var previous = (await new MediaFactReader(db).ReadAsync([initial.Value.Archive.Id]))[initial.Value.Archive.Id];
+        previous.Outputs.Single().RomId.ShouldBeNull();
+        (await BindingAsync(db)).Revision.ShouldNotBe(binding.Revision);
+        var replacement = (await PublishedCueAsync(db, userId)).ShouldBeOfType<ConsumerReleaseManifestSource.Derived>().Descriptor;
+        replacement.CatalogFileId.ShouldBe(originalDescriptor.CatalogFileId);
+        replacement.Identity.ShouldNotBe(originalDescriptor.Identity);
+    }
+
     private static async Task<Guid> SeedRebuildableCatalogAsync(RomdDbContext db)
     {
         var release = await db.CatalogReleases.AsTracking().SingleAsync();
