@@ -33,7 +33,13 @@ public sealed class CatalogProjectionService(
     // Bounded like AdminRealtimeOutboxEventEntity.LastError.
     private const int CatalogRebuildErrorMaxLength = 2000;
 
-    public async Task<bool> RebuildPlatformAsync(int platformId, CancellationToken cancellationToken = default)
+    public Task<bool> RebuildPlatformAsync(int platformId, CancellationToken cancellationToken = default) =>
+        RebuildPlatformAsync(platformId, fromRequest: false, cancellationToken);
+
+    public Task<bool> RebuildPlatformForRequestAsync(int platformId, CancellationToken cancellationToken = default) =>
+        RebuildPlatformAsync(platformId, fromRequest: true, cancellationToken);
+
+    private async Task<bool> RebuildPlatformAsync(int platformId, bool fromRequest, CancellationToken cancellationToken)
     {
         context.ChangeTracker.Clear();
 
@@ -43,7 +49,10 @@ public sealed class CatalogProjectionService(
         Exception? primary = null;
         try
         {
-            await CatalogTopologyFence.AcquireAsync(context, cancellationToken);
+            if (fromRequest)
+                await CatalogTopologyFence.AcquireAsync(context, CatalogTopologyFence.RequestWaitLimit, cancellationToken);
+            else
+                await CatalogTopologyFence.AcquireAsync(context, cancellationToken);
             // Updating the platform acquires its row lock before reading any source
             // claims. Rebuilds serialize here; concurrent dirty marking cannot be lost
             // behind this pass's Clean commit.

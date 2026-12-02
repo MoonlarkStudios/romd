@@ -887,6 +887,9 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         Func<ICatalogProjectionService, int, CancellationToken, Task<bool>>? interceptRebuild = null)
         : ICatalogProjectionService
     {
+        public Task<bool> RebuildPlatformForRequestAsync(int platformId, CancellationToken cancellationToken = default) =>
+            RebuildPlatformAsync(platformId, cancellationToken);
+
         public Task<bool> RebuildPlatformAsync(int platformId, CancellationToken cancellationToken = default) =>
             interceptRebuild?.Invoke(inner, platformId, cancellationToken) ?? Task.FromResult(false);
 

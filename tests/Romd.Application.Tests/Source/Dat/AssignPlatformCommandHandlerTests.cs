@@ -58,7 +58,7 @@ public sealed class AssignPlatformCommandHandlerTests
         else
             (await CreateHandler().HandleAsync(AssignPlatformCommand.Create(DatId, PlatformId).Value)).FirstError.Description.ShouldContain(primary.Message);
         await transaction.Received(1).DisposeAsync();
-        await _catalogProjection.DidNotReceiveWithAnyArgs().RebuildPlatformAsync(default, default);
+        await _catalogProjection.DidNotReceiveWithAnyArgs().RebuildPlatformForRequestAsync(default, default);
         await transaction.Received(commit ? 1 : 0).CommitAsync(Arg.Any<CancellationToken>());
     }
 
@@ -111,7 +111,7 @@ public sealed class AssignPlatformCommandHandlerTests
     public async Task HandleAsync_RebuildThrowsAfterCommit_ReportsDurableSuccess()
     {
         SetupHandlerDependencies([NonBiosGame(1, "Some Game (USA)")]);
-        _catalogProjection.RebuildPlatformAsync(PlatformId, Arg.Any<CancellationToken>())
+        _catalogProjection.RebuildPlatformForRequestAsync(PlatformId, Arg.Any<CancellationToken>())
             .Returns<Task<bool>>(_ => throw new InvalidOperationException("rebuild interrupted"));
 
         var result = await CreateHandler().HandleAsync(AssignPlatformCommand.Create(DatId, PlatformId).Value);
@@ -150,7 +150,7 @@ public sealed class AssignPlatformCommandHandlerTests
         _sourceLifecycle.GetLinkedTitleIdsAsync(CatalogSourceId, Arg.Any<CancellationToken>())
             .Returns([]);
 
-        _catalogProjection.RebuildPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
+        _catalogProjection.RebuildPlatformForRequestAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
     }
 
     private AssignPlatformCommandHandler CreateHandler() =>
