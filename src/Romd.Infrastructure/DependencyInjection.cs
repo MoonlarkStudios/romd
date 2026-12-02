@@ -729,6 +729,7 @@ public static class DependencyInjection
         services.AddScoped<IMetadataRematerializationQueue, MetadataRematerializationQueue>();
         services.AddHostedService<MetadataRematerializationWorker>();
         services.AddScoped<IMaterializationDataProvider, MaterializationDataProvider>();
+        services.AddScoped<ILibraryPublicationTransactionFactory, EfUnitOfWork>();
         services.AddScoped<ILibraryMaterializationService, LibraryMaterializationService>();
 
         return services;
