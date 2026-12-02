@@ -24,19 +24,16 @@ credentials, see [development sign-in](../development/getting-started.md#develop
 
 ## Database and installation boundary
 
-ROMD requires **PostgreSQL 18**. The current application schema starts at the
-`20261031050000_FreshMediaBaseline` baseline and applies additive migrations
-through readiness version **94** (see `src/Romd.Persistence/Migrations/` and
-your release notes for the exact migration list).
+ROMD requires **PostgreSQL 18**. The worker provisions the application and
+Hangfire schemas. The application baseline is
+`20261031050000_FreshMediaBaseline`. Before migrating, the worker rejects
+unknown migration IDs and existing schemas with an empty or missing history.
+Keep the migration history alongside its database when restoring.
 
-- **Additive migration notes:** Saturn observations preserve existing PS1
-  evidence without backfilling; the sign-in message starts blank; existing title
-  media remains title-level and unpreferred after the media-collection migration.
-- **Strict baseline check:** Earlier migration chains, unversioned populated
-  databases, and baseline downgrades are refused before any schema write. Use
-  new empty database and data volumes for an unsupported starting version, and
-  keep the previous installation and backups for recovery. See
-  [upgrade](production-deployment.md#upgrade).
+Use the target release's notes to decide whether you can upgrade in place.
+Backups record the installed versions in `romdSchemaVersion` and
+`hangfireSchemaVersion` in `manifest.json`. See the
+[upgrade procedure](production-deployment.md#upgrade).
 
 Compose populates database connection strings from role passwords; directly
 hosted processes must supply them explicitly (no defaults):
@@ -214,8 +211,14 @@ Non-secret defaults come from `src/Romd.Admin.Host/appsettings.json`.
 
 ## Path import
 
-Server-side imports require at least one allowed root. When a drop folder is
-configured, Managers see the **Server folder** tab in the Admin UI.
+Server-side imports require at least one allowed root. Choose a workflow
+based on what should happen to the source files.
+
+| Goal | Workflow | Source files |
+| --- | --- | --- |
+| Import an existing library | [Read-only library overlay and one-off API request](#copy-from-an-existing-library) | Kept in place |
+| Process files as they arrive | [Drop folder](#drop-folder-behavior), started in the Admin UI or on a schedule | Removed after successful storage |
+| Run a custom one-off import | [Path import API](#one-off-path-import-api) | Kept by default. Move mode requires write access. |
 
 | JSON path | Environment variable | Default | Description |
 | --- | --- | --- | --- |
@@ -223,8 +226,36 @@ configured, Managers see the **Server folder** tab in the Admin UI.
 | `Romd:ServerImportDirectory` | `Romd__ServerImportDirectory` | Empty | Absolute drop folder under an allowed root and outside `Romd:DataDirectory`. |
 | `Romd:ServerImportIntervalMinutes` | `Romd__ServerImportIntervalMinutes` | Empty (manual only) | Worker poll interval aligned to UTC clock boundaries (`5`, `15`, `30`, or `60`). Requires a drop folder. |
 
+### Copy from an existing library
+
+1. In the release directory, set `ROMD_LIBRARY_PATH` to the absolute host
+   path of your existing library. Add the library overlay to `COMPOSE_FILE`
+   in `.env`, keeping any ingress overlay you already use.
+
+   ```dotenv
+   ROMD_LIBRARY_PATH=/srv/roms
+   COMPOSE_FILE=compose.yaml:deploy/examples/library/compose.yaml
+   ```
+
+2. Apply the overlay from the release directory.
+
+   ```bash
+   scripts/deployment/validate.sh &&
+     scripts/deployment/compose.sh up -d --wait --wait-timeout 240
+   ```
+
+3. From a first-party Admin API client signed in as a Manager, submit a
+   [one-off path import](#one-off-path-import-api) with `"path": "/library"`
+   (or a folder under it) and `"move": false`. The overlay mounts the same
+   read-only path on admin and worker. Follow the returned job in **Jobs**.
+   In the Admin UI, use **Upload** for device files or **Server folder**
+   for the configured move-mode drop folder.
+
 ### Drop-folder behavior
 
+- **Enable the tab:** Set `Romd__ServerImportDirectory` on both admin and
+  worker to the same absolute directory under an allowed root. Managers can
+  then open **Server folder** on the import page.
 - **Identical mounts:** Mount each allowed root at the exact same container
   path on **both admin and worker** (admin needs read access; worker needs
   read-write access on the drop folder to remove moved files).
@@ -238,28 +269,32 @@ configured, Managers see the **Server folder** tab in the Admin UI.
   archives once all extracted files store—while leaving failed, changed, or
   unmatched files and empty folders in place). Inspect receipts or choose
   **Retry remaining files** in **Jobs**.
-- **Split-host execution:** Admin validates and accepts the job (`202 Accepted`
-  immediately); the worker copies archives/files during the **Copying** phase
-  and performs move-mode deletion.
+- **Split-host execution:** Admin validates the request and returns
+  `202 Accepted` for queued work. The worker copies files during the
+  **Copying** phase and performs move-mode deletion.
 
 ### One-off path import API
 
-Managers can call `POST /api/upload/from-path` (returning `202 Accepted` with a
-job ID and `Location` header; reuse the same `requestId` and options to retry
-safely) or browse allowed roots via `GET /api/upload/from-path/folders?path=…`:
+Call `POST /api/upload/from-path` with an absolute path as seen by the admin
+and worker containers. The response is `202 Accepted` with a job ID and
+`Location` header. To retry acceptance after a timeout, supply a `requestId`
+UUID on the first request and resend the same body. Use a new UUID for a new
+import. `GET /api/upload/from-path/folders` lists allowed roots. Pass
+`?path=…` to list a directory's children.
 
 ```json
 {
-  "path": "/library/roms",
+  "path": "/library",
   "move": false,
-  "trackedOnly": true
+  "requestId": "17876d4e-9598-4464-9838-5ea37c3def51"
 }
 ```
 
-Optional flags: `"allowUnidentified": true` (keep unmatched files),
-`"archiveOnly": true` (store matching ROMs without tracking titles), and
-`"move": true` (requires worker write access; see
-[archive import cleanup](../features/archive-imports.md#recovery-and-move-mode)).
+Set `"allowUnidentified": true` to keep unmatched files,
+`"archiveOnly": true` to store matching ROMs without tracking titles, or
+`"trackedOnly": true` to limit intake to tracked titles. A move import
+(`"move": true`) requires worker write access. See
+[archive import cleanup](../features/archive-imports.md#recovery-and-move-mode).
 
 Operational rules for copy mode (`"move": false`, default):
 
@@ -413,17 +448,36 @@ logs created filenames only (never contents):
 | `tls/` | `fullchain.pem`, `privkey.pem`, and `ca.crt` | Ingress |
 
 Point directly hosted connection strings to their password file via
-`Passfile=<directory>/pgpass` instead of `Password=`. A missing
-`ROMD_SECRETS_DIRECTORY` stops host startup.
+`Passfile=<directory>/pgpass` instead of `Password=`. If
+`ROMD_SECRETS_DIRECTORY` is configured, the directory must exist before the
+host starts.
 
-- **Constrained CA:** Certificates are issued only when hostnames/IPs are given,
-  and the CA is name-constrained strictly to those DNS names (and subdomains) or
-  IPs so trusting `ca.crt` cannot vouch for other sites. No application host
-  mounts the CA key.
-- **Renewal & replacement:** Server certs are valid for 825 days and auto-renewed
-  within 30 days of expiry (or after restore if not signed by `ca/`); ingress
-  reloads them within a minute without restart. Changing `ROMD_HOST` (or an
-  older/expiring CA) issues a new CA that devices must trust again. Partial `ca/`
-  or `tls/` pairs stop initialization without modifying anything.
-- **Operator certificates:** Supplying your own `tls/fullchain.pem` and
-  `tls/privkey.pem` prevents automatic replacement.
+#### TLS certificate renewal
+
+Compose issues a certificate for `ROMD_HOST` by default. If you set
+`ROMD_CERTIFICATE_NAMES`, supply the full space-separated list, including
+`ROMD_HOST`. The CA is constrained to those DNS names and their subdomains
+or the configured IP addresses. Only initialization and backup tooling mount
+the CA key.
+
+For a generated certificate on an always-on server, check its expiry.
+Replace `nas.local` and the port with your admin hostname and port.
+
+```bash
+openssl s_client -connect nas.local:7664 -servername nas.local </dev/null |
+  openssl x509 -noout -enddate
+```
+
+With 30 days or less remaining, run the initializer from the release
+directory. The bundled ingress watches for file changes and reloads a valid
+replacement. Run the expiry check again to confirm what clients are seeing.
+
+```bash
+scripts/deployment/compose.sh run --rm --no-deps romd-init
+```
+
+Changing the certificate name list or replacing an expiring CA issues a new
+CA. Export the new `ca.crt` and trust it on each device. If `ca/` contains
+an incomplete or unreadable pair, restore it from backup. If you supply
+your own `tls/fullchain.pem` and `tls/privkey.pem`, maintain that pair
+through your certificate provider.

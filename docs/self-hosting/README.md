@@ -19,25 +19,16 @@ their account and a browser; Ottercade is an optional, experimental console app.
 
 ## Which release to install
 
-ROMD is currently in **public pre-release** (no stable `1.0` release yet). The
-[releases page](https://github.com/MoonlarkStudios/romd/releases) publishes
-qualified release candidates (`v0.1.0-rc.N`) as prereleases for **Linux amd64**,
-the only qualified server platform.
+For a new server, use the latest stable release from
+[GitHub Releases](https://github.com/MoonlarkStudios/romd/releases). Choose a
+prerelease if you want to evaluate a release candidate. Packaged releases are
+qualified on **Linux amd64 with Docker Compose**. For another architecture,
+see [source development](../development/getting-started.md).
 
-- **Evaluating a packaged server:** install the latest `v0.1.0-rc.N` candidate
-  with the [quick start](production-deployment.md#quick-start).
-- **Evaluating from source or another architecture:** follow
-  [source development](../development/getting-started.md). Native Ottercade
-  builds remain experimental.
-
-Each candidate is an immutable release whose release notes state its supported
-scope and whether upgrades from an earlier candidate are supported. Until the
-notes state an upgrade path, plan a fresh installation.
-
-> [!NOTE]
-> `v0.1.0-rc.8` can fail its first start on slow storage with `romd-worker`
-> unhealthy; running `docker compose up -d --wait --wait-timeout 240` a second
-> time completes startup. Later candidates fix this.
+For an existing server, read the target release's upgrade notes before
+downloading the bundle. If they specify a fresh install or give no upgrade
+path from your release, use new volumes and keep the old installation and
+its backup.
 
 ## Installation path
 

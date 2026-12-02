@@ -14,111 +14,22 @@ incident narrative. The archive retains fixes relevant to the current toolchain.
 
 ## Quick index
 
-Jump straight to a category below, or search this file by command or error text.
-
 ### Open issues
 
-- [Whole Linux validation exhausted the shared Rancher VM](#whole-linux-validation-exhausted-the-shared-rancher-vm) (`OPEN`)
-- [Root `mise run test:integration` passed with connection strings CI never has](#root-mise-run-testintegration-passed-with-connection-strings-ci-never-has) (`OPEN`)
+- [Whole Linux validation exhausted the shared Rancher VM](#whole-linux-validation-exhausted-the-shared-rancher-vm)
+- [Integration tests picked up local connection strings](#root-mise-run-testintegration-passed-with-connection-strings-ci-never-has)
 
-### Agent sandbox, macOS & host environment
+### Troubleshoot by symptom
 
-- [Console Flutter SDK cache writes under sandbox](#console-flutter-sdk-cache-writes-under-sandbox) (`DEFERRED`)
-- [Dolphin Qt CPU-feature probe under agent sandbox](#dolphin-qt-cpu-feature-probe-under-agent-sandbox) (`DEFERRED`)
-- [MSBuild named-pipe permission failure in the sandbox](#msbuild-named-pipe-permission-failure-in-the-sandbox) (`MITIGATED`)
-- [Media recipe probe can stall during host startup in the macOS sandbox](#media-recipe-probe-can-stall-during-host-startup-in-the-macos-sandbox) (`MITIGATED`)
-- [Restricted .NET builds can stall without diagnostics](#restricted-net-builds-can-stall-without-diagnostics) (`MITIGATED`)
-- [Reduced-priority encoding test fails under an already-niced agent session](#reduced-priority-encoding-test-fails-under-an-already-niced-agent-session) (`DEFERRED`)
-- [RetroArch startup and signature probes differ inside the workspace sandbox](#retroarch-startup-and-signature-probes-differ-inside-the-workspace-sandbox) (`MITIGATED`)
-- [Development socket tests require local socket access](#development-socket-tests-require-local-socket-access) (`MITIGATED`)
-- [Shared temporary-filesystem user quotas can interrupt validation](#shared-temporary-filesystem-user-quotas-can-interrupt-validation) (`MITIGATED`)
-- [Documentation bundle tests require canonical temporary paths on macOS](#documentation-bundle-tests-require-canonical-temporary-paths-on-macos) (`MITIGATED`)
-- [Inherited PATH selects the system SDK inside mise child processes](#inherited-path-selects-the-system-sdk-inside-mise-child-processes) (`MITIGATED`)
-
-### Containers, Docker, Podman & Rancher Desktop
-
-- [Docker daemon unreachable: Rancher Desktop Lima instance `Broken`](#docker-daemon-unreachable-rancher-desktop-lima-instance-broken) (`MITIGATED`)
-- [Rancher Desktop guest disk I/O errors after the host volume filled up](#rancher-desktop-guest-disk-io-errors-after-the-host-volume-filled-up) (`MITIGATED`)
-- [Docker cache cleanup does not immediately reclaim host disk space](#docker-cache-cleanup-does-not-immediately-reclaim-host-disk-space) (`MITIGATED`)
-- [Rancher Desktop cache cleanup may need filesystem trim](#rancher-desktop-cache-cleanup-may-need-filesystem-trim) (`MITIGATED`)
-- [Docker consumes scripts streamed over SSH stdin](#docker-consumes-scripts-streamed-over-ssh-stdin) (`MITIGATED`)
-- [Rancher Desktop temporary bind mounts need the resolved host path](#rancher-desktop-temporary-bind-mounts-need-the-resolved-host-path) (`MITIGATED`)
-- [Rosetta amd64 startup traps under the Linux address-space limit](#rosetta-amd64-startup-traps-under-the-linux-address-space-limit) (`DEFERRED`)
-- [Deleted Rancher Desktop bind-mount files stay allocated on macOS](#deleted-rancher-desktop-bind-mount-files-stay-allocated-on-macos) (`MITIGATED`)
-- [Rootless Docker published ports can collide with host TCP connections](#rootless-docker-published-ports-can-collide-with-host-tcp-connections) (`MITIGATED`)
-- [Temporary rootless Docker pasta ports are unreachable](#temporary-rootless-docker-pasta-ports-are-unreachable) (`MITIGATED`)
-- [Linux backup drill needs a Docker CLI as well as the socket](#linux-backup-drill-needs-a-docker-cli-as-well-as-the-socket) (`MITIGATED`)
-- [CHD qualifiers can race shared-daemon subnet selection](#chd-qualifiers-can-race-shared-daemon-subnet-selection) (`MITIGATED`)
-- [Docker lifecycle startup can miss its first probe event](#docker-lifecycle-startup-can-miss-its-first-probe-event) (`MITIGATED`)
-- [Local ingress TLS renewal retains the previous certificate](#local-ingress-tls-renewal-retains-the-previous-certificate) (`DEFERRED`)
-
-### Backend, .NET & integration tests
-
-- [Integration tests inherit a disposed `JobActivator.Current`](#integration-tests-inherit-a-disposed-jobactivatorcurrent) (`MITIGATED`)
-- [Backup restore drill can retain a recurring-job lock](#backup-restore-drill-can-retain-a-recurring-job-lock) (`DEFERRED`)
-- [Enrichment scale-test timeout on a hosted CI runner](#enrichment-scale-test-timeout-on-a-hosted-ci-runner) (`MITIGATED`)
-- [Shouldly async assertions can change cancellation exception identity](#shouldly-async-assertions-can-change-cancellation-exception-identity) (`MITIGATED`)
-- [Root bypasses the unreadable-identity test fixture](#root-bypasses-the-unreadable-identity-test-fixture) (`MITIGATED`)
-- [Synthetic worker compilation retains native assembly images until collection](#synthetic-worker-compilation-retains-native-assembly-images-until-collection) (`MITIGATED`)
-- [.NET 10.0.302 watch rejects the source-generator project graph](#net-100302-watch-rejects-the-source-generator-project-graph) (`MITIGATED`)
-- [TestServer normalizes typed request headers before dispatch](#testserver-normalizes-typed-request-headers-before-dispatch) (`MITIGATED`)
-- [Failing web-host startup can hide its original exception](#failing-web-host-startup-can-hide-its-original-exception) (`MITIGATED`)
-- [Immediate accounting lease assertions can race parallel fork windows](#immediate-accounting-lease-assertions-can-race-parallel-fork-windows) (`MITIGATED`)
-- [Dotnet format cannot fix naming rules across a solution](#dotnet-format-cannot-fix-naming-rules-across-a-solution) (`MITIGATED`)
-- [Storage cancellation test assumes a wall-clock ordering](#storage-cancellation-test-assumes-a-wall-clock-ordering) (`MITIGATED`)
-- [Composite scale measurements can exceed CI's inactivity guard](#composite-scale-measurements-can-exceed-cis-inactivity-guard) (`MITIGATED`)
-- [Request-log fixtures can lose their host's completion logger](#request-log-fixtures-can-lose-their-hosts-completion-logger) (`MITIGATED`)
-- [Covered test runs sharing one output tree can corrupt assemblies](#covered-test-runs-sharing-one-output-tree-can-corrupt-assemblies) (`MITIGATED`)
-- [Hosted integration job cancelled at its 20-minute budget](#hosted-integration-job-cancelled-at-its-20-minute-budget) (`MITIGATED`)
-- [Coverlet hit writers can collide across process sessions](#coverlet-hit-writers-can-collide-across-process-sessions) (`MITIGATED`)
-- [Source smoke contract can collide on derived port buckets](#source-smoke-contract-can-collide-on-derived-port-buckets) (`MITIGATED`)
-
-### Media, CHD, libchdr & native builders
-
-- [HttpClient byte-array inspection of large HEAD responses](#httpclient-byte-array-inspection-of-large-head-responses) (`MITIGATED`)
-- [chdman verification can return success exit status after hash errors](#chdman-verification-can-return-success-exit-status-after-hash-errors) (`DEFERRED`)
-- [ClangSharp 21.1.8.4 needs newer glibc than the libchdr Linux builder](#clangsharp-21184-needs-newer-glibc-than-the-libchdr-linux-builder) (`MITIGATED`)
-- [ROMD media runtime cannot use the AlmaLinux 8 native builder](#romd-media-runtime-cannot-use-the-almalinux-8-native-builder) (`MITIGATED`)
-- [SDL publisher URL times out during native image builds](#sdl-publisher-url-times-out-during-native-image-builds) (`MITIGATED`)
-- [Hosted production build cache leaves too little space for synthetic CHD inputs](#hosted-production-build-cache-leaves-too-little-space-for-synthetic-chd-inputs) (`MITIGATED`)
-- [CPU-budget tests cannot infer joined usage from the first kernel signal](#cpu-budget-tests-cannot-infer-joined-usage-from-the-first-kernel-signal) (`MITIGATED`)
-- [Background GC can report phantom bytes in exact-zero allocation tests](#background-gc-can-report-phantom-bytes-in-exact-zero-allocation-tests) (`MITIGATED`)
-- [CHD pool pressure watchdog overlaps unrelated media workloads](#chd-pool-pressure-watchdog-overlaps-unrelated-media-workloads) (`MITIGATED`)
-- [Go archive qualification inherits enclosing Git metadata](#go-archive-qualification-inherits-enclosing-git-metadata) (`MITIGATED`)
-
-### WebDAV, FSKit & rclone
-
-- [Native macOS WebDAV EOF-crossing reads can return padded bytes](#native-macos-webdav-eof-crossing-reads-can-return-padded-bytes) (`DEFERRED`)
-- [Installed macFUSE does not establish FSKit readiness](#installed-macfuse-does-not-establish-fskit-readiness) (`DEFERRED`)
-- [macOS rclone NFS probe can stall with default hard mount options](#macos-rclone-nfs-probe-can-stall-with-default-hard-mount-options) (`MITIGATED`)
-- [Rclone WebDAV mkdir can report success for rejected writes](#rclone-webdav-mkdir-can-report-success-for-rejected-writes) (`MITIGATED`)
-- [FSKit can retain same-size, same-time file bytes after directory refresh](#fskit-can-retain-same-size-same-time-file-bytes-after-directory-refresh) (`MITIGATED`)
-- [Rclone 1.75.1 rapid replacement during cache close grace period](#rclone-1751-rapid-replacement-during-cache-close-grace-period) (`DEFERRED`)
-
-### Web & branding
-
-- [Browser playback SHA-256 verification on insecure LAN origins](#browser-playback-sha-256-verification-on-insecure-lan-origins) (`DEFERRED`)
-- [BrowserPlayer rapid-exit timing assertion in web CI](#browserplayer-rapid-exit-timing-assertion-in-web-ci) (`DEFERRED`)
-- [Admin web `findBy` waits time out under parallel test load](#admin-web-findby-waits-time-out-under-parallel-test-load) (`MITIGATED`)
-- [Pinned brand font tools need compatible Python wheels](#pinned-brand-font-tools-need-compatible-python-wheels) (`MITIGATED`)
-- [Vite can retain inlined brand SVGs after an export](#vite-can-retain-inlined-brand-svgs-after-an-export) (`MITIGATED`)
-
-### Console / Ottercade
-
-- [Console `mise run analyze` Flutter ephemeral Swift package state](#console-mise-run-analyze-flutter-ephemeral-swift-package-state) (`DEFERRED`)
-- [Console theme validation scripts on Windows](#console-theme-validation-scripts-on-windows) (`DEFERRED`)
-- [Console macOS debug bundle seal after native-asset packaging](#console-macos-debug-bundle-seal-after-native-asset-packaging) (`DEFERRED`)
-- [Flutter tests fail in objective_c when the Xcode license is unaccepted](#flutter-tests-fail-in-objective_c-when-the-xcode-license-is-unaccepted) (`MITIGATED`)
-- [Console validation can block on the macOS CocoaPods bootstrap](#console-validation-can-block-on-the-macos-cocoapods-bootstrap) (`MITIGATED`)
-
-### CI, Git & security tooling
-
-- [`git worktree remove` refuses worktrees containing submodules](#git-worktree-remove-refuses-worktrees-containing-submodules) (`MITIGATED`)
-- [Gitleaks archive decoder failures leave incomplete scanner coverage](#gitleaks-archive-decoder-failures-leave-incomplete-scanner-coverage) (`MITIGATED`)
-- [Hosted CI rejected before job startup](#hosted-ci-rejected-before-job-startup) (`DEFERRED`)
-- [Source advisory database extraction exceeds tmpfs checkout quota](#source-advisory-database-extraction-exceeds-tmpfs-checkout-quota) (`MITIGATED`)
-
----
+| Symptom | Start here |
+| --- | --- |
+| The container engine is unreachable or out of space | [Rancher Lima fails to start](#docker-daemon-unreachable-rancher-desktop-lima-instance-broken), [guest disk errors](#rancher-desktop-guest-disk-io-errors-after-the-host-volume-filled-up), [space stays allocated after cleanup](#docker-cache-cleanup-does-not-immediately-reclaim-host-disk-space) |
+| mise or .NET selects the wrong tool or stalls | [Inherited PATH](#inherited-path-selects-the-system-sdk-inside-mise-child-processes), [MSBuild named pipes](#msbuild-named-pipe-permission-failure-in-the-sandbox), [.NET build without diagnostics](#restricted-net-builds-can-stall-without-diagnostics) |
+| A development or validation run fails on macOS | [Socket permissions](#development-socket-tests-require-local-socket-access), [resolved bind paths](#rancher-desktop-temporary-bind-mounts-need-the-resolved-host-path), [canonical temporary paths](#documentation-bundle-tests-require-canonical-temporary-paths-on-macos) |
+| A CHD run fails verification or stalls | [chdman hash errors](#chdman-verification-can-return-success-exit-status-after-hash-errors), [probe startup stall](#media-recipe-probe-can-stall-during-host-startup-in-the-macos-sandbox), [pool pressure watchdog](#chd-pool-pressure-watchdog-overlaps-unrelated-media-workloads) |
+| Playback or a mount fails | [Insecure browser origin](#browser-playback-sha-256-verification-on-insecure-lan-origins), [native WebDAV padded reads](#native-macos-webdav-eof-crossing-reads-can-return-padded-bytes), [FSKit readiness](#installed-macfuse-does-not-establish-fskit-readiness) |
+| Flutter analysis, tests, or launch fails | [SDK cache permissions](#console-flutter-sdk-cache-writes-under-sandbox), [Swift package state](#console-mise-run-analyze-flutter-ephemeral-swift-package-state), [CocoaPods bootstrap](#console-validation-can-block-on-the-macos-cocoapods-bootstrap) |
+| Hosted CI fails before or during execution | [Job never starts](#hosted-ci-rejected-before-job-startup), [integration timeout](#hosted-integration-job-cancelled-at-its-20-minute-budget), [archive scan coverage](#gitleaks-archive-decoder-failures-leave-incomplete-scanner-coverage) |
 
 ## Native macOS WebDAV EOF-crossing reads can return padded bytes
 
@@ -1481,6 +1392,15 @@ env PATH="$romd_gate_path" mise run test
 Apply the same environment prefix to the integration/contracts/web gate or its
 wrapper. Do not change SDK pins, remove caches, skip checks, or treat a probe
 as a suite pass. Commit any intended documentation change before its final gate.
+
+If `mise run agents:lint` fails with `No module named 'tomllib'`, check which
+Python its task runs. On macOS the task used Python 3.9 despite the 3.13 pin.
+Using the filtered PATH from above with a non-login shell let lint recreate
+its parser environment with the pinned Python and pass all checks.
+
+```sh
+env PATH="$romd_gate_path" mise run --fresh-env --shell 'bash -c' agents:lint
+```
 
 ## TestServer normalizes typed request headers before dispatch
 

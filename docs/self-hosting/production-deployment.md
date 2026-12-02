@@ -5,10 +5,10 @@ the admin and consumer portals, and an isolated browser player. The release
 bundle uses digest-pinned images and needs no source checkout or SDK. You provide
 local storage, HTTPS ingress, and backups.
 
-ROMD is currently in **public pre-release**. The only qualified target is
-**Linux amd64** (`v0.1.0-rc.N` prereleases on GitHub Releases). Ottercade native
-builds remain experimental. To evaluate from source or another architecture, use
-[source development](../development/getting-started.md).
+Packaged releases are qualified on **Linux amd64**. See
+[which release to install](README.md#which-release-to-install) for release
+selection and [source development](../development/getting-started.md) for
+running from a checkout.
 
 - **New server:** Start with the [quick start](#quick-start).
 - **Existing server:** Jump to [upgrade](#upgrade),
@@ -20,38 +20,34 @@ builds remain experimental. To evaluate from source or another architecture, use
 Serve ROMD over HTTPS on your local network. You need a Linux amd64 server with
 Docker and Compose v2.25 or newer; no domain or third-party account is needed.
 
-Before starting, confirm two things (sign-in depends on both):
+Pick one hostname or fixed IP address for `ROMD_HOST` and check that client
+devices can reach it. Every device uses that same name or address and trusts
+the installation's certificate authority in step 4.
 
-- **One name or IP every device can reach.** A `.local` hostname, router DNS
-  name, or fixed IP all work. Verify it resolves from another device (for
-  example `ping nas.local`). Every device must use this exact name; ROMD
-  refuses any other host header.
-- **One-time certificate trust per device.** On first start, ROMD creates a
-  private certificate authority (CA) scoped strictly to `ROMD_HOST`. Until a
-  device trusts that CA, browsers warn and sign-in fails.
-
-1. Download the bundle and `.sha256` checksum from
-   [Releases](https://github.com/MoonlarkStudios/romd/releases), verify, and
-   extract (replace `vX.Y.Z` with the release tag):
+1. Download the bundle and its `.sha256` file from
+   [Releases](https://github.com/MoonlarkStudios/romd/releases). Replace
+   `vX.Y.Z` with the release tag and run this from the download directory.
 
    ```bash
-   sha256sum --check romd-vX.Y.Z-deployment.tar.gz.sha256
-   tar -xzf romd-vX.Y.Z-deployment.tar.gz
-   cd romd-vX.Y.Z
+   tag=vX.Y.Z
+   sha256sum --check "romd-$tag-deployment.tar.gz.sha256" &&
+     tar -xzf "romd-$tag-deployment.tar.gz" &&
+     cd "romd-$tag"
    ```
 
    To verify build provenance, see [release artifacts](#release-artifacts).
-2. Create `.env` with your server name and first administrator (password needs
-   at least 12 characters with upper-case, lower-case, and a digit; see
-   `.env.example` for optional settings):
+2. Create a private `.env` with the server name and first administrator. Replace
+   the password placeholder before starting ROMD. Use at least 12 characters
+   with uppercase, lowercase, and a digit. See `.env.example` for optional
+   settings.
 
    ```bash
-   cat > .env <<'EOF'
+   (umask 077; cat > .env <<'EOF'
    ROMD_HOST=nas.local
    ROMD_DEFAULT_ADMIN_EMAIL=you@example.com
-   ROMD_DEFAULT_ADMIN_PASSWORD=choose-a-strong-password
+   ROMD_DEFAULT_ADMIN_PASSWORD='REPLACE_WITH_YOUR_OWN_PASSWORD'
    EOF
-   chmod 600 .env
+   )
    ```
 
 3. Start ROMD (creates database passwords, signing secrets, and the TLS cert):
@@ -67,21 +63,20 @@ Before starting, confirm two things (sign-in depends on both):
    docker compose cp ingress:/etc/romd/tls/ca.crt romd-ca.crt
    ```
 
-   Because the CA is constrained to `ROMD_HOST`, trusting it cannot vouch for
-   any other site. See [the built-in ingress](#built-in-ingress) for using your
-   own certificate, three hostnames, an existing reverse proxy, or Cloudflare
-   Tunnel.
+   ROMD's generated CA is constrained to its configured DNS names and their
+   subdomains, or the configured IP addresses. To use your own certificate
+   or proxy, see [Choose ingress](#choose-ingress).
 5. Open the admin portal at `https://nas.local:7664`, sign in, and follow
    [your first library](../features/first-library.md). The consumer portal runs
    on `:7663` and the player on `:7665`.
 
-After signing in, change your password in the admin portal and remove
-`ROMD_DEFAULT_ADMIN_PASSWORD` from `.env` (it only bootstraps the very first
-human account).
+After signing in, remove `ROMD_DEFAULT_ADMIN_PASSWORD` from `.env`. If you
+used a temporary bootstrap password, change it in the admin portal.
 
-To import ROMs directly from a server folder instead of uploading via browser,
-configure the [path import settings](configuration.md#path-import) and use
-**Import from a server folder**.
+To keep an existing library intact, follow
+[Copy from an existing library](configuration.md#copy-from-an-existing-library).
+For a folder where ROMD removes successfully imported files, configure a
+[drop folder](configuration.md#drop-folder-behavior).
 
 ## Prerequisites and configuration
 
@@ -194,9 +189,10 @@ those ports redirects to HTTPS.
 
 - `ROMD_HOST` must be **lowercase** and match what clients use (DNS name or IP).
   The ingress rejects unrecognized host headers.
-- **Generated cert (default):** `romd-init` creates a constrained CA and an
-  825-day leaf cert (auto-renewed within 30 days of expiry without restarting
-  nginx). Add extra SANs with space-separated `ROMD_CERTIFICATE_NAMES`.
+- **Generated cert (default).** `romd-init` checks the certificate when the
+  stack starts. It reissues the 825-day leaf certificate when it has 30 days
+  or less remaining. For an always-on stack, see
+  [renewal and CA replacement](configuration.md#tls-certificate-renewal).
 - **Your own cert:** Set `ROMD_TLS_DIRECTORY` to an absolute directory holding
   `fullchain.pem` and `privkey.pem` valid for `ROMD_HOST`. ROMD will not
   overwrite them.
@@ -334,10 +330,10 @@ ports).
 Run from the extracted release directory after configuring `.env`:
 
 ```bash
-scripts/deployment/validate.sh
-scripts/deployment/compose.sh pull
-scripts/deployment/compose.sh up -d --wait --wait-timeout 240
-scripts/deployment/verify.sh
+scripts/deployment/validate.sh &&
+  scripts/deployment/compose.sh pull &&
+  scripts/deployment/compose.sh up -d --wait --wait-timeout 240 &&
+  scripts/deployment/verify.sh
 ```
 
 (`linux/arm64` builds images locally instead of pulling; see
@@ -374,12 +370,11 @@ scripts/deployment/compose.sh exec -T romd-worker dotnet /app/romd-worker.dll --
 
 ## Upgrade
 
-ROMD's schema starts at `20261031050000_FreshMediaBaseline` (readiness version
-**94**; additive migrations live in `src/Romd.Persistence/Migrations/`).
-Pre-baseline databases, missing/empty migration history, and downgrades across
-schema baselines are refused unchanged—before 1.0, check each release's notes
-to confirm whether in-place upgrade is supported or a fresh installation with new
-volumes is required.
+Check the target release's notes for a supported upgrade from your current
+version. For a fresh-install-only release, use new database and data volumes
+and keep the previous installation and backup. See the
+[database and installation boundary](configuration.md#database-and-installation-boundary)
+for what the worker accepts.
 
 > [!IMPORTANT]
 > Releases from `2026-09-27` onward no longer read continuous `.zst` content
@@ -390,28 +385,33 @@ volumes is required.
 2. With the same `COMPOSE_PROJECT_NAME`, configuration, and mounts, run
    `validate.sh` and `compose.sh pull` from the new directory before interrupting
    the live stack (`linux/arm64` builds images instead).
-3. Take a full backup using the **currently running release's**
-   `scripts/backup/backup.sh`.
-4. Stop the admin, consumer, and worker containers using the old directory
-   (`backup.sh` restarts them when done, so stop them again before migrating).
-5. From the new release directory, start PostgreSQL and worker first, then the
-   rest of the stack:
+3. Take a [full backup](#backup-and-restore) with the **currently running
+   release's** scripts. Keep its `manifest.json` with the backup artifacts.
+4. From the old release directory, stop admin, consumer, and worker before
+   starting the new worker. The backup script restarts these services on
+   completion.
 
    ```bash
-   scripts/deployment/compose.sh up -d --wait --wait-timeout 240 postgres romd-worker
-   scripts/deployment/compose.sh up -d --wait --wait-timeout 240
-   scripts/deployment/verify.sh
+   scripts/deployment/compose.sh stop romd-admin romd-consumer romd-worker
+   ```
+5. If the release changes the CHD decoder, continue with
+   [CHD decoder upgrades](#chd-decoder-upgrades). Otherwise, start PostgreSQL
+   and the worker first from the new release directory, then start the rest
+   of the stack.
+
+   ```bash
+   scripts/deployment/compose.sh up -d --wait --wait-timeout 240 postgres romd-worker &&
+     scripts/deployment/compose.sh up -d --wait --wait-timeout 240 &&
+     scripts/deployment/verify.sh
    ```
 
 6. Verify login, discovery, and **Settings → Server** (**Version** shows the
    bundle tag; **Build** shows the compiled tag/commit—stable releases reuse
    their RC image tag; `GET /api/server/info` exposes both).
 
-Never rely on `depends_on` or `compose restart` to upgrade images, and never run
-older images against an already-migrated schema—to roll back after schema
-changes, restore your pre-upgrade backup into empty volumes with the previous
-release. A release that changes the CHD decoder tuple also requires
-[CHD decoder upgrades](#chd-decoder-upgrades).
+Plan PostgreSQL major upgrades separately. After a ROMD schema change,
+roll back by restoring the pre-upgrade backup into empty volumes with the
+previous release.
 
 ### Upgrading from a release with the `edge` network
 
@@ -456,12 +456,10 @@ and copy-mode jobs only finish archives).
 
 ## Backup and restore
 
-A backup set captures PostgreSQL (`romd` and `hangfire` schemas), roles, and
-the full ROMD data directory (CAS objects, Data Protection keys, signing keys,
-and generated CA `ca.tar`, excluding logs and temp files). Because the set
-contains secrets and saved provider keys, protect it as secret material. Keep a
-separate secure copy of `.env` and the matching release bundle (backups exclude
-`.env`, and library ZIP exports are **not** backups).
+A backup set captures PostgreSQL schemas and roles, the ROMD data directory
+including content and keys, and the generated CA when present. Treat the set
+as secret material. Keep it off-host with a secure copy of `.env` and the
+matching release bundle.
 
 ```bash
 scripts/backup/backup.sh /absolute/backup/destination
@@ -472,21 +470,34 @@ captures the set with root-owned one-shot helpers to preserve file ownership,
 writes `manifest.json` with SHA-256 digests and schema versions, and restarts
 the hosts.
 
-To restore into a fresh Compose project with empty volumes and the matching
-release:
+### Restore into an empty project
 
-```bash
-scripts/deployment/compose.sh up -d --wait postgres
-scripts/deployment/compose.sh create --no-recreate romd-worker
-scripts/backup/restore.sh /absolute/path/to/backup-set
-scripts/deployment/compose.sh up -d --wait --wait-timeout 240 postgres romd-worker
-scripts/deployment/compose.sh up -d --wait --wait-timeout 240
-scripts/deployment/verify.sh
-```
+1. Keep the original installation offline during recovery. If you are
+   restoring on the same host, stop the original ingress or release its
+   listeners before starting the restored ingress.
+2. Unpack the matching release into a separate directory and copy the saved
+   installation settings. Set `COMPOSE_PROJECT_NAME=romd-restore` in the
+   target `.env`, or choose another unused name. Both bundles default to
+   `romd`, so changing directories alone selects the same project on the
+   same engine. Make sure any shell override agrees with the target name.
+3. Use empty destination volumes. If an overlay uses explicit volume names
+   or host bind mounts for PostgreSQL, ROMD data, or generated TLS state,
+   assign separate names or directories before running Compose.
+4. Run the restore from the target release directory.
 
-`restore.sh` refuses non-empty targets, missing manifests, or mismatched roles,
-and leaves hosts stopped until you start them. Never run source and restored
-copies with the same server identity simultaneously.
+   ```bash
+   scripts/deployment/compose.sh up -d --wait postgres &&
+     scripts/deployment/compose.sh create --no-recreate romd-worker &&
+     scripts/backup/restore.sh /absolute/path/to/backup-set &&
+     scripts/deployment/compose.sh up -d --wait --wait-timeout 240 postgres romd-worker &&
+     scripts/deployment/compose.sh up -d --wait --wait-timeout 240 &&
+     scripts/deployment/verify.sh
+   ```
+
+`restore.sh` checks the target is empty and validates the manifest and roles.
+After start, verify that the restored server has the expected instance ID,
+that you can sign in, and that a known library download matches its expected
+hash.
 
 *(For non-Compose setups, `ROMD_BACKUP_MODE=local`, `ROMD_BACKUP_PG_EXEC`, and
 `ROMD_BACKUP_DATA_DIR` are supported with all writers stopped;
@@ -505,9 +516,10 @@ startup (`native-media` readiness check). There is no opt-out on server images.
   fresh tags rather than rebuilding a tag in place):
 
   ```bash
+  version="$(git describe --tags --exact-match)"
   for service in admin consumer worker player; do
     docker build --platform linux/arm64 --target "romd-$service" \
-      --tag "romd-$service:<version>" .
+      --tag "romd-$service:$version" .
   done
   ```
 
@@ -534,43 +546,58 @@ not keep the original ISO alongside a verified CHD, changing any field of the
 decoder tuple (such as Native Build Recipe 1 → 2) makes existing CHDs
 unavailable in both `chd` and `original` form until re-verified.
 
-To upgrade the decoder within a compatible database baseline with minimal
-downtime:
+Use this sequence for a decoder change within a supported upgrade. If you
+need access to critical CHDs during the rollout, export them beforehand with
+`GET /api/roms/{romId}/download?format=chd`.
 
-1. **(Optional) Export critical CHDs** beforehand via
-   `GET /api/roms/{romId}/download?format=chd`.
-2. **Upgrade PostgreSQL and `romd-worker` first**, then start the new
-   `romd-admin` with the same decoder settings:
+1. Complete [Upgrade](#upgrade) steps 1–4. Use the old release to take the
+   full backup and stop all three ROMD hosts.
+2. From the new release directory, start PostgreSQL and the new worker first.
+   Then start the new admin with the same decoder settings.
 
    ```bash
-   scripts/deployment/compose.sh up -d --wait --wait-timeout 240 postgres romd-worker
-   scripts/deployment/compose.sh up -d --wait --wait-timeout 240 --no-deps romd-admin
+   scripts/deployment/compose.sh up -d --wait --wait-timeout 240 postgres romd-worker &&
+     scripts/deployment/compose.sh up -d --wait --wait-timeout 240 --no-deps romd-admin
    ```
 
-   *(Optional zero-gap consumer window)*: Check the worker-published schema
-   versions (`SELECT version FROM romd.romd_schema WHERE singleton` and
-   `hangfire.romd_schema`). Only if both match the backup's `manifest.json`,
-   you may keep the **previous** `romd-consumer` running temporarily while
-   re-verifying (start it from its old release directory with `--no-deps` and
-   check `/health/ready`); otherwise upgrade `romd-consumer` too and expect CHDs
-   to stay unavailable until step 3 finishes.
-3. **Re-verify retained CHDs:** In **Storage → Media reconciliation**, select
-   retained representations with conversion disabled and a finite limit (or
-   `POST /api/media/reconciliation/selections` with a fresh `requestId`,
-   `filter: "RetainedRepresentations"`, `limit`, and
-   `conversionRequested: false`).
-   - Re-verification checks DVD CHDs and production PS1/Saturn CD archives
-     against their hashes and boot profiles without needing original ISOs/BINs
-     or re-encoding.
-   - Avoid new PS1/PS2/export runs during this window, and resolve any failed
-     children in **Jobs** before proceeding.
-4. **Upgrade `romd-consumer`** from the new release directory and complete
-   [Upgrade](#upgrade) steps 5–6.
+   To serve existing CHDs during re-verification, compare the following
+   values to `romdSchemaVersion` and `hangfireSchemaVersion` in the backup's
+   `manifest.json`.
+
+   ```bash
+   scripts/deployment/compose.sh exec -T postgres psql -v ON_ERROR_STOP=1 -qtA -U romd_bootstrap -d romd \
+     -c 'SELECT version FROM romd.romd_schema WHERE singleton' \
+     -c 'SELECT version FROM hangfire.romd_schema WHERE singleton'
+   ```
+
+   If both versions match, run the following from the **old** release
+   directory and check that its consumer is healthy.
+
+   ```bash
+   scripts/deployment/compose.sh up -d --wait --wait-timeout 240 --no-deps romd-consumer
+   ```
+
+   If the versions differ or the old consumer stays unready, start the new
+   consumer instead. CHDs that lack evidence for the new decoder will become
+   available as step 3 re-verifies them.
+3. **Re-verify retained CHDs.** Follow
+   [CHD decoder re-verification](media-processing.md#chd-decoder-re-verification)
+   to cover the entire retained library and check the results in **Jobs**
+   before switching consumers. Pause new PS1/PS2 imports and exports during
+   this window. If you switch early, any CHDs still awaiting verification
+   will remain unavailable on the new consumer.
+4. From the new release directory, start the full stack and verify it.
+   Confirm sign-in, discovery, and the installed version as in step 6 under
+   [Upgrade](#upgrade). Open a known retained CHD through the consumer after
+   cutover to confirm delivery with the new decoder.
+
+   ```bash
+   scripts/deployment/compose.sh up -d --wait --wait-timeout 240 &&
+     scripts/deployment/verify.sh
+   ```
 
 **Operational caveats:**
 
-- **On-demand / finite:** Decoder upgrades do not automatically sweep the
-  library; you must trigger a finite `RetainedRepresentations` selection.
 - **Pre-upgrade download links & VFS:** Previously issued delivery targets fail
   after a decoder change (request a fresh target). VFS still lists unverified
   CHD members, returning `503` (`Consumer.Vfs.InconsistentProjection`) until

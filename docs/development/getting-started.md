@@ -1,25 +1,14 @@
 # Source development
 
-This is the canonical guide for local source setup and daily development.
-Production operators use [release bundles](../self-hosting/production-deployment.md).
-Manual process startup lives in the
-[split-host runbook](../architecture/split-host-topology.md); frontend-only
-work lives in [web development](../../web/docs/development.md).
+Start with [host prerequisites](#1-install-host-prerequisites) on a new
+machine. From a bootstrapped checkout, run `mise run dev`, then open the admin
+URL printed by the runner and use the [development sign-in](#development-sign-in).
 
-**Shortest path to a running stack:**
-
-```sh
-mise trust
-mise install
-# Create .mise.local.toml selecting "docker" or "podman" (see step 2)
-mise run bootstrap
-mise run doctor --tests
-mise run containers:smoke
-mise run dev
-```
-
-Once ready, open the admin portal at `http://localhost:5137` and use the
-[development sign-in](#development-sign-in).
+- [Find URLs, check logs, or stop](#discover-and-stop-a-session)
+- [Run the checks for your change](#tests-and-manual-container-commands)
+- [Run a second stack in a worktree](#worktree-placement)
+- [Frontend-only development](../../web/docs/development.md) or
+  [manual host startup](../architecture/split-host-topology.md)
 
 ## 1. Install host prerequisites
 
@@ -45,10 +34,7 @@ Choose one container engine:
 > Docker. Linux media tests also require a host `clang` (`gcc` alone is not
 > enough).
 
-<details>
-<summary>Fedora Podman & Docker setup notes</summary>
-
-For Fedora rootless Podman:
+For Fedora rootless Podman, enable your user socket.
 
 ```sh
 sudo dnf install git python3 podman clang
@@ -56,70 +42,53 @@ systemctl --user enable --now podman.socket
 podman info
 ```
 
-Keep SELinux enforcing and avoid exposing the socket over unauthenticated TCP.
-See [Podman rootless setup](https://github.com/containers/podman/blob/main/docs/tutorials/rootless_tutorial.md)
-if rootless ID mapping is unconfigured.
-
-For Docker, follow [Docker Engine install](https://docs.docker.com/engine/install/)
-or your desktop app's setup and confirm `docker info` succeeds as your dev user.
-
-</details>
+Keep SELinux enforcing and use the Unix socket. See
+[Podman rootless setup](https://github.com/containers/podman/blob/main/docs/tutorials/rootless_tutorial.md)
+for user ID mapping. For Docker, follow the
+[Docker Engine install guide](https://docs.docker.com/engine/install/) or
+your desktop app's setup. Confirm `docker info` works as your development user.
 
 ## 2. Restore pinned tools and select the engine
 
-From the repository root:
-
-```sh
-mise trust
-mise install
-```
-
-Use `mise run <task>` (or `mise exec -- <cmd>`); plain `dotnet`, `pnpm`, or
-`flutter` commands require mise on your shell `PATH`. ROMD pins the Docker
-Compose client for both Docker and Podman—do **not** use `podman-compose`
-(`1.6.0` lacks Compose JSON support) or alias `docker=podman`.
-
-Create `.mise.local.toml` (gitignored and excluded from Docker contexts) in
-each checkout to select your engine (`"podman"` or `"docker"`):
+ROMD detects the engine when exactly one CLI is installed. To choose
+explicitly, add this setting to the checkout's ignored `.mise.local.toml`.
+Use `"docker"` for Docker.
 
 ```toml
 [env]
 ROMD_CONTAINER_ENGINE = "podman"
 ```
 
-When only one engine CLI is installed it is auto-detected; if both or neither
-exist, commands ask for `.mise.local.toml` (a failed engine never silently falls
-back).
-
-Then restore dependencies and verify the host:
+From the repository root, trust the mise configuration, restore dependencies,
+and run the startup preflight.
 
 ```sh
+mise trust
 mise run bootstrap
-mise run doctor --tests
-mise run containers:smoke
+mise run doctor
 ```
 
-- **`bootstrap`:** Restores mise tools, .NET packages, and `web/pnpm-lock.yaml`
-  without resetting databases or local settings. Add `--console` for Flutter.
-- **`doctor`:** Read-only preflight checking tool versions, `web/node_modules`
-  lockfile sync, `.config/dotnet-tools.json`, engine/Compose JSON support, free
-  ports, and data paths. (`--tests` also checks host `clang`; `--mode containers`
-  checks container image pins.)
-- **`containers:smoke`:** Verifies disposable image context exclusions,
-  PostgreSQL startup, DNS, loopback ports, and volume persistence, then cleans
-  up its own fixtures without touching your dev stack.
+`bootstrap` installs the pinned tools and restores .NET and web dependencies
+from the repository's lockfiles and manifests. Add `--console` for Flutter
+work. `doctor` checks the tools, dependencies, container engine, ports, and
+data paths. Use `mise run` for tasks and `mise exec --` for individual tool
+commands. Both engines use the Docker Compose client pinned by mise.
+
+After setting up or changing engines, `mise run containers:smoke` checks
+PostgreSQL startup, networking, build-context exclusions, and volume
+persistence using disposable fixtures. Before backend tests, use
+`mise run doctor --tests` to check for extra prerequisites such as Linux
+`clang`.
 
 ## 3. Start the application
 
 | Mode | Command | Best for |
 | --- | --- | --- |
-| Source mode (default) | `mise run dev` (or `dev:source`) | Backend, full-stack, and agent work (local .NET hosts + containerized PostgreSQL) |
-| Container mode | `mise run doctor --mode containers && mise run dev:containers` | Frontend work against a stable backend, Dockerfile changes, or container debugging |
+| Source mode | `mise run dev` | Backend or full-stack work. Runs .NET hosts locally and PostgreSQL in a container. |
+| Container mode | `mise run dev:containers` | Work against a stable backend or debug container builds. Run `mise run doctor --mode containers` for the preflight. |
 
-*(Note: `dev:docker` is a compatibility alias for `dev:containers`.)*
-
-Default ports for an ordinary checkout (linked worktrees automatically receive
-dedicated ports; see [Ports, state, and shutdown](#ports-state-and-shutdown)):
+These are the defaults for an ordinary checkout. For a linked worktree, use the
+URLs in [`mise run dev:status`](#discover-and-stop-a-session).
 
 | Surface | Browser origin | Container API origin | Source API origin |
 | --- | --- | --- | --- |
@@ -129,31 +98,18 @@ dedicated ports; see [Ports, state, and shutdown](#ports-state-and-shutdown)):
 
 ### How managed startup behaves
 
-- **Worker-first reload (source mode):** Backend edits (C#/JSON or
-  presentation assets under `reference-data/assets`) trigger a restart-based
-  rebuild of worker, admin, and consumer in worker-first order (avoiding the
-  pinned SDK's [watch graph regression](https://github.com/dotnet/sdk/issues/54552)),
-  while keeping the Vite servers and shared TS package watchers running.
-- **Failure states:** Compile errors enter `reload-failed` and print initial
-  `error CS…`/`error MSB…` lines while waiting for the next edit. If a backend
-  host exits after readiness, the runner stops sibling backend hosts, prints log
-  tails, and enters `backend-exited`—fix and edit a file or run
-  `mise run dev:restart`.
-- **Frontend builds:** Shared workspace packages compile once per checkout into
-  a watched `web-dependencies` group before Vite starts (bounded to 5 minutes;
-  log at `build-web-dependencies.log`). Standalone `pnpm dev*` scripts manage
-  their own watchers.
-- **Separate data stores:** Source mode uses shared dev PostgreSQL (a per-checkout
-  DB derived from canonical path) and `.data/romd` (or an explicit consistent
-  `Romd__DataDirectory`). Container mode uses checkout-owned volumes and ignores
-  host-local `appsettings` overrides. Switching modes or engines does not copy
-  accounts or data.
-- **Demo data:** For repeatable test libraries, follow
-  [development demo data](demo-data.md) (`dev:demo:prepare`, `dev:demo:serve`,
-  `dev:demo --wait`).
-- **First-run library:** A fresh database auto-assigns the **All Titles** draft
-  to the initial admin. Review and publish it under **Libraries** before opening
-  the consumer portal (see [Your first library](../features/first-library.md)).
+| Mode | What reloads while the stack is running |
+| --- | --- |
+| Source | C#, JSON, and presentation asset edits rebuild the backend and restart the worker before the APIs. Vite reloads the portals and player. |
+| Containers | Vite reloads the admin and consumer portals. For backend or browser player changes, press `Ctrl-C` and rerun `mise run dev:containers` to rebuild the images. |
+
+If the portals take a while to open, look for `build-web-dependencies.log`.
+The runner builds the shared TypeScript packages before Vite starts.
+
+Source mode uses a database per checkout on shared dev PostgreSQL and stores
+content in `.data/romd` by default. Container mode uses checkout-owned
+volumes and takes its configuration from Compose. Each mode and engine
+maintains its own accounts and data.
 
 ### Development sign-in
 
@@ -162,11 +118,15 @@ dedicated ports; see [Ports, state, and shutdown](#ports-state-and-shutdown)):
 | `mise run dev` / `dev:source` | `admin@localhost` | `ChangeMe123!` |
 | `mise run dev:containers` | `admin@localhost` | `LocalDev123` |
 
-Override on a fresh DB via `Romd__DefaultAdminEmail` /
+On a fresh database, set `Romd__DefaultAdminEmail` /
 `Romd__DefaultAdminPassword` (source mode) or `ROMD_DEFAULT_ADMIN_EMAIL` /
-`ROMD_DEFAULT_ADMIN_PASSWORD` (container mode). Existing accounts keep their
-passwords; use [administrator recovery](../self-hosting/production-deployment.md#administrator-recovery)
-if locked out. Local defaults only—never reuse in production.
+`ROMD_DEFAULT_ADMIN_PASSWORD` (container mode) to choose credentials.
+For an existing account, use
+[administrator recovery](../self-hosting/production-deployment.md#administrator-recovery).
+
+The initial admin gets an **All Titles** draft library. Open **Libraries** to
+review and publish it for the consumer portal. For a repeatable test library,
+follow [development demo data](demo-data.md).
 
 ## Ports, state, and shutdown
 
@@ -203,44 +163,48 @@ In each new worktree:
 
 ### Discover and stop a session
 
-Check endpoints, state, PIDs, and log paths as JSON (`schemaVersion` `2`):
+Print the checkout's URLs, runner status, PIDs, and log paths.
 
 ```sh
 mise run dev:status
 ```
 
-- **States:** `not-started`, `starting`, `ready`, `reloading`, `reload-failed`,
-  `backend-exited`, `stopping`, `stopped`, `failed`, or `interrupted`. Error
-  states populate `error`, `failedComponent`, and `log`. Use `/health/ready`
-  for a live health probe.
-- **Shutdown:** `Ctrl-C` stops only the current checkout's managed processes and
-  leaves shared PostgreSQL running (never runs `db:down`, `db:reset`, or global
-  pruning).
-- **Private logs/state:** Session manifest is at `.data/dev/session.json`; logs
-  and rendered configs live under `.data/dev/runs/` (may contain dev secrets—do
-  not commit).
-- **Image cleanup:** Container mode uses stable per-checkout image tags
-  (`localhost/romd-dev-<checkout id>-<service>:local`). Reclaim untagged or
-  legacy per-run images safely with:
+| State | What to do |
+| --- | --- |
+| `ready` | Open the reported admin or consumer URL. For a live API probe, request `/health/ready`. |
+| `reload-failed` | Read the indicated build log, fix the compile error, and save a file to trigger another build. |
+| `backend-exited` | Read the failed host's log. After fixing the cause, save a file or run `mise run dev:restart`. |
+| `failed` | Read `error`, `failedComponent`, and `log` in the status output. |
+| `interrupted` | The recorded runner no longer holds this checkout's lock. Treat the saved PIDs as historical. For container mode, inspect the selected engine for containers from this checkout before restarting. |
 
-  ```sh
-  mise run dev:clean-images --dry-run
-  mise run dev:clean-images        # add --all to drop current cached images too
-  ```
+Use `Ctrl-C` in the runner terminal to stop this checkout's stack. Shared
+development PostgreSQL keeps running. The session manifest is
+`.data/dev/session.json`. Keep the logs and rendered configuration under
+`.data/dev/runs/` private.
+
+After stopping a container-mode run, preview removal of this checkout's
+untagged and legacy images with `mise run dev:clean-images --dry-run`.
+Run without `--dry-run` to reclaim them. Current cached images are kept
+unless you pass `--all`.
 
 ## Tests and manual container commands
 
-See [contributing](../../CONTRIBUTING.md) for surface validation commands.
-`mise run test` and `mise run test:integration` route through
-`scripts/validation/run.py` and `scripts/validation/checks.json`, supplying the
-selected engine's Testcontainers socket with Ryuk enabled.
+Choose the gate for the surface you changed. See
+[Contributing](../../CONTRIBUTING.md) for the full validation matrix.
 
-Run individual registered checks rather than hand-writing `dotnet test` lines:
+| Change | Check |
+| --- | --- |
+| Documentation | `mise run agents:lint` |
+| Backend | `mise run dotnet:style -- --base origin/main`, then `mise run test` |
+| Host behavior or composition | Backend checks plus `mise run test:integration` |
+| Development runner or container tooling | `mise run dev:check`, `mise run agents:check`, and `mise run containers:smoke` for each available engine |
+
+The backend tasks configure Testcontainers for the selected engine, with Ryuk
+enabled. For a focused check during development, use the validation registry.
 
 ```sh
-python3 scripts/validation/run.py --list --group backend
+mise exec -- python3 scripts/validation/run.py --list --group backend
 mise exec -- python3 scripts/validation/run.py --id backend.storage
-mise exec -- python3 scripts/validation/run.py --group backend --keep-going
 ```
 
 - **Validation artifacts:** Runs write `results.json` and per-check logs to
@@ -261,9 +225,9 @@ mise exec -- python3 scripts/validation/run.py --group backend --keep-going
   *(Podman children use `DOCKER_BUILDKIT=0` with the pinned Compose classic
   builder; prefer the mise-pinned Compose client over setting
   `ROMD_COMPOSE_PROVIDER`.)*
-- **Runner changes:** Changing dev/container helpers requires `mise run dev:check`,
-  `mise run agents:check`, and `mise run containers:smoke` per available engine.
-  Search [known issues](known-issues.md) before retrying unexpected failures.
+
+For an unexpected failure, search [known issues](known-issues.md) by the
+failing command or error text.
 
 ## Source workflow qualification
 

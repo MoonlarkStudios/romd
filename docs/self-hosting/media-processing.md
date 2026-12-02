@@ -14,21 +14,21 @@ operating, tuning, and recovering the supervised media worker.
 
 ## Installation and startup
 
-The worker runs media inspection and encoding inside an isolated child
-executable (`media-worker/Romd.Media.Worker.dll` alongside `romd-worker.dll`),
-included automatically in the worker container image and excluded from API
-images.
+Start with the worker log if the service won't become ready. Run this from
+the release directory.
 
-Before accepting jobs or publishing readiness, `romd-worker` validates:
+```bash
+scripts/deployment/compose.sh logs --tail 100 romd-worker
+```
 
-- The complete `media-worker/` directory and `.NET` host path (missing or
-  mismatched builds stop startup; inspect worker logs before restarting).
-- Linux `/usr/bin/prlimit` and executable `memfd` support: `/proc` must be
-  mounted and kernel sysctl `vm.memfd_noexec` must be `0` or `1` (the default
-  is `0`; at `2`, every CHD encode/extract fails closed with
-  `ToolLaunch/LaunchFailure`).
-- Configured native `libchdr` and `chdman` binaries against their
-  `build-manifest.json` records.
+The image ships `media-worker/Romd.Media.Worker.dll` beside the host.
+A missing or incompatible child or native build can stop worker startup.
+Check that the image and any mounted native directories match the release
+and its `build-manifest.json` files.
+
+If jobs fail with `ToolLaunch/LaunchFailure` after startup, check the Linux
+tool environment. `chdman` launches through `/usr/bin/prlimit` and needs
+`/proc` and kernel support for executing sealed memory-backed files.
 
 See [configuration](configuration.md#media-processing) for setting names,
 defaults, and allowed ranges.
@@ -41,13 +41,13 @@ leases and run records live under `temp/media-runs-v1` alongside
 `temp/staging-v1`—keep both on the same durable volume and never edit
 `MaxConcurrent` while runs are live or unresolved.
 
-- **Slot shortages and deferrals:** Upload imports reserve a slot before copying
-  media into staging and defer when busy. Reconciliation jobs wait on the
-  dedicated `media` Hangfire queue (1 worker per slot). If all slots are held by
-  live runs that will release them, a waiting job defers 60–120 s without
-  consuming its retry budget. Persistent disk/staging shortages or unresolved
-  child custody *do* consume the retry budget and eventually fail with
-  `retry-budget-exhausted`.
+- **Upload imports.** Media imports reserve a slot before staging. Waiting
+  for a slot uses the upload job's normal retry budget and backoff.
+- **Media reconciliation.** The dedicated `media` queue runs one worker per
+  slot. When live runs hold all slots and can release them, reconciliation
+  defers for 60–120 seconds without spending its retry budget. Disk or
+  staging shortages and unresolved child custody use the retry budget and
+  can end with `retry-budget-exhausted`.
 - **Per-file failure isolation:** Malformed media, crashes, invalid output,
   memory exhaustion, and timeouts fail only that file; sibling files and later
   jobs continue normally.
@@ -67,42 +67,48 @@ leases and run records live under `temp/media-runs-v1` alongside
 The worker records durable run metadata (`temp/media-runs-v1`) and file-backed
 admission leases so interrupted jobs recover safely across restarts:
 
-- **Automatic recovery on Linux:** The worker verifies host boot, PID
-  namespace, and process birth before terminating orphaned child groups and
-  reclaiming slots. When the shipped Compose worker runs with `init: false` as
-  PID 1 in a private PID namespace (required by
-  [production deployment](production-deployment.md#choose-ingress)), container
-  recreation extinguishes child processes automatically so the new worker can
-  safely reclaim their leases and staging holds on startup (exercised by the
-  [CHD end-to-end harness](../../scripts/e2e/README.md)).
+- **Automatic recovery on Linux.** The worker first identifies orphaned
+  children by host boot, PID namespace, and process birth. After recreating
+  the shipped Compose worker, it can reclaim a run from the previous
+  container when it proves a different PID namespace incarnation on the
+  same Linux boot, acquires the original admission lease, and matches the
+  recorded staging holds. This requires the private PID namespace and
+  PID 1 setup in [production deployment](production-deployment.md#network-boundaries).
 - **When capacity stays pinned:** Unconfirmed launches, live foreign processes,
   or runs recorded under historical `init: true` deployments remain pinned to
   prevent concurrent writes.
-- **Manual repair (last resort):** Stop **all** hosts sharing `DataDirectory`
-  and verify no media child processes are running before clearing quarantined
-  runs. Never delete admission lease files or reset media/staging accounting
-  while hosts are running; follow
-  [staging recovery](../architecture/temporary-staging.md#ownership-and-recovery).
+- **Manual repair.** Stop all hosts sharing `DataDirectory` and establish
+  that no affected media child can use it. Preserve the admission lease
+  files and follow
+  [staging recovery](../architecture/temporary-staging.md#ownership-and-recovery)
+  for quarantined payloads and markers.
 
 ## CHD decoder re-verification
 
-After a release changes the native decoder tuple (`RID`, `libchdr` pin, or
-native build recipe), stored CHDs require fresh verification before serving.
-See [CHD decoder upgrades](production-deployment.md#chd-decoder-upgrades) for
-the full rollout order.
+After a decoder change, run verification before switching consumers. See
+[CHD decoder upgrades](production-deployment.md#chd-decoder-upgrades) for
+the rollout order. Verification uses stored CHDs and, for CD archives,
+their retained CUEs and sidecars. It checks recorded hashes and boot
+profiles and keeps earlier decoder proofs.
 
-1. Open **Storage → Media reconciliation**, select **Retained representations**,
-   disable conversion, and set a finite limit—or call
-   `POST /api/media/reconciliation/selections` with a fresh `requestId` UUID,
-   `filter: "RetainedRepresentations"`, positive `limit`, and
-   `conversionRequested: false`.
-2. **What it does:** Re-verifies DVD CHDs and production PS1/Saturn CD archives
-   from the stored CHD (plus stored CUE/sidecars for CDs) against all recorded
-   hashes and boot profiles—no original ISOs/BINs required, and no re-encoding
-   or preference changes occur. Earlier decoder proofs remain intact.
-3. **Track progress:** Monitor counts and child outcomes in **Jobs** (or
-   `GET /api/jobs/{jobId}`). Restarts resume cleanly; failed children do not
-   halt the rest of the batch and can be retried after fixing the cause.
+1. In **Storage → Media reconciliation**, choose **Verify retained
+   representations**. This mode leaves conversion off. Set **Maximum
+   subjects** to a limit that covers the retained library. Use `2147483647`
+   for a full pass if you do not know the count. The worker enumerates in
+   pages and stops at the last representation ID captured when the job was
+   accepted. It queues only the representations it finds within that scope.
+2. In **Jobs**, wait for **Selection complete**, check that **Finished**
+   equals **Created** plus **Adopted**, and resolve **Failed** children or
+   unexpected **Skipped** items before cutover. Use **Retry media** after
+   fixing a failed selection. If **Created** plus
+   **Adopted** reached a smaller limit, the job may have covered only the
+   beginning of the library. Start a new selection with a limit that covers
+   the full scope. A fresh selection starts at the beginning.
+
+For automation, send `POST /api/media/reconciliation/selections` with a
+fresh `requestId` UUID, `filter: "RetainedRepresentations"`, the same subject
+`limit`, and `conversionRequested: false`. Read progress with
+`GET /api/jobs/{jobId}`.
 
 ## Worker process and verification
 
@@ -217,13 +223,13 @@ and embedded subcode are rejected.
 
 ## PS2 observations and retained references
 
-PS2 ISOs compress to `chd-dvd-canonical/v2` only when matched to a retained
-Redump reference (proving DVD-5/DVD-9 physical media). Import references from
-the worker before or after uploading the ISO:
+PS2 ISOs compress to `chd-dvd-canonical/v2` after they match a retained
+Redump DVD-5 or DVD-9 reference. Import that reference before or after
+uploading the ISO. Replace `1234` with the Redump disc ID.
 
 ```bash
 scripts/deployment/compose.sh exec -T romd-worker \
-  dotnet romd-worker.dll --import-redump-disc <positive-disc-id>
+  dotnet /app/romd-worker.dll --import-redump-disc 1234
 ```
 
 (Uses `ConnectionStrings:Romd`, never provisioning credentials; outputs JSON on

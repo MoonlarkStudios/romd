@@ -1,26 +1,16 @@
 # Archive uploads and path imports
 
-ROMD can import individual ROM files, `.zip` archives, and single-volume `.7z`
-archives—either uploaded in the browser or read directly from a configured
-server folder. Nested `.zip` and `.7z` archives are extracted automatically.
-
-> [!NOTE]
-> `.rar` and `.gz` files are recognized as archives but have no extractor:
-> each surviving file fails visibly and leaves the job completed with errors.
+ROMD imports individual ROM files, ZIP and ZIP64 archives, and single-volume
+7z archives. It also extracts nested ZIP and 7z archives within the
+[extraction budgets](#extraction-budgets).
 
 ## How to import
 
-- **Browser upload:** Open **Dashboard → Import files** (or **ROMs**), pick a
-  system, and upload your files or archives.
-- **Server drop folder:** If your operator configured a drop folder, open the
-  **Server folder** tab and choose **Import from server folder**. ROMD moves
-  stored files into its library and leaves files that fail or need review in
-  place.
-- **One-off path import (Admin API):** Managers can submit a server path via
-  `POST /api/upload/from-path` in copy mode (default, safe for read-only
-  mounts) or move mode. See
-  [server configuration](../self-hosting/configuration.md#path-import) for setup
-  and mount requirements.
+| Source | How to start | What happens to the originals |
+| --- | --- | --- |
+| Your device | Open **Dashboard → Import files** or the import action in **ROMs**. | The upload leaves them on your device. |
+| An existing library on the server | Follow [Copy from an existing library](../self-hosting/configuration.md#copy-from-an-existing-library) and submit a copy-mode import as a Manager. | They stay in place. |
+| A configured server drop folder | Open **Server folder → Import from server folder**, or let a scheduled check pick up the files. | ROMD removes each source after all of its files are stored. |
 
 ## Reviewing outcomes
 
@@ -39,19 +29,15 @@ filtered view).
 
 ### Copy-mode re-imports and deduplication
 
-Re-running a copy-mode path import reuses unchanged files and complete archives
-from earlier imports instead of re-ingesting them:
+A copy-mode rerun can reuse unchanged files and complete archives when ROMD
+can verify their source identity and stored results. The receipt shows
+`UnchangedSource` and preserves existing tracking choices. A changed source
+or missing stored result goes through intake again.
 
-- Reused items appear as deduplicated with reason `UnchangedSource`, and existing
-  tracking choices stay intact.
-- Loose CD CHDs deduplicate when their retained representation, BIN owners, and
-  catalog binding are still current (a busy proof defers the job; earlier CD CHD
-  imports must complete once on this worker to record that proof).
-- Changed inputs, missing stored ROMs, mixed imports where another input can
-  change catalog admission, and files whose identity cannot be verified run
-  through ordinary intake.
-- To force full reprocessing in copy mode and refresh the deduplication index,
-  pass `"rescan": true` to `POST /api/upload/from-path`.
+To reprocess every source and refresh the deduplication index, pass
+`"rescan": true` to `POST /api/upload/from-path`. Loose CD CHDs need a prior
+import that recorded the retained CHD, BIN owners, and catalog binding. The job
+defers if that evidence is busy and goes through intake if it is stale.
 
 ### Recovery and move mode
 
@@ -74,9 +60,9 @@ from earlier imports instead of re-ingesting them:
 
 ## Archive format and safety limits
 
-ROMD enforces strict preflight checks and resource quotas before and during
-extraction so malformed or oversized archives fail safely without exhausting disk
-or memory.
+Each `.rar` or `.gz` file that reaches extraction is reported as an
+unsupported archive in the job receipt. For ZIP or 7z failures, check the
+format constraints below before retrying.
 
 ### ZIP integrity and metadata limits
 
@@ -92,8 +78,7 @@ or memory.
 
 ### 7z support and limits
 
-ROMD reads `.7z` archives with SharpCompress (`0.50.4`) and pre-validates
-raw 7z headers before opening the decoder:
+ROMD validates 7z headers before opening the decoder.
 
 - **Supported coders:** Copy, LZMA, and LZMA2, optionally chained with Delta or
   fixed-memory BCJ filters (x86, PPC, IA64, ARM, ARM Thumb, SPARC, ARM64,
@@ -114,17 +99,17 @@ raw 7z headers before opening the decoder:
 
 ### Extraction budgets
 
-- **Job-wide entry budget:** Default **100,000** files/directories across the
-  workspace (each 1-game `.zip` charges 3 entries: its extraction folder, the
-  ROM, and any parent/staging entry).
-- **Acceptance preflight:** Path and server-folder imports check a fast lower
-  bound immediately (`Import.ExtractionBudgetInsufficient`), then spend up to
-  **5 seconds** reading declared archive entry counts on a background thread (to
-  avoid hanging requests on slow network mounts). If the preflight times out, the
-  job is accepted and the worker enforces the exact budget before extraction.
-- **Live enforcement:** Every created file/directory and write chunk is metered
-  before hitting disk. Overruns mid-job (for example from nested archives) fail
-  permanently because the journaled budget never grows on retry.
+| Default limit | What to do if extraction hits it |
+| --- | --- |
+| **100,000 workspace entries per job**, including staged files and extraction directories | Split the source across import jobs. Split an individual archive if it exceeds the format's own entry limit. |
+| **8 archive levels** and **200× expansion per archive** based on its declared expanded size | Flatten nested archives or repackage the input with less compression. |
+| **1 GiB kept free** on the workspace volume | Free space on that volume or submit a smaller import. Start a new job after freeing space so ROMD can calculate a new byte budget. |
+
+Path and server-folder imports check the entry budget at acceptance and
+spend up to 5 seconds reading declared archive entry counts. If that check
+times out, the job can still be accepted. The worker enforces the exact
+budget during extraction, and the journaled budget can only shrink on
+retry.
 
 For developers: synthetic 7z fixtures live in
 [the fixture README](../../tests/Romd.Infrastructure.Tests/Fixtures/SevenZip/README.md),
