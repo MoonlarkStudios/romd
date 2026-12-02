@@ -100,11 +100,12 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         else
             WriteZip(partial, ("safe.rom", content), ("../escape.rom", content));
 
-        var roots = await CreateStep().ExtractRecursivelyAsync(_workspace, default, recordCopyArchiveRoots: true);
+        var copies = CopiedIdentities("good.zip", "partial.zip");
+        var roots = await CreateStep().ExtractRecursivelyAsync(_workspace, default, copyArchiveIdentities: copies);
 
         roots.ShouldHaveSingleItem().ShouldBe(new KeyValuePair<string, string>("good.zip", "good"));
         Directory.EnumerateFiles(_workspace, "safe.rom", SearchOption.AllDirectories).ShouldHaveSingleItem();
-        (await CreateStep().ExtractRecursivelyAsync(_workspace, default, recordCopyArchiveRoots: true))
+        (await CreateStep().ExtractRecursivelyAsync(_workspace, default, copyArchiveIdentities: copies))
             .ShouldBeEmpty();
     }
 
@@ -117,7 +118,8 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         byte[] original = [1, 2, 3];
         WriteZip(source, ("unchanged.rom", original), ("interrupted.rom", original));
 
-        (await CreateStep().ExtractRecursivelyAsync(_workspace, default, recordCopyArchiveRoots: true))
+        var copies = CopiedIdentities("game.zip");
+        (await CreateStep().ExtractRecursivelyAsync(_workspace, default, copyArchiveIdentities: copies))
             .ShouldHaveSingleItem();
         string leaf = Path.Combine(_workspace, "game", "interrupted.rom");
         File.Exists(source).ShouldBeFalse();
@@ -126,7 +128,7 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         if (replaced)
             await File.WriteAllBytesAsync(leaf, [4, 5, 6]);
 
-        var roots = await CreateStep().ExtractRecursivelyAsync(_workspace, default, recordCopyArchiveRoots: true);
+        var roots = await CreateStep().ExtractRecursivelyAsync(_workspace, default, copyArchiveIdentities: copies);
 
         roots.ShouldBeEmpty();
         (await File.ReadAllBytesAsync(Path.Combine(_workspace, "game", "unchanged.rom"))).ShouldBe(original);
@@ -134,6 +136,33 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         if (replaced)
             (await File.ReadAllBytesAsync(leaf)).ShouldBe(new byte[] { 4, 5, 6 });
     }
+
+    [Fact]
+    public async Task Extract_StagedArchiveCopyChangesBeforeOpening_ExtractsWithoutIndexProof()
+    {
+        string source = Path.Combine(_workspace, "game.zip");
+        WriteZip(source, ("game.rom", [1, 2, 3]));
+        File.SetLastWriteTimeUtc(source, DateTime.UnixEpoch.AddYears(50));
+        var copies = CopiedIdentities("game.zip");
+        if (copies["game.zip"].Inode is null)
+            return;
+        string replacement = Path.Combine(_workspace, "replacement.pending");
+        WriteZip(replacement, ("game.rom", [4, 5, 6]));
+        new FileInfo(replacement).Length.ShouldBe(copies["game.zip"].SizeBytes);
+        File.SetLastWriteTimeUtc(replacement, copies["game.zip"].LastWriteTimeUtc);
+        // Replace after the journal is opened, so the check must fence the extractor's handle.
+        var roots = await CreateStep().ExtractRecursivelyAsync(_workspace, default, (_, _) =>
+        {
+            File.Move(replacement, source, overwrite: true);
+            return Task.CompletedTask;
+        }, copyArchiveIdentities: copies);
+
+        roots.ShouldBeEmpty();
+        (await File.ReadAllBytesAsync(Path.Combine(_workspace, "game", "game.rom"))).ShouldBe(new byte[] { 4, 5, 6 });
+    }
+
+    private IReadOnlyDictionary<string, SourceFileIdentity> CopiedIdentities(params string[] files) => files.ToDictionary(
+        file => file, file => SourceFileIdentity.OfRegularFile(Path.Combine(_workspace, file)), StringComparer.Ordinal);
 
     [Fact]
     public async Task CreateCheckpoint_OptionalCopyProofWouldExceedTheCap_KeepsTheRequiredJournal()

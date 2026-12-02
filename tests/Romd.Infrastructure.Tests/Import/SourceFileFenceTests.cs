@@ -175,6 +175,7 @@ public sealed class SourceFileFenceTests : IDisposable
     [InlineData(0xEF53u, 1_000_000_007L, true)] // ext4 with subsecond inode timestamps
     [InlineData(0xEF53u, 1_000_000_000L, false)] // ext-family seconds-only timestamps
     [InlineData(0x794C7630u, 1_000_000_000L, false)] // overlay with uncertain lower clock
+    [InlineData(0x794C7630u, 1_000_000_007L, false)] // the lower filesystem is still uncertain
     [InlineData(0x01021994u, 1_000_000_007L, true)] // tmpfs
     [InlineData(0x01021994u, null, false)]
     [InlineData(0x6969u, 1_000_000_007L, false)] // NFS

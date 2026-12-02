@@ -131,8 +131,7 @@ public sealed record SourceFileIdentity(
         }
     }
 
-    // ext-family magic also covers seconds-only inodes, and overlay can expose the lower
-    // filesystem's clock. Accept whole seconds only as ordinary import inputs.
+    // ext-family magic also covers seconds-only inodes.
     private static bool HasSubsecondChangeTime(long? changeTime) =>
         changeTime is { } nanoseconds && nanoseconds % 1_000_000_000 != 0;
 
@@ -147,8 +146,7 @@ public sealed record SourceFileIdentity(
         0x58465342 or // XFS
         0x9123683e or // Btrfs
         0x2fc12fc1 or // ZFS
-        0x01021994 or // tmpfs
-        0x794c7630; // overlayfs
+        0x01021994; // tmpfs
 
     internal static bool DarwinFilesystemSupportsImportIndex(string type, long? changeTime) =>
         HasSubsecondChangeTime(changeTime) && type is "apfs" or "zfs";

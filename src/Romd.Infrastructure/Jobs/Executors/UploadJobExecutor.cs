@@ -182,6 +182,19 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                     bool serverMove = job.ImportMove && manifest is { IsSupportedVersion: true, ServerFolder: true };
                     bool cacheArchives = manifest?.ShouldIndex(job) == true && manifest.Entries.Any(entry =>
                         entry.Kind == ImportManifestEntryKind.Workspace && entry.StableSourceIdentity);
+                    IReadOnlyDictionary<string, SourceFileIdentity>? copyArchiveIdentities = null;
+                    if (cacheArchives)
+                    {
+                        try
+                        {
+                            copyArchiveIdentities = await manifest!.ReadCopyArchiveIdentitiesAsync(workDirectory, token);
+                        }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            _logger.LogWarning(error, "Job {Id} could not read the staged archive identities for its source import index", job.Id);
+                        }
+                    }
                     int archivesStarted = 0;
                     var sinceSave = Stopwatch.StartNew();
                     var archiveRoots = await _extraction.ExtractRecursivelyAsync(workDirectory, token, async (path, updateToken) =>
@@ -198,7 +211,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                         }
                         finally { extractionGate.Release(); }
                     }, recordArchiveRoots: serverMove, sourcePaths: manifest?.ReservedSourcePaths(),
-                        recordCopyArchiveRoots: cacheArchives);
+                        copyArchiveIdentities: copyArchiveIdentities);
                     if (serverMove || cacheArchives)
                     {
                         try
