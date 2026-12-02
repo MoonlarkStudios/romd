@@ -10,11 +10,13 @@ using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Storage.Files;
+using Romd.Application.Common.Ids;
 using Romd.Contracts.Management.Models;
 using Romd.Domain.Catalog;
 using Romd.Domain.Hashing;
 using Romd.Domain.Jobs;
 using Romd.Hosting.IntegrationTests.Infrastructure;
+using Romd.Infrastructure.Import;
 using Romd.Infrastructure.Source;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
@@ -76,6 +78,60 @@ public sealed class OriginalDiscDescriptorIntakeTests(IntegrationTestFixture fix
         await intake.ReconcileAsync(accepted.JobId, default);
         (await db.OriginalDiscLayouts.CountAsync(x => x.SourceJobId == accepted.JobId)).ShouldBe(1);
         (await db.OriginalDiscLayoutFiles.CountAsync(x => x.OriginalDiscLayoutId == layout.Id)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Import_ChangedCueBindsSkippedTrackAndPreservesUntrack()
+    {
+        string name = "descriptor-skip-" + Guid.NewGuid().ToString("N");
+        string root = Directory.CreateDirectory(Path.Combine(fixture.ImportRootPath, name)).FullName;
+        byte[] track = Encoding.UTF8.GetBytes(name + " original track");
+        string trackPath = Path.Combine(root, "track.bin");
+        string cuePath = Path.Combine(root, "game.cue");
+        const string Layout = "FILE \"track.bin\" BINARY\n TRACK 01 MODE2/2352\n";
+        await File.WriteAllBytesAsync(trackPath, track);
+        await File.WriteAllTextAsync(cuePath, Layout);
+        bool supportsIndex;
+        using (var opened = SourceFileIdentity.OpenRegularFile(trackPath))
+            supportsIndex = SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle);
+
+        using var client = fixture.CreateAuthenticatedClient();
+        async Task<Guid> CompleteAsync(HttpResponseMessage response)
+        {
+            using (response)
+            {
+                response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+                var accepted = (await response.Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
+                await TestHelpers.WaitForJobCompletionAsync(client, accepted.JobId.ToString());
+                return accepted.JobId;
+            }
+        }
+
+        using var catalog = new MultipartFormDataContent();
+        catalog.Add(new ByteArrayContent(Dat(name, track)), "file", name + ".dat");
+        await CompleteAsync(await client.PostAsync("/api/upload/dat?systemKey=psx", catalog));
+        var body = new { path = root, allowUnidentified = false };
+        var initial = await CompleteAsync(await client.PostAsJsonAsync("/api/upload/from-path", body));
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
+        var initialTrack = await db.JobItems.AsNoTracking().SingleAsync(x => x.JobId == initial && x.FileName == "track.bin");
+        var title = (await scope.ServiceProvider.GetRequiredService<IRomCatalogMatchReader>()
+            .ReadAsync(Sha1.FromBytes(SHA1.HashData(track)))).TitleIds.ShouldHaveSingleItem();
+        (await db.TrackedTitles.AnyAsync(x => x.TitleId == title)).ShouldBeTrue();
+        using var untracked = await client.PutAsJsonAsync($"/api/titles/{IdCoder.Encode(title)}/tracking", new { tracked = false });
+        untracked.IsSuccessStatusCode.ShouldBeTrue(await untracked.Content.ReadAsStringAsync());
+        (await db.TrackedTitles.AnyAsync(x => x.TitleId == title)).ShouldBeFalse();
+
+        await File.WriteAllTextAsync(cuePath, "REM revised descriptor\n" + Layout);
+        var repeated = await CompleteAsync(await client.PostAsJsonAsync("/api/upload/from-path", body));
+        var trackOutcome = await db.JobItems.AsNoTracking().SingleAsync(x => x.JobId == repeated && x.FileName == "track.bin");
+        (trackOutcome.Reason == JobItemReason.UnchangedSource).ShouldBe(supportsIndex);
+        trackOutcome.RomFileId.ShouldBe(initialTrack.RomFileId);
+        var layout = await db.OriginalDiscLayouts.AsNoTracking().Include(x => x.Files).SingleAsync(x => x.SourceJobId == repeated);
+        var binding = layout.Files.ShouldHaveSingleItem();
+        binding.Path.ShouldBe("track.bin");
+        binding.RomId.ShouldBe(trackOutcome.RomFileId!.Value);
+        (await db.TrackedTitles.AnyAsync(x => x.TitleId == title)).ShouldBe(!supportsIndex);
     }
 
     [Fact]

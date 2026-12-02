@@ -5,9 +5,11 @@ using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Ingestion.Classification;
 using Romd.Admin.Application.Ingestion.Extraction;
 using Romd.Admin.Application.Ingestion.Import;
+using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Application.Common.Configuration;
 using Romd.Domain.Jobs;
 using Romd.Infrastructure.Jobs;
+using Romd.Infrastructure.Jobs.Executors;
 
 namespace Romd.Infrastructure.Import;
 
@@ -24,10 +26,11 @@ namespace Romd.Infrastructure.Import;
 public sealed class PathImportStaging(
     IRomdOptions options, IPathValidator validator, IFileSystem fileSystem,
     TimeProvider clock, ILogger<PathImportStaging> logger, IServerImportStore serverImports, IArchiveExtractorResolver archives,
-    IFileClassifier classifier)
+    IFileClassifier classifier, IImportSourceIndex? sourceIndex = null)
 {
     /// <summary>Issues to record on the job, in source order: skipped entries, then failed copies.</summary>
-    public sealed record StagedSource(bool HasFiles, ImmutableArray<JobError> Issues);
+    public sealed record StagedSource(bool HasFiles, ImmutableArray<JobError> Issues, ImportManifest? Manifest = null,
+        bool NeedsUncachedRetry = false);
 
     /// <summary>
     ///     Runs with the path of a source read in place after staging checks it and before staging
@@ -48,7 +51,8 @@ public sealed class PathImportStaging(
     internal Action<string>? BeforeCopyRecorded { get; init; }
 
     public async Task<ErrorOr<StagedSource>> StageAsync(
-        UploadJob job, string workspace, Func<string, CancellationToken, Task> onFile, CancellationToken ct)
+        UploadJob job, string workspace, Func<string, CancellationToken, Task> onFile, CancellationToken ct,
+        bool useSourceIndex = false)
     {
         if (job.ImportSourcePath is not { } sourcePath)
             throw new InvalidOperationException("Only path imports have a source to copy.");
@@ -79,12 +83,15 @@ public sealed class PathImportStaging(
         foreach (var skipped in plan.Facts.Skipped)
             issues.Add(new JobError(skipped.Path, skipped.Message, clock.GetUtcNow()));
         using var copies = await PathImportFiles.ResumeCopiesAsync(plan, job.Id, job.ImportMove, archives, ct);
+        ImportManifest? manifest;
         try
         {
+            var cached = useSourceIndex && !job.ImportMove && !job.TrackedOnly && selection is null
+                ? await FindUnchangedAsync(job, plan, ct) : null;
             var staged = await PathImportFiles.PopulateAsync(plan, job.Id, job.ImportMove, archives, classifier, validator, fileSystem, clock,
                 copies, issue => issues.Add(new JobError(issue.Path, issue.Message, issue.OccurredAt)), MeasuredRoot,
                 recordSourceIdentity: selection is null && !job.ImportMove, ct,
-                (file, token) => onFile(file.RelativePath, token), BeforeSourceOpen, BeforeCopyRecorded);
+                (file, token) => onFile(file.RelativePath, token), BeforeSourceOpen, BeforeCopyRecorded, cached);
             bool incomplete = staged.Entries.Count < plan.Files.Length;
             var sourceRoot = staged.Entries.Any(entry => entry.Kind == ImportManifestEntryKind.Source) ? staged.Root : null;
             // An incomplete import that reads in place still needs its source. Workspace copies can
@@ -102,7 +109,11 @@ public sealed class PathImportStaging(
                 Reset(dataDirectory, job.Id, workspace);
                 return new StagedSource(false, issues.ToImmutable());
             }
-            await PathImportFiles.WriteManifestAsync(plan, job.Id, job.ImportMove, selection is not null, staged.Entries, sourceRoot, ct);
+            bool hasSkips = staged.Entries.Any(entry => entry.Kind == ImportManifestEntryKind.Unchanged);
+            if (hasSkips && !PlaceSkippedArchives(workspace, staged.Entries))
+                return new StagedSource(true, issues.ToImmutable(), NeedsUncachedRetry: true);
+            manifest = await PathImportFiles.WriteManifestAsync(plan, job.Id, job.ImportMove, selection is not null, staged.Entries,
+                sourceRoot, ct, hasSkips ? issues.ToImmutable() : null);
         }
         catch (Exception primary)
         {
@@ -121,7 +132,81 @@ public sealed class PathImportStaging(
         }
         logger.LogInformation("Path import {JobId} staged its source with {IssueCount} issue(s)",
             job.Id, issues.Count);
-        return new StagedSource(true, issues.ToImmutable());
+        return new StagedSource(true, issues.ToImmutable(), manifest);
+    }
+
+    private async Task<IReadOnlyDictionary<string, UnchangedImportSource>?> FindUnchangedAsync(
+        UploadJob job, InspectedPathImport plan, CancellationToken ct)
+    {
+        if (sourceIndex is null)
+            return null;
+        try
+        {
+            var probes = new List<ImportSourceProbe>();
+            var identities = new Dictionary<string, SourceFileIdentity>(StringComparer.Ordinal);
+            foreach (var file in plan.Files)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (IsCue(file.AbsolutePath) || PathImportFiles.ReadCacheIdentity(file.AbsolutePath) is not { } identity ||
+                    ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc, identity.Device,
+                        identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true) is not { } fingerprint)
+                    continue;
+                identities.Add(file.AbsolutePath, identity);
+                probes.Add(new(file.AbsolutePath, fingerprint));
+            }
+            var matches = await sourceIndex.FindUnchangedAsync(probes, ct);
+            var cached = new Dictionary<string, UnchangedImportSource>(StringComparer.Ordinal);
+            foreach (var file in plan.Files)
+            {
+                if (!matches.TryGetValue(file.AbsolutePath, out var match) || !job.ArchiveOnly && !match.TrackingApplied)
+                    continue;
+                bool archive = PathImportFiles.CopiesIntoWorkspace(file, move: false, archives);
+                if (CanSkipMembers(match.Members, archive))
+                    cached.Add(file.AbsolutePath, new(identities[file.AbsolutePath], match));
+            }
+            return cached;
+        }
+        catch (Exception error) when (error is not (OperationCanceledException or JobExecutionOwnershipLostException))
+        {
+            logger.LogWarning(error, "Job {JobId} could not look up unchanged import sources", job.Id);
+            return null;
+        }
+    }
+
+    private static bool CanSkipMembers(IReadOnlyList<ImportSourceMember> members, bool archive) =>
+        archive
+            ? members.Count > 0 && members.All(member => member.RomId > 0 && CanUseMemberPath(member.MemberPath))
+            : members is [{ MemberPath.Length: 0, RomId: > 0 }];
+
+    private static bool CanUseMemberPath(string path) =>
+        path.Length > 0 && !IsCue(path) && !Path.IsPathRooted(path) && !path.Contains('\0') &&
+        path.Split('/').All(component => component is not ("" or "." or ".."));
+
+    private static bool IsCue(string path) => Path.GetExtension(path).Equals(".cue", StringComparison.OrdinalIgnoreCase);
+
+    private static bool PlaceSkippedArchives(string workspace, List<ImportManifestEntry> entries)
+    {
+        var reserved = ArchiveExtractionStep.ReserveSourcePaths(entries.Select(entry => entry.WorkspaceRelativePath));
+        int skippedCount = 0;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            if (entry.UnchangedMembers is not { } members)
+                continue;
+            skippedCount += members.Count;
+            if (skippedCount > ImportPreflight.MaxFileCount)
+                return false;
+            if (members[0].MemberPath.Length == 0)
+                continue;
+            string target = ArchiveExtractionStep.ChooseExtractionDirectory(Path.Combine(workspace, entry.WorkspaceRelativePath),
+                workspace, reserved);
+            string relative = ImportManifest.NormalizeRelativePath(Path.GetRelativePath(workspace, target));
+            if (members.Any(member => relative.Length + 1 + member.MemberPath.Length > JobItem.MaxFileNameLength))
+                return false;
+            reserved.Add(relative);
+            entries[i] = entry with { ArchiveRoot = relative };
+        }
+        return true;
     }
 
     /// <summary>

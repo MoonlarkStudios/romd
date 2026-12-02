@@ -14,7 +14,10 @@ public enum ImportManifestEntryKind
     Workspace,
 
     /// <summary>Read in place from the source.</summary>
-    Source
+    Source,
+
+    /// <summary>Resolved to already retained ROMs when staged.</summary>
+    Unchanged
 }
 
 /// <summary>
@@ -38,6 +41,10 @@ public sealed record ImportManifestEntry(
     /// <summary>The workspace-relative directory containing a copy-mode archive's leaf files.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ArchiveRoot { get; init; }
+
+    /// <summary>The ROMs a cached source contributes. Archive paths are relative to <see cref="ArchiveRoot" />.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ImportSourceMember>? UnchangedMembers { get; init; }
 
     /// <summary>
     ///     Where ingestion reads this entry. A version 2 entry has no kind and deserializes as
@@ -91,6 +98,10 @@ public sealed record ImportManifest(
 
     public bool ServerFolder { get; init; }
 
+    /// <summary>Copying issues to restore if skipped outcomes committed before the phase checkpoint.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<JobError>? StagingIssues { get; init; }
+
     /// <summary>
     ///     The source folder's device and inode at staging, recorded only for reads in place: the
     ///     device so a remounted share still matches its originals, the inode so the folder itself,
@@ -121,6 +132,13 @@ public sealed record ImportManifest(
     internal IEnumerable<ImportManifestEntry> SourceEntries() =>
         IsSupportedVersion ? Entries.Where(entry => entry.Kind == ImportManifestEntryKind.Source) : [];
 
+    internal IEnumerable<ImportManifestEntry> UnchangedEntries() =>
+        IsSupportedVersion ? Entries.Where(entry => entry.Kind == ImportManifestEntryKind.Unchanged) : [];
+
+    internal IEnumerable<string> ReservedSourcePaths() =>
+        SourceEntries().Select(entry => entry.WorkspaceRelativePath)
+            .Concat(UnchangedEntries().Select(entry => entry.ArchiveRoot ?? entry.WorkspaceRelativePath));
+
     internal string SourcePathOf(ImportManifestEntry entry) => Path.GetFullPath(Path.Combine(AllowedRoot, entry.SourceRelativePath));
 
     internal bool ShouldIndex(UploadJob job) =>
@@ -139,6 +157,18 @@ public sealed record ImportManifest(
 
     public static async Task WriteAsync(string path, ImportManifest manifest, CancellationToken ct) =>
         await WriteOwnedAsync(File.Create(path), manifest, ct);
+
+    internal static async Task WriteCheckpointAsync(string path, ImportManifest manifest, CancellationToken ct)
+    {
+        string pending = path + ".pending";
+        await using (var stream = File.Create(pending))
+        {
+            await JsonSerializer.SerializeAsync(stream, manifest, cancellationToken: ct);
+            stream.Flush(flushToDisk: true);
+        }
+        ct.ThrowIfCancellationRequested();
+        File.Move(pending, path, overwrite: true);
+    }
 
     internal async Task RecordArchiveMembersAsync(
         string path, string workspace, IReadOnlyDictionary<string, string> archiveRoots, CancellationToken ct)
@@ -167,10 +197,7 @@ public sealed record ImportManifest(
 
         // The previous manifest remains valid if publication is interrupted. In that case
         // extraction redelivery restores the same archive roots and reconstructs the proof.
-        string pending = path + ".pending";
-        await WriteAsync(pending, this with { Entries = entries }, ct);
-        ct.ThrowIfCancellationRequested();
-        File.Move(pending, path, overwrite: true);
+        await WriteCheckpointAsync(path, this with { Entries = entries }, ct);
     }
 
     internal static async Task WriteOwnedAsync(Stream stream, ImportManifest manifest, CancellationToken ct)

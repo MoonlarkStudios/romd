@@ -483,6 +483,56 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FindUnchangedAsync_ChangedOrOversizedArchive_DoesNotScanItsMembership(bool exceedsBudget)
+    {
+        var commands = new CommandLog();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(commands)));
+        await SeedRomsAsync(db, 1);
+        var index = new ImportSourceIndex(db);
+        int memberCount = exceedsBudget ? 100_001 : 20_000;
+        var members = Enumerable.Range(1, memberCount).Select(number => new ImportSourceMember($"game-{number}.sfc", 1)).ToArray();
+        await index.RecordAsync(FirstJob, [new("/imports/pack.zip", "pack.zip", Recorded, members, true)], default);
+
+        var probe = exceedsBudget ? Recorded : Fingerprint(inode: 9002);
+        (await index.FindUnchangedAsync([new("/imports/pack.zip", probe)], default)).ShouldBeEmpty();
+
+        var lookup = commands.Lookups.ShouldHaveSingleItem();
+        await using var connection = new NpgsqlConnection(_database.ConnectionString);
+        await connection.OpenAsync();
+        await using var explain = new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + lookup.Sql, connection);
+        explain.Parameters.AddRange(lookup.Parameters);
+        using var plan = JsonDocument.Parse((await explain.ExecuteScalarAsync()).ShouldBeOfType<string>());
+        var scans = Plans(plan.RootElement[0].GetProperty("Plan"))
+            .Where(node => node.TryGetProperty("Relation Name", out var name) && name.GetString() == "ImportSourceEntryRoms").ToArray();
+        scans.ShouldNotBeEmpty();
+        scans.ShouldAllBe(scan => scan.GetProperty("Actual Loops").GetInt32() == 0);
+    }
+
+    [Fact]
+    public async Task LockLiveRomsStagedAsync_RomDeletedBetweenLookupAndJournal_OmitsItWithoutWaiting()
+    {
+        await using var db = _database.CreateContext();
+        await SeedRomsAsync(db, 2);
+        var index = new ImportSourceIndex(db);
+        await index.RecordAsync(FirstJob, [Loose("game.sfc", Recorded, 1)], default);
+        (await index.FindUnchangedAsync([new("/imports/game.sfc", Recorded)], default)).Count.ShouldBe(1);
+
+        await using var deleter = _database.CreateContext();
+        await using var deletion = await deleter.Database.BeginTransactionAsync();
+        await deleter.RomFiles.Where(rom => rom.Id == 1).ExecuteDeleteAsync();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using (await db.Database.BeginTransactionAsync(deadline.Token))
+        {
+            var locked = await index.LockLiveRomsStagedAsync([1, 2], deadline.Token);
+            locked.Select(rom => rom.Id).ShouldBe([2]);
+        }
+        await deletion.CommitAsync();
+        (await index.FindUnchangedAsync([new("/imports/game.sfc", Recorded)], default)).ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task Schema_BothTables_HaveOnlyRequiredColumnsTheCascadeIndexAndNoReferenceToFiles()
     {

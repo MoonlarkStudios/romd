@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Hashing;
-using Romd.Persistence.Entities;
 
 namespace Romd.Persistence.Repositories;
 
@@ -11,6 +10,8 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
 {
     /// <summary>Sources per statement.</summary>
     public const int BatchSize = 500;
+
+    private const int MaxLookupMembers = 100_000;
 
     /// <summary>
     ///     Total old and new member rows per write. A source with more rows than this is written alone,
@@ -23,46 +24,50 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
     {
         var keyed = Keyed(sources, source => source.AbsolutePath);
         var matches = new Dictionary<string, ImportSourceMatch>(StringComparer.Ordinal);
+        int remainingMembers = MaxLookupMembers;
         foreach (var batch in keyed.Chunk(BatchSize))
         {
-            var keys = batch.Select(source => source.Key).ToArray();
-            // One statement reads each entry with its member rows, so the count below sees one snapshot;
-            // that is why a batch is bounded by sources and not by the rows they recorded. Both tables are
-            // filtered by the same keys, so each is read through its path-key index. An entry whose ROMs
-            // are all gone has no row here and cannot match.
-            var rows = await (
-                from entry in db.Set<ImportSourceEntryEntity>().Where(entry => keys.Contains(entry.PathKey))
-                join member in db.Set<ImportSourceEntryRomEntity>().Where(member => keys.Contains(member.PathKey))
-                    on entry.PathKey equals member.PathKey
-                select new
-                {
-                    entry.PathKey,
-                    entry.SizeBytes,
-                    entry.LastWriteTicks,
-                    entry.Device,
-                    entry.Inode,
-                    entry.ChangeTimeNanoseconds,
-                    entry.MemberCount,
-                    entry.TrackingApplied,
-                    entry.JobId,
-                    member.MemberIndex,
-                    member.MemberPath,
-                    member.RomId
-                }).ToListAsync(ct);
-            var entries = rows.GroupBy(row => row.PathKey).ToDictionary(
+            if (remainingMembers == 0)
+                break;
+            var keys = batch.Select(source => source.Key.ToArray()).ToArray();
+            var sizes = batch.Select(source => source.Value.Fingerprint.SizeBytes).ToArray();
+            var writes = batch.Select(source => source.Value.Fingerprint.LastWriteTimeUtc.Ticks).ToArray();
+            var devices = batch.Select(source => StoredFileIdentity(source.Value.Fingerprint.Device)).ToArray();
+            var inodes = batch.Select(source => StoredFileIdentity(source.Value.Fingerprint.Inode)).ToArray();
+            var changes = batch.Select(source => source.Value.Fingerprint.ChangeTimeNanoseconds).ToArray();
+            // Probe by path and fingerprint first. The matched entries bound the member reads even
+            // when several large archives from different prior jobs are submitted together.
+            var rows = await db.Database.SqlQuery<MemberRow>($"""
+                WITH matched AS MATERIALIZED (
+                    SELECT entry."PathKey", entry."MemberCount", entry."TrackingApplied", entry."JobId"
+                    FROM unnest({keys}, {sizes}, {writes}, {devices}, {inodes}, {changes}) AS probe(path, size, mtime, device, inode, ctime)
+                    CROSS JOIN LATERAL (
+                        SELECT e."PathKey", e."MemberCount", e."TrackingApplied", e."JobId"
+                        FROM romd."ImportSourceEntries" AS e
+                        WHERE e."PathKey" = probe.path AND e."SizeBytes" = probe.size AND e."LastWriteTicks" = probe.mtime
+                            AND e."Device" = probe.device AND e."Inode" = probe.inode AND e."ChangeTimeNanoseconds" = probe.ctime
+                        OFFSET 0
+                    ) AS entry
+                )
+                SELECT entry."PathKey", entry."MemberCount", entry."TrackingApplied", entry."JobId",
+                    member."MemberIndex", member."MemberPath", member."RomId"
+                FROM matched AS entry
+                CROSS JOIN LATERAL (
+                    SELECT m."MemberIndex", m."MemberPath", m."RomId"
+                    FROM romd."ImportSourceEntryRoms" AS m WHERE m."PathKey" = entry."PathKey"
+                    OFFSET 0
+                ) AS member
+                WHERE (SELECT sum("MemberCount") FROM matched) <= {remainingMembers}
+                """).ToListAsync(ct);
+            remainingMembers -= rows.Count;
+            var entries = rows.GroupBy(row => Sha256.FromSpan(row.PathKey)).ToDictionary(
                 recorded => recorded.Key,
                 recorded => (Entry: recorded.First(), Members: recorded.OrderBy(row => row.MemberIndex)
                     .Select(row => new ImportSourceMember(row.MemberPath, row.RomId)).ToArray()));
 
             foreach (var (key, source) in batch)
             {
-                var fingerprint = source.Fingerprint;
                 if (entries.TryGetValue(key, out var indexed)
-                    && indexed.Entry.SizeBytes == fingerprint.SizeBytes
-                    && indexed.Entry.LastWriteTicks == fingerprint.LastWriteTimeUtc.Ticks
-                    && indexed.Entry.Device == StoredFileIdentity(fingerprint.Device)
-                    && indexed.Entry.Inode == StoredFileIdentity(fingerprint.Inode)
-                    && indexed.Entry.ChangeTimeNanoseconds == fingerprint.ChangeTimeNanoseconds
                     // A deleted ROM takes its rows with it, so fewer rows than the count means a recorded ROM is gone.
                     && indexed.Members.Length == indexed.Entry.MemberCount)
                     matches.Add(source.AbsolutePath, new(indexed.Members, indexed.Entry.TrackingApplied, indexed.Entry.JobId));
@@ -71,6 +76,23 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
 
         return matches;
     }
+
+    public async Task<IReadOnlyList<ImportSourceRom>> LockLiveRomsStagedAsync(int[] romIds, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Import outcome ROMs require the caller's transaction.");
+        var rows = await db.Database.SqlQuery<LockedRomRow>($"""
+            SELECT "Id", "Sha1", "ContentSize" FROM romd."Roms"
+            WHERE "Id" = ANY({romIds})
+            ORDER BY "Id" FOR KEY SHARE SKIP LOCKED
+            """).ToListAsync(ct);
+        return rows.Select(row => new ImportSourceRom(row.Id, Sha1.FromBytes(row.Sha1), row.ContentSize)).ToArray();
+    }
+
+    private sealed record MemberRow(byte[] PathKey, int MemberCount, bool TrackingApplied, Guid JobId,
+        int MemberIndex, string MemberPath, int RomId);
+
+    private sealed record LockedRomRow(int Id, byte[] Sha1, long ContentSize);
 
     public async Task RecordAsync(Guid jobId, IReadOnlyCollection<ImportSourceRecord> sources, CancellationToken ct)
     {

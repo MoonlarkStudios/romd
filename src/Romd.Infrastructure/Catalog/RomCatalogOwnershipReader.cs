@@ -25,6 +25,19 @@ public sealed class RomCatalogOwnershipReader(RomdDbContext context) :
         return new RomCatalogMatch(titleIds, titlePlatformIds, biosPlatformIds);
     }
 
+    public async Task<IReadOnlySet<Sha1>> ReadIdentifiedAsync(IReadOnlyCollection<Sha1> hashes, CancellationToken ct)
+    {
+        var identified = new HashSet<Sha1>();
+        foreach (var batch in hashes.Distinct().Select(hash => (Sha1?)hash).Chunk(500))
+        {
+            var datRoms = context.DatRoms.Where(rom => rom.Sha1 != null && batch.Contains(rom.Sha1));
+            var inCatalog = TitleMatches(datRoms).Select(match => match.Sha1)
+                .Union(BiosMatches(datRoms).Select(match => match.Sha1));
+            identified.UnionWith((await inCatalog.ToListAsync(ct)).Select(hash => hash!.Value));
+        }
+        return identified;
+    }
+
     public async Task<IReadOnlyList<int>> ReadTitlePlatformIdsAsync(
         int romFileId,
         CancellationToken cancellationToken = default)
@@ -69,22 +82,15 @@ public sealed class RomCatalogOwnershipReader(RomdDbContext context) :
         Sha1 sha1,
         CancellationToken cancellationToken)
     {
-        return await context.DatRoms
-            .AsNoTracking()
-            .Where(rom => rom.Sha1 == sha1)
-            .Join(
-                context.DatGames,
-                rom => rom.DatGameId,
-                game => game.Id,
-                (_, game) => game.SourceEntryId)
-            .Join(
-                context.EffectiveTitleSourceLinks(),
-                sourceEntryId => sourceEntryId,
-                link => link.SourceEntryId,
-                (_, link) => link.TitleId)
-            .Distinct()
-            .ToListAsync(cancellationToken);
+        return await TitleMatches(context.DatRoms.Where(rom => rom.Sha1 == sha1))
+            .Select(match => match.TitleId).Distinct().ToListAsync(cancellationToken);
     }
+
+    private IQueryable<TitleMatch> TitleMatches(IQueryable<DatRomEntity> datRoms) =>
+        from rom in datRoms.AsNoTracking()
+        join game in context.DatGames on rom.DatGameId equals game.Id
+        join link in context.EffectiveTitleSourceLinks() on game.SourceEntryId equals link.SourceEntryId
+        select new TitleMatch { Sha1 = rom.Sha1, TitleId = link.TitleId };
 
     private async Task<IReadOnlyList<int>> GetTitlePlatformIdsBySha1Async(
         Sha1 sha1,
@@ -96,24 +102,29 @@ public sealed class RomCatalogOwnershipReader(RomdDbContext context) :
 
     private async Task<IReadOnlyList<int>> GetBiosPlatformIdsBySha1Async(
         Sha1 sha1,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        await BiosMatches(context.DatRoms.Where(rom => rom.Sha1 == sha1)).Select(match => match.PlatformId)
+            .Distinct().ToListAsync(cancellationToken);
+
+    // BIOS matching honors source status through the game's entry.
+    private IQueryable<BiosMatch> BiosMatches(IQueryable<DatRomEntity> datRoms) =>
+        from rom in datRoms.AsNoTracking()
+        join game in context.DatGames.AsNoTracking() on rom.DatGameId equals game.Id
+        join entry in context.EffectiveSourceEntries() on game.SourceEntryId equals entry.Id
+        join mapping in context.BiosGameMappings.AsNoTracking() on rom.DatGameId equals mapping.DatGameId
+        join bios in context.Bios.AsNoTracking() on mapping.BiosId equals bios.Id
+        select new BiosMatch { Sha1 = rom.Sha1, PlatformId = bios.PlatformId };
+
+    private sealed class TitleMatch
     {
-        // BIOS matching honors source status through the game's entry: a disabled authority
-        // must not route ingest or claim catalog membership.
-        return await (
-                from rom in context.DatRoms.AsNoTracking()
-                where rom.Sha1 == sha1
-                join game in context.DatGames.AsNoTracking()
-                    on rom.DatGameId equals game.Id
-                join entry in context.EffectiveSourceEntries()
-                    on game.SourceEntryId equals entry.Id
-                join mapping in context.BiosGameMappings.AsNoTracking()
-                    on rom.DatGameId equals mapping.DatGameId
-                join bios in context.Bios.AsNoTracking()
-                    on mapping.BiosId equals bios.Id
-                select bios.PlatformId)
-            .Distinct()
-            .ToListAsync(cancellationToken);
+        public Sha1? Sha1 { get; init; }
+        public int TitleId { get; init; }
+    }
+
+    private sealed class BiosMatch
+    {
+        public Sha1? Sha1 { get; init; }
+        public int PlatformId { get; init; }
     }
 
     private IQueryable<int> GetTitlePlatformIdQuery(IQueryable<DatRomEntity> datRoms)

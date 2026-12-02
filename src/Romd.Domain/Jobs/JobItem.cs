@@ -43,7 +43,8 @@ public enum JobItemReason
     NoCatalogMatch = 2,
     KeptWithoutMatch = 3,
     UnsupportedArchive = 4,
-    DiscDescriptorKept = 5
+    DiscDescriptorKept = 5,
+    UnchangedSource = 6
 }
 
 /// <summary>

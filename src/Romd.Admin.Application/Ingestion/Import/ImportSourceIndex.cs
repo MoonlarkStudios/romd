@@ -97,6 +97,9 @@ public sealed record ImportSourceRecord(
 /// </summary>
 public sealed record ImportSourceMatch(IReadOnlyList<ImportSourceMember> Members, bool TrackingApplied, Guid JobId);
 
+/// <summary>A live ROM locked for writing an unchanged source outcome.</summary>
+public sealed record ImportSourceRom(int Id, Sha1 Sha1, long ContentSize);
+
 /// <summary>
 ///     The worker's cache of which ROMs each path-import source file produced. A missing or stale entry only
 ///     means the file is ingested in full again.
@@ -109,6 +112,9 @@ public interface IImportSourceIndex
     /// </summary>
     Task<IReadOnlyDictionary<string, ImportSourceMatch>> FindUnchangedAsync(
         IReadOnlyCollection<ImportSourceProbe> sources, CancellationToken ct);
+
+    /// <summary>Locks available ROMs until the caller commits its outcome transaction. Missing or busy ROMs are omitted.</summary>
+    Task<IReadOnlyList<ImportSourceRom>> LockLiveRomsStagedAsync(int[] romIds, CancellationToken ct);
 
     /// <summary>
     ///     Records each batch independently. A member whose ROM no longer exists is left out, which keeps

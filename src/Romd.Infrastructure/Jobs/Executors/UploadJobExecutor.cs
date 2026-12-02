@@ -27,6 +27,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
     private const int _progressSaveInterval = 50;
 
     private readonly IFileClassifier _classifier;
+    private readonly ImportSourceSkips _sourceSkips;
     private readonly DatProcessor _datProcessor;
     private readonly ICommandHandler<QueueBulkEnrichmentJobCommand, Guid> _enrichmentAcceptance;
     private readonly ArchiveExtractionStep _extraction;
@@ -62,6 +63,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         _scopeFactory = scopeFactory;
         _logger = logger;
         _clock = clock ?? TimeProvider.System;
+        _sourceSkips = new(scopeFactory, _clock);
     }
 
     public async Task ExecuteAsync(UploadJob job, JobContext context)
@@ -88,13 +90,33 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             {
                 await WithHeartbeatAsync(async token =>
                 {
-                    staged = await _staging.StageAsync(job, workDirectory, async (path, updateToken) =>
+                    async Task OnFileAsync(string path, CancellationToken updateToken)
                     {
                         await copyGate.WaitAsync(updateToken);
                         try
                         { job.SetCurrentItem(path); }
                         finally { copyGate.Release(); }
-                    }, token);
+                    }
+
+                    bool useSourceIndex = !job.ImportMove && !job.TrackedOnly;
+                    var recovered = useSourceIndex ? await _sourceSkips.TryRecoverAsync(job, workDirectory, token) : null;
+                    if (recovered is not null)
+                    {
+                        staged = recovered;
+                        return;
+                    }
+
+                    staged = await _staging.StageAsync(job, workDirectory, OnFileAsync, token, useSourceIndex);
+                    if (staged.IsError)
+                        return;
+                    bool retryWithoutCache = staged.Value.NeedsUncachedRetry;
+                    if (staged.Value.Manifest is { } manifest && manifest.UnchangedEntries().Any())
+                    {
+                        bool allowCachedUnidentified = job.AllowUnidentified && await CanUserUploadUnidentifiedRomsAsync(job.CreatedByUserId);
+                        retryWithoutCache = !await _sourceSkips.TryCommitAsync(job, manifest, allowCachedUnidentified, token);
+                    }
+                    if (retryWithoutCache)
+                        staged = await _staging.StageAsync(job, workDirectory, OnFileAsync, token);
                 }, async token =>
                 {
                     await copyGate.WaitAsync(token);
@@ -109,6 +131,13 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 ct.ThrowIfCancellationRequested();
                 context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)), ex.Message);
                 _logger.LogWarning(ex, "Job {Id} deferred after copying its import source failed", job.Id);
+                return;
+            }
+            catch (UploadOutcomeUncertainException ex)
+            {
+                ct.ThrowIfCancellationRequested();
+                context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)), ex.Message);
+                _logger.LogWarning(ex, "Job {Id} deferred while settling unchanged source outcomes", job.Id);
                 return;
             }
             if (staged.IsError)
@@ -146,6 +175,9 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 {
                     string manifestPath = ImportManifest.PathForWorkspace(workDirectory);
                     var manifest = await ImportManifest.ReadAsync(manifestPath, token);
+                    if (manifest is { IsSupportedVersion: true } && manifest.UnchangedEntries().Any() &&
+                        manifest.Entries.All(entry => entry.Kind != ImportManifestEntryKind.Workspace))
+                        return;
                     bool serverMove = job.ImportMove && manifest is { IsSupportedVersion: true, ServerFolder: true };
                     bool cacheArchives = manifest?.ShouldIndex(job) == true && manifest.Entries.Any(entry =>
                         entry.Kind == ImportManifestEntryKind.Workspace && entry.StableSourceIdentity);
@@ -164,7 +196,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                             }
                         }
                         finally { extractionGate.Release(); }
-                    }, recordArchiveRoots: serverMove, sourcePaths: manifest?.SourceEntries().Select(entry => entry.WorkspaceRelativePath),
+                    }, recordArchiveRoots: serverMove, sourcePaths: manifest?.ReservedSourcePaths(),
                         recordCopyArchiveRoots: cacheArchives);
                     if (serverMove || cacheArchives)
                     {
@@ -203,13 +235,14 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
 
         // Copy-mode path imports read non-archive files in place; the manifest names and classifies them.
         var sourceManifest = await ImportManifest.ReadAsync(ImportManifest.PathForWorkspace(workDirectory), ct);
-        var (dats, roms, unsupportedArchives) = await ClassifyFilesAsync(workDirectory, sourceManifest, job, context, ct);
+        var skipped = ImportSourceSkips.Members(sourceManifest);
+        var (dats, roms, unsupportedArchives) = await ClassifyFilesAsync(workDirectory, sourceManifest, job, context, skipped.Count, ct);
         if (job.PhaseEnum == UploadPhase.Classifying)
         {
-            job.SetDiscoveredFiles(dats.Count, roms.Count);
+            job.SetDiscoveredFiles(dats.Count, roms.Count + skipped.Count);
             await context.CheckpointAsync(ct);
         }
-        else if (job.DatsDiscovered != dats.Count || job.RomsDiscovered != roms.Count)
+        else if (job.DatsDiscovered != dats.Count || job.RomsDiscovered != roms.Count + skipped.Count)
         {
             throw new JobPermanentFailureException("The upload workspace changed after classification; ingestion cannot safely resume.");
         }
@@ -231,11 +264,15 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         }
         if (outcomes.Count > job.DatsProcessed + job.RomsProcessed)
             context.ReportUploadProgress(); // Recover a committed outcome whose aggregate checkpoint was lost.
+        ImportSourceSkips.AssertOutcomes(skipped, outcomes);
+        if (job.PhaseEnum == UploadPhase.Classifying && skipped.Count > 0)
+            job.BeginDatIngestion();
         if (job.PhaseEnum is UploadPhase.IngestingDats or UploadPhase.IngestingRoms)
             job.RestoreIngestionProgress(outcomes);
         var completed = outcomes.Select(item => (item.Kind, item.FileName)).ToHashSet();
         var discovered = dats.Select(input => (JobItemKind.Dat, input.RelativePath))
-            .Concat(roms.Select(input => (JobItemKind.Rom, input.RelativePath))).ToHashSet();
+            .Concat(roms.Select(input => (JobItemKind.Rom, input.RelativePath)))
+            .Concat(skipped.Select(member => (JobItemKind.Rom, member.JournalPath))).ToHashSet();
         if (!completed.IsSubsetOf(discovered))
             throw new JobPermanentFailureException("The upload workspace no longer contains a recorded file.");
         dats.RemoveAll(input => completed.Contains((JobItemKind.Dat, input.RelativePath)));
@@ -626,6 +663,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         ImportManifest? manifest,
         UploadJob job,
         JobContext context,
+        int skippedCount,
         CancellationToken ct)
     {
         var dats = new List<IngestInput>();
@@ -661,7 +699,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             {
                 job.SetCurrentItem(input.RelativePath);
                 if (job.PhaseEnum == UploadPhase.Classifying)
-                    job.SetDiscoveredFiles(dats.Count, roms.Count);
+                    job.SetDiscoveredFiles(dats.Count, roms.Count + skippedCount);
                 await context.CheckpointAsync(ct);
                 sinceSave.Restart();
             }

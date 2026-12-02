@@ -122,6 +122,14 @@ DAT can link a retained file by checksum. For an unmatched ROM that was rejected
 check the catalog and import the original file again. **Tracked titles only**
 shows skipped ROMs separately from failed files.
 
+Re-running a copy-mode path import can reuse unchanged files and complete
+archives already stored by an earlier import. Their members appear as
+deduplicated with the reason `UnchangedSource`, and the worker leaves existing
+tracking choices in place. Changed inputs, missing stored ROMs, and files whose
+identity cannot be verified use the ordinary import path. Tracked-only imports
+always check the current tracked selection. Move and server-folder imports
+continue to process their source files.
+
 Before extraction mutates output, the journal records the retained source, chosen
 target and pre-attempt quota. A retry removes a partial target and replays the
 same archive into the same directory. Publication precedes staged-source deletion;

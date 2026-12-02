@@ -270,7 +270,7 @@ public sealed class ArchiveExtractionStep
     ///     path always binds to exactly its staged bytes. The caller journals this choice before
     ///     creation; creating the directory charges the entry budget.
     /// </summary>
-    private static string ChooseExtractionDirectory(
+    internal static string ChooseExtractionDirectory(
         string archivePath,
         string workspaceDirectory,
         HashSet<string> reservedSourcePaths)
@@ -289,7 +289,7 @@ public sealed class ArchiveExtractionStep
     }
 
     /// <summary>Source keys plus every folder above them, all '/' separated and workspace-relative.</summary>
-    private static HashSet<string> ReserveSourcePaths(IEnumerable<string> sourcePaths)
+    internal static HashSet<string> ReserveSourcePaths(IEnumerable<string> sourcePaths)
     {
         var reserved = new HashSet<string>(StringComparer.Ordinal);
         foreach (string path in sourcePaths)

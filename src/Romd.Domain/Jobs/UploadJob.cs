@@ -325,7 +325,8 @@ public sealed class UploadJob : CancellableJob
         if (outcomes.Any(item => item.JobId != Id)
             || outcomes.Select(item => (item.Kind, item.FileName)).Distinct().Count() != outcomes.Count)
             throw new InvalidOperationException("Upload outcomes must belong to this job and have unique file keys.");
-        if (PhaseEnum == UploadPhase.IngestingDats && outcomes.Any(item => item.Kind == JobItemKind.Rom))
+        if (PhaseEnum == UploadPhase.IngestingDats &&
+            outcomes.Any(item => item.Kind == JobItemKind.Rom && item.Reason != JobItemReason.UnchangedSource))
             throw new InvalidOperationException("ROM outcomes cannot precede the ROM ingestion phase.");
 
         DatsProcessed = DatsSucceeded = RomsProcessed = RomsIngested = RomsDeduplicated = RomsRejected = 0;

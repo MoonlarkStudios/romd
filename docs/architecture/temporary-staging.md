@@ -229,6 +229,20 @@ ZIP/7z support, decoder memory limits and move-source retention are described in
 [archive uploads and path imports](../features/archive-imports.md).
 No atomic provenance is invented for imports completed by older binaries.
 
+Copy-mode path imports can reuse complete prior ROM outcomes when an opened
+source has the same size, modification time, device, inode and change time on
+a supported filesystem. The worker writes a durable `Unchanged` manifest
+entry, reserves its paths against extraction, then journals its deduplicated
+outcomes under the upload execution fence while holding key-share locks on
+the referenced ROMs. It restages from the originals if any required ROM or
+admission proof is unavailable before the outcome commit. A redelivery before
+the Copying phase checkpoint verifies the outcomes against the existing
+manifest before reusing it. A skipped member still has a same-job journal
+key, so a CUE read during the same import can resolve a skipped BIN.
+
+Drain in-flight path imports before downgrading to a worker that cannot read
+the `Unchanged` manifest entry.
+
 This pool covers the application temporary-file factory, including managed
 GameCube/Wii encoder output. ASP.NET multipart buffering for form routes (uploads
 stream into their job workspace instead), accepted upload-job workspaces, archive

@@ -9,6 +9,7 @@ using Romd.Admin.Application.Ingestion.Import;
 using Romd.Contracts.Management.Models;
 using Romd.Domain.Hashing;
 using Romd.Domain.Identity;
+using Romd.Domain.Jobs;
 using Romd.Hosting.IntegrationTests.Infrastructure;
 using Romd.Infrastructure.Import;
 using Romd.Persistence;
@@ -201,12 +202,55 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         {
             File.ReadAllBytes(stagedFile).ShouldBe(stagedRomBytes);
             File.Exists(Path.Combine(sourceRoot, "game.zip")).ShouldBeTrue();
+            await AssertCopyRerunAsync(client, sourceRoot, stagedFile, archivePath, db, matches);
             return;
         }
         // The original is deleted only because its own bytes were durably stored.
         await WaitForConditionAsync(
             () => !File.Exists(stagedFile) && !File.Exists(manifestPath),
             "staged original and manifest deleted after its bytes were ingested");
+    }
+
+    private static async Task AssertCopyRerunAsync(HttpClient client, string sourceRoot, string stagedFile,
+        string archivePath, RomdDbContext db, IReadOnlyDictionary<string, ImportSourceMatch> matches)
+    {
+        async Task<Guid> RunAsync(bool allowUnidentified)
+        {
+            using var response = await client.PostAsJsonAsync("/api/upload/from-path",
+                new { path = sourceRoot, allowUnidentified });
+            response.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+            var accepted = (await response.Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
+            await TestHelpers.WaitForJobCompletionAsync(client, accepted.JobId.ToString());
+            return accepted.JobId;
+        }
+
+        Task<List<JobItemEntity>> OutcomesAsync(Guid id) => db.JobItems.AsNoTracking().Where(item => item.JobId == id).ToListAsync();
+
+        var rerun = await RunAsync(allowUnidentified: true);
+        var outcomes = await OutcomesAsync(rerun);
+        outcomes.Select(item => item.FileName).ShouldBe(
+            [Path.Combine("game", "foo.rom"), Path.Combine("game.extracted", "foo.rom")], ignoreOrder: true);
+        outcomes.Count(item => item.Reason == JobItemReason.UnchangedSource).ShouldBe(matches.Count);
+        outcomes.ShouldAllBe(item => item.Outcome == (int)JobItemOutcome.Deduplicated && item.RomFileId != null);
+        var progress = await db.Set<UploadJobEntity>().AsNoTracking().SingleAsync(job => job.Id == rerun);
+        progress.RomsDiscovered.ShouldBe(2);
+        progress.RomsDeduplicated.ShouldBe(2);
+
+        var restricted = await OutcomesAsync(await RunAsync(allowUnidentified: false));
+        restricted.Count.ShouldBe(2);
+        restricted.ShouldAllBe(item => item.Reason != JobItemReason.UnchangedSource);
+
+        var priorWrite = File.GetLastWriteTimeUtc(stagedFile);
+        byte[] rewritten = [0xC0, 0xC1, 0xC2, 0xC3];
+        await File.WriteAllBytesAsync(stagedFile, rewritten);
+        File.SetLastWriteTimeUtc(stagedFile, priorWrite);
+        var mixed = await OutcomesAsync(await RunAsync(allowUnidentified: true));
+        var archive = mixed.Single(item => item.FileName == Path.Combine("game.extracted", "foo.rom"));
+        (archive.Reason == JobItemReason.UnchangedSource).ShouldBe(matches.ContainsKey(archivePath));
+        var changed = mixed.Single(item => item.FileName == Path.Combine("game", "foo.rom"));
+        changed.Reason.ShouldNotBe(JobItemReason.UnchangedSource);
+        (await db.RomFiles.AsNoTracking().SingleAsync(row => row.Id == changed.RomFileId)).Sha1
+            .ShouldBe(Sha1.FromBytes(SHA1.HashData(rewritten)));
     }
 
     [Fact]
