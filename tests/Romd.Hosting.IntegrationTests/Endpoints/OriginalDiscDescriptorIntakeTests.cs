@@ -91,7 +91,8 @@ public sealed class OriginalDiscDescriptorIntakeTests(IntegrationTestFixture fix
         const string Layout = "FILE \"track.bin\" BINARY\n TRACK 01 MODE2/2352\n";
         await File.WriteAllBytesAsync(trackPath, track);
         await File.WriteAllTextAsync(cuePath, Layout);
-        bool supportsIndex = PathImportFiles.ReadCacheIdentity(trackPath) is not null;
+        await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
+        bool supportsIndex = PathImportFiles.ReadCacheIdentity(trackPath, TimeProvider.System) is not null;
 
         using var client = fixture.CreateAuthenticatedClient();
         async Task<Guid> CompleteAsync(HttpResponseMessage response)

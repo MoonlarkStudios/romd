@@ -147,7 +147,7 @@ public sealed class PathImportStaging(
             foreach (var file in plan.Files)
             {
                 ct.ThrowIfCancellationRequested();
-                if (IsCue(file.AbsolutePath) || PathImportFiles.ReadCacheIdentity(file.AbsolutePath) is not { } identity ||
+                if (IsCue(file.AbsolutePath) || PathImportFiles.ReadCacheIdentity(file.AbsolutePath, clock) is not { } identity ||
                     ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc, identity.Device,
                         identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true) is not { } fingerprint)
                     continue;

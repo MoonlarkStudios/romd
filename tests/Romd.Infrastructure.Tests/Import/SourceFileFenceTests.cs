@@ -194,6 +194,22 @@ public sealed class SourceFileFenceTests : IDisposable
         bool supported) => SourceFileIdentity.DarwinFilesystemSupportsImportIndex(type, changeTime).ShouldBe(supported);
 
     [Theory]
+    [InlineData(-100, false)]
+    [InlineData(0, false)]
+    [InlineData(1_999, false)]
+    [InlineData(2_000, true)]
+    [InlineData(5_000, true)]
+    public void ChangeTimeIsSettled_UsesTheAgeAtTheFirstObservation(int ageMilliseconds, bool settled)
+    {
+        // This value has a subsecond component even on a clock that stamps several writes alike.
+        const long change = 1_000_000_100;
+        var observedAt = DateTimeOffset.UnixEpoch.AddTicks(change / TimeSpan.NanosecondsPerTick).AddMilliseconds(ageMilliseconds);
+
+        SourceFileIdentity.ChangeTimeIsSettled(change, observedAt).ShouldBe(settled);
+        SourceFileIdentity.ChangeTimeIsSettled(null, observedAt).ShouldBeFalse();
+    }
+
+    [Theory]
     [InlineData("smbfs", false)]
     [InlineData("webdav", false)]
     [InlineData("macfuse", false)]
