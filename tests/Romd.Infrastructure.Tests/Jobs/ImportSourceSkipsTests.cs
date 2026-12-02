@@ -57,7 +57,7 @@ public sealed class ImportSourceSkipsTests : IDisposable
             recovered.ShouldNotBeNull().Issues.ShouldBe([issue]);
             var member = ImportSourceSkips.Members(recovered.Manifest).ShouldHaveSingleItem();
             member.RomId.ShouldBe(12);
-            member.ArchiveOutcome?.JobId.ShouldBe(previous);
+            (member.ArchiveOutcome?.JobId).ShouldBe(previous);
         }
         else
             recovered.ShouldBeNull();
