@@ -5,7 +5,9 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Ingestion.Import;
+using Romd.Application.Common.Ids;
 using Romd.Contracts.Management.Models;
 using Romd.Domain.Hashing;
 using Romd.Domain.Identity;
@@ -264,6 +266,101 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         changed.Reason.ShouldNotBe(JobItemReason.UnchangedSource);
         (await db.RomFiles.AsNoTracking().SingleAsync(row => row.Id == changed.RomFileId)).Sha1
             .ShouldBe(Sha1.FromBytes(SHA1.HashData(rewritten)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImportFromPath_ChangedRestrictedZip_ReusesOnlyStillIdentifiedLooseRom(bool replaceLooseDat)
+    {
+        string prefix = $"loose-cache-{Guid.NewGuid():N}";
+        string root = Directory.CreateDirectory(Path.Combine(fixture.ImportRootPath, prefix)).FullName;
+        string loosePath = Path.Combine(root, "loose.rom");
+        string zipPath = Path.Combine(root, "pack.zip");
+        byte[] loose = System.Text.Encoding.UTF8.GetBytes(prefix + " loose");
+        byte[] old = System.Text.Encoding.UTF8.GetBytes(prefix + " old archive member");
+        byte[] changed = System.Text.Encoding.UTF8.GetBytes(prefix + " new archive member");
+        byte[] replacement = System.Text.Encoding.UTF8.GetBytes(prefix + " replacement catalog hash");
+        await File.WriteAllBytesAsync(loosePath, loose);
+        WriteArchive(old);
+        await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
+        bool supportsIndex = PathImportFiles.ReadCacheIdentity(loosePath, TimeProvider.System) is not null;
+        if (new DriveInfo(root).DriveFormat is "apfs" or "ext4")
+            supportsIndex.ShouldBeTrue();
+
+        using var client = fixture.CreateAuthenticatedClient();
+        string looseDat = prefix + "-loose";
+        await TestHelpers.UploadDatWithPlatformAsync(client, Catalog(looseDat, ("Loose", loose)), "loose.dat", "snes");
+        await TestHelpers.UploadDatWithPlatformAsync(client, Catalog(prefix + "-zip", ("Old Zip", old), ("New Zip", changed)), "zip.dat", "snes");
+        var initial = await RunAsync();
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
+        var matches = scope.ServiceProvider.GetRequiredService<IRomCatalogMatchReader>();
+        var sha1 = Sha1.FromSpan(SHA1.HashData(loose));
+        var titleId = (await matches.ReadAsync(sha1)).TitleIds.ShouldHaveSingleItem();
+        var looseRom = (await db.JobItems.SingleAsync(item => item.JobId == initial && item.FileName == "loose.rom"))
+            .RomFileId.ShouldNotBeNull();
+        (await db.TrackedTitles.AnyAsync(tracked => tracked.TitleId == titleId)).ShouldBeTrue();
+        using var untrack = await client.PutAsJsonAsync($"/api/titles/{IdCoder.Encode(titleId)}/tracking", new { tracked = false });
+        untrack.IsSuccessStatusCode.ShouldBeTrue(await untrack.Content.ReadAsStringAsync());
+
+        if (replaceLooseDat)
+        {
+            string datId = await TestHelpers.GetDatIdByNameAsync(client, looseDat);
+            string document = Catalog(looseDat, ("Loose", replacement));
+            using var previewContent = TestHelpers.CreateMultipartContent(document, "replacement.dat");
+            using var preview = await client.PostAsync($"/api/dats/{datId}/replacements/preview", previewContent);
+            preview.StatusCode.ShouldBe(HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
+            using var digests = JsonDocument.Parse(await preview.Content.ReadAsStringAsync());
+            using var form = TestHelpers.CreateMultipartContent(document, "replacement.dat");
+            form.Add(new StringContent(digests.RootElement.GetProperty("activeSha256").GetString()!), "activeSha256");
+            form.Add(new StringContent(digests.RootElement.GetProperty("candidateSha256").GetString()!), "candidateSha256");
+            using var accepted = await client.PostAsync($"/api/dats/{datId}/replacements", form);
+            accepted.StatusCode.ShouldBe(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+            var reference = (await accepted.Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
+            await TestHelpers.WaitForJobCompletionAsync(client, reference.JobId.ToString());
+            (await matches.ReadAsync(sha1)).HasCatalogMatch.ShouldBeFalse();
+        }
+
+        File.Delete(zipPath);
+        WriteArchive(changed);
+        var rerun = await RunAsync();
+        var row = await db.Set<UploadJobEntity>().SingleAsync(job => job.Id == rerun);
+        row.Phase.ShouldBe("Completed");
+        row.RomsIngested.ShouldBe(1);
+        var outcomes = await db.JobItems.Where(item => item.JobId == rerun).ToDictionaryAsync(item => item.FileName);
+        outcomes.Count.ShouldBe(2);
+        outcomes["loose.rom"].RomFileId.ShouldBe(looseRom);
+        outcomes["loose.rom"].Reason.ShouldBe(supportsIndex && !replaceLooseDat ? JobItemReason.UnchangedSource : null);
+        outcomes[Path.Combine("pack", "member.rom")].Outcome.ShouldBe((int)JobItemOutcome.Ingested);
+        (await db.TrackedTitles.AnyAsync(tracked => tracked.TitleId == titleId)).ShouldBe(!supportsIndex && !replaceLooseDat);
+
+        async Task<Guid> RunAsync()
+        {
+            using var response = await client.PostAsJsonAsync("/api/upload/from-path", new { path = root });
+            response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+            var accepted = (await response.Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
+            await TestHelpers.WaitForJobCompletionAsync(client, accepted.JobId.ToString());
+            return accepted.JobId;
+        }
+
+        void WriteArchive(byte[] bytes)
+        {
+            using var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create);
+            using var file = zip.CreateEntry("member.rom").Open();
+            file.Write(bytes);
+        }
+
+        string Catalog(string name, params (string Label, byte[] Bytes)[] entries)
+        {
+            var games = entries.Select(entry => $"""
+                <game name="{prefix} {entry.Label} (USA)">
+                  <rom name="member.rom" size="{entry.Bytes.Length}" crc="{System.IO.Hashing.Crc32.HashToUInt32(entry.Bytes):x8}"
+                       md5="{Convert.ToHexStringLower(MD5.HashData(entry.Bytes))}" sha1="{Convert.ToHexStringLower(SHA1.HashData(entry.Bytes))}"/>
+                </game>
+                """);
+            return $"<datafile><header><name>{name}</name><description>{name}</description></header>{string.Concat(games)}</datafile>";
+        }
     }
 
     [Fact]

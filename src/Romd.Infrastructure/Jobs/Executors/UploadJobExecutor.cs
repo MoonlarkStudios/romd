@@ -117,7 +117,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                         retryWithoutCache = !await _sourceSkips.TryRecordUnchangedOutcomesAsync(job, manifest, allowCachedUnidentified, token);
                     }
                     if (retryWithoutCache)
-                        staged = await _staging.StageAsync(job, workDirectory, OnFileAsync, token);
+                        staged = await _staging.StageAsync(job, workDirectory, OnFileAsync, token,
+                            useSourceIndex, deferLooseMatches: true);
                 }, async token =>
                 {
                     await copyGate.WaitAsync(token);
@@ -252,6 +253,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         // Copy-mode path imports read non-archive files in place; the manifest names and classifies them.
         var sourceManifest = await ImportManifest.ReadAsync(ImportManifest.PathForWorkspace(workDirectory), ct);
         var skipped = ImportSourceSkips.Members(sourceManifest);
+        bool canReuseSources = CanReuseImportSources(job) && sourceManifest?.ShouldIndex(job) == true;
         var (dats, roms, unsupportedArchives) = await ClassifyFilesAsync(workDirectory, sourceManifest, job, context, skipped.Count, ct);
         if (job.PhaseEnum == UploadPhase.Classifying)
         {
@@ -280,7 +282,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         }
         if (outcomes.Count > job.DatsProcessed + job.RomsProcessed)
             context.ReportUploadProgress(); // Recover a committed outcome whose aggregate checkpoint was lost.
-        ImportSourceSkips.AssertOutcomes(skipped, outcomes);
+        ImportSourceSkips.AssertOutcomes(skipped, outcomes,
+            canReuseSources && job.PhaseEnum == UploadPhase.IngestingRoms ? sourceManifest : null);
         if (job.PhaseEnum == UploadPhase.Classifying && skipped.Count > 0)
             job.BeginDatIngestion();
         if (job.PhaseEnum is UploadPhase.IngestingDats or UploadPhase.IngestingRoms)
@@ -335,7 +338,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 }
                 matchedPlatformIds.UnionWith(await ProcessRomsAsync(
                     job, roms, job.MaxParallelRoms, allowUnidentified, context, sink, unsupportedArchives,
-                    skipped.Count > 0 && CanReuseImportSources(job) && sourceManifest?.ShouldIndex(job) == true));
+                    canReuseSources, canReuseSources && (skipped.Count > 0 ||
+                        outcomes.Any(outcome => outcome.Reason == JobItemReason.UnchangedSource))));
             }
             catch (Exception ex) when (IngestionFailure.RequiresDeferral(ex))
             {
@@ -544,6 +548,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         JobContext context,
         JobItemSink sink,
         HashSet<string> unsupportedArchives,
+        bool canReuseSources,
         bool reuseDescriptors)
     {
         var ct = context.CancellationToken;
@@ -551,6 +556,27 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         {
             job.BeginRomIngestion();
             await context.CheckpointAsync(ct);
+        }
+
+        var candidates = roms.Where(input => canReuseSources && input.DeferredRomId.HasValue && !unsupportedArchives.Contains(input.Path))
+            .Select(input => new ImportSourceSkips.DeferredMember(
+                input.Path, input.RelativePath, input.DeferredRomId!.Value, input.Source!.Staged)).ToArray();
+        if (candidates.Length > 0)
+        {
+            IReadOnlyList<JobItem> deferred = [];
+            await WithHeartbeatAsync(async token =>
+            {
+                deferred = await _sourceSkips.RecordDeferredLooseOutcomesAsync(job, candidates, allowUnidentified, token);
+            }, context.CheckpointAsync, ct);
+            if (deferred.Count > 0)
+            {
+                foreach (var outcome in deferred)
+                    job.RecordRomResult(RomIngestOutcome.Deduplicated, outcome.CreatedAt);
+                context.ReportUploadProgress();
+                var reusedPaths = deferred.Select(outcome => outcome.FileName).ToHashSet(StringComparer.Ordinal);
+                roms.RemoveAll(input => reusedPaths.Contains(input.RelativePath));
+                reuseDescriptors = true;
+            }
         }
 
         using var semaphore = new SemaphoreSlim(maxParallelRoms);
@@ -741,7 +767,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 throw new JobPermanentFailureException("An import manifest source entry has no recorded identity or classification.");
             yield return new IngestInput(manifest.SourcePathOf(entry),
                 entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar),
-                new SourceFileFence(root, identity) { StagedRoot = manifest.StagedRoot }, classification);
+                new SourceFileFence(root, identity) { StagedRoot = manifest.StagedRoot }, classification, entry.DeferredRomId);
         }
     }
 
@@ -797,5 +823,5 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
     ///     classification when read in place.
     /// </summary>
     private sealed record IngestInput(
-        string Path, string RelativePath, SourceFileFence? Source, FileType? StagedClassification = null);
+        string Path, string RelativePath, SourceFileFence? Source, FileType? StagedClassification = null, int? DeferredRomId = null);
 }

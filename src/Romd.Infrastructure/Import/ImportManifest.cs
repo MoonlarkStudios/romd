@@ -50,6 +50,10 @@ public sealed record ImportManifestEntry(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? UnchangedArchiveJobId { get; init; }
 
+    /// <summary>A loose ROM candidate to recheck after the DAT phase, leaving the source available on a miss.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? DeferredRomId { get; init; }
+
     /// <summary>
     ///     Where ingestion reads this entry. A version 2 entry has no kind and deserializes as
     ///     <see cref="ImportManifestEntryKind.Workspace" />, the copy every version 2 import made.
