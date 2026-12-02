@@ -195,8 +195,8 @@ public sealed record ImportManifest(
             });
         }
 
-        // The previous manifest remains valid if publication is interrupted. In that case
-        // extraction redelivery restores the same archive roots and reconstructs the proof.
+        // Move cleanup can recover its roots from the extraction journal. A copy import uses these
+        // members for recording only in the worker delivery that completed their extraction.
         await WriteCheckpointAsync(path, this with { Entries = entries }, ct);
     }
 

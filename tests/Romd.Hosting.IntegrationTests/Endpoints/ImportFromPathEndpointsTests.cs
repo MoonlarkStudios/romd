@@ -163,7 +163,7 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
             using var source = SourceFileIdentity.OpenRegularFile(path);
             var identity = SourceFileIdentity.Of(source.SafeFileHandle);
             var fingerprint = ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc, identity.Device,
-                identity.Inode, identity.ChangeTimeNanoseconds, SourceFileIdentity.SupportsImportIndex(source.SafeFileHandle));
+                identity.Inode, identity.ChangeTimeNanoseconds, SourceFileIdentity.SupportsImportIndex(source.SafeFileHandle, identity));
             return fingerprint is null ? null : new ImportSourceProbe(path, fingerprint);
         }).OfType<ImportSourceProbe>().ToArray();
 
@@ -181,19 +181,27 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         var archiveSha1 = Sha1.FromBytes(SHA1.HashData(archiveRomBytes));
         await using var scope = fixture.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
-        var storedHashes = await db.Set<RomFileEntity>().AsNoTracking().Select(r => r.Sha1).ToListAsync();
-        storedHashes.ShouldContain(stagedSha1);
-        storedHashes.ShouldContain(archiveSha1);
-        (await db.Set<JobItemEntity>().AsNoTracking().Where(item => item.JobId == accepted.JobId)
-                .Select(item => item.FileName).ToListAsync())
-            .ShouldBe([Path.Combine("game", "foo.rom"), Path.Combine("game.extracted", "foo.rom")], ignoreOrder: true);
+        var stored = await db.Set<RomFileEntity>().AsNoTracking()
+            .Where(rom => rom.Sha1 == stagedSha1 || rom.Sha1 == archiveSha1)
+            .ToDictionaryAsync(rom => rom.Sha1, rom => rom.Id);
+        var outcomes = await db.Set<JobItemEntity>().AsNoTracking().Where(item => item.JobId == accepted.JobId)
+            .ToDictionaryAsync(item => item.FileName, item => item.RomFileId);
+        outcomes.Count.ShouldBe(2);
+        outcomes[Path.Combine("game", "foo.rom")].ShouldBe(stored[stagedSha1]);
+        outcomes[Path.Combine("game.extracted", "foo.rom")].ShouldBe(stored[archiveSha1]);
+        int indexRows = await db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM romd."ImportSourceEntries" WHERE "JobId" = {accepted.JobId}
+            """).SingleAsync();
+        indexRows.ShouldBe(move ? 0 : probes.Length);
         var matches = await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>().FindUnchangedAsync(probes, default);
         matches.Keys.ShouldBe(move ? [] : probes.Select(probe => probe.AbsolutePath), ignoreOrder: true);
         foreach (var match in matches)
         {
             match.Value.JobId.ShouldBe(accepted.JobId);
             match.Value.TrackingApplied.ShouldBeTrue();
-            match.Value.Members.ShouldHaveSingleItem().MemberPath.ShouldBe(match.Key == archivePath ? "foo.rom" : string.Empty);
+            bool archive = match.Key == archivePath;
+            match.Value.Members.ShouldHaveSingleItem().ShouldBe(
+                new ImportSourceMember(archive ? "foo.rom" : string.Empty, stored[archive ? archiveSha1 : stagedSha1]));
         }
 
         string manifestPath = Path.Combine(
