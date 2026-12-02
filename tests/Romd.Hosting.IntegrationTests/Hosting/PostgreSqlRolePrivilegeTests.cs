@@ -70,6 +70,132 @@ public sealed class PostgreSqlRolePrivilegeTests
         await AssertWorkerAndAdminCanAssessEnrichmentAsync(postgres);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FingerprintCache_AdminMutatesInputs_OnlyWorkerCanRefresh(bool restored)
+    {
+        await using var postgres = await RomdPostgreSqlContainer.StartWithRomdRolesAsync();
+        await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
+        if (restored)
+        {
+            await using var schema = RuntimeContext(postgres.ProvisionerConnectionString);
+            var history = (await schema.Database.GetAppliedMigrationsAsync()).ToArray();
+            (await schema.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
+            // pg_restore --no-privileges creates these objects using romd_owner's default ACLs.
+            await ExecuteAsync(postgres.ProvisionerConnectionString, """
+                GRANT SELECT, INSERT, UPDATE, DELETE
+                    ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
+                       romd."FreshTitleIdentityFingerprints" TO romd_admin, romd_worker;
+                GRANT EXECUTE ON FUNCTION romd.title_identity_try_lock_refresh() TO PUBLIC;
+
+                -- A repeat provision also replaces stray object and column grants.
+                GRANT UPDATE ("Fingerprint") ON romd."TitleIdentityFingerprints" TO romd_consumer;
+                GRANT UPDATE ("Fingerprint") ON romd."FreshTitleIdentityFingerprints" TO PUBLIC;
+                GRANT UPDATE ("WriterXid") ON romd."TitleIdentityFingerprintInvalidations" TO romd_admin;
+                GRANT EXECUTE ON FUNCTION romd.title_identity_try_lock_refresh() TO romd_admin, romd_consumer;
+                """);
+            Convert.ToBoolean(await ScalarAsync(postgres.AdminConnectionString, """
+                SELECT has_table_privilege('romd."TitleIdentityFingerprints"', 'UPDATE')
+                    AND has_function_privilege('romd.title_identity_try_lock_refresh()', 'EXECUTE')
+                """)).ShouldBeTrue();
+            Convert.ToBoolean(await ScalarAsync(postgres.ConsumerConnectionString, """
+                SELECT has_column_privilege('romd."TitleIdentityFingerprints"', 'Fingerprint', 'UPDATE')
+                """)).ShouldBeTrue();
+
+            await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
+
+            (await schema.Database.GetAppliedMigrationsAsync()).ShouldBe(history);
+            await AssertApplicationSchemaVersionReadableByEveryRuntimeRoleAsync(postgres);
+        }
+        await using var admin = RuntimeContext(postgres.AdminConnectionString);
+        var platform = new PlatformEntity { Name = "Fingerprint probe", ShortName = "fingerprint-probe" };
+        admin.Platforms.Add(platform);
+        await admin.SaveChangesAsync();
+        var title = new TitleEntity
+        {
+            PlatformId = platform.Id,
+            Name = "Fingerprint probe",
+            NormalizedName = "fingerprint probe",
+            EnrichmentStatus = "None",
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        admin.Titles.Add(title);
+        await admin.SaveChangesAsync();
+
+        const string cache = """romd."TitleIdentityFingerprints" """;
+        const string invalidations = """romd."TitleIdentityFingerprintInvalidations" """;
+        const string fresh = """romd."FreshTitleIdentityFingerprints" """;
+        const string refreshLock = "SELECT romd.title_identity_try_lock_refresh()";
+        foreach (string reader in new[] { postgres.AdminConnectionString, postgres.ConsumerConnectionString })
+        {
+            await AssertDeniedAsync(reader, $"""UPDATE {cache} SET "Fingerprint" = 'forged'""");
+            await AssertDeniedAsync(reader, $"""
+                INSERT INTO {cache} ("TitleId", "PolicyVersion", "Fingerprint", "HasDatMatches")
+                VALUES ({title.Id}, 'forged', 'forged', false)
+                """);
+            await AssertDeniedAsync(reader, $"DELETE FROM {cache}");
+            await AssertDeniedAsync(reader, $"DELETE FROM {invalidations}");
+            await AssertDeniedAsync(reader, $"""UPDATE {invalidations} SET "WriterXid" = pg_current_xact_id()""");
+            await AssertDeniedAsync(reader, $"""UPDATE {fresh} SET "Fingerprint" = 'forged'""");
+            await AssertDeniedAsync(reader, refreshLock);
+        }
+        await AssertDeniedAsync(postgres.ConsumerConnectionString, $"""
+            INSERT INTO {invalidations} ("TitleId", "WriterXid") VALUES ({title.Id}, pg_current_xact_id())
+            """);
+        await AssertDeniedAsync(postgres.ConsumerConnectionString, $"""
+            INSERT INTO {cache} ("TitleId") VALUES ({title.Id})
+            """);
+
+        await AssertDeniedAsync(postgres.WorkerConnectionString, $"DELETE FROM {cache}");
+        await AssertDeniedAsync(postgres.WorkerConnectionString, $"""UPDATE {cache} SET "TitleId" = "TitleId" """);
+        await AssertDeniedAsync(postgres.WorkerConnectionString, $"""
+            INSERT INTO {cache} ("TitleId", "PolicyVersion", "Fingerprint", "HasDatMatches")
+            VALUES ({title.Id}, 'forged', 'forged', false)
+            """);
+        await using var worker = RuntimeContext(postgres.WorkerConnectionString);
+        string consumer = postgres.ConsumerConnectionString;
+        string fingerprintSql = $"SELECT romd.provider_identity_fingerprint({title.Id}, 'role-test')";
+        string original = Convert.ToString(await ScalarAsync(consumer, fingerprintSql)).ShouldNotBeNull();
+        await RefreshAsync(worker, title.Id);
+        Convert.ToString(await ScalarAsync(consumer, $"""SELECT "Fingerprint" FROM {fresh}""")).ShouldBe(original);
+
+        await admin.Titles.Where(value => value.Id == title.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(value => value.Name, "Renamed fingerprint probe"));
+        Convert.ToInt32(await ScalarAsync(consumer, $"SELECT count(*) FROM {invalidations}")).ShouldBe(1);
+        Convert.ToInt32(await ScalarAsync(consumer, $"SELECT count(*) FROM {fresh}")).ShouldBe(0);
+        string updated = Convert.ToString(await ScalarAsync(consumer, fingerprintSql)).ShouldNotBeNull();
+        updated.ShouldNotBe(original);
+        await RefreshAsync(worker, title.Id);
+        Convert.ToInt32(await ScalarAsync(consumer, $"SELECT count(*) FROM {invalidations}")).ShouldBe(0);
+        Convert.ToString(await ScalarAsync(consumer, $"""SELECT "Fingerprint" FROM {fresh}""")).ShouldBe(updated);
+
+        (await admin.Titles.Where(value => value.Id == title.Id).ExecuteDeleteAsync()).ShouldBe(1);
+        Convert.ToInt32(await ScalarAsync(consumer, $"SELECT count(*) FROM {cache}")).ShouldBe(0);
+        await using var systemDelete = await admin.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        (await admin.Platforms.Where(value => value.Id == platform.Id).ExecuteDeleteAsync()).ShouldBe(1);
+        await systemDelete.CommitAsync();
+
+        static async Task RefreshAsync(RomdDbContext db, int titleId)
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            (await db.Database.SqlQuery<bool>($"""SELECT romd.title_identity_try_lock_refresh() AS "Value" """).SingleAsync())
+                .ShouldBeTrue();
+            (await db.Database.SqlQuery<int>($"""
+                SELECT "TitleId" AS "Value" FROM romd."TitleIdentityFingerprints"
+                WHERE "TitleId" = {titleId} FOR UPDATE SKIP LOCKED
+                """).SingleAsync()).ShouldBe(titleId);
+            await db.Database.ExecuteSqlAsync($"""
+                UPDATE romd."TitleIdentityFingerprints" stored
+                SET "PolicyVersion" = 'role-test', "Fingerprint" = live."Fingerprint", "HasDatMatches" = live."HasDatMatches"
+                FROM romd.provider_identity_fingerprints_live(ARRAY[{titleId}], 'role-test') live
+                WHERE live."TitleId" = stored."TitleId";
+                DELETE FROM romd."TitleIdentityFingerprintInvalidations" WHERE "TitleId" = {titleId}
+                """);
+            await transaction.CommitAsync();
+        }
+    }
+
     [Fact]
     public async Task DiscReference_WorkerRetainsExactRawBody_ReferenceFactsRemainImmutable()
     {
