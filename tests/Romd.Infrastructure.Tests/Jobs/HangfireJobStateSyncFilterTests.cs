@@ -111,6 +111,41 @@ public sealed class HangfireJobStateSyncFilterTests : IDisposable
         payload.ShouldBeOfType<Romd.Contracts.Management.Models.UploadJob>().DatsSucceeded.ShouldBe(committedFile ? 1 : 0);
     }
 
+    [Fact]
+    public void OnStateApplied_ExtractionFailsAfterCopying_PersistsEarlyArchiveOutcomeAndErrors()
+    {
+        var job = UploadJob.Create("mixed/", FixedNow);
+        job.SetImportSource("/source/mixed", move: false);
+        job.Start("hangfire-1", FixedNow);
+        job.BeginExtraction([new JobError("unavailable", "Copy issue", FixedNow)]);
+        using (var db = CreateDb())
+        {
+            db.Add(UploadJobEntity.FromDomain(job));
+            db.JobItems.Add(JobItemEntity.FromDomain(JobItem.ForRom(job.Id, "archive/track.bin", 12,
+                RomIngestOutcome.Deduplicated, 42, null, null, null, FixedNow,
+                reason: JobItemReason.UnchangedSource).WithUploadIdentity()));
+            db.SaveChanges();
+        }
+
+        using var provider = CreateServiceProvider();
+        new HangfireJobStateSyncFilter(provider.GetRequiredService<IServiceScopeFactory>(), new ManualTimeProvider(FixedNow),
+                NullLogger<HangfireJobStateSyncFilter>.Instance)
+            .OnStateApplied(CreateApplyStateContext(job.Id, new FailedState(new IOException("Extraction failed"))),
+                Substitute.For<IWriteOnlyTransaction>());
+
+        using var assertDb = CreateDb();
+        var receipt = assertDb.Set<UploadJobEntity>().Single();
+        receipt.Phase.ShouldBe("Failed");
+        receipt.RomsDiscovered.ShouldBe(1);
+        receipt.RomsProcessed.ShouldBe(1);
+        receipt.RomsDeduplicated.ShouldBe(1);
+        receipt.GetErrors().Select(error => error.Message).ShouldBe(["Copy issue", "Extraction failed"]);
+        var update = assertDb.AdminRealtimeOutboxEvents.Single();
+        var payload = AdminRealtimePayloadSerializer.Deserialize<Romd.Contracts.Management.Models.Job>(update.PayloadJson)
+            .ShouldBeOfType<Romd.Contracts.Management.Models.UploadJob>();
+        payload.RomsDeduplicated.ShouldBe(1);
+    }
+
     [Theory]
     [InlineData("Artwork", "Artwork")]
     [InlineData("Enrich", "Enrich")]

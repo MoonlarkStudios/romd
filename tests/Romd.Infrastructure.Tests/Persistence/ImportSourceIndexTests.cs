@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql;
 using Romd.Admin.Application.Ingestion.Import;
+using Romd.Domain.Jobs;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Repositories;
@@ -55,6 +56,118 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         var pack = await db.Set<ImportSourceEntryEntity>().SingleAsync(entry => entry.RelativePath == "imports/pack.zip");
         pack.MemberCount.ShouldBe(3);
         pack.PathKey.ShouldBe(ImportSourcePathKey.Of("/imports/pack.zip").Value);
+    }
+
+    [Fact]
+    public async Task ReadArchiveOutcomeSizesStagedAsync_UsesUnambiguousPhysicalEvidenceAndLiteralMemberSuffixes()
+    {
+        await using var db = _database.CreateContext();
+        await SeedRomsAsync(db, 1);
+        var job = UploadJob.Create("sizes.zip", DateTimeOffset.UtcNow);
+        db.Add(UploadJobEntity.FromDomain(job));
+        await db.SaveChangesAsync();
+
+        JobItemEntity Outcome(string root, string member, int size, JobItemReason? reason = null) =>
+            JobItemEntity.FromDomain(JobItem.ForRom(job.Id, Path.Combine(root, member.Replace('/', Path.DirectorySeparatorChar)),
+                size, RomIngestOutcome.Deduplicated, 1, [], null, null, DateTimeOffset.UtcNow, reason: reason).WithUploadIdentity());
+        db.JobItems.AddRange(
+            Outcome("first", "sub/a%_.bin", 42),
+            Outcome("second", "sub/a%_.bin", 42),
+            Outcome("third", "sub/aZZ.bin", 77),
+            Outcome("fourth", "notsub/a%_.bin", 88),
+            Outcome("first", "ambiguous.bin", 42),
+            Outcome("second", "ambiguous.bin", 43),
+            Outcome("first", "cache-only.bin", 43, JobItemReason.UnchangedSource));
+        await db.SaveChangesAsync();
+
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var expected = new ImportSourceArchiveOutcome(job.Id, 1, "sub/a%_.bin");
+        var results = await new ImportSourceIndex(db).ReadArchiveOutcomeSizesStagedAsync(
+            [expected, new(job.Id, 1, "ambiguous.bin"), new(job.Id, 1, "cache-only.bin"),
+            new(job.Id, 1, "missing.bin"), new(SecondJob, 1, expected.MemberPath)], default);
+
+        results.ShouldHaveSingleItem().ShouldBe(new KeyValuePair<ImportSourceArchiveOutcome, long>(expected, 42L));
+        (await db.RomFiles.SingleAsync(rom => rom.Id == 1)).ContentSize.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData(5_000, false)]
+    [InlineData(50_000, false)]
+    [InlineData(50_000, true)]
+    public async Task ReadArchiveOutcomeSizesStagedAsync_ArchivePathsFromSameJob_ReadsItsHistoryOnce(int memberCount, bool distinctRoms)
+    {
+        var commands = new CommandLog();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(commands)));
+        int romCount = distinctRoms ? memberCount : 1;
+        await SeedRomsAsync(db, romCount);
+        var job = UploadJob.Create("repeated.zip", DateTimeOffset.UtcNow);
+        db.Add(UploadJobEntity.FromDomain(job));
+        await db.SaveChangesAsync();
+        string root = Path.Combine("original", "sub") + Path.DirectorySeparatorChar;
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO romd."JobItems"
+                ("Id", "JobId", "Kind", "FileName", "SizeBytes", "Outcome", "RomFileId", "MatchedTitleIdsJson", "CreatedAt")
+            SELECT gen_random_uuid(), {job.Id}, {(int)JobItemKind.Rom}, {root} || index || '.bin', index,
+                {(int)JobItemOutcome.Ingested}, CASE WHEN {distinctRoms} THEN index ELSE 1 END,
+                '[]', {DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}
+            FROM generate_series(1, {memberCount}) AS index
+            """);
+        var members = Enumerable.Range(1, memberCount)
+            .Select(index => new ImportSourceArchiveOutcome(job.Id, distinctRoms ? index : 1, $"sub/{index}.bin")).ToArray();
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+
+        var sizes = await new ImportSourceIndex(db).ReadArchiveOutcomeSizesStagedAsync(members, default);
+
+        output.WriteLine($"{memberCount} paths for {romCount} prior ROMs: {timer.Elapsed.TotalMilliseconds:F1} ms");
+        sizes.Count.ShouldBe(memberCount);
+        for (int index = 0; index < members.Length; index++)
+            sizes[members[index]].ShouldBe(index + 1);
+        var query = commands.HistoricalOutcomeReads.ShouldHaveSingleItem();
+        var jobArrays = query.Parameters.Select(parameter => parameter.Value).OfType<Guid[]>().ToArray();
+        jobArrays.Select(jobs => jobs.Length).Order().ShouldBe([1, romCount]);
+        jobArrays.SelectMany(jobs => jobs).Distinct().ShouldBe([job.Id]);
+        query.Parameters.Select(parameter => parameter.Value).OfType<int[]>().ShouldHaveSingleItem().Order()
+            .ShouldBe(Enumerable.Range(1, romCount));
+    }
+
+    [Fact]
+    public async Task ReadPriorTrackedTitlesStagedAsync_OnlyOrdinarySuccessfulOutcomesProveTheCoveredTitles()
+    {
+        var commands = new CommandLog();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(commands)));
+        await SeedRomsAsync(db, 2);
+        var job = UploadJob.Create("first import", DateTimeOffset.UtcNow);
+        db.Add(UploadJobEntity.FromDomain(job));
+        await db.SaveChangesAsync();
+
+        JobItemEntity Outcome(string path, int romId, int[] titles, RomIngestOutcome result = RomIngestOutcome.Deduplicated,
+            bool archiveOnly = false, JobItemReason? reason = null) =>
+            JobItemEntity.FromDomain(JobItem.ForRom(job.Id, path, 10, result, romId, titles, null, null,
+                DateTimeOffset.UtcNow, archiveOnly, reason).WithUploadIdentity());
+        var badJson = Outcome("bad-json.rom", 1, [99]);
+        badJson.MatchedTitleIdsJson = "{";
+        db.JobItems.AddRange(
+            Outcome("good.rom", 1, [4], RomIngestOutcome.Ingested),
+            Outcome("second-good.rom", 1, [4, 5]),
+            Outcome("unmatched.rom", 2, [], reason: JobItemReason.KeptWithoutMatch),
+            Outcome("archived.rom", 1, [6], archiveOnly: true),
+            Outcome("reused.rom", 1, [7], reason: JobItemReason.UnchangedSource),
+            Outcome("failed.rom", 1, [8], RomIngestOutcome.Failed),
+            badJson);
+        await db.SaveChangesAsync();
+
+        var proven = new ImportSourcePriorRom(job.Id, 1);
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var results = await new ImportSourceIndex(db).ReadPriorTrackedTitlesStagedAsync(
+            [proven, new(job.Id, 2), new(SecondJob, 1), proven], default);
+
+        var unmatched = new ImportSourcePriorRom(job.Id, 2);
+        results.Keys.ShouldBe([proven, unmatched], ignoreOrder: true);
+        results[proven].Order().ShouldBe([4, 5]);
+        results[unmatched].ShouldBeEmpty();
+        var query = commands.HistoricalOutcomeReads.ShouldHaveSingleItem();
+        query.Parameters.Select(parameter => parameter.Value).OfType<int[]>().ShouldHaveSingleItem().Order().ShouldBe([1, 1, 2]);
     }
 
     [Theory]
@@ -281,6 +394,26 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
 
         var match = (await index.FindUnchangedAsync([new("/imports/pack.zip", fingerprint)], default))["/imports/pack.zip"];
         ShouldBe(match, members.Select(member => new ImportSourceMember(member.Path, member.RomId)).ToArray(), carried, SecondJob);
+    }
+
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("time", false)]
+    [InlineData("rom", false)]
+    public async Task RecordAsync_RestrictedLooseReplay_RetainsTheOrdinaryJobOnlyForAnExactMatch(string change, bool carried)
+    {
+        await using var db = _database.CreateContext();
+        await SeedRomsAsync(db, 2);
+        var index = new ImportSourceIndex(db);
+        var original = Loose("loose.sfc", Recorded, 1);
+        await index.RecordAsync(FirstJob, [original], default);
+        var observed = change == "time" ? Fingerprint(changeTime: Recorded.ChangeTimeNanoseconds + 1) : Recorded;
+        int currentRom = change == "rom" ? 2 : 1;
+
+        await index.RecordAsync(SecondJob, [Loose("loose.sfc", observed, currentRom) with { TrackingApplied = false }], default);
+
+        var match = (await index.FindUnchangedAsync([new(original.AbsolutePath, observed)], default))[original.AbsolutePath];
+        ShouldBe(match, [ImportSourceMember.LooseFile(currentRom)], carried, carried ? FirstJob : SecondJob);
     }
 
     [Theory]
@@ -517,8 +650,58 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FindUnchangedAsync_ChangedOrOversizedArchive_DoesNotScanItsMembership(bool exceedsBudget)
+    {
+        var commands = new CommandLog();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(commands)));
+        await SeedRomsAsync(db, 1);
+        var index = new ImportSourceIndex(db);
+        int memberCount = exceedsBudget ? 100_001 : 20_000;
+        var members = Enumerable.Range(1, memberCount).Select(number => new ImportSourceMember($"game-{number}.sfc", 1)).ToArray();
+        await index.RecordAsync(FirstJob, [new("/imports/pack.zip", "pack.zip", Recorded, members, true)], default);
+
+        var probe = exceedsBudget ? Recorded : Fingerprint(inode: 9002);
+        (await index.FindUnchangedAsync([new("/imports/pack.zip", probe)], default)).ShouldBeEmpty();
+
+        var lookup = commands.Lookups.ShouldHaveSingleItem();
+        await using var connection = new NpgsqlConnection(_database.ConnectionString);
+        await connection.OpenAsync();
+        await using var explain = new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + lookup.Sql, connection);
+        explain.Parameters.AddRange(lookup.Parameters);
+        using var plan = JsonDocument.Parse((await explain.ExecuteScalarAsync()).ShouldBeOfType<string>());
+        var scans = Plans(plan.RootElement[0].GetProperty("Plan"))
+            .Where(node => node.TryGetProperty("Relation Name", out var name) && name.GetString() == "ImportSourceEntryRoms").ToArray();
+        scans.ShouldNotBeEmpty();
+        scans.ShouldAllBe(scan => scan.GetProperty("Actual Loops").GetInt32() == 0);
+    }
+
     [Fact]
-    public async Task Schema_BothTables_HaveOnlyRequiredColumnsTheCascadeIndexAndNoReferenceToFiles()
+    public async Task LockLiveRomsStagedAsync_RomDeletedBetweenLookupAndJournal_OmitsItWithoutWaiting()
+    {
+        await using var db = _database.CreateContext();
+        await SeedRomsAsync(db, 2);
+        var index = new ImportSourceIndex(db);
+        await index.RecordAsync(FirstJob, [Loose("game.sfc", Recorded, 1)], default);
+        (await index.FindUnchangedAsync([new("/imports/game.sfc", Recorded)], default)).Count.ShouldBe(1);
+
+        await using var deleter = _database.CreateContext();
+        await using var deletion = await deleter.Database.BeginTransactionAsync();
+        await deleter.RomFiles.Where(rom => rom.Id == 1).ExecuteDeleteAsync();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using (await db.Database.BeginTransactionAsync(deadline.Token))
+        {
+            var locked = await index.LockLiveRomsStagedAsync([1, 2], deadline.Token);
+            locked.Select(rom => rom.Id).ShouldBe([2]);
+        }
+        await deletion.CommitAsync();
+        (await index.FindUnchangedAsync([new("/imports/game.sfc", Recorded)], default)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Schema_BothTables_HaveExpectedColumnsTheCascadeIndexAndNoReferenceToFiles()
     {
         await using var db = _database.CreateContext();
 
@@ -533,10 +716,10 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             "ImportSourceEntryRoms.MemberIndex", "ImportSourceEntryRoms.MemberPath", "ImportSourceEntryRoms.PathKey",
             "ImportSourceEntryRoms.RomId"
         ]);
-        (await db.Database.SqlQueryRaw<int>("""
-            SELECT count(*)::int AS "Value" FROM information_schema.columns
+        (await db.Database.SqlQueryRaw<string>("""
+            SELECT table_name || '.' || column_name || ' ' || udt_name AS "Value" FROM information_schema.columns
             WHERE table_schema = 'romd' AND table_name LIKE 'ImportSource%' AND is_nullable <> 'NO'
-            """).SingleAsync()).ShouldBe(0);
+            """).ToArrayAsync()).ShouldBe(["ImportSourceEntries.TrackingTitleIds _int4"]);
         (await db.Database.SqlQueryRaw<string>("""
             SELECT indexdef AS "Value" FROM pg_indexes WHERE schemaname = 'romd' AND tablename LIKE 'ImportSource%' ORDER BY indexname
             """).ToArrayAsync()).ShouldBe(
@@ -555,6 +738,45 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             ORDER BY 1
             """).ToArrayAsync()).ShouldBe(
             ["ImportSourceEntryRoms -> ImportSourceEntries c", "ImportSourceEntryRoms -> Roms c"]);
+    }
+
+    [Fact]
+    public async Task MigrateAndRecord_LegacyLooseCoverageCarriesOnlyAcrossTheExactRetainedSource()
+    {
+        await using var db = _database.CreateContext();
+        await SeedRomsAsync(db, 2);
+        var job = UploadJob.Create("legacy", DateTimeOffset.UtcNow);
+        db.Add(UploadJobEntity.FromDomain(job));
+        await db.SaveChangesAsync();
+        db.JobItems.Add(JobItemEntity.FromDomain(JobItem.ForRom(job.Id, "loose.sfc", 10,
+            RomIngestOutcome.Ingested, 1, [10], null, null, DateTimeOffset.UtcNow).WithUploadIdentity()));
+        await db.SaveChangesAsync();
+        var source = Loose("loose.sfc", Recorded, 1) with { TrackingTitleIds = [999] };
+        var index = new ImportSourceIndex(db);
+        await index.RecordAsync(job.Id, [source], default);
+        var migrator = db.Database.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261202030000_LibraryMaterializationClaims");
+        await migrator.MigrateAsync();
+
+        (await CoverageOfAsync(source.AbsolutePath, Recorded, 1)).ShouldBeEmpty();
+
+        // Recover A's legacy receipt while recording the now-active B receipt for the same retained ROM.
+        await index.RecordAsync(SecondJob, [source with { TrackingTitleIds = [20] }], default);
+        (await CoverageOfAsync(source.AbsolutePath, Recorded, 1))[source.AbsolutePath].Order().ShouldBe([10, 20]);
+        (await CoverageOfAsync(source.AbsolutePath, Recorded, 2)).ShouldBeEmpty();
+        (await CoverageOfAsync(source.AbsolutePath, Fingerprint(inode: 9002), 1)).ShouldBeEmpty();
+
+        var rewritten = Loose("loose.sfc", Fingerprint(inode: 9002), 2) with { TrackingTitleIds = [] };
+        await index.RecordAsync(SecondJob, [rewritten], default);
+
+        (await CoverageOfAsync(source.AbsolutePath, Recorded, 1)).ShouldBeEmpty();
+        (await CoverageOfAsync(rewritten.AbsolutePath, rewritten.Fingerprint, 2))[rewritten.AbsolutePath].ShouldBeEmpty();
+
+        async Task<IReadOnlyDictionary<string, IReadOnlySet<int>>> CoverageOfAsync(string path, ImportSourceFingerprint version, int romId)
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            return await index.ReadLooseTrackingCoverageStagedAsync([new(new(path, version), romId, [10, 20, 999])], default);
+        }
     }
 
     [Fact]
@@ -657,6 +879,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     private sealed class CommandLog : DbCommandInterceptor
     {
         public List<CapturedQuery> Lookups { get; } = [];
+        public List<CapturedQuery> HistoricalOutcomeReads { get; } = [];
         public List<string> Writes { get; } = [];
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
@@ -664,6 +887,9 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         {
             if (command.CommandText.Contains("FROM romd.\"ImportSourceEntries\"", StringComparison.Ordinal))
                 Lookups.Add(new(command.CommandText, command.Parameters.Cast<NpgsqlParameter>()
+                    .Select(parameter => parameter.Clone()).ToArray()));
+            if (command.CommandText.Contains("JOIN romd.\"JobItems\" item", StringComparison.Ordinal))
+                HistoricalOutcomeReads.Add(new(command.CommandText, command.Parameters.Cast<NpgsqlParameter>()
                     .Select(parameter => parameter.Clone()).ToArray()));
             if (command.CommandText.StartsWith("INSERT INTO romd.\"ImportSourceEntries\"", StringComparison.Ordinal))
                 Writes.Add(command.CommandText);

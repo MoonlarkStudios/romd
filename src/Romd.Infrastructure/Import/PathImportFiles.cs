@@ -17,6 +17,7 @@ namespace Romd.Infrastructure.Import;
 ///     (null when the import reads nothing in place).
 /// </summary>
 internal sealed record StagedEntries(List<ImportManifestEntry> Entries, SourceRootIdentity? Root);
+internal sealed record UnchangedImportSource(SourceFileIdentity Identity, ImportSourceMatch Match);
 
 internal sealed record InspectedPathImport(
     string DataDirectory, string RequestedPath, string AllowedRoot, ImmutableArray<ImportFile> Files, PathImportFacts Facts,
@@ -216,7 +217,8 @@ internal static class PathImportFiles
         IPathValidator validator, IFileSystem fileSystem, TimeProvider clock, PathImportCopyJournal copies,
         Action<ImportCopyIssue> recordIssue, Func<SourceRootIdentity, SourceRootIdentity> measuredRoot, bool recordSourceIdentity, CancellationToken ct,
         Func<ImportFile, CancellationToken, Task>? beforeCopy = null, Action<string>? beforeSourceOpen = null,
-        Action<string>? beforeCopyRecorded = null)
+        Action<string>? beforeCopyRecorded = null,
+        IReadOnlyDictionary<string, UnchangedImportSource>? skipped = null, bool deferLooseMatches = false)
     {
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
         Directory.CreateDirectory(workDirectory);
@@ -239,11 +241,36 @@ internal static class PathImportFiles
             }
             if (beforeCopy is not null)
                 await beforeCopy(file, ct);
+            var unchanged = skipped?.GetValueOrDefault(file.AbsolutePath);
+            if (!deferLooseMatches && unchanged is not null &&
+                ReadCacheIdentity(file.AbsolutePath, clock) == unchanged.Identity)
+            {
+                if (copies.Find(workspacePath) is not null)
+                    File.Delete(targetPath);
+                copied.Add(new ImportManifestEntry(
+                    ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath)),
+                    workspacePath, unchanged.Identity.SizeBytes, unchanged.Identity.LastWriteTimeUtc)
+                {
+                    Kind = ImportManifestEntryKind.Unchanged,
+                    Identity = unchanged.Identity,
+                    StableSourceIdentity = true,
+                    UnchangedMembers = unchanged.Match.Members,
+                    UnchangedArchiveJobId = unchanged.Match.Members is [{ MemberPath.Length: > 0 }, ..]
+                        ? unchanged.Match.JobId : null
+                });
+                continue;
+            }
             if (!CopiesIntoWorkspace(file, move, archives))
             {
                 if (await ReadInPlaceAsync(plan, file, classifier, fileSystem, recordIssue, clock, beforeSourceOpen,
                         recordSourceIdentity, ct) is { } source)
+                {
+                    if (deferLooseMatches && source.Classification == FileType.Rom && source.StableSourceIdentity &&
+                        unchanged is not null && unchanged.Match.Members is [{ MemberPath.Length: 0, RomId: > 0 } member] &&
+                        source.Identity == unchanged.Identity)
+                        source = source with { DeferredRomId = member.RomId, DeferredPriorJobId = unchanged.Match.JobId };
                     copied.Add(source);
+                }
                 continue;
             }
             string sourcePath = ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath));
@@ -437,17 +464,23 @@ internal static class PathImportFiles
     ///     Writes the manifest after staging revalidates the source. Only manifests with reads in
     ///     place record the source folder's identity.
     /// </summary>
-    internal static Task WriteManifestAsync(
+    internal static async Task<ImportManifest> WriteManifestAsync(
         InspectedPathImport plan, Guid jobId, bool move, bool serverFolder, List<ImportManifestEntry> entries,
-        SourceRootIdentity? sourceRoot, CancellationToken ct)
+        SourceRootIdentity? sourceRoot, CancellationToken ct, IReadOnlyList<JobError>? stagingIssues = null)
     {
         var manifest = new ImportManifest(ImportManifest.CurrentVersion, plan.AllowedRoot,
             ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, plan.Facts.SourceRoot)), move, entries)
         {
             ServerFolder = serverFolder,
-            StagedRoot = sourceRoot
+            StagedRoot = sourceRoot,
+            StagingIssues = stagingIssues
         };
-        return ImportManifest.WriteAsync(ImportManifest.PathFor(plan.DataDirectory, jobId), manifest, ct);
+        string path = ImportManifest.PathFor(plan.DataDirectory, jobId);
+        if (stagingIssues is null)
+            await ImportManifest.WriteAsync(path, manifest, ct);
+        else
+            await ImportManifest.WriteCheckpointAsync(path, manifest, ct);
+        return manifest;
     }
 
     /// <summary>

@@ -2266,6 +2266,9 @@ namespace Romd.Persistence.Migrations
                     b.Property<bool>("TrackingApplied")
                         .HasColumnType("boolean");
 
+                    b.PrimitiveCollection<int[]>("TrackingTitleIds")
+                        .HasColumnType("integer[]");
+
                     b.HasKey("PathKey");
 
                     b.ToTable("ImportSourceEntries", "romd", t =>

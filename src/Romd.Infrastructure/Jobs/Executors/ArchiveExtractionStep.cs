@@ -295,26 +295,29 @@ public sealed class ArchiveExtractionStep
     ///     path always binds to exactly its staged bytes. The caller journals this choice before
     ///     creation; creating the directory charges the entry budget.
     /// </summary>
-    private static string ChooseExtractionDirectory(
+    internal static string ChooseExtractionDirectory(
         string archivePath,
         string workspaceDirectory,
-        HashSet<string> reservedSourcePaths)
+        HashSet<string> reservedSourcePaths,
+        Action<string>? observeCandidate = null)
     {
         string parent = Path.GetDirectoryName(archivePath) ?? workspaceDirectory;
         string baseName = Path.GetFileNameWithoutExtension(archivePath);
         string candidate = Path.Combine(parent, baseName);
-        for (int attempt = 1; File.Exists(candidate) || Directory.Exists(candidate) ||
-            reservedSourcePaths.Contains(ImportManifest.NormalizeRelativePath(Path.GetRelativePath(workspaceDirectory, candidate))); attempt++)
+        for (int attempt = 1; ; attempt++)
         {
+            string relative = ImportManifest.NormalizeRelativePath(Path.GetRelativePath(workspaceDirectory, candidate));
+            observeCandidate?.Invoke(relative);
+            if (!File.Exists(candidate) && !Directory.Exists(candidate) && !reservedSourcePaths.Contains(relative))
+                return candidate;
+
             string suffix = attempt == 1 ? ".extracted" : $".extracted-{attempt}";
             candidate = Path.Combine(parent, baseName + suffix);
         }
-
-        return candidate;
     }
 
     /// <summary>Source keys plus every folder above them, all '/' separated and workspace-relative.</summary>
-    private static HashSet<string> ReserveSourcePaths(IEnumerable<string> sourcePaths)
+    internal static HashSet<string> ReserveSourcePaths(IEnumerable<string> sourcePaths)
     {
         var reserved = new HashSet<string>(StringComparer.Ordinal);
         foreach (string path in sourcePaths)

@@ -943,11 +943,47 @@ public sealed class PathImportStagingTests : IDisposable
 
     private static readonly ArchiveExtractorResolver Archives = new([new ZipArchiveExtractor()]);
 
+    [Fact]
+    public async Task Stage_TrackedOnly_UsesTheLiveIngestPathEvenWhenAnIndexIsAvailable()
+    {
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+        job.SetTrackedOnly(true);
+        var index = Substitute.For<IImportSourceIndex>();
+
+        var staged = await Staging(sourceIndex: index).StageAsync(job, Workspace(job.Id), NoProgress, default, useSourceIndex: true);
+
+        staged.Value.Manifest.ShouldNotBeNull().UnchangedEntries().ShouldBeEmpty();
+        await index.DidNotReceive().FindUnchangedAsync(Arg.Any<IReadOnlyCollection<ImportSourceProbe>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stage_IndexEntryDidNotTrack_OnlyAnArchiveOnlyJobCanUseIt(bool archiveOnly)
+    {
+        string source = Path.Combine(SourceRoot, "good.rom");
+        var clock = new MutableClock(TimeProvider.System.GetUtcNow() + SourceFileIdentity.ImportIndexQuietWindow * 2);
+        if (PathImportFiles.ReadCacheIdentity(source, clock) is null)
+            return;
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+        job.SetArchiveOnly(archiveOnly);
+        var index = Substitute.For<IImportSourceIndex>();
+        index.FindUnchangedAsync(Arg.Any<IReadOnlyCollection<ImportSourceProbe>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<string, ImportSourceMatch> { [source] = new([ImportSourceMember.LooseFile(12)], false, Guid.NewGuid()) });
+
+        var staged = await Staging(sourceIndex: index, clock: clock)
+            .StageAsync(job, Workspace(job.Id), NoProgress, default, useSourceIndex: true);
+
+        staged.Value.Manifest.ShouldNotBeNull().UnchangedEntries().Count().ShouldBe(archiveOnly ? 1 : 0);
+    }
+
     private PathImportStaging Staging(IPathValidator? validator = null, Action<string>? beforeSourceOpen = null,
         Func<SourceRootIdentity, SourceRootIdentity>? measuredRoot = null, Action<string>? beforeCopyRecorded = null,
-        IServerImportStore? serverImports = null, TimeProvider? clock = null) => new(options,
+        IServerImportStore? serverImports = null, IImportSourceIndex? sourceIndex = null, TimeProvider? clock = null) => new(options,
         validator ?? new PathValidator(options), files.FileSystem, clock ?? new FixedClock(), NullLogger<PathImportStaging>.Instance,
-        serverImports ?? Substitute.For<IServerImportStore>(), Archives, new FileClassifier(Archives))
+        serverImports ?? Substitute.For<IServerImportStore>(), Archives, new FileClassifier(Archives), sourceIndex)
         {
             BeforeSourceOpen = beforeSourceOpen,
             MeasuredRoot = measuredRoot ?? (static root => root),

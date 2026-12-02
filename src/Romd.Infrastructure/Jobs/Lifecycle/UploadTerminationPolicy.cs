@@ -10,7 +10,7 @@ public sealed class UploadTerminationPolicy(IJobItemRepository items) : IJobTerm
 
     public async Task<JobTermination> ReconcileAsync(UploadJob job, JobTerminationCause cause, CancellationToken ct = default)
     {
-        if (job.IsIngesting)
+        if (job.CanReconcileRecordedOutcomes)
         {
             var outcomes = await items.GetOutcomesAsync(job.Id, ct);
             job.TryRestoreRecordedIngestionProgress(outcomes);

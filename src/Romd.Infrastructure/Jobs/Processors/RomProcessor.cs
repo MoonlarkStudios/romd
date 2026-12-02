@@ -10,6 +10,7 @@ using Romd.Application.Common.Content;
 using Romd.Application.Common.Cqrs;
 using Romd.Domain.Jobs;
 using Romd.Infrastructure.Import;
+using Romd.Infrastructure.Source;
 using Romd.Infrastructure.Storage;
 
 namespace Romd.Infrastructure.Jobs.Processors;
@@ -37,7 +38,9 @@ public sealed class RomProcessor
         CancellationToken ct,
         bool trackedOnly = false,
         UploadItemContext? uploadItem = null,
-        SourceFileFence? source = null)
+        SourceFileFence? source = null,
+        bool reuseDescriptors = false,
+        RetainedRomTrackingEvidence? priorTracking = null)
     {
         var policy = _resilience.GetPipeline(ResiliencePolicyKey.TransientFault);
         long sizeBytes = TryGetSize(path);
@@ -45,10 +48,11 @@ public sealed class RomProcessor
         try
         {
             if (uploadItem is not null)
-                return await ProcessCoreAsync(path, sizeBytes, allowUnidentified, archiveOnly, trackedOnly, uploadItem, source, ct);
+                return await ProcessCoreAsync(path, sizeBytes, allowUnidentified, archiveOnly, trackedOnly,
+                    uploadItem, source, reuseDescriptors, priorTracking, ct);
             return await policy.ExecuteAsync(
                 async token => await ProcessCoreAsync(
-                    path, sizeBytes, allowUnidentified, archiveOnly, trackedOnly, uploadItem, source, token),
+                    path, sizeBytes, allowUnidentified, archiveOnly, trackedOnly, uploadItem, source, false, null, token),
                 ct);
         }
         catch (Exception ex) when (IngestionFailure.Classify(ex) is IngestionFailureKind.Permanent or IngestionFailureKind.Uncertain)
@@ -71,18 +75,28 @@ public sealed class RomProcessor
         bool trackedOnly,
         UploadItemContext? uploadItem,
         SourceFileFence? source,
+        bool reuseDescriptors,
+        RetainedRomTrackingEvidence? priorTracking,
         CancellationToken ct)
     {
         var prior = await UploadOutcomeRecovery.ReadAsync(_serviceProvider, uploadItem, JobItemKind.Rom, ct);
         if (prior is not null)
             return FromOutcome(prior);
         using var scope = _serviceProvider.CreateScope();
-        var handler = scope.ServiceProvider.GetRequiredService<ICommandHandler<IngestRomCommand, RomIngestResult>>();
 
         // A source read in place re-checks its identity whenever a reader reaches its end,
         // including the rewound CUE intake below, so a changed original never publishes.
         await using var stream = source?.Open(path) ?? File.OpenRead(path);
-        if (uploadItem is not null && stream.Length == 0 && Path.GetExtension(path).Equals(".cue", StringComparison.OrdinalIgnoreCase))
+        bool isCue = Path.GetExtension(path).Equals(".cue", StringComparison.OrdinalIgnoreCase);
+        if (isCue && reuseDescriptors && !trackedOnly && uploadItem is not null && source is not null)
+        {
+            var reuse = scope.ServiceProvider.GetRequiredService<OriginalDiscDescriptorReuse>();
+            var reused = await reuse.TryAsync(path, stream, source, uploadItem, ct);
+            if (reused is not null)
+                return FromOutcome(reused);
+            stream.Position = 0;
+        }
+        if (isCue && uploadItem is not null && stream.Length == 0)
         {
             if (trackedOnly)
                 return new RomProcessingResult(RomIngestOutcome.Rejected, CatalogErrors.UntrackedRom().Description, sizeBytes,
@@ -90,9 +104,13 @@ public sealed class RomProcessor
             var intake = scope.ServiceProvider.GetRequiredService<IOriginalDiscDescriptorIntake>();
             return FromOutcome(await intake.IntakeAsync(stream, uploadItem.JobId, uploadItem.RelativePath, ct));
         }
+        var handler = scope.ServiceProvider.GetRequiredService<ICommandHandler<IngestRomCommand, RomIngestResult>>();
         string filename = Path.GetFileName(path);
         var command = new IngestRomCommand(
-            stream, filename, Path.GetExtension(path).Equals(".cue", StringComparison.OrdinalIgnoreCase) ? false : allowUnidentified, archiveOnly, trackedOnly, uploadItem);
+            stream, filename, !isCue && allowUnidentified, archiveOnly, trackedOnly, uploadItem)
+        {
+            PriorTracking = source is not null ? priorTracking : null
+        };
         var result = await handler.HandleAsync(command, ct);
         var committed = await UploadOutcomeRecovery.ReadAsync(_serviceProvider, uploadItem, JobItemKind.Rom, CancellationToken.None);
         if (committed is not null)
@@ -103,7 +121,7 @@ public sealed class RomProcessor
         if (result.IsError)
         {
             var error = result.FirstError;
-            if (!trackedOnly && uploadItem is not null && Path.GetExtension(path).Equals(".cue", StringComparison.OrdinalIgnoreCase)
+            if (isCue && !trackedOnly && uploadItem is not null
                 && error.Code == "Library.UnidentifiedRom")
             {
                 // DAT-matched descriptors retain the existing ROM admission path. Unmatched CUEs

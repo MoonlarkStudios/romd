@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Hashing;
 using Romd.Infrastructure.Catalog;
 using Romd.Persistence;
@@ -38,6 +39,34 @@ public sealed class RomCatalogOwnershipReaderTests : IDisposable
         match.BiosPlatformIds.ShouldBe([30]);
         match.HasCatalogMatch.ShouldBeTrue();
         match.PrimaryPlatformId.ShouldBeOneOf(10, 20);
+    }
+
+    [Fact]
+    public async Task ReadIdentifiedAsync_MixedHashes_ReturnsTitleAndBiosMatchesOnly()
+    {
+        await using var db = CreateDb();
+        IImportSourceCatalogMatchReader reader = new RomCatalogOwnershipReader(db);
+        var matched = NewSha1(1);
+        var biosOnly = NewSha1(2);
+
+        var identified = await reader.ReadIdentifiedAsync([matched, biosOnly, NewSha1(9), matched], default);
+
+        identified.ShouldBe([matched, biosOnly], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task ReadCurrentMatchesAsync_MixedHashes_ReturnsTitleIdsAndBiosOnlyAuthority()
+    {
+        await using var db = CreateDb();
+        IImportSourceCatalogMatchReader reader = new RomCatalogOwnershipReader(db);
+        var matched = NewSha1(1);
+        var biosOnly = NewSha1(2);
+
+        var results = await reader.ReadCurrentMatchesAsync([matched, biosOnly, NewSha1(9), matched], default);
+
+        results.Keys.ShouldBe([matched, biosOnly], ignoreOrder: true);
+        results[matched].Order().ShouldBe([101, 102]);
+        results[biosOnly].ShouldBeEmpty();
     }
 
     [Fact]

@@ -15,7 +15,7 @@ internal static class ImportSourceIndexRecords
 
         var successes = outcomes.Where(item => item is
         { Kind: JobItemKind.Rom, Outcome: JobItemOutcome.Ingested or JobItemOutcome.Deduplicated, RomFileId: > 0 })
-            .ToDictionary(item => ImportManifest.NormalizeRelativePath(item.FileName), item => item.RomFileId!.Value, StringComparer.Ordinal);
+            .ToDictionary(item => ImportManifest.NormalizeRelativePath(item.FileName), StringComparer.Ordinal);
         bool trackingApplied = !job.ArchiveOnly && !job.TrackedOnly;
         var records = new List<ImportSourceRecord>();
         foreach (var entry in manifest.Entries)
@@ -30,19 +30,26 @@ internal static class ImportSourceIndexRecords
                 _ => null
             };
             if (members is not null)
-                records.Add(new(manifest.SourcePathOf(entry), entry.SourceRelativePath, fingerprint, members, trackingApplied));
+            {
+                records.Add(new(manifest.SourcePathOf(entry), entry.SourceRelativePath, fingerprint, members, trackingApplied)
+                {
+                    TrackingTitleIds = entry.Kind == ImportManifestEntryKind.Source && trackingApplied &&
+                        successes[entry.WorkspaceRelativePath] is { ArchiveOnly: false, Reason: null or JobItemReason.KeptWithoutMatch } ordinary
+                        ? ordinary.MatchedTitleIds : null
+                });
+            }
         }
         return records;
     }
 
     private static ImportSourceMember[]? LooseMembers(string path, IReadOnlySet<string> exactReads,
-        IReadOnlyDictionary<string, int> successes) =>
-        exactReads.Contains(path) && successes.TryGetValue(path, out int rom)
-            ? [ImportSourceMember.LooseFile(rom)]
+        IReadOnlyDictionary<string, JobItem> successes) =>
+        exactReads.Contains(path) && successes.TryGetValue(path, out var item)
+            ? [ImportSourceMember.LooseFile(item.RomFileId!.Value)]
             : null;
 
     private static ImportSourceMember[]? ArchiveMembers(ImportManifestEntry entry,
-        IReadOnlyDictionary<string, string>? freshArchiveRoots, IReadOnlyDictionary<string, int> successes)
+        IReadOnlyDictionary<string, string>? freshArchiveRoots, IReadOnlyDictionary<string, JobItem> successes)
     {
         if (entry.ArchiveRoot is not { Length: > 0 } root || entry.ArchiveMembers is not { Count: > 0 } leaves ||
             freshArchiveRoots is null ||
@@ -56,10 +63,10 @@ internal static class ImportSourceIndexRecords
         {
             string path = leaves[i];
             if (path.Length <= prefix.Length || !path.StartsWith(prefix, StringComparison.Ordinal) ||
-                !successes.TryGetValue(path, out int rom))
+                !successes.TryGetValue(path, out var item))
                 return null;
             // The next run can choose a different extraction directory. Only the path inside it travels.
-            members[i] = new(path[prefix.Length..], rom);
+            members[i] = new(path[prefix.Length..], item.RomFileId!.Value);
         }
         return members;
     }

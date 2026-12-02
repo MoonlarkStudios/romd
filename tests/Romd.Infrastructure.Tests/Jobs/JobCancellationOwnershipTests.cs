@@ -301,6 +301,66 @@ public sealed class JobCancellationOwnershipTests
         (await context.JobItems.Select(row => row.Id).SingleAsync()).ShouldBe(item.Id);
     }
 
+    [Theory]
+    [InlineData(UploadPhase.Copying, 1)]
+    [InlineData(UploadPhase.Extracting, 1)]
+    [InlineData(UploadPhase.Classifying, 5)]
+    public async Task HandleAsync_MixedPathImportCancelledBeforeIngestion_PersistsCommittedSkips(
+        UploadPhase phase, int discovered)
+    {
+        using var database = PostgreSqlTestDatabase.Create();
+        var clock = new ManualTimeProvider(Now);
+        var job = UploadJob.Create("mixed/", Now.AddMinutes(-1));
+        job.SetImportSource("/source/mixed", move: false);
+        job.Start("original-delivery", Now.AddSeconds(-30));
+        var copyIssue = new JobError("originals", "Unrelated copy issue", Now.AddSeconds(-20));
+        if (phase == UploadPhase.Copying)
+            job.RecordCopyIssues([copyIssue]);
+
+        await using var db = database.CreateContext();
+        var row = UploadJobEntity.FromDomain(job);
+        row.ExecutionFenceToken = SeedFence;
+        row.ExecutionLeaseExpiresAtUtc = Now.AddMinutes(1);
+        db.Add(row);
+        await db.SaveChangesAsync();
+        var cached = JobItem.ForRom(job.Id, "archived/track.bin", 7, RomIngestOutcome.Deduplicated,
+            12, null, null, null, Now, reason: JobItemReason.UnchangedSource).WithUploadIdentity();
+        await using (var writer = database.CreateContext())
+        using (JobExecutionFenceScope.Enter(job.Id, SeedFence, clock))
+        await using (var transaction = await new EfUnitOfWork(writer).BeginTransactionAsync())
+        {
+            await new JobItemRepository(writer).AddRangeStagedAsync([cached]);
+            await transaction.CommitAsync();
+        }
+
+        if (phase != UploadPhase.Copying)
+        {
+            job.BeginExtraction([copyIssue]);
+            if (phase == UploadPhase.Classifying)
+            {
+                job.BeginClassification();
+                // Includes the cached member and other files with no durable outcomes yet.
+                job.SetDiscoveredFiles(dats: 1, roms: discovered);
+            }
+
+            await using var checkpoint = database.CreateContext();
+            var repository = new UploadJobRepository(checkpoint, clock);
+            var claims = new ClaimedJobRepository<UploadJob, UploadJobRepository>(repository, checkpoint, clock, new());
+            (await claims.TryUpdateClaimedAsync(job, SeedFence)).ShouldBeTrue();
+        }
+
+        (await Handler(db, clock, Substitute.For<IJobDeliveryCancellation>()).HandleAsync(new(job.Id))).IsError.ShouldBeFalse();
+
+        await using var verify = database.CreateContext();
+        var cancelled = (await new JobRepository(verify, clock).GetByIdAsync(job.Id)).ShouldBeOfType<UploadJob>();
+        cancelled.PhaseEnum.ShouldBe(UploadPhase.Cancelled);
+        cancelled.RomsDiscovered.ShouldBe(discovered);
+        cancelled.RomsDeduplicated.ShouldBe(1);
+        cancelled.RomsProcessed.ShouldBe(1);
+        cancelled.Errors.ShouldHaveSingleItem().Message.ShouldBe(copyIssue.Message);
+        (await verify.JobItems.SingleAsync()).Id.ShouldBe(cached.Id);
+    }
+
     private static DateTimeOffset Persisted(DateTimeOffset time) => DateTimeOffset.FromUnixTimeMilliseconds(time.ToUnixTimeMilliseconds());
 
     private static readonly Guid SeedFence = Guid.Parse("819197c6-18ea-4d4a-8ab0-33f6ad467b14");

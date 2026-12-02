@@ -8,13 +8,16 @@ using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Persistence;
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Storage.Files;
+using Romd.Application.Common.Ids;
 using Romd.Contracts.Management.Models;
 using Romd.Domain.Catalog;
 using Romd.Domain.Hashing;
 using Romd.Domain.Jobs;
 using Romd.Hosting.IntegrationTests.Infrastructure;
+using Romd.Infrastructure.Import;
 using Romd.Infrastructure.Source;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
@@ -76,6 +79,161 @@ public sealed class OriginalDiscDescriptorIntakeTests(IntegrationTestFixture fix
         await intake.ReconcileAsync(accepted.JobId, default);
         (await db.OriginalDiscLayouts.CountAsync(x => x.SourceJobId == accepted.JobId)).ShouldBe(1);
         (await db.OriginalDiscLayoutFiles.CountAsync(x => x.OriginalDiscLayoutId == layout.Id)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Import_UnchangedCueReusesLayout_ChangedOrCatalogMatchedCueUsesIntake()
+    {
+        string name = "descriptor-skip-" + Guid.NewGuid().ToString("N");
+        string root = Directory.CreateDirectory(Path.Combine(fixture.ImportRootPath, name)).FullName;
+        byte[] track = Encoding.UTF8.GetBytes(name + " original track");
+        string trackPath = Path.Combine(root, "track.bin");
+        string cuePath = Path.Combine(root, "game.cue");
+        const string Layout = "FILE \"track.bin\" BINARY\n TRACK 01 MODE2/2352\n";
+        await File.WriteAllBytesAsync(trackPath, track);
+        await File.WriteAllTextAsync(cuePath, Layout);
+        await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
+        bool supportsIndex = PathImportFiles.ReadCacheIdentity(trackPath, TimeProvider.System) is not null;
+
+        using var client = fixture.CreateAuthenticatedClient();
+        async Task<Guid> CompleteAsync(HttpResponseMessage response)
+        {
+            using (response)
+            {
+                response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+                var accepted = (await response.Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
+                await TestHelpers.WaitForJobCompletionAsync(client, accepted.JobId.ToString());
+                return accepted.JobId;
+            }
+        }
+
+        using var catalog = new MultipartFormDataContent();
+        catalog.Add(new ByteArrayContent(Dat(name, track)), "file", name + ".dat");
+        await CompleteAsync(await client.PostAsync("/api/upload/dat?systemKey=psx", catalog));
+        var body = new { path = root, allowUnidentified = false };
+        var initial = await CompleteAsync(await client.PostAsJsonAsync("/api/upload/from-path", body));
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
+        var initialTrack = await db.JobItems.AsNoTracking().SingleAsync(x => x.JobId == initial && x.FileName == "track.bin");
+        var initialLayout = await db.OriginalDiscLayouts.AsNoTracking().Include(x => x.Files).SingleAsync(x => x.SourceJobId == initial);
+        initialLayout.Files.ShouldHaveSingleItem().RomId.ShouldBe(initialTrack.RomFileId!.Value);
+        var descriptorHash = Sha256.FromSpan(SHA256.HashData(Encoding.UTF8.GetBytes(Layout)));
+        Task<int> DescriptorJobsAsync() => db.Set<MediaReconciliationDefinitionEntity>()
+            .CountAsync(definition => definition.SubjectKind == "OriginalLayout" && db.OriginalDiscLayouts.Any(layout =>
+                layout.Id == definition.SubjectId && db.Files.Any(file => file.Id == layout.DescriptorFileId && file.Sha256 == descriptorHash)));
+        int initialDescriptorJobs = await DescriptorJobsAsync();
+        initialDescriptorJobs.ShouldBeGreaterThan(0);
+        var initialDescriptorJobsInFlight = db.Set<MediaReconciliationJobEntity>().Where(job =>
+            job.Definition.SubjectKind == "OriginalLayout" && job.Definition.SubjectId == initialLayout.Id && job.CompletedAt == null);
+        for (int i = 0; i < 200 && await initialDescriptorJobsInFlight.AnyAsync(); i++)
+            await Task.Delay(100);
+        (await initialDescriptorJobsInFlight.AnyAsync()).ShouldBeFalse();
+        var title = (await scope.ServiceProvider.GetRequiredService<IRomCatalogMatchReader>()
+            .ReadAsync(Sha1.FromBytes(SHA1.HashData(track)))).TitleIds.ShouldHaveSingleItem();
+        (await db.TrackedTitles.AnyAsync(x => x.TitleId == title)).ShouldBeTrue();
+        using var untracked = await client.PutAsJsonAsync($"/api/titles/{IdCoder.Encode(title)}/tracking", new { tracked = false });
+        untracked.IsSuccessStatusCode.ShouldBeTrue(await untracked.Content.ReadAsStringAsync());
+        (await db.TrackedTitles.AnyAsync(x => x.TitleId == title)).ShouldBeFalse();
+
+        var unchanged = await CompleteAsync(await client.PostAsJsonAsync("/api/upload/from-path", body));
+        var cueOutcome = await db.JobItems.SingleAsync(x => x.JobId == unchanged && x.FileName == "game.cue");
+        cueOutcome.Reason.ShouldBe(JobItemReason.DiscDescriptorKept);
+        cueOutcome.RomFileId.ShouldBeNull();
+        cueOutcome.Outcome.ShouldBe((int)(supportsIndex ? JobItemOutcome.Deduplicated : JobItemOutcome.Ingested));
+        (await db.OriginalDiscLayouts.AnyAsync(x => x.SourceJobId == unchanged)).ShouldBe(!supportsIndex);
+        (await DescriptorJobsAsync()).ShouldBe(initialDescriptorJobs + (supportsIndex ? 0 : 1));
+        (await db.TrackedTitles.AnyAsync(x => x.TitleId == title)).ShouldBe(!supportsIndex);
+
+        const string UpdatedLayout = "REM revised descriptor\n" + Layout;
+        await File.WriteAllTextAsync(cuePath, UpdatedLayout);
+        var repeated = await CompleteAsync(await client.PostAsJsonAsync("/api/upload/from-path", body));
+        var trackOutcome = await db.JobItems.AsNoTracking().SingleAsync(x => x.JobId == repeated && x.FileName == "track.bin");
+        (trackOutcome.Reason == JobItemReason.UnchangedSource).ShouldBe(supportsIndex);
+        trackOutcome.RomFileId.ShouldBe(initialTrack.RomFileId);
+        var layout = await db.OriginalDiscLayouts.AsNoTracking().Include(x => x.Files).SingleAsync(x => x.SourceJobId == repeated);
+        var binding = layout.Files.ShouldHaveSingleItem();
+        binding.Path.ShouldBe("track.bin");
+        binding.RomId.ShouldBe(trackOutcome.RomFileId!.Value);
+        (await db.TrackedTitles.AnyAsync(x => x.TitleId == title)).ShouldBe(!supportsIndex);
+
+        await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
+        using var descriptorCatalog = new MultipartFormDataContent();
+        descriptorCatalog.Add(new ByteArrayContent(Dat(name + "-cue", Encoding.UTF8.GetBytes(UpdatedLayout), "game.cue")),
+            "file", name + "-cue.dat");
+        await CompleteAsync(await client.PostAsync("/api/upload/dat?systemKey=psx", descriptorCatalog));
+        var catalogMatched = await CompleteAsync(await client.PostAsJsonAsync("/api/upload/from-path", body));
+        var matchedCue = await db.JobItems.SingleAsync(x => x.JobId == catalogMatched && x.FileName == "game.cue");
+        matchedCue.Outcome.ShouldBe((int)JobItemOutcome.Ingested);
+        matchedCue.RomFileId.ShouldNotBeNull();
+        matchedCue.Reason.ShouldBeNull();
+        (await db.JobItems.SingleAsync(x => x.JobId == catalogMatched && x.FileName == "track.bin")).Reason
+            .ShouldBe(supportsIndex ? JobItemReason.UnchangedSource : null);
+    }
+
+    [Fact]
+    public async Task Import_SameStemArchivesKeepOrdinalExtractionAndBindTheCueToTheRightRom()
+    {
+        string root = Directory.CreateDirectory(Path.Combine(fixture.ImportRootPath, $"descriptor-collision-{Guid.NewGuid():N}")).FullName;
+        string zipPath = Path.Combine(root, "disc.zip");
+        byte[] zipTrack = Encoding.UTF8.GetBytes(root + " different track");
+        string loosePath = Path.Combine(root, "independent.rom");
+        await File.WriteAllBytesAsync(loosePath, Encoding.UTF8.GetBytes(root + " independent ROM"));
+        using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            Write(zip, "a.rom", zipTrack);
+        await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
+        var zipFingerprint = PathImportFiles.ReadCacheIdentity(zipPath, TimeProvider.System);
+        bool looseStable = PathImportFiles.ReadCacheIdentity(loosePath, TimeProvider.System) is not null;
+        if (new DriveInfo(root).DriveFormat is "apfs" or "ext4")
+        {
+            zipFingerprint.ShouldNotBeNull();
+            looseStable.ShouldBeTrue();
+        }
+
+        using var client = fixture.CreateAuthenticatedClient();
+        async Task<Guid> RunAsync()
+        {
+            using var response = await client.PostAsJsonAsync("/api/upload/from-path", new { path = root, allowUnidentified = true });
+            response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+            var accepted = (await response.Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
+            await TestHelpers.WaitForJobCompletionAsync(client, accepted.JobId.ToString());
+            return accepted.JobId;
+        }
+
+        var initial = await RunAsync();
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
+        var initialTrack = await db.JobItems.SingleAsync(item => item.JobId == initial && item.FileName == Path.Combine("disc", "a.rom"));
+        var storedZipRom = initialTrack.RomFileId.ShouldNotBeNull();
+        var looseRom = (await db.JobItems.SingleAsync(item => item.JobId == initial && item.FileName == "independent.rom"))
+            .RomFileId.ShouldNotBeNull();
+        if (zipFingerprint is { } identity)
+        {
+            var fingerprint = ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc, identity.Device,
+                identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true).ShouldNotBeNull();
+            var matches = await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>()
+                .FindUnchangedAsync([new(zipPath, fingerprint)], default);
+            matches[zipPath].Members.ShouldBe([new ImportSourceMember("a.rom", storedZipRom)]);
+        }
+
+        // The new 7z normally sorts first and owns disc/, even though the ZIP was imported earlier.
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "SevenZip", "copy-seed.7z"), Path.Combine(root, "disc.7z"));
+        await File.WriteAllTextAsync(Path.Combine(root, "game.cue"), "FILE \"disc/a.rom\" BINARY\n TRACK 01 MODE2/2352\n");
+        var mixed = await RunAsync();
+        (await db.Set<UploadJobEntity>().SingleAsync(job => job.Id == mixed)).Phase.ShouldBe("Completed");
+        var outcomes = await db.JobItems.Where(item => item.JobId == mixed).ToDictionaryAsync(item => item.FileName);
+        var sevenZipTrack = outcomes[Path.Combine("disc", "a.rom")];
+        var sevenZipRomId = sevenZipTrack.RomFileId.ShouldNotBeNull();
+        (await db.RomFiles.SingleAsync(rom => rom.Id == sevenZipRomId)).Sha1
+            .ShouldBe(Sha1.FromSpan(SHA1.HashData("alpha"u8)));
+        var zipOutcome = outcomes[Path.Combine("disc.extracted", "a.rom")];
+        zipOutcome.RomFileId.ShouldBe(storedZipRom);
+        zipOutcome.Reason.ShouldNotBe(JobItemReason.UnchangedSource);
+        outcomes["independent.rom"].RomFileId.ShouldBe(looseRom);
+        (outcomes["independent.rom"].Reason == JobItemReason.UnchangedSource).ShouldBe(looseStable);
+        var layout = await db.OriginalDiscLayouts.Include(row => row.Files).SingleAsync(row => row.SourceJobId == mixed);
+        var binding = layout.Files.ShouldHaveSingleItem();
+        binding.Path.ShouldBe("disc/a.rom");
+        binding.RomId.ShouldBe(sevenZipRomId);
     }
 
     [Fact]
@@ -222,6 +380,6 @@ public sealed class OriginalDiscDescriptorIntakeTests(IntegrationTestFixture fix
         (await db.JobItems.AnyAsync(x => x.JobId == jobId)).ShouldBeFalse();
         (await db.OriginalDiscLayouts.AnyAsync(x => x.SourceJobId == jobId)).ShouldBeFalse();
     }
-    private static byte[] Dat(string name, byte[] track) => Encoding.UTF8.GetBytes($"<datafile><header><name>{name}</name><description>{name}</description><version>1</version></header><game name=\"{name} (USA)\"><rom name=\"track.bin\" size=\"{track.Length}\" crc=\"{System.IO.Hashing.Crc32.HashToUInt32(track):x8}\" md5=\"{Convert.ToHexStringLower(MD5.HashData(track))}\" sha1=\"{Convert.ToHexStringLower(SHA1.HashData(track))}\"/></game></datafile>");
+    private static byte[] Dat(string name, byte[] track, string romName = "track.bin") => Encoding.UTF8.GetBytes($"<datafile><header><name>{name}</name><description>{name}</description><version>1</version></header><game name=\"{name} (USA)\"><rom name=\"{romName}\" size=\"{track.Length}\" crc=\"{System.IO.Hashing.Crc32.HashToUInt32(track):x8}\" md5=\"{Convert.ToHexStringLower(MD5.HashData(track))}\" sha1=\"{Convert.ToHexStringLower(SHA1.HashData(track))}\"/></game></datafile>");
     private static void Write(ZipArchive zip, string path, byte[] bytes) { using var entry = zip.CreateEntry(path).Open(); entry.Write(bytes); }
 }

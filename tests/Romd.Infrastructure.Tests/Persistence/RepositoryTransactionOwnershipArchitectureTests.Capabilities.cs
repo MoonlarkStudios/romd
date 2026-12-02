@@ -62,8 +62,9 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
             "Post-activation retention and its convergence backstop independently commit short source-retention/projection invalidation work.",
             Site("src/Romd.Infrastructure/Source/DatVersionRetentionCoordinator.cs", "DatVersionRetentionCoordinator", "EnforceAsync", "BeginTransactionAsync")),
         Boundary(TransactionBoundaryKind.WorkerProtocol,
-            "Descriptor intake and reconciliation persist bounded upload-journal attachments and durable reconciliation demand after external reads.",
+            "Descriptor intake, confirmed reuse and reconciliation persist bounded upload outcomes and any new attachment or demand after external reads.",
             Site("src/Romd.Infrastructure/Source/OriginalDiscDescriptorIntake.cs", "OriginalDiscDescriptorIntake", "IntakeAsync", "BeginTransactionAsync"),
+            Site("src/Romd.Infrastructure/Source/OriginalDiscDescriptorReuse.cs", "OriginalDiscDescriptorReuse", "TryAsync", "BeginTransactionAsync"),
             Site("src/Romd.Infrastructure/Source/OriginalDiscDescriptorIntake.cs", "OriginalDiscDescriptorIntake", "ReconcileAsync", "BeginTransactionAsync", 2)),
         Boundary(TransactionBoundaryKind.WorkerProtocol,
             "File ledger cleanup owns short metadata-deletion transactions under file locks; CAS reclamation follows the committed ledger decision.",
@@ -267,9 +268,9 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
     public void AdditionalTransactionBoundaries_HaveReviewedShapeAndDoNotReclassifyRepositoryDebt()
     {
         var sites = AdditionalTransactionBoundaries.SelectMany(boundary => boundary.Sites).ToArray();
-        sites.Length.ShouldBe(103);
-        sites.Sum(site => site.Count).ShouldBe(113);
-        sites.Select(site => site.Key).Distinct().Count().ShouldBe(103);
+        sites.Length.ShouldBe(104);
+        sites.Sum(site => site.Count).ShouldBe(114);
+        sites.Select(site => site.Key).Distinct().Count().ShouldBe(104);
         var initialKeys = InitialDebt.Select(site => site.Key).ToHashSet();
         sites.ShouldAllBe(site => !initialKeys.Contains(site.Key));
         AdditionalTransactionBoundaries.ShouldAllBe(boundary =>
@@ -280,7 +281,7 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
     [InlineData("MigrationDebt", 30, 31)]
     [InlineData("UnitOfWorkAdapter", 10, 10)]
     [InlineData("ReadSnapshot", 14, 14)]
-    [InlineData("WorkerProtocol", 30, 32)]
+    [InlineData("WorkerProtocol", 31, 33)]
     [InlineData("BootstrapProtocol", 13, 19)]
     [InlineData("BatchFlushProtocol", 1, 2)]
     [InlineData("PublicationFlushProtocol", 1, 1)]

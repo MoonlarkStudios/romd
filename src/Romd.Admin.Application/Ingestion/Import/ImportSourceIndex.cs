@@ -89,13 +89,29 @@ public sealed record ImportSourceMember(string MemberPath, int RomId)
 /// </summary>
 public sealed record ImportSourceRecord(
     string AbsolutePath, string RelativePath, ImportSourceFingerprint Fingerprint,
-    IReadOnlyCollection<ImportSourceMember> Members, bool TrackingApplied);
+    IReadOnlyCollection<ImportSourceMember> Members, bool TrackingApplied)
+{
+    /// <summary>Confirmed title coverage from ordinary intake of the loose source.</summary>
+    public IReadOnlyList<int>? TrackingTitleIds { get; init; }
+}
 
 /// <summary>
 ///     What the index holds for an unchanged source file: its members in ordinal path order, and the import
-///     that recorded them.
+///     that recorded them or proved tracking for an exact loose source.
 /// </summary>
 public sealed record ImportSourceMatch(IReadOnlyList<ImportSourceMember> Members, bool TrackingApplied, Guid JobId);
+
+/// <summary>A previously ingested archive member, named relative to its original extraction root.</summary>
+public sealed record ImportSourceArchiveOutcome(Guid JobId, int RomId, string MemberPath);
+
+/// <summary>A ROM and the prior import whose ordinary outcomes can prove its tracking work.</summary>
+public sealed record ImportSourcePriorRom(Guid JobId, int RomId);
+
+/// <summary>Probes the title coverage of an exact loose source for its current catalog matches.</summary>
+public sealed record ImportSourceTrackingProbe(ImportSourceProbe Source, int RomId, IReadOnlyList<int> CurrentTitles);
+
+/// <summary>A live ROM locked for writing an unchanged source outcome.</summary>
+public sealed record ImportSourceRom(int Id, Sha1 Sha1);
 
 /// <summary>
 ///     The worker's cache of which ROMs each path-import source file produced. A missing or stale entry only
@@ -109,6 +125,27 @@ public interface IImportSourceIndex
     /// </summary>
     Task<IReadOnlyDictionary<string, ImportSourceMatch>> FindUnchangedAsync(
         IReadOnlyCollection<ImportSourceProbe> sources, CancellationToken ct);
+
+    /// <summary>Locks available ROMs until the caller commits its outcome transaction. Missing or busy ROMs are omitted.</summary>
+    Task<IReadOnlyList<ImportSourceRom>> LockLiveRomsStagedAsync(int[] romIds, CancellationToken ct);
+
+    /// <summary>
+    ///     Reads physical member sizes from the prior import's durable outcomes inside the caller's transaction.
+    ///     Missing outcomes and outcomes with conflicting sizes are omitted.
+    /// </summary>
+    Task<IReadOnlyDictionary<ImportSourceArchiveOutcome, long>> ReadArchiveOutcomeSizesStagedAsync(
+        IReadOnlyCollection<ImportSourceArchiveOutcome> members, CancellationToken ct);
+
+    /// <summary>Returns covered current titles for the same loose path, fingerprint, and ROM.</summary>
+    Task<IReadOnlyDictionary<string, IReadOnlySet<int>>> ReadLooseTrackingCoverageStagedAsync(
+        IReadOnlyCollection<ImportSourceTrackingProbe> probes, CancellationToken ct);
+
+    /// <summary>
+    ///     Reads title IDs from successful prior, non-archive-only ROM outcomes in the caller's transaction.
+    ///     A confirmed outcome can have an empty set. Missing or unusable outcomes are omitted.
+    /// </summary>
+    Task<IReadOnlyDictionary<ImportSourcePriorRom, IReadOnlySet<int>>> ReadPriorTrackedTitlesStagedAsync(
+        IReadOnlyCollection<ImportSourcePriorRom> roms, CancellationToken ct);
 
     /// <summary>
     ///     Records each batch independently. A member whose ROM no longer exists is left out, which keeps

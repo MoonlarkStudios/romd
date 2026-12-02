@@ -1,9 +1,10 @@
 using System.Data;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Hashing;
-using Romd.Persistence.Entities;
+using Romd.Domain.Jobs;
 
 namespace Romd.Persistence.Repositories;
 
@@ -11,6 +12,8 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
 {
     /// <summary>Sources per statement.</summary>
     public const int BatchSize = 500;
+
+    private const int MaxLookupMembers = 100_000;
 
     /// <summary>
     ///     Total old and new member rows per write. A source with more rows than this is written alone,
@@ -23,46 +26,50 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
     {
         var keyed = Keyed(sources, source => source.AbsolutePath);
         var matches = new Dictionary<string, ImportSourceMatch>(StringComparer.Ordinal);
+        int remainingMembers = MaxLookupMembers;
         foreach (var batch in keyed.Chunk(BatchSize))
         {
-            var keys = batch.Select(source => source.Key).ToArray();
-            // One statement reads each entry with its member rows, so the count below sees one snapshot;
-            // that is why a batch is bounded by sources and not by the rows they recorded. Both tables are
-            // filtered by the same keys, so each is read through its path-key index. An entry whose ROMs
-            // are all gone has no row here and cannot match.
-            var rows = await (
-                from entry in db.Set<ImportSourceEntryEntity>().Where(entry => keys.Contains(entry.PathKey))
-                join member in db.Set<ImportSourceEntryRomEntity>().Where(member => keys.Contains(member.PathKey))
-                    on entry.PathKey equals member.PathKey
-                select new
-                {
-                    entry.PathKey,
-                    entry.SizeBytes,
-                    entry.LastWriteTicks,
-                    entry.Device,
-                    entry.Inode,
-                    entry.ChangeTimeNanoseconds,
-                    entry.MemberCount,
-                    entry.TrackingApplied,
-                    entry.JobId,
-                    member.MemberIndex,
-                    member.MemberPath,
-                    member.RomId
-                }).ToListAsync(ct);
-            var entries = rows.GroupBy(row => row.PathKey).ToDictionary(
+            if (remainingMembers == 0)
+                break;
+            var keys = batch.Select(source => source.Key.ToArray()).ToArray();
+            var sizes = batch.Select(source => source.Value.Fingerprint.SizeBytes).ToArray();
+            var writes = batch.Select(source => source.Value.Fingerprint.LastWriteTimeUtc.Ticks).ToArray();
+            var devices = batch.Select(source => StoredFileIdentity(source.Value.Fingerprint.Device)).ToArray();
+            var inodes = batch.Select(source => StoredFileIdentity(source.Value.Fingerprint.Inode)).ToArray();
+            var changes = batch.Select(source => source.Value.Fingerprint.ChangeTimeNanoseconds).ToArray();
+            // Probe by path and fingerprint first. The matched entries bound the member reads even
+            // when several large archives from different prior jobs are submitted together.
+            var rows = await db.Database.SqlQuery<MemberRow>($"""
+                WITH matched AS MATERIALIZED (
+                    SELECT entry."PathKey", entry."MemberCount", entry."TrackingApplied", entry."JobId"
+                    FROM unnest({keys}, {sizes}, {writes}, {devices}, {inodes}, {changes}) AS probe(path, size, mtime, device, inode, ctime)
+                    CROSS JOIN LATERAL (
+                        SELECT e."PathKey", e."MemberCount", e."TrackingApplied", e."JobId"
+                        FROM romd."ImportSourceEntries" AS e
+                        WHERE e."PathKey" = probe.path AND e."SizeBytes" = probe.size AND e."LastWriteTicks" = probe.mtime
+                            AND e."Device" = probe.device AND e."Inode" = probe.inode AND e."ChangeTimeNanoseconds" = probe.ctime
+                        OFFSET 0
+                    ) AS entry
+                )
+                SELECT entry."PathKey", entry."MemberCount", entry."TrackingApplied", entry."JobId",
+                    member."MemberIndex", member."MemberPath", member."RomId"
+                FROM matched AS entry
+                CROSS JOIN LATERAL (
+                    SELECT m."MemberIndex", m."MemberPath", m."RomId"
+                    FROM romd."ImportSourceEntryRoms" AS m WHERE m."PathKey" = entry."PathKey"
+                    OFFSET 0
+                ) AS member
+                WHERE (SELECT sum("MemberCount") FROM matched) <= {remainingMembers}
+                """).ToListAsync(ct);
+            remainingMembers -= rows.Count;
+            var entries = rows.GroupBy(row => Sha256.FromSpan(row.PathKey)).ToDictionary(
                 recorded => recorded.Key,
                 recorded => (Entry: recorded.First(), Members: recorded.OrderBy(row => row.MemberIndex)
                     .Select(row => new ImportSourceMember(row.MemberPath, row.RomId)).ToArray()));
 
             foreach (var (key, source) in batch)
             {
-                var fingerprint = source.Fingerprint;
                 if (entries.TryGetValue(key, out var indexed)
-                    && indexed.Entry.SizeBytes == fingerprint.SizeBytes
-                    && indexed.Entry.LastWriteTicks == fingerprint.LastWriteTimeUtc.Ticks
-                    && indexed.Entry.Device == StoredFileIdentity(fingerprint.Device)
-                    && indexed.Entry.Inode == StoredFileIdentity(fingerprint.Inode)
-                    && indexed.Entry.ChangeTimeNanoseconds == fingerprint.ChangeTimeNanoseconds
                     // A deleted ROM takes its rows with it, so fewer rows than the count means a recorded ROM is gone.
                     && indexed.Members.Length == indexed.Entry.MemberCount)
                     matches.Add(source.AbsolutePath, new(indexed.Members, indexed.Entry.TrackingApplied, indexed.Entry.JobId));
@@ -71,6 +78,159 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
 
         return matches;
     }
+
+    public Task<IReadOnlyList<ImportSourceRom>> LockLiveRomsStagedAsync(int[] romIds, CancellationToken ct) =>
+        LockLiveRomsStagedAsync(db, romIds, ct);
+
+    internal static async Task<IReadOnlyList<ImportSourceRom>> LockLiveRomsStagedAsync(RomdDbContext db, int[] romIds, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Import outcome ROMs require the caller's transaction.");
+        var rows = await db.Database.SqlQuery<LockedRomRow>($"""
+            SELECT "Id", "Sha1" FROM romd."Roms"
+            WHERE "Id" = ANY({romIds})
+            ORDER BY "Id" FOR KEY SHARE SKIP LOCKED
+            """).ToListAsync(ct);
+        return rows.Select(row => new ImportSourceRom(row.Id, Sha1.FromBytes(row.Sha1))).ToArray();
+    }
+
+    public async Task<IReadOnlyDictionary<ImportSourceArchiveOutcome, long>> ReadArchiveOutcomeSizesStagedAsync(
+        IReadOnlyCollection<ImportSourceArchiveOutcome> members, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Archive member outcome evidence requires the caller's transaction.");
+
+        // Reuse the lookup bound so one prior job's pairs always fit in the same statement.
+        if (members.Count > MaxLookupMembers)
+            return new Dictionary<ImportSourceArchiveOutcome, long>();
+        var sizes = new ImportSourceArchiveOutcomeSizes(members);
+        foreach (var groupedJobs in sizes.Pairs.GroupBy(pair => pair.JobId).Chunk(BatchSize))
+        {
+            var pairs = groupedJobs.SelectMany(job => job).ToArray();
+            var jobs = pairs.Select(pair => pair.JobId).ToArray();
+            var roms = pairs.Select(pair => pair.RomId).ToArray();
+            var jobIds = groupedJobs.Select(job => job.Key).ToArray();
+
+            // Keep every pair from one historical job in the same statement so its journal
+            // is not scanned for each batch of ROMs. The job ID predicate can use its index.
+            var rows = db.Database.SqlQuery<PriorArchiveOutcome>($"""
+                SELECT item."JobId", item."RomFileId" AS "RomId", item."FileName", item."SizeBytes"
+                FROM unnest({jobs}, {roms}) AS request(job_id, rom_id)
+                JOIN romd."JobItems" item ON item."JobId" = request.job_id AND item."RomFileId" = request.rom_id
+                WHERE item."JobId" = ANY({jobIds})
+                    AND item."Kind" = {(int)JobItemKind.Rom}
+                    AND item."Outcome" IN ({(int)JobItemOutcome.Ingested}, {(int)JobItemOutcome.Deduplicated})
+                    AND item."Reason" IS DISTINCT FROM {(int)JobItemReason.UnchangedSource}
+                """).AsAsyncEnumerable();
+            await foreach (var row in rows.WithCancellation(ct))
+                sizes.Observe(row.JobId, row.RomId, row.FileName, row.SizeBytes);
+        }
+        return sizes.Confirmed();
+    }
+
+    public async Task<IReadOnlyDictionary<string, IReadOnlySet<int>>> ReadLooseTrackingCoverageStagedAsync(
+        IReadOnlyCollection<ImportSourceTrackingProbe> probes, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Loose tracking evidence requires the caller's transaction.");
+
+        var covered = new Dictionary<string, IReadOnlySet<int>>(StringComparer.Ordinal);
+        foreach (var batch in Keyed(probes, probe => probe.Source.AbsolutePath).Chunk(BatchSize))
+        {
+            var keys = batch.Select(probe => probe.Key.ToArray()).ToArray();
+            var fingerprints = batch.Select(probe => probe.Value.Source.Fingerprint).ToArray();
+            var paths = batch.ToDictionary(probe => probe.Key, probe => probe.Value.Source.AbsolutePath);
+            var sizes = fingerprints.Select(value => value.SizeBytes).ToArray();
+            var writes = fingerprints.Select(value => value.LastWriteTimeUtc.Ticks).ToArray();
+            var devices = fingerprints.Select(value => StoredFileIdentity(value.Device)).ToArray();
+            var inodes = fingerprints.Select(value => StoredFileIdentity(value.Inode)).ToArray();
+            var changes = fingerprints.Select(value => value.ChangeTimeNanoseconds).ToArray();
+            var roms = batch.Select(probe => probe.Value.RomId).ToArray();
+            var current = batch.Select(probe => JsonSerializer.Serialize(probe.Value.CurrentTitles)).ToArray();
+            var rows = db.Database.SqlQuery<TrackingCoverageRow>($"""
+                SELECT entry."PathKey", ARRAY(
+                    SELECT title_id FROM unnest(entry."TrackingTitleIds") AS covered(title_id)
+                    INTERSECT
+                    SELECT value::integer FROM jsonb_array_elements_text(probe.current_titles::jsonb) AS wanted(value)
+                ) AS "TitleIds"
+                FROM unnest({keys}, {sizes}, {writes}, {devices}, {inodes}, {changes}, {roms}, {current})
+                    AS probe(path_key, size, mtime, device, inode, ctime, rom_id, current_titles)
+                JOIN romd."ImportSourceEntries" entry ON entry."PathKey" = probe.path_key
+                JOIN romd."ImportSourceEntryRoms" member ON member."PathKey" = entry."PathKey"
+                    AND member."MemberIndex" = 0 AND member."MemberPath" = '' AND member."RomId" = probe.rom_id
+                WHERE (entry."SizeBytes", entry."LastWriteTicks", entry."Device", entry."Inode", entry."ChangeTimeNanoseconds")
+                    = (probe.size, probe.mtime, probe.device, probe.inode, probe.ctime)
+                    AND entry."MemberCount" = 1 AND entry."TrackingApplied" AND entry."TrackingTitleIds" IS NOT NULL
+                """).AsAsyncEnumerable();
+            await foreach (var row in rows.WithCancellation(ct))
+                covered.Add(paths[Sha256.FromSpan(row.PathKey)], row.TitleIds.ToHashSet());
+        }
+        return covered;
+    }
+
+    public async Task<IReadOnlyDictionary<ImportSourcePriorRom, IReadOnlySet<int>>> ReadPriorTrackedTitlesStagedAsync(
+        IReadOnlyCollection<ImportSourcePriorRom> roms, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Prior tracking evidence requires the caller's transaction.");
+
+        var covered = new Dictionary<ImportSourcePriorRom, IReadOnlySet<int>>();
+        if (roms.Count > MaxLookupMembers)
+            return covered;
+
+        // An older journal is read once, even if it recorded thousands of relevant ROMs.
+        foreach (var groupedJobs in roms.Distinct().GroupBy(pair => pair.JobId).Chunk(BatchSize))
+        {
+            var pairs = groupedJobs.SelectMany(job => job).ToArray();
+            var jobs = pairs.Select(pair => pair.JobId).ToArray();
+            var romIds = pairs.Select(pair => pair.RomId).ToArray();
+            var jobIds = groupedJobs.Select(job => job.Key).ToArray();
+            var rows = db.Database.SqlQuery<PriorTrackingOutcome>($"""
+                SELECT item."JobId", item."RomFileId" AS "RomId", item."MatchedTitleIdsJson"
+                FROM unnest({jobs}, {romIds}) AS request(job_id, rom_id)
+                JOIN romd."JobItems" item ON item."JobId" = request.job_id AND item."RomFileId" = request.rom_id
+                WHERE item."JobId" = ANY({jobIds})
+                    AND item."Kind" = {(int)JobItemKind.Rom}
+                    AND item."Outcome" IN ({(int)JobItemOutcome.Ingested}, {(int)JobItemOutcome.Deduplicated})
+                    AND item."ArchiveOnly" IS FALSE
+                    AND (item."Reason" IS NULL OR item."Reason" = {(int)JobItemReason.KeptWithoutMatch})
+                """).AsAsyncEnumerable();
+            var titlesByRom = new Dictionary<ImportSourcePriorRom, HashSet<int>>();
+            await foreach (var row in rows.WithCancellation(ct))
+            {
+                int[]? ids;
+                try
+                {
+                    ids = JsonSerializer.Deserialize<int[]>(row.MatchedTitleIdsJson);
+                }
+                catch (JsonException)
+                {
+                    // Invalid history cannot prove prior tracking.
+                    continue;
+                }
+                if (ids is null)
+                    continue;
+                var key = new ImportSourcePriorRom(row.JobId, row.RomId);
+                if (!titlesByRom.TryGetValue(key, out var titles))
+                    titlesByRom.Add(key, titles = []);
+                titles.UnionWith(ids);
+            }
+            foreach (var (key, titles) in titlesByRom)
+                covered.Add(key, titles);
+        }
+        return covered;
+    }
+
+    private sealed record PriorArchiveOutcome(Guid JobId, int RomId, string FileName, long SizeBytes);
+
+    private sealed record PriorTrackingOutcome(Guid JobId, int RomId, string MatchedTitleIdsJson);
+
+    private sealed record TrackingCoverageRow(byte[] PathKey, int[] TitleIds);
+
+    private sealed record MemberRow(byte[] PathKey, int MemberCount, bool TrackingApplied, Guid JobId,
+        int MemberIndex, string MemberPath, int RomId);
+
+    private sealed record LockedRomRow(int Id, byte[] Sha1);
 
     public async Task RecordAsync(Guid jobId, IReadOnlyCollection<ImportSourceRecord> sources, CancellationToken ct)
     {
@@ -96,6 +256,8 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             var changeTimes = batch.Select(source => source.Source.Fingerprint.ChangeTimeNanoseconds).ToArray();
             var memberCounts = batch.Select(source => source.Members.Length).ToArray();
             var tracking = batch.Select(source => source.Source.TrackingApplied).ToArray();
+            var coverage = batch.Select(source => source.Source.TrackingApplied &&
+                    source.Members is [{ MemberPath.Length: 0 }] ? CoverageJson(source.Source.TrackingTitleIds) : null).ToArray();
             var memberKeys = members.Select(member => member.Key.ToArray()).ToArray();
             var memberIndexes = members.Select(member => member.Index).ToArray();
             var memberPaths = members.Select(member => member.Member.MemberPath).ToArray();
@@ -108,22 +270,28 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             // import's rows and replace them.
             var previous = await db.Database.SqlQuery<PreviousSource>($"""
                 INSERT INTO romd."ImportSourceEntries" ("PathKey", "RelativePath", "SizeBytes", "LastWriteTicks", "Device", "Inode",
-                    "ChangeTimeNanoseconds", "MemberCount", "TrackingApplied", "JobId")
+                    "ChangeTimeNanoseconds", "MemberCount", "TrackingApplied", "JobId", "TrackingTitleIds")
                 SELECT path_key, relative_path, size_bytes, last_write_ticks, device, inode, change_time, member_count,
-                    tracking_applied, {jobId}
-                FROM unnest({keys}, {relativePaths}, {sizes}, {lastWrites}, {devices}, {inodes}, {changeTimes}, {memberCounts}, {tracking})
-                    AS source(path_key, relative_path, size_bytes, last_write_ticks, device, inode, change_time, member_count, tracking_applied)
+                    tracking_applied, {jobId},
+                    CASE WHEN covered IS NOT NULL THEN
+                        ARRAY(SELECT value::integer FROM jsonb_array_elements_text(covered::jsonb) AS title(value)) END
+                FROM unnest({keys}, {relativePaths}, {sizes}, {lastWrites}, {devices}, {inodes}, {changeTimes},
+                    {memberCounts}, {tracking}, {coverage})
+                    AS source(path_key, relative_path, size_bytes, last_write_ticks, device, inode, change_time,
+                        member_count, tracking_applied, covered)
                 ORDER BY path_key
                 ON CONFLICT ("PathKey") DO UPDATE SET
                     "RelativePath" = EXCLUDED."RelativePath", "SizeBytes" = EXCLUDED."SizeBytes",
                     "LastWriteTicks" = EXCLUDED."LastWriteTicks", "Device" = EXCLUDED."Device", "Inode" = EXCLUDED."Inode",
                     "ChangeTimeNanoseconds" = EXCLUDED."ChangeTimeNanoseconds", "MemberCount" = EXCLUDED."MemberCount",
-                    "TrackingApplied" = EXCLUDED."TrackingApplied", "JobId" = EXCLUDED."JobId"
+                    "TrackingApplied" = EXCLUDED."TrackingApplied", "JobId" = EXCLUDED."JobId",
+                    "TrackingTitleIds" = EXCLUDED."TrackingTitleIds"
                 RETURNING new."PathKey", COALESCE(old."MemberCount", 0) AS "MemberCount",
-                    old."TrackingApplied" IS TRUE AND NOT new."TrackingApplied"
+                    old."TrackingApplied" IS TRUE AND (NOT new."TrackingApplied" OR
+                        new."TrackingTitleIds" IS NOT NULL OR old."TrackingTitleIds" IS NOT NULL)
                         AND (old."SizeBytes", old."LastWriteTicks", old."Device", old."Inode", old."ChangeTimeNanoseconds", old."MemberCount")
                           = (new."SizeBytes", new."LastWriteTicks", new."Device", new."Inode", new."ChangeTimeNanoseconds", new."MemberCount")
-                        AS "CanCarryTracking"
+                        AS "CanCarryTracking", old."JobId" AS "PriorJobId", old."TrackingTitleIds" AS "PriorTrackingTitleIds"
                 """).ToArrayAsync(ct);
             if (batch.Length > 1 && previous.Sum(source => (long)source.MemberCount) + members.LongLength > MaxMembersPerBatch)
             {
@@ -150,27 +318,43 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                 ct.ThrowIfCancellationRequested();
                 continue;
             }
-            var trackingCandidates = previous.Where(source => source.CanCarryTracking).Select(source => source.PathKey).ToArray();
+            var trackingCandidates = previous.Where(source => source.CanCarryTracking && source.PriorJobId.HasValue).ToArray();
             if (trackingCandidates.Length > 0)
             {
-                // Both archive maps count and compare their exact indexed paths and live ROM IDs under
-                // the same locks that protect replacement. A restrictive replay retains this evidence.
+                // Count and compare exact paths and live ROM IDs under the locks that protect replacement.
+                // A loose source retains its prior tracking receipt. Archives retain the latest member-size receipts.
+                var trackingKeys = trackingCandidates.Select(source => source.PathKey).ToArray();
+                var trackingJobs = trackingCandidates.Select(source => source.PriorJobId!.Value).ToArray();
+                var trackingCoverage = await ReadCarriedTrackingCoverageAsync(batch, trackingCandidates, ct);
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    WITH matching AS (
-                        SELECT incoming.path_key
+                    WITH candidates AS (
+                        SELECT prior.path_key, prior.job_id, CASE WHEN prior.covered IS NOT NULL THEN
+                            ARRAY(SELECT value::integer FROM jsonb_array_elements_text(prior.covered::jsonb) AS title(value)) END AS covered
+                        FROM unnest({trackingKeys}, {trackingJobs}, {trackingCoverage}) AS prior(path_key, job_id, covered)
+                    ), matching AS (
+                        SELECT incoming.path_key, bool_and(incoming.member_path = '') AS loose
                         FROM unnest({memberKeys}, {memberIndexes}, {memberPaths}, {memberRomIds})
                             AS incoming(path_key, member_index, member_path, rom_id)
                         LEFT JOIN romd."ImportSourceEntryRoms" AS existing
                             ON existing."PathKey" = incoming.path_key AND existing."MemberIndex" = incoming.member_index
-                        WHERE incoming.path_key = ANY({trackingCandidates})
+                        WHERE incoming.path_key = ANY({trackingKeys})
                         GROUP BY incoming.path_key
                         HAVING bool_and(existing."MemberPath" COLLATE "C" IS NOT DISTINCT FROM incoming.member_path
                             AND existing."RomId" IS NOT DISTINCT FROM incoming.rom_id)
-                    )
-                    UPDATE romd."ImportSourceEntries" AS entry SET "TrackingApplied" = TRUE
-                    FROM matching WHERE entry."PathKey" = matching.path_key
-                        AND entry."MemberCount" = (SELECT count(*) FROM romd."ImportSourceEntryRoms" AS member
+                    ), carried AS (
+                        SELECT entry."PathKey", matching.loose, candidates.job_id,
+                            CASE WHEN matching.loose AND candidates.covered IS NOT NULL THEN
+                                ARRAY(SELECT DISTINCT id FROM unnest(entry."TrackingTitleIds" || candidates.covered) AS title(id) ORDER BY id)
+                            ELSE entry."TrackingTitleIds" END AS covered
+                        FROM matching JOIN candidates ON candidates.path_key = matching.path_key
+                        JOIN romd."ImportSourceEntries" entry ON entry."PathKey" = matching.path_key
+                        WHERE entry."MemberCount" = (SELECT count(*) FROM romd."ImportSourceEntryRoms" AS member
                             WHERE member."PathKey" = matching.path_key)
+                    )
+                    UPDATE romd."ImportSourceEntries" AS entry SET "TrackingApplied" = TRUE,
+                        "JobId" = CASE WHEN carried.loose AND NOT entry."TrackingApplied" THEN carried.job_id ELSE entry."JobId" END,
+                        "TrackingTitleIds" = carried.covered
+                    FROM carried WHERE entry."PathKey" = carried."PathKey"
                     """, ct);
             }
             await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -188,7 +372,27 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         }
     }
 
-    private sealed record PreviousSource(byte[] PathKey, int MemberCount, bool CanCarryTracking);
+    private async Task<string?[]> ReadCarriedTrackingCoverageAsync(
+        (Sha256 Key, ImportSourceRecord Source, ImportSourceMember[] Members)[] batch,
+        IReadOnlyList<PreviousSource> candidates, CancellationToken ct)
+    {
+        var looseRoms = batch.Where(source => source.Members is [{ MemberPath.Length: 0 }])
+            .ToDictionary(source => source.Key, source => source.Members[0].RomId);
+        ImportSourcePriorRom? LegacyReceipt(PreviousSource source) =>
+            source.PriorTrackingTitleIds is null && looseRoms.TryGetValue(Sha256.FromSpan(source.PathKey), out int rom)
+                ? new(source.PriorJobId!.Value, rom) : null;
+        var history = await ReadPriorTrackedTitlesStagedAsync(
+            candidates.Select(LegacyReceipt).OfType<ImportSourcePriorRom>().Distinct().ToArray(), ct);
+        return candidates.Select(source =>
+            source.PriorTrackingTitleIds is { } covered ? CoverageJson(covered) :
+            LegacyReceipt(source) is { } receipt && history.TryGetValue(receipt, out var audited) ? CoverageJson(audited) : null).ToArray();
+    }
+
+    private static string? CoverageJson(IEnumerable<int>? titleIds) =>
+        titleIds is null ? null : JsonSerializer.Serialize(titleIds.Distinct());
+
+    private sealed record PreviousSource(
+        byte[] PathKey, int MemberCount, bool CanCarryTracking, Guid? PriorJobId, int[]? PriorTrackingTitleIds);
 
     // A path has one key, so a repeated source is a caller error: a lookup could not say which probe
     // matched, and an upsert cannot write one row twice in a statement.

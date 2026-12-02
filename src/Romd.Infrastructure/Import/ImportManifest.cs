@@ -14,7 +14,10 @@ public enum ImportManifestEntryKind
     Workspace,
 
     /// <summary>Read in place from the source.</summary>
-    Source
+    Source,
+
+    /// <summary>Resolved to already retained ROMs when staged.</summary>
+    Unchanged
 }
 
 /// <summary>
@@ -38,6 +41,22 @@ public sealed record ImportManifestEntry(
     /// <summary>The workspace-relative directory containing a copy-mode archive's leaf files.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ArchiveRoot { get; init; }
+
+    /// <summary>The ROMs a cached source contributes. Archive paths are relative to <see cref="ArchiveRoot" />.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ImportSourceMember>? UnchangedMembers { get; init; }
+
+    /// <summary>The prior import whose outcomes measured these skipped archive members.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? UnchangedArchiveJobId { get; init; }
+
+    /// <summary>A loose ROM candidate to recheck after the DAT phase, leaving the source available on a miss.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? DeferredRomId { get; init; }
+
+    /// <summary>The prior import that can prove which titles a deferred loose ROM already covered.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? DeferredPriorJobId { get; init; }
 
     /// <summary>
     ///     Where ingestion reads this entry. A version 2 entry has no kind and deserializes as
@@ -91,6 +110,10 @@ public sealed record ImportManifest(
 
     public bool ServerFolder { get; init; }
 
+    /// <summary>Copying issues to restore if skipped outcomes committed before the phase checkpoint.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<JobError>? StagingIssues { get; init; }
+
     /// <summary>
     ///     The source folder's device and inode at staging, recorded only for reads in place: the
     ///     device so a remounted share still matches its originals, the inode so the folder itself,
@@ -121,6 +144,13 @@ public sealed record ImportManifest(
     internal IEnumerable<ImportManifestEntry> SourceEntries() =>
         IsSupportedVersion ? Entries.Where(entry => entry.Kind == ImportManifestEntryKind.Source) : [];
 
+    internal IEnumerable<ImportManifestEntry> UnchangedEntries() =>
+        IsSupportedVersion ? Entries.Where(entry => entry.Kind == ImportManifestEntryKind.Unchanged) : [];
+
+    internal IEnumerable<string> ReservedSourcePaths() =>
+        SourceEntries().Select(entry => entry.WorkspaceRelativePath)
+            .Concat(UnchangedEntries().Select(entry => entry.ArchiveRoot ?? entry.WorkspaceRelativePath));
+
     internal string SourcePathOf(ImportManifestEntry entry) => Path.GetFullPath(Path.Combine(AllowedRoot, entry.SourceRelativePath));
 
     internal bool ShouldIndex(UploadJob job) =>
@@ -139,6 +169,18 @@ public sealed record ImportManifest(
 
     public static async Task WriteAsync(string path, ImportManifest manifest, CancellationToken ct) =>
         await WriteOwnedAsync(File.Create(path), manifest, ct);
+
+    internal static async Task WriteCheckpointAsync(string path, ImportManifest manifest, CancellationToken ct)
+    {
+        string pending = path + ".pending";
+        await using (var stream = File.Create(pending))
+        {
+            await JsonSerializer.SerializeAsync(stream, manifest, cancellationToken: ct);
+            stream.Flush(flushToDisk: true);
+        }
+        ct.ThrowIfCancellationRequested();
+        File.Move(pending, path, overwrite: true);
+    }
 
     internal async Task<IReadOnlyDictionary<string, SourceFileIdentity>> ReadCopyArchiveIdentitiesAsync(string workspace, CancellationToken ct)
     {
@@ -183,10 +225,7 @@ public sealed record ImportManifest(
 
         // Move cleanup can recover its roots from the extraction journal. A copy import uses these
         // members for recording only in the worker delivery that completed their extraction.
-        string pending = path + ".pending";
-        await WriteAsync(pending, this with { Entries = entries }, ct);
-        ct.ThrowIfCancellationRequested();
-        File.Move(pending, path, overwrite: true);
+        await WriteCheckpointAsync(path, this with { Entries = entries }, ct);
     }
 
     internal static async Task WriteOwnedAsync(Stream stream, ImportManifest manifest, CancellationToken ct)

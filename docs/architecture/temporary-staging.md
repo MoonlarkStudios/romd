@@ -239,7 +239,37 @@ A copy-mode archive enters the index when the same worker delivery extracts the
 copy identified by staging and records successful outcomes for every member.
 The extraction checkpoint saves archive roots for resuming ordinary ingestion.
 The index retains earlier tracking evidence across restricted imports when the
-fingerprint and every live member still match.
+fingerprint and every live member still match. A loose entry accumulates proved
+title IDs across ordinary imports of its exact fingerprint and ROM. A legacy entry
+can use its prior ordinary job's outcome as evidence. Archive members use the
+latest job's size receipts.
+
+Copy-mode path imports can reuse complete prior ROM outcomes when an opened
+source has the same size, modification time, device, inode and change time.
+The worker writes a durable `Unchanged` manifest
+entry, reserves its paths against extraction, then journals its deduplicated
+outcomes under the upload execution fence while holding key-share locks on
+the referenced ROMs. Archive reuse requires extraction targets that stay the
+same whether other archives are skipped or extracted. When archive names could
+compete for a directory, the worker uses normal extraction order. Each skipped
+member keeps its physical byte count from the previous import's job history.
+Missing or conflicting byte counts trigger ordinary extraction, as do missing
+ROMs and unavailable admission proof. When a restricted or tracking import
+could introduce a DAT, or archive placement is uncertain, the worker extracts
+archives normally. It keeps unchanged loose files available for a separate
+check after the DAT phase. The worker skips one only if the source identity,
+live ROM and current admission all agree. After a successful DAT import, a
+tracking job also checks prior coverage for all current matched titles. Ordinary ingestion tracks newly matched titles and preserves
+tracking choices for previously covered titles on the same retained ROM.
+A redelivery before
+the Copying phase checkpoint verifies the outcomes against the existing
+manifest before reusing it. Cancellation or failure before ingestion preserves
+those committed skips in the upload's progress. A skipped member still has a
+same-job journal key, so a CUE read during the same import can resolve a skipped
+BIN.
+
+Drain in-flight path imports before downgrading to a worker that cannot read
+the `Unchanged` manifest entry.
 
 This pool covers the application temporary-file factory, including managed
 GameCube/Wii encoder output. ASP.NET multipart buffering for form routes (uploads

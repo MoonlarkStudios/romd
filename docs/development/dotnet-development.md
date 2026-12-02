@@ -257,7 +257,8 @@ The additive `20261202030000_LibraryMaterializationClaims` migration stores
 the pending library update flag and adds the claim and invalidation functions.
 Worker provisioning reapplies their Admin and Worker execution grants after a
 restore that recreated the functions with default privileges.
-Current readiness is version 107.
+The additive `20261202070000_ImportSourceLooseTrackingCoverage` migration stores
+prior title coverage for exact loose import sources. Current readiness is version 108.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after
