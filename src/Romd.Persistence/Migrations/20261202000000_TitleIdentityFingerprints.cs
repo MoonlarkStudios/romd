@@ -78,15 +78,15 @@ public sealed class TitleIdentityFingerprints : Migration
                   SELECT jsonb_agg(jsonb_build_array(e."Provider", e."ExternalId") ORDER BY e."Provider" COLLATE "C")
                   FROM romd."TitleExternalIds" e WHERE e."TitleId" = t."Id" AND e."IsConfirmed"
                 ), '[]'::jsonb)
-              ) || COALESCE((
-                SELECT jsonb_build_object('DatMatches', jsonb_agg(
-                  jsonb_build_array(m."DatFileId", m."GameId", m."RomFileId")
-                  ORDER BY m."DatFileId", m."GameId", m."RomFileId"))
-                FROM romd.provider_identity_dat_matches(t."Id") m
-                HAVING count(*) > 0
-              ), '{}'::jsonb))::text, 'UTF8')), 'hex'),
-                EXISTS (SELECT FROM romd.provider_identity_dat_matches(t."Id"))
+              ) || CASE WHEN dat.matches IS NULL THEN '{}'::jsonb
+                        ELSE jsonb_build_object('DatMatches', dat.matches) END)::text, 'UTF8')), 'hex'),
+                dat.matches IS NOT NULL
               FROM romd."Titles" t JOIN romd."Platforms" p ON p."Id" = t."PlatformId"
+              CROSS JOIN LATERAL (
+                SELECT jsonb_agg(jsonb_build_array(m."DatFileId", m."GameId", m."RomFileId")
+                  ORDER BY m."DatFileId", m."GameId", m."RomFileId") AS matches
+                FROM romd.provider_identity_dat_matches(t."Id") m
+              ) dat
               WHERE t."Id" = ANY(title_ids);
             $function$;
             """);
@@ -108,8 +108,11 @@ public sealed class TitleIdentityFingerprints : Migration
               SELECT "Id", "Fingerprint" FROM candidates WHERE "Fingerprint" IS NOT NULL
               UNION ALL
               SELECT live."TitleId", live."Fingerprint"
-              FROM romd.provider_identity_fingerprints_live(
-                ARRAY(SELECT "Id" FROM candidates WHERE "Fingerprint" IS NULL), policy_version) live;
+              FROM (
+                SELECT array_agg("Id") AS ids FROM candidates WHERE "Fingerprint" IS NULL
+                HAVING count(*) > 0
+              ) missing
+              CROSS JOIN LATERAL romd.provider_identity_fingerprints_live(missing.ids, policy_version) live;
             $function$;
 
             CREATE OR REPLACE FUNCTION romd.provider_identity_fingerprint(title_id integer, policy_version text)
