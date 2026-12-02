@@ -68,7 +68,8 @@ public sealed class ImportSourceCdReader(RomdDbContext db, IRomCdImportCatalogRe
             return ImportSourceCdReuse.Missing;
         var archive = (await new MediaFactReader(db).ReadLockedPublicationAsync(graphs, ct)).GetValueOrDefault(representationId);
         if (archive?.Manifest is not RomReconstructionManifest.CdTracks manifest ||
-            archive.Outputs.Count != source.Members.Count || archive.Outputs.Count != manifest.Tracks.Count)
+            archive.Outputs.Count != source.Members.Count || archive.Outputs.Count != manifest.Tracks.Count ||
+            manifest.LayoutFingerprint().ToString() != proof.LayoutFingerprint)
             return ImportSourceCdReuse.Missing;
 
         var members = source.Members.ToDictionary(member => member.MemberPath, member => member.RomId, StringComparer.Ordinal);

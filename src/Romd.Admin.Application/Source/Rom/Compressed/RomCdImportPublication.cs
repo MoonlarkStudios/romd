@@ -102,7 +102,8 @@ public sealed class RomCdImportPublication(RomCdArchivePublisher publisher, IRom
             plan.Binding.PlatformId, null, createdAt: clock.GetUtcNow(), archiveOnly) : null;
         ImportSourceCdReceipt? sourceReceipt = !intent.TrackedOnly && intent.UploadItem?.Source?.ReadWitness() is { } witness
             ? new(witness, new(new(ImportSourceCdBinding.From(plan.Binding.Cue), plan.Binding.TitleId,
-                    recipes.PlatformsFor(plan.Source.Inspection.Boot), plan.Binding.Bins.Select(bin => bin.Requirement.Name).ToArray()),
+                    recipes.PlatformsFor(plan.Source.Inspection.Boot), plan.Binding.Bins.Select(bin => bin.Requirement.Name).ToArray(),
+                    ((RomReconstructionManifest.CdTracks)retained.Archive.Manifest).LayoutFingerprint().ToString()),
                 scope.BinRomIds.Select(bin => new ImportSourceMember(bin.Key, bin.Value)).ToArray()))
             : null;
         return (receipt, outcome, sourceReceipt);

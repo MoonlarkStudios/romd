@@ -624,7 +624,8 @@ public sealed class PostgreSqlRolePrivilegeTests
             bindingId = binding.Value;
             await transaction.CommitAsync();
         }
-        var cachedSource = new ImportSourceCd(new(ImportSourceCdBinding.From(requirement), 1, ["fixture"], ["track.bin"]), [new("track.bin", binRomId)]);
+        var cachedSource = new ImportSourceCd(new(ImportSourceCdBinding.From(requirement), 1, ["fixture"], ["track.bin"],
+            manifest.LayoutFingerprint().ToString()), [new("track.bin", binRomId)]);
         (await ReadReuseAsync()).ShouldBe(ImportSourceCdReuse.Reusable);
         await using (var worker = RuntimeContext(postgres.WorkerConnectionString))
         await using (var transaction = await worker.Database.BeginTransactionAsync())

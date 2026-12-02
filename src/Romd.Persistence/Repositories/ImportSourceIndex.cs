@@ -420,6 +420,7 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             throw new ArgumentException($"The import source '{source.RelativePath}' names one member twice.", nameof(source));
         if (source.CdProof is { } cd && (cd.Binding is not { FileId: > 0, ReleaseId: > 0 } || cd.TitleId <= 0 ||
             cd.PlatformKeys.Count is < 1 or > 32 || members.Length > 99 || cd.TrackPaths.Count != members.Length ||
+            !Sha256.TryParse(cd.LayoutFingerprint, out _) ||
             members.Any(member => member.MemberPath.Length == 0 || member.RomId <= 0)))
             throw new ArgumentException($"The import source '{source.RelativePath}' has invalid CD proof.", nameof(source));
         return members;

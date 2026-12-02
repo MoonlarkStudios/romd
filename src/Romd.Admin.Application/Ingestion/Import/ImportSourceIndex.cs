@@ -108,7 +108,7 @@ public sealed record ImportSourceCdBinding(int FileId, int ReleaseId, string Rel
 
 /// <summary>Exact title, CUE requirement and ordered logical tracks. Encoding changes can preserve this proof.</summary>
 public sealed record ImportSourceCdProof(ImportSourceCdBinding Binding, int TitleId, IReadOnlyList<string> PlatformKeys,
-    IReadOnlyList<string> TrackPaths);
+    IReadOnlyList<string> TrackPaths, string LayoutFingerprint);
 
 /// <summary>A loose CD CHD produces one outcome and several logical BIN owners.</summary>
 public sealed record ImportSourceCd(ImportSourceCdProof Proof, IReadOnlyList<ImportSourceMember> Members);
