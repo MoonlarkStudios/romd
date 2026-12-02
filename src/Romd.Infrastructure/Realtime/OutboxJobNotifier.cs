@@ -16,12 +16,14 @@ public sealed class OutboxJobNotifier(
     IAdminEventOutbox outbox,
     RomdDbContext context,
     AdminRealtimeOutboxNotifierCommitGate commitGate,
-    ILogger<OutboxJobNotifier> logger) : IJobNotifier
+    ILogger<OutboxJobNotifier> logger,
+    TimeProvider? clock = null) : IJobNotifier
 {
     public Task NotifyJobUpdatedAsync(Job job, CancellationToken ct = default) =>
         commitGate.RunNotifierCommitAsync(async () =>
         {
-            ContractJob payload = job.ToContract(await new Romd.Persistence.Queries.SystemSummaryReader(context).ReadKeysAsync(ct));
+            ContractJob payload = job.ToContract(await new Romd.Persistence.Queries.SystemSummaryReader(context).ReadKeysAsync(ct),
+                (clock ?? TimeProvider.System).GetUtcNow());
             var previouslyTrackedEvents = CaptureTrackedEvents();
 
             try

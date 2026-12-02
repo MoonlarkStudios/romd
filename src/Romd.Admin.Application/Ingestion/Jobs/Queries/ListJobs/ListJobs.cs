@@ -13,7 +13,7 @@ public sealed record ListJobsQuery(string? Query = null, string? Outcome = null,
     string? Cursor = null, int Limit = 50, Guid? CorrelationId = null) : IQuery<Page<Job>>
 { public const int MaxLimit = 100; }
 
-public sealed class ListJobsQueryHandler(IReferenceCatalogService referenceCatalog, IJobRepository repository, ICurrentUser user)
+public sealed class ListJobsQueryHandler(IReferenceCatalogService referenceCatalog, IJobRepository repository, ICurrentUser user, TimeProvider? clock = null)
     : IQueryHandler<ListJobsQuery, Page<Job>>
 {
     public async Task<ErrorOr<Page<Job>>> HandleAsync(ListJobsQuery query, CancellationToken ct = default)
@@ -38,9 +38,10 @@ public sealed class ListJobsQueryHandler(IReferenceCatalogService referenceCatal
             query.Limit, visibility.IncludeAdminOnly, query.CorrelationId), ct);
         var page = jobs.Take(query.Limit).ToArray();
         var keys = await referenceCatalog.GetSystemKeysAsync(ct);
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
         return new Page<Job>
         {
-            Items = page.Select(job => job.ToContract(keys)).ToArray(),
+            Items = page.Select(job => job.ToContract(keys, now)).ToArray(),
             HasNextPage = jobs.Count > query.Limit,
             NextCursor = jobs.Count > query.Limit ? KeysetCursor.Encode(new DateIdPosition(page[^1].CreatedAt.ToUniversalTime(), page[^1].Id), fingerprint) : null
         };

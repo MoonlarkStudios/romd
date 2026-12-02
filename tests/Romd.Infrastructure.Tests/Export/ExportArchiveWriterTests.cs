@@ -276,6 +276,46 @@ public sealed class ExportArchiveWriterTests
     {
         using var tickets = new AdminDownloadTickets(TimeProvider.System);
         Should.Throw<ArgumentException>(() => tickets.Issue(new(filename,
-            entries ? [new(1, "member")] : [], archive, path)));
+            entries ? [new(1, "member")] : [], archive, new(path, DateTimeOffset.UtcNow))));
+    }
+
+    [Fact]
+    public async Task IssueCompletedExport_SameArtifactSharesCapacityUntilCutoff()
+    {
+        var completedAt = DateTimeOffset.UnixEpoch;
+        var time = new ManualTimeProvider(completedAt);
+        using var tickets = new AdminDownloadTickets(time, completedCapacity: 1);
+        var first = new CompletedExportArtifact(Path.GetFullPath("first.zip"), completedAt);
+        var second = new CompletedExportArtifact(Path.GetFullPath("second.zip"), completedAt.AddMinutes(1));
+        var issued = await Task.WhenAll(Enumerable.Range(0, 64)
+            .Select(_ => Task.Run(() => tickets.IssueCompletedExport(first).Value)));
+        var ticket = issued[0];
+        issued.ShouldAllBe(candidate => candidate == ticket);
+        ticket.ExpiresAt.ShouldBe(completedAt.AddHours(24));
+        tickets.IssueCompletedExport(second).FirstError.ShouldBe(ExportErrors.TicketCapacity());
+
+        var shortTicket = tickets.Issue(new("release.zip", [new(1, "file")], IsArchive: true));
+        tickets.Resolve(Token(shortTicket)).ShouldNotBeNull();
+        var resolved = tickets.Resolve(Token(ticket)).ShouldNotBeNull();
+        resolved.Filename.ShouldBe("romd-export.zip");
+        resolved.CompletedExport.ShouldBe(first);
+
+        time.Advance(TimeSpan.FromHours(24) - TimeSpan.FromTicks(1));
+        tickets.Resolve(Token(ticket)).ShouldNotBeNull();
+        tickets.IssueCompletedExport(first).Value.ShouldBe(ticket);
+        time.Advance(TimeSpan.FromTicks(1));
+        tickets.Resolve(Token(ticket)).ShouldBeNull();
+        tickets.IssueCompletedExport(first).FirstError.ShouldBe(ExportErrors.NotFound());
+        var replacement = tickets.IssueCompletedExport(second).Value;
+        tickets.Resolve(Token(replacement))!.CompletedExport.ShouldBe(second);
+
+        static string Token(AdminDownloadTicket value) => value.DownloadUrl.Split('/').Last();
+    }
+
+    [Fact]
+    public void IssueCompletedExport_RelativePath_Rejects()
+    {
+        using var tickets = new AdminDownloadTickets(TimeProvider.System);
+        Should.Throw<ArgumentException>(() => tickets.IssueCompletedExport(new("relative.zip", DateTimeOffset.UtcNow)));
     }
 }

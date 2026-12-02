@@ -1514,6 +1514,9 @@ export const createDownloadTicket = <ThrowOnError extends boolean = false>(optio
     }
 });
 
+/**
+ * Download a ticket's artifact. Completed export archives support conditional requests and single byte ranges.
+ */
 export const redeemAdminDownload = <ThrowOnError extends boolean = false>(options: Options<RedeemAdminDownloadData, ThrowOnError>) => (options.client ?? client).get<RedeemAdminDownloadResponses, RedeemAdminDownloadErrors, ThrowOnError>({ url: '/api/download-tickets/{token}', ...options });
 
 /**

@@ -21,28 +21,29 @@ public sealed class JobNextAttemptMappingTests
     [MemberData(nameof(JobTypes))]
     public void ToContract_PersistedDeferral_ExposesNextAttemptForEveryJobType(string jobType)
     {
-        var due = new DateTimeOffset(2026, 9, 22, 14, 32, 0, TimeSpan.Zero);
-        var deferred = Entity(jobType);
+        var now = new DateTimeOffset(2026, 9, 22, 14, 31, 0, TimeSpan.Zero);
+        var due = now.AddMinutes(1);
+        var deferred = Entity(jobType, now);
         deferred.NextAttemptAtUtc = due;
 
-        var scheduled = ToDomain(deferred).ToContract(Systems);
-        var undeferred = ToDomain(Entity(jobType)).ToContract(Systems);
+        var scheduled = ToDomain(deferred).ToContract(Systems, now);
+        var undeferred = ToDomain(Entity(jobType, now)).ToContract(Systems, now);
 
         scheduled.NextAttemptAt.ShouldBe(due);
         undeferred.NextAttemptAt.ShouldBeNull();
     }
 
-    private static JobEntity Entity(string jobType) => jobType switch
+    private static JobEntity Entity(string jobType, DateTimeOffset now) => jobType switch
     {
-        "upload" => UploadJobEntity.FromDomain(UploadJob.Create("archive.zip", createdAt: DateTimeOffset.UtcNow)),
-        "replace_dat" => ReplaceDatJobEntity.FromDomain(ReplaceDatJob.Create(1, "catalog.dat", createdAt: DateTimeOffset.UtcNow)),
-        "enrichment" => EnrichmentJobEntity.FromDomain(EnrichmentJob.Create("Title", 1, 1, TimeProvider.System.GetUtcNow())),
-        "bulk_enrichment" => BulkEnrichmentJobEntity.FromDomain(BulkEnrichmentJob.Create(1, "SNES", createdAt: DateTimeOffset.UtcNow)),
-        "artwork-completion" => ArtworkCompletionJobEntity.FromDomain(ArtworkCompletionJob.Create(Guid.NewGuid(), 1, null, createdAt: DateTimeOffset.UtcNow)),
-        "export" => ExportJobEntity.FromDomain(ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow)),
-        "materialization" => MaterializationJobEntity.FromDomain(MaterializationJob.Create(1, "Library", createdAt: DateTimeOffset.UtcNow)),
+        "upload" => UploadJobEntity.FromDomain(UploadJob.Create("archive.zip", createdAt: now)),
+        "replace_dat" => ReplaceDatJobEntity.FromDomain(ReplaceDatJob.Create(1, "catalog.dat", createdAt: now)),
+        "enrichment" => EnrichmentJobEntity.FromDomain(EnrichmentJob.Create("Title", 1, 1, now)),
+        "bulk_enrichment" => BulkEnrichmentJobEntity.FromDomain(BulkEnrichmentJob.Create(1, "SNES", createdAt: now)),
+        "artwork-completion" => ArtworkCompletionJobEntity.FromDomain(ArtworkCompletionJob.Create(Guid.NewGuid(), 1, null, createdAt: now)),
+        "export" => ExportJobEntity.FromDomain(ExportJob.CreateAllCatalog(createdAt: now)),
+        "materialization" => MaterializationJobEntity.FromDomain(MaterializationJob.Create(1, "Library", createdAt: now)),
         "artwork-import" => ArtworkImportJobEntity.FromDomain(ArtworkImportJob.Create(Guid.NewGuid(), "Title", 1, 1, ArtworkRole.Poster,
-            1, "igdb", "42", "asset", "https://example.com/image", null, TimeProvider.System.GetUtcNow())),
+            1, "igdb", "42", "asset", "https://example.com/image", null, now)),
         _ => throw new ArgumentOutOfRangeException(nameof(jobType), jobType, "Unknown job type.")
     };
 
