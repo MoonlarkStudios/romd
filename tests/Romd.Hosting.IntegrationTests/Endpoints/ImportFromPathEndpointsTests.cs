@@ -385,9 +385,11 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ImportFromPath_NewDatMatchesRetainedLooseRoms_TracksOnlyNewlyMatchedTitles(bool allowUnidentified)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ImportFromPath_NewDatMatchesRetainedLooseRoms_TracksOnlyNewlyMatchedTitles(
+        bool allowUnidentified, bool disableThenRestoreOriginal)
     {
         string prefix = $"archive-dat-cache-{Guid.NewGuid():N}";
         string root = Directory.CreateDirectory(Path.Combine(fixture.ImportRootPath, prefix)).FullName;
@@ -439,6 +441,13 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         using var untrack = await client.PutAsJsonAsync($"/api/titles/{IdCoder.Encode(knownTitle)}/tracking", new { tracked = false });
         untrack.IsSuccessStatusCode.ShouldBeTrue(await untrack.Content.ReadAsStringAsync());
 
+        string originalDat = await TestHelpers.GetDatIdByNameAsync(client, $"{prefix}-known");
+        if (disableThenRestoreOriginal)
+        {
+            await SetOriginalStatusAsync("Disabled");
+            (await matches.ReadAsync(Sha1.FromSpan(SHA1.HashData(known)))).TitleIds.ShouldBeEmpty();
+        }
+
         byte[] member = System.Text.Encoding.UTF8.GetBytes(prefix + " archive ROM");
         using (var archive = ZipFile.Open(Path.Combine(root, "pack.zip"), ZipArchiveMode.Create))
         {
@@ -466,13 +475,36 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         knownOutcome.Reason.ShouldBeNull();
         knownOutcome.RomFileId.ShouldBe(replayed.RomFileId);
         var sharedTitleIds = (await matches.ReadAsync(Sha1.FromSpan(SHA1.HashData(known)))).TitleIds;
-        sharedTitleIds.Count.ShouldBe(2);
+        sharedTitleIds.Count.ShouldBe(disableThenRestoreOriginal ? 1 : 2);
         int siblingTitle = sharedTitleIds.Single(id => id != knownTitle);
-        knownOutcome.ToDomain().MatchedTitleIds.ShouldBe([knownTitle, siblingTitle], ignoreOrder: true);
-        (await db.TrackedTitles.AnyAsync(tracked => tracked.TitleId == knownTitle)).ShouldBe(!supportsIndex);
+        knownOutcome.ToDomain().MatchedTitleIds.ShouldBe(sharedTitleIds, ignoreOrder: true);
+        (await db.TrackedTitles.AnyAsync(tracked => tracked.TitleId == knownTitle)).ShouldBe(!supportsIndex && !disableThenRestoreOriginal);
         (await db.TrackedTitles.AnyAsync(tracked => tracked.TitleId == siblingTitle)).ShouldBeTrue();
         outcomes[Path.Combine("pack", "catalog.dat")].Outcome.ShouldBe((int)JobItemOutcome.DatRouted);
         outcomes[Path.Combine("pack", "member.rom")].Outcome.ShouldBe((int)JobItemOutcome.Ingested);
+
+        if (disableThenRestoreOriginal)
+        {
+            await SetOriginalStatusAsync("Active");
+            (await matches.ReadAsync(Sha1.FromSpan(SHA1.HashData(known)))).TitleIds.ShouldBe([knownTitle, siblingTitle], ignoreOrder: true);
+            // Make the next import process a DAT so it checks exact prior title coverage again.
+            await File.WriteAllTextAsync(Path.Combine(root, "signal.dat"),
+                Catalog("signal", ("New signal", System.Text.Encoding.UTF8.GetBytes(prefix + " signaling DAT ROM"))));
+            var restored = await RunAsync(allow: false);
+            var restoredRow = await db.Set<UploadJobEntity>().SingleAsync(job => job.Id == restored);
+            restoredRow.Phase.ShouldBe("Completed");
+            restoredRow.DatsSucceeded.ShouldBe(1);
+            var restoredOutcome = await db.JobItems.AsNoTracking().SingleAsync(item => item.JobId == restored && item.FileName == "known.rom");
+            restoredOutcome.RomFileId.ShouldBe(replayed.RomFileId);
+            restoredOutcome.Reason.ShouldBe(supportsIndex ? JobItemReason.UnchangedSource : null);
+            (await db.TrackedTitles.AnyAsync(tracked => tracked.TitleId == knownTitle)).ShouldBe(!supportsIndex);
+        }
+
+        async Task SetOriginalStatusAsync(string status)
+        {
+            using var response = await client.PatchAsJsonAsync($"/api/dats/{originalDat}/source-status", new { status });
+            response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        }
 
         async Task<ImportSourceMatch> ProbeAsync(string path)
         {

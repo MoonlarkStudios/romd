@@ -197,6 +197,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "ReadArchiveOutcomeSizesStagedAsync", "SqlQuery"),
         // Read successful prior tracking outcomes in one set-based statement for a batch of historical jobs.
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "ReadPriorTrackedTitlesStagedAsync", "SqlQuery"),
+        // Check the exact loose fingerprint and member before reading stored coverage for current titles.
+        Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "ReadLooseTrackingCoverageStagedAsync", "SqlQuery"),
         // Parameterized key-share lock retains selected cover media through the caller-owned collection transaction.
         Sql(Persistence + "Queries/CollectionCoverMediaReader.cs", "CollectionCoverMediaReader", "LockStagedAsync", "SqlQuery"),
         // Parameterized read intersects title links with the selected claims before applying the per-release lookahead.
@@ -248,6 +250,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "CopyMaterializedReleasesAsync", "BeginBinaryImportAsync"),
         Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "MergeMaterializedTitlesAsync", "ExecuteSqlInterpolatedAsync", 2),
         Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "MergeMaterializedReleasesAsync", "ExecuteSqlInterpolatedAsync", 2),
+        // Take transaction-scoped platform advisory locks before reading eligible library rows.
+        Sql(Persistence + "Repositories/TrackedTitleRepository.cs", "TrackedTitleRepository", "StageRomIngestAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/TrackingLibraryInvalidation.cs", "TrackingLibraryInvalidation", "ApplyAsync", "SqlQueryRaw"),
         // Parameterized conditional insert locks a reusable pending signal with SKIP LOCKED until the caller commits.
         Sql(Persistence + "Realtime/AdminRealtimeSignalCoalescing.cs", "AdminRealtimeSignalCoalescing", "StageAsync", "ExecuteSqlInterpolatedAsync"),

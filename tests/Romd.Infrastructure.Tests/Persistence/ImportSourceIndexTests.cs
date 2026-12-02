@@ -701,7 +701,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     }
 
     [Fact]
-    public async Task Schema_BothTables_HaveOnlyRequiredColumnsTheCascadeIndexAndNoReferenceToFiles()
+    public async Task Schema_BothTables_HaveExpectedColumnsTheCascadeIndexAndNoReferenceToFiles()
     {
         await using var db = _database.CreateContext();
 
@@ -716,10 +716,10 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             "ImportSourceEntryRoms.MemberIndex", "ImportSourceEntryRoms.MemberPath", "ImportSourceEntryRoms.PathKey",
             "ImportSourceEntryRoms.RomId"
         ]);
-        (await db.Database.SqlQueryRaw<int>("""
-            SELECT count(*)::int AS "Value" FROM information_schema.columns
+        (await db.Database.SqlQueryRaw<string>("""
+            SELECT table_name || '.' || column_name || ' ' || udt_name AS "Value" FROM information_schema.columns
             WHERE table_schema = 'romd' AND table_name LIKE 'ImportSource%' AND is_nullable <> 'NO'
-            """).SingleAsync()).ShouldBe(0);
+            """).ToArrayAsync()).ShouldBe(["ImportSourceEntries.TrackingTitleIds _int4"]);
         (await db.Database.SqlQueryRaw<string>("""
             SELECT indexdef AS "Value" FROM pg_indexes WHERE schemaname = 'romd' AND tablename LIKE 'ImportSource%' ORDER BY indexname
             """).ToArrayAsync()).ShouldBe(
@@ -738,6 +738,45 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             ORDER BY 1
             """).ToArrayAsync()).ShouldBe(
             ["ImportSourceEntryRoms -> ImportSourceEntries c", "ImportSourceEntryRoms -> Roms c"]);
+    }
+
+    [Fact]
+    public async Task MigrateAndRecord_LegacyLooseCoverageCarriesOnlyAcrossTheExactRetainedSource()
+    {
+        await using var db = _database.CreateContext();
+        await SeedRomsAsync(db, 2);
+        var job = UploadJob.Create("legacy", DateTimeOffset.UtcNow);
+        db.Add(UploadJobEntity.FromDomain(job));
+        await db.SaveChangesAsync();
+        db.JobItems.Add(JobItemEntity.FromDomain(JobItem.ForRom(job.Id, "loose.sfc", 10,
+            RomIngestOutcome.Ingested, 1, [10], null, null, DateTimeOffset.UtcNow).WithUploadIdentity()));
+        await db.SaveChangesAsync();
+        var source = Loose("loose.sfc", Recorded, 1) with { TrackingTitleIds = [999] };
+        var index = new ImportSourceIndex(db);
+        await index.RecordAsync(job.Id, [source], default);
+        var migrator = db.Database.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261202030000_LibraryMaterializationClaims");
+        await migrator.MigrateAsync();
+
+        (await CoverageOfAsync(source.AbsolutePath, Recorded, 1)).ShouldBeEmpty();
+
+        // Recover A's legacy receipt while recording the now-active B receipt for the same retained ROM.
+        await index.RecordAsync(SecondJob, [source with { TrackingTitleIds = [20] }], default);
+        (await CoverageOfAsync(source.AbsolutePath, Recorded, 1))[source.AbsolutePath].Order().ShouldBe([10, 20]);
+        (await CoverageOfAsync(source.AbsolutePath, Recorded, 2)).ShouldBeEmpty();
+        (await CoverageOfAsync(source.AbsolutePath, Fingerprint(inode: 9002), 1)).ShouldBeEmpty();
+
+        var rewritten = Loose("loose.sfc", Fingerprint(inode: 9002), 2) with { TrackingTitleIds = [] };
+        await index.RecordAsync(SecondJob, [rewritten], default);
+
+        (await CoverageOfAsync(source.AbsolutePath, Recorded, 1)).ShouldBeEmpty();
+        (await CoverageOfAsync(rewritten.AbsolutePath, rewritten.Fingerprint, 2))[rewritten.AbsolutePath].ShouldBeEmpty();
+
+        async Task<IReadOnlyDictionary<string, IReadOnlySet<int>>> CoverageOfAsync(string path, ImportSourceFingerprint version, int romId)
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            return await index.ReadLooseTrackingCoverageStagedAsync([new(new(path, version), romId, [10, 20, 999])], default);
+        }
     }
 
     [Fact]

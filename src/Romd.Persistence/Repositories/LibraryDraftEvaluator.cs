@@ -16,7 +16,7 @@ using LibraryConfiguration = Romd.Domain.Libraries.LibraryConfiguration;
 
 namespace Romd.Persistence.Repositories;
 
-/// <summary>Read-only comparison of two policies over one PostgreSQL snapshot.</summary>
+/// <summary>Compares two policies in a PostgreSQL snapshot after claiming the saved revision for the first page.</summary>
 public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
 {
     internal const int DefaultTitleBatchSize = 2048;
