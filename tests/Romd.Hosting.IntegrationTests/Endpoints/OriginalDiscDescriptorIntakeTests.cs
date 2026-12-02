@@ -184,12 +184,18 @@ public sealed class OriginalDiscDescriptorIntakeTests(IntegrationTestFixture fix
         string root = Directory.CreateDirectory(Path.Combine(fixture.ImportRootPath, $"descriptor-collision-{Guid.NewGuid():N}")).FullName;
         string zipPath = Path.Combine(root, "disc.zip");
         byte[] zipTrack = Encoding.UTF8.GetBytes(root + " different track");
+        string loosePath = Path.Combine(root, "independent.rom");
+        await File.WriteAllBytesAsync(loosePath, Encoding.UTF8.GetBytes(root + " independent ROM"));
         using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
             Write(zip, "a.rom", zipTrack);
         await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
         var zipFingerprint = PathImportFiles.ReadCacheIdentity(zipPath, TimeProvider.System);
+        bool looseStable = PathImportFiles.ReadCacheIdentity(loosePath, TimeProvider.System) is not null;
         if (new DriveInfo(root).DriveFormat is "apfs" or "ext4")
+        {
             zipFingerprint.ShouldNotBeNull();
+            looseStable.ShouldBeTrue();
+        }
 
         using var client = fixture.CreateAuthenticatedClient();
         async Task<Guid> RunAsync()
@@ -206,6 +212,8 @@ public sealed class OriginalDiscDescriptorIntakeTests(IntegrationTestFixture fix
         var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
         var initialTrack = await db.JobItems.SingleAsync(item => item.JobId == initial && item.FileName == Path.Combine("disc", "a.rom"));
         var storedZipRom = initialTrack.RomFileId.ShouldNotBeNull();
+        var looseRom = (await db.JobItems.SingleAsync(item => item.JobId == initial && item.FileName == "independent.rom"))
+            .RomFileId.ShouldNotBeNull();
         if (zipFingerprint is { } identity)
         {
             var fingerprint = ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc, identity.Device,
@@ -228,6 +236,8 @@ public sealed class OriginalDiscDescriptorIntakeTests(IntegrationTestFixture fix
         var zipOutcome = outcomes[Path.Combine("disc.extracted", "a.rom")];
         zipOutcome.RomFileId.ShouldBe(storedZipRom);
         zipOutcome.Reason.ShouldNotBe(JobItemReason.UnchangedSource);
+        outcomes["independent.rom"].RomFileId.ShouldBe(looseRom);
+        (outcomes["independent.rom"].Reason == JobItemReason.UnchangedSource).ShouldBe(looseStable);
         var layout = await db.OriginalDiscLayouts.Include(row => row.Files).SingleAsync(row => row.SourceJobId == mixed);
         var binding = layout.Files.ShouldHaveSingleItem();
         binding.Path.ShouldBe("disc/a.rom");

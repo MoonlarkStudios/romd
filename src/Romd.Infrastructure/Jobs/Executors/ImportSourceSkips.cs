@@ -13,6 +13,7 @@ namespace Romd.Infrastructure.Jobs.Executors;
 internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvider clock)
 {
     internal sealed record Member(string JournalPath, int RomId, long? LooseBytes, ImportSourceArchiveOutcome? ArchiveOutcome);
+    internal sealed record DeferredMember(string SourcePath, string JournalPath, int RomId, SourceFileIdentity Identity);
 
     internal static IReadOnlyList<Member> Members(ImportManifest? manifest)
     {
@@ -72,13 +73,77 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         return new(true, [.. manifest.StagingIssues], manifest);
     }
 
-    internal static void AssertOutcomes(IReadOnlyList<Member> members, IReadOnlyList<JobItem> outcomes)
+    internal static void AssertOutcomes(IReadOnlyList<Member> members, IReadOnlyList<JobItem> outcomes, ImportManifest? deferredManifest = null)
     {
         var cached = outcomes.Where(item => item.Reason == JobItemReason.UnchangedSource)
             .ToDictionary(item => item.FileName, StringComparer.Ordinal);
-        if (cached.Count != members.Count || members.Any(member => !cached.TryGetValue(member.JournalPath, out var outcome) ||
-                outcome.Kind != JobItemKind.Rom || outcome.Outcome != JobItemOutcome.Deduplicated || outcome.RomFileId != member.RomId))
-            throw new JobPermanentFailureException("The unchanged import source checkpoint disagrees with its durable outcomes.");
+        foreach (var member in members)
+            if (!cached.Remove(member.JournalPath, out var outcome) || !Matches(outcome, member.RomId))
+                throw Disagreement();
+
+        if (cached.Count > 0 && deferredManifest is not null)
+            foreach (var entry in deferredManifest.SourceEntries())
+            {
+                string path = entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar);
+                if (entry.DeferredRomId is > 0 and { } romId && entry.Classification == FileType.Rom &&
+                    cached.Remove(path, out var outcome) && (!Matches(outcome, romId) || outcome.SizeBytes != entry.SizeBytes))
+                    throw Disagreement();
+            }
+        if (cached.Count > 0)
+            throw Disagreement();
+
+        static bool Matches(JobItem outcome, int romId) =>
+            outcome.Kind == JobItemKind.Rom && outcome.Outcome == JobItemOutcome.Deduplicated && outcome.RomFileId == romId;
+        static JobPermanentFailureException Disagreement() =>
+            new("The unchanged import source checkpoint disagrees with its durable outcomes.");
+    }
+
+    internal async Task<IReadOnlyList<JobItem>> RecordDeferredLooseOutcomesAsync(
+        UploadJob job, IReadOnlyList<DeferredMember> candidates, bool allowUnidentified, CancellationToken ct)
+    {
+        if (job.PhaseEnum != UploadPhase.IngestingRoms)
+            throw new InvalidOperationException("Deferred loose source outcomes require the ROM ingestion phase.");
+        var unchanged = candidates.Where(candidate => candidate.RomId > 0 && StillMatches(candidate)).ToArray();
+        if (unchanged.Length == 0)
+            return [];
+
+        using var scope = scopes.CreateScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await using var transaction = await unitOfWork.BeginTransactionAsync(ct);
+        var ids = unchanged.Select(candidate => candidate.RomId).Distinct().ToArray();
+        var live = await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>().LockLiveRomsStagedAsync(ids, ct);
+        var admissible = live.Select(rom => rom.Id).ToHashSet();
+        if (!allowUnidentified)
+        {
+            var hashes = live.Select(rom => rom.Sha1).Distinct().ToArray();
+            var identified = await scope.ServiceProvider.GetRequiredService<IImportSourceCatalogMatchReader>().ReadIdentifiedAsync(hashes, ct);
+            admissible.IntersectWith(live.Where(rom => identified.Contains(rom.Sha1)).Select(rom => rom.Id));
+        }
+
+        var now = clock.GetUtcNow();
+        var outcomes = unchanged.Where(candidate => admissible.Contains(candidate.RomId) && StillMatches(candidate))
+            .Select(candidate => JobItem.ForRom(job.Id, candidate.JournalPath, candidate.Identity.SizeBytes,
+                RomIngestOutcome.Deduplicated, candidate.RomId, null, null, null, now, job.ArchiveOnly, JobItemReason.UnchangedSource)
+                .WithUploadIdentity()).ToArray();
+        if (outcomes.Length == 0)
+            return [];
+
+        await scope.ServiceProvider.GetRequiredService<IJobItemRepository>().AddRangeStagedAsync(outcomes, ct);
+        try
+        {
+            await transaction.CommitAsync(ct);
+        }
+        catch (Exception error) when (error is not (OperationCanceledException or JobExecutionOwnershipLostException))
+        {
+            throw new UploadOutcomeUncertainException("The deferred unchanged source outcomes were not acknowledged.", error);
+        }
+        return outcomes;
+
+        bool StillMatches(DeferredMember candidate)
+        {
+            ct.ThrowIfCancellationRequested();
+            return PathImportFiles.ReadCacheIdentity(candidate.SourcePath, clock) == candidate.Identity;
+        }
     }
 
     internal async Task<bool> TryRecordUnchangedOutcomesAsync(UploadJob job, ImportManifest manifest, bool allowUnidentified, CancellationToken ct)

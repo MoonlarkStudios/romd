@@ -53,7 +53,7 @@ public sealed class PathImportStaging(
 
     public async Task<ErrorOr<StagedSource>> StageAsync(
         UploadJob job, string workspace, Func<string, CancellationToken, Task> onFile, CancellationToken ct,
-        bool useSourceIndex = false)
+        bool useSourceIndex = false, bool deferLooseMatches = false)
     {
         if (job.ImportSourcePath is not { } sourcePath)
             throw new InvalidOperationException("Only path imports have a source to copy.");
@@ -88,11 +88,11 @@ public sealed class PathImportStaging(
         try
         {
             var cached = useSourceIndex && !job.ImportMove && !job.TrackedOnly && !job.ImportRescan && selection is null
-                ? await FindUnchangedAsync(job, plan, ct) : null;
+                ? await FindUnchangedAsync(job, plan, deferLooseMatches, ct) : null;
             var staged = await PathImportFiles.PopulateAsync(plan, job.Id, job.ImportMove, archives, classifier, validator, fileSystem, clock,
                 copies, issue => issues.Add(new JobError(issue.Path, issue.Message, issue.OccurredAt)), MeasuredRoot,
                 recordSourceIdentity: selection is null && !job.ImportMove, ct,
-                (file, token) => onFile(file.RelativePath, token), BeforeSourceOpen, BeforeCopyRecorded, cached);
+                (file, token) => onFile(file.RelativePath, token), BeforeSourceOpen, BeforeCopyRecorded, cached, deferLooseMatches);
             bool incomplete = staged.Entries.Count < plan.Files.Length;
             var sourceRoot = staged.Entries.Any(entry => entry.Kind == ImportManifestEntryKind.Source) ? staged.Root : null;
             // An incomplete import that reads in place still needs its source. Workspace copies can
@@ -137,7 +137,7 @@ public sealed class PathImportStaging(
     }
 
     private async Task<IReadOnlyDictionary<string, UnchangedImportSource>?> FindUnchangedAsync(
-        UploadJob job, InspectedPathImport plan, CancellationToken ct)
+        UploadJob job, InspectedPathImport plan, bool looseOnly, CancellationToken ct)
     {
         if (sourceIndex is null)
             return null;
@@ -148,7 +148,8 @@ public sealed class PathImportStaging(
             foreach (var file in plan.Files)
             {
                 ct.ThrowIfCancellationRequested();
-                if (IsCue(file.AbsolutePath) || PathImportFiles.ReadCacheIdentity(file.AbsolutePath, clock) is not { } identity ||
+                if (IsCue(file.AbsolutePath) || looseOnly && PathImportFiles.CopiesIntoWorkspace(file, move: false, archives) ||
+                    PathImportFiles.ReadCacheIdentity(file.AbsolutePath, clock) is not { } identity ||
                     ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc, identity.Device,
                         identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true) is not { } fingerprint)
                     continue;

@@ -29,17 +29,18 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
             "The worker's import source index commits each bounded batch in its own short read-committed transaction, independently of a user command. The entry row lock taken first must be held while the batch's member rows are replaced, so the call refuses a caller's transaction.",
             Site("src/Romd.Persistence/Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "BeginTransactionAsync")),
         Boundary(TransactionBoundaryKind.WorkerProtocol,
-            "Copy-mode skipping journals retained ROM outcomes while holding their row locks and the upload execution fence in one transaction.",
-            Site("src/Romd.Infrastructure/Jobs/Executors/ImportSourceSkips.cs", "ImportSourceSkips", "TryRecordUnchangedOutcomesAsync", "BeginTransactionAsync"))
+            "Copy-mode skipping journals retained ROM outcomes while holding their row locks and the upload execution fence in one transaction. Loose fallback outcomes use the same boundary after this job's DAT phase.",
+            Site("src/Romd.Infrastructure/Jobs/Executors/ImportSourceSkips.cs", "ImportSourceSkips", "TryRecordUnchangedOutcomesAsync", "BeginTransactionAsync"),
+            Site("src/Romd.Infrastructure/Jobs/Executors/ImportSourceSkips.cs", "ImportSourceSkips", "RecordDeferredLooseOutcomesAsync", "BeginTransactionAsync"))
     ];
 
     [Fact]
     public void ReviewedProtocolExtensions_HaveExactShapeAndDoNotReplaceMeasuredDebt()
     {
         var sites = ReviewedProtocolExtensions.SelectMany(boundary => boundary.Sites).ToArray();
-        sites.Length.ShouldBe(7);
-        sites.Sum(site => site.Count).ShouldBe(7);
-        sites.Select(site => site.Key).Distinct().Count().ShouldBe(7);
+        sites.Length.ShouldBe(8);
+        sites.Sum(site => site.Count).ShouldBe(8);
+        sites.Select(site => site.Key).Distinct().Count().ShouldBe(8);
         var measured = InitialDebt.Select(site => site.Key)
             .Concat(AdditionalTransactionBoundaries.SelectMany(boundary => boundary.Sites).Select(site => site.Key))
             .ToImmutableHashSet();

@@ -218,7 +218,7 @@ internal static class PathImportFiles
         Action<ImportCopyIssue> recordIssue, Func<SourceRootIdentity, SourceRootIdentity> measuredRoot, bool recordSourceIdentity, CancellationToken ct,
         Func<ImportFile, CancellationToken, Task>? beforeCopy = null, Action<string>? beforeSourceOpen = null,
         Action<string>? beforeCopyRecorded = null,
-        IReadOnlyDictionary<string, UnchangedImportSource>? skipped = null)
+        IReadOnlyDictionary<string, UnchangedImportSource>? skipped = null, bool deferLooseMatches = false)
     {
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
         Directory.CreateDirectory(workDirectory);
@@ -241,7 +241,8 @@ internal static class PathImportFiles
             }
             if (beforeCopy is not null)
                 await beforeCopy(file, ct);
-            if (skipped?.TryGetValue(file.AbsolutePath, out var unchanged) == true &&
+            var unchanged = skipped?.GetValueOrDefault(file.AbsolutePath);
+            if (!deferLooseMatches && unchanged is not null &&
                 ReadCacheIdentity(file.AbsolutePath, clock) == unchanged.Identity)
             {
                 if (copies.Find(workspacePath) is not null)
@@ -263,7 +264,13 @@ internal static class PathImportFiles
             {
                 if (await ReadInPlaceAsync(plan, file, classifier, fileSystem, recordIssue, clock, beforeSourceOpen,
                         recordSourceIdentity, ct) is { } source)
+                {
+                    if (deferLooseMatches && source.Classification == FileType.Rom && source.StableSourceIdentity &&
+                        unchanged is not null && unchanged.Match.Members is [{ MemberPath.Length: 0, RomId: > 0 } member] &&
+                        source.Identity == unchanged.Identity)
+                        source = source with { DeferredRomId = member.RomId };
                     copied.Add(source);
+                }
                 continue;
             }
             string sourcePath = ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath));
