@@ -254,6 +254,8 @@ enforces a single active worker-internal refresh job. The function-only
 fingerprint evidence into assessment and provisional presentation queries.
 The additive `20261202030000_LibraryMaterializationClaims` migration stores
 the pending library update flag and adds the claim and invalidation functions.
+Worker provisioning reapplies their Admin and Worker execution grants after a
+restore that recreated the functions with default privileges.
 The additive `20261202080000_PathImportRescan` migration records whether a path
 import should process unchanged sources again.
 Current readiness is version 108.
@@ -270,6 +272,8 @@ fingerprint row cascades. Invalidation rows left by deleted titles can be
 removed under the exclusive guard.
 Admin input triggers can create the empty cache rows and append invalidations.
 Only the worker runtime can populate the fingerprints and remove invalidations.
+Worker provisioning reapplies these grants before publishing readiness, including
+after a restore that recreated the objects with default privileges.
 The SQL resources executed by the baseline are immutable and SHA-256 pinned by
 `FreshMediaBaselineResourceTests`;
 subsequent schema changes require a new migration. `RuntimeFactGrants.sql` is

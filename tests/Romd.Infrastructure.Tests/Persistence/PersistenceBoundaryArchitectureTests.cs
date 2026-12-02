@@ -212,7 +212,7 @@ public sealed class PersistenceBoundaryArchitectureTests
             "PostgreSqlSchemaProvisioner",
             "StartAsync",
             "ExecuteSqlRawAsync",
-            5),
+            7),
         // Parameterized tracking mutation + scoped invalidation + deduplicated job acceptance
         // are one PostgreSQL statement; changed IDs remain server-side even for platform batches.
         // Keep refresh timestamps strictly newer than publication at millisecond storage precision.

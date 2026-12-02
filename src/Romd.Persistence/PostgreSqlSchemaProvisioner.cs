@@ -3,7 +3,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OpenIddict.EntityFrameworkCore;
+using Romd.Persistence.Libraries;
 using Romd.Persistence.MediaFacts;
+using Romd.Persistence.MetadataProviders;
 using Romd.Persistence.Search;
 
 namespace Romd.Persistence;
@@ -34,6 +36,8 @@ public sealed class PostgreSqlSchemaProvisioner(
         await context.Database.ExecuteSqlRawAsync(_runtimeIdentityGrantSql, cancellationToken);
         await context.Database.ExecuteSqlRawAsync(_discReferenceGrantSql, cancellationToken);
         await context.Database.ExecuteSqlRawAsync(_importSourceIndexGrantSql, cancellationToken);
+        await context.Database.ExecuteSqlRawAsync(TitleIdentityFingerprintPrivileges.ApplySql, cancellationToken);
+        await context.Database.ExecuteSqlRawAsync(LibraryMaterializationPrivileges.ApplySql, cancellationToken);
         await context.Database.ExecuteSqlRawAsync(MediaFactSchema.RuntimeGrantsSql, cancellationToken);
         await VerifySearchDocumentsAsync(context, cancellationToken);
         await context.Database.ExecuteSqlRawAsync(_publishVersionSql, cancellationToken);
