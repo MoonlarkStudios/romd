@@ -28,6 +28,10 @@ internal sealed class ImportSourceEntryEntity
     public int MemberCount { get; set; }
 
     public bool TrackingApplied { get; set; }
+
+    /// <summary>Titles covered by ordinary intake of this exact loose source. Null means unproven.</summary>
+    public int[]? TrackingTitleIds { get; set; }
+
     public Guid JobId { get; set; }
 
     internal static void Configure(EntityTypeBuilder<ImportSourceEntryEntity> builder)

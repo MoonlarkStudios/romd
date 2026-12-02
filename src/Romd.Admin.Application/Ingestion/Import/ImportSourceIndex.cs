@@ -89,7 +89,11 @@ public sealed record ImportSourceMember(string MemberPath, int RomId)
 /// </summary>
 public sealed record ImportSourceRecord(
     string AbsolutePath, string RelativePath, ImportSourceFingerprint Fingerprint,
-    IReadOnlyCollection<ImportSourceMember> Members, bool TrackingApplied);
+    IReadOnlyCollection<ImportSourceMember> Members, bool TrackingApplied)
+{
+    /// <summary>Confirmed title coverage from ordinary intake of the loose source.</summary>
+    public IReadOnlyList<int>? TrackingTitleIds { get; init; }
+}
 
 /// <summary>
 ///     What the index holds for an unchanged source file: its members in ordinal path order, and the import
@@ -102,6 +106,9 @@ public sealed record ImportSourceArchiveOutcome(Guid JobId, int RomId, string Me
 
 /// <summary>A ROM and the prior import whose ordinary outcomes can prove its tracking work.</summary>
 public sealed record ImportSourcePriorRom(Guid JobId, int RomId);
+
+/// <summary>Probes the title coverage of an exact loose source for its current catalog matches.</summary>
+public sealed record ImportSourceTrackingProbe(ImportSourceProbe Source, int RomId, IReadOnlyList<int> CurrentTitles);
 
 /// <summary>A live ROM locked for writing an unchanged source outcome.</summary>
 public sealed record ImportSourceRom(int Id, Sha1 Sha1);
@@ -128,6 +135,10 @@ public interface IImportSourceIndex
     /// </summary>
     Task<IReadOnlyDictionary<ImportSourceArchiveOutcome, long>> ReadArchiveOutcomeSizesStagedAsync(
         IReadOnlyCollection<ImportSourceArchiveOutcome> members, CancellationToken ct);
+
+    /// <summary>Returns covered current titles for the same loose path, fingerprint, and ROM.</summary>
+    Task<IReadOnlyDictionary<string, IReadOnlySet<int>>> ReadLooseTrackingCoverageStagedAsync(
+        IReadOnlyCollection<ImportSourceTrackingProbe> probes, CancellationToken ct);
 
     /// <summary>
     ///     Reads title IDs from successful prior, non-archive-only ROM outcomes in the caller's transaction.

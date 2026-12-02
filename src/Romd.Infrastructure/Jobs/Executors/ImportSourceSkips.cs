@@ -18,6 +18,11 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         string SourcePath, string JournalPath, int RomId, SourceFileIdentity Identity, Guid? PriorJobId)
     {
         internal ImportSourcePriorRom? PriorRom => PriorJobId is { } id ? new(id, RomId) : null;
+
+        internal ImportSourceTrackingProbe? TrackingProbe(IReadOnlyList<int> titles) =>
+            ImportSourceFingerprint.From(Identity.SizeBytes, Identity.LastWriteTimeUtc, Identity.Device, Identity.Inode,
+                Identity.ChangeTimeNanoseconds, inodesAreStable: true) is { } fingerprint
+                ? new(new(SourcePath, fingerprint), RomId, titles) : null;
     }
 
     internal sealed record DeferredOutcomes(
@@ -169,11 +174,15 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         }
 
         // A DAT processed in this job can create a match that the prior import did not track.
-        // The durable outcome must show that prior ordinary intake already covered every current title.
+        // Prior ordinary intake must prove coverage of the exact unchanged source and its current titles.
         var current = await matches.ReadCurrentMatchesAsync(hashes, ct);
         var needingProof = present.Where(candidate =>
-            current.TryGetValue(liveById[candidate.RomId], out var titles) && titles.Count > 0);
-        var priorRoms = needingProof.Select(candidate => candidate.PriorRom).OfType<ImportSourcePriorRom>().Distinct().ToArray();
+            current.TryGetValue(liveById[candidate.RomId], out var titles) && titles.Count > 0).ToArray();
+        var probes = needingProof.Select(candidate => candidate.TrackingProbe(current[liveById[candidate.RomId]]))
+            .OfType<ImportSourceTrackingProbe>().DistinctBy(probe => probe.Source.AbsolutePath).ToArray();
+        var coverage = await index.ReadLooseTrackingCoverageStagedAsync(probes, ct);
+        var priorRoms = needingProof.Where(candidate => !coverage.ContainsKey(candidate.SourcePath))
+            .Select(candidate => candidate.PriorRom).OfType<ImportSourcePriorRom>().Distinct().ToArray();
         var prior = await index.ReadPriorTrackedTitlesStagedAsync(priorRoms, ct);
         var reusable = new List<DeferredMember>();
         var priorTracking = new Dictionary<string, RetainedRomTrackingEvidence>(StringComparer.Ordinal);
@@ -186,7 +195,8 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
             }
             else if (titles.Count == 0)
                 reusable.Add(candidate);
-            else if (candidate.PriorRom is { } history && prior.TryGetValue(history, out var covered))
+            else if (coverage.TryGetValue(candidate.SourcePath, out var covered) ||
+                candidate.PriorRom is { } history && prior.TryGetValue(history, out covered))
             {
                 if (titles.All(covered.Contains))
                     reusable.Add(candidate);

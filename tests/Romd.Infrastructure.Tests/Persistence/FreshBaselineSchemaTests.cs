@@ -56,12 +56,13 @@ public sealed class FreshBaselineSchemaTests
             "20261202000000_TitleIdentityFingerprints",
             "20261202010000_ProviderIdentityFingerprintRefreshJobs",
             "20261202020000_UseFreshProviderIdentityFingerprints",
-            "20261202030000_LibraryMaterializationClaims"
+            "20261202030000_LibraryMaterializationClaims",
+            "20261202070000_ImportSourceLooseTrackingCoverage"
         ]);
         (await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
         db.Database.HasPendingModelChanges().ShouldBeFalse();
-        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(107);
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(107);
+        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(108);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(108);
         (await new Romd.Persistence.Identity.SignInMessageReader(db).GetMessageAsync(default)).ShouldBeEmpty();
         (await db.Database.SqlQueryRaw<string>("""
             SELECT c.relname AS "Value" FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -103,7 +104,8 @@ public sealed class FreshBaselineSchemaTests
             "20261202000000_TitleIdentityFingerprints",
             "20261202010000_ProviderIdentityFingerprintRefreshJobs",
             "20261202020000_UseFreshProviderIdentityFingerprints",
-            "20261202030000_LibraryMaterializationClaims"
+            "20261202030000_LibraryMaterializationClaims",
+            "20261202070000_ImportSourceLooseTrackingCoverage"
         ]);
 
         await database.ProvisionAsync();
@@ -119,7 +121,7 @@ public sealed class FreshBaselineSchemaTests
         system.ConsoleArtworkOverrideHash.ShouldBeNull();
         system.BaseControllerArtworkHash.ShouldBeNull();
         system.ControllerArtworkOverrideHash.ShouldBeNull();
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(107);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(108);
     }
 
     [Fact]
