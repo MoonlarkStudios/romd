@@ -103,14 +103,16 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             var blocker = blockingScope.ServiceProvider.GetRequiredService<RomdDbContext>();
             await using var transaction = await blocker.Database.BeginTransactionAsync();
             await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(9415, {representationId})");
-            rerunId = await AcceptAsync(rescan: false, allowUnidentified: true);
+            rerunId = await AcceptAsync(rescan: false);
             var retryAt = await ReadDeferralAsync(rerunId);
+            var deferred = await db.Set<UploadJobEntity>().SingleAsync(row => row.Id == rerunId);
+            deferred.DeferralCount.ShouldBe(0);
             (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
             unrelatedAtDeferral = (await db.JobItems.Where(row => row.JobId == rerunId).ToListAsync()).ShouldHaveSingleItem();
             unrelatedAtDeferral.FileName.ShouldBe("unrelated.sfc");
-            unrelatedAtDeferral.Outcome.ShouldBe((int)JobItemOutcome.Ingested);
-            unrelatedAtDeferral.RomFileId.ShouldNotBeNull();
-            unrelatedAtDeferral.Reason.ShouldBe(JobItemReason.KeptWithoutMatch);
+            unrelatedAtDeferral.Outcome.ShouldBe((int)JobItemOutcome.Rejected);
+            unrelatedAtDeferral.RomFileId.ShouldBeNull();
+            unrelatedAtDeferral.Reason.ShouldBe(JobItemReason.NoCatalogMatch);
             await transaction.CommitAsync();
             fixture.AdvancePast(retryAt);
         }
@@ -121,7 +123,7 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         {
             var unrelated = await db.JobItems.SingleAsync(row => row.JobId == rerunId && row.FileName == "unrelated.sfc");
             unrelated.Id.ShouldBe(unrelatedAtDeferral.Id);
-            unrelated.Outcome.ShouldBe((int)JobItemOutcome.Ingested);
+            unrelated.Outcome.ShouldBe((int)JobItemOutcome.Rejected);
             File.Delete(unrelatedPath);
         }
         bool trackedAfterRerun = await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId);
@@ -160,7 +162,8 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             while (true)
             {
-                var retryAt = await db.Set<UploadJobEntity>().Where(row => row.Id == jobId && row.DeferralCount > 0)
+                var retryAt = await db.Set<UploadJobEntity>()
+                    .Where(row => row.Id == jobId && row.Phase == "IngestingRoms" && row.LastDeferralAt != null)
                     .Select(row => row.NextAttemptAtUtc).SingleOrDefaultAsync(deadline.Token);
                 if (retryAt is { } requested)
                     return requested;
@@ -171,13 +174,13 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         async Task<JobItemEntity> ImportAsync(bool rescan, bool archiveOnly = false, Guid? requestId = null)
             => await ReadCompletedAsync(await AcceptAsync(rescan, archiveOnly, requestId));
 
-        async Task<Guid> AcceptAsync(bool rescan, bool archiveOnly = false, Guid? requestId = null, bool allowUnidentified = false)
+        async Task<Guid> AcceptAsync(bool rescan, bool archiveOnly = false, Guid? requestId = null)
         {
             using var response = await client.PostAsJsonAsync("/api/upload/from-path", new
             {
                 path = directory,
                 systemKey = "psx",
-                allowUnidentified,
+                allowUnidentified = false,
                 rescan,
                 archiveOnly,
                 requestId
