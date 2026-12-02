@@ -189,6 +189,12 @@ public sealed class DatSubscriptionCheckCommandTests
         await context.Storage.DidNotReceive().StageAsync(Arg.Any<Stream>(), Arg.Any<CancellationToken>());
         context.Review.ReceivedCalls().ShouldBeEmpty();
         await context.Transaction.Received(1).CommitAsync(Arg.Any<CancellationToken>());
+        // A status change holds the source lock to its commit, so the status read comes after the lock.
+        Received.InOrder(() =>
+        {
+            _ = context.Store.TryLockSourceStagedAsync(active.DatSourceId, Arg.Any<CancellationToken>());
+            _ = context.Reader.IsSourceEnabledAsync(active.DatSourceId, Arg.Any<CancellationToken>());
+        });
 
         async Task<DatCatalogSubscription> CheckEnrollmentAsync()
         {

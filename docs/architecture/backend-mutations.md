@@ -213,7 +213,23 @@ names the state it owns:
 | `UpdatePrimaryMediaStagedAsync` | `ITitleMediaStore` | Set primary media | `IsPrimary` for one media type | Other media, links, layers, ratings, metadata |
 | `RemoveMediaStagedAsync` | `ITitleMediaStore` | Delete title media | Deletes one media row and persists the snapshot's recalculated `IsPrimary` flags for the remaining rows | Links, layers, ratings, metadata fields, persistence-owned title columns |
 | `ApplyEnrichmentStagedAsync` | `ITitleMetadataStore` | Single and bulk enrichment | Upserted links and layers, appended media, rematerialized state | Children absent from the snapshot; persistence-owned title columns |
-| `ApplyMergeStagedAsync` | `ITitleMergeStore` | Merge titles | Revalidates source and target in ID order, then the enrichment write for the target | Source deletion, which stays a separate step (`DeleteAbsorbedSourceAsync`) |
+| `TryApplyMergeStagedAsync` | `ITitleMergeStore` | Merge titles | Locks both snapshots and the linked entries needed by the merge, validates any DAT grouping evidence, then stages the enrichment write for the target | Source deletion, which stays a separate step (`DeleteAbsorbedSourceAsync`) |
+
+After taking the catalog topology fence, a merge locks title snapshots in ID
+order. It uses `FOR UPDATE NOWAIT` on the absorbed title to exclude new links.
+A plain merge takes `FOR NO KEY UPDATE NOWAIT` on the survivor. A merge with
+reviewed DAT grouping evidence uses `FOR UPDATE NOWAIT` on both titles because
+the evidence depends on both sets of links. Both forms lock the two titles'
+existing links and source entries in source-entry ID order before reading
+evidence or assignments.
+A contended row returns Busy. Stale grouping evidence leaves the target
+untouched.
+
+A DAT source status or lifecycle change also locks affected titles and their
+links and entries before refreshing payload availability or validating a review
+token. An entry from a different source can affect coverage or ownership. The
+entry locks protect against a replacement ingest adding an owned game to an
+existing link or removing a link during a BIOS reclassification.
 
 `ITitleMetadataStore` also owns `UpdateMaterializedMetadataStagedAsync` (field
 overrides, requeue, rematerialization) and `UpdateUserMetadataStagedAsync` (user
@@ -411,6 +427,11 @@ graph and persists the existing Dirty or Failed decision. Once any commit has
 been attempted, a lost acknowledgement cannot enter savepoint repair or attempt
 a second commit. If repair itself fails, retain the original work cause and
 report the secondary failure. An acknowledged rebuild result survives disposal.
+The rebuild diffs files, provenance, regions and languages by their natural keys.
+It writes changed rows in the same transaction and leaves unchanged file IDs and
+CD layout bindings in place. A binding on a changed file stays out of consumer
+reads when its evidence no longer matches the current release. A later CD import
+can replace it. Deleting a file removes its binding.
 Media-fact and CD-layout savepoints preserve cancellation if restoring their
 savepoint also fails. For a failed constraint repair, the recovery failure still
 fails closed: it does not become `SourceChanged` or authorize continuing in the

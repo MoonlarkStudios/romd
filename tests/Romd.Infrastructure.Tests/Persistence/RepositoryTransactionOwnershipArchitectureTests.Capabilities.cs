@@ -55,8 +55,7 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
             "Standalone best-effort stats publication commits its own outbox intent through the notifier commit gate.",
             Site("src/Romd.Infrastructure/Realtime/OutboxStatsNotifier.cs", "OutboxStatsNotifier", "EnqueueAndCommitAsync", "SaveChangesAsync")),
         Boundary(TransactionBoundaryKind.WorkerProtocol,
-            "Platform projection rebuild owns its platform lock/savepoint transaction; child flushes obtain generated release identities before dependent rows and atomic publication.",
-            Site("src/Romd.Infrastructure/Source/CatalogProjectionService.cs", "CatalogProjectionService", "InsertChildRowsAsync", "SaveChangesAsync", 2),
+            "Platform projection rebuild owns the topology fence, platform row lock and savepoint. The release flush obtains generated IDs before the child diff.",
             Site("src/Romd.Infrastructure/Source/CatalogProjectionService.cs", "CatalogProjectionService", "RebuildPlatformAsync", "BeginTransactionAsync"),
             Site("src/Romd.Infrastructure/Source/CatalogProjectionService.cs", "CatalogProjectionService", "UpsertReleasesAsync", "SaveChangesAsync")),
         Boundary(TransactionBoundaryKind.WorkerProtocol,
@@ -269,9 +268,9 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
     public void AdditionalTransactionBoundaries_HaveReviewedShapeAndDoNotReclassifyRepositoryDebt()
     {
         var sites = AdditionalTransactionBoundaries.SelectMany(boundary => boundary.Sites).ToArray();
-        sites.Length.ShouldBe(105);
-        sites.Sum(site => site.Count).ShouldBe(116);
-        sites.Select(site => site.Key).Distinct().Count().ShouldBe(105);
+        sites.Length.ShouldBe(104);
+        sites.Sum(site => site.Count).ShouldBe(114);
+        sites.Select(site => site.Key).Distinct().Count().ShouldBe(104);
         var initialKeys = InitialDebt.Select(site => site.Key).ToHashSet();
         sites.ShouldAllBe(site => !initialKeys.Contains(site.Key));
         AdditionalTransactionBoundaries.ShouldAllBe(boundary =>
@@ -282,7 +281,7 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
     [InlineData("MigrationDebt", 30, 31)]
     [InlineData("UnitOfWorkAdapter", 10, 10)]
     [InlineData("ReadSnapshot", 14, 14)]
-    [InlineData("WorkerProtocol", 32, 35)]
+    [InlineData("WorkerProtocol", 31, 33)]
     [InlineData("BootstrapProtocol", 13, 19)]
     [InlineData("BatchFlushProtocol", 1, 2)]
     [InlineData("PublicationFlushProtocol", 1, 1)]

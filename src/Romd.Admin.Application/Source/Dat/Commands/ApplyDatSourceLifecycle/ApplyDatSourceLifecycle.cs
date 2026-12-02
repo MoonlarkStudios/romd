@@ -23,7 +23,16 @@ public sealed class ApplyDatSourceLifecycleCommandHandler(IDatRepository dats, I
     {
         if (!DatSourceLifecycleIntent.IsValid(command.Action))
             return DatSourceLifecycleIntent.InvalidAction();
-        return await unitOfWork.ExecuteInTransactionAsync<Success>(async token =>
+        try
+        {
+            return await unitOfWork.ExecuteInTransactionAsync<Success>(ApplyAsync, logger, ct);
+        }
+        catch (Exception error) when (unitOfWork.ConflictOf(error) is TransactionConflict.LockTimeout)
+        {
+            return DatSourceLifecycleIntent.CatalogChangeBusy();
+        }
+
+        async Task<ErrorOr<Success>> ApplyAsync(CancellationToken token)
         {
             var dat = await dats.GetByIdAsync(command.DatId, token);
             if (dat is null)
@@ -31,13 +40,15 @@ public sealed class ApplyDatSourceLifecycleCommandHandler(IDatRepository dats, I
             // Include exact-document initial imports before taking their shared source/topology fences.
             foreach (var catalog in await source.ReadRelatedCatalogIdsAsync(dat.DatSourceId, token))
                 if (!await source.TryLockCatalogAsync(catalog, token))
-                    return DatSourceLifecycleIntent.Busy();
+                    return DatSourceLifecycleIntent.CatalogChangeBusy();
             if (!await source.TryLockSourceAsync(dat.DatSourceId, token))
-                return DatSourceLifecycleIntent.Busy();
+                return DatSourceLifecycleIntent.CatalogChangeBusy();
             await dats.AcquireMutationWriteLockAsync(command.DatId, token);
             dat = await dats.GetByIdAsync(command.DatId, token);
             if (dat is null)
                 return DatSourceLifecycleIntent.Missing();
+            // Another source's replacement can change ownership through the same title. A conflicting
+            // row lock answers Busy immediately and releases the topology fence.
             await source.LockAffectedTitlesAsync(dat.DatSourceId, token);
             var impact = await source.ReadImpactAsync(command.DatId, dat.DatSourceId, dat.Name, command.Action, token);
             if (impact.Busy)
@@ -71,6 +82,6 @@ public sealed class ApplyDatSourceLifecycleCommandHandler(IDatRepository dats, I
             await outbox.EnqueueAsync(AdminRealtimeEventTypes.HealthStatsChanged, token);
             await outbox.EnqueueAsync(AdminRealtimeEventTypes.StorageStatsChanged, token);
             return Result.Success;
-        }, logger, ct);
+        }
     }
 }

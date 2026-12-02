@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Export;
@@ -15,6 +16,7 @@ using Romd.Application.Common.Cqrs;
 using Romd.Domain.Jobs;
 using Romd.Consumer.Application.Browse;
 using Romd.Persistence;
+using Romd.Persistence.Catalog;
 using Romd.Persistence.Repositories;
 using Romd.Persistence.Search;
 using Romd.Infrastructure.Catalog;
@@ -29,11 +31,12 @@ namespace Romd.ScaleHarness;
 ///     <c>Romd.Infrastructure.DependencyInjection.AddRomdPersistence</c>: same Npgsql configuration
 ///     (schema, history table, MaxBatchSize), same audit and search-document interceptors, plus the
 ///     harness-only SQL capture interceptor. Only the repositories exercised by the scenarios are
-///     registered.
+///     registered. A scenario that measures through its own interceptor or timed ports builds its own
+///     container and adds them through <c>configure</c>.
 /// </summary>
 public static class HarnessServices
 {
-    public static ServiceProvider Build(string connectionString)
+    public static ServiceProvider Build(string connectionString, Action<IServiceCollection>? configure = null)
     {
         var services = new ServiceCollection();
 
@@ -52,6 +55,7 @@ public static class HarnessServices
                 sp.GetRequiredService<AuditInterceptor>(),
                 sp.GetRequiredService<SearchDocumentInterceptor>(),
                 sp.GetRequiredService<SqlCaptureInterceptor>());
+            options.AddInterceptors(sp.GetServices<IInterceptor>());
         });
 
         services.AddSingleton<IConsumerReleaseSelector, ConsumerReleaseSelector>();
@@ -65,7 +69,9 @@ public static class HarnessServices
         services.AddScoped<IReadSnapshotTransactionFactory, EfReadSnapshotTransactionFactory>();
         services.AddScoped<IQueryHandler<ExportJobItemsQuery, JobItemExport>, ExportJobItemsQueryHandler>();
         services.AddScoped<ILibraryRepository, LibraryRepository>();
+        services.AddScoped<ICatalogSourceSnapshotProvider, DatCatalogSourceSnapshotProvider>();
         services.AddScoped<ICatalogSourceSnapshotReader, CatalogSourceSnapshotReader>();
+        services.AddScoped<IDiscSetProposalStore, DiscSetService>();
         services.AddScoped<ICatalogProjectionService, CatalogProjectionService>();
         services.AddScoped<IRomRepository, RomRepository>();
         services.AddScoped<ICatalogPayloadAssertionProvider, DatCatalogPayloadAssertionProvider>();
@@ -73,6 +79,7 @@ public static class HarnessServices
         services.AddScoped<ICatalogPayloadAssertionSynchronizer, CatalogPayloadAssertionSynchronizer>();
         services.AddScoped<ITitlePayloadAvailabilityProjection, TitlePayloadAvailabilityProjection>();
 
+        configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
 }
