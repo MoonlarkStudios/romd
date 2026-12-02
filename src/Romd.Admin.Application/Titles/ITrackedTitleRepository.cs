@@ -22,6 +22,14 @@ public interface ITrackedTitleRepository
         IReadOnlyCollection<int> titleIds,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    ///     Stages linked-ROM and tracking effects together in the caller's ingest transaction.
+    /// </summary>
+    Task StageRomIngestAsync(
+        IReadOnlyCollection<int> linkedPlatformIds,
+        IReadOnlyCollection<int> titleIdsToTrack,
+        CancellationToken cancellationToken = default);
+
     Task<int> UntrackByTitleIdsAsync(
         IReadOnlyCollection<int> titleIds,
         CancellationToken cancellationToken = default);

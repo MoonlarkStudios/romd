@@ -4,7 +4,6 @@ using Microsoft.EntityFrameworkCore;
 using NSubstitute;
 using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Realtime;
-using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Source.Rom;
 using Romd.Admin.Application.Source.Rom.Compressed;
 using Romd.Admin.Application.Storage.Files;
@@ -138,13 +137,18 @@ internal static partial class MediaInfrastructureTestServices
         var trackedTitles = Substitute.For<ITrackedTitleReader>();
         trackedTitles.HasTrackedAsync(Arg.Any<IReadOnlyCollection<int>?>(), Arg.Any<CancellationToken>()).Returns(tracked);
         var tracking = Substitute.For<ITrackedTitleRepository>();
-        tracking.TrackByTitleIdsAsync(Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>()).Returns(_ =>
-        { if (db.Database.CurrentTransaction is null) throw new InvalidOperationException("Tracking escaped the content transaction."); return 1; });
+        tracking.When(value => value.StageRomIngestAsync(
+                Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>()))
+            .Do(_ =>
+            {
+                if (db.Database.CurrentTransaction is null)
+                    throw new InvalidOperationException("Library changes escaped the content transaction.");
+            });
         var impact = Substitute.For<IRomPayloadAssertionImpactReader>();
         impact.ReadSourceEntryIdsBySha1Async(Arg.Any<Sha1>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<int>());
         var publisher = new RomCdArchivePublisher(files, work, facts, new JobItemRepository(db));
         var routing = recipes ?? new RomCdStorageRecipes([recipe]);
-        var publication = new RomCdImportPublication(publisher, store, routing, trackedTitles, tracking, Substitute.For<ILibraryRepository>(), impact,
+        var publication = new RomCdImportPublication(publisher, store, routing, trackedTitles, tracking, impact,
             Substitute.For<ITitlePayloadAvailabilityProjection>(), applicationOutbox, new MediaReconciliationRequests(db, TimeProvider.System), new JobAuditContext(), TimeProvider.System);
         var preparation = ManagedPreparation(new HashingService(), () => throw new InvalidOperationException("CUE bytes must not invoke an encoder or RVZ verifier."), new EmptyReferences());
         return new(new RomCdIngestor(new RomCdImportCatalogReader(db), generator, publication, routing, preparation), store, files, tracking, work);

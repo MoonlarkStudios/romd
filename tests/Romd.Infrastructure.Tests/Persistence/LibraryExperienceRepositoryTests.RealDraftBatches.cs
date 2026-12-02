@@ -21,6 +21,42 @@ namespace Romd.Infrastructure.Tests.Persistence;
 
 public sealed partial class LibraryExperienceRepositoryTests
 {
+    [Theory]
+    [InlineData(0, null, "Libraries.InvalidLimit")]
+    [InlineData(48, "invalid", "Libraries.InvalidCursor")]
+    public async Task DraftEvaluation_InvalidPagination_DoesNotClaimPendingUpdates(int limit, string? cursor, string errorCode)
+    {
+        await SeedEvaluationTitlesAsync(1);
+        await using var context = CreateContext();
+        await context.Libraries.Where(library => library.Id == 1).ExecuteUpdateAsync(update => update
+            .SetProperty(library => library.HasUnclaimedMaterializationUpdates, true));
+
+        var evaluator = EvaluationService(context, new MaterializationDataProvider(context));
+        var result = await evaluator.EvaluateAsync(1, DraftEvaluationConfiguration(), "all", null, 0, default, cursor, limit);
+
+        result.FirstError.Code.ShouldBe(errorCode);
+        (await context.Libraries.Where(library => library.Id == 1)
+            .Select(library => library.HasUnclaimedMaterializationUpdates).SingleAsync()).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task DraftEvaluation_StaleCursor_PreservesTheNewPendingBatch()
+    {
+        await SeedEvaluationTitlesAsync(4);
+        await using var context = CreateContext();
+        var configuration = DraftEvaluationConfiguration();
+        var evaluator = EvaluationService(context, new BoundedEvaluationCandidates());
+        var firstPage = await evaluator.EvaluateAsync(1, configuration, "all", null, 0, default, limit: 1);
+        string cursor = firstPage.Value.Page.NextCursor.ShouldNotBeNull();
+        await new LibraryRepository(context).MarkUpdatesAvailableByPlatformAsync(1);
+
+        var continuation = await evaluator.EvaluateAsync(1, configuration, "all", null, 0, default, cursor, limit: 1);
+
+        continuation.FirstError.Code.ShouldBe("Libraries.InvalidCursor");
+        (await context.Libraries.Where(library => library.Id == 1)
+            .Select(library => library.HasUnclaimedMaterializationUpdates).SingleAsync()).ShouldBeTrue();
+    }
+
     [Fact]
     public async Task PublicationReview_UsesLiveOwnedGamesAndSavedRulesAcrossBoundedBatches()
     {
@@ -49,7 +85,9 @@ public sealed partial class LibraryExperienceRepositoryTests
         await using var context = new RomdDbContext(new DbContextOptionsBuilder<RomdDbContext>()
             .UseNpgsql(database.ConnectionString).UseOpenIddict().AddInterceptors(commands).Options);
         var evaluator = EvaluationService(context, new MaterializationDataProvider(context), batchSize: 3);
-        var handler = new ReviewLibraryPublicationQueryHandler(evaluator, new EfReadSnapshotTransactionFactory(context),
+        var libraries = new LibraryRepository(context);
+        await libraries.MarkUpdatesAvailableByPlatformAsync(1);
+        var handler = new ReviewLibraryPublicationQueryHandler(evaluator, libraries, new EfReadSnapshotTransactionFactory(context),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ReviewLibraryPublicationQueryHandler>.Instance);
 
         var review = (await handler.HandleAsync(new(1))).Value;
@@ -61,6 +99,12 @@ public sealed partial class LibraryExperienceRepositoryTests
         review.RemovedExamples.ShouldHaveSingleItem().Reason.ShouldBe("ContentRating");
         review.ShelvesEmptiedExamples.ShouldBe(["First shelf"]);
         commands.CandidateScopes.Select(ids => ids.Length).ShouldBe([3, 3, 2]);
+        (await libraries.GetByIdAsync(1))!.MaterializationRevision.ShouldBe(review.Revision);
+
+        await using (var writer = CreateContext())
+            await new LibraryRepository(writer).MarkUpdatesAvailableByPlatformAsync(1);
+        await using var acceptance = await context.Database.BeginTransactionAsync();
+        (await libraries.FlagReviewedPublicationAsync(1, review.Revision, default)).ShouldBeFalse();
     }
 
     [Fact]

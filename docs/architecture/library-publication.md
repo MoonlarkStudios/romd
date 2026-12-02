@@ -30,6 +30,10 @@ do not clear it. `UpdatedAt` later than `LastMaterializedAt` also identifies
 unpublished additive changes; a successful publication sets both together.
 Title-scoped metadata reconciliation is separate from library publication.
 
+Repeated additive platform updates share one pending revision until a publisher
+or preview claims it. The next additive update then invalidates the captured
+revision. A claim alone leaves the library's publication status unchanged.
+
 The active-library index prevents two active materializations for one library.
 An execution fence rejects late publication from an older cancelled job, and
 the materialization compare token rejects rules changed during computation.

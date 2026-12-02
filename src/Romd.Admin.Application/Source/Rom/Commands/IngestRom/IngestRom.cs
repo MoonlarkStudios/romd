@@ -3,7 +3,6 @@ using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Realtime;
 using Romd.Admin.Application.Ingestion.Jobs;
-using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Source.Dat;
 using Romd.Admin.Application.Source.Rom.Compressed;
 using Romd.Admin.Application.Storage.Files;
@@ -50,7 +49,6 @@ public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, 
     ];
 
     private readonly IDatRepository _datRepository;
-    private readonly ILibraryRepository _libraryRepository;
     private readonly ILogger<IngestRomCommandHandler> _logger;
     private readonly IAdminEventOutbox _outbox;
     private readonly IRomCatalogMatchReader _romCatalogMatches;
@@ -74,7 +72,6 @@ public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, 
         IRomCdIngestor cdIngestor,
         RomRepresentationPublisher publisher,
         IAdminEventOutbox outbox,
-        ILibraryRepository libraryRepository,
         ITrackedTitleReader trackedTitles,
         ITrackedTitleRepository tracking,
         IRomPayloadAssertionImpactReader payloadAssertionImpact,
@@ -87,7 +84,6 @@ public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, 
         _romCatalogMatches = romCatalogMatches;
         _tempFileFactory = tempFileFactory;
         _outbox = outbox;
-        _libraryRepository = libraryRepository;
         _trackedTitles = trackedTitles;
         _tracking = tracking;
         _payloadAssertionImpact = payloadAssertionImpact;
@@ -286,16 +282,9 @@ public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, 
         {
             await _payloadAvailability.RefreshSourceEntryPayloadAssertionsAsync(affectedSourceEntryIds, ct);
         }
-        if (linkedCount > 0)
-        {
-            foreach (int platformId in catalogMatch.TitlePlatformIds)
-            {
-                await _libraryRepository.MarkUpdatesAvailableByPlatformAsync(platformId, ct);
-            }
-        }
-
-        if (trackingTitles.Count > 0)
-            await _tracking.TrackByTitleIdsAsync(trackingTitles, ct);
+        var linkedPlatforms = linkedCount > 0 ? catalogMatch.TitlePlatformIds : [];
+        if (linkedPlatforms.Count > 0 || trackingTitles.Count > 0)
+            await _tracking.StageRomIngestAsync(linkedPlatforms, trackingTitles, ct);
 
         return linkedCount;
     }

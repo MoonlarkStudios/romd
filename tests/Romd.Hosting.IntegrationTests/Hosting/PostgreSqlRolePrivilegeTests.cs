@@ -70,6 +70,41 @@ public sealed class PostgreSqlRolePrivilegeTests
         await AssertDiscReferenceAdmissionIsWorkerOnlyAsync(postgres);
         await AssertMeasurementPublicationIsWorkerOnlyAsync(postgres);
         await AssertWorkerAndAdminCanAssessEnrichmentAsync(postgres);
+        await AssertLibraryClaimsAreManagementOnlyAsync(postgres);
+    }
+
+    [Fact]
+    public async Task LibraryClaims_ProvisioningCurrentRestore_ReappliesManagementPrivileges()
+    {
+        await using var postgres = await RomdPostgreSqlContainer.StartWithRomdRolesAsync();
+        await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
+        await using var schema = RuntimeContext(postgres.ProvisionerConnectionString);
+        var history = (await schema.Database.GetAppliedMigrationsAsync()).ToArray();
+        (await schema.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
+
+        // A supported restore skips object ACLs, so functions get PostgreSQL's default PUBLIC EXECUTE.
+        const string functions = """
+            romd.mark_platform_library_materialization_changed(integer, boolean, bigint),
+            romd.claim_library_materialization_revision(integer),
+            romd.lock_platform_library_materialization_inputs(integer[])
+            """;
+        await ExecuteAsync(postgres.ProvisionerConnectionString, $"""
+            REVOKE ALL ON FUNCTION {functions} FROM romd_admin, romd_worker;
+            GRANT EXECUTE ON FUNCTION {functions} TO PUBLIC;
+            """);
+        const string consumerGrants = """
+            SELECT has_function_privilege('romd.mark_platform_library_materialization_changed(integer, boolean, bigint)', 'EXECUTE')
+              OR has_function_privilege('romd.claim_library_materialization_revision(integer)', 'EXECUTE')
+              OR has_function_privilege('romd.lock_platform_library_materialization_inputs(integer[])', 'EXECUTE')
+            """;
+        Convert.ToBoolean(await ScalarAsync(postgres.ConsumerConnectionString, consumerGrants)).ShouldBeTrue();
+
+        await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
+
+        (await schema.Database.GetAppliedMigrationsAsync()).ShouldBe(history);
+        await AssertApplicationSchemaVersionReadableByEveryRuntimeRoleAsync(postgres);
+        Convert.ToBoolean(await ScalarAsync(postgres.ConsumerConnectionString, consumerGrants)).ShouldBeFalse();
+        await AssertLibraryClaimsAreManagementOnlyAsync(postgres);
     }
 
     [Theory]
@@ -931,6 +966,39 @@ public sealed class PostgreSqlRolePrivilegeTests
         var builder = new DbContextOptionsBuilder<RomdDbContext>();
         PostgreSqlConfiguration.Configure(builder, connectionString);
         return new RomdDbContext(builder.Options);
+    }
+
+    private static async Task AssertLibraryClaimsAreManagementOnlyAsync(RomdPostgreSqlContainer postgres)
+    {
+        await using var admin = RuntimeContext(postgres.AdminConnectionString);
+        var library = new LibraryEntity { Name = "Publication claim probe", CreatedAt = DateTimeOffset.UtcNow };
+        admin.Libraries.Add(library);
+        await admin.SaveChangesAsync();
+        var revision = library.MaterializationRevision;
+
+        foreach (string runtime in new[] { postgres.WorkerConnectionString, postgres.AdminConnectionString })
+        {
+            await using var context = RuntimeContext(runtime);
+            var repository = new LibraryRepository(context);
+            await repository.MarkUpdatesAvailableByPlatformAsync(platformId: 1);
+            var claim = await repository.ClaimMaterializationRevisionAsync(library.Id, default);
+            claim.Value.ShouldNotBe(revision);
+            await using (var transaction = await context.Database.BeginTransactionAsync())
+            {
+                await new TrackedTitleRepository(context, TimeProvider.System).StageRomIngestAsync([1], []);
+                await transaction.CommitAsync();
+            }
+            var combinedClaim = await repository.ClaimMaterializationRevisionAsync(library.Id, default);
+            combinedClaim.Value.ShouldNotBe(claim.Value);
+            revision = combinedClaim.Value;
+        }
+
+        await AssertDeniedAsync(postgres.ConsumerConnectionString,
+            $"SELECT * FROM romd.claim_library_materialization_revision({library.Id})");
+        await AssertDeniedAsync(postgres.ConsumerConnectionString,
+            "SELECT romd.mark_platform_library_materialization_changed(1, false, 0::bigint)");
+        await AssertDeniedAsync(postgres.ConsumerConnectionString,
+            "SELECT romd.lock_platform_library_materialization_inputs(ARRAY[1])");
     }
 
     private static async Task ProvisionAsync(string provisionerConnectionString)

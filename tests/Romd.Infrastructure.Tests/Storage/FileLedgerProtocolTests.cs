@@ -18,7 +18,6 @@ using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
 using Romd.Admin.Application.Hashing;
-using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Source.Dat;
 using Romd.Admin.Application.Source.Rom;
 using Romd.Admin.Application.Source.Rom.Commands.IngestRom;
@@ -873,7 +872,7 @@ public sealed class FileLedgerProtocolTests(ITestOutputHelper output) : IAsyncLi
             new JobItemRepository(db), new Romd.Infrastructure.Jobs.JobAuditContext(), TimeProvider.System, MediaInfrastructureTestServices.ImportDemand(db, TimeProvider.System));
         return new IngestRomCommandHandler(MediaTestServices.CreateRomRepository(db), Substitute.For<IDatRepository>(), catalogMatches,
             tempFiles, preparation ?? MediaInfrastructureTestServices.ManagedPreparation(hashing, () => new RvzVerifier(new()), new MediaInfrastructureTestServices.EmptyReferences()), Substitute.For<Romd.Admin.Application.Source.Rom.Compressed.IRomCdIngestor>(), publisher, new AdminRealtimeOutbox(db, TimeProvider.System),
-            Substitute.For<ILibraryRepository>(), Substitute.For<ITrackedTitleReader>(), Substitute.For<ITrackedTitleRepository>(), impact,
+            Substitute.For<ITrackedTitleReader>(), Substitute.For<ITrackedTitleRepository>(), impact,
             Substitute.For<ITitlePayloadAvailabilityProjection>(), new IngestFailureLogger(output), clock: TimeProvider.System);
 
     }

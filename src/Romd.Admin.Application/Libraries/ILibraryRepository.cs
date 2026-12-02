@@ -37,6 +37,11 @@ public interface ILibraryRepository
     /// </summary>
     Task<Library?> FlagForRematerializationAsync(int libraryId, CancellationToken ct = default);
     Task<bool> FlagReviewedPublicationAsync(int libraryId, Guid revision, CancellationToken ct);
+    /// <summary>
+    ///     Captures a revision that subsequent input changes must invalidate. Call before reading
+    ///     the projection inputs and outside any snapshot or publication transaction.
+    /// </summary>
+    Task<ErrorOr<Guid>> ClaimMaterializationRevisionAsync(int libraryId, CancellationToken ct);
     Task<IReadOnlyList<int>> GetHandpickedPlatformIdsAsync(IReadOnlyList<int> titleIds, CancellationToken ct);
     /// <summary>Marks additive ROM availability changes without revoking published access.</summary>
     Task MarkUpdatesAvailableByPlatformAsync(int platformId, CancellationToken ct = default);

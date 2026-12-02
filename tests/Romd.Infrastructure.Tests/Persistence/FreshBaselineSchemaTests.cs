@@ -55,12 +55,13 @@ public sealed class FreshBaselineSchemaTests
             "20261201195234_ImportSourceIndex",
             "20261202000000_TitleIdentityFingerprints",
             "20261202010000_ProviderIdentityFingerprintRefreshJobs",
-            "20261202020000_UseFreshProviderIdentityFingerprints"
+            "20261202020000_UseFreshProviderIdentityFingerprints",
+            "20261202030000_LibraryMaterializationClaims"
         ]);
         (await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
         db.Database.HasPendingModelChanges().ShouldBeFalse();
-        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(106);
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(106);
+        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(107);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(107);
         (await new Romd.Persistence.Identity.SignInMessageReader(db).GetMessageAsync(default)).ShouldBeEmpty();
         (await db.Database.SqlQueryRaw<string>("""
             SELECT c.relname AS "Value" FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -101,7 +102,8 @@ public sealed class FreshBaselineSchemaTests
             "20261201195234_ImportSourceIndex",
             "20261202000000_TitleIdentityFingerprints",
             "20261202010000_ProviderIdentityFingerprintRefreshJobs",
-            "20261202020000_UseFreshProviderIdentityFingerprints"
+            "20261202020000_UseFreshProviderIdentityFingerprints",
+            "20261202030000_LibraryMaterializationClaims"
         ]);
 
         await database.ProvisionAsync();
@@ -117,7 +119,33 @@ public sealed class FreshBaselineSchemaTests
         system.ConsoleArtworkOverrideHash.ShouldBeNull();
         system.BaseControllerArtworkHash.ShouldBeNull();
         system.ControllerArtworkOverrideHash.ShouldBeNull();
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(106);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(107);
+    }
+
+    [Fact]
+    public async Task Provision_ExistingLibrary_KeepsIssuedReviewRevisionUntilNextAdditiveChange()
+    {
+        await using var database = PostgreSqlTestDatabase.CreateEmpty();
+        await using var db = database.CreateContext();
+        await db.Database.GetService<IMigrator>().MigrateAsync("20261202020000_UseFreshProviderIdentityFingerprints");
+        var issuedRevision = Guid.NewGuid();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO romd."Libraries" ("Id", "Name", "ConfigurationJson", "NeedsMaterialization",
+                "ItemCount", "CreatedAt", "CreatedByUserId", "MaterializationRevision")
+            VALUES (1, 'Existing library', {"{}"}, false, 0, 0, {Guid.Empty}, {issuedRevision});
+            """);
+
+        await database.ProvisionAsync();
+
+        var repository = new LibraryRepository(db);
+        (await repository.ClaimMaterializationRevisionAsync(1, default)).Value.ShouldBe(issuedRevision);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            (await repository.FlagReviewedPublicationAsync(1, issuedRevision, default)).ShouldBeTrue();
+            await transaction.RollbackAsync();
+        }
+        await repository.MarkUpdatesAvailableByPlatformAsync(1);
+        (await repository.GetByIdAsync(1))!.MaterializationRevision.ShouldNotBe(issuedRevision);
     }
 
     [Fact]

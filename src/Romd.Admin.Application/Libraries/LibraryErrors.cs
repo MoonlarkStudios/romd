@@ -20,4 +20,10 @@ public static class LibraryErrors
 
     public static Error PersistenceFailed() =>
         Error.Failure("Libraries.PersistenceFailed", "Library operation failed.");
+
+    public static Error PublicationReviewExpired() =>
+        Error.Conflict("Libraries.PublicationReviewExpired", "The library changed. Review publication changes again.");
+
+    public static Error MaterializationInputsChanging() =>
+        Error.Conflict("Libraries.MaterializationInputsChanging", "Library inputs are changing. Try again.");
 }
