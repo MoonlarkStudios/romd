@@ -160,6 +160,9 @@ public interface IDatRepository
     /// </summary>
     Task<int> GetCatalogSourceIdAsync(int datSourceId, CancellationToken cancellationToken = default);
 
+    /// <summary>Finds the catalog source for an anchor that may have been deleted.</summary>
+    Task<int?> FindCatalogSourceIdAsync(int datSourceId, CancellationToken cancellationToken = default);
+
     /// <summary>
     ///     Stages a batch of new games stitched to their catalog-owned source entries. Entry
     ///     identity comes from ITitleDerivationService assignments; this method never creates
@@ -176,12 +179,24 @@ public interface IDatRepository
 
     /// <summary>
     ///     Acquires the catalog-topology fence for a DAT mutation inside the caller-owned
-    ///     transaction. Every topology writer (DAT delete/replace, title moves, derivation, and
-    ///     source-link writers) takes the same fence, so read-before-delete state derived after
-    ///     this call is serialized with those writers and remains the exact state consumed by the
-    ///     mutation. The fence is released when the transaction ends.
+    ///     transaction. DAT delete/activation, source status, lifecycle and subscription changes,
+    ///     title merges, catalog rebuilds, and disc-set and layout decisions take the same fence,
+    ///     so read-before-delete state derived after this call is serialized with those writers.
+    ///     Ingest derivation and game moves do not take it. A pending replacement ingest takes
+    ///     <see cref="TryAcquireSourceLockAsync" /> instead. The fence is released when the
+    ///     transaction ends.
     /// </summary>
     Task AcquireMutationWriteLockAsync(int datFileId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Tries the DAT source lock inside the caller-owned transaction and never waits. Checks,
+    ///     lifecycle actions and status changes on the source try the same lock before the
+    ///     fence, so none of them runs while it is held. Activation takes only the fence, so the
+    ///     lock alone does not hold the active version: a replacement's baseline holds because
+    ///     replacements run one at a time on the <c>upload</c> queue and activation rechecks it
+    ///     under the fence. The lock is released when the transaction ends.
+    /// </summary>
+    Task<bool> TryAcquireSourceLockAsync(int datSourceId, CancellationToken cancellationToken = default);
 
     Task DeleteAsync(int id, CancellationToken cancellationToken = default);
 
