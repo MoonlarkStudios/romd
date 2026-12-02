@@ -345,7 +345,7 @@ public sealed class IngestDatCommandHandler : ICommandHandler<IngestDatCommand, 
                             platformId.Value,
                             ct,
                             affectedTitleIds);
-                        if (streamResult.TitleAssignmentCount > 0)
+                        if (streamResult.TitleAssignmentCount > 0 || streamResult.UnlinkedTitleIds.Count > 0)
                         {
                             await _libraryRepository.FlagForRematerializationByPlatformAsync(platformId.Value, ct);
                         }

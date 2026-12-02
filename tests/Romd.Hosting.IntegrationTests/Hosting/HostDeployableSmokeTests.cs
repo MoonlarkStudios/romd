@@ -340,6 +340,8 @@ public sealed class HostDeployableSmokeTests
                         .ShouldBeTrue();
                     scope.ServiceProvider.GetRequiredService<IJobExecutor<MetadataRematerializationJob>>()
                         .ShouldBeOfType<MetadataRematerializationJobExecutor>();
+                    scope.ServiceProvider.GetRequiredService<ILibraryPublicationTransactionFactory>()
+                        .ShouldBeOfType<EfUnitOfWork>();
                     (await scope.ServiceProvider.GetRequiredService<IJobCancellationPolicy<MetadataRematerializationJob>>()
                         .ReadSignalAsync(Guid.NewGuid())).ShouldBe(JobCancellationSignal.NotRequested);
                     // Application-owned enrichment workflows resolve with every port composed explicitly.

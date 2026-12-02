@@ -254,13 +254,23 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
         Guid materializationToken,
         CancellationToken ct = default)
     {
+        await PrepareMaterializedPublicationAsync(libraryId, projection, ct);
+        return await StagePreparedMaterializedPublicationAsync(libraryId, projection, itemCount, materializationToken, ct);
+    }
+
+    internal async Task PrepareMaterializedPublicationAsync(int libraryId, MaterializedLibraryProjection projection, CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(projection);
         if (context.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Library publication requires a caller-owned transaction.");
 
         await CopyPublicationToTemporaryTablesAsync(libraryId, projection, ct);
-        await CatalogTopologyFence.AcquireAsync(context, ct);
+        await CatalogTopologyFence.AcquireSharedForPublicationAsync(context, ct);
+    }
 
+    internal async Task<bool> StagePreparedMaterializedPublicationAsync(int libraryId, MaterializedLibraryProjection projection,
+        int itemCount, Guid materializationToken, CancellationToken ct)
+    {
         var now = DateTimeOffset.UtcNow;
         var revision = Guid.NewGuid();
         int activated = await context.Libraries
