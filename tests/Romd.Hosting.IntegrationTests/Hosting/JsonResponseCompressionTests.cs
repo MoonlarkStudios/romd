@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -30,22 +31,18 @@ public sealed class JsonResponseCompressionTests
     }
 
     [Theory]
-    [InlineData("/api/probe", "application/json", "\"identity\"", null, false, "gzip")]
-    [InlineData("/api/probe", "application/json", null, "private, no-store", false, "gzip")]
-    [InlineData("/api/probe", "application/json", null, null, true, "gzip")]
-    [InlineData("/api/probe", "application/octet-stream", null, null, false, "gzip")]
-    [InlineData("/api/download-tickets/probe", "application/problem+json", null, null, false, "gzip")]
-    [InlineData("/delivery/probe", "application/problem+json", null, null, false, "gzip")]
-    [InlineData("/vfs/probe", "application/problem+json", null, null, false, "gzip")]
+    [InlineData("/api/probe", "application/json", "\"identity\"", null, "gzip")]
+    [InlineData("/api/probe", "application/json", null, "private, no-store", "gzip")]
+    [InlineData("/api/probe", "application/octet-stream", null, null, "gzip")]
+    [InlineData("/api/download-tickets/probe", "application/problem+json", null, null, "gzip")]
+    [InlineData("/delivery/probe", "application/problem+json", null, null, "gzip")]
+    [InlineData("/vfs/probe", "application/problem+json", null, null, "gzip")]
     public async Task Read_IneligibleForGzip_PreservesIdentityBytesAndHeaders(string path, string contentType, string? etag,
-        string? cacheControl, bool range, string acceptEncoding)
+        string? cacheControl, string acceptEncoding)
     {
         await using var app = await StartAsync(contentType, etag, cacheControl);
         using var client = CreateClient(app, acceptEncoding);
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
-        if (range)
-            request.Headers.Range = new(0, 1);
-
         using var response = await client.SendAsync(request);
 
         response.Content.Headers.ContentEncoding.ShouldBeEmpty();
@@ -58,6 +55,8 @@ public sealed class JsonResponseCompressionTests
     [InlineData("gzip;q=0")]
     [InlineData("gzip;q=0, *;q=1")]
     [InlineData("*;q=1, gzip;q=0")]
+    [InlineData("gzip;q=0.2, *;q=1, identity;q=0.8")]
+    [InlineData("*;q=1, identity;q=0.8, gzip;q=0.2")]
     public async Task Read_IdentityVariant_StillVariesByAcceptEncoding(string? acceptEncoding)
     {
         await using var app = await StartAsync("application/json");
@@ -67,6 +66,56 @@ public sealed class JsonResponseCompressionTests
         response.Content.Headers.ContentEncoding.ShouldBeEmpty();
         response.Headers.Vary.ShouldContain("Accept-Encoding");
         (await response.Content.ReadAsStringAsync()).ShouldBe(Payload);
+    }
+
+    [Theory]
+    [InlineData("identity;q=0.8, *;q=0.1, gzip;q=0.9")]
+    [InlineData("identity;q=0.8, gzip;q=0.9, *;q=0.1")]
+    [InlineData("br, *;q=0.8, identity;q=0.5")]
+    public async Task Read_GzipPreferred_CompressesRegardlessOfWildcardOrder(string acceptEncoding)
+    {
+        await using var app = await StartAsync("application/json");
+        using var client = CreateClient(app, acceptEncoding);
+        using var response = await client.GetAsync("/api/probe");
+
+        response.Content.Headers.ContentEncoding.ShouldBe(["gzip"]);
+        response.Headers.Vary.ShouldContain("Accept-Encoding");
+    }
+
+    [Fact]
+    public async Task Read_FullJsonResponseToRangeRequest_VariesByAcceptEncoding()
+    {
+        await using var app = await StartAsync("application/json");
+        using var client = CreateClient(app);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/probe");
+        request.Headers.Range = new(0, 1);
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Content.Headers.ContentEncoding.ShouldBeEmpty();
+        response.Headers.Vary.ShouldContain("Accept-Encoding");
+        (await response.Content.ReadAsStringAsync()).ShouldBe(Payload);
+    }
+
+    [Fact]
+    public async Task Read_FrameworkBindingFailure_PreservesNoStoreProblemWithoutCompression()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddRomdHttpContract().AddRomdJsonCompression();
+        await using var app = builder.Build();
+        app.UseRomdExceptionHandling();
+        app.UseRomdJsonCompression();
+        app.MapGet("/api/binding", (int page) => Results.Ok(page));
+        await app.StartAsync();
+
+        using var client = CreateClient(app);
+        using var response = await client.GetAsync("/api/binding?page=invalid");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
+        response.Headers.CacheControl?.NoStore.ShouldBe(true);
+        response.Content.Headers.ContentEncoding.ShouldBeEmpty();
     }
 
     private static async Task<WebApplication> StartAsync(string contentType, string? etag = null, string? cacheControl = null)

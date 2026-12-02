@@ -56,10 +56,10 @@ try
     // Request logging wraps the exception handler, so it records the final enveloped status
     // instead of logging every handled exception a second time.
     app.UseSerilogRequestLogging();
-    app.UseRomdJsonCompression();
 
     // Unhandled exceptions become sanitized ProblemDetails envelopes (no exception details).
     app.UseRomdExceptionHandling();
+    app.UseRomdJsonCompression();
 
     app.UseRomdInteractiveAuthenticationForms();
     app.UseCors(RomdCorsPolicyNames.Consumer);

@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 
 namespace Romd.Hosting;
@@ -9,6 +8,7 @@ public static class RomdJsonCompressionExtensions
 {
     public static IServiceCollection AddRomdJsonCompression(this IServiceCollection services)
     {
+        services.AddSingleton<GzipCompressionProvider>();
         services.AddSingleton<IResponseCompressionProvider, ValidatorPreservingCompressionProvider>();
         return services.AddResponseCompression(options =>
         {
@@ -22,11 +22,11 @@ public static class RomdJsonCompressionExtensions
         app.UseWhen(context =>
                 (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)) &&
                 context.Request.Path.StartsWithSegments("/api") &&
-                !context.Request.Path.StartsWithSegments("/api/download-tickets") &&
-                !context.Request.Headers.ContainsKey(HeaderNames.Range),
+                !context.Request.Path.StartsWithSegments("/api/download-tickets"),
             branch => branch.UseResponseCompression());
 
-    private sealed class ValidatorPreservingCompressionProvider(IServiceProvider services, IOptions<ResponseCompressionOptions> options)
+    private sealed class ValidatorPreservingCompressionProvider(IServiceProvider services,
+        IOptions<ResponseCompressionOptions> options, GzipCompressionProvider gzip)
         : ResponseCompressionProvider(services, options), IResponseCompressionProvider
     {
         // Evaluate the response even for the default identity variant so caches see the same Vary header.
@@ -34,21 +34,24 @@ public static class RomdJsonCompressionExtensions
 
         public override ICompressionProvider? GetCompressionProvider(HttpContext context)
         {
-            var accepted = context.Request.Headers.AcceptEncoding;
-            if (StringValues.IsNullOrEmpty(accepted))
+            // A server can ignore Range and produce a full JSON response. That response is still an identity variant.
+            if (context.Request.Headers.ContainsKey(HeaderNames.Range) ||
+                !StringWithQualityHeaderValue.TryParseList(context.Request.Headers.AcceptEncoding, out var codings))
                 return null;
 
             // A wildcard only matches codings the client did not list explicitly.
-            if (StringWithQualityHeaderValue.TryParseList(accepted, out var codings) &&
-                codings.Any(coding => coding.Value.Equals("gzip", StringComparison.OrdinalIgnoreCase) && coding.Quality == 0))
-                return null;
-
-            return base.GetCompressionProvider(context);
+            var gzipQuality = Quality(codings, "gzip") ?? Quality(codings, "*") ?? 0;
+            return gzipQuality > 0 && gzipQuality >= (Quality(codings, "identity") ?? 0) ? gzip : null;
         }
 
+        private static double? Quality(IEnumerable<StringWithQualityHeaderValue> codings, string coding) =>
+            codings.Where(entry => entry.Value.Equals(coding, StringComparison.OrdinalIgnoreCase))
+                .Select(entry => (double?)(entry.Quality ?? 1))
+                .Min();
+
+        // Changing the identity bytes would require a different strong validator.
+        // Capability and credential responses use no-store and do not enter compression.
         public override bool ShouldCompressResponse(HttpContext context) =>
-            // Changing the identity bytes would require a different strong validator.
-            // Capability and credential responses use no-store and do not enter compression.
             !context.Response.Headers.ContainsKey(HeaderNames.ETag) &&
             context.Response.GetTypedHeaders().CacheControl?.NoStore != true &&
             base.ShouldCompressResponse(context);
