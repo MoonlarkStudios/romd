@@ -24,6 +24,7 @@ public sealed class JsonResponseCompressionTests
 
         response.Content.Headers.ContentEncoding.ShouldBe(["gzip"]);
         response.Headers.Vary.ShouldContain("Accept-Encoding");
+        response.Headers.Vary.ShouldContain("Range");
         await using var stream = await response.Content.ReadAsStreamAsync();
         await using var gzip = new GZipStream(stream, CompressionMode.Decompress);
         using var reader = new StreamReader(gzip);
@@ -83,7 +84,7 @@ public sealed class JsonResponseCompressionTests
     }
 
     [Fact]
-    public async Task Read_FullJsonResponseToRangeRequest_VariesByAcceptEncoding()
+    public async Task Read_FullJsonResponseToRangeRequest_VariesByAcceptEncodingAndRange()
     {
         await using var app = await StartAsync("application/json");
         using var client = CreateClient(app);
@@ -94,6 +95,7 @@ public sealed class JsonResponseCompressionTests
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         response.Content.Headers.ContentEncoding.ShouldBeEmpty();
         response.Headers.Vary.ShouldContain("Accept-Encoding");
+        response.Headers.Vary.ShouldContain("Range");
         (await response.Content.ReadAsStringAsync()).ShouldBe(Payload);
     }
 

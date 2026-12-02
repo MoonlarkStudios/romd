@@ -51,9 +51,19 @@ public static class RomdJsonCompressionExtensions
 
         // Changing the identity bytes would require a different strong validator.
         // Capability and credential responses use no-store and do not enter compression.
-        public override bool ShouldCompressResponse(HttpContext context) =>
-            !context.Response.Headers.ContainsKey(HeaderNames.ETag) &&
-            context.Response.GetTypedHeaders().CacheControl?.NoStore != true &&
-            base.ShouldCompressResponse(context);
+        public override bool ShouldCompressResponse(HttpContext context)
+        {
+            var headers = context.Response.Headers;
+            if (headers.ContainsKey(HeaderNames.ETag) || context.Response.GetTypedHeaders().CacheControl?.NoStore == true ||
+                !base.ShouldCompressResponse(context))
+                return false;
+
+            // Both full variants depend on Range, even when the endpoint itself ignores it.
+            if (!headers.GetCommaSeparatedValues(HeaderNames.Vary)
+                    .Any(value => value == "*" || value.Equals(HeaderNames.Range, StringComparison.OrdinalIgnoreCase)))
+                headers.AppendCommaSeparatedValues(HeaderNames.Vary, HeaderNames.Range);
+
+            return true;
+        }
     }
 }
