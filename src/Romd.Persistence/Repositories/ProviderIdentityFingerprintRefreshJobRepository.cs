@@ -13,7 +13,10 @@ public sealed class ProviderIdentityFingerprintRefreshJobRepository(RomdDbContex
     private static readonly TimeSpan UnclaimedDeliveryGracePeriod = TimeSpan.FromMinutes(15);
     private DbSet<ProviderIdentityFingerprintRefreshJobEntity> Jobs => db.Set<ProviderIdentityFingerprintRefreshJobEntity>();
 
-    public async Task<bool> StageOrRearmAsync(CancellationToken ct)
+    public Task<bool> HasUnfinishedAsync(CancellationToken ct) =>
+        Jobs.AnyAsync(job => job.CompletedAt == null, ct);
+
+    public async Task<bool> StageOrRearmAsync(bool hasWork, CancellationToken ct)
     {
         if (db.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Fingerprint refresh acceptance requires a caller-owned transaction.");
@@ -23,6 +26,8 @@ public sealed class ProviderIdentityFingerprintRefreshJobRepository(RomdDbContex
         Guid? activeJobId = await Jobs.Where(job => job.CompletedAt == null).Select(job => (Guid?)job.Id).SingleOrDefaultAsync(ct);
         if (activeJobId is { } existing)
             return await RearmUnclaimedDeliveryAsync(existing, now, ct);
+        if (!hasWork)
+            return false;
 
         Guid id = Guid.NewGuid();
         Jobs.Add(new ProviderIdentityFingerprintRefreshJobEntity

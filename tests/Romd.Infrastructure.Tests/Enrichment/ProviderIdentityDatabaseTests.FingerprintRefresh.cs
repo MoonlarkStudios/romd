@@ -140,10 +140,7 @@ public sealed partial class ProviderIdentityDatabaseTests
         async Task ScheduleAsync()
         {
             await using var db = _database.CreateContext();
-            var scheduler = new ProviderIdentityFingerprintRefreshSchedule(new ProviderIdentityFingerprintRefreshStore(db),
-                new ProviderIdentityFingerprintRefreshJobRepository(db, clock), new EfUnitOfWork(db),
-                NullLogger<ProviderIdentityFingerprintRefreshSchedule>.Instance);
-            await scheduler.ExecuteAsync(default);
+            await ScheduleFingerprintRefreshAsync(db, clock);
         }
 
         await Task.WhenAll(ScheduleAsync(), ScheduleAsync());
@@ -199,12 +196,13 @@ public sealed partial class ProviderIdentityDatabaseTests
         (await seed.JobDispatches.CountAsync()).ShouldBe(1);
     }
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RefreshFingerprintJob_AgedAcknowledgedDelivery_RearmsTheSameJobAndPreservesLiveOwnership(bool yielded)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RefreshFingerprintJob_AgedAcknowledgedDelivery_RearmsTheSameJobAndPreservesLiveOwnership(
+        bool yielded, bool drained)
     {
         await using var db = _database.CreateContext();
-        await Seed(db);
         var clock = new ManualTimeProvider(new DateTimeOffset(2030, 1, 2, 3, 4, 5, TimeSpan.Zero));
         var claims = new JobExecutionClaimOptions { LeaseDuration = TimeSpan.FromHours(1) };
         var grace = TimeSpan.FromMinutes(15);
@@ -213,12 +211,15 @@ public sealed partial class ProviderIdentityDatabaseTests
         async Task ScheduleAsync()
         {
             await using var schedulerDb = _database.CreateContext();
-            var scheduler = new ProviderIdentityFingerprintRefreshSchedule(new ProviderIdentityFingerprintRefreshStore(schedulerDb),
-                new ProviderIdentityFingerprintRefreshJobRepository(schedulerDb, clock), new EfUnitOfWork(schedulerDb),
-                NullLogger<ProviderIdentityFingerprintRefreshSchedule>.Instance);
-            await scheduler.ExecuteAsync(default);
+            await ScheduleFingerprintRefreshAsync(schedulerDb, clock);
         }
 
+        if (drained)
+        {
+            await ScheduleAsync();
+            (await db.Jobs.AnyAsync()).ShouldBeFalse();
+        }
+        await Seed(db);
         await ScheduleAsync();
         var pending = await db.Jobs.OfType<ProviderIdentityFingerprintRefreshJobEntity>().SingleAsync();
         var jobId = pending.Id;
@@ -253,6 +254,16 @@ public sealed partial class ProviderIdentityDatabaseTests
             var owner = new ClaimedJobRepository<ProviderIdentityFingerprintRefreshJob, ProviderIdentityFingerprintRefreshJobRepository>(
                 new ProviderIdentityFingerprintRefreshJobRepository(first, clock), first, clock, claims);
             var started = (await owner.TryClaimExecutionAsync(jobId, "first")).ShouldNotBeNull();
+            if (drained)
+            {
+                // A full final delivery can commit its last batch before yielding.
+                var guard = new JobExecutionMutationGuard(first, new EfUnitOfWork(first), clock, claims);
+                await guard.ExecuteAsync(jobId, started.FenceToken, async token =>
+                    (await new ProviderIdentityFingerprintRefreshStore(first).TryRefreshStagedAsync(0, 64, token))
+                        .ShouldBe(new ProviderIdentityFingerprintBatch(1, 1, 0)));
+                (await new ProviderIdentityFingerprintRefreshStore(db).ReadBacklogAsync(default))
+                    .ShouldBe(new ProviderIdentityFingerprintBacklog(0, false));
+            }
             var delay = TimeSpan.FromSeconds(10);
             (await owner.TryDeferClaimedAsync(started.Job, started.FenceToken, now + delay)).ShouldBeTrue();
             clock.Advance(delay);
@@ -327,6 +338,91 @@ public sealed partial class ProviderIdentityDatabaseTests
         (await ReadDispatchAsync(jobId)).HangfireJobId.ShouldBe("replacement");
         (await db.Jobs.OfType<ProviderIdentityFingerprintRefreshJobEntity>().SingleAsync())
             .ExecutionFenceToken.ShouldBe(winner.FenceToken);
+    }
+
+    [Fact]
+    public async Task RefreshFingerprintJob_DispatchClaimLostBeforeRead_PreservesTheOriginalDeliveryDeferral()
+    {
+        await using var db = _database.CreateContext();
+        await Seed(db);
+        var clock = new ManualTimeProvider(new DateTimeOffset(2030, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        await ScheduleFingerprintRefreshAsync(db, clock);
+        var jobId = (await db.Jobs.OfType<ProviderIdentityFingerprintRefreshJobEntity>().SingleAsync()).Id;
+        var dispatches = new JobDispatchRepository(db, clock);
+        var first = (await dispatches.TryClaimAsync(jobId, default)).ShouldNotBeNull();
+        await dispatches.AcknowledgeAsync(first, "original", default);
+
+        clock.Advance(TimeSpan.FromMinutes(15));
+        await ScheduleFingerprintRefreshAsync(db, clock);
+        (await dispatches.GetAvailableAsync(10, default)).ShouldBe([jobId]);
+
+        var gate = new DispatchClaimReadGate();
+        await using var dispatcher = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(gate)));
+        var transport = Substitute.For<IBackgroundJobClient>();
+        transport.Create(Arg.Any<Hangfire.Common.Job>(), Arg.Any<IState>()).Returns("too-early");
+        var service = new JobDispatchService(new JobDispatchRepository(dispatcher, clock), transport,
+            NullLogger<JobDispatchService>.Instance);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var sending = service.DispatchAsync(jobId, timeout.Token);
+        var delay = TimeSpan.FromSeconds(10);
+        var due = clock.GetUtcNow() + delay;
+        try
+        {
+            await gate.Written.Task.WaitAsync(timeout.Token);
+            await using var worker = _database.CreateContext();
+            var owner = new ClaimedJobRepository<ProviderIdentityFingerprintRefreshJob, ProviderIdentityFingerprintRefreshJobRepository>(
+                new ProviderIdentityFingerprintRefreshJobRepository(worker, clock), worker, clock, new());
+            var original = (await owner.TryClaimExecutionAsync(jobId, "original", timeout.Token)).ShouldNotBeNull();
+            (await owner.TryDeferClaimedAsync(original.Job, original.FenceToken, due, timeout.Token)).ShouldBeTrue();
+        }
+        finally
+        {
+            gate.Release.TrySetResult();
+        }
+        await sending;
+        transport.DidNotReceive().Create(Arg.Any<Hangfire.Common.Job>(), Arg.Any<IState>());
+
+        var deferred = await db.JobDispatches.SingleAsync();
+        deferred.ClaimToken.ShouldBeNull();
+        deferred.AvailableAtUtc.ShouldBe(due);
+
+        await dispatches.AcknowledgeAsync(deferred, "unclaimed", default);
+        await dispatches.RetryAsync(deferred, "unclaimed", default);
+
+        var unchanged = await db.JobDispatches.SingleAsync();
+        unchanged.DeliveredAtUtc.ShouldBeNull();
+        unchanged.AvailableAtUtc.ShouldBe(due);
+        unchanged.LastError.ShouldBe(deferred.LastError);
+        (await dispatches.GetAvailableAsync(10, default)).ShouldBeEmpty();
+
+        clock.Advance(delay);
+        var next = (await dispatches.TryClaimAsync(jobId, default)).ShouldNotBeNull();
+        next.ClaimToken.ShouldNotBeNull();
+        await dispatches.AcknowledgeAsync(next, "due", default);
+        (await db.JobDispatches.SingleAsync()).HangfireJobId.ShouldBe("due");
+    }
+
+    private static Task ScheduleFingerprintRefreshAsync(RomdDbContext db, TimeProvider clock) =>
+        new ProviderIdentityFingerprintRefreshSchedule(
+            new ProviderIdentityFingerprintRefreshStore(db), new ProviderIdentityFingerprintRefreshJobRepository(db, clock),
+            new EfUnitOfWork(db), NullLogger<ProviderIdentityFingerprintRefreshSchedule>.Instance).ExecuteAsync(default);
+
+    private sealed class DispatchClaimReadGate : DbCommandInterceptor
+    {
+        public TaskCompletionSource Written { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
+            int result, CancellationToken cancellationToken = default)
+        {
+            if (result == 1 && command.CommandText.StartsWith("UPDATE romd.\"JobDispatches\"", StringComparison.Ordinal)
+                && command.CommandText.Contains("\"AttemptCount\"", StringComparison.Ordinal))
+            {
+                Written.TrySetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+            return result;
+        }
     }
 
     private sealed class FailFingerprintDispatchRearm : DbCommandInterceptor
