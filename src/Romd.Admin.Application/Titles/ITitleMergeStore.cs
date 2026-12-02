@@ -6,13 +6,11 @@ namespace Romd.Admin.Application.Titles;
 public interface ITitleMergeStore
 {
     /// <summary>
-    ///     Stages a merge target after <see cref="Title.Absorb" />: verifies and locks both snapshot
-    ///     revisions in ID order, then writes the target additively, as an enrichment result is written.
-    ///     Deleting the source remains a separate step. The caller owns the flush and commit. A bounded wait for the
-    ///     catalog topology fence that times out throws <see cref="Application.Common.Concurrency.CatalogTopologyBusyException" />;
-    ///     the bound ends once the fence is held, so the transaction's later lock waits are not cut short by it.
+    ///     Locks both title snapshots and the links and entries the merge depends on. Checks reviewed DAT evidence under
+    ///     those locks, then stages the merge target written by <see cref="Title.Absorb" />. Returns false if the
+    ///     DAT evidence is stale. Contended rows refuse the merge and the caller owns transaction settlement.
     /// </summary>
-    Task ApplyMergeStagedAsync(Title target, Title source, CancellationToken cancellationToken = default);
+    Task<bool> TryApplyMergeStagedAsync(Title target, Title source, string? datGroupingEvidence, CancellationToken cancellationToken);
 
     /// <summary>
     ///     The providers the curator unlinked on the title, whose link and metadata a merge must not absorb. Read
@@ -25,9 +23,6 @@ public interface ITitleMergeStore
     ///     The caller owns the flush and commit; source pending imports are invalidated.
     /// </summary>
     Task StageArtworkMergeAsync(int sourceTitleId, int targetTitleId, CancellationToken cancellationToken = default);
-
-    /// <summary>Checks the reviewed DAT family under the catalog topology lock, held through commit.</summary>
-    Task<bool> ValidateDatGroupingAsync(int sourceTitleId, int targetTitleId, string evidence, CancellationToken cancellationToken);
 
     /// <summary>Moves stable releases and player references inside the caller's transaction.</summary>
     Task ReassignTitleReferencesAsync(int sourceTitleId, int targetTitleId, CancellationToken cancellationToken);

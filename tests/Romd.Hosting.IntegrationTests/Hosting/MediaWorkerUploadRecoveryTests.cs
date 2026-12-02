@@ -22,7 +22,7 @@ using static Romd.Hosting.IntegrationTests.Hosting.RomdHostProcesses;
 namespace Romd.Hosting.IntegrationTests.Hosting;
 
 [Collection(nameof(HangfirePostgreSqlColdStartCollection))]
-public sealed class MediaWorkerUploadRecoveryTests
+public sealed partial class MediaWorkerUploadRecoveryTests
 {
     [Fact]
     public async Task NormalWorker_MalformedRvz_FailsOnlyFileAndProcessesMatchedSiblingAndNextJob()

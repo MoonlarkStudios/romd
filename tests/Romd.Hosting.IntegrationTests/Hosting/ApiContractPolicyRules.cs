@@ -96,10 +96,9 @@ internal static class ApiContractPolicyRules
             "Location header for /api/jobs/{jobId} (Async Operations And Jobs).",
             IncompleteJobReferences),
         new("R7",
-            "an operation documenting 412 declares a required If-Match header and documents 400 and 428, and an " +
-            "operation declaring If-Match or documenting 428 documents 412",
-            "Declare a required If-Match header with 400, 412 and 428 together; omit precondition metadata when the resource is " +
-            "not concurrency-controlled (Idempotency And Concurrency).",
+            "conditional reads declare optional If-Match with 400 and 412. Conditional writes declare required If-Match " +
+            "with 400, 412 and 428",
+            "Declare the precondition, its syntax error, and its failure together (Idempotency And Concurrency).",
             InconsistentPreconditions),
         new("R8", "every 4xx and 5xx response except 401 and 403 documents application/problem+json ProblemDetails",
             "Document the status as application/problem+json with the ProblemDetails schema, e.g. " +
@@ -251,12 +250,21 @@ internal static class ApiContractPolicyRules
             .Select(operation => operation.Key);
 
     private static IEnumerable<string> InconsistentPreconditions(IReadOnlyList<ApiOperation> operations) =>
-        operations
-            .Where(operation => operation.Documents("412")
-                ? !(operation.Documents("400") && operation.Documents("428")
-                    && operation.Parameters.Any(parameter => IsIfMatch(parameter, true)))
-                : operation.Documents("428") || operation.Parameters.Any(parameter => IsIfMatch(parameter, false)))
-            .Select(operation => operation.Key);
+        operations.Where(HasInconsistentPreconditions).Select(operation => operation.Key);
+
+    private static bool HasInconsistentPreconditions(ApiOperation operation)
+    {
+        bool hasIfMatch = operation.Parameters.Any(parameter => IsIfMatch(parameter, false));
+        bool requiresIfMatch = operation.Parameters.Any(parameter => IsIfMatch(parameter, true));
+        bool reportsMismatch = operation.Documents("412");
+        bool reportsRequired = operation.Documents("428");
+        if (operation.Method is "GET" or "HEAD")
+            return reportsRequired || requiresIfMatch || reportsMismatch != hasIfMatch ||
+                (hasIfMatch && !operation.Documents("400"));
+        return reportsMismatch
+            ? !(operation.Documents("400") && reportsRequired && requiresIfMatch)
+            : reportsRequired || hasIfMatch;
+    }
 
     private static IEnumerable<string> UndocumentedProblems(IReadOnlyList<ApiOperation> operations) =>
         operations.SelectMany(operation => operation.Responses

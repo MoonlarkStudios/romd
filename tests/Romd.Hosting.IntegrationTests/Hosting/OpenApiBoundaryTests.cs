@@ -485,9 +485,10 @@ public sealed class OpenApiBoundaryTests
         using var document = await ReadLiveOpenApiAsync<Romd.Admin.Host.Program>("admin-v1", timeout.Token);
         var responses = document.RootElement.GetProperty("paths").GetProperty(path).GetProperty("post")
             .GetProperty("responses");
+        string[] failures = ["400", "403", "404", "409", "503"];
         responses.EnumerateObject().Select(response => response.Name).Order()
-            .ShouldBe(new[] { success, "400", "403", "404", "409" }.Order());
-        foreach (string code in new[] { "400", "403", "404", "409" })
+            .ShouldBe(failures.Prepend(success).Order());
+        foreach (string code in failures)
             responses.GetProperty(code).GetProperty("content").GetProperty("application/problem+json")
                 .GetProperty("schema").GetProperty("$ref").GetString()
                 .ShouldBe("#/components/schemas/ProblemDetails");

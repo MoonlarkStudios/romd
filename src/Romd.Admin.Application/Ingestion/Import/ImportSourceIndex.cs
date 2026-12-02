@@ -74,8 +74,8 @@ public sealed record ImportSourceProbe(string AbsolutePath, ImportSourceFingerpr
 
 /// <summary>
 ///     One file a source produced and the ROM it became. A loose file is its own only member, with an empty
-///     path. An archive has one member per extracted file, and two members with the same content name the
-///     same ROM.
+///     path. Each archive member path is relative to its extraction root and uses '/' separators.
+///     Two members with the same content name the same ROM.
 /// </summary>
 public sealed record ImportSourceMember(string MemberPath, int RomId)
 {

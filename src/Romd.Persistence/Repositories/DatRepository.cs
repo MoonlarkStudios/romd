@@ -467,13 +467,15 @@ public sealed class DatRepository : IDatRepository, ITitleSourceAssignmentStore
             .ExecuteDeleteAsync(cancellationToken);
     }
 
-    public async Task<int> GetCatalogSourceIdAsync(int datSourceId, CancellationToken cancellationToken = default)
-    {
-        return await _context.DatSources
+    public async Task<int> GetCatalogSourceIdAsync(int datSourceId, CancellationToken cancellationToken = default) =>
+        await FindCatalogSourceIdAsync(datSourceId, cancellationToken) ??
+        throw new InvalidOperationException($"DAT source {datSourceId} does not exist.");
+
+    public Task<int?> FindCatalogSourceIdAsync(int datSourceId, CancellationToken cancellationToken = default) =>
+        _context.DatSources
             .Where(s => s.Id == datSourceId)
-            .Select(s => s.CatalogSourceId)
-            .SingleAsync(cancellationToken);
-    }
+            .Select(s => (int?)s.CatalogSourceId)
+            .SingleOrDefaultAsync(cancellationToken);
 
     public Task<IStagedDatGameBatch> AddGamesBatchStagedAsync(
         IReadOnlyList<DatGameWithEntry> games,
@@ -594,13 +596,16 @@ public sealed class DatRepository : IDatRepository, ITitleSourceAssignmentStore
                 "DAT mutation write-lock acquisition requires a caller-owned transaction.");
         }
 
-        // One transaction-scoped advisory lock serializes every catalog-topology writer
-        // (DAT delete/replace, title moves, derivation, and source-link writers) so the
-        // read-before-delete state derived after this call is exactly the state the mutation
-        // consumes. PostgreSQL row locks cannot provide that boundary across tables.
+        // One transaction-scoped advisory lock serializes the catalog-topology writers that take
+        // it (DAT delete/activation, source status, lifecycle and subscription changes, title
+        // merges, catalog rebuilds, and disc-set and layout decisions), so read-before-delete
+        // state derived after this call is not changed by them. PostgreSQL row locks cannot
+        // provide that boundary across tables. Ingest derivation and game moves do not take it.
         await CatalogTopologyFence.AcquireAsync(_context, cancellationToken);
     }
 
+    public Task<bool> TryAcquireSourceLockAsync(int datSourceId, CancellationToken cancellationToken = default) =>
+        DatSourceLock.TryAcquireAsync(_context, datSourceId, cancellationToken);
 
     public async Task<DatRom?> FindRomBySha1Async(Sha1 sha1, CancellationToken cancellationToken = default)
     {

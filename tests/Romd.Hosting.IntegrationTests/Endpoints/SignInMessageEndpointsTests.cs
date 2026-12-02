@@ -31,6 +31,7 @@ public sealed class SignInMessageEndpointsTests(IntegrationTestFixture fixture)
         using var consumer = consumerFactory.CreateClient();
         using var browser = fixture.CreateClient();
         using var admin = fixture.CreateAuthenticatedClient();
+        admin.DefaultRequestHeaders.AcceptEncoding.ParseAdd("gzip");
 
         using var initial = await admin.GetAsync(SettingsPath);
         var blank = await AssertSettingsAsync(initial, string.Empty);
@@ -43,6 +44,14 @@ public sealed class SignInMessageEndpointsTests(IntegrationTestFixture fixture)
         configured.Revision.ShouldNotBe(blank.Revision);
         using var stored = await admin.GetAsync(SettingsPath);
         (await AssertSettingsAsync(stored, message)).ShouldBe(configured);
+        using var conditional = new HttpRequestMessage(HttpMethod.Get, SettingsPath);
+        conditional.Headers.IfNoneMatch.Add(new EntityTagHeaderValue(Tag(configured)));
+        using var unchanged = await admin.SendAsync(conditional);
+        unchanged.StatusCode.ShouldBe(HttpStatusCode.NotModified);
+        unchanged.Content.Headers.ContentEncoding.ShouldBeEmpty();
+        unchanged.Headers.ETag?.ToString().ShouldBe(Tag(configured));
+        unchanged.Headers.CacheControl?.Private.ShouldBe(true);
+        unchanged.Headers.CacheControl?.NoCache.ShouldBe(true);
 
         foreach (var portal in new[] { browser, consumer })
         {
@@ -71,6 +80,22 @@ public sealed class SignInMessageEndpointsTests(IntegrationTestFixture fixture)
         await AssertSettingsAsync(cleared, string.Empty);
         foreach (var portal in new[] { browser, consumer })
             (await portal.GetStringAsync(LoginPath)).ShouldNotContain(MessageElement);
+    }
+
+    [Fact]
+    public async Task ApiRead_MissingRouteWithGzip_BothHostsCompressTheProblemDetails()
+    {
+        await using var consumerFactory = CreateConsumerHost();
+        using var consumer = consumerFactory.CreateClient();
+        using var admin = fixture.CreateAuthenticatedClient();
+        foreach (var client in new[] { admin, consumer })
+        {
+            client.DefaultRequestHeaders.AcceptEncoding.ParseAdd("gzip");
+            using var response = await client.GetAsync("/api/compression-probe-missing");
+            response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+            response.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
+            response.Content.Headers.ContentEncoding.ShouldBe(["gzip"]);
+        }
     }
 
     [Fact]
@@ -123,7 +148,10 @@ public sealed class SignInMessageEndpointsTests(IntegrationTestFixture fixture)
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         var settings = (await response.Content.ReadFromJsonAsync<SignInMessageSettings>()).ShouldNotBeNull();
         settings.Message.ShouldBe(message);
-        response.Headers.ETag?.Tag.ShouldBe(Tag(settings));
+        response.Content.Headers.ContentEncoding.ShouldBeEmpty();
+        var tag = response.Headers.ETag.ShouldNotBeNull();
+        tag.IsWeak.ShouldBeFalse();
+        tag.Tag.ShouldBe(Tag(settings));
         return settings;
     }
 

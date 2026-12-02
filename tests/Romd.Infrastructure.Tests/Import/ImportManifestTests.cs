@@ -19,7 +19,11 @@ public sealed class ImportManifestTests : IDisposable
     {
         var written = new ImportManifest(ImportManifest.CurrentVersion, "/allowed", "originals", false,
         [
-            new("originals/game.zip", "game.zip", 10, Stamp) { ArchiveMembers = ["game/a.rom"] },
+            new("originals/game.zip", "game.zip", 10, Stamp)
+            {
+                ArchiveRoot = "game", ArchiveMembers = ["game/a.rom"], StableSourceIdentity = true,
+                Identity = new(10, Stamp, 7, 9, 11)
+            },
             new("originals/b.rom", "b.rom", 4, Stamp) { Kind = ImportManifestEntryKind.Source, Classification = FileType.Dat }
         ])
         { ServerFolder = true };
@@ -32,6 +36,9 @@ public sealed class ImportManifestTests : IDisposable
         (read.AllowedRoot, read.SourceRoot, read.Move, read.ServerFolder).ShouldBe(("/allowed", "originals", false, true));
         read.Entries.Select(entry => entry.Kind).ShouldBe([ImportManifestEntryKind.Workspace, ImportManifestEntryKind.Source]);
         read.Entries[0].ArchiveMembers.ShouldBe(["game/a.rom"]);
+        read.Entries[0].ArchiveRoot.ShouldBe("game");
+        read.Entries[0].StableSourceIdentity.ShouldBeTrue();
+        read.Entries[0].Identity.ShouldBe(new SourceFileIdentity(10, Stamp, 7, 9, 11));
         read.Entries[1].ShouldBe(written.Entries[1]);
         (await File.ReadAllTextAsync(ManifestPath)).ShouldContain("\"Kind\":\"Source\"");
         (await File.ReadAllTextAsync(ManifestPath)).ShouldContain("\"Classification\":\"Dat\"");

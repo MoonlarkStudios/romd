@@ -3,6 +3,7 @@ using Romd.Domain.Jobs;
 using ErrorOr;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Catalog;
+using Romd.Admin.Application.Catalog.Sources;
 using Romd.Application.Common.Cqrs;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
@@ -234,7 +235,17 @@ public sealed class IngestDatCommandHandler : ICommandHandler<IngestDatCommand, 
                 {
                     if (command.ExpectedActiveDatId is int expectedActiveId)
                     {
-                        await _repository.AcquireMutationWriteLockAsync(expectedActiveId, ct);
+                        // The source lock, not the topology fence, keeps checks, status changes and
+                        // lifecycle actions off the source to this commit: consumers and merges must
+                        // not queue behind the game stream. Derivation below still links and unlinks
+                        // live entries, as a fresh upload does. Activation rechecks the baseline under
+                        // the fence.
+                        if (!await _repository.TryAcquireSourceLockAsync(command.ReplacesDatSourceId!.Value, ct))
+                        {
+                            rejected = true;
+                            return DatSourceLifecycleIntent.ReplacementBusy();
+                        }
+
                         var active = await _repository.GetActiveBySourceIdAsync(command.ReplacesDatSourceId!.Value, ct);
                         if (active?.Id != expectedActiveId)
                         {
@@ -292,7 +303,7 @@ public sealed class IngestDatCommandHandler : ICommandHandler<IngestDatCommand, 
                         ?? throw new InvalidOperationException("Staged DAT was not available after flush.");
 
                     int? catalogSourceId = null;
-                    IReadOnlyList<int>? formerlyLinkedTitleIds = null;
+                    IReadOnlyList<int> formerlyLinkedTitleIds = [];
                     if (platformId.HasValue)
                     {
                         catalogSourceId = await _repository.GetCatalogSourceIdAsync(datFile.DatSourceId, ct);
@@ -325,10 +336,15 @@ public sealed class IngestDatCommandHandler : ICommandHandler<IngestDatCommand, 
                         // rebuild below stays best-effort acceleration and the worker recovery
                         // dispatcher converges if it never runs.
                         await _catalogProjection.RefreshCatalogSourcePayloadAsync(catalogSourceId!.Value, ct);
+                        // A merge can move a link after the initial read. Include the title each
+                        // BIOS unlink actually removed, even when it has no remaining source links.
+                        var affectedTitleIds = streamResult.UnlinkedTitleIds.Count == 0
+                            ? formerlyLinkedTitleIds
+                            : formerlyLinkedTitleIds.Union(streamResult.UnlinkedTitleIds).ToArray();
                         await _catalogProjection.MarkPlatformDirtyAsync(
                             platformId.Value,
                             ct,
-                            formerlyLinkedTitleIds);
+                            affectedTitleIds);
                         if (streamResult.TitleAssignmentCount > 0)
                         {
                             await _libraryRepository.FlagForRematerializationByPlatformAsync(platformId.Value, ct);
@@ -548,6 +564,7 @@ public sealed class IngestDatCommandHandler : ICommandHandler<IngestDatCommand, 
         int romCount = 0;
         int diskCount = 0;
         int titleAssignmentCount = 0;
+        var unlinkedTitleIds = new HashSet<int>();
 
         int catalogSourceId = await _repository.GetCatalogSourceIdAsync(datSourceId, ct);
 
@@ -621,6 +638,10 @@ public sealed class IngestDatCommandHandler : ICommandHandler<IngestDatCommand, 
             {
                 titleAssignmentCount++;
             }
+            if (assignment.UnlinkedTitleId is int unlinkedTitleId)
+            {
+                unlinkedTitleIds.Add(unlinkedTitleId);
+            }
 
             batch.Add(new GameWithEntry(pending, assignment.SourceEntryId));
 
@@ -649,6 +670,7 @@ public sealed class IngestDatCommandHandler : ICommandHandler<IngestDatCommand, 
             romCount,
             diskCount,
             titleAssignmentCount,
+            unlinkedTitleIds,
             biosEntriesCreated,
             warnings);
     }
@@ -711,6 +733,7 @@ public sealed class IngestDatCommandHandler : ICommandHandler<IngestDatCommand, 
         int RomCount,
         int DiskCount,
         int TitleAssignmentCount,
+        IReadOnlySet<int> UnlinkedTitleIds,
         int BiosEntriesCreated,
         IReadOnlyList<DatParseWarning> Warnings);
 }

@@ -1,6 +1,8 @@
+using System.Diagnostics.CodeAnalysis;
 using ErrorOr;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.OpenApi;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using Microsoft.OpenApi;
 using Romd.Application.Common.Concurrency;
@@ -57,14 +59,25 @@ public static class Preconditions
         var header = context.Request.Headers.IfMatch;
         if (string.IsNullOrWhiteSpace(header.ToString()))
             return Required(area);
-        if (!EntityTagHeaderValue.TryParseStrictList(header, out var tags) || tags.Count == 0)
+        if (!TryParseIfMatch(header, out var tags))
             return InvalidIfMatch();
         if (tags.Any(tag => tag.Equals(EntityTagHeaderValue.Any)))
-            return tags.Count == 1 && header.ToString().Trim() == "*" ? Required(area) : InvalidIfMatch();
+            return Required(area);
         return new RevisionPrecondition(tags
             .Where(tag => !tag.IsWeak)
             .Select(tag => HeaderUtilities.RemoveQuotes(tag.Tag).ToString()));
     }
+
+    internal static IResult? ValidateOptionalIfMatch(HttpContext context) =>
+        context.Request.Headers.ContainsKey(HeaderNames.IfMatch) &&
+        !TryParseIfMatch(context.Request.Headers.IfMatch, out _)
+            ? new[] { InvalidIfMatch() }.ToProblem()
+            : null;
+
+    private static bool TryParseIfMatch(StringValues header, [NotNullWhen(true)] out IList<EntityTagHeaderValue>? tags) =>
+        EntityTagHeaderValue.TryParseStrictList(header, out tags) && tags.Count > 0 &&
+        (!tags.Any(tag => tag.Equals(EntityTagHeaderValue.Any)) ||
+            (tags.Count == 1 && header.ToString().Trim() == "*"));
 
     /// <summary>A GET of a resource whose revision versions its whole representation: the <c>ETag</c> and 304.</summary>
     public static RouteHandlerBuilder ConditionalRead(this RouteHandlerBuilder builder) =>

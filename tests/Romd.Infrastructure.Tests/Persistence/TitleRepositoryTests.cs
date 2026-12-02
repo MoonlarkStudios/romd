@@ -430,7 +430,7 @@ public sealed partial class TitleRepositoryTests : IDisposable
     }
 
     [Fact]
-    public async Task ApplyMergeStagedAsync_SourceChangedAfterLoad_RejectsMergeWithoutTargetWrites()
+    public async Task TryApplyMergeStagedAsync_SourceChangedAfterLoad_RejectsMergeWithoutTargetWrites()
     {
         await SeedCuratedTitleAsync();
         using (var seed = CreateDb())
@@ -453,7 +453,7 @@ public sealed partial class TitleRepositoryTests : IDisposable
         await using (var transaction = await db.Database.BeginTransactionAsync())
         {
             await Should.ThrowAsync<PersistenceConflictException>(() =>
-                repository.ApplyMergeStagedAsync(target, source));
+                repository.TryApplyMergeStagedAsync(target, source, null, default));
             await transaction.RollbackAsync();
         }
 
@@ -472,7 +472,7 @@ public sealed partial class TitleRepositoryTests : IDisposable
         await Should.ThrowAsync<InvalidOperationException>(() =>
             repository.UpdatePrimaryMediaStagedAsync(title, MediaType.Cover));
         await Should.ThrowAsync<InvalidOperationException>(() => repository.ApplyEnrichmentStagedAsync(title));
-        await Should.ThrowAsync<InvalidOperationException>(() => repository.ApplyMergeStagedAsync(title, title));
+        await Should.ThrowAsync<InvalidOperationException>(() => repository.TryApplyMergeStagedAsync(title, title, null, default));
         title.RemoveMedia(2).ShouldBeTrue();
         await Should.ThrowAsync<InvalidOperationException>(() => repository.RemoveMediaStagedAsync(title, 2));
 

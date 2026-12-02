@@ -97,6 +97,61 @@ it('holds the dialog open and refreshes impact after a stale review', async () =
   expect(close).not.toHaveBeenCalled();
   await waitFor(() => expect(previewSourceLifecycle).toHaveBeenCalledTimes(2));
 });
+it('shows the server reason and refreshes impact when apply finds the source busy', async () => {
+  const user = userEvent.setup();
+  const close = vi.fn();
+  const detail =
+    'Another operation is using this source or its catalog data. Wait for it to finish, then review again.';
+  vi.mocked(previewSourceLifecycle)
+    .mockResolvedValueOnce({
+      data: impact,
+    } as Awaited<ReturnType<typeof previewSourceLifecycle>>)
+    .mockResolvedValueOnce({
+      data: {
+        ...impact,
+        reviewToken: 'review-2',
+      },
+    } as Awaited<ReturnType<typeof previewSourceLifecycle>>);
+  vi.mocked(applySourceLifecycle).mockResolvedValueOnce({
+    error: {
+      errorCode: 'SourceLifecycle.Busy',
+      detail,
+      status: 409,
+    },
+  } as Awaited<ReturnType<typeof applySourceLifecycle>>);
+  render(
+    <ConfirmSourceStatusModal
+      dat={dat}
+      targetStatus="Disabled"
+      onClose={close}
+    />,
+  );
+  await screen.findByText('Titles still covered by another source');
+  await user.click(
+    screen.getByRole('button', {
+      name: 'Disable source',
+    }),
+  );
+
+  expect(await screen.findByText(detail)).toBeInTheDocument();
+  expect(close).not.toHaveBeenCalled();
+  await waitFor(() => expect(previewSourceLifecycle).toHaveBeenCalledTimes(2));
+  const confirm = screen.getByRole('button', {
+    name: 'Disable source',
+  });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  await user.click(confirm);
+  await waitFor(() => expect(close).toHaveBeenCalled());
+  expect(applySourceLifecycle).toHaveBeenLastCalledWith({
+    path: {
+      datId: 'dat',
+    },
+    body: {
+      action: 'Disabled',
+      reviewToken: 'review-2',
+    },
+  });
+});
 it('prevents mutation while a source job is running', async () => {
   vi.mocked(previewSourceLifecycle).mockResolvedValue({
     data: {

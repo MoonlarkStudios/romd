@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Catalog;
+using Romd.Admin.Application.Catalog.Sources;
 using Romd.Application.Common.Cqrs;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Source.Dat;
@@ -43,6 +44,10 @@ public sealed class ReplaceDatJobExecutor : IResumableJobExecutor<ReplaceDatJob>
         if (job.PhaseEnum == ReplaceDatPhase.Ingesting)
         {
             await IngestReplacementAsync(job, context, scope.ServiceProvider, ct);
+            if (context.DeferredUntil is not null)
+            {
+                return;
+            }
         }
 
         if (job.PhaseEnum != ReplaceDatPhase.Replacing)
@@ -168,6 +173,16 @@ public sealed class ReplaceDatJobExecutor : IResumableJobExecutor<ReplaceDatJob>
             commandResult.Value with { DeferCatalogRebuild = true }, ct);
         if (ingestResult.IsError)
         {
+            if (ingestResult.FirstError.Code == DatSourceLifecycleIntent.BusyCode)
+            {
+                // A check, status change or lifecycle action holds the source. Waiting for it is not a failed
+                // attempt, so it does not spend the retry budget.
+                context.RequestCapacityDeferral(
+                    services.GetRequiredService<TimeProvider>().GetUtcNow().Add(JobContext.CapacityRetryDelay()),
+                    ingestResult.FirstError.Description);
+                return;
+            }
+
             throw new InvalidOperationException(ingestResult.FirstError.Description);
         }
 

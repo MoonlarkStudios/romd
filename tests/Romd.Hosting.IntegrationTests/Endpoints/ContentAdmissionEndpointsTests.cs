@@ -108,7 +108,7 @@ public sealed partial class ContentAdmissionEndpointsTests
         var storage = Substitute.For<IFileStorageService>();
         var context = new DefaultHttpContext();
         var result = await Invoke(typeof(ExportEndpoints), "RedeemDownload", "token", context,
-            tickets, Substitute.For<IExportArchiveWriter>(), storage, reader, CancellationToken.None);
+            tickets, Substitute.For<IExportArchiveWriter>(), storage, reader, TimeProvider.System, CancellationToken.None);
         AssertStatus(result, authorized ? 503 : 404);
         if (authorized)
         {

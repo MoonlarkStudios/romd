@@ -10,7 +10,8 @@ namespace Romd.Admin.Application.Ingestion.Jobs.Commands.SetJobArchived;
 
 public sealed record SetJobArchivedCommand(Guid JobId, bool IsArchived) : ICommand<Job>;
 public sealed class SetJobArchivedCommandHandler(IJobRepository jobs, IUnitOfWork unitOfWork,
-    ICurrentUser user, IReferenceCatalogService referenceCatalog, ILogger<SetJobArchivedCommandHandler> logger) : ICommandHandler<SetJobArchivedCommand, Job>
+    ICurrentUser user, IReferenceCatalogService referenceCatalog, ILogger<SetJobArchivedCommandHandler> logger, TimeProvider? clock = null)
+    : ICommandHandler<SetJobArchivedCommand, Job>
 {
     public async Task<ErrorOr<Job>> HandleAsync(SetJobArchivedCommand command, CancellationToken ct = default)
     {
@@ -27,7 +28,7 @@ public sealed class SetJobArchivedCommandHandler(IJobRepository jobs, IUnitOfWor
                 var current = await jobs.GetVisibleAsync(command.JobId, user, token);
                 return current is { IsTerminal: false } ? JobErrors.NotTerminal() : JobErrors.NotFound(command.JobId);
             }
-            var representation = updated.ToContract(await referenceCatalog.GetSystemKeysAsync(token));
+            var representation = updated.ToContract(await referenceCatalog.GetSystemKeysAsync(token), (clock ?? TimeProvider.System).GetUtcNow());
             return representation;
         }, logger, ct);
     }

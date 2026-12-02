@@ -1,4 +1,5 @@
 using System.IO.Abstractions;
+using System.Security.Cryptography;
 using System.Text;
 using ErrorOr;
 using Microsoft.EntityFrameworkCore;
@@ -10,14 +11,20 @@ using Romd.Admin.Application.Source.Rom;
 using Romd.Admin.Application.Source.Rom.Compressed;
 using Romd.Application.Common.Configuration;
 using Romd.Application.Common.Content;
+using Romd.Consumer.Application.Delivery;
+using Romd.Consumer.Application.Libraries;
+using Romd.Domain.Catalog;
 using Romd.Domain.Hashing;
 using Romd.Domain.Jobs;
+using Romd.Domain.Libraries;
 using Romd.Domain.Source.Rom;
 using Romd.Infrastructure.Realtime;
 using Romd.Infrastructure.Storage;
+using Romd.Infrastructure.Tests.Helpers;
 using Romd.Infrastructure.Tests.Storage;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
+using Romd.Persistence.Identity;
 using Romd.Persistence.MediaFacts;
 using Romd.Persistence.Repositories;
 using Romd.PostgreSql.TestSupport;
@@ -507,7 +514,7 @@ public sealed class RomCdImportTests : IAsyncLifetime
         var one = (await services.Ingestor.IngestAsync(first.Prepared, Intent(true, null), default)).Value;
         var prior = await BindingAsync(db);
 
-        // A normal projection rebuild replaces file rows even when every requirement is unchanged.
+        // Simulate a new requirement replacing the old file row.
         await ReplaceCatalogFilesAsync(db);
         (await CountAsync(db, "CatalogCdLayoutBindings")).ShouldBe(0);
         var claim = await ClaimAsync(db);
@@ -528,6 +535,155 @@ public sealed class RomCdImportTests : IAsyncLifetime
         (await db.RomRepresentations.CountAsync()).ShouldBe(exactCue ? 2 : 1);
         (await db.Files.CountAsync()).ShouldBe(2);
         (await CountAsync(db, "RepresentationCreations")).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Ingest_AfterCatalogRebuild_PreservesCurrentBindingAndReplacesStaleBinding()
+    {
+        var temp = Temp();
+        await using var first = await MediaInfrastructureTestServices.MeasuredCdInputAsync(temp, Recipe, Decoder('a'), true, 0, 1, null);
+        await using var repeated = await MediaInfrastructureTestServices.MeasuredCdInputAsync(temp, Recipe, Decoder('a'), true, 0, 1, null);
+        await using var db = database.CreateContext();
+        await MediaInfrastructureTestServices.SeedCdCatalogAsync(db, first, exactCue: false);
+        Guid userId = await SeedRebuildableCatalogAsync(db);
+        var rebuild = CatalogProjectionTestFactory.Create(db);
+        (await rebuild.RebuildPlatformAsync(1)).ShouldBeTrue();
+        var fileIds = await db.CatalogReleaseFiles.OrderBy(file => file.Id).Select(file => file.Id).ToArrayAsync();
+        var services = Services(db, Cas(), temp, false, new AdminRealtimeOutbox(db, TimeProvider.System), new RomCdCueGenerator(temp));
+        var initial = await services.Ingestor.IngestAsync(first.Prepared, Intent(true, null), default);
+        initial.IsError.ShouldBeFalse(initial.IsError ? string.Join(';', initial.Errors) : "");
+        var binding = await BindingAsync(db);
+        var originalDescriptor = (await PublishedCueAsync(db, userId)).ShouldBeOfType<ConsumerReleaseManifestSource.Derived>().Descriptor;
+
+        (await rebuild.RebuildPlatformAsync(1)).ShouldBeTrue();
+        (await db.CatalogReleaseFiles.OrderBy(file => file.Id).Select(file => file.Id).ToArrayAsync()).ShouldBe(fileIds);
+        (await BindingAsync(db)).ShouldBe(binding);
+        (await PublishedCueAsync(db, userId)).ShouldBeOfType<ConsumerReleaseManifestSource.Derived>().Descriptor.ShouldBe(originalDescriptor);
+
+        // SHA-1 keeps both natural keys stable while this change invalidates the binding's complete CUE identity.
+        var updatedMd5 = Md5.Parse(new string('c', 32));
+        await db.DatRoms.Where(rom => rom.Name == "disc.cue").ExecuteUpdateAsync(set => set.SetProperty(rom => rom.Md5, updatedMd5));
+        (await rebuild.RebuildPlatformAsync(1)).ShouldBeTrue();
+        (await db.CatalogReleaseFiles.OrderBy(file => file.Id).Select(file => file.Id).ToArrayAsync()).ShouldBe(fileIds);
+        (await BindingAsync(db)).ShouldBe(binding);
+        (await PublishedCueAsync(db, userId)).ShouldBeOfType<ConsumerReleaseManifestSource.Missing>();
+
+        var republished = await services.Ingestor.IngestAsync(repeated.Prepared, Intent(true, null), default);
+        republished.IsError.ShouldBeFalse(republished.IsError ? string.Join(';', republished.Errors) : "");
+        republished.Value.Archive.Id.ShouldBe(initial.Value.Archive.Id);
+        (await BindingAsync(db)).Revision.ShouldNotBe(binding.Revision);
+        var replacement = (await PublishedCueAsync(db, userId)).ShouldBeOfType<ConsumerReleaseManifestSource.Derived>().Descriptor;
+        replacement.CatalogFileId.ShouldBe(originalDescriptor.CatalogFileId);
+        replacement.Identity.ShouldBe(originalDescriptor.Identity);
+    }
+
+    [Fact]
+    public async Task Ingest_AfterCatalogBinRename_RebindsTheSameChdToTheNewLayout()
+    {
+        var temp = Temp();
+        await using var first = await MediaInfrastructureTestServices.MeasuredCdInputAsync(temp, Recipe, Decoder('a'), true, 0, 1, null);
+        await using var repeated = await MediaInfrastructureTestServices.MeasuredCdInputAsync(temp, Recipe, Decoder('a'), true, 0, 1, null);
+        await using var db = database.CreateContext();
+        await MediaInfrastructureTestServices.SeedCdCatalogAsync(db, first, exactCue: false);
+        Guid userId = await SeedRebuildableCatalogAsync(db);
+        var rebuild = CatalogProjectionTestFactory.Create(db);
+        (await rebuild.RebuildPlatformAsync(1)).ShouldBeTrue();
+        var services = Services(db, Cas(), temp, false, new AdminRealtimeOutbox(db, TimeProvider.System), new RomCdCueGenerator(temp));
+        var initial = await services.Ingestor.IngestAsync(first.Prepared, Intent(true, null), default);
+        initial.IsError.ShouldBeFalse(initial.IsError ? string.Join(';', initial.Errors) : "");
+        var binding = await BindingAsync(db);
+        var originalDescriptor = (await PublishedCueAsync(db, userId)).ShouldBeOfType<ConsumerReleaseManifestSource.Derived>().Descriptor;
+        var originalOutput = initial.Value.Archive.Outputs.Single();
+        string originalBin = first.BinNames.Single();
+        const string renamedBin = "renamed.bin";
+
+        await db.DatRoms.Where(rom => rom.Name == originalBin).ExecuteUpdateAsync(set => set.SetProperty(rom => rom.Name, renamedBin));
+        (await rebuild.RebuildPlatformAsync(1)).ShouldBeTrue();
+        (await BindingAsync(db)).ShouldBe(binding);
+        (await PublishedCueAsync(db, userId)).ShouldBeOfType<ConsumerReleaseManifestSource.Missing>();
+
+        var republished = await services.Ingestor.IngestAsync(repeated.Prepared, Intent(true, null), default);
+
+        republished.IsError.ShouldBeFalse(republished.IsError ? string.Join(';', republished.Errors) : "");
+        var archive = republished.Value.Archive;
+        archive.Id.ShouldNotBe(initial.Value.Archive.Id);
+        archive.FileId.ShouldBe(initial.Value.Archive.FileId);
+        archive.Manifest.ShouldBeOfType<RomReconstructionManifest.CdTracks>().Members
+            .OfType<RomCdBinMember>().Single().Path.ShouldBe(renamedBin);
+        var output = archive.Outputs.Single();
+        output.RomId.ShouldBe(originalOutput.RomId);
+        (await db.RomFiles.SingleAsync(rom => rom.Id == output.RomId)).PreferredOutputId.ShouldBe(output.Id);
+        var previous = (await new MediaFactReader(db).ReadAsync([initial.Value.Archive.Id]))[initial.Value.Archive.Id];
+        previous.Outputs.Single().RomId.ShouldBeNull();
+        (await BindingAsync(db)).Revision.ShouldNotBe(binding.Revision);
+        var replacement = (await PublishedCueAsync(db, userId)).ShouldBeOfType<ConsumerReleaseManifestSource.Derived>().Descriptor;
+        replacement.CatalogFileId.ShouldBe(originalDescriptor.CatalogFileId);
+        replacement.Identity.ShouldNotBe(originalDescriptor.Identity);
+    }
+
+    private static async Task<Guid> SeedRebuildableCatalogAsync(RomdDbContext db)
+    {
+        var release = await db.CatalogReleases.AsTracking().SingleAsync();
+        var files = await db.CatalogReleaseFiles.AsTracking().ToArrayAsync();
+        string requirements = string.Join('|', files.Select(file => $"r:{file.Sha1}").Order(StringComparer.Ordinal));
+        release.Fingerprint = $"sha1-set-v1:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(requirements)))}";
+        foreach (var file in files)
+        {
+            file.FileFingerprint = $"sha1:{file.Sha1}";
+            db.DatRoms.Add(new() { DatGameId = 1, Name = file.Name, Size = file.Size, Crc = file.Crc, Md5 = file.Md5, Sha1 = file.Sha1 });
+        }
+        db.Files.Add(new() { Id = 100, Sha256 = Sha256.Parse(new string('f', 64)), Size = 1, SizeOnDisk = 1 });
+        db.DatFiles.Add(new()
+        {
+            Id = 1,
+            Name = "Fixture DAT",
+            Description = "Fixture DAT",
+            Type = "NoIntro",
+            PlatformId = 1,
+            OriginalFilename = "fixture.dat",
+            FileId = 100,
+            GameCount = 1,
+            RomCount = files.Length,
+            Source = new() { CatalogSource = new() { Id = 1, Kind = nameof(CatalogSourceKind.Dat), Status = nameof(CatalogSourceStatus.Active) } }
+        });
+        db.SourceEntries.Add(new() { Id = 1, CatalogSourceId = 1, EntryKey = "disc", Name = release.Name, PlatformId = 1 });
+        db.DatGames.Add(new() { Id = 1, DatFileId = 1, SourceEntryId = 1, Name = release.Name });
+        db.TitleSourceLinks.Add(new() { SourceEntryId = 1, TitleId = 1 });
+        db.Libraries.Add(new()
+        {
+            Id = 1,
+            Name = "Fixture",
+            ConfigurationJson = "{}",
+            ConfigurationState = LibraryConfigurationState.Valid.ToString()
+        });
+        Guid userId = Guid.NewGuid();
+        db.Users.Add(new RomdUser { Id = userId, UserName = "fixture", NormalizedUserName = "FIXTURE", LibraryId = 1 });
+        db.MaterializedLibraryReleases.Add(new()
+        {
+            LibraryId = 1,
+            TitleId = 1,
+            CatalogReleaseId = release.Id,
+            DatGameId = 1,
+            DatFileId = 1,
+            PlatformId = 1,
+            IsEligible = true,
+            IsComplete = true,
+            IsOwned = true,
+            IsPlayable = true,
+            IsExposed = true,
+            ExposureReason = "ExposedDefault"
+        });
+        await db.SaveChangesAsync();
+        return userId;
+    }
+
+    private static async Task<ConsumerReleaseManifestSource> PublishedCueAsync(RomdDbContext db, Guid userId)
+    {
+        var repository = new ConsumerReleaseManifestRepository(db, RomMediaPolicyComposition.CreateDeliveryPolicy(),
+            MediaTestServices.CreateContentCatalog(db), new DerivedDescriptorReader(db), new ConsumerMediaAdmission("fixture-hasher", Decoder('a')));
+        var result = await repository.GetManifestAsync(new(new(userId), 1));
+        return result.ShouldBeOfType<ConsumerLibraryReadResult<ConsumerReleaseManifest>.Found>().Value.Items
+            .Single(item => item.RelativePath == "disc.cue").Source;
     }
 
     [Theory]

@@ -250,6 +250,40 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     }
 
     [Theory]
+    [InlineData("same", true)]
+    [InlineData("time", false)]
+    [InlineData("rom", false)]
+    [InlineData("path", false)]
+    [InlineData("length", false)]
+    [InlineData("deleted", false)]
+    public async Task RecordAsync_RestrictedReplay_CarriesTrackingOnlyForTheExactCompleteLiveMap(string change, bool carried)
+    {
+        await using var db = _database.CreateContext();
+        await SeedRomsAsync(db, 3);
+        var index = new ImportSourceIndex(db);
+        await index.RecordAsync(FirstJob,
+            [Archive("pack.zip", Recorded, true, ("b.sfc", 2), ("a.sfc", 1))], default);
+        var fingerprint = change == "time" ? Fingerprint(changeTime: Recorded.ChangeTimeNanoseconds + 1) : Recorded;
+        if (change == "deleted")
+        {
+            await db.RomFiles.Where(rom => rom.Id == 2).ExecuteDeleteAsync();
+            await SeedRomsAsync(db, 1, firstId: 2);
+        }
+        (string Path, int RomId)[] members = change switch
+        {
+            "rom" => [("a.sfc", 1), ("b.sfc", 3)],
+            "path" => [("a.sfc", 1), ("c.sfc", 2)],
+            "length" => [("a.sfc", 1)],
+            _ => [("a.sfc", 1), ("b.sfc", 2)]
+        };
+
+        await index.RecordAsync(SecondJob, [Archive("pack.zip", fingerprint, false, members)], default);
+
+        var match = (await index.FindUnchangedAsync([new("/imports/pack.zip", fingerprint)], default))["/imports/pack.zip"];
+        ShouldBe(match, members.Select(member => new ImportSourceMember(member.Path, member.RomId)).ToArray(), carried, SecondJob);
+    }
+
+    [Theory]
     [InlineData(1)]
     [InlineData(ImportSourceIndex.BatchSize - 1)]
     [InlineData(ImportSourceIndex.BatchSize)]
@@ -300,6 +334,34 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             records.Select(record => new ImportSourceProbe(record.AbsolutePath, record.Fingerprint)).ToArray(), default);
         unchanged.Count.ShouldBe(sizes.Length);
         unchanged["/imports/pack-3.zip"].Members.ShouldBe(records[3].Members);
+    }
+
+    [Fact]
+    public async Task RecordAsync_ReplacingArchivesWithManyOldMembers_SplitsBeforeExpandingTheirMembership()
+    {
+        var commands = new CommandLog();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(commands)));
+        await SeedRomsAsync(db, 2);
+        var index = new ImportSourceIndex(db);
+        var oldMembers = Enumerable.Range(0, ImportSourceIndex.MaxMembersPerBatch / 2)
+            .Select(number => new ImportSourceMember($"sub/game-{number:D4}.sfc", 1)).ToArray();
+        var archives = new[] { "left.zip", "right.zip" };
+        await index.RecordAsync(FirstJob, archives.Select(name => new ImportSourceRecord(
+            "/imports/" + name, "imports/" + name, Recorded, oldMembers, TrackingApplied: true)).ToArray(), default);
+        commands.Writes.Clear();
+        var rewritten = Fingerprint(inode: 9002);
+
+        await index.RecordAsync(SecondJob, archives.Select(name => Archive(name, rewritten, true, ("new.sfc", 2))).ToArray(), default);
+
+        commands.Writes.Count.ShouldBe(9); // One rolled-back upsert, then two individual four-statement batches.
+        commands.Writes.Take(2).ShouldAllBe(command => command.StartsWith("INSERT INTO romd.\"ImportSourceEntries\"", StringComparison.Ordinal));
+        (await db.Set<ImportSourceEntryRomEntity>().CountAsync()).ShouldBe(2);
+        var unchanged = await index.FindUnchangedAsync(archives.Select(name => new ImportSourceProbe("/imports/" + name, rewritten))
+            .ToArray(), default);
+        unchanged.Count.ShouldBe(2);
+        unchanged.Values.ShouldAllBe(match => match.JobId == SecondJob);
+        foreach (var match in unchanged.Values)
+            match.Members.ShouldBe([new("new.sfc", 2)]);
     }
 
     [Fact]
@@ -554,11 +616,11 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
 
     // The index reads only a logical ROM's Id, so these rows skip the media fact graph that publication
     // requires. One command keeps the trigger bypass on a single session.
-    private static Task SeedRomsAsync(RomdDbContext db, int roms) => db.Database.ExecuteSqlInterpolatedAsync($"""
+    private static Task SeedRomsAsync(RomdDbContext db, int roms, int firstId = 1) => db.Database.ExecuteSqlInterpolatedAsync($"""
         SET session_replication_role = replica;
         INSERT INTO romd."Roms" ("Id","OriginalFilename","ContentSha256","ContentSize","Sha1","Md5","Crc32","CreatedAt","CreatedByUserId")
         SELECT n,'game-'||n||'.rom',sha256(('content-'||n)::bytea),1,substring(sha256(('sha1-'||n)::bytea) for 20),decode(md5('md5-'||n),'hex'),int4send(n),0,'00000000-0000-0000-0000-000000000000'::uuid
-        FROM generate_series(1,{roms}) n;
+        FROM generate_series({firstId},{firstId + roms - 1}) n;
         SET session_replication_role = DEFAULT;
         """);
 
@@ -580,8 +642,8 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         public Task EntryWritten => _entryWritten.Task;
         public void Release() => _release.TrySetResult();
 
-        public override async ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
-            int result, CancellationToken cancellationToken = default)
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
+            DbDataReader result, CancellationToken cancellationToken = default)
         {
             if (command.CommandText.StartsWith("INSERT INTO romd.\"ImportSourceEntries\"", StringComparison.Ordinal))
             {
@@ -603,6 +665,8 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             if (command.CommandText.Contains("FROM romd.\"ImportSourceEntries\"", StringComparison.Ordinal))
                 Lookups.Add(new(command.CommandText, command.Parameters.Cast<NpgsqlParameter>()
                     .Select(parameter => parameter.Clone()).ToArray()));
+            if (command.CommandText.StartsWith("INSERT INTO romd.\"ImportSourceEntries\"", StringComparison.Ordinal))
+                Writes.Add(command.CommandText);
             return ValueTask.FromResult(result);
         }
 

@@ -1,6 +1,7 @@
 using System.IO.Abstractions;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Common.Persistence;
+using Romd.Admin.Application.Export;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Application.Common.Configuration;
 using Romd.Infrastructure.Export;
@@ -9,8 +10,6 @@ namespace Romd.Infrastructure.Jobs;
 
 public sealed class ExportArtifactCleanupJob
 {
-    private static readonly TimeSpan MaxAge = TimeSpan.FromHours(24);
-
     private readonly IExportArtifactCleanupStore _artifacts;
     private readonly IUnitOfWork _unitOfWork;
     private readonly TimeProvider _clock;
@@ -36,7 +35,7 @@ public sealed class ExportArtifactCleanupJob
 
     public async Task ExecuteAsync(CancellationToken ct)
     {
-        var cutoff = _clock.GetUtcNow() - MaxAge;
+        var cutoff = _clock.GetUtcNow() - ExportArtifactRetention.MaximumAge;
         var staleJobs = await _artifacts.GetExpiredArtifactsAsync(cutoff, ct);
 
         if (staleJobs.Count > 0)

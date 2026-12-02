@@ -47,10 +47,12 @@ public sealed class SourceFileFenceTests : IDisposable
     [InlineData(true)]
     public async Task Read_UnchangedSource_PassesSequentialAndRewoundReads(bool rewind)
     {
-        await using var stream = Fence().Open(OriginalPath);
+        var fence = Fence();
+        await using var stream = fence.Open(OriginalPath);
 
         stream.Length.ShouldBe(Original.Length);
         (await ReadToEndAsync(stream)).ShouldBe(Original);
+        fence.ReadExactStagedIdentity.ShouldBeTrue();
         if (rewind)
         {
             stream.Position = 0;
@@ -123,6 +125,7 @@ public sealed class SourceFileFenceTests : IDisposable
         }
         await using (var stream = fence.Open(OriginalPath))
             (await ReadToEndAsync(stream)).ShouldBe(Original);
+        fence.ReadExactStagedIdentity.ShouldBeFalse();
 
         // A same-size rewrite that keeps mtime still changes the change time.
         await ReplaceAsync("in-place");
@@ -167,6 +170,45 @@ public sealed class SourceFileFenceTests : IDisposable
     [InlineData(0x794C7630u, true)] // overlayfs
     public void LinuxFilesystemKeepsInodes_OnlyWhereInodeNumbersSurviveTheClientCache(uint type, bool keeps) =>
         SourceFileIdentity.LinuxFilesystemKeepsInodes(type).ShouldBe(keeps);
+
+    [Theory]
+    [InlineData(0xEF53u, 1_000_000_007L, true)] // ext4 with subsecond inode timestamps
+    [InlineData(0xEF53u, 1_000_000_000L, false)] // ext-family seconds-only timestamps
+    [InlineData(0x794C7630u, 1_000_000_000L, false)] // overlay with uncertain lower clock
+    [InlineData(0x794C7630u, 1_000_000_007L, false)] // the lower filesystem is still uncertain
+    [InlineData(0x01021994u, 1_000_000_007L, true)] // tmpfs
+    [InlineData(0x01021994u, null, false)]
+    [InlineData(0x6969u, 1_000_000_007L, false)] // NFS
+    [InlineData(0x65735546u, 1_000_000_007L, false)] // FUSE
+    [InlineData(0u, 1_000_000_007L, false)] // unknown filesystem
+    public void LinuxFilesystemSupportsImportIndex_RequiresKnownStableFilesystemAndSubsecondChangeTime(uint type, long? changeTime,
+        bool supported) => SourceFileIdentity.LinuxFilesystemSupportsImportIndex(type, changeTime).ShouldBe(supported);
+
+    [Theory]
+    [InlineData("apfs", 1_000_000_007L, true)]
+    [InlineData("apfs", 1_000_000_000L, false)]
+    [InlineData("hfs", 1_000_000_000L, false)]
+    [InlineData("hfs", 1_000_000_007L, false)]
+    [InlineData("ufs", 1_000_000_007L, false)]
+    [InlineData("nfs", 1_000_000_007L, false)]
+    public void DarwinFilesystemSupportsImportIndex_RequiresKnownStableFilesystemAndSubsecondChangeTime(string type, long changeTime,
+        bool supported) => SourceFileIdentity.DarwinFilesystemSupportsImportIndex(type, changeTime).ShouldBe(supported);
+
+    [Theory]
+    [InlineData(-100, false)]
+    [InlineData(0, false)]
+    [InlineData(1_999, false)]
+    [InlineData(2_000, true)]
+    [InlineData(5_000, true)]
+    public void ChangeTimeIsSettled_UsesTheAgeAtTheFirstObservation(int ageMilliseconds, bool settled)
+    {
+        // This value has a subsecond component even on a clock that stamps several writes alike.
+        const long change = 1_000_000_100;
+        var observedAt = DateTimeOffset.UnixEpoch.AddTicks(change / TimeSpan.NanosecondsPerTick).AddMilliseconds(ageMilliseconds);
+
+        SourceFileIdentity.ChangeTimeIsSettled(change, observedAt).ShouldBe(settled);
+        SourceFileIdentity.ChangeTimeIsSettled(null, observedAt).ShouldBeFalse();
+    }
 
     [Theory]
     [InlineData("smbfs", false)]
