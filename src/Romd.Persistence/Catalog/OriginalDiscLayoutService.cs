@@ -59,8 +59,11 @@ public sealed class OriginalDiscLayoutService(RomdDbContext db, IFileMutationLoc
             throw new InvalidOperationException("Descriptor reuse requires the worker's fenced transaction.");
 
         var paths = dependencyPaths.ToArray();
+        if (paths.Any(path => path.Length > JobItem.MaxFileNameLength))
+            return false;
+        var outcomeIds = paths.Select(path => JobItem.UploadIdentity(jobId, JobItemKind.Rom, path)).ToArray();
         var siblings = await db.JobItems
-            .Where(item => item.JobId == jobId && item.Kind == (int)JobItemKind.Rom && item.RomFileId != null &&
+            .Where(item => outcomeIds.Contains(item.Id) && item.JobId == jobId && item.Kind == (int)JobItemKind.Rom && item.RomFileId != null &&
                 item.Outcome == (int)JobItemOutcome.Deduplicated && item.Reason == JobItemReason.UnchangedSource && paths.Contains(item.FileName))
             .Select(item => new { item.FileName, RomId = item.RomFileId!.Value }).ToArrayAsync(ct);
         if (siblings.Length != paths.Length || siblings.Select(item => item.FileName).Distinct(StringComparer.Ordinal).Count() != paths.Length ||
