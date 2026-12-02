@@ -184,6 +184,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "ExecuteSqlInterpolatedAsync", 4),
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "FindUnchangedAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "LockLiveRomsStagedAsync", "SqlQuery"),
+        // Use prior physical outcomes for archive members without reading their payload or guessing from logical ROM size.
+        Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "ReadArchiveOutcomeSizesStagedAsync", "SqlQuery"),
         // Parameterized key-share lock retains selected cover media through the caller-owned collection transaction.
         Sql(Persistence + "Queries/CollectionCoverMediaReader.cs", "CollectionCoverMediaReader", "LockStagedAsync", "SqlQuery"),
         // Parameterized read intersects title links with the selected claims before applying the per-release lookahead.

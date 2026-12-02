@@ -253,7 +253,9 @@ internal static class PathImportFiles
                     Kind = ImportManifestEntryKind.Unchanged,
                     Identity = unchanged.Identity,
                     StableSourceIdentity = true,
-                    UnchangedMembers = unchanged.Match.Members
+                    UnchangedMembers = unchanged.Match.Members,
+                    UnchangedArchiveJobId = unchanged.Match.Members is [{ MemberPath.Length: > 0 }, ..]
+                        ? unchanged.Match.JobId : null
                 });
                 continue;
             }

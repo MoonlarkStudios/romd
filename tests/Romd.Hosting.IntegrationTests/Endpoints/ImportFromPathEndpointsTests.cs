@@ -12,6 +12,7 @@ using Romd.Domain.Identity;
 using Romd.Domain.Jobs;
 using Romd.Hosting.IntegrationTests.Infrastructure;
 using Romd.Infrastructure.Import;
+using Romd.Media.TestSupport;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Shouldly;
@@ -263,6 +264,59 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         changed.Reason.ShouldNotBe(JobItemReason.UnchangedSource);
         (await db.RomFiles.AsNoTracking().SingleAsync(row => row.Id == changed.RomFileId)).Sha1
             .ShouldBe(Sha1.FromBytes(SHA1.HashData(rewritten)));
+    }
+
+    [Fact]
+    public async Task ImportFromPath_CachedArchiveMemberKeepsPhysicalBytesAndRequiresPriorOutcomes()
+    {
+        string root = Directory.CreateDirectory(Path.Combine(fixture.ImportRootPath, $"archive-size-{Guid.NewGuid():N}")).FullName;
+        string archivePath = Path.Combine(root, "pack.zip");
+        var disc = new SyntheticRvzBuilder(0x100000, 0x20000, seed: 152).Build();
+        disc.File.Length.ShouldNotBe(disc.ExpectedDisc.Length);
+        using (var zip = ZipFile.Open(archivePath, ZipArchiveMode.Create))
+        using (var entry = zip.CreateEntry("sub/physical.bin").Open())
+            await entry.WriteAsync(disc.File);
+        await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
+        bool supportsIndex = PathImportFiles.ReadCacheIdentity(archivePath, TimeProvider.System) is not null;
+        if (new DriveInfo(root).DriveFormat is "apfs" or "ext4")
+            supportsIndex.ShouldBeTrue();
+
+        using var client = fixture.CreateAuthenticatedClient();
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
+        string path = Path.Combine("pack", "sub", "physical.bin");
+        async Task<JobItemEntity> RunAsync()
+        {
+            using var response = await client.PostAsJsonAsync("/api/upload/from-path", new { path = root, allowUnidentified = true });
+            response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+            var accepted = (await response.Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
+            await TestHelpers.WaitForJobCompletionAsync(client, accepted.JobId.ToString());
+            (await db.Set<UploadJobEntity>().SingleAsync(job => job.Id == accepted.JobId)).Phase.ShouldBe("Completed");
+            var item = await db.JobItems.AsNoTracking().SingleAsync(item => item.JobId == accepted.JobId && item.FileName == path);
+            item.SizeBytes.ShouldBe(disc.File.LongLength);
+            return item;
+        }
+
+        var initial = await RunAsync();
+        var romId = initial.RomFileId.ShouldNotBeNull();
+        (await db.RomFiles.SingleAsync(rom => rom.Id == romId)).ContentSize.ShouldBe(disc.ExpectedDisc.LongLength);
+        var repeated = await RunAsync();
+        repeated.RomFileId.ShouldBe(romId);
+        (repeated.Reason == JobItemReason.UnchangedSource).ShouldBe(supportsIndex);
+
+        var evidence = supportsIndex ? initial : repeated;
+        (await db.JobItems.Where(item => item.Id == evidence.Id).ExecuteDeleteAsync()).ShouldBe(1);
+        var missing = await RunAsync();
+        missing.Reason.ShouldNotBe(JobItemReason.UnchangedSource);
+        missing.RomFileId.ShouldBe(romId);
+
+        var conflicting = Romd.Domain.Jobs.JobItem.ForRom(missing.JobId, Path.Combine("other", "sub", "physical.bin"),
+            disc.File.LongLength + 1, RomIngestOutcome.Deduplicated, romId, [], null, null, DateTimeOffset.UtcNow).WithUploadIdentity();
+        db.JobItems.Add(JobItemEntity.FromDomain(conflicting));
+        await db.SaveChangesAsync();
+        var ambiguous = await RunAsync();
+        ambiguous.Reason.ShouldNotBe(JobItemReason.UnchangedSource);
+        ambiguous.RomFileId.ShouldBe(romId);
     }
 
     [Fact]

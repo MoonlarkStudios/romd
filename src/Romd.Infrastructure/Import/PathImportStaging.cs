@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.IO.Abstractions;
+using System.Text;
 using ErrorOr;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Ingestion.Classification;
@@ -186,28 +187,46 @@ public sealed class PathImportStaging(
 
     private static bool PlaceSkippedArchives(string workspace, List<ImportManifestEntry> entries)
     {
+        if (entries.Sum(entry => entry.UnchangedMembers?.Count ?? 0) > ImportPreflight.MaxFileCount)
+            return false;
+        if (!entries.Any(entry => entry.UnchangedMembers is [{ MemberPath.Length: > 0 }, ..]))
+            return true;
+
         var reserved = ArchiveExtractionStep.ReserveSourcePaths(entries.Select(entry => entry.WorkspaceRelativePath));
-        int skippedCount = 0;
-        for (int i = 0; i < entries.Count; i++)
+        var reservedAliases = reserved.Select(PathAlias).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var archiveInputs = entries.Select((entry, index) => (Entry: entry, Index: index))
+            .Where(input => input.Entry.Kind == ImportManifestEntryKind.Workspace ||
+                input.Entry.UnchangedMembers is [{ MemberPath.Length: > 0 }, ..]).ToArray();
+        var archiveAliases = archiveInputs.Select(input => PathAlias(input.Entry.WorkspaceRelativePath))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Probe all top-level archives as if none had extracted yet. A fixed source path can
+        // force the same suffix for both modes. A probe through an archive file can change when
+        // extraction unlinks it, and competing targets are order-dependent, so retry uncached.
+        foreach (var (entry, index) in archiveInputs)
         {
-            var entry = entries[i];
-            if (entry.UnchangedMembers is not { } members)
-                continue;
-            skippedCount += members.Count;
-            if (skippedCount > ImportPreflight.MaxFileCount)
-                return false;
-            if (members[0].MemberPath.Length == 0)
-                continue;
+            bool ambiguous = false;
             string target = ArchiveExtractionStep.ChooseExtractionDirectory(Path.Combine(workspace, entry.WorkspaceRelativePath),
-                workspace, reserved);
+                workspace, reserved, candidate =>
+                {
+                    string alias = PathAlias(candidate);
+                    ambiguous |= archiveAliases.Contains(alias) || reservedAliases.Contains(alias) && !reserved.Contains(candidate);
+                });
             string relative = ImportManifest.NormalizeRelativePath(Path.GetRelativePath(workspace, target));
-            if (members.Any(member => relative.Length + 1 + member.MemberPath.Length > JobItem.MaxFileNameLength))
+            if (ambiguous || !targets.Add(PathAlias(relative)))
                 return false;
-            reserved.Add(relative);
-            entries[i] = entry with { ArchiveRoot = relative };
+            if (entry.UnchangedMembers is { } members)
+            {
+                if (members.Any(member => relative.Length + 1 + member.MemberPath.Length > JobItem.MaxFileNameLength))
+                    return false;
+                entries[index] = entry with { ArchiveRoot = relative };
+            }
         }
         return true;
     }
+
+    private static string PathAlias(string path) => path.Normalize(NormalizationForm.FormC);
 
     /// <summary>
     ///     Empties the workspace, keeping the directory the runner located, and drops the copy

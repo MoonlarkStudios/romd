@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Persistence;
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Application.Common.Ids;
@@ -167,6 +168,62 @@ public sealed class OriginalDiscDescriptorIntakeTests(IntegrationTestFixture fix
         matchedCue.Reason.ShouldBeNull();
         (await db.JobItems.SingleAsync(x => x.JobId == catalogMatched && x.FileName == "track.bin")).Reason
             .ShouldBe(supportsIndex ? JobItemReason.UnchangedSource : null);
+    }
+
+    [Fact]
+    public async Task Import_SameStemArchivesKeepOrdinalExtractionAndBindTheCueToTheRightRom()
+    {
+        string root = Directory.CreateDirectory(Path.Combine(fixture.ImportRootPath, $"descriptor-collision-{Guid.NewGuid():N}")).FullName;
+        string zipPath = Path.Combine(root, "disc.zip");
+        byte[] zipTrack = Encoding.UTF8.GetBytes(root + " different track");
+        using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            Write(zip, "a.rom", zipTrack);
+        await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
+        var zipFingerprint = PathImportFiles.ReadCacheIdentity(zipPath, TimeProvider.System);
+        if (new DriveInfo(root).DriveFormat is "apfs" or "ext4")
+            zipFingerprint.ShouldNotBeNull();
+
+        using var client = fixture.CreateAuthenticatedClient();
+        async Task<Guid> RunAsync()
+        {
+            using var response = await client.PostAsJsonAsync("/api/upload/from-path", new { path = root, allowUnidentified = true });
+            response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+            var accepted = (await response.Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
+            await TestHelpers.WaitForJobCompletionAsync(client, accepted.JobId.ToString());
+            return accepted.JobId;
+        }
+
+        var initial = await RunAsync();
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
+        var initialTrack = await db.JobItems.SingleAsync(item => item.JobId == initial && item.FileName == Path.Combine("disc", "a.rom"));
+        var storedZipRom = initialTrack.RomFileId.ShouldNotBeNull();
+        if (zipFingerprint is { } identity)
+        {
+            var fingerprint = ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc, identity.Device,
+                identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true).ShouldNotBeNull();
+            var matches = await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>()
+                .FindUnchangedAsync([new(zipPath, fingerprint)], default);
+            matches[zipPath].Members.ShouldBe([new ImportSourceMember("a.rom", storedZipRom)]);
+        }
+
+        // The new 7z normally sorts first and owns disc/, even though the ZIP was imported earlier.
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "SevenZip", "copy-seed.7z"), Path.Combine(root, "disc.7z"));
+        await File.WriteAllTextAsync(Path.Combine(root, "game.cue"), "FILE \"disc/a.rom\" BINARY\n TRACK 01 MODE2/2352\n");
+        var mixed = await RunAsync();
+        (await db.Set<UploadJobEntity>().SingleAsync(job => job.Id == mixed)).Phase.ShouldBe("Completed");
+        var outcomes = await db.JobItems.Where(item => item.JobId == mixed).ToDictionaryAsync(item => item.FileName);
+        var sevenZipTrack = outcomes[Path.Combine("disc", "a.rom")];
+        var sevenZipRomId = sevenZipTrack.RomFileId.ShouldNotBeNull();
+        (await db.RomFiles.SingleAsync(rom => rom.Id == sevenZipRomId)).Sha1
+            .ShouldBe(Sha1.FromSpan(SHA1.HashData("alpha"u8)));
+        var zipOutcome = outcomes[Path.Combine("disc.extracted", "a.rom")];
+        zipOutcome.RomFileId.ShouldBe(storedZipRom);
+        zipOutcome.Reason.ShouldNotBe(JobItemReason.UnchangedSource);
+        var layout = await db.OriginalDiscLayouts.Include(row => row.Files).SingleAsync(row => row.SourceJobId == mixed);
+        var binding = layout.Files.ShouldHaveSingleItem();
+        binding.Path.ShouldBe("disc/a.rom");
+        binding.RomId.ShouldBe(sevenZipRomId);
     }
 
     [Fact]

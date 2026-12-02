@@ -13,7 +13,7 @@ namespace Romd.Infrastructure.Jobs.Executors;
 /// <summary>Commits the outcomes that let a staged import dispense with unchanged source bytes.</summary>
 internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvider clock)
 {
-    internal sealed record Member(string JournalPath, int RomId, long? LooseBytes);
+    internal sealed record Member(string JournalPath, int RomId, long? LooseBytes, ImportSourceArchiveOutcome? ArchiveOutcome);
 
     internal static IReadOnlyList<Member> Members(ImportManifest? manifest)
     {
@@ -30,7 +30,9 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
                 if (member.RomId <= 0 || loose != (member.MemberPath.Length == 0) || loose && cached.Count != 1)
                     throw new JobPermanentFailureException("An unchanged import source has invalid recorded ROM members.");
                 string path = loose ? entry.WorkspaceRelativePath : entry.ArchiveRoot + "/" + member.MemberPath;
-                members.Add(new(path.Replace('/', Path.DirectorySeparatorChar), member.RomId, loose ? entry.SizeBytes : null));
+                var archiveOutcome = !loose && entry.UnchangedArchiveJobId is { } jobId
+                    ? new ImportSourceArchiveOutcome(jobId, member.RomId, member.MemberPath) : null;
+                members.Add(new(path.Replace('/', Path.DirectorySeparatorChar), member.RomId, loose ? entry.SizeBytes : null, archiveOutcome));
             }
         }
         if (members.Select(member => member.JournalPath).Distinct(StringComparer.Ordinal).Count() != members.Count)
@@ -95,25 +97,32 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         }
 
         var members = Members(manifest);
+        if (members.Any(member => member.LooseBytes is null && member.ArchiveOutcome is null))
+            return false;
+        var archiveOutcomes = members.Select(member => member.ArchiveOutcome).OfType<ImportSourceArchiveOutcome>().Distinct().ToArray();
         var ids = members.Select(member => member.RomId).Distinct().ToArray();
         using var scope = scopes.CreateScope();
         var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         await using var transaction = await unitOfWork.BeginTransactionAsync(ct);
-        var live = (await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>().LockLiveRomsStagedAsync(ids, ct))
-            .ToDictionary(rom => rom.Id);
+        var index = scope.ServiceProvider.GetRequiredService<IImportSourceIndex>();
+        var live = await index.LockLiveRomsStagedAsync(ids, ct);
         if (live.Count != ids.Length)
             return false;
         if (!allowUnidentified)
         {
-            var hashes = live.Values.Select(rom => rom.Sha1).Distinct().ToArray();
+            var hashes = live.Select(rom => rom.Sha1).Distinct().ToArray();
             var identified = await scope.ServiceProvider.GetRequiredService<IRomCatalogMatchReader>().ReadIdentifiedAsync(hashes, ct);
             if (!hashes.All(identified.Contains))
                 return false;
         }
 
+        var archiveSizes = await index.ReadArchiveOutcomeSizesStagedAsync(archiveOutcomes, ct);
+        if (archiveSizes.Count != archiveOutcomes.Length)
+            return false;
+
         var now = clock.GetUtcNow();
         var outcomes = members.Select(member => JobItem.ForRom(job.Id, member.JournalPath,
-            member.LooseBytes ?? live[member.RomId].ContentSize, RomIngestOutcome.Deduplicated,
+            member.LooseBytes ?? archiveSizes[member.ArchiveOutcome!], RomIngestOutcome.Deduplicated,
             member.RomId, null, null, null, now, job.ArchiveOnly, JobItemReason.UnchangedSource).WithUploadIdentity()).ToArray();
         var items = scope.ServiceProvider.GetRequiredService<IJobItemRepository>();
         await items.AddRangeStagedAsync(outcomes, ct);
