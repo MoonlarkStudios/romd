@@ -1,10 +1,15 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
+using Romd.Admin.Application.Source.Dat.Commands.DeleteDat;
 using Romd.Domain.Catalog;
 using Romd.Domain.Hashing;
+using Romd.Infrastructure.Realtime;
 using Romd.Infrastructure.Tests.Enrichment.Helpers;
+using Romd.Infrastructure.Tests.Helpers;
 using Romd.Persistence;
+using Romd.Persistence.Catalog;
 using Romd.Persistence.Entities;
 using Romd.Persistence.MetadataProviders;
 using Romd.Persistence.Repositories;
@@ -43,7 +48,7 @@ public sealed partial class ProviderIdentityDatabaseTests
         var live = await FunctionBodyAsync(connection, LiveFingerprints);
         var matches = await FunctionBodyAsync(connection, DatMatches);
         System.Text.RegularExpressions.Regex.Matches(live + matches, @"romd\.([a-z_]+)\(").Select(call => call.Groups[1].Value)
-            .Distinct().ShouldBe(["provider_identity_dat_matches"]);
+            .ShouldBe(["provider_identity_dat_matches"]);
         await ExecuteAsync(connection, $"""
             CREATE TEMP VIEW identity_live_inputs AS
             SELECT count(*) FROM ({live.Replace("title_ids", "ARRAY[1]").Replace("policy_version", "'policy'")}) body;
@@ -154,6 +159,43 @@ public sealed partial class ProviderIdentityDatabaseTests
         await RefreshStoredFingerprintsAsync(db);
         await db.CatalogSources.Where(source => source.Id == 2).ExecuteUpdateAsync(set => set.SetProperty(source => source.Status, "Paused"));
         await AssertStoredNullOrLiveAsync(db, staleTitles: [1]);
+    }
+
+    [Fact]
+    public async Task StoredFingerprints_DeleteDatVersion_CascadeInvalidatesTitleSharingItsDeclaredRom()
+    {
+        await using var db = _database.CreateContext();
+        await Seed(db);
+        await SeedIdentityVariantsAsync(db);
+        await RefreshStoredFingerprintsAsync(db);
+        var before = await ReadLiveAsync(db);
+        (await ReadStoredAsync(db)).ShouldBe(before);
+        (await ReadMatchedVersionsAsync()).ShouldBe([1, 2]);
+        (await db.TitleSourceLinks.AnyAsync(link => link.SourceEntryId == 3)).ShouldBeFalse();
+
+        var handler = new DeleteDatCommandHandler(
+            new DatRepository(db, TimeProvider.System), new SourceLifecycleStore(db),
+            new TitleOrphanRepository(db), CatalogProjectionTestFactory.Create(db),
+            new LibraryRepository(db), new AdminRealtimeOutbox(db, TimeProvider.System),
+            new EfUnitOfWork(db), NullLogger<DeleteDatCommandHandler>.Instance);
+
+        (await handler.HandleAsync(DeleteDatCommand.Create(2).Value)).IsError.ShouldBeFalse();
+
+        (await db.DatFiles.AnyAsync(file => file.Id == 2)).ShouldBeFalse();
+        (await db.DatGames.AnyAsync(game => game.DatFileId == 2)).ShouldBeFalse();
+        (await db.DatRoms.AnyAsync(rom => rom.DatGameId == 102)).ShouldBeFalse();
+        (await db.RomFiles.AnyAsync(rom => rom.Id == 50)).ShouldBeTrue();
+        (await ReadMatchedVersionsAsync()).ShouldBe([1]);
+        await AssertStoredNullOrLiveAsync(db, staleTitles: [1]);
+        var after = await ReadLiveAsync(db);
+        after.Single(row => row.TitleId == 1).Fingerprint.ShouldNotBe(before.Single(row => row.TitleId == 1).Fingerprint);
+        (await ReadAgreeingFingerprintsAsync(db)).ShouldBe(after.Select(row => row.Fingerprint));
+        await RefreshStoredFingerprintsAsync(db);
+        (await ReadStoredAsync(db)).ShouldBe(after);
+
+        Task<List<int>> ReadMatchedVersionsAsync() => db.Database.SqlQueryRaw<int>("""
+            SELECT DISTINCT "DatFileId" AS "Value" FROM romd.provider_identity_dat_matches(1) ORDER BY "Value"
+            """).ToListAsync();
     }
 
     [Fact]
@@ -272,6 +314,40 @@ public sealed partial class ProviderIdentityDatabaseTests
         await RefreshStoredFingerprintsAsync(first);
         (await ReadInvalidatedTitleIdsAsync(first)).ShouldBeEmpty();
         await AssertStoredNullOrLiveAsync(first, staleTitles: []);
+    }
+
+    [Fact]
+    public async Task StoredFingerprints_ConcurrentDeclarationAndSourceLinkMove_KeepEachCommittedGraphCurrent()
+    {
+        await using var declaration = _database.CreateContext();
+        await Seed(declaration);
+        await SeedIdentityVariantsAsync(declaration);
+        await RefreshStoredFingerprintsAsync(declaration);
+        await using var link = _database.CreateContext();
+        await using var observer = _database.CreateContext();
+
+        await using var declare = await declaration.Database.BeginTransactionAsync();
+        declaration.DatRoms.Add(MatchedRom(21));
+        await declaration.SaveChangesAsync();
+
+        await using var move = await link.Database.BeginTransactionAsync();
+        await Sql(link, "SET LOCAL lock_timeout = '1s'");
+        (await link.TitleSourceLinks.Where(value => value.SourceEntryId == 21 && value.TitleId == 2)
+            .ExecuteUpdateAsync(set => set.SetProperty(value => value.TitleId, 3))).ShouldBe(1);
+
+        await AssertStoredNullOrLiveAsync(observer, staleTitles: []);
+        await move.CommitAsync();
+        await AssertStoredNullOrLiveAsync(observer, staleTitles: [2, 3]);
+        (await ReadLiveAsync(observer)).Single(row => row.TitleId == 3).HasDatMatches.ShouldBe(false);
+
+        await declare.CommitAsync();
+
+        await AssertStoredNullOrLiveAsync(observer, staleTitles: [1, 2, 3]);
+        var after = await ReadLiveAsync(observer);
+        after.Single(row => row.TitleId == 3).HasDatMatches.ShouldBe(true);
+        (await ReadAgreeingFingerprintsAsync(observer)).ShouldBe(after.Select(row => row.Fingerprint));
+        await RefreshStoredFingerprintsAsync(observer);
+        (await ReadStoredAsync(observer)).ShouldBe(after);
     }
 
     [Fact]
