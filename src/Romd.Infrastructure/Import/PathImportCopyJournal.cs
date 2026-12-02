@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Romd.Infrastructure.Import;
 
@@ -28,10 +29,12 @@ internal sealed class PathImportCopyJournal : IDisposable
     /// <summary>
     ///     One completed copy; paths are normalized to '/' separators. <see cref="Identity" /> is the
     ///     source's and <see cref="Destination" /> the renamed copy's. A record without a destination
-    ///     identity cannot vouch for its copy.
+    ///     identity cannot vouch for its copy. StableSourceIdentity records eligibility measured
+    ///     before copying, so a retained copy cannot gain eligibility as the original ages.
     /// </summary>
     internal sealed record CompletedCopy(
-        string WorkspaceRelativePath, string SourceRelativePath, SourceFileIdentity Identity, SourceFileIdentity? Destination);
+        string WorkspaceRelativePath, string SourceRelativePath, SourceFileIdentity Identity, SourceFileIdentity? Destination,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool StableSourceIdentity = false);
 
     internal const string PartialCopiesExtension = ".partials";
 

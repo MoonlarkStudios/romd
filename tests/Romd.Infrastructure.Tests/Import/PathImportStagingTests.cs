@@ -180,8 +180,9 @@ public sealed class PathImportStagingTests : IDisposable
             member.Write(Good);
         var (job, lease) = await AcceptedAsync(move: false);
         await using var _ = lease;
+        var clock = new MutableClock(TimeProvider.System.GetUtcNow() + SourceFileIdentity.ImportIndexQuietWindow * 2);
 
-        (await Staging().StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+        (await Staging(clock: clock).StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
 
         Directory.GetFiles(Workspace(job.Id), "*", SearchOption.AllDirectories)
             .Select(path => Path.GetRelativePath(Workspace(job.Id), path)).ShouldBe([Path.Combine("nested", "game.zip")]);
@@ -195,11 +196,74 @@ public sealed class PathImportStagingTests : IDisposable
         var archiveEntry = manifest.Entries.Single(entry => entry.Kind == ImportManifestEntryKind.Workspace);
         using var original = SourceFileIdentity.OpenRegularFile(archive);
         var identity = SourceFileIdentity.Of(original.SafeFileHandle);
-        bool stableIdentity = SourceFileIdentity.SupportsImportIndex(original.SafeFileHandle, identity);
+        bool stableIdentity = SourceFileIdentity.SupportsImportIndex(original.SafeFileHandle, identity, clock.GetUtcNow());
         archiveEntry.StableSourceIdentity.ShouldBe(stableIdentity);
+        (await PathImportCopyJournal.ReadAsync(Workspace(job.Id), default))["nested/game.zip"]
+            .StableSourceIdentity.ShouldBe(stableIdentity);
         archiveEntry.Identity.ShouldBe(stableIdentity ? identity : null);
         archiveEntry.Classification.ShouldBeNull();
         AssertOriginals();
+    }
+
+    [Fact]
+    public async Task Stage_RecentArchiveAgesDuringCopy_RedeliveryKeepsCopyWithoutIndexProof()
+    {
+        string archive = Path.Combine(SourceRoot, "game.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(archive, System.IO.Compression.ZipArchiveMode.Create))
+        using (var member = zip.CreateEntry("game.rom").Open())
+            member.Write(Good);
+        if (ReadSupportedChangeTime(archive) is not { } changeTime)
+            return;
+        var clock = new MutableClock(changeTime.AddSeconds(1));
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+        string workspace = Workspace(job.Id);
+        files.BeforeTargetOpen = () => clock.UtcNow = changeTime.AddSeconds(3);
+        var staging = Staging(clock: clock);
+
+        (await staging.StageAsync(job, workspace, NoProgress, default)).Value.Issues.ShouldBeEmpty();
+
+        var saved = (await PathImportCopyJournal.ReadAsync(workspace, default))["game.zip"];
+        saved.StableSourceIdentity.ShouldBeFalse();
+        PathImportFiles.ReadCacheIdentity(archive, clock).ShouldNotBeNull();
+        files.BeforeTargetOpen = () => throw new InvalidOperationException("The completed copy was written again.");
+        (await staging.StageAsync(job, workspace, NoProgress, default)).Value.Issues.ShouldBeEmpty();
+        var manifest = (await ImportManifest.ReadAsync(ImportManifest.PathFor(DataRoot, job.Id), default)).ShouldNotBeNull();
+        manifest.Entries.Single(entry => entry.WorkspaceRelativePath == "game.zip").StableSourceIdentity.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Stage_RecentLooseFileAgesBeforeClassification_LeavesTheIndexProofUnset()
+    {
+        string source = Path.Combine(SourceRoot, "good.rom");
+        if (ReadSupportedChangeTime(source) is not { } changeTime)
+            return;
+        var clock = new MutableClock(changeTime.AddSeconds(1));
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+        var staging = Staging(beforeSourceOpen: path =>
+        {
+            if (path == source)
+                clock.UtcNow = changeTime.AddSeconds(3);
+        }, clock: clock);
+
+        (await staging.StageAsync(job, Workspace(job.Id), NoProgress, default)).Value.Issues.ShouldBeEmpty();
+
+        PathImportFiles.ReadCacheIdentity(source, clock).ShouldNotBeNull();
+        var manifest = (await ImportManifest.ReadAsync(ImportManifest.PathFor(DataRoot, job.Id), default)).ShouldNotBeNull();
+        var entry = manifest.Entries.Single(entry => entry.WorkspaceRelativePath == "good.rom");
+        entry.Kind.ShouldBe(ImportManifestEntryKind.Source);
+        entry.StableSourceIdentity.ShouldBeFalse();
+    }
+
+    private static DateTimeOffset? ReadSupportedChangeTime(string path)
+    {
+        using var source = SourceFileIdentity.OpenRegularFile(path);
+        var identity = SourceFileIdentity.Of(source.SafeFileHandle);
+        if (identity.ChangeTimeNanoseconds is not { } nanoseconds)
+            return null;
+        var changeTime = DateTimeOffset.UnixEpoch.AddTicks(nanoseconds / TimeSpan.NanosecondsPerTick);
+        return SourceFileIdentity.SupportsImportIndex(source.SafeFileHandle, identity, changeTime.AddSeconds(3)) ? changeTime : null;
     }
 
     [Fact]
@@ -881,8 +945,8 @@ public sealed class PathImportStagingTests : IDisposable
 
     private PathImportStaging Staging(IPathValidator? validator = null, Action<string>? beforeSourceOpen = null,
         Func<SourceRootIdentity, SourceRootIdentity>? measuredRoot = null, Action<string>? beforeCopyRecorded = null,
-        IServerImportStore? serverImports = null) => new(options,
-        validator ?? new PathValidator(options), files.FileSystem, new FixedClock(), NullLogger<PathImportStaging>.Instance,
+        IServerImportStore? serverImports = null, TimeProvider? clock = null) => new(options,
+        validator ?? new PathValidator(options), files.FileSystem, clock ?? new FixedClock(), NullLogger<PathImportStaging>.Instance,
         serverImports ?? Substitute.For<IServerImportStore>(), Archives, new FileClassifier(Archives))
         {
             BeforeSourceOpen = beforeSourceOpen,
@@ -1035,4 +1099,9 @@ public sealed class PathImportStagingTests : IDisposable
 
     public void Dispose() => Directory.Delete(root, recursive: true);
     private sealed class FixedClock : TimeProvider { public override DateTimeOffset GetUtcNow() => Now; }
+    private sealed class MutableClock(DateTimeOffset initial) : TimeProvider
+    {
+        public DateTimeOffset UtcNow { get; set; } = initial;
+        public override DateTimeOffset GetUtcNow() => UtcNow;
+    }
 }
