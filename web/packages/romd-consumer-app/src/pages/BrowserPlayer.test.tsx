@@ -130,38 +130,11 @@ describe('BrowserPlayer', () => {
     vi.unstubAllGlobals();
   });
 
-  it('resizes the live player using fullscreen or the viewport fallback', async () => {
-    let fullscreenElement: HTMLElement | null = null;
-    const requestFullscreen = vi.fn(async function (this: HTMLElement) {
-      fullscreenElement = this;
-      this.dispatchEvent(
-        new Event('fullscreenchange', {
-          bubbles: true,
-        }),
-      );
-    });
-    const exitFullscreen = vi.fn(async () => {
-      const target = fullscreenElement;
-      fullscreenElement = null;
-      target?.dispatchEvent(
-        new Event('fullscreenchange', {
-          bubbles: true,
-        }),
-      );
-    });
-    Object.defineProperties(document, {
-      fullscreenEnabled: {
-        configurable: true,
-        value: true,
-      },
-      fullscreenElement: {
-        configurable: true,
-        get: () => fullscreenElement,
-      },
-      exitFullscreen: {
-        configurable: true,
-        value: exitFullscreen,
-      },
+  it('expands the viewport without taking fullscreen from EmulatorJS or reloading the game', async () => {
+    const requestFullscreen = vi.fn();
+    Object.defineProperty(document, 'fullscreenEnabled', {
+      configurable: true,
+      value: true,
     });
     Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', {
       configurable: true,
@@ -179,17 +152,19 @@ describe('BrowserPlayer', () => {
         }),
       );
       const player = frame.closest('#romd-browser-player');
+      expect(
+        screen.queryByRole('button', {
+          name: 'Fullscreen',
+        }),
+      ).not.toBeInTheDocument();
 
       fireEvent.click(
         screen.getByRole('button', {
-          name: 'Fullscreen',
+          name: 'Expand player',
         }),
       );
-      const exit = await screen.findByRole('button', {
-        name: 'Exit fullscreen',
-      });
-      expect(document.fullscreenElement).toBe(player);
       expect(player).toHaveAttribute('data-expanded', 'true');
+      expect(requestFullscreen).not.toHaveBeenCalled();
 
       fireEvent.click(
         screen.getByRole('button', {
@@ -199,36 +174,19 @@ describe('BrowserPlayer', () => {
       const dialog = await screen.findByRole('dialog', {
         name: 'Leave this game?',
       });
-      expect(player).toContainElement(dialog);
       fireEvent.click(
         within(dialog).getByRole('button', {
           name: 'Keep playing',
         }),
       );
       await waitFor(() => expect(dialog).not.toBeInTheDocument());
-      expect(document.fullscreenElement).toBe(player);
+      expect(player).toHaveAttribute('data-expanded', 'true');
 
-      fireEvent.click(exit);
-      await waitFor(() => expect(player).not.toHaveAttribute('data-expanded'));
-      expect(exitFullscreen).toHaveBeenCalledOnce();
-
-      requestFullscreen.mockRejectedValueOnce(new Error('Fullscreen is unavailable'));
       fireEvent.click(
         screen.getByRole('button', {
-          name: 'Fullscreen',
+          name: 'Restore player size',
         }),
       );
-      const restore = await screen.findByRole('button', {
-        name: 'Restore player size',
-      });
-      expect(player).toHaveAttribute('data-expanded', 'true');
-      expect(document.fullscreenElement).toBeNull();
-      fireEvent.click(restore);
-      expect(
-        screen.getByRole('button', {
-          name: 'Expand player',
-        }),
-      ).toBeInTheDocument();
       expect(player).not.toHaveAttribute('data-expanded');
       expect(screen.getByTitle(/browser player/i)).toBe(frame);
       expect(bridgeHarness.create).toHaveBeenCalledOnce();
@@ -236,8 +194,6 @@ describe('BrowserPlayer', () => {
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen');
       Reflect.deleteProperty(document, 'fullscreenEnabled');
-      Reflect.deleteProperty(document, 'fullscreenElement');
-      Reflect.deleteProperty(document, 'exitFullscreen');
     }
   });
 
