@@ -17,12 +17,12 @@ internal static class LibraryPublicationTestExtensions
         CancellationToken ct = default)
     {
         await using var transaction = await new EfUnitOfWork(context).BeginTransactionAsync(ct);
-        using var publication = await repository.StageMaterializedProjectionsAndActivateAsync(
+        bool applied = await repository.StageMaterializedProjectionsAndActivateAsync(
             libraryId, projection, itemCount, materializationToken, ct);
         try
         {
             await transaction.CommitAsync(ct);
-            return publication.Applied;
+            return applied;
         }
         catch
         {

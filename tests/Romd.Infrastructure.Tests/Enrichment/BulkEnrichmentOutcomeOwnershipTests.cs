@@ -220,9 +220,9 @@ public sealed class BulkEnrichmentOutcomeOwnershipTests
         var job = await publisher.Jobs.SingleAsync();
         job.CompletedAt.ShouldBeNull();
         await using var transaction = await new EfUnitOfWork(publisher).BeginTransactionAsync();
-        using var publication = await new LibraryRepository(publisher)
+        bool applied = await new LibraryRepository(publisher)
             .StageMaterializedProjectionsAndActivateAsync(1, new MaterializedLibraryProjection([], []), 0, oldRevision);
-        publication.Applied.ShouldBeFalse("the rating commit must fence publication even when artwork defers");
+        applied.ShouldBeFalse("the rating commit must fence publication even when artwork defers");
         await transaction.CommitAsync();
         var library = await publisher.Libraries.SingleAsync();
         library.NeedsMaterialization.ShouldBeTrue();

@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Romd.Consumer.Application.Libraries;
 using Romd.Admin.Application.Libraries;
 using Romd.Domain.Libraries;
@@ -248,7 +247,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             """, ct);
     }
 
-    public async Task<IStagedLibraryPublication> StageMaterializedProjectionsAndActivateAsync(
+    public async Task<bool> StageMaterializedProjectionsAndActivateAsync(
         int libraryId,
         MaterializedLibraryProjection projection,
         int itemCount,
@@ -259,199 +258,27 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
         if (context.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Library publication requires a caller-owned transaction.");
 
-        var previouslyTrackedEntities = context.ChangeTracker.Entries()
-            .Select(entry => entry.Entity)
-            .ToHashSet(ReferenceEqualityComparer.Instance);
-        bool autoDetectChangesEnabled = context.ChangeTracker.AutoDetectChangesEnabled;
-        context.ChangeTracker.AutoDetectChangesEnabled = false;
-        try
-        {
-            await CatalogTopologyFence.AcquireAsync(context, ct);
-            var now = DateTimeOffset.UtcNow;
-            var revision = Guid.NewGuid();
-            int activated = await context.Libraries
-                .Where(l => l.Id == libraryId && l.MaterializationRevision == materializationToken)
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(l => l.NeedsMaterialization, false)
-                    .SetProperty(l => l.LastMaterializedAt, now)
-                    .SetProperty(l => l.ItemCount, itemCount)
-                    .SetProperty(l => l.MaterializationGeneration, l => l.MaterializationGeneration + 1)
-                    .SetProperty(l => l.MaterializationRevision, revision)
-                    .SetProperty(l => l.UpdatedAt, now), ct);
-            if (activated == 0)
-            {
-                return new StagedLibraryPublication(false, []);
-            }
+        await CopyPublicationToTemporaryTablesAsync(libraryId, projection, ct);
+        await CatalogTopologyFence.AcquireAsync(context, ct);
 
-            var existingTitles = await context.MaterializedLibraryTitles
-                .AsTracking()
-                .Where(m => m.LibraryId == libraryId)
-                .ToListAsync(ct);
+        var now = DateTimeOffset.UtcNow;
+        var revision = Guid.NewGuid();
+        int activated = await context.Libraries
+            .Where(l => l.Id == libraryId && l.MaterializationRevision == materializationToken)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(l => l.NeedsMaterialization, false)
+                .SetProperty(l => l.LastMaterializedAt, now)
+                .SetProperty(l => l.ItemCount, itemCount)
+                .SetProperty(l => l.MaterializationGeneration, l => l.MaterializationGeneration + 1)
+                .SetProperty(l => l.MaterializationRevision, revision)
+                .SetProperty(l => l.UpdatedAt, now), ct);
+        if (activated == 0)
+            return false;
 
-            var existingReleases = await context.MaterializedLibraryReleases
-                .AsTracking()
-                .Where(m => m.LibraryId == libraryId)
-                .ToListAsync(ct);
-
-            await PublishDiscSetsAsync(libraryId, projection, ct);
-            SyncMaterializedTitles(existingTitles, projection.Titles);
-            SyncMaterializedReleases(existingReleases, projection.Releases);
-
-            context.ChangeTracker.DetectChanges();
-            return new StagedLibraryPublication(true, OwnedProjectionEntries());
-        }
-        catch (Exception stagingFailure)
-        {
-            try
-            {
-                new StagedLibraryPublication(false, OwnedProjectionEntries()).Dispose();
-            }
-            catch (Exception cleanupFailure)
-            {
-                throw new AggregateException("Library publication staging and cleanup failed.", stagingFailure, cleanupFailure);
-            }
-            throw;
-        }
-        finally
-        {
-            context.ChangeTracker.AutoDetectChangesEnabled = autoDetectChangesEnabled;
-        }
-
-        EntityEntry[] OwnedProjectionEntries() =>
-            context.ChangeTracker.Entries()
-                .Where(entry => !previouslyTrackedEntities.Contains(entry.Entity)
-                                && (entry.Entity switch
-                                {
-                                    MaterializedLibraryTitleEntity row => row.LibraryId == libraryId,
-                                    MaterializedLibraryReleaseEntity row => row.LibraryId == libraryId,
-                                    _ => false
-                                }))
-                .ToArray();
-    }
-
-    private sealed class StagedLibraryPublication(
-        bool applied,
-        IReadOnlyList<EntityEntry> entries) : IStagedLibraryPublication
-    {
-        private bool _disposed;
-        public bool Applied { get; } = applied;
-
-        public void Dispose()
-        {
-            if (_disposed)
-                return;
-            _disposed = true;
-            List<Exception>? failures = null;
-            foreach (var entry in entries)
-            {
-                try
-                {
-                    entry.State = EntityState.Detached;
-                }
-                catch (Exception failure)
-                {
-                    (failures ??= []).Add(failure);
-                }
-            }
-            if (failures is not null)
-                throw new AggregateException("Library publication tracking cleanup failed.", failures);
-        }
-    }
-
-    private void SyncMaterializedTitles(
-        IReadOnlyList<MaterializedLibraryTitleEntity> existingTitles,
-        IReadOnlyList<MaterializedLibraryTitle> projectedTitles)
-    {
-        var projectedByTitleId = projectedTitles.ToDictionary(title => title.TitleId);
-        var existingTitleIds = existingTitles.Select(title => title.TitleId).ToHashSet();
-
-        foreach (var existing in existingTitles)
-        {
-            if (projectedByTitleId.TryGetValue(existing.TitleId, out var projected))
-            {
-                UpdateMaterializedTitle(existing, projected);
-                continue;
-            }
-
-            context.MaterializedLibraryTitles.Remove(existing);
-        }
-
-        foreach (var projected in projectedTitles.Where(title => !existingTitleIds.Contains(title.TitleId)))
-        {
-            context.MaterializedLibraryTitles.Add(MaterializedLibraryTitleEntity.FromDomain(projected));
-        }
-    }
-
-    private void SyncMaterializedReleases(
-        IReadOnlyList<MaterializedLibraryReleaseEntity> existingReleases,
-        IReadOnlyList<MaterializedLibraryRelease> projectedReleases)
-    {
-        var projectedByDatGameId = projectedReleases.ToDictionary(release => release.DatGameId);
-        var existingDatGameIds = existingReleases.Select(release => release.DatGameId).ToHashSet();
-
-        foreach (var existing in existingReleases)
-        {
-            if (projectedByDatGameId.TryGetValue(existing.DatGameId, out var projected))
-            {
-                UpdateMaterializedRelease(existing, projected);
-                continue;
-            }
-
-            context.MaterializedLibraryReleases.Remove(existing);
-        }
-
-        foreach (var projected in projectedReleases.Where(release => !existingDatGameIds.Contains(release.DatGameId)))
-        {
-            context.MaterializedLibraryReleases.Add(MaterializedLibraryReleaseEntity.FromDomain(projected));
-        }
-    }
-
-    private static void UpdateMaterializedTitle(
-        MaterializedLibraryTitleEntity existing,
-        MaterializedLibraryTitle projected)
-    {
-        string availability = projected.Availability.ToString();
-
-        if (existing.Genre != projected.Genre)
-            existing.Genre = projected.Genre;
-        if (existing.IsVisible != projected.IsVisible)
-            existing.IsVisible = projected.IsVisible;
-        if (existing.IsOwned != projected.IsOwned)
-            existing.IsOwned = projected.IsOwned;
-        if (existing.IsPlayable != projected.IsPlayable)
-            existing.IsPlayable = projected.IsPlayable;
-        if (existing.EligibleReleaseCount != projected.EligibleReleaseCount)
-            existing.EligibleReleaseCount = projected.EligibleReleaseCount;
-        if (existing.PlayableReleaseCount != projected.PlayableReleaseCount)
-            existing.PlayableReleaseCount = projected.PlayableReleaseCount;
-        if (existing.ExposedReleaseCount != projected.ExposedReleaseCount)
-            existing.ExposedReleaseCount = projected.ExposedReleaseCount;
-        if (existing.Availability != availability)
-            existing.Availability = availability;
-    }
-
-    private static void UpdateMaterializedRelease(
-        MaterializedLibraryReleaseEntity existing,
-        MaterializedLibraryRelease projected)
-    {
-        if (existing.CatalogReleaseId != projected.CatalogReleaseId)
-            existing.CatalogReleaseId = projected.CatalogReleaseId;
-        if (existing.IsEligible != projected.IsEligible)
-            existing.IsEligible = projected.IsEligible;
-        if (existing.IsComplete != projected.IsComplete)
-            existing.IsComplete = projected.IsComplete;
-        if (existing.IsOwned != projected.IsOwned)
-            existing.IsOwned = projected.IsOwned;
-        if (existing.IsPlayable != projected.IsPlayable)
-            existing.IsPlayable = projected.IsPlayable;
-        if (existing.IsBlocked != projected.IsBlocked)
-            existing.IsBlocked = projected.IsBlocked;
-        if (existing.BlockReason != projected.BlockReason)
-            existing.BlockReason = projected.BlockReason;
-        if (existing.IsExposed != projected.IsExposed)
-            existing.IsExposed = projected.IsExposed;
-        if (existing.ExposureReason != projected.ExposureReason)
-            existing.ExposureReason = projected.ExposureReason;
+        await MergeMaterializedTitlesAsync(libraryId, ct);
+        await MergeMaterializedReleasesAsync(libraryId, ct);
+        await PublishDiscSetsAsync(libraryId, projection, ct);
+        return true;
     }
 
     private async Task ApplyMutableFieldsAsync(Library library, CancellationToken ct)

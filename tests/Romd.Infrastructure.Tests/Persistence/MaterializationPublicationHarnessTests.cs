@@ -78,6 +78,8 @@ public sealed class MaterializationPublicationHarnessTests
                 new TableRowDelta("MaterializedLibraryDiscSets", 0, 0, 0)
             ]);
             var steadyStates = report.Cases.Skip(2).Select(sample => sample.Materialization!).ToArray();
+            first.StatementsUnderFence.ShouldBe(steadyStates[0].StatementsUnderFence);
+            churn.StatementsUnderFence.ShouldBe(steadyStates[0].StatementsUnderFence);
             foreach (var steadyState in steadyStates)
             {
                 steadyState.Rows.ShouldBe(
@@ -91,7 +93,12 @@ public sealed class MaterializationPublicationHarnessTests
 
             steadyStates[2].StatementsUnderFence.ShouldBe(steadyStates[1].StatementsUnderFence);
             steadyStates[1].StatementsUnderFence.ShouldBeGreaterThan(steadyStates[0].StatementsUnderFence);
-            report.Cases[^1].QueryPlans.ShouldHaveSingleItem().Plan.ShouldContain("Execution Time:");
+            var plans = report.Cases[^1].QueryPlans;
+            plans.Count.ShouldBe(3);
+            plans.ShouldAllBe(plan => plan.Plan.Contains("Execution Time:"));
+            plans.ShouldContain(plan => plan.Sql.Contains("ON CONFLICT (\"LibraryId\", \"TitleId\")"));
+            plans.ShouldContain(plan => plan.Sql.Contains("ON CONFLICT (\"LibraryId\", \"DatGameId\")"));
+            plans.ShouldContain(plan => plan.Sql.Contains("\"CatalogReleaseSources\""));
         }
         finally
         {

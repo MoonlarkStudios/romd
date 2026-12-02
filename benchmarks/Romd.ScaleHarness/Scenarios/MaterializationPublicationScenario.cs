@@ -2,13 +2,13 @@ using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Libraries;
 using Romd.Domain.Libraries;
 using Romd.Persistence;
-using Romd.Persistence.Catalog;
 using Romd.Persistence.Entities;
 
 namespace Romd.ScaleHarness.Scenarios;
@@ -67,7 +67,7 @@ public sealed class MaterializationPublicationScenario : IScenario
 
             await VerifyPublicationAsync(provider, projection, selectedSets, cancellationToken);
             if (selectedSets > 0 && selectedSets == maximumSets)
-                cases[^1] = result with { QueryPlans = await ExplainClaimsAsync(provider, runner, sql, scale, cancellationToken) };
+                cases[^1] = result with { QueryPlans = await ExplainSteadyPublicationAsync(provider, sql, projection, cancellationToken) };
         }
 
         // Dead tuples left by this run must not generate WAL in a later benchmark.
@@ -138,9 +138,9 @@ public sealed class MaterializationPublicationScenario : IScenario
             ?? throw new InvalidOperationException("The publication fixture has no library.");
         var work = services.GetRequiredService<IUnitOfWork>();
         await using var transaction = await work.BeginTransactionAsync(ct);
-        using var publication = await repository.StageMaterializedProjectionsAndActivateAsync(
+        bool activated = await repository.StageMaterializedProjectionsAndActivateAsync(
             library.Id, projection, projection.Releases.Count, library.MaterializationRevision, ct);
-        if (!publication.Applied)
+        if (!activated)
             throw new InvalidOperationException("The publication fixture's revision was rejected.");
 
         await work.FlushAsync(ct);
@@ -191,27 +191,46 @@ public sealed class MaterializationPublicationScenario : IScenario
         }
     }
 
-    private static async Task<IReadOnlyList<QueryPlan>> ExplainClaimsAsync(ServiceProvider provider, ScenarioRunner runner,
-        SqlCaptureInterceptor capture, ScaleParameters scale, CancellationToken ct)
+    private static async Task<IReadOnlyList<QueryPlan>> ExplainSteadyPublicationAsync(ServiceProvider provider,
+        SqlCaptureInterceptor capture, MaterializedLibraryProjection projection, CancellationToken ct)
     {
         await using var scope = provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
+        var repository = scope.ServiceProvider.GetRequiredService<ILibraryRepository>();
+        var library = await repository.GetByIdAsync(MaterializationDataset.LibraryId, ct)
+            ?? throw new InvalidOperationException("The publication fixture has no library.");
+        // The staging tables exist only in this transaction. Rehearse the already-published snapshot
+        // outside the measured case and explain the real commands before rolling back.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         capture.Begin();
         IReadOnlyList<CapturedCommand> commands;
         try
         {
-            var keys = Enumerable.Range(1, MaterializationDataset.DiscSets(scale))
-                .SelectMany(id => MaterializationDataset.DiscSet(id, scale.Titles).Members)
-                .Select(member => (MaterializationDataset.DiscPlatform, MaterializationDataset.DiscSource, member.EntryKey));
-            await new DiscSetService(db).ReadPublicationClaimsAsync(keys, ct);
+            if (!await repository.StageMaterializedProjectionsAndActivateAsync(
+                    library.Id, projection, projection.Releases.Count, library.MaterializationRevision, ct))
+                throw new InvalidOperationException("The publication fixture's revision was rejected during plan capture.");
         }
         finally
         {
             commands = capture.End();
         }
 
-        return await runner.ExplainAsync(commands, ct, analyzeReads: true);
+        var connection = (NpgsqlConnection)db.Database.GetDbConnection();
+        var postgresTransaction = (NpgsqlTransaction)transaction.GetDbTransaction();
+        var plans = new List<QueryPlan>();
+        foreach (var command in commands.Where(IsPublicationPlan))
+            plans.Add(await ScenarioRunner.ExplainSingleAsync(connection, command, analyze: true, ct, postgresTransaction));
+        if (plans.Count != 3 || plans.Any(plan => !plan.Plan.Contains("Execution Time:", StringComparison.Ordinal)))
+            throw new InvalidOperationException("The claims query and the two projection merges must produce analyzed PostgreSQL plans.");
+        await transaction.RollbackAsync(ct);
+        return plans;
     }
+
+    private static bool IsPublicationPlan(CapturedCommand command) =>
+        command.Text.StartsWith("INSERT INTO romd.\"MaterializedLibraryTitles\"", StringComparison.Ordinal)
+        || command.Text.StartsWith("INSERT INTO romd.\"MaterializedLibraryReleases\"", StringComparison.Ordinal)
+        || (command.Text.StartsWith("SELECT ", StringComparison.Ordinal) && command.Text.Contains("FROM unnest(", StringComparison.Ordinal)
+            && command.Text.Contains("\"CatalogReleaseSources\"", StringComparison.Ordinal));
 
     private static async Task SettleServerAsync(ScenarioRunner runner, CancellationToken ct)
     {
