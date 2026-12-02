@@ -1,5 +1,10 @@
 using System.Data;
+using System.Data.Common;
+using Hangfire;
+using Hangfire.States;
+using Hangfire.Storage;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -192,5 +197,151 @@ public sealed partial class ProviderIdentityDatabaseTests
         (await ReadStoredAsync(seed)).ShouldBe(await ReadLiveAsync(seed));
         await ScheduleAsync();
         (await seed.JobDispatches.CountAsync()).ShouldBe(1);
+    }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefreshFingerprintJob_AgedAcknowledgedDelivery_RearmsTheSameJobAndPreservesLiveOwnership(bool yielded)
+    {
+        await using var db = _database.CreateContext();
+        await Seed(db);
+        var clock = new ManualTimeProvider(new DateTimeOffset(2030, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        var claims = new JobExecutionClaimOptions { LeaseDuration = TimeSpan.FromHours(1) };
+        var grace = TimeSpan.FromMinutes(15);
+        var dispatches = new JobDispatchRepository(db, clock);
+
+        async Task ScheduleAsync()
+        {
+            await using var schedulerDb = _database.CreateContext();
+            var scheduler = new ProviderIdentityFingerprintRefreshSchedule(new ProviderIdentityFingerprintRefreshStore(schedulerDb),
+                new ProviderIdentityFingerprintRefreshJobRepository(schedulerDb, clock), new EfUnitOfWork(schedulerDb),
+                NullLogger<ProviderIdentityFingerprintRefreshSchedule>.Instance);
+            await scheduler.ExecuteAsync(default);
+        }
+
+        await ScheduleAsync();
+        var pending = await db.Jobs.OfType<ProviderIdentityFingerprintRefreshJobEntity>().SingleAsync();
+        var jobId = pending.Id;
+        var otherJobId = Guid.NewGuid();
+        var now = clock.GetUtcNow();
+        db.Jobs.Add(new EnrichmentJobEntity
+        {
+            Id = otherJobId,
+            CorrelationId = Guid.NewGuid(),
+            SourceFilename = "Other family",
+            JobType = "enrichment",
+            TitleId = 1,
+            Phase = "Pending",
+            CreatedAt = now,
+            UpdatedAt = now
+        });
+        db.JobDispatches.Add(new JobDispatchEntity
+        {
+            JobId = otherJobId,
+            JobType = "enrichment",
+            CreatedAtUtc = now,
+            AvailableAtUtc = now
+        });
+        await db.SaveChangesAsync();
+        await dispatches.AcknowledgeAsync((await dispatches.TryClaimAsync(otherJobId, default)).ShouldNotBeNull(), "other", default);
+
+        if (yielded)
+        {
+            // A resumed job keeps its phase and prior start even when its next delivery never claims execution.
+            await using var first = _database.CreateContext();
+            await dispatches.AcknowledgeAsync((await dispatches.TryClaimAsync(jobId, default)).ShouldNotBeNull(), "first", default);
+            var owner = new ClaimedJobRepository<ProviderIdentityFingerprintRefreshJob, ProviderIdentityFingerprintRefreshJobRepository>(
+                new ProviderIdentityFingerprintRefreshJobRepository(first, clock), first, clock, claims);
+            var started = (await owner.TryClaimExecutionAsync(jobId, "first")).ShouldNotBeNull();
+            var delay = TimeSpan.FromSeconds(10);
+            (await owner.TryDeferClaimedAsync(started.Job, started.FenceToken, now + delay)).ShouldBeTrue();
+            clock.Advance(delay);
+        }
+
+        var abandoned = (await dispatches.TryClaimAsync(jobId, default)).ShouldNotBeNull();
+        const string oldDelivery = "transport-exhausted";
+        await dispatches.AcknowledgeAsync(abandoned, oldDelivery, default);
+        if (!yielded)
+        {
+            var failure = new FailFingerprintDispatchRearm();
+            var services = new ServiceCollection();
+            services.AddScoped(_ => new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(failure))));
+            await using var provider = services.BuildServiceProvider();
+            var filter = new HangfireJobStateSyncFilter(provider.GetRequiredService<IServiceScopeFactory>(), clock,
+                NullLogger<HangfireJobStateSyncFilter>.Instance);
+            var transport = Substitute.For<IWriteOnlyTransaction>();
+            var (invocation, _) = JobDispatchService.CreateInvocation(ProviderIdentityFingerprintRefreshJob.Type, jobId);
+            var context = new ApplyStateContext(Substitute.For<JobStorage>(), Substitute.For<IStorageConnection>(), transport,
+                new BackgroundJob(oldDelivery, invocation, clock.GetUtcNow().UtcDateTime),
+                new FailedState(new IOException("Exhausted transport")), ProcessingState.StateName);
+            filter.OnStateApplied(context, transport);
+            failure.Attempted.ShouldBeTrue();
+        }
+
+        Task<JobDispatchEntity> ReadDispatchAsync(Guid id) => db.JobDispatches.SingleAsync(row => row.JobId == id);
+        var acknowledged = await ReadDispatchAsync(jobId);
+        acknowledged.DeliveredAtUtc.ShouldBe(clock.GetUtcNow());
+        acknowledged.HangfireJobId.ShouldBe(oldDelivery);
+        (await dispatches.GetAvailableAsync(10, default)).ShouldBeEmpty();
+
+        clock.Advance(grace - TimeSpan.FromSeconds(1));
+        await ScheduleAsync();
+        (await ReadDispatchAsync(jobId)).DeliveredAtUtc.ShouldBe(acknowledged.DeliveredAtUtc);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await Task.WhenAll(ScheduleAsync(), ScheduleAsync());
+        (await dispatches.GetAvailableAsync(10, default)).ShouldBe([jobId]);
+        var recovered = await ReadDispatchAsync(jobId);
+        recovered.DeliveredAtUtc.ShouldBeNull();
+        recovered.HangfireJobId.ShouldBeNull();
+        recovered.AttemptCount.ShouldBe(acknowledged.AttemptCount);
+        (await ReadDispatchAsync(otherJobId)).HangfireJobId.ShouldBe("other");
+        var waiting = await db.Jobs.OfType<ProviderIdentityFingerprintRefreshJobEntity>().SingleAsync();
+        waiting.Id.ShouldBe(jobId);
+        waiting.Phase.ShouldBe(yielded ? "Refreshing" : "Pending");
+        waiting.HangfireJobId.ShouldBeNull();
+
+        // An old acknowledgement cannot change the new dispatch claim. Either delivery can start
+        // the same durable job, but only one can own the execution lease.
+        var replacement = (await dispatches.TryClaimAsync(jobId, default)).ShouldNotBeNull();
+        await dispatches.AcknowledgeAsync(abandoned, oldDelivery, default);
+        (await ReadDispatchAsync(jobId)).ClaimToken.ShouldBe(replacement.ClaimToken);
+        await dispatches.AcknowledgeAsync(replacement, "replacement", default);
+
+        async Task<JobExecutionClaim<ProviderIdentityFingerprintRefreshJob>?> ClaimAsync(string delivery)
+        {
+            await using var contender = _database.CreateContext();
+            var owner = new ClaimedJobRepository<ProviderIdentityFingerprintRefreshJob, ProviderIdentityFingerprintRefreshJobRepository>(
+                new ProviderIdentityFingerprintRefreshJobRepository(contender, clock), contender, clock, claims);
+            return await owner.TryClaimExecutionAsync(jobId, delivery);
+        }
+
+        var winner = (await Task.WhenAll(ClaimAsync(oldDelivery), ClaimAsync("replacement")))
+            .OfType<JobExecutionClaim<ProviderIdentityFingerprintRefreshJob>>().ShouldHaveSingleItem();
+        winner.Job.Id.ShouldBe(jobId);
+        winner.Job.Phase.ShouldBe("Refreshing");
+
+        clock.Advance(grace);
+        await ScheduleAsync();
+        (await dispatches.GetAvailableAsync(10, default)).ShouldBeEmpty();
+        (await ReadDispatchAsync(jobId)).HangfireJobId.ShouldBe("replacement");
+        (await db.Jobs.OfType<ProviderIdentityFingerprintRefreshJobEntity>().SingleAsync())
+            .ExecutionFenceToken.ShouldBe(winner.FenceToken);
+    }
+
+    private sealed class FailFingerprintDispatchRearm : DbCommandInterceptor
+    {
+        public bool Attempted { get; private set; }
+
+        public override InterceptionResult<int> NonQueryExecuting(DbCommand command, CommandEventData eventData,
+            InterceptionResult<int> result)
+        {
+            if (command.CommandText.StartsWith("UPDATE romd.\"JobDispatches\"", StringComparison.Ordinal))
+            {
+                Attempted = true;
+                throw new IOException("Could not persist transport failure.");
+            }
+            return result;
+        }
     }
 }
