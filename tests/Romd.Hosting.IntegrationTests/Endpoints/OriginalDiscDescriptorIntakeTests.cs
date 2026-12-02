@@ -81,7 +81,7 @@ public sealed class OriginalDiscDescriptorIntakeTests(IntegrationTestFixture fix
     }
 
     [Fact]
-    public async Task Import_ChangedCueBindsSkippedTrackAndPreservesUntrack()
+    public async Task Import_UnchangedCueReusesLayout_ChangedOrCatalogMatchedCueUsesIntake()
     {
         string name = "descriptor-skip-" + Guid.NewGuid().ToString("N");
         string root = Directory.CreateDirectory(Path.Combine(fixture.ImportRootPath, name)).FullName;
@@ -114,6 +114,19 @@ public sealed class OriginalDiscDescriptorIntakeTests(IntegrationTestFixture fix
         await using var scope = fixture.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
         var initialTrack = await db.JobItems.AsNoTracking().SingleAsync(x => x.JobId == initial && x.FileName == "track.bin");
+        var initialLayout = await db.OriginalDiscLayouts.AsNoTracking().Include(x => x.Files).SingleAsync(x => x.SourceJobId == initial);
+        initialLayout.Files.ShouldHaveSingleItem().RomId.ShouldBe(initialTrack.RomFileId!.Value);
+        var descriptorHash = Sha256.FromSpan(SHA256.HashData(Encoding.UTF8.GetBytes(Layout)));
+        Task<int> DescriptorJobsAsync() => db.Set<MediaReconciliationDefinitionEntity>()
+            .CountAsync(definition => definition.SubjectKind == "OriginalLayout" && db.OriginalDiscLayouts.Any(layout =>
+                layout.Id == definition.SubjectId && db.Files.Any(file => file.Id == layout.DescriptorFileId && file.Sha256 == descriptorHash)));
+        int initialDescriptorJobs = await DescriptorJobsAsync();
+        initialDescriptorJobs.ShouldBeGreaterThan(0);
+        var initialDescriptorJobsInFlight = db.Set<MediaReconciliationJobEntity>().Where(job =>
+            job.Definition.SubjectKind == "OriginalLayout" && job.Definition.SubjectId == initialLayout.Id && job.CompletedAt == null);
+        for (int i = 0; i < 200 && await initialDescriptorJobsInFlight.AnyAsync(); i++)
+            await Task.Delay(100);
+        (await initialDescriptorJobsInFlight.AnyAsync()).ShouldBeFalse();
         var title = (await scope.ServiceProvider.GetRequiredService<IRomCatalogMatchReader>()
             .ReadAsync(Sha1.FromBytes(SHA1.HashData(track)))).TitleIds.ShouldHaveSingleItem();
         (await db.TrackedTitles.AnyAsync(x => x.TitleId == title)).ShouldBeTrue();
@@ -121,7 +134,25 @@ public sealed class OriginalDiscDescriptorIntakeTests(IntegrationTestFixture fix
         untracked.IsSuccessStatusCode.ShouldBeTrue(await untracked.Content.ReadAsStringAsync());
         (await db.TrackedTitles.AnyAsync(x => x.TitleId == title)).ShouldBeFalse();
 
-        await File.WriteAllTextAsync(cuePath, "REM revised descriptor\n" + Layout);
+        var unchanged = await CompleteAsync(await client.PostAsJsonAsync("/api/upload/from-path", body));
+        var cueOutcome = await db.JobItems.SingleAsync(x => x.JobId == unchanged && x.FileName == "game.cue");
+        cueOutcome.Reason.ShouldBe(JobItemReason.DiscDescriptorKept);
+        cueOutcome.RomFileId.ShouldBeNull();
+        cueOutcome.Outcome.ShouldBe((int)(supportsIndex ? JobItemOutcome.Deduplicated : JobItemOutcome.Ingested));
+        (await db.OriginalDiscLayouts.AnyAsync(x => x.SourceJobId == unchanged)).ShouldBe(!supportsIndex);
+        (await DescriptorJobsAsync()).ShouldBe(initialDescriptorJobs + (supportsIndex ? 0 : 1));
+        (await db.TrackedTitles.AnyAsync(x => x.TitleId == title)).ShouldBe(!supportsIndex);
+
+        var rescanned = await CompleteAsync(await client.PostAsJsonAsync("/api/upload/from-path",
+            new { path = root, allowUnidentified = false, archiveOnly = true, rescan = true }));
+        var rescannedItems = await db.JobItems.AsNoTracking().Where(x => x.JobId == rescanned).ToArrayAsync();
+        rescannedItems.Length.ShouldBe(2);
+        rescannedItems.ShouldAllBe(item => item.Reason != JobItemReason.UnchangedSource);
+        rescannedItems.Single(item => item.FileName == "game.cue").Outcome.ShouldBe((int)JobItemOutcome.Ingested);
+        (await db.OriginalDiscLayouts.AnyAsync(x => x.SourceJobId == rescanned)).ShouldBeTrue();
+
+        const string UpdatedLayout = "REM revised descriptor\n" + Layout;
+        await File.WriteAllTextAsync(cuePath, UpdatedLayout);
         var repeated = await CompleteAsync(await client.PostAsJsonAsync("/api/upload/from-path", body));
         var trackOutcome = await db.JobItems.AsNoTracking().SingleAsync(x => x.JobId == repeated && x.FileName == "track.bin");
         (trackOutcome.Reason == JobItemReason.UnchangedSource).ShouldBe(supportsIndex);
@@ -131,6 +162,19 @@ public sealed class OriginalDiscDescriptorIntakeTests(IntegrationTestFixture fix
         binding.Path.ShouldBe("track.bin");
         binding.RomId.ShouldBe(trackOutcome.RomFileId!.Value);
         (await db.TrackedTitles.AnyAsync(x => x.TitleId == title)).ShouldBe(!supportsIndex);
+
+        await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
+        using var descriptorCatalog = new MultipartFormDataContent();
+        descriptorCatalog.Add(new ByteArrayContent(Dat(name + "-cue", Encoding.UTF8.GetBytes(UpdatedLayout), "game.cue")),
+            "file", name + "-cue.dat");
+        await CompleteAsync(await client.PostAsync("/api/upload/dat?systemKey=psx", descriptorCatalog));
+        var catalogMatched = await CompleteAsync(await client.PostAsJsonAsync("/api/upload/from-path", body));
+        var matchedCue = await db.JobItems.SingleAsync(x => x.JobId == catalogMatched && x.FileName == "game.cue");
+        matchedCue.Outcome.ShouldBe((int)JobItemOutcome.Ingested);
+        matchedCue.RomFileId.ShouldNotBeNull();
+        matchedCue.Reason.ShouldBeNull();
+        (await db.JobItems.SingleAsync(x => x.JobId == catalogMatched && x.FileName == "track.bin")).Reason
+            .ShouldBe(supportsIndex ? JobItemReason.UnchangedSource : null);
     }
 
     [Fact]
@@ -277,6 +321,6 @@ public sealed class OriginalDiscDescriptorIntakeTests(IntegrationTestFixture fix
         (await db.JobItems.AnyAsync(x => x.JobId == jobId)).ShouldBeFalse();
         (await db.OriginalDiscLayouts.AnyAsync(x => x.SourceJobId == jobId)).ShouldBeFalse();
     }
-    private static byte[] Dat(string name, byte[] track) => Encoding.UTF8.GetBytes($"<datafile><header><name>{name}</name><description>{name}</description><version>1</version></header><game name=\"{name} (USA)\"><rom name=\"track.bin\" size=\"{track.Length}\" crc=\"{System.IO.Hashing.Crc32.HashToUInt32(track):x8}\" md5=\"{Convert.ToHexStringLower(MD5.HashData(track))}\" sha1=\"{Convert.ToHexStringLower(SHA1.HashData(track))}\"/></game></datafile>");
+    private static byte[] Dat(string name, byte[] track, string romName = "track.bin") => Encoding.UTF8.GetBytes($"<datafile><header><name>{name}</name><description>{name}</description><version>1</version></header><game name=\"{name} (USA)\"><rom name=\"{romName}\" size=\"{track.Length}\" crc=\"{System.IO.Hashing.Crc32.HashToUInt32(track):x8}\" md5=\"{Convert.ToHexStringLower(MD5.HashData(track))}\" sha1=\"{Convert.ToHexStringLower(SHA1.HashData(track))}\"/></game></datafile>");
     private static void Write(ZipArchive zip, string path, byte[] bytes) { using var entry = zip.CreateEntry(path).Open(); entry.Write(bytes); }
 }

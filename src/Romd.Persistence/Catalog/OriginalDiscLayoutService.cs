@@ -11,9 +11,12 @@ using Romd.Application.Common.Validation;
 using Romd.Contracts.Common.Models;
 using Romd.Contracts.Management.Models;
 using Romd.Domain.Catalog;
+using Romd.Domain.Hashing;
+using Romd.Domain.Jobs;
 using Romd.Domain.Paths;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Queries;
+using Romd.Persistence.Repositories;
 
 using ContractOriginalDiscLayout = Romd.Contracts.Management.Models.OriginalDiscLayout;
 
@@ -47,6 +50,51 @@ public sealed class OriginalDiscLayoutService(RomdDbContext db, IFileMutationLoc
             Issue = parsed.Issue,
             Audit = [new() { Action = "intake", At = _clock.GetUtcNow() }]
         });
+    }
+
+    public async Task<bool> CanReuseStagedAsync(Guid jobId, string relativePath, string entryPoint, Sha256 descriptorHash,
+        long descriptorSize, IReadOnlyList<string> dependencyPaths, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Descriptor reuse requires the worker's fenced transaction.");
+
+        var paths = dependencyPaths.ToArray();
+        var siblings = await db.JobItems
+            .Where(item => item.JobId == jobId && item.Kind == (int)JobItemKind.Rom && item.RomFileId != null &&
+                item.Outcome == (int)JobItemOutcome.Deduplicated && item.Reason == JobItemReason.UnchangedSource && paths.Contains(item.FileName))
+            .Select(item => new { item.FileName, RomId = item.RomFileId!.Value }).ToArrayAsync(ct);
+        if (siblings.Length != paths.Length || siblings.Select(item => item.FileName).Distinct(StringComparer.Ordinal).Count() != paths.Length ||
+            !await CatalogTopologyFence.TryAcquireSharedAsync(db, ct))
+            return false;
+
+        // Decisions and media publication take the topology fence first, so the candidate's
+        // state cannot change under this proof. A missing or changed binding needs ordinary intake.
+        var layout = await (from row in db.OriginalDiscLayouts.AsNoTracking()
+                            join file in db.Files on row.DescriptorFileId equals file.Id
+                            where row.SourceJobId != jobId && row.SourceRelativePath == relativePath && row.EntryPoint == entryPoint
+                                && file.Sha256 == descriptorHash && file.Size == descriptorSize
+                            orderby row.Id descending
+                            select row).FirstOrDefaultAsync(ct);
+        if (layout is null || layout.State != "pending" || layout.Issue is not null || !Paths(layout).SequenceEqual(paths))
+            return false;
+
+        var retained = await (from binding in db.OriginalDiscLayoutFiles
+                              join file in db.Files on binding.FileId equals file.Id
+                              where binding.OriginalDiscLayoutId == layout.Id && binding.BindingRevision == Guid.Empty
+                              orderby binding.Id
+                              select new { binding.Path, binding.RomId, binding.FileId, file.Sha256 })
+            .Take(paths.Length + 1).ToArrayAsync(ct);
+        if (retained.Length != paths.Length || siblings.Any(item => !retained.Any(binding => binding.Path == item.FileName && binding.RomId == item.RomId)))
+            return false;
+
+        int[] romIds = retained.Select(binding => binding.RomId).Distinct().ToArray();
+        if ((await ImportSourceIndex.LockLiveRomsStagedAsync(db, romIds, ct)).Count != romIds.Length)
+            return false;
+        foreach (var hash in retained.Select(binding => binding.Sha256).Append(descriptorHash)
+                     .Distinct().OrderBy(hash => hash.ToString(), StringComparer.Ordinal))
+            await fileLocks.AcquireAsync(hash, ct);
+        var live = await OriginalDiscLayoutBacking.ReadAsync(db, romIds, ct);
+        return retained.All(binding => live.Any(row => row.RomId == binding.RomId && row.FileId == binding.FileId));
     }
 
     public async Task<IReadOnlyList<OriginalDiscDescriptorSource>> ReadUnattachedMatchedCuesAsync(Guid jobId, CancellationToken ct) =>

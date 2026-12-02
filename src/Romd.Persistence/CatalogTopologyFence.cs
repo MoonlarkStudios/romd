@@ -66,6 +66,14 @@ public static class CatalogTopologyFence
             $"SELECT pg_advisory_xact_lock_shared(hashtext({LockName}))",
             cancellationToken);
 
+    /// <summary>Cache probes may use the topology only when its fence is immediately available.</summary>
+    internal static async Task<bool> TryAcquireSharedAsync(DbContext context, CancellationToken ct)
+    {
+        RequireTransaction(context);
+        return await context.Database.SqlQuery<bool>(
+            $"SELECT pg_try_advisory_xact_lock_shared(hashtext({LockName})) AS \"Value\"").SingleAsync(ct);
+    }
+
     private static async Task AcquireWithinAsync(DbContext context, TimeSpan waitLimit, Func<Task> acquire,
         CancellationToken cancellationToken)
     {
