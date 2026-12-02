@@ -20,6 +20,7 @@ using Romd.Persistence.Repositories;
 
 using ContractOriginalDiscLayout = Romd.Contracts.Management.Models.OriginalDiscLayout;
 
+using JobItem = Romd.Domain.Jobs.JobItem;
 using OriginalDiscLayout = Romd.Application.Common.Content.OriginalDiscLayout;
 
 namespace Romd.Persistence.Catalog;
