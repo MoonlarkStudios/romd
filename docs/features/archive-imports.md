@@ -130,9 +130,15 @@ identity cannot be verified use the ordinary import path. Tracked-only imports
 always check the current tracked selection. Move and server-folder imports
 continue to process their source files.
 
+A mixed import can re-extract an unchanged archive when another input can change
+catalog admission or its extraction path. Ordinary intake applies the job's
+tracking mode.
+
 Set `"rescan": true` in a `POST /api/upload/from-path` request to process every
-source in that copy-mode import and refresh the index from successful outcomes.
-A rescan can track matching titles again when tracking is enabled for the import.
+source in that copy-mode import. Verified successful outcomes can refresh the
+index for later imports. After a worker restart, a recovered outcome can refresh
+the index when the current attempt can verify its source. A rescan can track
+matching titles again when tracking is enabled for the import.
 
 Before extraction mutates output, the journal records the retained source, chosen
 target and pre-attempt quota. A retry removes a partial target and replays the
