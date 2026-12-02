@@ -149,7 +149,8 @@ public sealed class TitleIdentityFingerprints : Migration
                 RAISE EXCEPTION 'Fingerprint inputs require a read committed transaction';
               END IF;
               PERFORM pg_advisory_xact_lock_shared({{GuardKey}});
-              RETURN EXISTS (SELECT FROM romd."TitleIdentityFingerprints" WHERE "Fingerprint" IS NOT NULL);
+              RETURN (SELECT "TitleId" FROM romd."TitleIdentityFingerprints"
+                WHERE "Fingerprint" IS NOT NULL ORDER BY "TitleId" LIMIT 1) IS NOT NULL;
             END
             $function$;
 
@@ -183,7 +184,7 @@ public sealed class TitleIdentityFingerprints : Migration
             -- can change those without this one seeing it. A title reads a release through its source entry, and
             -- reads every release that declares a ROM one of its own releases declares.
             CREATE FUNCTION romd.title_identity_reachable_titles(
-              source_ids integer[], file_ids integer[], entry_ids integer[], game_ids integer[], rom_ids integer[])
+              source_ids integer[], entry_ids integer[], game_ids integer[], rom_ids integer[])
              RETURNS integer[]
              LANGUAGE sql
              STABLE
@@ -194,8 +195,6 @@ public sealed class TitleIdentityFingerprints : Migration
                 SELECT e."Id" FROM romd."SourceEntries" e WHERE e."CatalogSourceId" = ANY(source_ids)
               ), games AS (
                 SELECT g."Id", g."SourceEntryId" FROM romd."DatGames" g WHERE g."Id" = ANY(game_ids)
-                UNION
-                SELECT g."Id", g."SourceEntryId" FROM romd."DatGames" g WHERE g."DatFileId" = ANY(file_ids)
                 UNION
                 SELECT g."Id", g."SourceEntryId"
                 FROM changed_entries JOIN romd."DatGames" g ON g."SourceEntryId" = changed_entries."Id"
@@ -238,9 +237,7 @@ public sealed class TitleIdentityFingerprints : Migration
             DECLARE
               titles integer[] := '{}';
               sources integer[] := '{}';
-              files integer[] := '{}';
               entries integer[] := '{}';
-              games integer[] := '{}';
               roms integer[] := '{}';
             BEGIN
               IF NOT romd.title_identity_input_guard() THEN RETURN NULL; END IF;
@@ -251,16 +248,6 @@ public sealed class TitleIdentityFingerprints : Migration
                   titles := ARRAY(SELECT t."Id" FROM romd."Titles" t WHERE t."PlatformId" IN (OLD."Id", NEW."Id"));
                 WHEN 'TitleExternalIds' THEN
                   titles := ARRAY[OLD."TitleId", NEW."TitleId"];
-                WHEN 'DatGames' THEN
-                  -- A new release has no ROM declarations yet, so only its source entry's title reads it.
-                  IF TG_OP = 'INSERT' THEN
-                    titles := ARRAY(SELECT l."TitleId" FROM romd."TitleSourceLinks" l WHERE l."SourceEntryId" = NEW."SourceEntryId");
-                  ELSE
-                    entries := ARRAY[OLD."SourceEntryId", NEW."SourceEntryId"];
-                    games := ARRAY[OLD."Id", NEW."Id"];
-                  END IF;
-                WHEN 'DatFiles' THEN
-                  files := ARRAY[OLD."Id", NEW."Id"];
                 WHEN 'SourceEntries' THEN
                   entries := ARRAY[OLD."Id", NEW."Id"];
                 WHEN 'CatalogSources' THEN
@@ -268,10 +255,42 @@ public sealed class TitleIdentityFingerprints : Migration
                 WHEN 'Roms' THEN
                   roms := ARRAY[OLD."Id", NEW."Id"];
               END CASE;
-              IF cardinality(sources || files || entries || games || roms) > 0 THEN
-                titles := titles || romd.title_identity_reachable_titles(sources, files, entries, games, roms);
+              IF cardinality(sources || entries || roms) > 0 THEN
+                titles := titles || romd.title_identity_reachable_titles(sources, entries, '{}', roms);
               END IF;
               PERFORM romd.title_identity_fingerprints_mark_stale(titles);
+              RETURN NULL;
+            END
+            $function$;
+
+            -- Activation changes whole versions. Stream the affected links into the invalidation table instead
+            -- of packing every title into an array and searching the fresh view again by that array.
+            CREATE FUNCTION romd.title_identity_input_dat_file_changed()
+             RETURNS trigger
+             LANGUAGE plpgsql
+            AS $function$
+            BEGIN
+              IF NOT romd.title_identity_input_guard() THEN RETURN NULL; END IF;
+              WITH releases AS MATERIALIZED (
+                SELECT g."Id", g."SourceEntryId" FROM romd."DatGames" g
+                WHERE g."DatFileId" IN (OLD."Id", NEW."Id")
+              ), changed_roms AS (
+                SELECT DISTINCT own."RomFileId"
+                FROM releases JOIN romd."DatRoms" own ON own."DatGameId" = releases."Id"
+                WHERE own."RomFileId" IS NOT NULL
+              ), entries AS (
+                SELECT "SourceEntryId" FROM releases
+                UNION
+                SELECT competing."SourceEntryId"
+                FROM changed_roms
+                JOIN romd."DatRoms" other ON other."RomFileId" = changed_roms."RomFileId"
+                JOIN romd."DatGames" competing ON competing."Id" = other."DatGameId"
+              )
+              INSERT INTO romd."TitleIdentityFingerprintInvalidations" ("TitleId", "WriterXid")
+              SELECT DISTINCT fresh."TitleId", pg_current_xact_id()
+              FROM entries JOIN romd."TitleSourceLinks" link ON link."SourceEntryId" = entries."SourceEntryId"
+              JOIN romd."FreshTitleIdentityFingerprints" fresh ON fresh."TitleId" = link."TitleId"
+              ON CONFLICT DO NOTHING;
               RETURN NULL;
             END
             $function$;
@@ -285,18 +304,49 @@ public sealed class TitleIdentityFingerprints : Migration
               titles integer[] := '{}';
             BEGIN
               IF NOT romd.title_identity_input_guard() THEN RETURN NULL; END IF;
-              IF TG_TABLE_NAME = 'DatGames' THEN
-                titles := romd.title_identity_reachable_titles('{}', '{}',
-                  ARRAY(SELECT deleted."SourceEntryId" FROM old_rows deleted WHERE NOT deleted."IsBios"), '{}', '{}');
-              ELSE
-                IF TG_OP <> 'INSERT' THEN
-                  titles := ARRAY(SELECT link."TitleId" FROM old_rows link);
-                END IF;
-                IF TG_OP <> 'DELETE' THEN
-                  titles := titles || ARRAY(SELECT link."TitleId" FROM new_rows link);
-                END IF;
+              IF TG_OP <> 'INSERT' THEN
+                titles := ARRAY(SELECT link."TitleId" FROM old_rows link);
+              END IF;
+              IF TG_OP <> 'DELETE' THEN
+                titles := titles || ARRAY(SELECT link."TitleId" FROM new_rows link);
               END IF;
               PERFORM romd.title_identity_fingerprints_mark_stale(titles);
+              RETURN NULL;
+            END
+            $function$;
+
+            -- DAT parsing and cleanup write releases in batches. Compute affected titles once per batch.
+            CREATE FUNCTION romd.title_identity_input_dat_games_changed()
+             RETURNS trigger
+             LANGUAGE plpgsql
+            AS $function$
+            DECLARE
+              titles integer[];
+              entries integer[] := '{}';
+              games integer[] := '{}';
+            BEGIN
+              IF NOT romd.title_identity_input_guard() THEN RETURN NULL; END IF;
+              IF TG_OP = 'INSERT' THEN
+                -- A new release has no ROM declarations yet, so only its source entry's title reads it.
+                titles := ARRAY(SELECT DISTINCT link."TitleId" FROM new_rows added
+                  JOIN romd."TitleSourceLinks" link ON link."SourceEntryId" = added."SourceEntryId"
+                  WHERE NOT added."IsBios");
+              ELSIF TG_OP = 'DELETE' THEN
+                entries := ARRAY(SELECT DISTINCT deleted."SourceEntryId" FROM old_rows deleted WHERE NOT deleted."IsBios");
+              ELSE
+                SELECT array_agg(DISTINCT changed.entry_id), array_agg(DISTINCT changed.game_id)
+                INTO entries, games
+                FROM old_rows prior FULL JOIN new_rows current_row USING ("Id")
+                CROSS JOIN LATERAL (VALUES (prior."SourceEntryId", prior."Id"),
+                  (current_row."SourceEntryId", current_row."Id")) changed(entry_id, game_id)
+                WHERE changed.game_id IS NOT NULL
+                  AND (prior."IsBios" = false OR current_row."IsBios" = false)
+                  AND (prior."Id", prior."SourceEntryId", prior."DatFileId", prior."Name", prior."Year", prior."IsBios")
+                    IS DISTINCT FROM (current_row."Id", current_row."SourceEntryId", current_row."DatFileId",
+                      current_row."Name", current_row."Year", current_row."IsBios");
+              END IF;
+              PERFORM romd.title_identity_fingerprints_mark_stale(COALESCE(titles,
+                romd.title_identity_reachable_titles('{}', entries, games, '{}')));
               RETURN NULL;
             END
             $function$;
@@ -388,12 +438,14 @@ public sealed class TitleIdentityFingerprints : Migration
         migrationBuilder.Sql("""
             DROP FUNCTION romd.title_identity_input_rows_changed();
             DROP FUNCTION romd.title_identity_input_changed();
+            DROP FUNCTION romd.title_identity_input_dat_file_changed();
+            DROP FUNCTION romd.title_identity_input_dat_games_changed();
             DROP FUNCTION romd.title_identity_input_dat_roms_changed();
             DROP FUNCTION romd.title_identity_input_guard();
             DROP FUNCTION romd.title_identity_title_added();
             DROP FUNCTION romd.title_identity_title_deleting();
             DROP FUNCTION romd.title_identity_try_lock_refresh();
-            DROP FUNCTION romd.title_identity_reachable_titles(integer[], integer[], integer[], integer[], integer[]);
+            DROP FUNCTION romd.title_identity_reachable_titles(integer[], integer[], integer[], integer[]);
             DROP FUNCTION romd.title_identity_fingerprints_mark_stale(integer[]);
             DROP FUNCTION romd.provider_identity_fingerprints(integer[], text);
             """);
@@ -422,13 +474,14 @@ public sealed class TitleIdentityFingerprints : Migration
         Row("TitleExternalIds", "input_insert", "INSERT", """NEW."IsConfirmed" """),
         RowUpdate("TitleExternalIds", ["TitleId", "Provider", "ExternalId", "IsConfirmed"], """(OLD."IsConfirmed" OR NEW."IsConfirmed")"""),
         Row("TitleExternalIds", "input_delete", "DELETE", """OLD."IsConfirmed" """),
-        Row("DatGames", "input_insert", "INSERT", """NOT NEW."IsBios" """),
-        RowUpdate("DatGames", ["Id", "SourceEntryId", "DatFileId", "Name", "Year", "IsBios"], """NOT (OLD."IsBios" AND NEW."IsBios")"""),
-        Statement("DatGames", "input_delete", "DELETE", "OLD TABLE AS old_rows"),
+        Statement("DatGames", "input_insert", "INSERT", "NEW TABLE AS new_rows", "title_identity_input_dat_games_changed"),
+        Statement("DatGames", "input_update", "UPDATE", "OLD TABLE AS old_rows NEW TABLE AS new_rows", "title_identity_input_dat_games_changed"),
+        Statement("DatGames", "input_delete", "DELETE", "OLD TABLE AS old_rows", "title_identity_input_dat_games_changed"),
         Statement("DatRoms", "input_insert", "INSERT", "NEW TABLE AS new_rows", "title_identity_input_dat_roms_changed"),
         Statement("DatRoms", "input_update", "UPDATE", "OLD TABLE AS old_rows NEW TABLE AS new_rows", "title_identity_input_dat_roms_changed"),
         Statement("DatRoms", "input_delete", "DELETE", "OLD TABLE AS old_rows", "title_identity_input_dat_roms_changed"),
-        RowUpdate("DatFiles", ["Id", "Lifecycle", "PlatformId"]),
+        RowUpdate("DatFiles", ["Id", "Lifecycle", "PlatformId"], """(OLD."Lifecycle" = 'Active' OR NEW."Lifecycle" = 'Active')""",
+            function: "title_identity_input_dat_file_changed"),
         RowUpdate("SourceEntries", ["Id", "CatalogSourceId"]),
         RowUpdate("CatalogSources", ["Id", "Status"]),
         RowUpdate("Roms", ["Id", "Sha1"])
@@ -438,15 +491,17 @@ public sealed class TitleIdentityFingerprints : Migration
         string function = "title_identity_input_rows_changed") => Trigger(table, name,
         $"AFTER {@event} ON romd.\"{table}\" REFERENCING {rows} FOR EACH STATEMENT EXECUTE FUNCTION romd.{function}()");
 
-    private static (string, string) Row(string table, string name, string @event, string when) => Trigger(table, name,
-        $"AFTER {@event} ON romd.\"{table}\" FOR EACH ROW WHEN ({when.Trim()}) EXECUTE FUNCTION romd.title_identity_input_changed()");
+    private static (string, string) Row(string table, string name, string @event, string when,
+        string function = "title_identity_input_changed") => Trigger(table, name,
+        $"AFTER {@event} ON romd.\"{table}\" FOR EACH ROW WHEN ({when.Trim()}) EXECUTE FUNCTION romd.{function}()");
 
-    private static (string, string) RowUpdate(string table, string[] columns, string? when = null)
+    private static (string, string) RowUpdate(string table, string[] columns, string? when = null,
+        string function = "title_identity_input_changed")
     {
         string Values(string row) => string.Join(", ", columns.Select(column => $"{row}.\"{column}\""));
         var changed = $"({Values("OLD")}) IS DISTINCT FROM ({Values("NEW")})";
         return Row(table, "input_update", "UPDATE OF " + string.Join(", ", columns.Select(column => $"\"{column}\"")),
-            when is null ? changed : $"{changed} AND {when}");
+            when is null ? changed : $"{changed} AND {when}", function);
     }
 
     private static (string, string) Trigger(string table, string name, string definition) => (

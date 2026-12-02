@@ -488,6 +488,7 @@ public sealed partial class ProviderIdentityDatabaseTests
         ["confirmed external ID deleted"] = db => Sql(db, """DELETE FROM romd."TitleExternalIds" WHERE "Provider" = 'b'"""),
         ["release renamed"] = db => Sql(db, """UPDATE romd."DatGames" SET "Name" = 'Renamed' WHERE "Id" = 20"""),
         ["release year changed"] = db => Sql(db, """UPDATE romd."DatGames" SET "Year" = '1992' WHERE "Id" = 21"""),
+        ["releases updated in bulk"] = db => Sql(db, """UPDATE romd."DatGames" SET "Year" = '1992' WHERE "Id" IN (1, 20, 21)"""),
         ["BIOS release becomes a game"] = db => Sql(db, """UPDATE romd."DatGames" SET "IsBios" = false WHERE "Id" = 2"""),
         ["release moved to another source entry"] = db => Sql(db, """UPDATE romd."DatGames" SET "SourceEntryId" = 1 WHERE "Id" = 21"""),
         ["release moved to a superseded version"] = db => Sql(db, """UPDATE romd."DatGames" SET "DatFileId" = 5 WHERE "Id" = 21"""),
