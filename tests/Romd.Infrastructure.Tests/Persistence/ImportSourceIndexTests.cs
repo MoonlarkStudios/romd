@@ -91,13 +91,15 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     }
 
     [Theory]
-    [InlineData(5_000)]
-    [InlineData(50_000)]
-    public async Task ReadArchiveOutcomeSizesStagedAsync_RepeatedRomPaths_ReadsThePriorPairOnlyOnce(int memberCount)
+    [InlineData(5_000, false)]
+    [InlineData(50_000, false)]
+    [InlineData(50_000, true)]
+    public async Task ReadArchiveOutcomeSizesStagedAsync_ArchivePathsFromSameJob_ReadsItsHistoryOnce(int memberCount, bool distinctRoms)
     {
         var commands = new CommandLog();
         await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(commands)));
-        await SeedRomsAsync(db, 1);
+        int romCount = distinctRoms ? memberCount : 1;
+        await SeedRomsAsync(db, romCount);
         var job = UploadJob.Create("repeated.zip", DateTimeOffset.UtcNow);
         db.Add(UploadJobEntity.FromDomain(job));
         await db.SaveChangesAsync();
@@ -106,22 +108,27 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             INSERT INTO romd."JobItems"
                 ("Id", "JobId", "Kind", "FileName", "SizeBytes", "Outcome", "RomFileId", "MatchedTitleIdsJson", "CreatedAt")
             SELECT gen_random_uuid(), {job.Id}, {(int)JobItemKind.Rom}, {root} || index || '.bin', index,
-                {(int)JobItemOutcome.Ingested}, 1, '[]', {DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}
+                {(int)JobItemOutcome.Ingested}, CASE WHEN {distinctRoms} THEN index ELSE 1 END,
+                '[]', {DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}
             FROM generate_series(1, {memberCount}) AS index
             """);
-        var members = Enumerable.Range(1, memberCount).Select(index => new ImportSourceArchiveOutcome(job.Id, 1, $"sub/{index}.bin")).ToArray();
+        var members = Enumerable.Range(1, memberCount)
+            .Select(index => new ImportSourceArchiveOutcome(job.Id, distinctRoms ? index : 1, $"sub/{index}.bin")).ToArray();
         await using var transaction = await db.Database.BeginTransactionAsync();
         var timer = System.Diagnostics.Stopwatch.StartNew();
 
         var sizes = await new ImportSourceIndex(db).ReadArchiveOutcomeSizesStagedAsync(members, default);
 
-        output.WriteLine($"{memberCount} paths for one prior ROM: {timer.Elapsed.TotalMilliseconds:F1} ms");
+        output.WriteLine($"{memberCount} paths for {romCount} prior ROMs: {timer.Elapsed.TotalMilliseconds:F1} ms");
         sizes.Count.ShouldBe(memberCount);
         for (int index = 0; index < members.Length; index++)
             sizes[members[index]].ShouldBe(index + 1);
         var query = commands.ArchiveReads.ShouldHaveSingleItem();
-        query.Parameters.Select(parameter => parameter.Value).OfType<Guid[]>().ShouldHaveSingleItem().ShouldBe([job.Id]);
-        query.Parameters.Select(parameter => parameter.Value).OfType<int[]>().ShouldHaveSingleItem().ShouldBe([1]);
+        var jobArrays = query.Parameters.Select(parameter => parameter.Value).OfType<Guid[]>().ToArray();
+        jobArrays.Select(jobs => jobs.Length).Order().ShouldBe([1, romCount]);
+        jobArrays.SelectMany(jobs => jobs).Distinct().ShouldBe([job.Id]);
+        query.Parameters.Select(parameter => parameter.Value).OfType<int[]>().ShouldHaveSingleItem().Order()
+            .ShouldBe(Enumerable.Range(1, romCount));
     }
 
     [Theory]

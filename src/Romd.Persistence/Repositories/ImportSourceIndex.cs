@@ -99,19 +99,25 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         if (db.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Archive member outcome evidence requires the caller's transaction.");
 
+        // Reuse the lookup bound so one prior job's pairs always fit in the same statement.
+        if (members.Count > MaxLookupMembers)
+            return new Dictionary<ImportSourceArchiveOutcome, long>();
         var sizes = new ImportSourceArchiveOutcomeSizes(members);
-        foreach (var batch in sizes.Pairs.Chunk(BatchSize))
+        foreach (var groupedJobs in sizes.Pairs.GroupBy(pair => pair.JobId).Chunk(BatchSize))
         {
-            var jobs = batch.Select(pair => pair.JobId).ToArray();
-            var roms = batch.Select(pair => pair.RomId).ToArray();
+            var pairs = groupedJobs.SelectMany(job => job).ToArray();
+            var jobs = pairs.Select(pair => pair.JobId).ToArray();
+            var roms = pairs.Select(pair => pair.RomId).ToArray();
+            var jobIds = groupedJobs.Select(job => job.Key).ToArray();
 
-            // Request each prior job/ROM pair once. Joining on individual paths would
-            // multiply the history scan for an archive containing many copies of one ROM.
+            // Keep every pair from one historical job in the same statement so its journal
+            // is not scanned for each batch of ROMs. The job ID predicate can use its index.
             var rows = db.Database.SqlQuery<PriorArchiveOutcome>($"""
                 SELECT item."JobId", item."RomFileId" AS "RomId", item."FileName", item."SizeBytes"
                 FROM unnest({jobs}, {roms}) AS request(job_id, rom_id)
                 JOIN romd."JobItems" item ON item."JobId" = request.job_id AND item."RomFileId" = request.rom_id
-                WHERE item."Kind" = {(int)JobItemKind.Rom}
+                WHERE item."JobId" = ANY({jobIds})
+                    AND item."Kind" = {(int)JobItemKind.Rom}
                     AND item."Outcome" IN ({(int)JobItemOutcome.Ingested}, {(int)JobItemOutcome.Deduplicated})
                     AND item."Reason" IS DISTINCT FROM {(int)JobItemReason.UnchangedSource}
                 """).AsAsyncEnumerable();
