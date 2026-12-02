@@ -260,7 +260,7 @@ public sealed class MoveGameCommandHandler : ICommandHandler<MoveGameCommand, Mo
     {
         try
         {
-            await _catalogProjection.RebuildPlatformAsync(platformId, ct);
+            await _catalogProjection.RebuildPlatformForRequestAsync(platformId, ct);
         }
         catch (Exception ex)
         {

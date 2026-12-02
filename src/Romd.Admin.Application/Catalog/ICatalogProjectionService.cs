@@ -16,6 +16,12 @@ public interface ICatalogProjectionService
     Task<bool> RebuildPlatformAsync(int platformId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    ///     Accelerates a committed request mutation with a bounded topology fence wait.
+    ///     If the wait expires, the previously committed Dirty marker remains available for worker recovery.
+    /// </summary>
+    Task<bool> RebuildPlatformForRequestAsync(int platformId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     ///     Marks the platform's catalog projection Dirty within the caller's current unit of
     ///     work and transaction. The caller owns the commit.
     /// </summary>

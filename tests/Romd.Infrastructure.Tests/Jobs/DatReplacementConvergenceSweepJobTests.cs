@@ -719,6 +719,9 @@ public sealed class DatReplacementConvergenceSweepJobTests : IDisposable
 
     private sealed class SweepCatalogProjectionService(RomdDbContext context) : ICatalogProjectionService
     {
+        public Task<bool> RebuildPlatformForRequestAsync(int platformId, CancellationToken cancellationToken = default) =>
+            RebuildPlatformAsync(platformId, cancellationToken);
+
         public Task<bool> RebuildPlatformAsync(int platformId, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
