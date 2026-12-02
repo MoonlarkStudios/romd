@@ -6,7 +6,6 @@ using NSubstitute;
 using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
-using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Source.Dat;
 using Romd.Admin.Application.Source.Rom;
 using Romd.Admin.Application.Source.Rom.Commands.IngestRom;
@@ -215,7 +214,7 @@ public sealed class RomIngestAdmissionTests : IDisposable
             Substitute.For<IMediaFactPublisher>(), Substitute.For<IRomMediaObservationStore>(), Substitute.For<IRomMediaCreationStore>(),
             audit, TimeProvider.System, Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationImportDemand>(), Substitute.For<IRomPs2CurrentReferenceAuthority>());
         return new(roms, Substitute.For<IDatRepository>(), _catalog, factory, MediaInfrastructureTestServices.ManagedPreparation(new HashingService(), () => verifier, new MediaInfrastructureTestServices.EmptyReferences()), Substitute.For<Romd.Admin.Application.Source.Rom.Compressed.IRomCdIngestor>(), publisher,
-            Substitute.For<IAdminEventOutbox>(), Substitute.For<ILibraryRepository>(),
+            Substitute.For<IAdminEventOutbox>(),
             Substitute.For<ITrackedTitleReader>(), Substitute.For<ITrackedTitleRepository>(),
             Substitute.For<IRomPayloadAssertionImpactReader>(), Substitute.For<ITitlePayloadAvailabilityProjection>(), NullLogger<IngestRomCommandHandler>.Instance, TimeProvider.System);
     }

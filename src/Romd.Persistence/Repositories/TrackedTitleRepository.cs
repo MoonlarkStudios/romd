@@ -11,6 +11,8 @@ public sealed class TrackedTitleRepository(RomdDbContext context, TimeProvider t
     : ITrackedTitleRepository, ITrackedTitleReader
 {
     private const string Schema = PostgreSqlConfiguration.SchemaName;
+    private static readonly string ExplicitSelection =
+        $"""SELECT "Id" FROM {Schema}."Titles" WHERE "Id" = ANY(@titleIds)""";
 
     public Task<bool> HasTrackedAsync(IReadOnlyCollection<int>? titleIds = null, CancellationToken cancellationToken = default) =>
         titleIds is null
@@ -79,6 +81,25 @@ public sealed class TrackedTitleRepository(RomdDbContext context, TimeProvider t
     public Task<int> TrackByTitleIdsAsync(IReadOnlyCollection<int> titleIds, CancellationToken cancellationToken = default) =>
         MutateExplicitAsync(titleIds, true, cancellationToken);
 
+    public async Task StageRomIngestAsync(IReadOnlyCollection<int> linkedPlatformIds,
+        IReadOnlyCollection<int> titleIdsToTrack, CancellationToken cancellationToken = default)
+    {
+        if (context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("ROM ingest library changes require a caller-owned transaction.");
+
+        var platforms = linkedPlatformIds.Distinct().ToArray();
+        if (platforms.Length > 0)
+        {
+            // The following statement selects eligible library rows in a fresh snapshot.
+            await context.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT romd.lock_platform_library_materialization_inputs({platforms})
+                """, cancellationToken);
+        }
+
+        await TrackingLibraryInvalidation.ApplyAsync(context, TrackSelection(ExplicitSelection), null,
+            [TitleIdsParameter(titleIdsToTrack)], timeProvider.GetUtcNow(), false, platforms, cancellationToken);
+    }
+
     public Task<int> UntrackByTitleIdsAsync(IReadOnlyCollection<int> titleIds, CancellationToken cancellationToken = default) =>
         MutateExplicitAsync(titleIds, false, cancellationToken);
 
@@ -111,24 +132,28 @@ public sealed class TrackedTitleRepository(RomdDbContext context, TimeProvider t
     }
 
     private Task<int> MutateExplicitAsync(IReadOnlyCollection<int> titleIds, bool tracked, CancellationToken ct) =>
-        ChangeSelectionAsync(
-            $"""SELECT "Id" FROM {Schema}."Titles" WHERE "Id" = ANY(@titleIds)""",
-            [new NpgsqlParameter("titleIds", titleIds.Distinct().ToArray())], tracked, ct);
+        ChangeSelectionAsync(ExplicitSelection, [TitleIdsParameter(titleIds)], tracked, ct);
 
     private Task<int> ChangeSelectionAsync(string selection, NpgsqlParameter[] parameters, bool tracked, CancellationToken ct) =>
         MutateAsync(tracked
-            ? $"""
-              INSERT INTO {Schema}."TrackedTitles" ("TitleId", "PinnedCatalogReleaseId", "CreatedAt", "UpdatedAt")
-              SELECT selected."Id", NULL::integer, @now, @now FROM ({selection}) selected ORDER BY selected."Id"
-              ON CONFLICT ("TitleId") DO NOTHING RETURNING "TitleId", TRUE AS "MembershipChanged"
-              """
+            ? TrackSelection(selection)
             : $"""
               DELETE FROM {Schema}."TrackedTitles" WHERE "TitleId" IN ({selection}) RETURNING "TitleId", TRUE AS "MembershipChanged"
               """,
             parameters, ct, revokesMembership: !tracked);
 
     private Task<int> MutateAsync(string mutation, NpgsqlParameter[] parameters, CancellationToken ct, string? removal = null, bool revokesMembership = false) =>
-        TrackingLibraryInvalidation.ApplyAsync(context, mutation, removal, parameters, timeProvider.GetUtcNow(), revokesMembership || removal is not null, ct);
+        TrackingLibraryInvalidation.ApplyAsync(context, mutation, removal, parameters, timeProvider.GetUtcNow(), revokesMembership || removal is not null, [], ct);
+
+    private static string TrackSelection(string selection) =>
+        $"""
+        INSERT INTO {Schema}."TrackedTitles" ("TitleId", "PinnedCatalogReleaseId", "CreatedAt", "UpdatedAt")
+        SELECT selected."Id", NULL::integer, @now, @now FROM ({selection}) selected ORDER BY selected."Id"
+        ON CONFLICT ("TitleId") DO NOTHING RETURNING "TitleId", TRUE AS "MembershipChanged"
+        """;
+
+    private static NpgsqlParameter TitleIdsParameter(IReadOnlyCollection<int> titleIds) =>
+        new("titleIds", titleIds.Distinct().ToArray());
 
     private static readonly string PlatformSelection =
         $"""SELECT "Id" FROM {Schema}."Titles" WHERE "PlatformId" = @platformId""";

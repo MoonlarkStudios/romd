@@ -17,6 +17,7 @@ using Romd.Infrastructure.Realtime;
 using Romd.Infrastructure.Storage;
 using Romd.Infrastructure.Tests.Storage;
 using Romd.Persistence;
+using Romd.Persistence.Entities;
 using Romd.Persistence.MediaFacts;
 using Romd.Persistence.Repositories;
 using Romd.PostgreSql.TestSupport;
@@ -134,8 +135,56 @@ public sealed class RomCdImportTests : IAsyncLifetime
         (await CountAsync(db, "RepresentationCreations")).ShouldBe(0);
         (await CountAsync(db, "MediaReconciliationJobs")).ShouldBe(1);
         (await db.AdminRealtimeOutboxEvents.CountAsync()).ShouldBeGreaterThan(0);
-        await services.Tracking.DidNotReceive().TrackByTitleIdsAsync(Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>());
+        await services.Tracking.DidNotReceiveWithAnyArgs().StageRomIngestAsync(default!, default!, default);
         (await db.Files.SingleAsync(row => row.Id == receipt.Archive.FileId)).IsCompressed.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ingest_NewDatLink_StagesLinkedPlatformAndSelectedTrackingTogether(bool archiveOnly)
+    {
+        var temp = Temp();
+        await using var input = await MediaInfrastructureTestServices.MeasuredCdInputAsync(
+            temp, Recipe, Decoder('a'), true, 0, trackCount: 1, boot: null);
+        await using var db = database.CreateContext();
+        await MediaInfrastructureTestServices.SeedCdCatalogAsync(db, input, exactCue: true);
+        var bin = input.Prepared.Inspection.Tracks.Single().Identity;
+        db.Files.Add(new FileEntityPersistence { Id = 90, Sha256 = Sha256.Parse(new string('a', 64)), Size = 1, SizeOnDisk = 1 });
+        db.DatFiles.Add(new DatFileEntity
+        {
+            Id = 90,
+            PlatformId = 1,
+            FileId = 90,
+            Name = "CD DAT",
+            Description = "CD DAT requirements",
+            OriginalFilename = "cd.dat",
+            Type = "NoIntro",
+            Source = new DatSourceEntity { CatalogSource = new CatalogSourceEntity { Id = 90, Kind = "Dat", Status = "Active" } }
+        });
+        db.SourceEntries.Add(new SourceEntryEntity { Id = 90, CatalogSourceId = 90, PlatformId = 1, EntryKey = "disc", Name = "Disc" });
+        db.DatGames.Add(new DatGameEntity { Id = 90, DatFileId = 90, SourceEntryId = 90, Name = "Disc" });
+        db.DatRoms.Add(new DatRomEntity
+        {
+            Id = 90,
+            DatGameId = 90,
+            Name = "track.bin",
+            Size = bin.Size,
+            Sha1 = bin.Sha1,
+            Md5 = bin.Md5,
+            Crc = bin.Crc32
+        });
+        await db.SaveChangesAsync();
+        var services = Services(db, Cas(), temp, tracked: false, new AdminRealtimeOutbox(db, TimeProvider.System), new RomCdCueGenerator(temp));
+
+        var result = await services.Ingestor.IngestAsync(input.Prepared, Intent(archiveOnly, null), default);
+
+        result.IsError.ShouldBeFalse(result.IsError ? result.FirstError.Description : null);
+        (await db.DatRoms.SingleAsync()).RomFileId.ShouldBe(result.Value.Archive.Outputs.Single().RomId);
+        await services.Tracking.Received(1).StageRomIngestAsync(
+            Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 1 })),
+            Arg.Is<IReadOnlyCollection<int>>(ids => archiveOnly ? ids.Count == 0 : ids.SequenceEqual(new[] { 1 })),
+            Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -268,7 +317,7 @@ public sealed class RomCdImportTests : IAsyncLifetime
         (await db.Files.CountAsync()).ShouldBe(0);
         (await db.RomFiles.CountAsync()).ShouldBe(0);
         (await CountAsync(db, "CatalogCdLayoutBindings")).ShouldBe(0);
-        await services.Tracking.DidNotReceive().TrackByTitleIdsAsync(Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>());
+        await services.Tracking.DidNotReceiveWithAnyArgs().StageRomIngestAsync(default!, default!, default);
     }
 
     [Fact]

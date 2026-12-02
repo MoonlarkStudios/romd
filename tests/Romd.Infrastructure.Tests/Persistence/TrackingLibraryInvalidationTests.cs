@@ -137,6 +137,70 @@ public sealed class TrackingLibraryInvalidationTests : IDisposable
     }
 
     [Fact]
+    public async Task StageRomIngest_MultipleLinkedPlatformsAndNewTracking_UpdatesTheirUnionOnce()
+    {
+        await using var db = database.CreateContext();
+        await SeedAsync(db);
+        var tracking = new TrackedTitleRepository(db, TimeProvider.System);
+
+        (await StageAsync()).ShouldBe(5);
+        (await db.Libraries.AllAsync(library => library.HasUnclaimedMaterializationUpdates)).ShouldBeTrue();
+        (await db.TrackedTitles.OrderBy(title => title.TitleId).Select(title => title.TitleId).ToArrayAsync()).ShouldBe([1, 3]);
+        var firstTuples = await ReadTuplesAsync();
+
+        long repeatedWrites = await StageAsync();
+        (await ReadTuplesAsync()).ShouldBe(firstTuples);
+        repeatedWrites.ShouldBe(0);
+
+        async Task<long> StageAsync()
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            long before = await ReadWritesAsync();
+            await tracking.StageRomIngestAsync([2, 1, 2], [1, 3]);
+            long after = await ReadWritesAsync();
+            await transaction.CommitAsync();
+            return after - before;
+        }
+
+        Task<long> ReadWritesAsync() => db.Database.SqlQueryRaw<long>("""
+            SELECT n_tup_upd AS "Value" FROM pg_stat_xact_user_tables WHERE relid = 'romd."Libraries"'::regclass
+            """).SingleAsync();
+
+        Task<string[]> ReadTuplesAsync() => db.Database.SqlQueryRaw<string>("""
+            SELECT ctid::text AS "Value" FROM romd."Libraries" ORDER BY "Id"
+            """).ToArrayAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClearDefaultAsync_ClockBehindPublication_PreservesRefreshWithOrWithoutUnclaimedBatch(bool claimed)
+    {
+        await using var db = database.CreateContext();
+        await SeedAsync(db);
+        var published = DateTimeOffset.UtcNow.AddHours(1);
+        await db.Libraries.Where(library => library.Id == 1).ExecuteUpdateAsync(update => update
+            .SetProperty(library => library.IsDefault, true)
+            .SetProperty(library => library.LastMaterializedAt, published)
+            .SetProperty(library => library.UpdatedAt, published));
+        var libraries = new LibraryRepository(db);
+        await libraries.MarkUpdatesAvailableByPlatformAsync(1);
+        if (claimed)
+            (await libraries.ClaimMaterializationRevisionAsync(1, default)).IsError.ShouldBeFalse();
+        var refresh = (await libraries.GetByIdAsync(1))!;
+        refresh.NeedsRefresh.ShouldBeTrue();
+
+        await libraries.ClearDefaultAsync();
+
+        var cleared = await db.Libraries.SingleAsync(library => library.Id == 1);
+        cleared.IsDefault.ShouldBeFalse();
+        cleared.HasUnclaimedMaterializationUpdates.ShouldBe(!claimed);
+        cleared.UpdatedAt.ShouldBe(refresh.UpdatedAt);
+        cleared.ToDomain().NeedsRefresh.ShouldBeTrue();
+        cleared.NeedsMaterialization.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task ClaimMaterializationRevision_SkippedAdditiveWriterBlocksOnlyMatchingScopes()
     {
         await using var writer = database.CreateContext();

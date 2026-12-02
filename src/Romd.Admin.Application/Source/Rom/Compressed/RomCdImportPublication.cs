@@ -1,7 +1,6 @@
 using ErrorOr;
 using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Realtime;
-using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Source.Rom.Reconciliation;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Admin.Application.Titles;
@@ -14,7 +13,7 @@ namespace Romd.Admin.Application.Source.Rom.Compressed;
 
 /// <summary>Application retention policy and catalog effects around the worker's fenced fact-store scope.</summary>
 public sealed class RomCdImportPublication(RomCdArchivePublisher publisher, IRomCdImportStore store, RomCdStorageRecipes recipes,
-    ITrackedTitleReader tracked, ITrackedTitleRepository tracking, ILibraryRepository libraries,
+    ITrackedTitleReader tracked, ITrackedTitleRepository tracking,
     IRomPayloadAssertionImpactReader impact, ITitlePayloadAvailabilityProjection payload, IAdminEventOutbox outbox,
     IMediaReconciliationRequests requests, IAuditContext audit, TimeProvider clock) : IRomCdImportPublication
 {
@@ -79,11 +78,11 @@ public sealed class RomCdImportPublication(RomCdArchivePublisher publisher, IRom
             sourceIds.UnionWith(await impact.ReadSourceEntryIdsBySha1Async(hash, ct));
         if (sourceIds.Count > 0)
             await payload.RefreshSourceEntryPayloadAssertionsAsync(sourceIds, ct);
-        if (retained.LinkedRequirements > 0)
-            await libraries.MarkUpdatesAvailableByPlatformAsync(plan.Binding.PlatformId, ct);
         bool archiveOnly = intent.ArchiveOnly || intent.TrackedOnly;
-        if (!archiveOnly)
-            await tracking.TrackByTitleIdsAsync([plan.Binding.TitleId], ct);
+        if (retained.LinkedRequirements > 0 || !archiveOnly)
+            await tracking.StageRomIngestAsync(
+                retained.LinkedRequirements > 0 ? [plan.Binding.PlatformId] : [],
+                archiveOnly ? [] : [plan.Binding.TitleId], ct);
         var demand = await requests.StageSubjectAsync(new(Guid.NewGuid(), new MediaReconciliationSubject.CatalogCdLayout(plan.Binding.Cue.CatalogFileId),
             false, MediaReconciliationCause.Import, audit.IsSystem ? null : audit.ActorId, null), ct);
         if (demand.IsError)
