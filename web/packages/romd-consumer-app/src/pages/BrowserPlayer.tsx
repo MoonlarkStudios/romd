@@ -13,6 +13,8 @@ import {
 import {
   IconArrowLeft,
   IconDeviceGamepad2,
+  IconMaximize,
+  IconMinimize,
   IconPlayerPause,
   IconPlayerPlayFilled,
   IconPower,
@@ -154,6 +156,13 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
   const [showLeaveDialog, setShowLeaveDialog] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
   const [playerSession, setPlayerSession] = useState<PlayerSession | null>(null);
+
+  const [expanded, setExpanded] = useState(false);
+
+  function togglePlayerSize() {
+    setExpanded((value) => !value);
+    playerFrameRef.current?.focus();
+  }
 
   const clearVerifiedFile = useCallback(() => {
     if (verifiedFileRef.current) {
@@ -678,8 +687,15 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
     'loading-emulator',
   ].includes(playerStatus.status);
 
+  const sizeAction = expanded ? 'Restore player size' : 'Expand player';
+  const SizeIcon = expanded ? IconMinimize : IconMaximize;
+
   return (
-    <Box className={classes.page}>
+    <Box
+      id="romd-browser-player"
+      className={classes.page}
+      data-expanded={expanded || undefined}
+    >
       <Modal
         opened={showLeaveDialog}
         onClose={keepPlaying}
@@ -797,6 +813,23 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
                         ? 'Unavailable'
                         : 'Preparing'}
               </Badge>
+              {(isReady || isPlaying || expanded) && (
+                <Tooltip
+                  label={sizeAction}
+                  position="bottom"
+                >
+                  <ActionIcon
+                    aria-label={sizeAction}
+                    color="gray"
+                    variant="subtle"
+                    size="lg"
+                    disabled={isLeaving}
+                    onClick={togglePlayerSize}
+                  >
+                    <SizeIcon size={18} />
+                  </ActionIcon>
+                </Tooltip>
+              )}
               {isPlaying && (
                 <>
                   {controlsAvailable && (
@@ -862,7 +895,7 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
                             controller.
                           </Text>
                           <Text size="sm">
-                            Pause, sound, fullscreen, and save tools are also in the toolbar.
+                            Choose Fullscreen in the game toolbar. Press Esc to return to ROMD.
                           </Text>
                         </Stack>
                       </Popover.Dropdown>

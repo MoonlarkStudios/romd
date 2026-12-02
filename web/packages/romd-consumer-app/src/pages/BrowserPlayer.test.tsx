@@ -1,6 +1,13 @@
 import { MantineProvider } from '@mantine/core';
 import type { ConsumerReleaseManifest } from '@romd/consumer-api-client';
-import { act, fireEvent, render as renderBase, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render as renderBase,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import {
   createMemoryRouter,
   Route,
@@ -121,6 +128,73 @@ describe('BrowserPlayer', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('expands the viewport without taking fullscreen from EmulatorJS or reloading the game', async () => {
+    const requestFullscreen = vi.fn();
+    Object.defineProperty(document, 'fullscreenEnabled', {
+      configurable: true,
+      value: true,
+    });
+    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', {
+      configurable: true,
+      value: requestFullscreen,
+    });
+    try {
+      preparePlayable();
+      renderPlayer();
+      const frame = await screen.findByTitle(/browser player/i);
+      await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledTimes(1));
+      const onEvent = bridgeHarness.create.mock.calls[0][3];
+      act(() =>
+        onEvent({
+          event: 'game-started',
+        }),
+      );
+      const player = frame.closest('#romd-browser-player');
+      expect(
+        screen.queryByRole('button', {
+          name: 'Fullscreen',
+        }),
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Expand player',
+        }),
+      );
+      expect(player).toHaveAttribute('data-expanded', 'true');
+      expect(requestFullscreen).not.toHaveBeenCalled();
+
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Quit',
+        }),
+      );
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Leave this game?',
+      });
+      fireEvent.click(
+        within(dialog).getByRole('button', {
+          name: 'Keep playing',
+        }),
+      );
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(player).toHaveAttribute('data-expanded', 'true');
+
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Restore player size',
+        }),
+      );
+      expect(player).not.toHaveAttribute('data-expanded');
+      expect(screen.getByTitle(/browser player/i)).toBe(frame);
+      expect(bridgeHarness.create).toHaveBeenCalledOnce();
+      expect(bridgeHarness.shutdown).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen');
+      Reflect.deleteProperty(document, 'fullscreenEnabled');
+    }
   });
 
   it('auto-starts a playable Release and presents save-storage warnings before play', async () => {
