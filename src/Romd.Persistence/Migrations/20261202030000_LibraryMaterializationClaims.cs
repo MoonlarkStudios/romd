@@ -5,6 +5,9 @@ namespace Romd.Persistence.Migrations;
 
 public partial class LibraryMaterializationClaims : Migration
 {
+    // In the two-integer advisory namespace, 153 uses platform IDs and reserves 0 for unfiltered policies.
+    private const int PlatformClaimLockFamily = 153;
+
     protected override void Up(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.AddColumn<bool>(
@@ -15,9 +18,8 @@ public partial class LibraryMaterializationClaims : Migration
             nullable: false,
             defaultValue: false);
 
-        // The same transaction advisory lock covers predicate-only invalidations and claims.
-        // A volatile function takes a fresh Read Committed snapshot for the statement after the lock.
-        migrationBuilder.Sql("""
+        // A volatile function takes a fresh Read Committed snapshot for statements after taking a guard.
+        migrationBuilder.Sql($$"""
             CREATE FUNCTION romd.mark_platform_library_materialization_changed(
                 platform_id integer, revoke_access boolean, changed_at bigint)
             RETURNS void LANGUAGE plpgsql VOLATILE AS $function$
@@ -26,7 +28,10 @@ public partial class LibraryMaterializationClaims : Migration
                     IF current_setting('transaction_isolation') <> 'read committed' THEN
                         RAISE EXCEPTION 'Additive library invalidation requires Read Committed';
                     END IF;
-                    PERFORM pg_advisory_xact_lock_shared(152, 1);
+                    -- Guard scope before checking for eligible libraries. A concurrent configuration edit
+                    -- may make this writer relevant to a claim even if it finds no rows to invalidate.
+                    PERFORM pg_advisory_xact_lock_shared({{PlatformClaimLockFamily}}, 0);
+                    PERFORM pg_advisory_xact_lock_shared({{PlatformClaimLockFamily}}, platform_id);
                 END IF;
 
                 WITH affected AS MATERIALIZED (
@@ -60,28 +65,65 @@ public partial class LibraryMaterializationClaims : Migration
             DECLARE
                 revision uuid;
                 pending boolean;
+                policy jsonb;
+                allowed_platforms jsonb;
+                scope_platform_id integer;
+                guarded boolean := true;
             BEGIN
                 IF current_setting('transaction_isolation') <> 'read committed' THEN
                     RAISE EXCEPTION 'Library materialization claims require Read Committed';
                 END IF;
-                SELECT library."MaterializationRevision", library."HasUnclaimedMaterializationUpdates"
-                INTO revision, pending
+                SELECT library."MaterializationRevision", library."HasUnclaimedMaterializationUpdates",
+                    CASE WHEN library."ConfigurationState" = 'Valid'
+                        AND pg_input_is_valid(library."ConfigurationJson", 'jsonb')
+                        THEN library."ConfigurationJson"::jsonb END
+                INTO revision, pending, policy
                 FROM romd."Libraries" library WHERE library."Id" = library_id;
-                IF NOT FOUND OR NOT pending THEN
+                IF NOT FOUND THEN
                     RETURN QUERY SELECT revision, false;
                     RETURN;
                 END IF;
 
-                -- Never queue an exclusive waiter ahead of other writers holding catalog or library locks.
-                IF NOT pg_try_advisory_xact_lock(152, 1) THEN
+                -- Use the same conservative scope as invalidation. Include-only ignores the platform
+                -- list. Never queue an exclusive waiter ahead of catalog or library writers.
+                IF policy IS NOT NULL THEN
+                    allowed_platforms := COALESCE(policy->'AllowedPlatformIds', '[]'::jsonb);
+                    IF policy->'TitleSelectionMode' = '1'::jsonb OR allowed_platforms = '[]'::jsonb THEN
+                        guarded := pg_try_advisory_xact_lock({{PlatformClaimLockFamily}}, 0);
+                    ELSIF jsonb_typeof(allowed_platforms) = 'array' THEN
+                        FOR scope_platform_id IN
+                            SELECT DISTINCT scope.id::integer AS platform_key
+                            FROM (
+                                SELECT CASE WHEN jsonb_typeof(element) = 'number' THEN element::numeric END AS id
+                                FROM jsonb_array_elements(allowed_platforms) AS item(element)
+                            ) scope
+                            WHERE scope.id BETWEEN -2147483648 AND 2147483647 AND trunc(scope.id) = scope.id
+                            ORDER BY platform_key
+                        LOOP
+                            guarded := pg_try_advisory_xact_lock({{PlatformClaimLockFamily}}, scope_platform_id);
+                            EXIT WHEN NOT guarded;
+                        END LOOP;
+                    END IF;
+                END IF;
+                IF NOT guarded THEN
                     RETURN QUERY SELECT NULL::uuid, true;
                     RETURN;
                 END IF;
 
+                -- Confirm the revision used to select the scope. The clean path needs no row lock or write.
+                IF NOT pending AND EXISTS (
+                    SELECT 1 FROM romd."Libraries" library WHERE library."Id" = library_id
+                        AND library."MaterializationRevision" = revision
+                        AND NOT library."HasUnclaimedMaterializationUpdates"
+                ) THEN
+                    RETURN QUERY SELECT revision, false;
+                    RETURN;
+                END IF;
+
                 -- Never wait for another library writer while holding the exclusive advisory lock.
-                SELECT library."MaterializationRevision", library."HasUnclaimedMaterializationUpdates"
-                INTO revision, pending
+                SELECT library."HasUnclaimedMaterializationUpdates" INTO pending
                 FROM romd."Libraries" library WHERE library."Id" = library_id
+                    AND library."MaterializationRevision" = revision
                 FOR NO KEY UPDATE OF library SKIP LOCKED;
                 IF NOT FOUND THEN
                     RETURN QUERY SELECT NULL::uuid, true;
