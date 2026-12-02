@@ -1,7 +1,10 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Romd.Admin.Application.Ingestion.Import;
+using Romd.Domain.Jobs;
 using Romd.Domain.Source.Rom;
 using Romd.Persistence.Catalog;
+using Romd.Persistence.Entities;
 using Romd.Persistence.MediaFacts;
 using Romd.Persistence.Repositories;
 using Shouldly;
@@ -63,12 +66,25 @@ public sealed partial class CatalogCdLayoutBoundaryTests
         var oldProof = new ImportSourceCdProof(ImportSourceCdBinding.From(original.Requirement), 1, ["fixture"], ["track.bin"],
             layout.LayoutFingerprint().ToString());
         var oldRecord = new ImportSourceRecord(path, "disc.chd", fingerprint, members, TrackingApplied: true) { CdProof = oldProof };
-        var oldJob = Guid.NewGuid();
+        var historicalUpload = UploadJob.Create("disc.chd", Observed);
+        var oldJob = historicalUpload.Id;
         var newJob = Guid.NewGuid();
 
         await using var db = database.CreateContext();
         var index = new ImportSourceIndex(db);
         await index.RecordAsync(oldJob, [oldRecord], default);
+        var priorItem = JobItem.ForRom(oldJob, "disc.chd", graph.ArtifactSize, RomIngestOutcome.Ingested,
+            null, [1], 1, null, Observed, archiveOnly: false).WithUploadIdentity();
+        db.Jobs.Add(UploadJobEntity.FromDomain(historicalUpload));
+        db.JobItems.Add(JobItemEntity.FromDomain(priorItem));
+        db.Set<ImportSourceCdReceiptEntity>().Add(new()
+        {
+            JobItemId = priorItem.Id,
+            SourceWitness = fingerprint.Witness(path),
+            CdSource = JsonSerializer.Serialize(new ImportSourceCd(oldProof, members))
+        });
+        await db.SaveChangesAsync();
+
         var probe = new ImportSourceProbe(path, fingerprint);
         (await index.FindUnchangedAsync([probe], default))[path].JobId.ShouldBe(oldJob);
 
@@ -107,6 +123,9 @@ public sealed partial class CatalogCdLayoutBoundaryTests
         match.CdProof.ShouldNotBeNull().Binding.ShouldBe(newProof.Binding);
         match.Members.ShouldBe(members);
         match.TrackingApplied.ShouldBeTrue();
+        var historical = match.CdRecovery.ShouldNotBeNull();
+        historical.JobId.ShouldBe(oldJob);
+        historical.Source.Proof.Binding.ShouldBe(oldProof.Binding);
         await using var cacheProbe = await db.Database.BeginTransactionAsync();
         var reader = new ImportSourceCdReader(db, new RomCdImportCatalogReader(db));
         (await reader.LockCurrentBindingStagedAsync(new(match.CdProof!, match.Members), default)).ShouldBe(ImportSourceCdReuse.Reusable);

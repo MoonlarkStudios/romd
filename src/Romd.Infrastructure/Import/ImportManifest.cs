@@ -54,13 +54,17 @@ public sealed record ImportManifestEntry(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? DeferredRomId { get; init; }
 
-    /// <summary>The prior import that proves a loose ROM's tracking coverage or supplies a recovered CD receipt.</summary>
+    /// <summary>The prior import that can prove which titles a deferred loose ROM already covered.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? DeferredPriorJobId { get; init; }
 
     /// <summary>A loose CD CHD to revalidate as one compound source after the DAT phase.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImportSourceCd? DeferredCdSource { get; init; }
+
+    /// <summary>An exact committed CD receipt to use when the indexed proof cannot be reused.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImportSourceCdRecovery? DeferredCdRecovery { get; init; }
 
     /// <summary>
     ///     Where ingestion reads this entry. A version 2 entry has no kind and deserializes as

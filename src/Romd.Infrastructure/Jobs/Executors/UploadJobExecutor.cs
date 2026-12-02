@@ -424,7 +424,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         var exactReads = roms.Where(rom => rom.Source?.ReadExactStagedIdentity == true)
             .Select(rom => ImportManifest.NormalizeRelativePath(rom.RelativePath)).ToHashSet(StringComparer.Ordinal);
         var recovered = manifest.SourceEntries()
-            .Where(entry => entry.DeferredCdSource is not null && entry.DeferredPriorJobId.HasValue).ToArray();
+            .Where(entry => entry.DeferredCdRecovery is not null).ToArray();
         if (exactReads.Count == 0 && freshArchiveRoots is not { Count: > 0 } && recovered.Length == 0 &&
             !priorOutcomes.Any(IsOrdinaryCompoundOutcome))
             return;
@@ -450,17 +450,18 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             var reused = outcomes.Where(item => item.Reason == JobItemReason.UnchangedSource && item.RomFileId is null)
                 .Select(item => ImportManifest.NormalizeRelativePath(item.FileName)).ToHashSet(StringComparer.Ordinal);
             foreach (var receipts in recovered.Where(entry => reused.Contains(entry.WorkspaceRelativePath))
-                         .GroupBy(entry => entry.DeferredPriorJobId!.Value))
+                         .GroupBy(entry => entry.DeferredCdRecovery!.JobId))
             {
                 var promotions = new List<ImportSourceRecord>();
                 foreach (var entry in receipts)
                 {
                     string path = manifest.SourcePathOf(entry);
+                    var recovery = entry.DeferredCdRecovery!;
                     if (entry.SourceFingerprint() is { } fingerprint &&
                         PathImportFiles.ReadCacheIdentity(path, _clock) == entry.Identity)
-                        promotions.Add(new(path, entry.SourceRelativePath, fingerprint, entry.DeferredCdSource!.Members, TrackingApplied: true)
+                        promotions.Add(new(path, entry.SourceRelativePath, fingerprint, recovery.Source.Members, recovery.TrackingApplied)
                         {
-                            CdProof = entry.DeferredCdSource.Proof
+                            CdProof = recovery.Source.Proof
                         });
                 }
                 if (promotions.Count > 0)
@@ -632,9 +633,10 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 deferred = await _sourceSkips.RecordDeferredLooseOutcomesAsync(job, candidates, allowUnidentified, token);
             }, context.CheckpointAsync, ct);
         }
-        var cdCandidates = roms.Where(input => canReuseSources && input.DeferredCdSource is not null && !unsupportedArchives.Contains(input.Path))
+        var cdCandidates = roms.Where(input => canReuseSources && !unsupportedArchives.Contains(input.Path) &&
+                input is { DeferredCdSource: not null } or { DeferredCdRecovery: not null })
             .Select(input => new ImportSourceSkips.DeferredCd(
-                input.Path, input.RelativePath, input.Source!.Staged, input.DeferredCdSource!)).ToArray();
+                input.Path, input.RelativePath, input.Source!.Staged, input.DeferredCdSource, input.DeferredCdRecovery?.Source)).ToArray();
         var deferredCds = new ImportSourceSkips.DeferredCdOutcomes([], []);
         if (cdCandidates.Length > 0)
         {
@@ -849,7 +851,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             yield return new IngestInput(manifest.SourcePathOf(entry),
                 entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar),
                 new SourceFileFence(root, identity) { StagedRoot = manifest.StagedRoot },
-                classification, entry.DeferredRomId, entry.DeferredPriorJobId, entry.DeferredCdSource);
+                classification, entry.DeferredRomId, entry.DeferredPriorJobId, entry.DeferredCdSource, entry.DeferredCdRecovery);
         }
     }
 
@@ -906,5 +908,5 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
     /// </summary>
     private sealed record IngestInput(
         string Path, string RelativePath, SourceFileFence? Source, FileType? StagedClassification = null,
-        int? DeferredRomId = null, Guid? DeferredPriorJobId = null, ImportSourceCd? DeferredCdSource = null);
+        int? DeferredRomId = null, Guid? DeferredPriorJobId = null, ImportSourceCd? DeferredCdSource = null, ImportSourceCdRecovery? DeferredCdRecovery = null);
 }

@@ -28,7 +28,8 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
     internal sealed record DeferredOutcomes(
         IReadOnlyList<JobItem> Reused, IReadOnlyDictionary<string, RetainedRomTrackingEvidence>? PriorTracking = null);
 
-    internal sealed record DeferredCd(string SourcePath, string JournalPath, SourceFileIdentity Identity, ImportSourceCd Source);
+    internal sealed record DeferredCd(string SourcePath, string JournalPath, SourceFileIdentity Identity,
+        ImportSourceCd? Indexed, ImportSourceCd? Recovered);
     internal sealed record DeferredCdOutcomes(IReadOnlyList<JobItem> Reused, IReadOnlyList<string> BusyPaths);
 
     private sealed record DeferredAdmission(
@@ -104,10 +105,11 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
             foreach (var entry in deferredManifest.SourceEntries())
             {
                 string path = entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar);
-                if (entry.Classification == FileType.Rom && (entry.DeferredRomId is > 0 || entry.DeferredCdSource is not null) &&
+                if (entry.Classification == FileType.Rom &&
+                    entry is { DeferredRomId: > 0 } or { DeferredCdSource: not null } or { DeferredCdRecovery: not null } &&
                     cached.Remove(path, out var outcome))
                 {
-                    int? romId = entry.DeferredCdSource is null ? entry.DeferredRomId : null;
+                    int? romId = entry is { DeferredCdSource: null, DeferredCdRecovery: null } ? entry.DeferredRomId : null;
                     if (!Matches(outcome, romId) || outcome.SizeBytes != entry.SizeBytes)
                         throw Disagreement();
                 }
@@ -134,34 +136,44 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
             ct.ThrowIfCancellationRequested();
             if (!StillMatches(candidate))
                 continue;
-            using var scope = scopes.CreateScope();
-            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            await using var transaction = await unitOfWork.BeginTransactionAsync(ct);
-            var index = scope.ServiceProvider.GetRequiredService<IImportSourceCdReader>();
-            var reuse = await index.LockCurrentBindingStagedAsync(candidate.Source, ct);
-            if (reuse == ImportSourceCdReuse.Busy)
+
+            bool busy = false;
+            // A receipt is an alternate, never a replacement for a current indexed proof. Each
+            // attempt gets its own transaction so locks from a stale binding leave before fallback.
+            foreach (var source in new[] { candidate.Indexed, candidate.Recovered })
             {
+                if (source is null)
+                    continue;
+                using var scope = scopes.CreateScope();
+                var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                await using var transaction = await unitOfWork.BeginTransactionAsync(ct);
+                var index = scope.ServiceProvider.GetRequiredService<IImportSourceCdReader>();
+                var reuse = await index.LockCurrentBindingStagedAsync(source, ct);
+                if (reuse == ImportSourceCdReuse.Busy)
+                    busy = true;
+                if (reuse != ImportSourceCdReuse.Reusable)
+                    continue;
+                var outcome = JobItem.ForRom(job.Id, candidate.JournalPath, candidate.Identity.SizeBytes,
+                    RomIngestOutcome.Deduplicated, null, null, null, null, clock.GetUtcNow(), job.ArchiveOnly, JobItemReason.UnchangedSource)
+                    .WithUploadIdentity();
+                await scope.ServiceProvider.GetRequiredService<IJobItemRepository>().AddRangeStagedAsync([outcome], ct);
+                await unitOfWork.FlushAsync(ct);
+                if (!StillMatches(candidate))
+                    break;
+                try
+                {
+                    await transaction.CommitAsync(ct);
+                }
+                catch (Exception error) when (error is not (OperationCanceledException or JobExecutionOwnershipLostException))
+                {
+                    throw new UploadOutcomeUncertainException("The deferred unchanged CD source outcome was not acknowledged.", error);
+                }
+                outcomes.Add(outcome);
+                busy = false;
+                break;
+            }
+            if (busy)
                 busyPaths.Add(candidate.JournalPath);
-                continue;
-            }
-            if (reuse != ImportSourceCdReuse.Reusable)
-                continue;
-            var outcome = JobItem.ForRom(job.Id, candidate.JournalPath, candidate.Identity.SizeBytes,
-                RomIngestOutcome.Deduplicated, null, null, null, null, clock.GetUtcNow(), job.ArchiveOnly, JobItemReason.UnchangedSource)
-                .WithUploadIdentity();
-            await scope.ServiceProvider.GetRequiredService<IJobItemRepository>().AddRangeStagedAsync([outcome], ct);
-            await unitOfWork.FlushAsync(ct);
-            if (!StillMatches(candidate))
-                continue;
-            try
-            {
-                await transaction.CommitAsync(ct);
-            }
-            catch (Exception error) when (error is not (OperationCanceledException or JobExecutionOwnershipLostException))
-            {
-                throw new UploadOutcomeUncertainException("The deferred unchanged CD source outcome was not acknowledged.", error);
-            }
-            outcomes.Add(outcome);
         }
         return new(outcomes, busyPaths);
 

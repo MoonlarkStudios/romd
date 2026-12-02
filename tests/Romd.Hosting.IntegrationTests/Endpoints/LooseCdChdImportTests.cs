@@ -54,6 +54,13 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         first.RomFileId.ShouldBeNull("CD CHD intake retains several logical ROMs as one compound source");
         int titleId = first.ToDomain().MatchedTitleIds.ShouldHaveSingleItem();
         (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
+        if (identity is not null)
+        {
+            var archived = await ReadIndexAsync(path);
+            archived.JobId.ShouldBe(first.JobId);
+            archived.TrackingApplied.ShouldBeFalse();
+            archived.CdRecovery.ShouldBeNull();
+        }
         Guid ordinaryJobId = Guid.NewGuid();
         fixture.LoseCommitAcknowledgement(ordinaryJobId);
         (await AcceptAsync(rescan: false, requestId: ordinaryJobId)).ShouldBe(ordinaryJobId);
@@ -66,9 +73,15 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         {
             var reader = scope.ServiceProvider.GetRequiredService<IImportSourceCdReader>();
             (await reader.ReadReceiptsAsync(ordinaryJobId, default)).ShouldHaveSingleItem();
-            var prior = await ReadIndexAsync(path);
-            prior.JobId.ShouldBe(first.JobId);
-            prior.TrackingApplied.ShouldBeFalse();
+            // A sibling or an uncertain acknowledgement can keep the upload active after its CD
+            // has settled. Another import can already use the committed result as a candidate.
+            (await db.Set<UploadJobEntity>().SingleAsync(row => row.Id == ordinaryJobId)).CompletedAt.ShouldBeNull();
+            var recoverable = await ReadIndexAsync(path);
+            recoverable.JobId.ShouldBe(first.JobId);
+            recoverable.TrackingApplied.ShouldBeFalse();
+            var candidate = recoverable.CdRecovery.ShouldNotBeNull();
+            candidate.JobId.ShouldBe(ordinaryJobId);
+            candidate.TrackingApplied.ShouldBeTrue();
         }
         JobItemEntity ordinary;
         if (identity is not null)
@@ -85,9 +98,9 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
                 SELECT "JobId" AS "Value" FROM romd."ImportSourceEntries" WHERE "CdProof" IS NOT NULL
                 """).SingleAsync()).ShouldBe(first.JobId);
             var recovered = await ReadIndexAsync(path);
-            recovered.JobId.ShouldBe(ordinaryJobId);
-            recovered.TrackingApplied.ShouldBeTrue();
-            recovered.RecoveredCdReceipt.ShouldBeTrue();
+            recovered.JobId.ShouldBe(first.JobId);
+            recovered.TrackingApplied.ShouldBeFalse();
+            recovered.CdRecovery.ShouldNotBeNull().JobId.ShouldBe(ordinaryJobId);
         }
         else
         {
@@ -139,6 +152,12 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         else
             rerunId = await AcceptAsync(rescan: false);
         var rerun = await ReadCompletedAsync(rerunId);
+        if (identity is not null)
+        {
+            var promoted = await ReadIndexAsync(path);
+            promoted.JobId.ShouldBe(ordinaryJobId);
+            promoted.CdRecovery.ShouldBeNull();
+        }
         if (siblingAtDeferral is not null)
         {
             var sibling = await db.JobItems.SingleAsync(row => row.JobId == rerunId && row.FileName == siblingName);
@@ -172,7 +191,6 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             rerun.Reason.ShouldBe(JobItemReason.UnchangedSource);
             trackedAfterRerun.ShouldBeFalse();
             rerunDemand.ShouldBe(priorDemand);
-            (await ReadIndexAsync(path)).RecoveredCdReceipt.ShouldBeFalse();
         }
         rescan.Outcome.ShouldBe((int)JobItemOutcome.Deduplicated);
         rescan.Reason.ShouldBeNull();

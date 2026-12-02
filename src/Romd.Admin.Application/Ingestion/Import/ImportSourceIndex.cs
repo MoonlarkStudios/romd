@@ -151,9 +151,12 @@ public sealed record ImportSourceMatch(IReadOnlyList<ImportSourceMember> Members
 {
     public ImportSourceCdProof? CdProof { get; init; }
 
-    /// <summary>The prior upload settled, and the candidate came from its durable CD receipt.</summary>
-    public bool RecoveredCdReceipt { get; init; }
+    /// <summary>Alternate evidence from a committed CD receipt if the indexed proof is unavailable.</summary>
+    public ImportSourceCdRecovery? CdRecovery { get; init; }
 }
+
+/// <summary>Committed CD evidence to recheck against the current binding.</summary>
+public sealed record ImportSourceCdRecovery(Guid JobId, ImportSourceCd Source, bool TrackingApplied);
 
 /// <summary>Worker-only validation of a compound source inside the caller's outcome transaction.</summary>
 public interface IImportSourceCdReader
@@ -182,8 +185,8 @@ public interface IImportSourceIndex
 {
     /// <summary>
     ///     Returns, by <see cref="ImportSourceProbe.AbsolutePath" />, the sources whose recorded fingerprint
-    ///     equals the probe's and whose indexed members' ROMs still exist. An exact ordinary CD receipt from a
-    ///     settled upload can also supply a candidate. The caller revalidates its current binding and members.
+    ///     equals the probe's and whose indexed members' ROMs still exist. A committed CD receipt can
+    ///     also supply a candidate. The caller revalidates its current binding and members.
     /// </summary>
     Task<IReadOnlyDictionary<string, ImportSourceMatch>> FindUnchangedAsync(
         IReadOnlyCollection<ImportSourceProbe> sources, CancellationToken ct);

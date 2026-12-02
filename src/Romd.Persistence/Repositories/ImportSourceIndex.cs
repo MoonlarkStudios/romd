@@ -99,16 +99,14 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
 
         var witnesses = probes.Select(probe => probe.Fingerprint.Witness(probe.AbsolutePath).ToArray()).ToArray();
         var rows = await db.Database.SqlQuery<RecoverableCdRow>($"""
-            SELECT (probe.ordinal - 1)::integer AS "ProbeIndex", prior."JobId", prior."CdSource"::text AS "CdSource"
+            SELECT (probe.ordinal - 1)::integer AS "ProbeIndex", prior."JobId", prior."CdSource"::text AS "CdSource", prior."ArchiveOnly"
             FROM unnest({witnesses}) WITH ORDINALITY AS probe(witness, ordinal)
             CROSS JOIN LATERAL (
-                SELECT item."JobId", receipt."CdSource"
+                SELECT item."JobId", receipt."CdSource", COALESCE(item."ArchiveOnly", TRUE) AS "ArchiveOnly"
                 FROM romd."ImportSourceCdReceipts" receipt
                 JOIN romd."JobItems" item ON item."Id" = receipt."JobItemId"
-                JOIN romd."Jobs" job ON job."Id" = item."JobId"
                 WHERE receipt."SourceWitness" = probe.witness
-                    AND item."ArchiveOnly" IS FALSE AND job."CompletedAt" IS NOT NULL
-                ORDER BY item."CreatedAt" DESC, item."Id" DESC
+                ORDER BY item."ArchiveOnly", item."CreatedAt" DESC, item."Id" DESC
                 LIMIT 1
             ) AS prior
             ORDER BY probe.ordinal
@@ -118,23 +116,22 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         foreach (var row in rows)
         {
             var path = probes[row.ProbeIndex].AbsolutePath;
-            if (matches.TryGetValue(path, out var current) && current.TrackingApplied && current.JobId == row.JobId)
+            matches.TryGetValue(path, out var current);
+            if (current?.JobId == row.JobId)
                 continue;
             var cd = JsonSerializer.Deserialize<ImportSourceCd>(row.CdSource)
                 ?? throw new InvalidDataException("The committed CD source receipt has no proof.");
             if (cd.Members.Count > remainingMembers - addedMembers)
                 continue;
-            matches[path] = new(cd.Members, TrackingApplied: true, row.JobId)
-            {
-                CdProof = cd.Proof,
-                RecoveredCdReceipt = true
-            };
+            var recovery = new ImportSourceCdRecovery(row.JobId, cd, TrackingApplied: !row.ArchiveOnly);
+            var match = current ?? new([], TrackingApplied: false, row.JobId);
+            matches[path] = match with { CdRecovery = recovery };
             addedMembers += cd.Members.Count;
         }
         return addedMembers;
     }
 
-    private sealed record RecoverableCdRow(int ProbeIndex, Guid JobId, string CdSource);
+    private sealed record RecoverableCdRow(int ProbeIndex, Guid JobId, string CdSource, bool ArchiveOnly);
 
     public Task<IReadOnlyList<ImportSourceRom>> LockLiveRomsStagedAsync(int[] romIds, CancellationToken ct) =>
         LockLiveRomsStagedAsync(db, romIds, ct);
