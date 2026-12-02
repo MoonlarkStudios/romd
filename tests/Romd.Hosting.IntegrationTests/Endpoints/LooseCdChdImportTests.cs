@@ -37,17 +37,13 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             identity.ShouldNotBeNull();
         using var client = fixture.CreateAuthenticatedClient();
         string[] names = ["cd-edge-track1.bin", "cd-edge-track2.bin", "cd-edge-track3.bin", "cd-edge-multi.cue"];
-        var roms = names.Select(name =>
-        {
-            byte[] bytes = File.ReadAllBytes(NativeTestBuilds.LibchdrFixture(name));
-            return $"""
-                <rom name="{name}" size="{bytes.LongLength}" crc="{System.IO.Hashing.Crc32.HashToUInt32(bytes):x8}"
-                     md5="{Convert.ToHexStringLower(MD5.HashData(bytes))}" sha1="{Convert.ToHexStringLower(SHA1.HashData(bytes))}"/>
-                """;
-        });
+        var roms = names.Select(name => Rom(name, File.ReadAllBytes(NativeTestBuilds.LibchdrFixture(name))));
+        const string siblingName = "unrelated.rom";
+        byte[] siblingBytes = "Independent path import fixture ROM"u8.ToArray();
         string dat = $"""
             <datafile><header><name>Native CD path fixture</name><description>Native CD path fixture</description></header>
-            <game name="Native CD path fixture (USA)">{string.Concat(roms)}</game></datafile>
+            <game name="Native CD path fixture (USA)">{string.Concat(roms)}</game>
+            <game name="Independent path import fixture (USA)">{Rom(siblingName, siblingBytes)}</game></datafile>
             """;
         await TestHelpers.UploadDatWithPlatformAsync(client, dat, "fixture.dat", "psx");
 
@@ -69,7 +65,7 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         {
             var reader = scope.ServiceProvider.GetRequiredService<IImportSourceCdReader>();
             (await reader.ReadReceiptsAsync(ordinaryJobId, default)).ShouldHaveSingleItem();
-            var prior = await ReadIndexAsync();
+            var prior = await ReadIndexAsync(path);
             prior.JobId.ShouldBe(first.JobId);
             prior.TrackingApplied.ShouldBeFalse();
         }
@@ -80,7 +76,7 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeTrue();
         if (identity is not null)
         {
-            var recovered = await ReadIndexAsync();
+            var recovered = await ReadIndexAsync(path);
             recovered.JobId.ShouldBe(ordinaryJobId);
             recovered.TrackingApplied.ShouldBeTrue();
         }
@@ -89,13 +85,14 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
 
         long priorDemand = await ReadDemandAsync();
-        string unrelatedPath = Path.Combine(directory, "unrelated.sfc");
-        JobItemEntity? unrelatedAtDeferral = null;
+        string siblingPath = Path.Combine(directory, siblingName);
+        JobItemEntity? siblingAtDeferral = null;
         Guid rerunId;
         if (identity is not null)
         {
             // The busy CD leaves no outcome while another loose ROM can complete.
-            await File.WriteAllBytesAsync(unrelatedPath, new byte[] { 0x96, 0x52, 0x27, 0xfa });
+            await File.WriteAllBytesAsync(siblingPath, siblingBytes);
+            await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
             int representationId = await db.Database.SqlQueryRaw<int>("""
                 SELECT "RepresentationId" AS "Value" FROM romd."CurrentCatalogCdLayoutBindings"
                 """).SingleAsync();
@@ -108,23 +105,35 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             var deferred = await db.Set<UploadJobEntity>().SingleAsync(row => row.Id == rerunId);
             deferred.DeferralCount.ShouldBe(0);
             (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
-            unrelatedAtDeferral = (await db.JobItems.Where(row => row.JobId == rerunId).ToListAsync()).ShouldHaveSingleItem();
-            unrelatedAtDeferral.FileName.ShouldBe("unrelated.sfc");
-            unrelatedAtDeferral.Outcome.ShouldBe((int)JobItemOutcome.Rejected);
-            unrelatedAtDeferral.RomFileId.ShouldBeNull();
-            unrelatedAtDeferral.Reason.ShouldBe(JobItemReason.NoCatalogMatch);
+            siblingAtDeferral = (await db.JobItems.Where(row => row.JobId == rerunId).ToListAsync()).ShouldHaveSingleItem();
+            siblingAtDeferral.FileName.ShouldBe(siblingName);
+            siblingAtDeferral.Outcome.ShouldBe((int)JobItemOutcome.Ingested);
+            int siblingRomId = siblingAtDeferral.RomFileId.ShouldNotBeNull();
+            var siblingProof = await ReadIndexAsync(siblingPath);
+            siblingProof.Members.ShouldBe([ImportSourceMember.LooseFile(siblingRomId)]);
+            siblingProof.TrackingApplied.ShouldBeTrue();
+            siblingProof.JobId.ShouldBe(rerunId);
             await transaction.CommitAsync();
             fixture.AdvancePast(retryAt);
         }
         else
             rerunId = await AcceptAsync(rescan: false);
         var rerun = await ReadCompletedAsync(rerunId);
-        if (unrelatedAtDeferral is not null)
+        if (siblingAtDeferral is not null)
         {
-            var unrelated = await db.JobItems.SingleAsync(row => row.JobId == rerunId && row.FileName == "unrelated.sfc");
-            unrelated.Id.ShouldBe(unrelatedAtDeferral.Id);
-            unrelated.Outcome.ShouldBe((int)JobItemOutcome.Rejected);
-            File.Delete(unrelatedPath);
+            var sibling = await db.JobItems.SingleAsync(row => row.JobId == rerunId && row.FileName == siblingName);
+            sibling.Id.ShouldBe(siblingAtDeferral.Id);
+            int siblingTitle = sibling.ToDomain().MatchedTitleIds.ShouldHaveSingleItem();
+            (await db.TrackedTitles.AnyAsync(row => row.TitleId == siblingTitle)).ShouldBeTrue();
+            using var untrackSibling = await client.PutAsJsonAsync($"/api/titles/{IdCoder.Encode(siblingTitle)}/tracking",
+                new { tracked = false });
+            untrackSibling.IsSuccessStatusCode.ShouldBeTrue(await untrackSibling.Content.ReadAsStringAsync());
+
+            var unchanged = await ImportAsync(rescan: false);
+            var unchangedSibling = await db.JobItems.SingleAsync(row => row.JobId == unchanged.JobId && row.FileName == siblingName);
+            unchangedSibling.Reason.ShouldBe(JobItemReason.UnchangedSource);
+            (await db.TrackedTitles.AnyAsync(row => row.TitleId == siblingTitle)).ShouldBeFalse();
+            File.Delete(siblingPath);
         }
         bool trackedAfterRerun = await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId);
         long rerunDemand = await ReadDemandAsync();
@@ -148,13 +157,20 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         Task<long> ReadDemandAsync() => db.Set<MediaReconciliationSubjectEntity>()
             .Where(row => row.SubjectKind == "CatalogCdLayout").Select(row => row.RequestedVersion).SingleAsync();
 
-        async Task<ImportSourceMatch> ReadIndexAsync()
+        static string Rom(string name, byte[] bytes) => $"""
+            <rom name="{name}" size="{bytes.LongLength}" crc="{System.IO.Hashing.Crc32.HashToUInt32(bytes):x8}"
+                 md5="{Convert.ToHexStringLower(MD5.HashData(bytes))}" sha1="{Convert.ToHexStringLower(SHA1.HashData(bytes))}"/>
+            """;
+
+        async Task<ImportSourceMatch> ReadIndexAsync(string sourcePath)
         {
-            var stamped = identity.ShouldNotBeNull();
+            var stamped = PathImportFiles.ReadCacheIdentity(sourcePath, TimeProvider.System).ShouldNotBeNull();
             var fingerprint = ImportSourceFingerprint.From(stamped.SizeBytes, stamped.LastWriteTimeUtc,
                 stamped.Device, stamped.Inode, stamped.ChangeTimeNanoseconds, inodesAreStable: true).ShouldNotBeNull();
             var index = scope.ServiceProvider.GetRequiredService<IImportSourceIndex>();
-            return (await index.FindUnchangedAsync([new(path, fingerprint)], default))[path];
+            var matches = await index.FindUnchangedAsync([new(sourcePath, fingerprint)], default);
+            matches.ShouldContainKey(sourcePath);
+            return matches[sourcePath];
         }
 
         async Task<DateTimeOffset> ReadDeferralAsync(Guid jobId)

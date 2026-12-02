@@ -381,10 +381,13 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             context.RefreshUploadRetry(_clock.GetUtcNow(), job.DeferralCount);
         }
 
-        if (context.DeferredUntil is not null)
-            return;
+        // Redelivery filters out settled ROMs, so preserve their exact source proofs before handing off.
+        // A pending retry cannot prove that the freshly extracted archives have settled.
+        bool isDeferred = context.DeferredUntil is not null;
         if (sourceManifest?.ShouldIndex(job) == true && sourceManifest.Entries.Any(entry => entry.StableSourceIdentity))
-            await RecordImportSourcesAsync(job, context, sourceManifest, roms, outcomes, freshArchiveRoots, ct);
+            await RecordImportSourcesAsync(job, context, sourceManifest, roms, outcomes, isDeferred ? null : freshArchiveRoots, ct);
+        if (isDeferred)
+            return;
 
         // All sibling outcomes committed. Association candidates no longer depend on enumeration order.
         using (var descriptorScope = _scopeFactory.CreateScope())
