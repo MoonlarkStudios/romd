@@ -48,7 +48,10 @@ public sealed record MaterializationMeasurement(
     int StatementsUnderFence,
     double FenceWaitMs,
     double FenceHoldMs,
-    int DiscSets);
+    int DiscSets)
+{
+    public int ChangedDiscSetRowIds { get; init; }
+}
 
 /// <summary>Tuples written to one table during a case, from <c>pg_stat_user_tables</c>.</summary>
 public sealed record TableRowDelta(string Table, long Inserted, long Updated, long Deleted);
