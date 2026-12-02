@@ -56,7 +56,7 @@ public sealed class HangfireJobStateSyncFilter(
                 return;
             }
 
-            if (job is MetadataRematerializationJobEntity or MediaReconciliationJobEntity)
+            if (job is MetadataRematerializationJobEntity or MediaReconciliationJobEntity or ProviderIdentityFingerprintRefreshJobEntity)
             {
                 // Scheduler exhaustion cannot prove that the native run stopped or release its source.
                 // Durable dispatch resumes the fenced executor, which owns terminal reconciliation.
@@ -65,9 +65,12 @@ public sealed class HangfireJobStateSyncFilter(
                 job.ExecutionLeaseExpiresAtUtc = null;
                 job.HangfireJobId = null;
                 job.NextAttemptAtUtc = retryAt;
-                job.LastDeferralError = job is MetadataRematerializationJobEntity
-                    ? "Metadata transport failed; awaiting durable reconciliation."
-                    : "Media transport failed; awaiting durable reconciliation.";
+                job.LastDeferralError = job switch
+                {
+                    MetadataRematerializationJobEntity => "Metadata transport failed; awaiting durable reconciliation.",
+                    ProviderIdentityFingerprintRefreshJobEntity => "Fingerprint refresh transport failed; awaiting durable redispatch.",
+                    _ => "Media transport failed; awaiting durable reconciliation."
+                };
                 int reset = dbContext.JobDispatches.Where(dispatch => dispatch.JobId == jobId)
                     .ExecuteUpdate(setters => setters.SetProperty(dispatch => dispatch.DeliveredAtUtc, (DateTimeOffset?)null)
                         .SetProperty(dispatch => dispatch.ClaimToken, (Guid?)null)

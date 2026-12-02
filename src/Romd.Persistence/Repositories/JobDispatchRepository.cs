@@ -40,16 +40,20 @@ public sealed class JobDispatchRepository(RomdDbContext context, TimeProvider ti
                 .SetProperty(dispatch => dispatch.AvailableAtUtc, now.AddMinutes(1))
                 .SetProperty(dispatch => dispatch.LeaseExpiresAtUtc, now.AddMinutes(1))
                 .SetProperty(dispatch => dispatch.AttemptCount, dispatch => dispatch.AttemptCount + 1), ct);
+        // A delivery can start and defer the job between the write and the read.
         return claimed == 1
-            ? await context.JobDispatches.SingleAsync(dispatch => dispatch.JobId == jobId, ct)
+            ? await context.JobDispatches.SingleOrDefaultAsync(dispatch => dispatch.JobId == jobId && dispatch.ClaimToken == token, ct)
             : null;
     }
 
     public async Task AcknowledgeAsync(JobDispatchEntity dispatch, string deliveryId, CancellationToken ct)
     {
+        if (dispatch.ClaimToken is not { } token)
+            return;
+
         await using var transaction = await context.Database.BeginTransactionAsync(ct);
         int acknowledged = await context.JobDispatches
-            .Where(row => row.JobId == dispatch.JobId && row.ClaimToken == dispatch.ClaimToken)
+            .Where(row => row.JobId == dispatch.JobId && row.ClaimToken == token)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(row => row.DeliveredAtUtc, timeProvider.GetUtcNow())
                 .SetProperty(row => row.HangfireJobId, deliveryId)
@@ -66,11 +70,16 @@ public sealed class JobDispatchRepository(RomdDbContext context, TimeProvider ti
         await transaction.CommitAsync(ct);
     }
 
-    public Task RetryAsync(JobDispatchEntity dispatch, string error, CancellationToken ct) =>
-        context.JobDispatches.Where(row => row.JobId == dispatch.JobId && row.ClaimToken == dispatch.ClaimToken)
+    public Task RetryAsync(JobDispatchEntity dispatch, string error, CancellationToken ct)
+    {
+        if (dispatch.ClaimToken is not { } token)
+            return Task.CompletedTask;
+
+        return context.JobDispatches.Where(row => row.JobId == dispatch.JobId && row.ClaimToken == token)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(row => row.ClaimToken, (Guid?)null)
                 .SetProperty(row => row.LeaseExpiresAtUtc, (DateTimeOffset?)null)
                 .SetProperty(row => row.AvailableAtUtc, timeProvider.GetUtcNow().AddSeconds(30))
                 .SetProperty(row => row.LastError, error.Length > 1000 ? error.Substring(0, 1000) : error), ct);
+    }
 }

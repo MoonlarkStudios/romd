@@ -120,6 +120,12 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "MetadataProviders/HashBackedDatFamilyReader.cs", "HashBackedDatFamilyReader", "ReadAsync", "SqlQuery", count: 2),
         // Read published facts and current DAT-authorized provisional gaps in one statement.
         Sql(Persistence + "MetadataProviders/TitleMetadataPresentation.cs", "TitleMetadataPresentation", "PresentedTitles", "FromSqlInterpolated"),
+        // Read the cache backlog as one snapshot. Refresh takes a separate advisory statement before the
+        // bounded locked read, then publishes live fingerprints and clears their markers in the owning transaction.
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "ReadBacklogAsync", "SqlQuery"),
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "TryRefreshStagedAsync", "SqlQuery", count: 2),
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "TryRefreshStagedAsync", "ExecuteSqlAsync", count: 2),
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "RemoveOrphansAsync", "ExecuteSqlAsync"),
         // Join parameterized bundled hardware facts before ordering the system keyset and bounded era suggestions.
         Sql(Persistence + "Repositories/ConsumerBrowseRepository.cs", "ConsumerBrowseRepository", "ProjectPlatformSummaries", "SqlQuery"),
         // Serializes retryable session upserts for one user inside the application-owned transaction.

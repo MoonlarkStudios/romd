@@ -402,7 +402,9 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
         Debt("ClaimedJobRepository.cs", "ClaimedJobRepository", "TryUpdateClaimedAsync", "BeginTransactionAsync"),
         Debt("JobDispatchRepository.cs", "JobDispatchRepository", "AcknowledgeAsync", "BeginTransactionAsync"),
         // The fresh-scope upload sink owns provenance durability before signaling progress.
-        Site("src/Romd.Infrastructure/Jobs/Executors/JobItemSink.cs", "JobItemSink", "FlushAsync", "BeginTransactionAsync")
+        Site("src/Romd.Infrastructure/Jobs/Executors/JobItemSink.cs", "JobItemSink", "FlushAsync", "BeginTransactionAsync"),
+        // The worker scheduler owns acceptance of its internal job. The repo stages its dispatch in that commit.
+        Site("src/Romd.Infrastructure/Jobs/ProviderIdentityFingerprintRefreshSchedule.cs", "ProviderIdentityFingerprintRefreshSchedule", "ExecuteAsync", "ExecuteInTransactionAsync")
     ];
 
     [Fact]
@@ -425,9 +427,9 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
     [Fact]
     public void WorkerProtocolTransactions_HaveExactReviewedShapeWithoutReclassifyingMeasuredDebt()
     {
-        WorkerProtocolTransactions.Length.ShouldBe(8);
-        WorkerProtocolTransactions.Sum(site => site.Count).ShouldBe(8);
-        WorkerProtocolTransactions.Select(site => site.Key).Distinct().Count().ShouldBe(8);
+        WorkerProtocolTransactions.Length.ShouldBe(9);
+        WorkerProtocolTransactions.Sum(site => site.Count).ShouldBe(9);
+        WorkerProtocolTransactions.Select(site => site.Key).Distinct().Count().ShouldBe(9);
         var measured = InitialDebt.Select(site => site.Key)
             .Concat(AdditionalTransactionBoundaries.SelectMany(boundary => boundary.Sites).Select(site => site.Key))
             .ToImmutableHashSet();

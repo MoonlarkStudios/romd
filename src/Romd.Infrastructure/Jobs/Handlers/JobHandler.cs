@@ -108,6 +108,13 @@ public sealed class MetadataRematerializationJobHangfireHandler(IServiceProvider
     public Task ExecuteAsync(Guid jobId, PerformContext ctx) => new JobHandler<MetadataRematerializationJob>(sp).ExecuteAsync(jobId, ctx);
 }
 
+public sealed class ProviderIdentityFingerprintRefreshJobHangfireHandler(IServiceProvider sp)
+{
+    [AutomaticRetry(Attempts = 2, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
+    [Queue(JobQueues.Default)]
+    public Task ExecuteAsync(Guid jobId, PerformContext ctx) => new JobHandler<ProviderIdentityFingerprintRefreshJob>(sp).ExecuteAsync(jobId, ctx);
+}
+
 public sealed class ArtworkCompletionJobHangfireHandler(IServiceProvider sp)
 {
     [AutomaticRetry(Attempts = 2, OnAttemptsExceeded = AttemptsExceededAction.Fail)]
