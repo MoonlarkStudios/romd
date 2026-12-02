@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Application.Common.Ids;
 using Romd.Contracts.Management.Models;
 using Romd.Domain.Jobs;
@@ -59,11 +60,30 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
         Guid ordinaryJobId = Guid.NewGuid();
         fixture.LoseCommitAcknowledgement(ordinaryJobId);
-        var ordinary = await ImportAsync(rescan: false, requestId: ordinaryJobId);
+        (await AcceptAsync(rescan: false, requestId: ordinaryJobId)).ShouldBe(ordinaryJobId);
+        var originalRetryAt = await ReadDeferralAsync(ordinaryJobId);
+        fixture.LostAcknowledgements.ShouldBe(1);
+        fixture.LostRecoveryReads.ShouldBe(1);
+        (await db.JobItems.AnyAsync(row => row.JobId == ordinaryJobId && row.RomFileId == null)).ShouldBeTrue();
+        if (identity is not null)
+        {
+            var reader = scope.ServiceProvider.GetRequiredService<IImportSourceCdReader>();
+            (await reader.ReadReceiptsAsync(ordinaryJobId, default)).ShouldHaveSingleItem();
+            var prior = await ReadIndexAsync();
+            prior.JobId.ShouldBe(first.JobId);
+            prior.TrackingApplied.ShouldBeFalse();
+        }
+        fixture.AdvancePast(originalRetryAt);
+        var ordinary = await ReadCompletedAsync(ordinaryJobId);
         ordinary.Outcome.ShouldBe((int)JobItemOutcome.Deduplicated);
         ordinary.Reason.ShouldBeNull("an archive-only receipt cannot prove prior tracking");
-        fixture.LostAcknowledgements.ShouldBe(1);
         (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeTrue();
+        if (identity is not null)
+        {
+            var recovered = await ReadIndexAsync();
+            recovered.JobId.ShouldBe(ordinaryJobId);
+            recovered.TrackingApplied.ShouldBeTrue();
+        }
         using var untrack = await client.PutAsJsonAsync($"/api/titles/{IdCoder.Encode(titleId)}/tracking", new { tracked = false });
         untrack.IsSuccessStatusCode.ShouldBeTrue(await untrack.Content.ReadAsStringAsync());
         (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
@@ -78,19 +98,11 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             await using var transaction = await blocker.Database.BeginTransactionAsync();
             await CatalogTopologyFence.AcquireAsync(blocker, default);
             rerunId = await AcceptAsync(rescan: false);
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            DateTimeOffset? retryAt = null;
-            while (retryAt is null)
-            {
-                retryAt = await db.Set<UploadJobEntity>().Where(row => row.Id == rerunId && row.DeferralCount > 0)
-                    .Select(row => row.NextAttemptAtUtc).SingleOrDefaultAsync(deadline.Token);
-                if (retryAt is null)
-                    await Task.Delay(50, deadline.Token);
-            }
+            var retryAt = await ReadDeferralAsync(rerunId);
             (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
             (await db.JobItems.AnyAsync(row => row.JobId == rerunId)).ShouldBeFalse();
             await transaction.CommitAsync();
-            fixture.AdvancePast(retryAt.Value);
+            fixture.AdvancePast(retryAt);
         }
         else
             rerunId = await AcceptAsync(rescan: false);
@@ -116,6 +128,28 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
 
         Task<long> ReadDemandAsync() => db.Set<MediaReconciliationSubjectEntity>()
             .Where(row => row.SubjectKind == "CatalogCdLayout").Select(row => row.RequestedVersion).SingleAsync();
+
+        async Task<ImportSourceMatch> ReadIndexAsync()
+        {
+            var stamped = identity.ShouldNotBeNull();
+            var fingerprint = ImportSourceFingerprint.From(stamped.SizeBytes, stamped.LastWriteTimeUtc,
+                stamped.Device, stamped.Inode, stamped.ChangeTimeNanoseconds, inodesAreStable: true).ShouldNotBeNull();
+            var index = scope.ServiceProvider.GetRequiredService<IImportSourceIndex>();
+            return (await index.FindUnchangedAsync([new(path, fingerprint)], default))[path];
+        }
+
+        async Task<DateTimeOffset> ReadDeferralAsync(Guid jobId)
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            while (true)
+            {
+                var retryAt = await db.Set<UploadJobEntity>().Where(row => row.Id == jobId && row.DeferralCount > 0)
+                    .Select(row => row.NextAttemptAtUtc).SingleOrDefaultAsync(deadline.Token);
+                if (retryAt is { } requested)
+                    return requested;
+                await Task.Delay(50, deadline.Token);
+            }
+        }
 
         async Task<JobItemEntity> ImportAsync(bool rescan, bool archiveOnly = false, Guid? requestId = null)
             => await ReadCompletedAsync(await AcceptAsync(rescan, archiveOnly, requestId));
@@ -158,6 +192,7 @@ public sealed class LooseCdChdImportFixture : IntegrationTestFixture
     private readonly FixtureClock _clock = new();
 
     public int LostAcknowledgements => _acknowledgementLoss.Observed;
+    public int LostRecoveryReads => _acknowledgementLoss.RecoveryReads;
     public void LoseCommitAcknowledgement(Guid jobId) => _acknowledgementLoss.Arm(jobId);
     public void AdvancePast(DateTimeOffset retryAt) => _clock.AdvancePast(retryAt);
 
@@ -169,7 +204,8 @@ public sealed class LooseCdChdImportFixture : IntegrationTestFixture
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<TimeProvider>(_clock);
-            services.ConfigureDbContext<RomdDbContext>(options => options.AddInterceptors(_acknowledgementLoss));
+            services.ConfigureDbContext<RomdDbContext>(options => options.AddInterceptors(
+                _acknowledgementLoss, new CdRecoveryReadFailure(_acknowledgementLoss)));
         });
     }
 
@@ -185,10 +221,24 @@ public sealed class LooseCdChdImportFixture : IntegrationTestFixture
     {
         private sealed record Target(Guid JobId);
         private Target? _target;
+        private Target? _recovery;
         private int _observed;
+        private int _recoveryReads;
 
         internal int Observed => Volatile.Read(ref _observed);
+        internal int RecoveryReads => Volatile.Read(ref _recoveryReads);
         internal void Arm(Guid jobId) => Interlocked.Exchange(ref _target, new Target(jobId));
+
+        internal bool LoseRecoveryRead(DbCommand command)
+        {
+            var target = Volatile.Read(ref _recovery);
+            if (target is null || !command.CommandText.Contains("\"JobItems\"", StringComparison.Ordinal) ||
+                !command.Parameters.Cast<DbParameter>().Any(parameter => parameter.Value is Guid id && id == target.JobId) ||
+                !ReferenceEquals(Interlocked.CompareExchange(ref _recovery, null, target), target))
+                return false;
+            Interlocked.Increment(ref _recoveryReads);
+            return true;
+        }
 
         public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
             CancellationToken cancellationToken = default)
@@ -200,9 +250,19 @@ public sealed class LooseCdChdImportFixture : IntegrationTestFixture
                 ReferenceEquals(Interlocked.CompareExchange(ref _target, null, target), target))
             {
                 Interlocked.Increment(ref _observed);
+                Interlocked.Exchange(ref _recovery, target);
                 throw new IOException("Synthetic loss of the successful CD commit acknowledgement.");
             }
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class CdRecoveryReadFailure(CdCommitAcknowledgementLoss acknowledgements) : DbCommandInterceptor
+    {
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default) =>
+            acknowledgements.LoseRecoveryRead(command)
+                ? throw new IOException("Synthetic loss of the same delivery's CD outcome recovery read.")
+                : ValueTask.FromResult(result);
     }
 }
