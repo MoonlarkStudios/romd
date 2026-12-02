@@ -2,7 +2,8 @@ namespace Romd.Persistence.MetadataProviders;
 
 internal static class TitleIdentityFingerprintPrivileges
 {
-    // The migration and worker startup both apply these grants. A restore recreates objects
+    // Worker startup applies these grants after migrating; the creating migration keeps a frozen
+    // copy, so a change here needs no migration edit. A restore recreates objects
     // with schema defaults and can retain an already-applied migration history.
     internal const string ApplySql = """
         DO $fingerprint_grants$

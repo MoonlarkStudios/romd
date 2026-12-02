@@ -7,19 +7,22 @@ import re
 from urllib.parse import urlsplit
 
 from consumer_openapi import ASSET_NAME
-from preflight import valid_tag
+from preflight import stable_tag, valid_tag
+from upgrade_baseline import read_baseline
 from verify_release import attestations_name
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def render(repository, tag, revision, source_name, *, qualified=False, promoted_from=None):
+def render(repository, tag, revision, source_name, *, qualified=False, promoted_from=None, upgrade_from=None):
     if (not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository)
             or not valid_tag(tag) or not re.fullmatch('[0-9a-f]{40}', revision)
             or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,199}', source_name)):
         raise ValueError('Invalid release page identity')
     if promoted_from is not None and (not valid_tag(promoted_from) or not promoted_from.startswith(tag + '-rc.')):
         raise ValueError('Invalid promotion source')
+    if upgrade_from is not None and (not stable_tag(upgrade_from) or upgrade_from == tag):
+        raise ValueError('Invalid stable upgrade baseline')
     project = 'https://github.com/' + repository
     download = project + '/releases/download/' + tag + '/'
     docs = project + '/blob/' + tag + '/docs/'
@@ -39,6 +42,14 @@ def render(repository, tag, revision, source_name, *, qualified=False, promoted_
     promotion = (f'\n\nPromoted without rebuilding from [{promoted_from}]({project}/releases/tag/{promoted_from}): '
                  'the same image digests and deployment files, with only the release tag changed. '
                  f'Image labels keep the candidate version that built them.' if promoted_from else '')
+    installation = (
+        f'Fresh installations and in-place upgrades from [{upgrade_from}]({project}/releases/tag/{upgrade_from}) '
+        f'are supported. Back up the running server and follow the '
+        f'[upgrade procedure]({docs}self-hosting/production-deployment.md#upgrade). '
+        'For other starting versions, use a fresh installation and keep the earlier installation and its backups.'
+        if qualified and upgrade_from else
+        'Use a fresh installation. Keep earlier installations and backups for recovery.'
+    )
     return f"""ROMD is a self-hosted home for your personal game library.
 
 {status}
@@ -59,7 +70,7 @@ def render(repository, tag, revision, source_name, *, qualified=False, promoted_
 
 ## Installation and support
 
-This release targets **Linux amd64 with Docker** and establishes a **fresh-installation baseline**. Upgrades from previous experimental builds or release candidates are not qualified. Keep existing installations and backups until you have followed the recovery guidance.
+This release targets **Linux amd64 with Docker**. {installation}
 
 Ottercade and native mount clients remain source-only and experimental. See the [playback compatibility guide]({docs}features/playback-compatibility.md) for the supported systems and runtime limits.
 
@@ -107,8 +118,9 @@ def main():
         if state.get('releaseTag') != args.tag or state.get('sourceCommit') != args.revision:
             raise SystemExit('Publisher state belongs to a different release')
         promoted_from = state.get('promotedFrom')
+    upgrade_from = read_baseline(ROOT)[0] if args.qualified else None
     args.output.write_text(render(args.repository, args.tag, args.revision, source_name,
-                                 qualified=args.qualified, promoted_from=promoted_from))
+                                 qualified=args.qualified, promoted_from=promoted_from, upgrade_from=upgrade_from))
 
 
 if __name__ == '__main__':

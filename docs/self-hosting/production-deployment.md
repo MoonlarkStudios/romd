@@ -5,10 +5,8 @@ admin and consumer portals, and a separate browser player. The release bundle
 uses pinned images and needs no application checkout or SDK. You provide local
 storage, HTTPS ingress and backups.
 
-The initial release qualification target is **Linux amd64**. Install a qualified
-full release when available; prerelease candidates are still being evaluated.
-Ottercade native builds remain experimental. Before the first qualified release,
-use [source development](../development/getting-started.md) to evaluate ROMD.
+The qualified release platform is **Linux amd64**. Use the latest full release
+for your server. Ottercade native builds remain experimental.
 
 For a new server, start with the [quick start](#quick-start). The sections
 after it explain each step and the alternatives. Existing operators can jump to
@@ -195,11 +193,6 @@ gh attestation verify romd-vX.Y.Z-deployment.tar.gz \
 The bundle's `images.env` pins every image by digest, so a verified bundle also
 selects verified images. To check the images themselves, see
 [verify a release](../maintainers/release-metadata.md#verify-a-release).
-
-Until the first release is published, maintainers can build from source using
-`compose.build.yaml`; do not assume GHCR packages already exist. Package
-visibility must allow intended operators to pull the images (make packages
-public for public releases, or document registry authentication for private ones).
 
 Keep a release's files together. Keep your deployment configuration in a separate
 infrastructure repository: selected release, origins, mounts, ingress, monitoring,
@@ -558,31 +551,14 @@ environment variables is not an account-recovery mechanism.
 
 ## Upgrade
 
-The current schema starts at `20261031050000_FreshMediaBaseline` with the
-additive `20261102000000_PspUmdObservations`, `20261109000000_SaturnCdObservations`,
-`20261117000000_JobDispatchExpiryIndex`, `20261118000000_SystemHardwareMetadata`,
-`20261118194850_SignInMessage`, `20261120162632_MediaCollection`,
-`20261121030000_ImportOutcomeReasons`, `20261121040529_ServerImportInbox`,
-`20261121060000_RemoveServerImportFileHistory`,
-`20261121200000_LibraryPublicationOutcome`,
-`20261123000000_DatParentDeclarations`, `20261123010000_ActiveDatProviderIdentity`,
-`20261123020000_HashBackedDatProviderIdentity`,
-`20261123030000_ProvisionalSteamGridDbPosters`,
-`20261123040000_ProvisionalProviderArtwork`,
-`20261123050000_ProvisionalTitleMetadata`,
-`20261123162217_ConsumerWebAppRegistrations`,
-`20261124000000_DatParentProviderIdentity`,
-`20261124010000_ArtworkPlatformAliasEvidence`,
-`20261124015000_ProvisionalArtworkPlatformAliasEvidence`,
-`20261124020000_TitleMergeRedirects` and `20261124201434_TitleLookupNames`
-migrations (readiness version 94).
-The Saturn migration preserves PS1 observations and adds distinct Saturn fields.
-The sign-in message starts blank. Existing title media stays title-level and
-unpreferred after the media collection migration.
-Deploy matching hosts worker-first so APIs observe the new readiness version.
-There is no upgrade from the retired pre-baseline migration chain. Use new empty
-database/data volumes for that starting point and keep the previous installation
-and its matching backups for recovery. Baseline downgrades are unsupported.
+Check the new release's notes for the exact stable version it supports as an
+in-place upgrade starting point. For other starting versions, including the
+retired pre-baseline migration chain, set up new database and data volumes.
+Keep the previous installation and its matching backups for recovery.
+
+Start the worker ahead of the APIs so it can apply pending PostgreSQL migrations
+and publish schema readiness. See the [schema workflow](../development/dotnet-development.md#postgresql-schema)
+for the migration history and provisioning details.
 
 The worker refuses an existing ROMD schema whose migration history is missing
 or empty before applying migrations or publishing readiness. Normal worker
@@ -592,11 +568,6 @@ migration IDs that this release does not recognize. Do not delete migration
 history to force an upgrade. Recover the database and its history from the same
 backup with a compatible release, or follow the release's fresh-install boundary
 using a new empty database. A refused installation is left unchanged.
-
-Before 1.0, a release may require a fresh installation. Its release notes state
-whether upgrading from the previous release is supported. If they do not, keep
-the previous installation and its backups for recovery, and install fresh with
-new volumes.
 
 Pre-alpha storage reset: releases from 2026-09-27 no longer read continuous
 Zstandard (`.zst`) content objects, and nothing converts them. Compressed content

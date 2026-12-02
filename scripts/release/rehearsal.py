@@ -111,6 +111,91 @@ def cleanup_registry(command, container, volume, aliases, session, diagnostics=N
     return errors
 
 
+def isolated_environment(work):
+    """Disposable drills reach Docker without the caller's tokens, credentials or remote contexts."""
+    env = clean_environment()
+    for key in ('GH_TOKEN', 'GITHUB_TOKEN', 'ACTIONS_RUNTIME_TOKEN', 'DOCKER_AUTH_CONFIG'):
+        env.pop(key, None)
+    env.pop('DOCKER_CONTEXT', None)
+    if env.get('DOCKER_HOST') and not env['DOCKER_HOST'].startswith('unix://'):
+        raise ValueError('Loopback rehearsal requires a local Docker daemon')
+    (work / 'docker').mkdir(mode=0o700)
+    env['DOCKER_CONFIG'] = str(work / 'docker')
+    env['REGISTRY_HTTP_SECRET'] = secrets.token_hex(32)
+    return env
+
+
+def native_engine(command, purpose):
+    server = json.loads(command(['docker', 'version', '--format', '{{json .Server}}'], 'native-docker'))
+    if ((server.get('Os'), server.get('Arch')) != ('linux', 'amd64')
+            or not any(item.get('Name') == 'Engine' for item in server.get('Components', []))):
+        raise ValueError(f'{purpose} requires a native Linux amd64 Docker Engine')
+    return server
+
+
+class LoopbackRegistry:
+    """A uniquely named loopback registry that gives built images the digest references a bundle needs.
+
+    Cleanup removes only the container, volume and image aliases this instance created.
+    """
+
+    def __init__(self, command, tool, session):
+        self.command, self.tool, self.session = command, tool, session
+        self.name = 'romd-rehearsal-' + session
+        self.container = None
+        self.volume = None
+        self.aliases = []
+        self.authority = None
+
+    def start(self):
+        command = self.command
+        command(['docker', 'pull', self.tool], 'pull-registry-tool')
+        self.volume = self.name + '-registry'
+        command(['docker', 'volume', 'create', '--label', 'io.romd.rehearsal=' + self.session, self.volume],
+                'create-registry-data')
+        self.container = command(['docker', 'create', '--name', self.name, '--label', 'io.romd.rehearsal=' + self.session,
+            '--publish', '127.0.0.1::5000',
+            '--mount', f'type=volume,source={self.volume},target=/var/lib/registry',
+            '--env', 'REGISTRY_HTTP_SECRET', '--env', 'OTEL_TRACES_EXPORTER=none',
+            # Distribution installs its SIGTERM handler only when drain is enabled.
+            '--env', 'REGISTRY_HTTP_DRAINTIMEOUT=5s', self.tool], 'create-registry').strip()
+        if not re.fullmatch('[0-9a-f]{64}', self.container):
+            raise ValueError('Registry create did not return an owned container ID')
+        command(['docker', 'start', self.container], 'start-registry')
+        state = json.loads(command(['docker', 'inspect', self.container], 'registry-state'))[0]
+        ports = state['NetworkSettings']['Ports']['5000/tcp']
+        if len(ports) != 1 or ports[0]['HostIp'] != '127.0.0.1' or not ports[0]['HostPort'].isdigit():
+            raise ValueError('Rehearsal registry must bind only a fresh loopback port')
+        self.authority = '127.0.0.1:' + ports[0]['HostPort']
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                local_json(f'http://{self.authority}/v2/')
+                break
+            except (OSError, urllib.error.URLError):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('Disposable registry did not become ready') from None
+                time.sleep(.1)
+
+    def push(self, images):
+        """Image map entries for the built role images, as digest references in this registry."""
+        references = {}
+        for role, identifier in images.items():
+            repository = self.name + '/romd-' + role
+            alias = f'{self.authority}/{repository}:rehearsal'
+            self.command(['docker', 'tag', identifier, alias], 'stage-' + role)
+            self.aliases.append(alias)
+            self.command(['docker', 'push', alias], 'stage-digest-' + role)
+            _, actual, announced = local_json(f'http://{self.authority}/v2/{repository}/manifests/rehearsal')
+            if actual != announced:
+                raise ValueError('Disposable registry manifest digest mismatch')
+            references[f'ROMD_{role.upper()}_IMAGE'] = f'{self.authority}/{repository}@{actual}'
+        return references
+
+    def cleanup(self, diagnostics=None):
+        return cleanup_registry(self.command, self.container, self.volume, self.aliases, self.session, diagnostics)
+
+
 def rehearse(output, revision, tag):
     if not re.fullmatch('[0-9a-f]{40}', revision) or not valid_tag(tag):
         raise ValueError('Rehearsal requires a full revision and strict version')
@@ -124,66 +209,14 @@ def rehearse(output, revision, tag):
     command = None
     with tempfile.TemporaryDirectory(prefix='romd-rehearsal-') as temporary:
         work = Path(temporary)
-        env = clean_environment()
-        for key in ('GH_TOKEN', 'GITHUB_TOKEN', 'ACTIONS_RUNTIME_TOKEN', 'DOCKER_AUTH_CONFIG'):
-            env.pop(key, None)
-        env.pop('DOCKER_CONTEXT', None)
-        if env.get('DOCKER_HOST') and not env['DOCKER_HOST'].startswith('unix://'):
-            raise ValueError('Loopback rehearsal requires a local Docker daemon')
-        (work / 'docker').mkdir(mode=0o700)
-        env['DOCKER_CONFIG'] = str(work / 'docker')
-        env['REGISTRY_HTTP_SECRET'] = secrets.token_hex(32)
-        command = Commands(work, output, env)
-        session = secrets.token_hex(8)
-        name = 'romd-rehearsal-' + session
-        container = None
-        volume = None
-        aliases = []
+        command = Commands(work, output, isolated_environment(work))
+        registry = LoopbackRegistry(command.run, tool['registry'], secrets.token_hex(8))
         try:
-            server = json.loads(command.run(['docker', 'version', '--format', '{{json .Server}}'], 'native-docker'))
-            if ((server.get('Os'), server.get('Arch')) != ('linux', 'amd64')
-                    or not any(item.get('Name') == 'Engine' for item in server.get('Components', []))):
-                raise ValueError('Packaged rehearsal requires a native Linux amd64 Docker Engine')
+            native_engine(command.run, 'Packaged rehearsal')
             images = candidate_images(command.run, revision, tag)
             receipt.update(imageIds=images, dependencies=pins)
-            command.run(['docker', 'pull', tool['registry']], 'pull-registry-tool')
-            volume = name + '-registry'
-            command.run(['docker', 'volume', 'create', '--label', 'io.romd.rehearsal=' + session, volume], 'create-registry-data')
-            container = command.run(['docker', 'create', '--name', name, '--label', 'io.romd.rehearsal=' + session,
-                '--publish', '127.0.0.1::5000',
-                '--mount', f'type=volume,source={volume},target=/var/lib/registry',
-                '--env', 'REGISTRY_HTTP_SECRET', '--env', 'OTEL_TRACES_EXPORTER=none',
-                # Distribution installs its SIGTERM handler only when drain is enabled.
-                '--env', 'REGISTRY_HTTP_DRAINTIMEOUT=5s', tool['registry']], 'create-registry').strip()
-            if not re.fullmatch('[0-9a-f]{64}', container):
-                raise ValueError('Registry create did not return an owned container ID')
-            command.run(['docker', 'start', container], 'start-registry')
-            state = json.loads(command.run(['docker', 'inspect', container], 'registry-state'))[0]
-            ports = state['NetworkSettings']['Ports']['5000/tcp']
-            if len(ports) != 1 or ports[0]['HostIp'] != '127.0.0.1' or not ports[0]['HostPort'].isdigit():
-                raise ValueError('Rehearsal registry must bind only a fresh loopback port')
-            authority = '127.0.0.1:' + ports[0]['HostPort']
-            deadline = time.monotonic() + 30
-            while True:
-                try:
-                    local_json(f'http://{authority}/v2/')
-                    break
-                except (OSError, urllib.error.URLError):
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError('Disposable registry did not become ready') from None
-                    time.sleep(.1)
-            references = {}
-            for role, identifier in images.items():
-                repository = name + '/romd-' + role
-                alias = f'{authority}/{repository}:rehearsal'
-                command.run(['docker', 'tag', identifier, alias], 'stage-' + role)
-                aliases.append(alias)
-                command.run(['docker', 'push', alias], 'stage-digest-' + role)
-                _, actual, announced = local_json(f'http://{authority}/v2/{repository}/manifests/rehearsal')
-                if actual != announced:
-                    raise ValueError('Disposable registry manifest digest mismatch')
-                reference = f'{authority}/{repository}@{actual}'
-                references[f'ROMD_{role.upper()}_IMAGE'] = reference
+            registry.start()
+            references = registry.push(images)
             references['ROMD_POSTGRES_IMAGE'] = pins['postgres']
             image_file = output / 'images.env'
             image_file.write_text(''.join(f'{key}={value}\n' for key, value in references.items()))
@@ -212,7 +245,7 @@ def rehearse(output, revision, tag):
         except (ValueError, RuntimeError, OSError, KeyError, TypeError, IndexError) as error:
             receipt['failure'] = str(error) if type(error) in (ValueError, RuntimeError) else type(error).__name__
         finally:
-            cleanup_errors = cleanup_registry(command.run, container, volume, aliases, session, receipt)
+            cleanup_errors = registry.cleanup(receipt)
             try:
                 if receipt.get('imageIds'):
                     receipt['finalImageIds'] = candidate_images(command.run, revision, tag)

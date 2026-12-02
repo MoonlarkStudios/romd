@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
-using Romd.Persistence.MetadataProviders;
 
 namespace Romd.Persistence.Migrations;
 
@@ -400,7 +399,7 @@ public sealed class TitleIdentityFingerprints : Migration
 
         migrationBuilder.Sql(string.Join('\n', Triggers.Select(trigger => trigger.Create)));
 
-        migrationBuilder.Sql(TitleIdentityFingerprintPrivileges.ApplySql);
+        migrationBuilder.Sql(ShippedGrantsSql);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
@@ -478,4 +477,42 @@ public sealed class TitleIdentityFingerprints : Migration
     private static (string, string) Trigger(string table, string name, string definition) => (
         $"CREATE TRIGGER title_identity_{name} {definition};",
         $"DROP TRIGGER title_identity_{name} ON romd.\"{table}\";");
+
+    // A frozen copy of the grants this migration applies. Worker startup applies the current
+    // TitleIdentityFingerprintPrivileges policy after migrating, so that policy can change without this migration.
+    private const string ShippedGrantsSql = """
+        DO $fingerprint_grants$
+        DECLARE grantee text;
+        BEGIN
+          FOR grantee IN
+            SELECT 'PUBLIC'
+            UNION ALL
+            SELECT quote_ident(rolname) FROM pg_roles WHERE rolname IN ('romd_admin', 'romd_consumer', 'romd_worker')
+          LOOP
+            EXECUTE format('REVOKE ALL ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
+              romd."FreshTitleIdentityFingerprints" FROM %s', grantee);
+            EXECUTE format('REVOKE ALL ("TitleId", "PolicyVersion", "Fingerprint", "HasDatMatches")
+              ON romd."TitleIdentityFingerprints", romd."FreshTitleIdentityFingerprints" FROM %s', grantee);
+            EXECUTE format('REVOKE ALL ("TitleId", "WriterXid") ON romd."TitleIdentityFingerprintInvalidations" FROM %s', grantee);
+            EXECUTE format('REVOKE ALL ON FUNCTION romd.title_identity_try_lock_refresh() FROM %s', grantee);
+            IF grantee <> 'PUBLIC' THEN
+              EXECUTE format('GRANT SELECT ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
+                romd."FreshTitleIdentityFingerprints" TO %s', grantee);
+            END IF;
+          END LOOP;
+
+          IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_admin') THEN
+            GRANT INSERT ("TitleId") ON romd."TitleIdentityFingerprints" TO romd_admin;
+            GRANT INSERT ON romd."TitleIdentityFingerprintInvalidations" TO romd_admin;
+          END IF;
+
+          IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_worker') THEN
+            GRANT INSERT ("TitleId"), UPDATE ("PolicyVersion", "Fingerprint", "HasDatMatches")
+              ON romd."TitleIdentityFingerprints" TO romd_worker;
+            GRANT INSERT, DELETE ON romd."TitleIdentityFingerprintInvalidations" TO romd_worker;
+            GRANT EXECUTE ON FUNCTION romd.title_identity_try_lock_refresh() TO romd_worker;
+          END IF;
+        END
+        $fingerprint_grants$;
+        """;
 }
