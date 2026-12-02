@@ -249,7 +249,7 @@ public sealed class LooseCdChdImportFixture : IntegrationTestFixture
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
-        builder.UseSetting("Romd:Native:LibchdrDirectory", NativeTestBuilds.LibchdrDirectory);
+        builder.UseSetting("Romd:Native:LibchdrDirectory", NativeHostTestBuilds.LibchdrDirectory);
         builder.UseSetting("Romd:Native:ChdmanDirectory", NativeTestBuilds.ChdmanDirectory);
         builder.ConfigureTestServices(services =>
         {
