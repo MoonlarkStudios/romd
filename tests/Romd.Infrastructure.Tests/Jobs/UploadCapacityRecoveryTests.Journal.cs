@@ -166,7 +166,7 @@ public sealed partial class UploadCapacityRecoveryTests
         string root = Directory.CreateDirectory(Path.Combine(_root, "originals")).FullName;
         string source = Path.Combine(root, "a.rom");
         File.Move(Path.Combine(Workspace(job), "a.rom"), source);
-        _clock.Advance(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
+        _clock.SetUtcNow(TimeProvider.System.GetUtcNow() + SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
         var identity = PathImportFiles.ReadCacheIdentity(source, _clock);
         if (new DriveInfo(root).DriveFormat is "apfs" or "ext4")
             identity.ShouldNotBeNull();
