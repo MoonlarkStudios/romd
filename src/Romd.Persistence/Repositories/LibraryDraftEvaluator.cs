@@ -97,16 +97,22 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         if (limit is < 1 or > 100)
             return FieldErrors.Validation("Libraries.InvalidLimit", "Use a limit between 1 and 100.", "limit");
 
-        var claim = await libraries.ClaimMaterializationRevisionAsync(libraryId, ct);
-        if (claim.IsError)
-            return claim.Errors;
+        Guid? claimedRevision = null;
+        if (cursor is null)
+        {
+            var claim = await libraries.ClaimMaterializationRevisionAsync(libraryId, ct);
+            if (claim.IsError)
+                return claim.Errors;
+            claimedRevision = claim.Value;
+        }
 
         await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
         var library = await libraries.GetByIdAsync(libraryId, ct);
         if (library is null)
             return LibraryErrors.NotFound();
-        if (library.MaterializationRevision != claim.Value)
+        if (claimedRevision is { } revision && library.MaterializationRevision != revision)
             return LibraryErrors.MaterializationInputsChanging();
+        // A continuation uses the revision claimed by its first page. It only reads this snapshot.
         string fingerprint = KeysetCursor.Fingerprint("admin.library.configuration.preview", libraryId, library.MaterializationRevision, configuration, view, search?.Trim().ToLowerInvariant(), "id:asc");
         var decoded = KeysetCursor.Decode<IntegerPosition>(cursor, fingerprint, p => p.IsValid);
         if (decoded.IsError)
