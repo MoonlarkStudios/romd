@@ -100,7 +100,8 @@ it('holds the dialog open and refreshes impact after a stale review', async () =
 it('shows the server reason and refreshes impact when apply finds the source busy', async () => {
   const user = userEvent.setup();
   const close = vi.fn();
-  const detail = 'Another catalog change is in progress. Wait for it to finish, then review again.';
+  const detail =
+    'Another operation is using this source or its catalog data. Wait for it to finish, then review again.';
   vi.mocked(previewSourceLifecycle)
     .mockResolvedValueOnce({
       data: impact,

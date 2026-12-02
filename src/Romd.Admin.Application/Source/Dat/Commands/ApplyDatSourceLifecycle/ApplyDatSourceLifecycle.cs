@@ -40,9 +40,9 @@ public sealed class ApplyDatSourceLifecycleCommandHandler(IDatRepository dats, I
             // Include exact-document initial imports before taking their shared source/topology fences.
             foreach (var catalog in await source.ReadRelatedCatalogIdsAsync(dat.DatSourceId, token))
                 if (!await source.TryLockCatalogAsync(catalog, token))
-                    return DatSourceLifecycleIntent.Busy();
+                    return DatSourceLifecycleIntent.CatalogChangeBusy();
             if (!await source.TryLockSourceAsync(dat.DatSourceId, token))
-                return DatSourceLifecycleIntent.Busy();
+                return DatSourceLifecycleIntent.CatalogChangeBusy();
             await dats.AcquireMutationWriteLockAsync(command.DatId, token);
             dat = await dats.GetByIdAsync(command.DatId, token);
             if (dat is null)
