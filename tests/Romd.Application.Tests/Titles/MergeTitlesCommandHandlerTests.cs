@@ -52,7 +52,7 @@ public sealed partial class MergeTitlesCommandHandlerTests
         assignments.GetSourceEntryIdsByTitleAsync(101, Arg.Any<CancellationToken>()).Returns([41, 42]);
         titlesMerge.TryApplyMergeStagedAsync(target, source, null, Arg.Any<CancellationToken>()).Returns(true);
         unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(transaction);
-        projection.RebuildPlatformAsync(7, Arg.Any<CancellationToken>()).Returns(true);
+        projection.RebuildPlatformForRequestAsync(7, Arg.Any<CancellationToken>()).Returns(true);
         assignments
             .When(store => store.UpsertAssignmentsAsync(
                 Arg.Any<IReadOnlyList<TitleSourceAssignment>>(), Arg.Any<CancellationToken>()))
@@ -97,7 +97,7 @@ public sealed partial class MergeTitlesCommandHandlerTests
         await titlesMerge.Received(1).DeleteAbsorbedSourceAsync(101, Arg.Any<CancellationToken>());
         await transaction.Received(1).CommitAsync(Arg.Any<CancellationToken>());
         operationOrder.ShouldBe(["assignment", "flush", "move-references", "delete-source", "schedule", "flush", "commit"]);
-        await projection.Received(1).RebuildPlatformAsync(7, Arg.Any<CancellationToken>());
+        await projection.Received(1).RebuildPlatformForRequestAsync(7, Arg.Any<CancellationToken>());
         await libraries.Received(1).FlagForRematerializationByPlatformAsync(7, Arg.Any<CancellationToken>());
     }
 
@@ -128,7 +128,7 @@ public sealed partial class MergeTitlesCommandHandlerTests
         assignments.GetSourceEntryIdsByTitleAsync(101, Arg.Any<CancellationToken>()).Returns([41]);
         titlesMerge.TryApplyMergeStagedAsync(target, source, null, Arg.Any<CancellationToken>()).Returns(true);
         unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(transaction);
-        projection.RebuildPlatformAsync(7, Arg.Any<CancellationToken>())
+        projection.RebuildPlatformForRequestAsync(7, Arg.Any<CancellationToken>())
             .Returns<Task<bool>>(_ => throw new InvalidOperationException("rebuild interrupted"));
 
         var handler = new MergeTitlesCommandHandler(TestSystemCatalog.Create(),
@@ -181,7 +181,7 @@ public sealed partial class MergeTitlesCommandHandlerTests
             writerCommittedAfter ? Detail(Guid.NewGuid(), "Later writer") : Detail(merged, "Regrouped"));
         assignments.GetSourceEntryIdsByTitleAsync(101, Arg.Any<CancellationToken>()).Returns([41]);
         unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(Substitute.For<ITransaction>());
-        projection.RebuildPlatformAsync(7, Arg.Any<CancellationToken>()).Returns(true);
+        projection.RebuildPlatformForRequestAsync(7, Arg.Any<CancellationToken>()).Returns(true);
         var merge = Substitute.For<ITitleMergeStore>();
         merge.TryApplyMergeStagedAsync(Arg.Any<Title>(), Arg.Any<Title>(), null, Arg.Any<CancellationToken>()).Returns(true);
         var handler = new MergeTitlesCommandHandler(TestSystemCatalog.Create(),

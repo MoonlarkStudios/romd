@@ -157,6 +157,42 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     }
 
     [Fact]
+    public async Task AssignPlatform_RebuildFenceHeld_CommitsRoutingAndLeavesRecoveryPending()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await SeedCatalogMutationGraphAsync(database.Context, routed: false);
+        var repository = new DatRepository(database.Context, TimeProvider.System);
+        var handler = new AssignPlatformCommandHandler(
+            repository,
+            new TitleDerivationService(database.Context, new TitleMatcher(new TitleRepository(database.Context),
+                clock: TimeProvider.System), new EfUnitOfWork(database.Context)),
+            new PlatformRepository(database.Context),
+            Substitute.For<IBiosGrouper>(),
+            database.UnitOfWork,
+            new LibraryRepository(database.Context),
+            RealProjection(database),
+            NullLogger<AssignPlatformCommandHandler>.Instance,
+            new SourceLifecycleStore(database.Context));
+
+        await using (var blocker = database.CreateReadContext())
+        {
+            await using var transaction = await blocker.Database.BeginTransactionAsync();
+            await CatalogTopologyFence.AcquireAsync(blocker, default);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(22));
+            var result = await handler.HandleAsync(AssignPlatformCommand.Create(7, 10).Value, deadline.Token);
+
+            deadline.IsCancellationRequested.ShouldBeFalse();
+            result.IsError.ShouldBeFalse();
+            await using var read = database.CreateReadContext();
+            (await read.DatFiles.SingleAsync(row => row.Id == 7)).PlatformId.ShouldBe(10);
+            (await read.SourceEntries.SingleAsync(row => row.Id == 30)).PlatformId.ShouldBe(10);
+            await AssertCatalogEffectsAsync(read, rolledBack: false);
+        }
+
+        await AssertRecoveryConvergesAsync(database);
+    }
+
+    [Fact]
     public async Task AssignPlatform_TransactionDisposalFailsAfterCommit_StillReportsDurableSuccess()
     {
         await using var database = await TestDatabase.CreateAsync();
@@ -661,6 +697,9 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     private sealed class ThrowingRebuildCatalogProjection(ICatalogProjectionService inner)
         : ICatalogProjectionService
     {
+        public Task<bool> RebuildPlatformForRequestAsync(int platformId, CancellationToken cancellationToken = default) =>
+            RebuildPlatformAsync(platformId, cancellationToken);
+
         public Task<bool> RebuildPlatformAsync(int platformId, CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException("rebuild interrupted");
 

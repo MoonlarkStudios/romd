@@ -28,7 +28,7 @@ public sealed class MoveGameCommandHandlerTests
     public MoveGameCommandHandlerTests()
     {
         _unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(_transaction);
-        _catalogProjection.RebuildPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
+        _catalogProjection.RebuildPlatformForRequestAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
         _titleLock.LockAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
         _titleReader.GetSummaryAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(call => Summary(call.Arg<int>(), 7, "Existing title"));
@@ -57,7 +57,7 @@ public sealed class MoveGameCommandHandlerTests
 
         observed.ShouldBeSameAs(primary);
         await _transaction.Received(1).DisposeAsync();
-        await _catalogProjection.DidNotReceiveWithAnyArgs().RebuildPlatformAsync(default, default);
+        await _catalogProjection.DidNotReceiveWithAnyArgs().RebuildPlatformForRequestAsync(default, default);
         await _transaction.Received(commit ? 1 : 0).CommitAsync(Arg.Any<CancellationToken>());
     }
 
@@ -136,7 +136,7 @@ public sealed class MoveGameCommandHandlerTests
             Arg.Any<CancellationToken>());
         await _transaction.Received(1).CommitAsync(Arg.Any<CancellationToken>());
         operationOrder.ShouldBe(["assignment", "flush", "orphan-read", "commit"]);
-        await _catalogProjection.Received(1).RebuildPlatformAsync(7, Arg.Any<CancellationToken>());
+        await _catalogProjection.Received(1).RebuildPlatformForRequestAsync(7, Arg.Any<CancellationToken>());
         await _libraryRepository.Received(1)
             .FlagForRematerializationByPlatformAsync(7, Arg.Any<CancellationToken>());
     }
@@ -275,7 +275,7 @@ public sealed class MoveGameCommandHandlerTests
             Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
         await _titleCreation.DidNotReceive().AddStagedAsync(Arg.Any<Title>(), Arg.Any<CancellationToken>());
         await _orphanCleanup.DidNotReceive().DeleteOrRetainAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
-        await _catalogProjection.DidNotReceive().RebuildPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await _catalogProjection.DidNotReceive().RebuildPlatformForRequestAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
         await _libraryRepository.DidNotReceive()
             .FlagForRematerializationByPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
@@ -300,7 +300,7 @@ public sealed class MoveGameCommandHandlerTests
             .Returns(new TitleSourceAssignmentContext(41, 7, 101));
         _titleReader.GetSummaryAsync(202, Arg.Any<CancellationToken>()).Returns(Summary(202, 7, "Target"));
         _orphanCleanup.HasSourceEntriesAsync(101, Arg.Any<CancellationToken>()).Returns(true);
-        _catalogProjection.RebuildPlatformAsync(7, Arg.Any<CancellationToken>())
+        _catalogProjection.RebuildPlatformForRequestAsync(7, Arg.Any<CancellationToken>())
             .Returns<Task<bool>>(_ => throw new InvalidOperationException("rebuild interrupted"));
 
         var result = await CreateHandler().HandleAsync(new MoveGameCommand(101, 41, 202, null));

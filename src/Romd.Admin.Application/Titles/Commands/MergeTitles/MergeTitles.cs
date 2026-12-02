@@ -264,7 +264,7 @@ public sealed class MergeTitlesCommandHandler : ICommandHandler<MergeTitlesComma
     {
         try
         {
-            return await _catalogProjection.RebuildPlatformAsync(platformId, ct);
+            return await _catalogProjection.RebuildPlatformForRequestAsync(platformId, ct);
         }
         catch (Exception ex)
         {

@@ -246,7 +246,7 @@ public sealed class AssignPlatformCommandHandler : ICommandHandler<AssignPlatfor
     {
         try
         {
-            await _catalogProjection.RebuildPlatformAsync(platformId, ct);
+            await _catalogProjection.RebuildPlatformForRequestAsync(platformId, ct);
         }
         catch (Exception ex)
         {
