@@ -76,6 +76,26 @@
       "required_ci": true
     },
     {
+      "id": "persistence.shipped-migrations",
+      "groups": [
+        "backend"
+      ],
+      "cwd": ".",
+      "prerequisites": [
+        "Release tags (full-history checkout)"
+      ],
+      "local": [
+        "python3",
+        "scripts/validation/shipped_migrations.py"
+      ],
+      "ci": [
+        "python3",
+        "scripts/validation/shipped_migrations.py"
+      ],
+      "ci_job": "backend",
+      "required_ci": true
+    },
+    {
       "id": "reference.catalog",
       "groups": [
         "backend"
