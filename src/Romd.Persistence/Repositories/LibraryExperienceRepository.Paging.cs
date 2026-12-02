@@ -30,16 +30,15 @@ public sealed partial class LibraryExperienceRepository
 
     public async Task<ErrorOr<Page<LibraryPreviewTitle>>> GetPreviewPageAsync(int libraryId, int? collectionId, string? cursor, int limit, CancellationToken ct)
     {
-        var claim = await LibraryMaterializationClaim.GetRevisionAsync(context, libraryId, ct);
-        if (claim.IsError)
-            return claim.FirstError.Type == ErrorType.Conflict
-                ? Error.Validation(claim.FirstError.Code, claim.FirstError.Description)
-                : claim.FirstError;
+        var revision = await context.Libraries.Where(l => l.Id == libraryId)
+            .Select(l => (Guid?)l.MaterializationRevision).SingleOrDefaultAsync(ct);
+        if (revision is null)
+            return LibraryErrors.NotFound();
         if (collectionId.HasValue && !await context.Collections.AnyAsync(c => c.Id == collectionId, ct))
             return CollectionErrors.NotFound();
         if (limit is < 1 or > 100)
             return InvalidLimit();
-        string fingerprint = KeysetCursor.Fingerprint("admin.library.preview", libraryId, collectionId, claim.Value, "sortOrder,titleId:asc");
+        string fingerprint = KeysetCursor.Fingerprint("admin.library.preview", libraryId, collectionId, revision.Value, "sortOrder,titleId:asc");
         var decoded = KeysetCursor.Decode<PreviewPosition>(cursor, fingerprint, p => p.Id > 0);
         if (decoded.IsError)
             return InvalidCursor();

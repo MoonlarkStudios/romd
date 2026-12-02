@@ -137,7 +137,7 @@ public sealed class TrackingLibraryInvalidationTests : IDisposable
     }
 
     [Fact]
-    public async Task ClaimMaterializationRevision_SkippedAdditiveWriterMustCommitBeforeClaim()
+    public async Task ClaimMaterializationRevision_SkippedAdditiveWriterBlocksOnlyMatchingScopes()
     {
         await using var writer = database.CreateContext();
         await using var reader = database.CreateContext();
@@ -145,14 +145,19 @@ public sealed class TrackingLibraryInvalidationTests : IDisposable
         var writerLibraries = new LibraryRepository(writer);
         var readerLibraries = new LibraryRepository(reader);
         await writerLibraries.MarkUpdatesAvailableByPlatformAsync(1);
+        await writerLibraries.MarkUpdatesAvailableByPlatformAsync(2);
         var pending = (await readerLibraries.GetByIdAsync(1))!.MaterializationRevision;
+        var disjoint = (await readerLibraries.GetByIdAsync(4))!.MaterializationRevision;
 
         await using (var transaction = await writer.Database.BeginTransactionAsync())
         {
             await writerLibraries.MarkUpdatesAvailableByPlatformAsync(1);
-            bool busy = await reader.Database.SqlQuery<bool>(
-                $"""SELECT "Busy" AS "Value" FROM romd.claim_library_materialization_revision({1})""").SingleAsync();
-            busy.ShouldBeTrue();
+            (await IsClaimBusyAsync(reader, 1)).ShouldBeTrue();
+            (await IsClaimBusyAsync(reader, 2)).ShouldBeTrue("An all-platform library includes the writer's platform.");
+            (await IsClaimBusyAsync(reader, 3)).ShouldBeTrue("A handpicked library ignores its configured platform filter.");
+            (await readerLibraries.ClaimMaterializationRevisionAsync(4, default)).Value.ShouldBe(disjoint);
+            (await reader.Libraries.AsNoTracking().SingleAsync(library => library.Id == 4))
+                .HasUnclaimedMaterializationUpdates.ShouldBeFalse();
             (await reader.Libraries.AsNoTracking().SingleAsync(library => library.Id == 1))
                 .HasUnclaimedMaterializationUpdates.ShouldBeTrue();
             await transaction.CommitAsync();
@@ -162,6 +167,51 @@ public sealed class TrackingLibraryInvalidationTests : IDisposable
         (await reader.Libraries.AsNoTracking().SingleAsync(library => library.Id == 1))
             .HasUnclaimedMaterializationUpdates.ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task ClaimMaterializationRevision_ConfigurationExpandsWhileWriterHasNoTargets_WaitsForNewInput()
+    {
+        await using var writer = database.CreateContext();
+        await using var reader = database.CreateContext();
+        await SeedAsync(writer);
+        await writer.Libraries.Where(library => library.Id != 1).ExecuteDeleteAsync();
+        var writerLibraries = new LibraryRepository(writer);
+        var readerLibraries = new LibraryRepository(reader);
+        var original = (await readerLibraries.GetByIdAsync(1))!;
+
+        await using var transaction = await writer.Database.BeginTransactionAsync();
+        writer.Titles.Add(new TitleEntity
+        {
+            Id = 9,
+            Name = "Pending title",
+            NormalizedName = "pending title",
+            PlatformId = 2,
+            EnrichmentStatus = "None",
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+        await writer.SaveChangesAsync();
+        await writerLibraries.MarkUpdatesAvailableByPlatformAsync(2);
+        (await writerLibraries.GetByIdAsync(1))!.MaterializationRevision.ShouldBe(original.MaterializationRevision);
+        (await IsClaimBusyAsync(reader, 1)).ShouldBeFalse("The open writer currently has no eligible library.");
+
+        var expanded = original.Configuration with { AllowedPlatformIds = [1, 2] };
+        original.UpdateConfiguration(original.Name, expanded, DateTimeOffset.UtcNow);
+        await readerLibraries.UpdateStagedAsync(original);
+        await reader.SaveChangesAsync();
+        var clean = await reader.Libraries.AsNoTracking().SingleAsync(library => library.Id == 1);
+        clean.HasUnclaimedMaterializationUpdates.ShouldBeFalse();
+        (await IsClaimBusyAsync(reader, 1)).ShouldBeTrue(
+            "The expanded policy includes an open writer even when the current revision has no pending batch.");
+        (await reader.Titles.AnyAsync(title => title.Id == 9)).ShouldBeFalse();
+
+        await transaction.CommitAsync();
+        (await readerLibraries.ClaimMaterializationRevisionAsync(1, default)).Value.ShouldBe(clean.MaterializationRevision);
+        (await reader.Titles.AnyAsync(title => title.Id == 9)).ShouldBeTrue();
+    }
+
+    private static Task<bool> IsClaimBusyAsync(RomdDbContext db, int libraryId) =>
+        db.Database.SqlQuery<bool>(
+            $"""SELECT "Busy" AS "Value" FROM romd.claim_library_materialization_revision({libraryId})""").SingleAsync();
 
     [Fact]
     public async Task Track_InCallerTransaction_RollbackRestoresMembershipFlagsAndJobs()
@@ -286,6 +336,11 @@ public sealed class TrackingLibraryInvalidationTests : IDisposable
         var pendingToken = (await libraries.ClaimMaterializationRevisionAsync(1, default)).Value;
         // A concurrent upload must reject the old snapshot rather than falsely publish it.
         await libraries.MarkUpdatesAvailableByPlatformAsync(1);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            (await libraries.FlagReviewedPublicationAsync(1, pendingToken, default)).ShouldBeFalse();
+            await transaction.CommitAsync();
+        }
         (await libraries.PublishProjectionAsync(db,
             1, new MaterializedLibraryProjection([], []), 0, pendingToken)).ShouldBeFalse();
         (await libraries.GetByIdAsync(1))!.NeedsRefresh.ShouldBeTrue();

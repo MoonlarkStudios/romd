@@ -10,6 +10,7 @@ using Romd.Admin.Application.Catalog;
 using Romd.Application.Common.Ids;
 using Romd.Domain.Catalog;
 using Romd.Domain.Hashing;
+using Romd.Domain.Libraries;
 using Romd.Domain.Source.Dat;
 using Romd.Hosting.IntegrationTests.Infrastructure;
 using Romd.Hosting.IntegrationTests.Hosting;
@@ -332,6 +333,53 @@ public sealed class S6WorkspaceResourceContractTests(IntegrationTestFixture fixt
         using var response = await client.GetAsync($"/api/libraries/{IdCoder.Encode(int.MaxValue)}/{relationship}");
 
         using var problem = await ProblemEnvelope.ReadAsync(response, 404, "Libraries.NotFound");
+    }
+
+    [Fact]
+    public async Task LibraryPreview_PendingAdditiveUpdates_ReadsPublicationWithoutClaiming()
+    {
+        int libraryId = 0;
+        string titleId = "";
+        Guid revision = Guid.NewGuid();
+        await InDatabaseAsync(async db =>
+        {
+            var library = new LibraryEntity
+            {
+                Name = $"S6 Published Preview {Guid.NewGuid():N}",
+                CreatedAt = DateTimeOffset.UtcNow,
+                LastMaterializedAt = DateTimeOffset.UtcNow,
+                MaterializationRevision = revision,
+                HasUnclaimedMaterializationUpdates = true
+            };
+            var title = NewTitle(await db.Platforms.OrderBy(system => system.Id).Select(system => system.Id).FirstAsync());
+            db.Libraries.Add(library);
+            db.Titles.Add(title);
+            await db.SaveChangesAsync();
+            libraryId = library.Id;
+            titleId = IdCoder.Encode(title.Id);
+            db.MaterializedLibraryTitles.Add(new MaterializedLibraryTitleEntity
+            {
+                LibraryId = library.Id,
+                TitleId = title.Id,
+                PlatformId = title.PlatformId,
+                IsOwned = true,
+                IsVisible = true,
+                Availability = LibraryTitleAvailability.Playable.ToString()
+            });
+            await db.SaveChangesAsync();
+        });
+
+        using var client = fixture.CreateAuthenticatedClient();
+        using var page = await ReadPageAsync(client, $"/api/libraries/{IdCoder.Encode(libraryId)}/preview?limit=1");
+        AssertPage(page.RootElement, 1);
+        page.RootElement.GetProperty("items").EnumerateArray().Single().GetProperty("id").GetString().ShouldBe(titleId);
+
+        await InDatabaseAsync(async db =>
+        {
+            var current = await db.Libraries.SingleAsync(library => library.Id == libraryId);
+            current.MaterializationRevision.ShouldBe(revision);
+            current.HasUnclaimedMaterializationUpdates.ShouldBeTrue();
+        });
     }
 
     [Theory]
