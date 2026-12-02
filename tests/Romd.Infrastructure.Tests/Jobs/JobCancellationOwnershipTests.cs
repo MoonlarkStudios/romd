@@ -316,14 +316,6 @@ public sealed class JobCancellationOwnershipTests
         var copyIssue = new JobError("originals", "Unrelated copy issue", Now.AddSeconds(-20));
         if (phase == UploadPhase.Copying)
             job.RecordCopyIssues([copyIssue]);
-        else
-            job.BeginExtraction([copyIssue]);
-        if (phase == UploadPhase.Classifying)
-        {
-            job.BeginClassification();
-            // Includes the cached member and other files with no durable outcomes yet.
-            job.SetDiscoveredFiles(dats: 1, roms: discovered);
-        }
 
         await using var db = database.CreateContext();
         var row = UploadJobEntity.FromDomain(job);
@@ -337,8 +329,24 @@ public sealed class JobCancellationOwnershipTests
         using (JobExecutionFenceScope.Enter(job.Id, SeedFence, clock))
         await using (var transaction = await new EfUnitOfWork(writer).BeginTransactionAsync())
         {
-            await new JobItemRepository(writer).AddStagedAsync(cached);
+            await new JobItemRepository(writer).AddRangeStagedAsync([cached]);
             await transaction.CommitAsync();
+        }
+
+        if (phase != UploadPhase.Copying)
+        {
+            job.BeginExtraction([copyIssue]);
+            if (phase == UploadPhase.Classifying)
+            {
+                job.BeginClassification();
+                // Includes the cached member and other files with no durable outcomes yet.
+                job.SetDiscoveredFiles(dats: 1, roms: discovered);
+            }
+
+            await using var checkpoint = database.CreateContext();
+            var repository = new UploadJobRepository(checkpoint, clock);
+            var claims = new ClaimedJobRepository<UploadJob, UploadJobRepository>(repository, checkpoint, clock, new());
+            (await claims.TryUpdateClaimedAsync(job, SeedFence)).ShouldBeTrue();
         }
 
         (await Handler(db, clock, Substitute.For<IJobDeliveryCancellation>()).HandleAsync(new(job.Id))).IsError.ShouldBeFalse();
