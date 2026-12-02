@@ -181,7 +181,9 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         var probes = needingProof.Select(candidate => candidate.TrackingProbe(current[liveById[candidate.RomId]]))
             .OfType<ImportSourceTrackingProbe>().DistinctBy(probe => probe.Source.AbsolutePath).ToArray();
         var coverage = await index.ReadLooseTrackingCoverageStagedAsync(probes, ct);
-        var priorRoms = needingProof.Where(candidate => !coverage.ContainsKey(candidate.SourcePath))
+        // The latest ordinary receipt may cover additional titles after the stored evidence reaches its cap.
+        var priorRoms = needingProof.Where(candidate => !coverage.TryGetValue(candidate.SourcePath, out var covered) ||
+                !current[liveById[candidate.RomId]].All(covered.Contains))
             .Select(candidate => candidate.PriorRom).OfType<ImportSourcePriorRom>().Distinct().ToArray();
         var prior = await index.ReadPriorTrackedTitlesStagedAsync(priorRoms, ct);
         var reusable = new List<DeferredMember>();
@@ -195,9 +197,15 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
             }
             else if (titles.Count == 0)
                 reusable.Add(candidate);
-            else if (coverage.TryGetValue(candidate.SourcePath, out var covered) ||
-                candidate.PriorRom is { } history && prior.TryGetValue(history, out covered))
+            else
             {
+                coverage.TryGetValue(candidate.SourcePath, out var stored);
+                var covered = stored;
+                if (candidate.PriorRom is { } history && prior.TryGetValue(history, out var audited))
+                    covered = stored is null ? audited : titles.Where(title => stored.Contains(title) || audited.Contains(title)).ToHashSet();
+                if (covered is null)
+                    continue;
+
                 if (titles.All(covered.Contains))
                     reusable.Add(candidate);
                 else if (covered.Count > 0)
