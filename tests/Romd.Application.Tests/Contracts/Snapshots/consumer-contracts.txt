@@ -362,6 +362,7 @@ Romd.Contracts.Consumer.Releases.ConsumerRelease
   IsComplete: bool [required]
   Languages: IReadOnlyList<string> [required]
   Name: string [required]
+  OriginalRom: ConsumerReleaseRom?
   Regions: IReadOnlyList<string> [required]
   Revision: string?
   SizeBytes: ByteCount [required]
@@ -411,6 +412,11 @@ Romd.Contracts.Consumer.Releases.ConsumerReleaseManifestItem
   Role: string [required]
   Sha256: string?
   SizeBytes: ByteCount [required]
+
+Romd.Contracts.Consumer.Releases.ConsumerReleaseRom
+  FileExtension: string
+  Sha1: string
+  SizeBytes: ByteCount
 
 Romd.Contracts.Consumer.Releases.ConsumerReleaseRuntime
   ContentType: string [required]

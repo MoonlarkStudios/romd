@@ -270,6 +270,7 @@ export type ConsumerRelease = {
     languages: Array<string>;
     sizeBytes: ByteCount;
     isComplete: boolean;
+    originalRom?: null | ConsumerReleaseRom;
 };
 
 export type ConsumerReleaseAccess = {
@@ -326,6 +327,12 @@ export type ConsumerReleasePreference = {
     preferredRegionKeys: Array<string>;
     preferredLanguageKeys: Array<string>;
     revisionStrategy: string;
+};
+
+export type ConsumerReleaseRom = {
+    sha1: string;
+    sizeBytes: ByteCount;
+    fileExtension: string;
 };
 
 export type ConsumerReleaseRuntime = {

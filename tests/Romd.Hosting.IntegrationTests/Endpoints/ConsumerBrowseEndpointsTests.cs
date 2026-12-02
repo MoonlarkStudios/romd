@@ -13,6 +13,7 @@ using Romd.Application.Common.Ids;
 using Romd.Contracts.Common.Models;
 using Romd.Contracts.Consumer.Account;
 using Romd.Contracts.Consumer.Browse;
+using Romd.Contracts.Consumer.Releases;
 using Romd.Domain.Hashing;
 using Romd.Domain.Catalog;
 using Romd.Domain.Identity;
@@ -303,6 +304,9 @@ public sealed class ConsumerBrowseEndpointsTests
         partialResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
         partialBody.ShouldNotBeNull();
         partialBody.Items.Select(item => item.Name).ShouldBe(["Partial Quest"]);
+        var partialTitle = await client.GetFromJsonAsync<ConsumerTitleDetail>($"/api/titles/{partialBody.Items.Single().Id}");
+        partialTitle.ShouldNotBeNull();
+        partialTitle.Releases.Items.ShouldHaveSingleItem().OriginalRom.ShouldBeNull();
 
         using var localPayloadBody = await ProblemEnvelope.ReadAsync(localPayloadResponse, 400, "Request.InvalidParameter");
         localPayloadBody.RootElement.GetProperty("errors").EnumerateObject().Select(field => field.Name).ShouldBe(["localPayload"]);
@@ -363,6 +367,13 @@ public sealed class ConsumerBrowseEndpointsTests
         release.Name.ShouldBe("Chrono Trigger (USA)");
         release.SizeBytes.ShouldBe((ByteCount)1);
         release.IsComplete.ShouldBeTrue();
+        release.OriginalRom.ShouldNotBeNull();
+        release.OriginalRom.Sha1.ShouldBe(NewSha1(1).ToString());
+        release.OriginalRom.SizeBytes.ShouldBe((ByteCount)1);
+        release.OriginalRom.FileExtension.ShouldBe(".sfc");
+        var releases = await client.GetFromJsonAsync<CommonModels.Page<ConsumerRelease>>($"/api/titles/{body.Id}/releases");
+        releases.ShouldNotBeNull();
+        releases.Items.ShouldHaveSingleItem().OriginalRom.ShouldBe(release.OriginalRom);
         body.DefaultReleaseId.ShouldBe(IdCoder.Encode(seed.ChronoReleaseId));
         body.Releases.Items.ShouldNotContain(item => item.Id == IdCoder.Encode(seed.NonExposedReleaseId));
 
@@ -373,6 +384,7 @@ public sealed class ConsumerBrowseEndpointsTests
         json.ShouldNotContain("provenance", Case.Insensitive);
         json.ShouldNotContain("curation", Case.Insensitive);
         json.ShouldNotContain("materialization", Case.Insensitive);
+        json.ShouldNotContain("contentGrant", Case.Insensitive);
     }
 
     [Fact]

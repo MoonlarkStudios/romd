@@ -1,8 +1,8 @@
-using Romd.Domain.Catalog;
 using Microsoft.EntityFrameworkCore;
 using Romd.Application.Common.Pagination;
 using Romd.Consumer.Application.Browse.ReadModels;
 using Romd.Consumer.Application.Libraries;
+using Romd.Domain.Catalog;
 
 namespace Romd.Persistence.Repositories;
 
@@ -61,6 +61,19 @@ public sealed partial class ConsumerBrowseRepository
         var ids = releaseIds.Take(limit).ToArray();
         var candidates = await ConsumerReleaseProjection.LoadByTitleIdsAsync(context, libraryId, [titleId], ct, ids);
         var items = candidates.GetValueOrDefault(titleId, []).Select(item => item.Release).OrderBy(item => item.Id).ToArray();
+        var completeIds = items.Where(item => item.IsComplete).Select(item => item.Id).ToArray();
+        if (completeIds.Length > 0)
+        {
+            // Read catalog identity for this page. The manifest resolves live delivery authorization.
+            var files = context.CatalogReleaseFiles.AsNoTracking();
+            var roms = await files
+                .Where(file => completeIds.Contains(file.CatalogReleaseId) && !file.IsDisk && file.Size > 0 && file.Sha1 != null
+                    && !files.Any(other => other.CatalogReleaseId == file.CatalogReleaseId && other.Id != file.Id))
+                .Select(file => new { file.CatalogReleaseId, file.Name, file.Size, Sha1 = file.Sha1!.Value })
+                .ToDictionaryAsync(file => file.CatalogReleaseId,
+                    file => new ConsumerReleaseRomData(file.Sha1, file.Size, Path.GetExtension(file.Name.Trim().Replace('\\', '/'))), ct);
+            items = items.Select(item => item with { OriginalRom = roms.GetValueOrDefault(item.Id) }).ToArray();
+        }
         return new ConsumerLibraryProjectionResult<PagedList<ConsumerReleaseData>>.Found(new(items,
             more ? KeysetCursor.Encode(new IntegerPosition(ids[^1]), fingerprint) : null, more));
     }

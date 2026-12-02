@@ -75,6 +75,7 @@ public sealed class Int64ContractPolicyTests
             [Key<StoredFileRef>(nameof(StoredFileRef.SizeBytes))] = Bytes("A stored-file byte size has no JavaScript-safe bound."),
             [Key<StoredFileRef>(nameof(StoredFileRef.SizeOnDiskBytes))] = Bytes("A stored-file byte size has no JavaScript-safe bound."),
             [Key<ConsumerRelease>(nameof(ConsumerRelease.SizeBytes))] = Bytes("A release aggregate byte count has no JavaScript-safe bound."),
+            [Key<ConsumerReleaseRom>(nameof(ConsumerReleaseRom.SizeBytes))] = Bytes("Catalog ROM identity uses an exact byte count."),
             [Key<ConsumerReleaseRuntime>(nameof(ConsumerReleaseRuntime.MinimumInstallBytes))] = Bytes("An install aggregate byte count has no JavaScript-safe bound."),
             [Key<ConsumerDiscSetFile>(nameof(ConsumerDiscSetFile.SizeBytes))] = Bytes("A bound disc companion byte count must remain exact."),
             [Key<ConsumerDerivedPlaylist>(nameof(ConsumerDerivedPlaylist.SizeBytes))] = Bytes("Derived playlist byte counts use the same exact byte-count wire policy."),

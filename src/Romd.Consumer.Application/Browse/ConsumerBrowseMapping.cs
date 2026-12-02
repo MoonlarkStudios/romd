@@ -124,7 +124,10 @@ public static class ConsumerBrowseMapping
             Regions = item.Regions,
             Languages = item.Languages,
             SizeBytes = (ByteCount)item.SizeBytes,
-            IsComplete = item.IsComplete
+            IsComplete = item.IsComplete,
+            OriginalRom = item.OriginalRom is { } rom
+                ? new ConsumerReleaseRom(rom.Sha1.ToString(), (ByteCount)rom.SizeBytes, rom.FileExtension)
+                : null
         };
 
     public static ConsumerMediaRef ToContract(this ConsumerMediaData item) =>

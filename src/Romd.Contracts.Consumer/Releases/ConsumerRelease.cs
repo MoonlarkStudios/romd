@@ -11,4 +11,8 @@ public sealed record ConsumerRelease
     public required IReadOnlyList<string> Languages { get; init; }
     public required ByteCount SizeBytes { get; init; }
     public required bool IsComplete { get; init; }
+    public ConsumerReleaseRom? OriginalRom { get; init; }
 }
+
+/// <summary>Catalog identity for the sole ROM of a complete release.</summary>
+public sealed record ConsumerReleaseRom(string Sha1, ByteCount SizeBytes, string FileExtension);

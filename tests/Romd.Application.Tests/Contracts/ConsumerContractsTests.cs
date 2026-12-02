@@ -39,7 +39,7 @@ public class ConsumerContractsTests
         "SupportsRangeRequests"
     };
 
-    private static readonly HashSet<string> AllowedConsumerDeliveryProperties =
+    private static readonly HashSet<string> AllowedConsumerFileProperties =
     [
         // Explicit delivery markers and verification fields; administrative provenance stays forbidden.
         "ConsumerDiscSetFile.Provenance",
@@ -51,6 +51,8 @@ public class ConsumerContractsTests
         "ConsumerReleaseManifestFormat.Sha256",
         "ConsumerReleaseManifestFormat.Md5",
         "ConsumerReleaseManifestFormat.Sha1",
+        // Clients use this catalog checksum to select runtimes before requesting delivery.
+        "ConsumerReleaseRom.Sha1",
         "ConsumerPlatformBiosItem.Md5",
         "ConsumerPlatformBiosItem.Sha1",
         "ConsumerPlatformBiosItem.Sha256"
@@ -76,7 +78,7 @@ public class ConsumerContractsTests
             }))
             .SelectMany(candidate => ForbiddenConsumerPropertyTerms
                 .Where(term => candidate.NormalizedProperty.Contains(term, StringComparison.Ordinal))
-                .Where(_ => !AllowedConsumerDeliveryProperties.Contains(
+                .Where(_ => !AllowedConsumerFileProperties.Contains(
                     $"{candidate.Dto}.{candidate.Property}",
                     StringComparer.Ordinal))
                 .Select(term => $"{candidate.Dto}.{candidate.Property} matched forbidden term '{term}'"))
