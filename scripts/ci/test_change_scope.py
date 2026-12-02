@@ -59,6 +59,12 @@ class ChangeScopeTests(unittest.TestCase):
                 self.assertEqual(expected, required_scopes('pull_request', ['README.md', path]))
         self.assertEqual(BOTH | {'native'}, required_scopes('pull_request', ['deploy/README.md', 'native/libchdr/upstream']))
 
+    def test_ingress_template_changes_run_the_chd_ticket_download_drill(self):
+        for directory in ('ingress', 'examples/https', 'examples/cloudflare'):
+            path = f'deploy/{directory}/templates/default.conf.template'
+            with self.subTest(path=path):
+                self.assertEqual(BOTH, required_scopes('pull_request', [path]))
+
     def test_every_input_of_the_shared_native_build_selects_the_native_job(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text()
         inputs = re.search(r'git ls-files -s -- ([^)]+)\)', workflow)[1].split()

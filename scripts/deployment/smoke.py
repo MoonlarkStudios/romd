@@ -243,6 +243,10 @@ def main():
             token = sign_in(host, 'romd-admin-spa')
             status, _, me = request(host, '/api/me', token=token)
             assert status == 200, 'authenticated API failed'
+            status, _, body = request(host, '/api/download-tickets', token=token, method='POST',
+                                      payload={'format': 'original'})
+            assert status == 400, f'admin download ticket POST returned {status}, expected 400'
+            assert json.loads(body)['errorCode'] == 'Request.InvalidBody', 'admin ticket route did not validate the request'
             if args.build or args.release_tag:
                 status, _, body = request(host, '/api/server/info', token=token)
                 assert status == 200, 'authenticated server info failed'
