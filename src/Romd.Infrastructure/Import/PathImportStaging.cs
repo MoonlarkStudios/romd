@@ -187,7 +187,7 @@ public sealed class PathImportStaging(
 
     private static bool PlaceSkippedArchives(string workspace, List<ImportManifestEntry> entries)
     {
-        if (entries.Sum(entry => entry.UnchangedMembers?.Count ?? 0) > ImportPreflight.MaxFileCount)
+        if (entries.Sum(entry => (long)(entry.UnchangedMembers?.Count ?? 0)) > ImportPreflight.MaxFileCount)
             return false;
         if (!entries.Any(entry => entry.UnchangedMembers is [{ MemberPath.Length: > 0 }, ..]))
             return true;
