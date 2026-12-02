@@ -132,6 +132,7 @@ public static class ReportWriter
         sb.AppendLine($"- Topology fence: waited {publication.FenceWaitMs:N1} ms, held {publication.FenceHoldMs:N1} ms from acquire to commit");
         sb.AppendLine($"- Statements under the fence: {publication.StatementsUnderFence:N0}");
         sb.AppendLine($"- Published disc sets: {publication.DiscSets:N0}");
+        sb.AppendLine($"- {publication.ChangedDiscSetRowIds:N0} published disc sets changed row ID");
         sb.AppendLine($"- WAL: {FormatBytes(publication.WalBytes)} ({publication.WalBytes:N0} bytes), " +
                       $"{publication.CheckpointsStarted:N0} checkpoints started inside the case");
         sb.AppendLine();
