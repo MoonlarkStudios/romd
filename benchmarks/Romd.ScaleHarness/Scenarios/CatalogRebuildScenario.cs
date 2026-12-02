@@ -157,7 +157,7 @@ public sealed class CatalogRebuildScenario : IScenario
                 .. result.Notes,
                 "Rows is the tuples inserted, updated and deleted in the release tables and the CD binding table together. " +
                 "The fence hold is client-side, from the acquire returning to the commit returning, and the phases sum to it. " +
-                "WAL is the server-wide pg_current_wal_lsn delta after a VACUUM and a CHECKPOINT; a checkpoint that starts " +
+                "WAL is the server-wide insertion-position delta after a VACUUM and a CHECKPOINT. A checkpoint that starts " +
                 "inside the case adds repeated full-page images to it. The probe is the shared fence acquire a consumer " +
                 "write makes, not a complete Play Later write."
             ],
@@ -290,7 +290,7 @@ public sealed class CatalogRebuildScenario : IScenario
         await using var command = new NpgsqlCommand("""
             SELECT relname, n_tup_ins, n_tup_upd, n_tup_del FROM pg_stat_user_tables
             WHERE schemaname = 'romd' AND relname = ANY(@tables);
-            SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0')::bigint, num_timed + num_requested FROM pg_stat_checkpointer;
+            SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '0/0')::bigint, num_timed + num_requested FROM pg_stat_checkpointer;
             """, connection);
         command.Parameters.AddWithValue("tables", Tables);
         await using var reader = await command.ExecuteReaderAsync(ct);
