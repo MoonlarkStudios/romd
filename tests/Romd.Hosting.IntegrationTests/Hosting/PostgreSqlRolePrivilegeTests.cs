@@ -20,6 +20,7 @@ using Romd.Persistence;
 using Romd.Persistence.Enrichment;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Identity;
+using Romd.Persistence.MetadataProviders;
 using Romd.Persistence.Repositories;
 using Shouldly;
 using Xunit;
@@ -114,7 +115,7 @@ public sealed class PostgreSqlRolePrivilegeTests
 
         await using var worker = RuntimeContext(postgres.WorkerConnectionString);
         string consumer = postgres.ConsumerConnectionString;
-        string fingerprintSql = $"SELECT romd.provider_identity_fingerprint({title.Id}, 'role-test')";
+        string fingerprintSql = $"SELECT romd.provider_identity_fingerprint({title.Id}, '{ProviderIdentityPolicy.Version}')";
         string original = Convert.ToString(await ScalarAsync(consumer, fingerprintSql)).ShouldNotBeNull();
         await RefreshAsync(worker, title.Id);
         Convert.ToString(await ScalarAsync(consumer, $"""SELECT "Fingerprint" FROM {fresh}""")).ShouldBe(original);
@@ -138,19 +139,9 @@ public sealed class PostgreSqlRolePrivilegeTests
         static async Task RefreshAsync(RomdDbContext db, int titleId)
         {
             await using var transaction = await db.Database.BeginTransactionAsync();
-            (await db.Database.SqlQuery<bool>($"""SELECT romd.title_identity_try_lock_refresh() AS "Value" """).SingleAsync())
-                .ShouldBeTrue();
-            (await db.Database.SqlQuery<int>($"""
-                SELECT "TitleId" AS "Value" FROM romd."TitleIdentityFingerprints"
-                WHERE "TitleId" = {titleId} FOR UPDATE SKIP LOCKED
-                """).SingleAsync()).ShouldBe(titleId);
-            await db.Database.ExecuteSqlAsync($"""
-                UPDATE romd."TitleIdentityFingerprints" stored
-                SET "PolicyVersion" = 'role-test', "Fingerprint" = live."Fingerprint", "HasDatMatches" = live."HasDatMatches"
-                FROM romd.provider_identity_fingerprints_live(ARRAY[{titleId}], 'role-test') live
-                WHERE live."TitleId" = stored."TitleId";
-                DELETE FROM romd."TitleIdentityFingerprintInvalidations" WHERE "TitleId" = {titleId}
-                """);
+            var batch = (await new ProviderIdentityFingerprintRefreshStore(db).TryRefreshStagedAsync(0, 1, default)).ShouldNotBeNull();
+            batch.LastTitleId.ShouldBe(titleId);
+            batch.RefreshedTitles.ShouldBe(1);
             await transaction.CommitAsync();
         }
     }

@@ -248,7 +248,9 @@ and transaction. The fingerprint functions use the fresh view when it has a
 value for the policy version and otherwise compute from live facts. The
 invalidation table has no title foreign key, so two input writers can mark the
 same title without locking each other or acquiring a title lock in a trigger.
-Current readiness is version 104.
+The additive `20261202010000_ProviderIdentityFingerprintRefreshJobs` migration
+enforces a single active worker-internal refresh job. Current readiness is
+version 105.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after
@@ -256,9 +258,10 @@ acquiring it. A refresher must use a separate statement to acquire the exclusive
 guard with `romd.title_identity_try_lock_refresh()` inside a read committed
 transaction before reading any inputs. It updates a bounded batch of existing
 fingerprint rows and deletes their invalidation markers in the same commit.
-Only cache rows may be locked while the exclusive guard is held. Title deletion
-takes the shared guard before the fingerprint row cascades. Invalidation rows
-left by deleted titles can be removed under the exclusive guard.
+The worker locks its execution claim first. After taking the exclusive guard
+it locks only cache rows. Title deletion takes the shared guard before the
+fingerprint row cascades. Invalidation rows left by deleted titles can be
+removed under the exclusive guard.
 Admin input triggers can create the empty cache rows and append invalidations.
 Only the worker runtime can populate the fingerprints and remove invalidations.
 The SQL resources executed by the baseline are immutable and SHA-256 pinned by
