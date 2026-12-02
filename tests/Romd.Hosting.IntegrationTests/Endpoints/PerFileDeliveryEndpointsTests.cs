@@ -351,7 +351,7 @@ public sealed class PerFileDeliveryEndpointsTests
             : new Dictionary<string, string> { ["target"] = "Rom", ["id"] = id, ["format"] = format });
     private Task<IResult> RedeemAsync(HttpContext context, IAdminDownloadTickets tickets, string token) => InvokeAsync(
         typeof(ExportEndpoints), "RedeemDownload", [token, context, tickets, Substitute.For<IExportArchiveWriter>(),
-            _storage, _reader, CancellationToken.None]);
+            _storage, _reader, TimeProvider.System, CancellationToken.None]);
     private static async Task<IResult> InvokeAsync(Type type, string method, object?[] arguments) =>
         await type.GetMethod(method, BindingFlags.NonPublic | BindingFlags.Static).ShouldNotBeNull()
             .Invoke(null, arguments).ShouldBeOfType<Task<IResult>>();

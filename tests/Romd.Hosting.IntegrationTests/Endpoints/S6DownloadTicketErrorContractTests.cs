@@ -44,7 +44,7 @@ public sealed class S6DownloadTicketErrorContractTests(IntegrationTestFixture fi
         var context = new DefaultHttpContext();
         var method = typeof(ExportEndpoints).GetMethod("RedeemDownload", BindingFlags.Static | BindingFlags.NonPublic)!;
         var result = await (Task<IResult>)method.Invoke(null,
-            [token, context, tickets, writer, storage, reader, CancellationToken.None])!;
+            [token, context, tickets, writer, storage, reader, TimeProvider.System, CancellationToken.None])!;
 
         result.ShouldBeAssignableTo<IStatusCodeHttpResult>().StatusCode.ShouldBe(404);
         var problem = result.ShouldBeAssignableTo<IValueHttpResult<ProblemDetails>>().Value.ShouldNotBeNull();
