@@ -158,12 +158,14 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
             await using var entryStream = archive.CreateEntry("foo.rom").Open();
             entryStream.Write(archiveRomBytes);
         }
+        if (!move)
+            await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
         var probes = new[] { stagedFile, archivePath }.Select(path =>
         {
-            using var source = SourceFileIdentity.OpenRegularFile(path);
-            var identity = SourceFileIdentity.Of(source.SafeFileHandle);
+            if (PathImportFiles.ReadCacheIdentity(path, TimeProvider.System) is not { } identity)
+                return null;
             var fingerprint = ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc, identity.Device,
-                identity.Inode, identity.ChangeTimeNanoseconds, SourceFileIdentity.SupportsImportIndex(source.SafeFileHandle, identity));
+                identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true);
             return fingerprint is null ? null : new ImportSourceProbe(path, fingerprint);
         }).OfType<ImportSourceProbe>().ToArray();
 

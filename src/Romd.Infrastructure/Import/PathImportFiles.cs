@@ -241,7 +241,8 @@ internal static class PathImportFiles
             }
             if (beforeCopy is not null)
                 await beforeCopy(file, ct);
-            if (skipped?.TryGetValue(file.AbsolutePath, out var unchanged) == true && ReadCacheIdentity(file.AbsolutePath) == unchanged.Identity)
+            if (skipped?.TryGetValue(file.AbsolutePath, out var unchanged) == true &&
+                ReadCacheIdentity(file.AbsolutePath, clock) == unchanged.Identity)
             {
                 if (copies.Find(workspacePath) is not null)
                     File.Delete(targetPath);
@@ -271,7 +272,7 @@ internal static class PathImportFiles
                 if (FileUnchanged(kept.Identity, file.AbsolutePath))
                 {
                     copied.Add(WorkspaceEntry(sourcePath, workspacePath, kept.Identity,
-                        recordSourceIdentity && CheckRetainedSourceIdentity(file.AbsolutePath, kept.Identity)));
+                        recordSourceIdentity && kept.StableSourceIdentity && ReadCacheIdentity(file.AbsolutePath, clock) == kept.Identity));
                     continue;
                 }
                 File.Delete(targetPath);
@@ -281,9 +282,11 @@ internal static class PathImportFiles
             try
             {
                 // The original size+mtime fence remains authoritative for later move-mode deletion.
+                var observedAt = recordSourceIdentity ? clock.GetUtcNow() : default;
                 await using var opened = SourceFileIdentity.OpenRegularFile(file.AbsolutePath);
                 var identity = SourceFileIdentity.Of(opened.SafeFileHandle);
-                bool stableSourceIdentity = recordSourceIdentity && SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle, identity);
+                bool stableSourceIdentity = recordSourceIdentity &&
+                    SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle, identity, observedAt);
                 if (plan.VerifyFileVersions && !MatchesVersion(identity, file))
                     throw new IOException("The source file changed after the folder was checked.");
 
@@ -303,7 +306,7 @@ internal static class PathImportFiles
                 File.Move(partialPath, targetPath);
                 var destination = SourceFileIdentity.OfRegularFile(targetPath);
                 beforeCopyRecorded?.Invoke(workspacePath);
-                await copies.RecordAsync(new(workspacePath, sourcePath, identity, destination), ct);
+                await copies.RecordAsync(new(workspacePath, sourcePath, identity, destination, stableSourceIdentity), ct);
                 copied.Add(WorkspaceEntry(sourcePath, workspacePath, identity, stableSourceIdentity));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -337,27 +340,14 @@ internal static class PathImportFiles
             StableSourceIdentity = stableSourceIdentity
         };
 
-    private static bool CheckRetainedSourceIdentity(string path, SourceFileIdentity recorded)
+    internal static SourceFileIdentity? ReadCacheIdentity(string path, TimeProvider clock)
     {
         try
         {
-            using var opened = SourceFileIdentity.OpenRegularFile(path);
-            return SourceFileIdentity.Of(opened.SafeFileHandle) == recorded &&
-                SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle, recorded);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
-        {
-            return false;
-        }
-    }
-
-    internal static SourceFileIdentity? ReadCacheIdentity(string path)
-    {
-        try
-        {
+            var observedAt = clock.GetUtcNow();
             using var opened = SourceFileIdentity.OpenRegularFile(path);
             var identity = SourceFileIdentity.Of(opened.SafeFileHandle);
-            return SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle, identity) &&
+            return SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle, identity, observedAt) &&
                 identity == SourceFileIdentity.OfRegularFile(path) ? identity : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -380,11 +370,14 @@ internal static class PathImportFiles
     {
         try
         {
+            var observedAt = recordSourceIdentity ? clock.GetUtcNow() : default;
             var identity = SourceFileIdentity.OfRegularFile(file.AbsolutePath);
             beforeSourceOpen?.Invoke(file.AbsolutePath);
             await using var opened = SourceFileIdentity.OpenRegularFile(file.AbsolutePath);
             if (SourceFileIdentity.Of(opened.SafeFileHandle) != identity)
                 return Failed("The source file changed after it was checked.");
+            bool stableSourceIdentity = recordSourceIdentity &&
+                SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle, identity, observedAt);
             await using var read = fileSystem.FileStream.Wrap(opened);
             var classification = await classifier.ClassifyAsync(read, Path.GetFileName(file.AbsolutePath), ct);
             if (SourceFileIdentity.Of(opened.SafeFileHandle) != identity || SourceFileIdentity.Of(file.AbsolutePath) != identity)
@@ -395,7 +388,7 @@ internal static class PathImportFiles
             {
                 Kind = ImportManifestEntryKind.Source,
                 Identity = identity,
-                StableSourceIdentity = recordSourceIdentity && SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle, identity),
+                StableSourceIdentity = stableSourceIdentity,
                 Classification = classification.Type
             };
         }

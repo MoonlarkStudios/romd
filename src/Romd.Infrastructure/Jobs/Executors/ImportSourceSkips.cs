@@ -90,7 +90,7 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         foreach (var entry in manifest.UnchangedEntries())
         {
             ct.ThrowIfCancellationRequested();
-            if (entry.Identity is null || PathImportFiles.ReadCacheIdentity(manifest.SourcePathOf(entry)) != entry.Identity)
+            if (entry.Identity is null || PathImportFiles.ReadCacheIdentity(manifest.SourcePathOf(entry), clock) != entry.Identity)
                 return false;
         }
 
