@@ -19,16 +19,18 @@ public sealed partial class LocalTempFileFactory : ITempFileFactory, IAggregateT
     private readonly Lazy<TempFilePool> _cuePool;
     private readonly TempStorageOptions _limits;
     private readonly ILogger<LocalTempFileFactory> _logger;
+    private readonly TimeProvider _timeProvider;
     private readonly long _maximumFile;
 
     public LocalTempFileFactory(IRomdOptions options, IFileSystem fileSystem,
-        TempStorageOptions? limits = null, ILogger<LocalTempFileFactory>? logger = null)
+        TempStorageOptions? limits = null, ILogger<LocalTempFileFactory>? logger = null, TimeProvider? timeProvider = null)
     {
         _fileSystem = fileSystem;
         long maximumFile = options.MaxUploadBytes > 0 ? options.MaxUploadBytes : 64L << 30;
         _maximumFile = maximumFile;
         _limits = (limits ?? new()).ValidatedCopy(maximumFile);
         _logger = logger ?? NullLogger<LocalTempFileFactory>.Instance;
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _pool = new(fileSystem, Path.GetFullPath(Path.Combine(options.DataDirectory, "temp", "staging-v1")), _limits, maximumFile);
         _cuePool = new(() =>
         {
@@ -81,54 +83,62 @@ public sealed partial class LocalTempFileFactory : ITempFileFactory, IAggregateT
     {
         ArgumentNullException.ThrowIfNull(source);
         long? knownLength = source.CanSeek ? checked(source.Length - source.Position) : null;
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var timeout = TimeSpan.FromSeconds(_limits.CopyTimeoutSeconds);
+        CancellationToken deadline = default;
         TempFilePool.Lease? lease = null;
         byte[]? buffer = null;
-        deadline.CancelAfter(TimeSpan.FromSeconds(_limits.CopyTimeoutSeconds));
         try
         {
             long fileSize = 0;
             byte[] prefix = includeDatHashes is null && beforeCopy is null && selectPrefixLength is null ? [] : new byte[4];
-            int prefixLength = prefix.Length == 0 ? 0 : await source.ReadAtLeastAsync(prefix, prefix.Length,
-                throwOnEndOfStream: false, deadline.Token);
-            if (selectPrefixLength is not null)
+            int prefixLength;
+            using (var prefixTimer = new CancellationTokenSource(timeout, _timeProvider))
+            using (var prefixCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, prefixTimer.Token))
             {
-                for (int round = 0; round < 2; round++)
+                deadline = prefixCancellation.Token;
+                prefixLength = prefix.Length == 0 ? 0 : await source.ReadAtLeastAsync(prefix, prefix.Length,
+                    throwOnEndOfStream: false, deadline);
+                if (selectPrefixLength is not null)
                 {
-                    int selected = selectPrefixLength(prefix.AsMemory(0, prefixLength));
-                    if (selected is < 4 or > RomPreparationDetection.MaximumPrefixBytes)
-                        throw new ArgumentOutOfRangeException(nameof(selectPrefixLength), "Detection prefix exceeds the bounded ISO9660 header.");
-                    if (prefixLength != prefix.Length || selected <= prefix.Length)
-                        break;
-                    Array.Resize(ref prefix, selected);
-                    prefixLength += await source.ReadAtLeastAsync(prefix.AsMemory(prefixLength), selected - prefixLength,
-                        throwOnEndOfStream: false, deadline.Token);
+                    for (int round = 0; round < 2; round++)
+                    {
+                        int selected = selectPrefixLength(prefix.AsMemory(0, prefixLength));
+                        if (selected is < 4 or > RomPreparationDetection.MaximumPrefixBytes)
+                            throw new ArgumentOutOfRangeException(nameof(selectPrefixLength), "Detection prefix exceeds the bounded ISO9660 header.");
+                        if (prefixLength != prefix.Length || selected <= prefix.Length)
+                            break;
+                        Array.Resize(ref prefix, selected);
+                        prefixLength += await source.ReadAtLeastAsync(prefix.AsMemory(prefixLength), selected - prefixLength,
+                            throwOnEndOfStream: false, deadline);
+                    }
                 }
+                deadline.ThrowIfCancellationRequested();
             }
-            deadline.Token.ThrowIfCancellationRequested();
-            deadline.CancelAfter(Timeout.InfiniteTimeSpan);
+            deadline = default;
             bool datHashes = includeDatHashes?.Invoke(prefix.AsMemory(0, prefixLength)) == true;
             if (beforeCopy is not null)
                 await beforeCopy(prefix.AsMemory(0, prefixLength), cancellationToken);
             lease = await _pool.AcquireAsync(knownLength, cancellationToken);
             buffer = ArrayPool<byte>.Shared.Rent(131072);
             // Admission has its own bounds; give the admitted copy its full file deadline.
-            deadline.CancelAfter(TimeSpan.FromSeconds(_limits.CopyTimeoutSeconds));
+            using var copyTimer = new CancellationTokenSource(timeout, _timeProvider);
+            using var copyCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, copyTimer.Token);
+            deadline = copyCancellation.Token;
             using var replay = new PrefixReadStream(source, prefix.AsMemory(0, prefixLength));
             using var hashed = new MultiHashReadStream(replay, datHashes ? HashAlgorithms.All : HashAlgorithms.Sha256, leaveOpen: true);
             await using (var file = _fileSystem.File.Open(lease.Path, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
             {
                 int count;
-                while ((count = await hashed.ReadAsync(buffer.AsMemory(0, 131072), deadline.Token)) != 0)
+                while ((count = await hashed.ReadAsync(buffer.AsMemory(0, 131072), deadline)) != 0)
                 {
                     long next = checked(fileSize + count);
-                    await lease.EnsureCapacityAsync(next, deadline.Token);
-                    await file.WriteAsync(buffer.AsMemory(0, count), deadline.Token);
+                    await lease.EnsureCapacityAsync(next, deadline);
+                    await file.WriteAsync(buffer.AsMemory(0, count), deadline);
                     fileSize = next;
                 }
-                await file.FlushAsync(deadline.Token);
+                await file.FlushAsync(deadline);
             }
-            deadline.Token.ThrowIfCancellationRequested();
+            deadline.ThrowIfCancellationRequested();
             var hashes = hashed.GetComputedHashes();
             return new LocalTempFile(new TempFileCustody(lease, _fileSystem, _logger), hashes.Sha256, fileSize,
                 datHashes ? new(hashes.Sha1, hashes.Md5, hashes.Crc32, fileSize) : null, datHashes ? hashes : null);
