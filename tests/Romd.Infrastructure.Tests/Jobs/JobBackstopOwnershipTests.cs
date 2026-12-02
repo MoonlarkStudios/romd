@@ -130,7 +130,7 @@ public sealed class JobBackstopOwnershipTests
 
     [Theory]
     [InlineData(-1, true)]
-    [InlineData(0, false)]
+    [InlineData(0, true)]
     [InlineData(1, false)]
     public async Task ExportCleanup_ExpiryBoundary_IsRecheckedByConditionalWrite(int secondsFromCutoff, bool expired)
     {

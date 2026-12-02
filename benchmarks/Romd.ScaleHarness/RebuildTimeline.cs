@@ -43,9 +43,12 @@ public sealed class RebuildTimeline : DbCommandInterceptor, IDbTransactionInterc
     private int _statements;
     private long _started;
 
+    public int MaxParametersPerCommand { get; private set; }
+
     public void Begin()
     {
         _events.Clear();
+        MaxParametersPerCommand = 0;
         _recording = true;
     }
 
@@ -277,6 +280,7 @@ public sealed class RebuildTimeline : DbCommandInterceptor, IDbTransactionInterc
     {
         if (!_recording)
             return;
+        MaxParametersPerCommand = Math.Max(MaxParametersPerCommand, command.Parameters.Count);
         string sql = command.CommandText;
         _phase = Classify(sql);
         _statements = ScenarioRunner.CountStatements(sql);

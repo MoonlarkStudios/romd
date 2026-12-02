@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Common.Realtime;
 using Romd.Admin.Application.Ingestion.Jobs;
+using Romd.Application.Common.Systems;
 using Romd.Domain.Jobs;
 using Romd.Infrastructure.Realtime;
 using Romd.Persistence;
@@ -55,7 +56,7 @@ public sealed class HangfireJobStateSyncFilter(
                 return;
             }
 
-            if (job is MetadataRematerializationJobEntity or MediaReconciliationJobEntity)
+            if (job is MetadataRematerializationJobEntity or MediaReconciliationJobEntity or ProviderIdentityFingerprintRefreshJobEntity)
             {
                 // Scheduler exhaustion cannot prove that the native run stopped or release its source.
                 // Durable dispatch resumes the fenced executor, which owns terminal reconciliation.
@@ -64,9 +65,12 @@ public sealed class HangfireJobStateSyncFilter(
                 job.ExecutionLeaseExpiresAtUtc = null;
                 job.HangfireJobId = null;
                 job.NextAttemptAtUtc = retryAt;
-                job.LastDeferralError = job is MetadataRematerializationJobEntity
-                    ? "Metadata transport failed; awaiting durable reconciliation."
-                    : "Media transport failed; awaiting durable reconciliation.";
+                job.LastDeferralError = job switch
+                {
+                    MetadataRematerializationJobEntity => "Metadata transport failed; awaiting durable reconciliation.",
+                    ProviderIdentityFingerprintRefreshJobEntity => "Fingerprint refresh transport failed; awaiting durable redispatch.",
+                    _ => "Media transport failed; awaiting durable reconciliation."
+                };
                 int reset = dbContext.JobDispatches.Where(dispatch => dispatch.JobId == jobId)
                     .ExecuteUpdate(setters => setters.SetProperty(dispatch => dispatch.DeliveredAtUtc, (DateTimeOffset?)null)
                         .SetProperty(dispatch => dispatch.ClaimToken, (Guid?)null)
@@ -104,11 +108,12 @@ public sealed class HangfireJobStateSyncFilter(
             job.ErrorsJson = AppendFailure(job.ErrorsJson, GetFailureMessage(failedState), failedAt);
             var now = timeProvider.GetUtcNow();
             job.UpdatedAt = now;
+            var keys = new SystemKeys(dbContext.Platforms.Where(x => x.CanonicalKey != null).ToDictionary(x => x.Id, x => x.CanonicalKey!));
 
             dbContext.AdminRealtimeOutboxEvents.Add(new AdminRealtimeOutboxEventEntity
             {
                 EventType = AdminRealtimeEventTypes.JobUpdated,
-                PayloadJson = AdminRealtimePayloadSerializer.Serialize(ToDomain(job).ToContract(new Romd.Application.Common.Systems.SystemKeys(dbContext.Platforms.Where(x => x.CanonicalKey != null).ToDictionary(x => x.Id, x => x.CanonicalKey!)))),
+                PayloadJson = AdminRealtimePayloadSerializer.Serialize(ToDomain(job).ToContract(keys, now)),
                 SchemaVersion = AdminRealtimeSchemaVersions.CurrentFor(AdminRealtimeEventTypes.JobUpdated),
                 CreatedAtUtc = now,
                 AvailableAtUtc = now

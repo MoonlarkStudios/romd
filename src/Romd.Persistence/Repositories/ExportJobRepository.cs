@@ -97,7 +97,7 @@ public sealed class ExportJobRepository : IJobRepository<ExportJob>, IExportArti
             .Where(j => TerminalPhases.Contains(j.Phase)
                 && j.ExportPath != null
                 && j.CompletedAt != null
-                && j.CompletedAt < completedBefore)
+                && j.CompletedAt <= completedBefore)
             .Select(job => new ExpiredExportArtifact(job.Id, job.ExportPath!))
             .ToListAsync(ct);
     }
@@ -126,7 +126,7 @@ public sealed class ExportJobRepository : IJobRepository<ExportJob>, IExportArti
         return await _context.Jobs.OfType<ExportJobEntity>()
             .Where(job => job.Id == jobId && job.ExportPath == expectedPath
                 && TerminalPhases.Contains(job.Phase) && job.CompletedAt != null
-                && job.CompletedAt < completedBefore)
+                && job.CompletedAt <= completedBefore)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(job => job.ExportPath, (string?)null)
                 .SetProperty(job => job.UpdatedAt, clearedAt), ct) == 1;

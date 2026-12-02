@@ -144,7 +144,7 @@ public sealed class ExportEndpointsTests
 
         var result = await Invoke("RedeemDownload", ticket.DownloadUrl.Split('/').Last(), httpContext, tickets,
             new Romd.Infrastructure.Export.ExportArchiveWriter(fileStorage, romReader), fileStorage, romReader,
-            cancellation.Token);
+            TimeProvider.System, cancellation.Token);
 
         await Should.ThrowAsync<OperationCanceledException>(() => result.ExecuteAsync(httpContext));
         sourceStream.ObservedCancellationToken.ShouldBe(cancellation.Token);

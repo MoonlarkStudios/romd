@@ -51,7 +51,9 @@ public sealed class PersistenceBoundaryArchitectureTests
         "ExecuteSqlInterpolated",
         "ExecuteSqlInterpolatedAsync",
         "SqlQuery",
-        "SqlQueryRaw");
+        "SqlQueryRaw",
+        "BeginBinaryImport",
+        "BeginBinaryImportAsync");
 
     /// <summary>
     ///     Files outside the persistence boundary that legitimately own provider SQL. The
@@ -120,6 +122,12 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "MetadataProviders/HashBackedDatFamilyReader.cs", "HashBackedDatFamilyReader", "ReadAsync", "SqlQuery", count: 2),
         // Read published facts and current DAT-authorized provisional gaps in one statement.
         Sql(Persistence + "MetadataProviders/TitleMetadataPresentation.cs", "TitleMetadataPresentation", "PresentedTitles", "FromSqlInterpolated"),
+        // Read the cache backlog as one snapshot. Refresh takes a separate advisory statement before the
+        // bounded locked read, then publishes live fingerprints and clears their markers in the owning transaction.
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "ReadBacklogAsync", "SqlQuery"),
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "TryRefreshStagedAsync", "SqlQuery", count: 2),
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "TryRefreshStagedAsync", "ExecuteSqlAsync", count: 2),
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "RemoveOrphansAsync", "ExecuteSqlAsync"),
         // Join parameterized bundled hardware facts before ordering the system keyset and bounded era suggestions.
         Sql(Persistence + "Repositories/ConsumerBrowseRepository.cs", "ConsumerBrowseRepository", "ProjectPlatformSummaries", "SqlQuery"),
         // Serializes retryable session upserts for one user inside the application-owned transaction.
@@ -159,8 +167,9 @@ public sealed class PersistenceBoundaryArchitectureTests
             "GetPublishedVersionAsync",
             CommandText),
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireAsync", "ExecuteSqlAsync"),
-        // Consumer play writes hold a shared topology fence through authorization and commit.
-        Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireSharedAsync", "ExecuteSqlAsync"),
+        // Consumer play writes and worker publication hold a shared topology fence through commit.
+        Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireSharedCoreAsync", "ExecuteSqlAsync"),
+        // Import source reuse can pass on a busy topology fence and use normal intake.
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "TryAcquireSharedAsync", "SqlQuery"),
         // Parameterized transaction-local lock_timeout that bounds a request's wait for the topology fence, then
         // restores the lock_timeout it read before the wait.
@@ -220,12 +229,22 @@ public sealed class PersistenceBoundaryArchitectureTests
             "PostgreSqlSchemaProvisioner",
             "StartAsync",
             "ExecuteSqlRawAsync",
-            5),
+            6),
         // Parameterized tracking mutation + scoped invalidation + deduplicated job acceptance
         // are one PostgreSQL statement; changed IDs remain server-side even for platform batches.
         // Keep refresh timestamps strictly newer than publication at millisecond storage precision.
         Sql(Persistence + "Repositories/LibraryRepository.cs", "LibraryRepository", "FlagPublicationRequestAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/LibraryRepository.cs", "LibraryRepository", "MarkPlatformChangedAsync", "ExecuteSqlInterpolatedAsync"),
+        // Parameterized claim tuples preserve the member scope. Disc-set deltas run in the caller's publication transaction.
+        Sql(Persistence + "Catalog/DiscSetService.ReadFacts.cs", "DiscSetService", "ReadPublicationClaimsAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/LibraryRepository.DiscSets.cs", "LibraryRepository", "PublishDiscSetsAsync", "ExecuteSqlInterpolatedAsync", 2),
+        // Worker publication prepares and analyzes its connection-local staging tables before the topology fence.
+        // Each merge uses the library scope and compare token already locked by the caller's publication.
+        Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "CopyPublicationToTemporaryTablesAsync", "ExecuteSqlRawAsync", 2),
+        Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "CopyMaterializedTitlesAsync", "BeginBinaryImportAsync"),
+        Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "CopyMaterializedReleasesAsync", "BeginBinaryImportAsync"),
+        Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "MergeMaterializedTitlesAsync", "ExecuteSqlInterpolatedAsync", 2),
+        Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "MergeMaterializedReleasesAsync", "ExecuteSqlInterpolatedAsync", 2),
         Sql(Persistence + "Repositories/TrackingLibraryInvalidation.cs", "TrackingLibraryInvalidation", "ApplyAsync", "SqlQueryRaw"),
         // Parameterized conditional insert locks a reusable pending signal with SKIP LOCKED until the caller commits.
         Sql(Persistence + "Realtime/AdminRealtimeSignalCoalescing.cs", "AdminRealtimeSignalCoalescing", "StageAsync", "ExecuteSqlInterpolatedAsync"),
@@ -492,7 +511,7 @@ public sealed class PersistenceBoundaryArchitectureTests
     }
 
     [Fact]
-    public void ObserveRawSqlSites_EfRawSqlCommandTextAndRawCommandBuilder_RecordsExactOccurrences()
+    public void ObserveRawSqlSites_RecognizedOperations_RecordsExactOccurrences()
     {
         const string path = "src/Romd.Infrastructure/Experimental/FeatureQuery.cs";
         const string source = """
@@ -512,6 +531,12 @@ public sealed class PersistenceBoundaryArchitectureTests
                     return await context.Database.ExecuteSqlRawAsync("SELECT 5");
                 }
 
+                public async Task StageAsync(NpgsqlConnection connection)
+                {
+                    using var first = connection.BeginBinaryImport("COPY first FROM STDIN (FORMAT BINARY)");
+                    await using var second = await connection.BeginBinaryImportAsync("COPY second FROM STDIN (FORMAT BINARY)");
+                }
+
                 public RawSqlCommand Batch(RomdDbContext context) =>
                     context.GetService<IRawSqlCommandBuilder>().Build("SELECT 6; SELECT 7", [], context.Model);
             }
@@ -522,7 +547,9 @@ public sealed class PersistenceBoundaryArchitectureTests
             $"{path} | FeatureQuery.Batch | IRawSqlCommandBuilder | count=1",
             $"{path} | FeatureQuery.ProbeAsync | CommandText | count=2",
             $"{path} | FeatureQuery.ProbeAsync | ExecuteSqlRawAsync | count=1",
-            $"{path} | FeatureQuery.Search | FromSqlRaw | count=2"
+            $"{path} | FeatureQuery.Search | FromSqlRaw | count=2",
+            $"{path} | FeatureQuery.StageAsync | BeginBinaryImport | count=1",
+            $"{path} | FeatureQuery.StageAsync | BeginBinaryImportAsync | count=1"
         ]);
     }
 

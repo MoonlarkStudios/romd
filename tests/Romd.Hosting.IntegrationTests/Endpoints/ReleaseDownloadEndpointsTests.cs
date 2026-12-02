@@ -49,6 +49,6 @@ public sealed class ReleaseDownloadEndpointsTests
     private static async Task<IResult> Invoke(string token, HttpContext context, IAdminDownloadTickets tickets, IFileStorageService storage)
     {
         var method = typeof(ExportEndpoints).GetMethod("RedeemDownload", BindingFlags.Static | BindingFlags.NonPublic)!;
-        return await (Task<IResult>)method.Invoke(null, [token, context, tickets, new ExportArchiveWriter(storage, Substitute.For<Romd.Application.Common.Content.IRomContentReader>()), storage, Substitute.For<IRomContentReader>(), CancellationToken.None])!;
+        return await (Task<IResult>)method.Invoke(null, [token, context, tickets, new ExportArchiveWriter(storage, Substitute.For<Romd.Application.Common.Content.IRomContentReader>()), storage, Substitute.For<IRomContentReader>(), TimeProvider.System, CancellationToken.None])!;
     }
 }

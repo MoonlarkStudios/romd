@@ -501,7 +501,7 @@ source call sites does not update installed console builds.
     list without fetching that row first.
   - Validators are opaque: clients echo them and never parse, order or
     construct them.
-- **Preconditions are required.**
+- **Write preconditions are required.**
   - A write without `If-Match`, or with an empty value, fails with 428,
     `<Area>.PreconditionRequired`.
   - Malformed entity-tag syntax, or a nonempty list containing no entity
@@ -530,6 +530,9 @@ source call sites does not update installed console builds.
   - `If-Match` uses strong comparison (RFC 9110), so weak validators never
     satisfy it.
   - GET honors `If-None-Match` with 304 and `Cache-Control: private, no-cache`.
+  - A GET or HEAD serving immutable bytes may offer optional `If-Match` so
+    the caller can require a specific representation. Malformed tags return
+    400, a stale or weak tag returns 412, and `*` matches a present resource.
   - A representation that embeds state its validator does not cover, such as
     derived counts or other resources' state, uses its `ETag` for
     preconditions only and answers conditional reads with 200.
@@ -546,8 +549,9 @@ source call sites does not update installed console builds.
 - **Every request revision field is classified** as a precondition, a batch
   revision or a snapshot binding.
 - **The mechanism is published.**
-  - Concurrency-controlled operations declare a required `If-Match` header,
+  - Concurrency-controlled writes declare a required `If-Match` header,
     plus 400, 412 and 428 responses.
+  - Reads with `If-Match` declare the optional header and 400 and 412.
   - Revalidating GETs declare the `ETag` response header and 304; others
     declare only the `ETag`.
   - CORS allows `If-Match` and exposes `ETag` and `Location`.
@@ -640,8 +644,8 @@ These checks enforce the policy mechanically:
     operationIds, and kebab-case literal segments
   - DELETE declares no request body, and PUT and PATCH never document 202
   - every 202 documents `Location` and a job-reference schema, and no `ETag`
-  - `If-Match`, 412 and 428 are declared together, with `If-Match` required
-    and a 400 response for malformed header syntax
+  - conditional writes declare required `If-Match` with 400, 412 and 428,
+    and conditional reads declare optional `If-Match` with 400 and 412
   - every 4xx and 5xx other than 401 and 403 is `application/problem+json`
     with the ProblemDetails schema, and every operation with a path parameter
     documents 404 unless a reviewed exemption records why an unresolved id is

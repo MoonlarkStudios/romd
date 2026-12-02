@@ -16,12 +16,18 @@ public sealed class OutboxJobNotifier(
     IAdminEventOutbox outbox,
     RomdDbContext context,
     AdminRealtimeOutboxNotifierCommitGate commitGate,
-    ILogger<OutboxJobNotifier> logger) : IJobNotifier
+    ILogger<OutboxJobNotifier> logger,
+    TimeProvider? clock = null) : IJobNotifier
 {
-    public Task NotifyJobUpdatedAsync(Job job, CancellationToken ct = default) =>
-        commitGate.RunNotifierCommitAsync(async () =>
+    public Task NotifyJobUpdatedAsync(Job job, CancellationToken ct = default)
+    {
+        if (job is ProviderIdentityFingerprintRefreshJob)
+            return Task.CompletedTask;
+
+        return commitGate.RunNotifierCommitAsync(async () =>
         {
-            ContractJob payload = job.ToContract(await new Romd.Persistence.Queries.SystemSummaryReader(context).ReadKeysAsync(ct));
+            ContractJob payload = job.ToContract(await new Romd.Persistence.Queries.SystemSummaryReader(context).ReadKeysAsync(ct),
+                (clock ?? TimeProvider.System).GetUtcNow());
             var previouslyTrackedEvents = CaptureTrackedEvents();
 
             try
@@ -42,6 +48,7 @@ public sealed class OutboxJobNotifier(
                 DetachNewlyAddedEvents(previouslyTrackedEvents);
             }
         }, ct);
+    }
 
     public Task NotifyTitleEnrichedAsync(
         int titleId,

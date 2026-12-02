@@ -1,10 +1,12 @@
 using Romd.Admin.Application.Common.Persistence;
+using Romd.Admin.Application.Libraries;
+using Romd.Domain.Libraries;
 
 namespace Romd.Infrastructure.Tests.Helpers;
 
 /// <summary>Injects failures only after the real owner's SQL, settlement or disposal has run.</summary>
 internal sealed class OwnerTransactionFaults(IUnitOfWork inner, string point, Exception? primary = null,
-    Func<CancellationToken, Task<bool>>? atFlush = null, Action? beforeFault = null) : IUnitOfWork
+    Func<CancellationToken, Task<bool>>? atFlush = null, Action? beforeFault = null) : IUnitOfWork, ILibraryPublicationTransactionFactory
 {
     private readonly string _point = point;
     public bool Injected { get; private set; }
@@ -15,6 +17,13 @@ internal sealed class OwnerTransactionFaults(IUnitOfWork inner, string point, Ex
     public TransactionConflict ConflictOf(Exception error) => inner.ConflictOf(error);
     public async Task<ITransaction> BeginTransactionAsync(CancellationToken cancellationToken = default) =>
         new Transaction(this, await inner.BeginTransactionAsync(cancellationToken));
+    public async Task<(ITransaction Transaction, bool Activated)> BeginPublicationAsync(Guid jobId, int libraryId,
+        MaterializedLibraryProjection projection, int itemCount, Guid materializationToken, CancellationToken ct = default)
+    {
+        var publications = (ILibraryPublicationTransactionFactory)inner;
+        var (transaction, activated) = await publications.BeginPublicationAsync(jobId, libraryId, projection, itemCount, materializationToken, ct);
+        return (new Transaction(this, transaction), activated);
+    }
     public async Task FlushAsync(CancellationToken cancellationToken = default)
     {
         await inner.FlushAsync(cancellationToken);

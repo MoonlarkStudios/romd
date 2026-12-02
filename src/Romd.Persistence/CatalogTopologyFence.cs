@@ -8,9 +8,9 @@ namespace Romd.Persistence;
 ///     Transaction-scoped PostgreSQL advisory lock shared by the catalog-topology writers that delete or
 ///     regroup (DAT delete/activation, source status, lifecycle and subscription changes, title merges,
 ///     catalog rebuilds, and disc-set and layout decisions). Row locks cannot serialize writers that touch
-///     different tables; one advisory key can. Consumers that write against the current topology take it in
-///     shared mode. Ingest derivation and game moves do not take it, and a pending replacement ingest holds
-///     the <see cref="DatSourceLock" /> instead. The caller-owned transaction releases it.
+///     different tables; one advisory key can. Consumers that write against the current topology and workers
+///     publishing a library take it in shared mode. Ingest derivation and game moves do not take it, and a
+///     pending replacement ingest holds the <see cref="DatSourceLock" /> instead. The caller-owned transaction releases it.
 /// </summary>
 public static class CatalogTopologyFence
 {
@@ -44,9 +44,28 @@ public static class CatalogTopologyFence
     ///     <see cref="CatalogTopologyBusyException" /> and leaves the transaction aborted.
     /// </summary>
     public static Task AcquireSharedAsync(DbContext context, TimeSpan waitLimit, CancellationToken cancellationToken) =>
-        AcquireWithinAsync(context, waitLimit, () => context.Database.ExecuteSqlAsync(
+        AcquireWithinAsync(context, waitLimit, () => AcquireSharedCoreAsync(context, cancellationToken), cancellationToken);
+
+    /// <summary>Worker publication queues for the shared fence without a client command deadline.</summary>
+    internal static async Task AcquireSharedForPublicationAsync(DbContext context, CancellationToken cancellationToken)
+    {
+        RequireTransaction(context);
+        int? originalTimeout = context.Database.GetCommandTimeout();
+        context.Database.SetCommandTimeout(0);
+        try
+        {
+            await AcquireSharedCoreAsync(context, cancellationToken);
+        }
+        finally
+        {
+            context.Database.SetCommandTimeout(originalTimeout);
+        }
+    }
+
+    private static Task AcquireSharedCoreAsync(DbContext context, CancellationToken cancellationToken) =>
+        context.Database.ExecuteSqlAsync(
             $"SELECT pg_advisory_xact_lock_shared(hashtext({LockName}))",
-            cancellationToken), cancellationToken);
+            cancellationToken);
 
     /// <summary>Cache probes may use the topology only when its fence is immediately available.</summary>
     internal static async Task<bool> TryAcquireSharedAsync(DbContext context, CancellationToken ct)

@@ -464,6 +464,7 @@ public static class RomdHostRegistrationExtensions
             provider.GetRequiredService<ILogger<RequestBufferDirectoryLease>>()));
 
         services.AddRomdHttpContract();
+        services.AddRomdJsonCompression();
 
         services.AddRomdCors(
             RomdCorsPolicyNames.Admin,
@@ -839,6 +840,7 @@ public static class RomdHostRegistrationExtensions
         string openApiDocumentName = "v1")
     {
         services.AddRomdHttpContract();
+        services.AddRomdJsonCompression();
 
         services.AddRomdCors(
             RomdCorsPolicyNames.Consumer,

@@ -6,9 +6,8 @@ namespace Romd.ScaleHarness.Scenarios;
 
 /// <summary>
 ///     Scenario 6 (write side): <c>LibraryRepository.StageMaterializedProjectionsAndActivateAsync</c>
-///     — the load-all <c>AsTracking</c> materialization swap. The projection is regenerated from
-///     the same deterministic functions the generator used, so this measures the steady-state
-///     rematerialization (load-all + diff, near-zero row churn), which is the recurring shape.
+///     with the legacy admin fixture. The projection is regenerated from the same deterministic
+///     functions the generator used, so this measures steady-state rematerialization.
 /// </summary>
 public sealed class MaterializationScenario : IScenario
 {
@@ -29,9 +28,9 @@ public sealed class MaterializationScenario : IScenario
                               ?? throw new InvalidOperationException($"Library {LibraryId} missing from dataset.");
 
                 await using var transaction = await services.GetRequiredService<IUnitOfWork>().BeginTransactionAsync(ct);
-                using var publication = await repository.StageMaterializedProjectionsAndActivateAsync(
+                bool activated = await repository.StageMaterializedProjectionsAndActivateAsync(
                     LibraryId, projection, projection.Titles.Count, library.MaterializationRevision, ct);
-                if (!publication.Applied)
+                if (!activated)
                 {
                     throw new InvalidOperationException("Materialization token was stale; activation was skipped.");
                 }

@@ -1,5 +1,9 @@
+using System.Security.Cryptography;
+using System.Text;
 using ErrorOr;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
+using Microsoft.OpenApi;
 using Romd.Admin.Application.Export;
 using Romd.Admin.Application.Export.Commands.QueueLibraryExport;
 using Romd.Admin.Application.Export.Queries.AuthorizeExportDownload;
@@ -38,14 +42,25 @@ public static class ExportEndpoints
             .WithDescription("Issue a ticket that downloads one title or release as a zip archive, one complete file, or a completed export archive")
             .ProducesCreated<AdminDownloadTicket>()
             .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status403Forbidden,
-                StatusCodes.Status404NotFound, StatusCodes.Status409Conflict)
+                StatusCodes.Status404NotFound, StatusCodes.Status409Conflict, StatusCodes.Status503ServiceUnavailable)
             .RequireAuthorization(AuthorizationPolicies.RequireUser);
 
         tickets.MapGet("{token}", RedeemDownload)
             .WithName("RedeemAdminDownload")
-            .Produces(StatusCodes.Status200OK, contentType: "application/zip")
+            .WithDescription("Download a ticket's artifact. Completed export archives support conditional requests and single byte ranges.")
+            .Produces(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status206PartialContent)
+            .Produces(StatusCodes.Status304NotModified)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .ProducesProblem(StatusCodes.Status416RangeNotSatisfiable)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+            .AddOpenApiOperationTransformer((operation, _, _) =>
+            {
+                DescribeArchiveDownload(operation);
+                return Task.CompletedTask;
+            })
             .AllowAnonymous();
 
         group.MapPost("library", ExportLibrary)
@@ -59,6 +74,56 @@ public static class ExportEndpoints
 
         return app;
     }
+
+    private static void DescribeArchiveDownload(OpenApiOperation operation)
+    {
+        (string Name, string Description)[] headers =
+        [
+            (HeaderNames.Range, "A single byte range for a completed export archive, such as bytes=1024-. Malformed or multiple ranges can return the full archive."),
+            (HeaderNames.IfRange, "Resume only if this strong ETag or HTTP date exactly matches the completed archive. A mismatch returns the full archive."),
+            (HeaderNames.IfMatch, "Require a matching strong ETag for a completed archive. A failed precondition returns 412."),
+            (HeaderNames.IfNoneMatch, "Return 304 if a listed ETag matches the completed archive."),
+            (HeaderNames.IfModifiedSince, "Return 304 if the completed archive has not changed since this HTTP date. Ignored when If-None-Match is present."),
+            (HeaderNames.IfUnmodifiedSince, "Return 412 if the completed archive changed after this HTTP date. Ignored when If-Match is present.")
+        ];
+        operation.Parameters ??= [];
+        foreach (var header in headers)
+            operation.Parameters.Add(new OpenApiParameter
+            {
+                Name = header.Name,
+                In = ParameterLocation.Header,
+                Description = header.Description,
+                Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+            });
+
+        foreach (string status in new[] { "200", "206", "304", "412", "416" })
+        {
+            if (operation.Responses?[status] is not OpenApiResponse response)
+                continue;
+            response.Headers ??= new Dictionary<string, IOpenApiHeader>(StringComparer.Ordinal);
+            response.Headers[HeaderNames.ETag] = DescribeResponseHeader("The completed archive's strong validator.");
+            response.Headers[HeaderNames.LastModified] = DescribeResponseHeader("The completed archive's modification time as an HTTP date.");
+            response.Headers[HeaderNames.AcceptRanges] = DescribeResponseHeader("Completed archives accept byte ranges.");
+            if (status is "206" or "416")
+                response.Headers[HeaderNames.ContentRange] = DescribeResponseHeader(status == "206"
+                    ? "The returned byte range and total archive length."
+                    : "The total archive length, expressed as bytes */length.");
+
+            if (status is "200" or "206")
+            {
+                var file = new OpenApiMediaType { Schema = new OpenApiSchema { Type = JsonSchemaType.String, Format = "binary" } };
+                response.Content = new Dictionary<string, OpenApiMediaType> { ["application/zip"] = file };
+                if (status == "200")
+                    response.Content["application/octet-stream"] = file;
+            }
+        }
+    }
+
+    private static OpenApiHeader DescribeResponseHeader(string description) => new()
+    {
+        Description = description,
+        Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+    };
 
     /// <summary>
     ///     Validates the id and format in one stage, each failure keyed by its field, then issues the ticket for the
@@ -182,7 +247,7 @@ public static class ExportEndpoints
 
     private static async Task<IResult> RedeemDownload(string token, HttpContext context,
         IAdminDownloadTickets tickets, IExportArchiveWriter writer, IFileStorageService storage, IRomContentReader romContent,
-        CancellationToken ct)
+        [FromServices] TimeProvider clock, CancellationToken ct)
     {
         context.Response.Headers.CacheControl = "private, no-store";
         context.Response.Headers["Referrer-Policy"] = "no-referrer";
@@ -190,18 +255,31 @@ public static class ExportEndpoints
         var plan = tickets.Resolve(token);
         if (plan is null)
             return DownloadUnavailable();
-        if (plan.CompletedExportPath is { } completed)
+        if (plan.CompletedExport is { } completed)
         {
-            if (!plan.IsArchive || plan.Entries.Count != 0 || !Path.IsPathFullyQualified(completed))
+            if (!plan.IsArchive || plan.Entries.Count != 0 || !Path.IsPathFullyQualified(completed.Path))
                 return DownloadUnavailable();
+            FileStream artifact;
             try
             {
-                var artifact = new FileStream(completed, FileMode.Open, FileAccess.Read, FileShare.Read,
+                artifact = new FileStream(completed.Path, FileMode.Open, FileAccess.Read, FileShare.Read,
                     bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
-                return Results.File(artifact, "application/zip", plan.Filename);
             }
             catch (FileNotFoundException) { return DownloadUnavailable(); }
             catch (DirectoryNotFoundException) { return DownloadUnavailable(); }
+            try
+            {
+                // The worker writes each attempt to its own path and never replaces a published archive.
+                string attemptHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(completed.Path)));
+                return new CompletedExportDownloadResult(artifact, plan.Filename,
+                    File.GetLastWriteTimeUtc(artifact.SafeFileHandle), completed.CompletedAt,
+                    new EntityTagHeaderValue($"\"{attemptHash}\""), clock);
+            }
+            catch
+            {
+                await artifact.DisposeAsync();
+                throw;
+            }
         }
         if (!plan.IsArchive)
         {
@@ -260,10 +338,9 @@ public static class ExportEndpoints
         var result = await handler.HandleAsync(new AuthorizeExportDownloadQuery(jobId), ct);
         if (result.IsError)
             return result.Errors.ToProblem();
-        if (result.Value.ExportPath is not { } path || !File.Exists(path))
+        if (result.Value.ExportPath is not { } path || result.Value.CompletedAt is not { } completedAt || !File.Exists(path))
             return new[] { ExportErrors.NotFound() }.ToProblem();
-        path = Path.GetFullPath(path);
-        context.Response.Headers.CacheControl = "private, no-store";
-        return TicketCreated(context, tickets.Issue(new("romd-export.zip", [], true, path)));
+        var ticket = tickets.IssueCompletedExport(new(Path.GetFullPath(path), completedAt));
+        return ticket.Match(success => TicketCreated(context, success), errors => errors.ToProblem());
     }
 }

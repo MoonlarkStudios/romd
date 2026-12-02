@@ -308,7 +308,7 @@ Queue counts are operation-bound, with PostgreSQL overlap evidence from the `Que
 
 | Queue | Workers | Evidence and remaining boundary |
 | --- | --- | --- |
-| `default` | `Environment.ProcessorCount` | Unchanged by the overlap evidence. |
+| `default` | `Environment.ProcessorCount` | Includes provider-identity fingerprint refresh. It yields after bounded batches and does not run on an interactive enrichment or upload worker. |
 | `upload` | 1 | Two distinct replacement jobs for one source conflict at `IX_DatFiles_Pending_SourceId` when one has ingested its pending version but has not activated it. The loser's attempt fails in ingestion and needs retry; the resumable runner preserves its phase. Serialized ingest/activation lets both succeed. The winner's lifecycle changes, catalog Dirty state, library flags and outbox commit consistently. Keep one worker until source-scoped coordination spans ingestion through activation. Ingests that mint unregistered region or language keys serialize on one database lock held until each commits, and one upload worker keeps that lock uncontended. |
 | `enrichment` | 1 | A single-title job and a bulk job can load the same title before either commits. A per-title enrichment lock (advisory family 12904) serializes their title writes: the single-title job holds it on a dedicated connection from snapshot load to its last title write and defers without spending its retry budget when the title stays held; bulk, artwork completion and metadata rematerialization try it only in each commit transaction. Rematerialization retries a held title later without counting a failure. A bulk item whose title is held, or whose snapshot went stale while a single-title job is active or after a single-title attempt committed Failed, stays unresolved: the job saves each newly held title at once, in a write after that commit, so a stop after the hold write keeps it (a stop before it can drop the title, as for one the run never reached), and the run retries the item once and then defers. The next attempt selects held titles in the same read as the other candidates, whatever their status. It does not resend a title whose failure it recorded, or one whose outcome committed since the run started unless that title is held and its latest outcome is a failed attempt. A single-title attempt that marks a held title Failed therefore cannot drop it, while a newer LowConfidence or Completed result supersedes it. Held titles the attempt does not send are released, and progress stays within the total. It is skipped only once a newer result (not a failed attempt) has committed, so it survives a single-title job that fails or drops its connection; any other stale snapshot still fails the item. A release is saved at the next checkpoint; redelivery releases a hold left by a stop before then, or sends its title once more if its latest outcome is a failed attempt. Both jobs succeed and the committed evidence wins. This is the bulk lane: bulk enrichment, artwork completion and metadata rematerialization share its one worker, so a platform's leased and reusable bulk jobs stay serial. Deliveries queued here before the interactive lane existed, single-title ones included, drain here. |
 | `enrichment_interactive` | 1 | The interactive lane: single-title enrichment, including retry-failed items, and artwork import, routed by job type. A single-title job no longer waits for a bulk run; the per-title enrichment lock above coordinates the two lanes' title writes, and artwork mutations lock their title row. Both lanes share the process-wide provider rate limiter, so an interactive request waits behind at most one bulk acquisition. Single-title jobs coalesce per title, so add workers only for measured queueing. A worker from a release without this queue needs the [rollback requeue](../self-hosting/production-deployment.md#returning-to-a-worker-without-the-media-or-interactive-enrichment-queue). |
@@ -327,11 +327,19 @@ cleanup remain job-scoped when imports share original files. An already-removed
 source retains the second successful import's manifest for the existing bounded
 retry/age-out policy; rejected originals remain intact.
 
-Materialization publishes `MaterializedLibraryTitles` and
-`MaterializedLibraryReleases` with the library generation and outbox in one
-transaction. It does not replace a shared manifest/CAS artifact. Keep the
-active-library index, execution fence and configuration/reflag compare token;
-raising the worker count does not replace any of those protections.
+Materialization publishes titles, releases, and disc sets with the library
+generation, job outcome, and outbox in one transaction. The worker copies the
+projection before waiting for the shared catalog topology fence, with no
+worker-imposed deadline on that wait. The worker locks and revalidates its
+execution lease after acquiring the fence and before locking the library row.
+Separate libraries can publish concurrently, and consumer play
+writes can proceed while they hold the shared fence. Catalog rebuilds and
+other exclusive topology writers still serialize with publication.
+
+The active-library index and job execution fence protect same-library job
+races. An ingest can commit without acquiring the topology fence. Its
+invalidation rotates the library's compare token so an older candidate cannot
+activate.
 
 The 2026-09-05 local comparison used PostgreSQL 18 in Docker, eight libraries
 sharing 1,000 titles/releases, and the real candidate reader, projection builder,
@@ -390,6 +398,22 @@ unique active-library index. These are request-acceptance guarantees, not proof
 that different jobs' underlying operations commute; the queue-specific
 overlap evidence above determines which operations may run concurrently.
 Do not add a second dispatcher to an API host.
+
+Once per minute the worker logs the provider-identity fingerprint backlog and
+records a refresh job and dispatch intent when work is pending. A partial index
+allows one active refresh job. The existing dispatcher and execution lease
+recover lost deliveries. The worker also rearms an unfinished refresh dispatch
+after 15 minutes if the transport acknowledged it and no worker holds a claim.
+This includes a final delivery that still needs to finish the job after its
+last batch drained the backlog. A redelivery uses the same job and must
+acquire its execution lease before it can refresh. Each batch claims at most
+64 cache rows and commits
+their live fingerprints and marker removal together under the exclusive
+fingerprint guard. A busy guard defers without spending a retry budget.
+After 64 batches a delivery yields so other default-queue work can run.
+An interrupted delivery can rescan and process the remaining stale rows.
+Refresh takes no catalog topology fence or title enrichment lock. The job is
+internal to the worker and archived when it reaches a terminal phase.
 
 Library publication is explicit. Invalidation marks affected libraries but does
 not schedule a new materialization job. Administrators choose **Publish changes**

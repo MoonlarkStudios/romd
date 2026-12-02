@@ -59,6 +59,7 @@ try
 
     // Unhandled exceptions become sanitized ProblemDetails envelopes (no exception details).
     app.UseRomdExceptionHandling();
+    app.UseRomdJsonCompression();
 
     app.UseRomdInteractiveAuthenticationForms();
     app.UseCors(RomdCorsPolicyNames.Consumer);
