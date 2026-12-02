@@ -90,10 +90,16 @@ public sealed class UseFreshProviderIdentityFingerprints : Migration
         LANGUAGE sql STABLE AS $function$
           SELECT metadata.*
           FROM romd."TitleProvisionalMetadata" metadata
-          JOIN romd.provider_provisional_metadata_matches(policy_version, provisional_policy_version) proof
-            ON proof."TitleId" = metadata."TitleId" AND proof."MatchRevision" = metadata."MatchRevision"
-            AND proof."ProviderGameId" = metadata."ProviderGameId"
-          WHERE metadata."ProviderId" = 'igdb';
+          WHERE metadata."ProviderId" = 'igdb'
+            AND EXISTS (
+              SELECT FROM romd.provider_provisional_metadata_matches(policy_version, provisional_policy_version) proof
+              WHERE proof."TitleId" = metadata."TitleId"
+                AND proof."MatchRevision" = metadata."MatchRevision"
+                AND proof."ProviderGameId" = metadata."ProviderGameId"
+              -- Keep the proof filter local to the metadata row. Expanding its predicates into
+              -- the parent browse join underestimates the number of matching metadata rows.
+              OFFSET 0
+            );
         $function$;
         """;
 }
