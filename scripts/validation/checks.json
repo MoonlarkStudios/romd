@@ -934,6 +934,33 @@
       "required_ci": true
     },
     {
+      "id": "deployment.upgrade-rehearsal",
+      "groups": [
+        "release-runtime"
+      ],
+      "cwd": ".",
+      "prerequisites": [
+        "Native Linux amd64 Docker Engine",
+        "Built source/version-labelled romd-*:test images",
+        "Locked Playwright Chromium",
+        "GitHub CLI with a token that can read public releases"
+      ],
+      "local": [
+        "python3",
+        "scripts/release/upgrade.py",
+        "--output",
+        "{evidence}/upgrade"
+      ],
+      "ci": [
+        "python3",
+        "scripts/release/upgrade.py",
+        "--output",
+        "{evidence}/upgrade"
+      ],
+      "ci_job": "production-drills",
+      "required_ci": true
+    },
+    {
       "id": "release.browser-discovery",
       "groups": [
         "release"

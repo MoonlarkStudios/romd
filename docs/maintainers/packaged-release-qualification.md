@@ -130,6 +130,36 @@ and requires each pushed manifest digest to equal its rehearsed digest. Only the
 registry location and `images.env` may differ. Retained rehearsal artifacts have
 `evidenceType: disposable-rehearsal`; they cannot qualify a published release.
 
+## Upgrade rehearsal
+
+After the packaged rehearsal, the same runner rehearses the
+[documented upgrade](../self-hosting/production-deployment.md#upgrade) from the
+latest published release to the same candidate images. `scripts/release/upgrade.py`:
+
+1. Downloads the baseline bundle with the GitHub CLI. It verifies the bundle's
+   checksum and provenance attestation before running any of its scripts.
+2. Installs the baseline with its quick start. The browser qualification from the
+   release tag's source seeds it, so each release drives its own UI.
+3. Validates the candidate bundle and pulls its images. It backs up and stops the
+   baseline with the baseline's scripts. It then starts the candidate on the same
+   project and volumes, worker first.
+4. Requires the candidate's browser qualification to find the same server,
+   administrator, library and content behind the same generated certificate authority.
+5. Restores the pre-upgrade backup into the baseline release in a fresh project,
+   the documented way back.
+
+The GitHub token is removed before any baseline script or candidate container
+runs. The browser's `persistedState` digests are a cross-release contract: a
+release computes them as the release it upgrades from does. `--baseline <tag>`
+rehearses from another published release. `receipt.json` has
+`evidenceType: disposable-upgrade-rehearsal` and cannot unlock publication.
+Publication requires the successful `main` CI run, which includes this drill.
+To reproduce after the packaged rehearsal, with the GitHub CLI authenticated:
+
+```bash
+python3 scripts/validation/run.py --id deployment.upgrade-rehearsal
+```
+
 ## Downloaded release
 
 The release workflow qualifies the exact bundle and checksum that the publisher
