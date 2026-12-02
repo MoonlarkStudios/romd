@@ -34,10 +34,7 @@ public static class RomdJsonCompressionExtensions
 
         public override ICompressionProvider? GetCompressionProvider(HttpContext context)
         {
-            // A server can ignore Range and produce a full JSON response. That response is still an identity variant.
-            bool rangeRead = HttpMethods.IsGet(context.Request.Method) && context.Request.Headers.ContainsKey(HeaderNames.Range);
-            if (rangeRead ||
-                !StringWithQualityHeaderValue.TryParseList(context.Request.Headers.AcceptEncoding, out var codings))
+            if (!StringWithQualityHeaderValue.TryParseList(context.Request.Headers.AcceptEncoding, out var codings))
                 return null;
 
             // A wildcard only matches codings the client did not list explicitly.
@@ -52,19 +49,9 @@ public static class RomdJsonCompressionExtensions
 
         // Changing the identity bytes would require a different strong validator.
         // Capability and credential responses use no-store and do not enter compression.
-        public override bool ShouldCompressResponse(HttpContext context)
-        {
-            var headers = context.Response.Headers;
-            if (headers.ContainsKey(HeaderNames.ETag) || context.Response.GetTypedHeaders().CacheControl?.NoStore == true ||
-                !base.ShouldCompressResponse(context))
-                return false;
-
-            // Both full variants depend on Range, even when the endpoint itself ignores it.
-            if (!headers.GetCommaSeparatedValues(HeaderNames.Vary)
-                    .Any(value => value == "*" || value.Equals(HeaderNames.Range, StringComparison.OrdinalIgnoreCase)))
-                headers.AppendCommaSeparatedValues(HeaderNames.Vary, HeaderNames.Range);
-
-            return true;
-        }
+        public override bool ShouldCompressResponse(HttpContext context) =>
+            !context.Response.Headers.ContainsKey(HeaderNames.ETag) &&
+            context.Response.GetTypedHeaders().CacheControl?.NoStore != true &&
+            base.ShouldCompressResponse(context);
     }
 }

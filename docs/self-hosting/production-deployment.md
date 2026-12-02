@@ -390,7 +390,7 @@ request URI when forwarding filenames containing spaces, percent signs or `#`.
 
 The API hosts negotiate gzip for JSON and problem details on API reads. An
 ETag or `Cache-Control: no-store` keeps the response in its original encoding.
-Range requests, ticket redemption and binary media delivery also keep their
+Partial responses, ticket redemption and binary media delivery also keep their
 original encoding. Leave proxy gzip off for these API responses so the proxy
 preserves the host's validators and byte ranges.
 

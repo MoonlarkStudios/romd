@@ -24,7 +24,6 @@ public sealed class JsonResponseCompressionTests
 
         response.Content.Headers.ContentEncoding.ShouldBe(["gzip"]);
         response.Headers.Vary.ShouldContain("Accept-Encoding");
-        response.Headers.Vary.ShouldContain("Range");
         await using var stream = await response.Content.ReadAsStreamAsync();
         await using var gzip = new GZipStream(stream, CompressionMode.Decompress);
         using var reader = new StreamReader(gzip);
@@ -83,19 +82,32 @@ public sealed class JsonResponseCompressionTests
         response.Headers.Vary.ShouldContain("Accept-Encoding");
     }
 
-    [Fact]
-    public async Task Read_FullJsonResponseToRangeRequest_VariesByAcceptEncodingAndRange()
+    [Theory]
+    [InlineData("bytes=0-1")]
+    [InlineData("items=0-1")]
+    public async Task Read_FullJsonResponseToIgnoredRange_NegotiatesNormally(string range)
     {
         await using var app = await StartAsync("application/json");
         using var client = CreateClient(app);
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/probe");
-        request.Headers.Range = new(0, 1);
+        request.Headers.Range = System.Net.Http.Headers.RangeHeaderValue.Parse(range);
         using var response = await client.SendAsync(request);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        response.Content.Headers.ContentEncoding.ShouldBeEmpty();
+        response.Content.Headers.ContentEncoding.ShouldBe(["gzip"]);
         response.Headers.Vary.ShouldContain("Accept-Encoding");
-        response.Headers.Vary.ShouldContain("Range");
+        response.Headers.Vary.ShouldNotContain("Range");
+    }
+
+    [Fact]
+    public async Task Read_ActualPartialResponse_PreservesTheRangeBytes()
+    {
+        await using var app = await StartAsync("application/json", contentRange: $"bytes 0-{Payload.Length - 1}/{Payload.Length + 2}");
+        using var client = CreateClient(app);
+        using var response = await client.GetAsync("/api/probe");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.PartialContent);
+        response.Content.Headers.ContentEncoding.ShouldBeEmpty();
         (await response.Content.ReadAsStringAsync()).ShouldBe(Payload);
     }
 
@@ -136,7 +148,8 @@ public sealed class JsonResponseCompressionTests
         response.Content.Headers.ContentEncoding.ShouldBeEmpty();
     }
 
-    private static async Task<WebApplication> StartAsync(string contentType, string? etag = null, string? cacheControl = null)
+    private static async Task<WebApplication> StartAsync(string contentType, string? etag = null, string? cacheControl = null,
+        string? contentRange = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
@@ -150,6 +163,11 @@ public sealed class JsonResponseCompressionTests
                 context.Response.Headers.ETag = etag;
             if (cacheControl is not null)
                 context.Response.Headers.CacheControl = cacheControl;
+            if (contentRange is not null)
+            {
+                context.Response.StatusCode = StatusCodes.Status206PartialContent;
+                context.Response.Headers.ContentRange = contentRange;
+            }
             await context.Response.WriteAsync(Payload);
         });
         await app.StartAsync();
