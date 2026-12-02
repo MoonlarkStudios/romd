@@ -140,6 +140,22 @@ public sealed record ImportManifest(
     public static async Task WriteAsync(string path, ImportManifest manifest, CancellationToken ct) =>
         await WriteOwnedAsync(File.Create(path), manifest, ct);
 
+    internal async Task<IReadOnlyDictionary<string, SourceFileIdentity>> ReadCopyArchiveIdentitiesAsync(string workspace, CancellationToken ct)
+    {
+        var copies = await PathImportCopyJournal.ReadAsync(workspace, ct);
+        var identities = new Dictionary<string, SourceFileIdentity>(StringComparer.Ordinal);
+        foreach (var entry in Entries)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (entry is { Kind: ImportManifestEntryKind.Workspace, StableSourceIdentity: true, Identity: not null } &&
+                copies.TryGetValue(entry.WorkspaceRelativePath, out var copy) && copy.StableSourceIdentity &&
+                copy.SourceRelativePath == entry.SourceRelativePath && copy.Identity == entry.Identity &&
+                copy.Destination is { Device: not null, Inode: not null, ChangeTimeNanoseconds: not null } destination)
+                identities.Add(entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar), destination);
+        }
+        return identities;
+    }
+
     internal async Task RecordArchiveMembersAsync(
         string path, string workspace, IReadOnlyDictionary<string, string> archiveRoots, CancellationToken ct)
     {

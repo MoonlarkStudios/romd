@@ -169,7 +169,7 @@ public sealed class PersistenceBoundaryArchitectureTests
         // The upsert reads the prior member counts under its entry locks before replacing members.
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "SqlQuery"),
         // Parameterized set-based statements lock the batch's ROMs in ID order and replace its member rows.
-        Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "ExecuteSqlInterpolatedAsync", 3),
+        Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "ExecuteSqlInterpolatedAsync", 4),
         // Parameterized key-share lock retains selected cover media through the caller-owned collection transaction.
         Sql(Persistence + "Queries/CollectionCoverMediaReader.cs", "CollectionCoverMediaReader", "LockStagedAsync", "SqlQuery"),
         // Parameterized read intersects title links with the selected claims before applying the per-release lookahead.

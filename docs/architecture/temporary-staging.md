@@ -235,9 +235,11 @@ the source. This leaves a gap beyond Linux's coarse timestamp window before
 the worker checks the source identity again. The copy journal carries that
 initial eligibility through redelivery. [Linux kernel timestamp documentation](https://docs.kernel.org/6.15/filesystems/multigrain-ts.html)
 
-A copy-mode archive enters the index when the same
-worker delivery extracts it and records successful outcomes for every member.
+A copy-mode archive enters the index when the same worker delivery extracts the
+copy identified by staging and records successful outcomes for every member.
 The extraction checkpoint saves archive roots for resuming ordinary ingestion.
+The index retains earlier tracking evidence across restricted imports when the
+fingerprint and every live member still match.
 
 This pool covers the application temporary-file factory, including managed
 GameCube/Wii encoder output. ASP.NET multipart buffering for form routes (uploads
