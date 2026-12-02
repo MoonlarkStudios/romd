@@ -466,6 +466,7 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         {
             await SetOriginalStatusAsync("Active");
             (await matches.ReadAsync(Sha1.FromSpan(SHA1.HashData(known)))).TitleIds.ShouldBe([knownTitle, siblingTitle], ignoreOrder: true);
+            File.Delete(Path.Combine(root, "pack.zip"));
             // Make the next import process a DAT so it checks exact prior title coverage again.
             await File.WriteAllTextAsync(Path.Combine(root, "signal.dat"),
                 Catalog("signal", ("New signal", System.Text.Encoding.UTF8.GetBytes(prefix + " signaling DAT ROM"))));
