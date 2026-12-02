@@ -94,6 +94,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
             view is not ("matching" or "added" or "removed" or "excluded" or "all") ||
             search?.Length > 200 || afterId < 0)
             return LibraryErrors.InvalidConfiguration();
+        if (limit is < 1 or > 100)
+            return FieldErrors.Validation("Libraries.InvalidLimit", "Use a limit between 1 and 100.", "limit");
 
         var claim = await libraries.ClaimMaterializationRevisionAsync(libraryId, ct);
         if (claim.IsError)
@@ -105,8 +107,6 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
             return LibraryErrors.NotFound();
         if (library.MaterializationRevision != claim.Value)
             return LibraryErrors.MaterializationInputsChanging();
-        if (limit is < 1 or > 100)
-            return FieldErrors.Validation("Libraries.InvalidLimit", "Use a limit between 1 and 100.", "limit");
         string fingerprint = KeysetCursor.Fingerprint("admin.library.configuration.preview", libraryId, library.MaterializationRevision, configuration, view, search?.Trim().ToLowerInvariant(), "id:asc");
         var decoded = KeysetCursor.Decode<IntegerPosition>(cursor, fingerprint, p => p.IsValid);
         if (decoded.IsError)

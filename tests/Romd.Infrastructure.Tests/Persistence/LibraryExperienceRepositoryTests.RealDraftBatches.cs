@@ -22,6 +22,22 @@ namespace Romd.Infrastructure.Tests.Persistence;
 public sealed partial class LibraryExperienceRepositoryTests
 {
     [Fact]
+    public async Task DraftEvaluation_InvalidLimit_DoesNotClaimPendingUpdates()
+    {
+        await SeedEvaluationTitlesAsync(1);
+        await using var context = CreateContext();
+        await context.Libraries.Where(library => library.Id == 1).ExecuteUpdateAsync(update => update
+            .SetProperty(library => library.HasUnclaimedMaterializationUpdates, true));
+
+        var evaluator = EvaluationService(context, new MaterializationDataProvider(context));
+        var result = await evaluator.EvaluateAsync(1, DraftEvaluationConfiguration(), "all", null, 0, default, limit: 0);
+
+        result.FirstError.Code.ShouldBe("Libraries.InvalidLimit");
+        (await context.Libraries.Where(library => library.Id == 1)
+            .Select(library => library.HasUnclaimedMaterializationUpdates).SingleAsync()).ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task PublicationReview_UsesLiveOwnedGamesAndSavedRulesAcrossBoundedBatches()
     {
         await SeedEvaluationTitlesAsync(8);
