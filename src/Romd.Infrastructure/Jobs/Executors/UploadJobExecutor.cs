@@ -351,7 +351,6 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 // preserves the workspace. The final flush chooses the delay from durable progress.
                 context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)), ex.Message);
                 _logger.LogInformation("Job {Id} deferred for retry: {Reason}", job.Id, ex.Message);
-                return;
             }
         }
         catch (Exception error)

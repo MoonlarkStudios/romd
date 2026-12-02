@@ -60,6 +60,7 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         var originalRetryAt = await ReadDeferralAsync(ordinaryJobId);
         fixture.LostAcknowledgements.ShouldBe(1);
         fixture.LostRecoveryReads.ShouldBe(1);
+        fixture.AllowCdReceiptReads();
         (await db.JobItems.AnyAsync(row => row.JobId == ordinaryJobId && row.RomFileId == null)).ShouldBeTrue();
         if (identity is not null)
         {
@@ -86,12 +87,15 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
 
         long priorDemand = await ReadDemandAsync();
         string siblingPath = Path.Combine(directory, siblingName);
+        const string delayedName = "delayed.rom";
+        string delayedPath = Path.Combine(directory, delayedName);
         JobItemEntity? siblingAtDeferral = null;
         Guid rerunId;
         if (identity is not null)
         {
-            // The busy CD leaves no outcome while another loose ROM can complete.
+            // The busy CD and the interrupted loose ROM leave no outcomes while the matched ROM completes.
             await File.WriteAllBytesAsync(siblingPath, siblingBytes);
+            await File.WriteAllBytesAsync(delayedPath, "Unidentified fixture ROM"u8.ToArray());
             await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
             int representationId = await db.Database.SqlQueryRaw<int>("""
                 SELECT "RepresentationId" AS "Value" FROM romd."CurrentCatalogCdLayoutBindings"
@@ -100,10 +104,13 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             var blocker = blockingScope.ServiceProvider.GetRequiredService<RomdDbContext>();
             await using var transaction = await blocker.Database.BeginTransactionAsync();
             await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(9415, {representationId})");
-            rerunId = await AcceptAsync(rescan: false);
+            rerunId = Guid.NewGuid();
+            fixture.LoseItemOutcomeRead(rerunId, delayedName);
+            (await AcceptAsync(rescan: false, requestId: rerunId)).ShouldBe(rerunId);
             var retryAt = await ReadDeferralAsync(rerunId);
             var deferred = await db.Set<UploadJobEntity>().SingleAsync(row => row.Id == rerunId);
             deferred.DeferralCount.ShouldBe(0);
+            deferred.LastDeferralError.ShouldBe("The upload outcome could not be read.");
             (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
             siblingAtDeferral = (await db.JobItems.Where(row => row.JobId == rerunId).ToListAsync()).ShouldHaveSingleItem();
             siblingAtDeferral.FileName.ShouldBe(siblingName);
@@ -123,6 +130,10 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         {
             var sibling = await db.JobItems.SingleAsync(row => row.JobId == rerunId && row.FileName == siblingName);
             sibling.Id.ShouldBe(siblingAtDeferral.Id);
+            var delayed = await db.JobItems.SingleAsync(row => row.JobId == rerunId && row.FileName == delayedName);
+            delayed.Outcome.ShouldBe((int)JobItemOutcome.Rejected);
+            delayed.Reason.ShouldBe(JobItemReason.NoCatalogMatch);
+            File.Delete(delayedPath);
             int siblingTitle = sibling.ToDomain().MatchedTitleIds.ShouldHaveSingleItem();
             (await db.TrackedTitles.AnyAsync(row => row.TitleId == siblingTitle)).ShouldBeTrue();
             using var untrackSibling = await client.PutAsJsonAsync($"/api/titles/{IdCoder.Encode(siblingTitle)}/tracking",
@@ -225,11 +236,14 @@ public sealed class LooseCdChdImportCollection : ICollectionFixture<LooseCdChdIm
 public sealed class LooseCdChdImportFixture : IntegrationTestFixture
 {
     private readonly CdCommitAcknowledgementLoss _acknowledgementLoss = new();
+    private readonly ItemOutcomeReadFailure _itemOutcomeRead = new();
     private readonly FixtureClock _clock = new();
 
     public int LostAcknowledgements => _acknowledgementLoss.Observed;
     public int LostRecoveryReads => _acknowledgementLoss.RecoveryReads;
     public void LoseCommitAcknowledgement(Guid jobId) => _acknowledgementLoss.Arm(jobId);
+    public void AllowCdReceiptReads() => _acknowledgementLoss.AllowReceiptReads();
+    public void LoseItemOutcomeRead(Guid jobId, string fileName) => _itemOutcomeRead.Arm(jobId, fileName);
     public void AdvancePast(DateTimeOffset retryAt) => _clock.AdvancePast(retryAt);
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -241,7 +255,7 @@ public sealed class LooseCdChdImportFixture : IntegrationTestFixture
         {
             services.AddSingleton<TimeProvider>(_clock);
             services.ConfigureDbContext<RomdDbContext>(options => options.AddInterceptors(
-                _acknowledgementLoss, new CdRecoveryReadFailure(_acknowledgementLoss)));
+                _acknowledgementLoss, new CdRecoveryReadFailure(_acknowledgementLoss), _itemOutcomeRead));
         });
     }
 
@@ -258,12 +272,18 @@ public sealed class LooseCdChdImportFixture : IntegrationTestFixture
         private sealed record Target(Guid JobId);
         private Target? _target;
         private Target? _recovery;
+        private Target? _blockedReceiptRead;
         private int _observed;
         private int _recoveryReads;
 
         internal int Observed => Volatile.Read(ref _observed);
         internal int RecoveryReads => Volatile.Read(ref _recoveryReads);
         internal void Arm(Guid jobId) => Interlocked.Exchange(ref _target, new Target(jobId));
+        internal void AllowReceiptReads() => Interlocked.Exchange(ref _blockedReceiptRead, null);
+
+        internal bool BlockReceiptRead(DbCommand command) => Volatile.Read(ref _blockedReceiptRead) is { } target &&
+            command.CommandText.Contains("\"ImportSourceCdReceipts\"", StringComparison.Ordinal) &&
+            command.Parameters.Cast<DbParameter>().Any(parameter => parameter.Value is Guid id && id == target.JobId);
 
         internal bool LoseRecoveryRead(DbCommand command)
         {
@@ -273,6 +293,8 @@ public sealed class LooseCdChdImportFixture : IntegrationTestFixture
                 !ReferenceEquals(Interlocked.CompareExchange(ref _recovery, null, target), target))
                 return false;
             Interlocked.Increment(ref _recoveryReads);
+            // Keep the cache read unavailable on the original delivery, so redelivery must use its durable proof.
+            Interlocked.Exchange(ref _blockedReceiptRead, target);
             return true;
         }
 
@@ -296,9 +318,33 @@ public sealed class LooseCdChdImportFixture : IntegrationTestFixture
     private sealed class CdRecoveryReadFailure(CdCommitAcknowledgementLoss acknowledgements) : DbCommandInterceptor
     {
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
-            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default) =>
-            acknowledgements.LoseRecoveryRead(command)
-                ? throw new IOException("Synthetic loss of the same delivery's CD outcome recovery read.")
-                : ValueTask.FromResult(result);
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (acknowledgements.LoseRecoveryRead(command))
+                throw new IOException("Synthetic loss of the same delivery's CD outcome recovery read.");
+            if (acknowledgements.BlockReceiptRead(command))
+                throw new IOException("Synthetic loss of the same delivery's CD index recovery read.");
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    private sealed class ItemOutcomeReadFailure : DbCommandInterceptor
+    {
+        private sealed record Target(Guid JobId, string FileName);
+        private Target? _target;
+
+        internal void Arm(Guid jobId, string fileName) => Interlocked.Exchange(ref _target, new Target(jobId, fileName));
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            var target = Volatile.Read(ref _target);
+            if (target is not null && command.CommandText.Contains("\"JobItems\"", StringComparison.Ordinal) &&
+                command.Parameters.Cast<DbParameter>().Any(parameter => parameter.Value is Guid id && id == target.JobId) &&
+                command.Parameters.Cast<DbParameter>().Any(parameter => parameter.Value is string name && name == target.FileName) &&
+                ReferenceEquals(Interlocked.CompareExchange(ref _target, null, target), target))
+                throw new IOException("Synthetic loss of a loose ROM outcome read.");
+            return ValueTask.FromResult(result);
+        }
     }
 }
