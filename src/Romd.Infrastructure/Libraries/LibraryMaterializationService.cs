@@ -103,7 +103,6 @@ public sealed class LibraryMaterializationService(
             return result;
 
         var transaction = await unitOfWork.BeginTransactionAsync(ct);
-        IStagedLibraryPublication? publication = null;
         Exception? publicationFailure = null;
         bool committed = false;
         try
@@ -111,9 +110,9 @@ public sealed class LibraryMaterializationService(
             if (projection is not null)
             {
                 // Use the revision captured before building the projection to reject intervening changes.
-                publication = await libraryRepo.StageMaterializedProjectionsAndActivateAsync(
+                bool activated = await libraryRepo.StageMaterializedProjectionsAndActivateAsync(
                     library.Id, projection, result.IncludedReleaseCount, library.MaterializationRevision, ct);
-                if (!publication.Applied)
+                if (!activated)
                 {
                     logger.LogInformation(
                         "Library '{Name}' (ID: {Id}) was changed during materialization; leaving it flagged for another rebuild",
@@ -150,16 +149,7 @@ public sealed class LibraryMaterializationService(
         }
         finally
         {
-            try
-            {
-                publication?.Dispose();
-            }
-            catch (Exception cleanupFailure) when (publicationFailure is not null || committed)
-            {
-                // Cleanup cannot change a committed publication or replace its original failure.
-                logger.LogWarning(cleanupFailure, "Library {LibraryId} publication tracking cleanup failed", library.Id);
-            }
-            finally { await DisposeTransactionAsync(transaction, library.Id, publicationFailure, committed); }
+            await DisposeTransactionAsync(transaction, library.Id, publicationFailure, committed);
         }
     }
 

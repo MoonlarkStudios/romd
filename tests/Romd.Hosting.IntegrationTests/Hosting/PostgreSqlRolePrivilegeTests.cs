@@ -13,6 +13,7 @@ using Romd.Admin.Application.Enrichment;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Catalog;
 using Romd.Domain.Hashing;
+using Romd.Domain.Libraries;
 using Romd.Domain.Source.Rom;
 using Romd.Infrastructure.Jobs;
 using Romd.Infrastructure.Readiness;
@@ -185,6 +186,34 @@ public sealed class PostgreSqlRolePrivilegeTests
             batch.RefreshedTitles.ShouldBe(1);
             await transaction.CommitAsync();
         }
+    }
+
+    [Fact]
+    public async Task LibraryPublication_WorkerRoleCanStageTemporaryTables_CommitDropsThem()
+    {
+        await using var postgres = await RomdPostgreSqlContainer.StartWithRomdRolesAsync();
+        await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
+        await using var worker = RuntimeContext(postgres.WorkerConnectionString);
+        await worker.Database.OpenConnectionAsync();
+        var library = LibraryEntity.FromDomain(Library.CreateNew("Worker publication", new(), now: DateTimeOffset.UnixEpoch));
+        worker.Libraries.Add(library);
+        await worker.SaveChangesAsync();
+
+        const string stagingTableCount = """
+            SELECT (to_regclass('pg_temp.romd_publication_titles') IS NOT NULL)::int
+                + (to_regclass('pg_temp.romd_publication_releases') IS NOT NULL)::int AS "Value"
+            """;
+        await using (var transaction = await worker.Database.BeginTransactionAsync())
+        {
+            var repository = new LibraryRepository(worker);
+            (await repository.StageMaterializedProjectionsAndActivateAsync(
+                library.Id, new MaterializedLibraryProjection([], []), 0, library.MaterializationRevision)).ShouldBeTrue();
+            (await worker.Database.SqlQueryRaw<int>(stagingTableCount).SingleAsync()).ShouldBe(2);
+            await transaction.CommitAsync();
+        }
+
+        (await worker.Database.SqlQueryRaw<int>(stagingTableCount).SingleAsync()).ShouldBe(0);
+        (await worker.Libraries.Select(row => row.MaterializationGeneration).SingleAsync()).ShouldBe(1);
     }
 
     [Fact]

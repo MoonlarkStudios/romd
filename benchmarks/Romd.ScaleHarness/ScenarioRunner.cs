@@ -398,16 +398,17 @@ public sealed class ScenarioRunner
         sql.StartsWith("RELEASE", StringComparison.OrdinalIgnoreCase) ||
         sql.StartsWith("SELECT pg_advisory", StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<QueryPlan> ExplainSingleAsync(
+    internal static async Task<QueryPlan> ExplainSingleAsync(
         NpgsqlConnection connection,
         CapturedCommand command,
-        bool analyzeRead,
-        CancellationToken cancellationToken)
+        bool analyze,
+        CancellationToken cancellationToken,
+        NpgsqlTransaction? transaction = null)
     {
         try
         {
-            string prefix = analyzeRead ? "EXPLAIN (ANALYZE, BUFFERS) " : "EXPLAIN ";
-            await using var explain = new NpgsqlCommand(prefix + command.Text, connection);
+            string prefix = analyze ? "EXPLAIN (ANALYZE, BUFFERS) " : "EXPLAIN ";
+            await using var explain = new NpgsqlCommand(prefix + command.Text, connection, transaction);
             foreach (var parameter in command.Parameters)
             {
                 explain.Parameters.Add(parameter.Value is null

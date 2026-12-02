@@ -57,9 +57,9 @@ public sealed partial class DiscSetTests : IDisposable
                 x.BlockReason, x.IsExposed, x.ExposureReason)).ToArray();
             var unitOfWork = new EfUnitOfWork(db);
             await using var transaction = await unitOfWork.BeginTransactionAsync();
-            using var publication = await repository.StageMaterializedProjectionsAndActivateAsync(
+            bool applied = await repository.StageMaterializedProjectionsAndActivateAsync(
                 1, new([], releases), rows.Count, library.MaterializationRevision);
-            publication.Applied.ShouldBeTrue();
+            applied.ShouldBeTrue();
             var staged = await db.MaterializedLibraryDiscSets.SingleAsync();
             staged.Id.ShouldBe(original.Id);
             staged.Revision.ShouldBe(corrected.Revision);

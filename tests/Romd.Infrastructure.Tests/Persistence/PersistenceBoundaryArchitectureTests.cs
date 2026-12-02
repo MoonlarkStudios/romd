@@ -51,7 +51,9 @@ public sealed class PersistenceBoundaryArchitectureTests
         "ExecuteSqlInterpolated",
         "ExecuteSqlInterpolatedAsync",
         "SqlQuery",
-        "SqlQueryRaw");
+        "SqlQueryRaw",
+        "BeginBinaryImport",
+        "BeginBinaryImportAsync");
 
     /// <summary>
     ///     Files outside the persistence boundary that legitimately own provider SQL. The
@@ -230,6 +232,13 @@ public sealed class PersistenceBoundaryArchitectureTests
         // Parameterized claim tuples preserve the member scope. Disc-set deltas run in the caller's publication transaction.
         Sql(Persistence + "Catalog/DiscSetService.ReadFacts.cs", "DiscSetService", "ReadPublicationClaimsAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/LibraryRepository.DiscSets.cs", "LibraryRepository", "PublishDiscSetsAsync", "ExecuteSqlInterpolatedAsync", 2),
+        // Worker publication prepares and analyzes its connection-local staging tables before the topology fence.
+        // Each merge uses the library scope and compare token already locked by the caller's publication.
+        Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "CopyPublicationToTemporaryTablesAsync", "ExecuteSqlRawAsync", 2),
+        Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "CopyMaterializedTitlesAsync", "BeginBinaryImportAsync"),
+        Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "CopyMaterializedReleasesAsync", "BeginBinaryImportAsync"),
+        Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "MergeMaterializedTitlesAsync", "ExecuteSqlInterpolatedAsync", 2),
+        Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "MergeMaterializedReleasesAsync", "ExecuteSqlInterpolatedAsync", 2),
         Sql(Persistence + "Repositories/TrackingLibraryInvalidation.cs", "TrackingLibraryInvalidation", "ApplyAsync", "SqlQueryRaw"),
         // Parameterized conditional insert locks a reusable pending signal with SKIP LOCKED until the caller commits.
         Sql(Persistence + "Realtime/AdminRealtimeSignalCoalescing.cs", "AdminRealtimeSignalCoalescing", "StageAsync", "ExecuteSqlInterpolatedAsync"),
@@ -496,7 +505,7 @@ public sealed class PersistenceBoundaryArchitectureTests
     }
 
     [Fact]
-    public void ObserveRawSqlSites_EfRawSqlCommandTextAndRawCommandBuilder_RecordsExactOccurrences()
+    public void ObserveRawSqlSites_RecognizedOperations_RecordsExactOccurrences()
     {
         const string path = "src/Romd.Infrastructure/Experimental/FeatureQuery.cs";
         const string source = """
@@ -516,6 +525,12 @@ public sealed class PersistenceBoundaryArchitectureTests
                     return await context.Database.ExecuteSqlRawAsync("SELECT 5");
                 }
 
+                public async Task StageAsync(NpgsqlConnection connection)
+                {
+                    using var first = connection.BeginBinaryImport("COPY first FROM STDIN (FORMAT BINARY)");
+                    await using var second = await connection.BeginBinaryImportAsync("COPY second FROM STDIN (FORMAT BINARY)");
+                }
+
                 public RawSqlCommand Batch(RomdDbContext context) =>
                     context.GetService<IRawSqlCommandBuilder>().Build("SELECT 6; SELECT 7", [], context.Model);
             }
@@ -526,7 +541,9 @@ public sealed class PersistenceBoundaryArchitectureTests
             $"{path} | FeatureQuery.Batch | IRawSqlCommandBuilder | count=1",
             $"{path} | FeatureQuery.ProbeAsync | CommandText | count=2",
             $"{path} | FeatureQuery.ProbeAsync | ExecuteSqlRawAsync | count=1",
-            $"{path} | FeatureQuery.Search | FromSqlRaw | count=2"
+            $"{path} | FeatureQuery.Search | FromSqlRaw | count=2",
+            $"{path} | FeatureQuery.StageAsync | BeginBinaryImport | count=1",
+            $"{path} | FeatureQuery.StageAsync | BeginBinaryImportAsync | count=1"
         ]);
     }
 
