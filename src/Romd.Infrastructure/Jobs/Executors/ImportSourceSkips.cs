@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
-using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Ingestion.Classification;
 using Romd.Admin.Application.Ingestion.Import;
@@ -111,7 +110,7 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         if (!allowUnidentified)
         {
             var hashes = live.Select(rom => rom.Sha1).Distinct().ToArray();
-            var identified = await scope.ServiceProvider.GetRequiredService<IRomCatalogMatchReader>().ReadIdentifiedAsync(hashes, ct);
+            var identified = await scope.ServiceProvider.GetRequiredService<IImportSourceCatalogMatchReader>().ReadIdentifiedAsync(hashes, ct);
             if (!hashes.All(identified.Contains))
                 return false;
         }

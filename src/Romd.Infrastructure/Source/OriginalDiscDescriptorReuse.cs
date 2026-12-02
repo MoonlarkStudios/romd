@@ -40,7 +40,7 @@ internal sealed class OriginalDiscDescriptorReuse(IOriginalDiscDescriptorReposit
         if (prior is not null)
             return prior;
         if (!await descriptors.CanReuseStagedAsync(item.JobId, item.RelativePath, entryPoint, sha256, bytes.Length, parsed.Dependencies, ct) ||
-            (await catalog.ReadIdentifiedAsync([sha1], ct)).Contains(sha1) ||
+            (await catalog.ReadAsync(sha1, ct)).HasCatalogMatch ||
             await roms.ExistsBySha1Async(sha1, ct))
             return null;
 

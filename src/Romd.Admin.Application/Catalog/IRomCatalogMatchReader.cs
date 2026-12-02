@@ -10,9 +10,6 @@ public interface IRomCatalogMatchReader
     Task<RomCatalogMatch> ReadAsync(
         Sha1 sha1,
         CancellationToken cancellationToken = default);
-
-    /// <summary>Matches any live title or BIOS authority using the same rules as individual ROM admission.</summary>
-    Task<IReadOnlySet<Sha1>> ReadIdentifiedAsync(IReadOnlyCollection<Sha1> hashes, CancellationToken ct);
 }
 
 public sealed record RomCatalogMatch(

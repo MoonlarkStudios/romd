@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Ingestion.Commands.AcceptUpload;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Jobs;
@@ -69,9 +70,16 @@ public sealed class ImportPreparationCompositionTests
         secondScope.ServiceProvider.GetRequiredService<IUploadJobAcceptance>()
             .ShouldNotBeSameAs(resolved.GetRequiredService<IUploadJobAcceptance>());
         if (composition == "admin")
+        {
             resolved.GetService<IImportSourceIndex>().ShouldBeNull();
+            resolved.GetService<IImportSourceCatalogMatchReader>().ShouldBeNull();
+        }
         else
+        {
             resolved.GetRequiredService<IImportSourceIndex>().ShouldBeOfType<ImportSourceIndex>();
+            resolved.GetRequiredService<IImportSourceCatalogMatchReader>()
+                .ShouldBeSameAs(resolved.GetRequiredService<IRomCatalogMatchReader>());
+        }
         resolved.GetRequiredService<RomdDbContext>().Database.GetDbConnection().State.ShouldBe(System.Data.ConnectionState.Closed);
     }
 
@@ -82,6 +90,7 @@ public sealed class ImportPreparationCompositionTests
         Type[] ports = [typeof(IJobWorkspaceExclusion), typeof(IUploadWorkspacePreparation),
             typeof(IReplaceDatWorkspacePreparation), typeof(IPathImportPreparation), typeof(IReviewedDatReplacementPreparation),
             typeof(IUploadJobAcceptance), typeof(IReplaceDatJobAcceptance), typeof(IImportSourceIndex),
+            typeof(IImportSourceCatalogMatchReader),
             typeof(ICommandHandler<ApplyReviewedDatReplacementCommand, Guid>),
             typeof(ICommandHandler<AcceptUploadCommand, Guid>)];
 
