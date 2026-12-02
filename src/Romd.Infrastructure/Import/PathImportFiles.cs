@@ -266,7 +266,7 @@ internal static class PathImportFiles
                 // The original size+mtime fence remains authoritative for later move-mode deletion.
                 await using var opened = SourceFileIdentity.OpenRegularFile(file.AbsolutePath);
                 var identity = SourceFileIdentity.Of(opened.SafeFileHandle);
-                bool stableSourceIdentity = recordSourceIdentity && SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle);
+                bool stableSourceIdentity = recordSourceIdentity && SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle, identity);
                 if (plan.VerifyFileVersions && !MatchesVersion(identity, file))
                     throw new IOException("The source file changed after the folder was checked.");
 
@@ -325,7 +325,8 @@ internal static class PathImportFiles
         try
         {
             using var opened = SourceFileIdentity.OpenRegularFile(path);
-            return SourceFileIdentity.Of(opened.SafeFileHandle) == recorded && SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle);
+            return SourceFileIdentity.Of(opened.SafeFileHandle) == recorded &&
+                SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle, recorded);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -362,7 +363,7 @@ internal static class PathImportFiles
             {
                 Kind = ImportManifestEntryKind.Source,
                 Identity = identity,
-                StableSourceIdentity = recordSourceIdentity && SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle),
+                StableSourceIdentity = recordSourceIdentity && SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle, identity),
                 Classification = classification.Type
             };
         }

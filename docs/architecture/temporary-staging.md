@@ -229,6 +229,11 @@ ZIP/7z support, decoder memory limits and move-source retention are described in
 [archive uploads and path imports](../features/archive-imports.md).
 No atomic provenance is invented for imports completed by older binaries.
 
+The path-import source index requires a supported filesystem and an observed
+subsecond change time. A copy-mode archive enters the index when the same
+worker delivery extracts it and records successful outcomes for every member.
+The extraction checkpoint saves archive roots for resuming ordinary ingestion.
+
 This pool covers the application temporary-file factory, including managed
 GameCube/Wii encoder output. ASP.NET multipart buffering for form routes (uploads
 stream into their job workspace instead), accepted upload-job workspaces, archive

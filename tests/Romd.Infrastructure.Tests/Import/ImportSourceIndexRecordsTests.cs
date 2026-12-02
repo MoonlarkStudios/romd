@@ -24,7 +24,8 @@ public sealed class ImportSourceIndexRecordsTests
             Loose("old-v3.rom") with { StableSourceIdentity = false },
             Archive("complete.zip", "complete.extracted-2", "folder/a.rom", "nested/b.rom"),
             Archive("pending.zip", "pending", "a.rom", "missing.rom"),
-            Archive("failed.zip", "failed", "a.rom", "rejected.rom")
+            Archive("failed.zip", "failed", "a.rom", "rejected.rom"),
+            Archive("recovered.zip", "recovered", "a.rom")
         ]);
         JobItem[] outcomes =
         [
@@ -37,13 +38,20 @@ public sealed class ImportSourceIndexRecordsTests
             Rom(job, "complete.extracted-2/nested/b.rom", 3, RomIngestOutcome.Deduplicated),
             Rom(job, "pending/a.rom", 4),
             Rom(job, "failed/a.rom", 4),
-            Rom(job, "failed/rejected.rom", 5, RomIngestOutcome.Rejected)
+            Rom(job, "failed/rejected.rom", 5, RomIngestOutcome.Rejected),
+            Rom(job, "recovered/a.rom", 6)
         ];
+        var freshRoots = new Dictionary<string, string>
+        {
+            ["complete.zip"] = "complete.extracted-2",
+            ["pending.zip"] = "pending",
+            ["failed.zip"] = "failed"
+        };
 
         var records = ImportSourceIndexRecords.Create(job, manifest, outcomes, new HashSet<string>
         {
             "loose.rom", "descriptor.cue", "missing-device.rom", "old-v3.rom"
-        }, default);
+        }, freshRoots, default);
 
         records.Select(record => record.RelativePath).ShouldBe(["incoming/loose.rom", "incoming/complete.zip"]);
         records[0].AbsolutePath.ShouldBe(Path.Combine(AllowedRoot, "incoming", "loose.rom"));
@@ -61,7 +69,7 @@ public sealed class ImportSourceIndexRecordsTests
         var manifest = new ImportManifest(3, AllowedRoot, "incoming", move, [Loose("a.rom")]) { ServerFolder = serverFolder };
 
         ImportSourceIndexRecords.Create(job, manifest, [Rom(job, "a.rom", 1)],
-            new HashSet<string> { "a.rom" }, default).ShouldBeEmpty();
+            new HashSet<string> { "a.rom" }, null, default).ShouldBeEmpty();
     }
 
     [Theory]
@@ -75,7 +83,7 @@ public sealed class ImportSourceIndexRecordsTests
         var manifest = new ImportManifest(3, AllowedRoot, "incoming", false, [Loose("a.rom")]);
 
         ImportSourceIndexRecords.Create(job, manifest, [Rom(job, "a.rom", 1)],
-                new HashSet<string> { "a.rom" }, default)
+                new HashSet<string> { "a.rom" }, null, default)
             .ShouldHaveSingleItem().TrackingApplied.ShouldBeFalse();
     }
 

@@ -90,7 +90,7 @@ public sealed class ArchiveExtractionStepTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Extract_CopyArchivesWithOneIncompleteSource_OmitsItsRootOnReplay(bool nested)
+    public async Task Extract_CopyArchivesWithOneIncompleteSource_ReportsOnlyFreshCompleteRoots(bool nested)
     {
         byte[] content = IncompressibleBytes(128);
         WriteZip(Path.Combine(_workspace, "good.zip"), ("good.rom", content));
@@ -105,7 +105,34 @@ public sealed class ArchiveExtractionStepTests : IDisposable
         roots.ShouldHaveSingleItem().ShouldBe(new KeyValuePair<string, string>("good.zip", "good"));
         Directory.EnumerateFiles(_workspace, "safe.rom", SearchOption.AllDirectories).ShouldHaveSingleItem();
         (await CreateStep().ExtractRecursivelyAsync(_workspace, default, recordCopyArchiveRoots: true))
-            .ShouldBe(roots, ignoreOrder: true);
+            .ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restart_CopyArchiveLeafMissingOrReplacedBeforeManifest_OmitsCacheProof(bool replaced)
+    {
+        string source = Path.Combine(_workspace, "game.zip");
+        byte[] original = [1, 2, 3];
+        WriteZip(source, ("unchanged.rom", original), ("interrupted.rom", original));
+
+        (await CreateStep().ExtractRecursivelyAsync(_workspace, default, recordCopyArchiveRoots: true))
+            .ShouldHaveSingleItem();
+        string leaf = Path.Combine(_workspace, "game", "interrupted.rom");
+        File.Exists(source).ShouldBeFalse();
+        // The worker stopped after the archive checkpoint, before publishing a manifest proof.
+        File.Delete(leaf);
+        if (replaced)
+            await File.WriteAllBytesAsync(leaf, [4, 5, 6]);
+
+        var roots = await CreateStep().ExtractRecursivelyAsync(_workspace, default, recordCopyArchiveRoots: true);
+
+        roots.ShouldBeEmpty();
+        (await File.ReadAllBytesAsync(Path.Combine(_workspace, "game", "unchanged.rom"))).ShouldBe(original);
+        File.Exists(leaf).ShouldBe(replaced);
+        if (replaced)
+            (await File.ReadAllBytesAsync(leaf)).ShouldBe(new byte[] { 4, 5, 6 });
     }
 
     [Fact]
