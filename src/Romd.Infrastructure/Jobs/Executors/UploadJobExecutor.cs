@@ -99,7 +99,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                         finally { copyGate.Release(); }
                     }
 
-                    bool useSourceIndex = !job.ImportMove && !job.TrackedOnly;
+                    bool useSourceIndex = CanReuseImportSources(job);
                     var recovered = useSourceIndex ? await _sourceSkips.TryRecoverAsync(job, workDirectory, token) : null;
                     if (recovered is not null)
                     {
@@ -334,7 +334,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                     await RebuildRoutedCatalogsAsync(routedPlatformIds, context);
                 }
                 matchedPlatformIds.UnionWith(await ProcessRomsAsync(
-                    job, roms, job.MaxParallelRoms, allowUnidentified, context, sink, unsupportedArchives));
+                    job, roms, job.MaxParallelRoms, allowUnidentified, context, sink, unsupportedArchives,
+                    skipped.Count > 0 && CanReuseImportSources(job) && sourceManifest?.ShouldIndex(job) == true));
             }
             catch (Exception ex) when (IngestionFailure.RequiresDeferral(ex))
             {
@@ -533,6 +534,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         }, context.CheckpointAsync, context.CancellationToken);
     }
 
+    private static bool CanReuseImportSources(UploadJob job) => !job.ImportMove && !job.TrackedOnly;
+
     private async Task<HashSet<int>> ProcessRomsAsync(
         UploadJob job,
         List<IngestInput> roms,
@@ -540,7 +543,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         bool allowUnidentified,
         JobContext context,
         JobItemSink sink,
-        HashSet<string> unsupportedArchives)
+        HashSet<string> unsupportedArchives,
+        bool reuseDescriptors)
     {
         var ct = context.CancellationToken;
         if (job.PhaseEnum == UploadPhase.IngestingDats)
@@ -573,7 +577,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                         rom.Source?.Staged.SizeBytes ?? new FileInfo(rom.Path).Length, Reason: JobItemReason.UnsupportedArchive)
                     : await _romProcessor.ProcessAsync(
                     rom.Path, allowUnidentified, job.ArchiveOnly, innerCt, job.TrackedOnly,
-                    new UploadItemContext(job.Id, rom.RelativePath), rom.Source);
+                    new UploadItemContext(job.Id, rom.RelativePath), rom.Source, reuseDescriptors);
 
                 if (result.RetryReason is { } reason)
                 {

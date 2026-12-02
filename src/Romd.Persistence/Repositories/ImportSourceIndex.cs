@@ -77,7 +77,10 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         return matches;
     }
 
-    public async Task<IReadOnlyList<ImportSourceRom>> LockLiveRomsStagedAsync(int[] romIds, CancellationToken ct)
+    public Task<IReadOnlyList<ImportSourceRom>> LockLiveRomsStagedAsync(int[] romIds, CancellationToken ct) =>
+        LockLiveRomsStagedAsync(db, romIds, ct);
+
+    internal static async Task<IReadOnlyList<ImportSourceRom>> LockLiveRomsStagedAsync(RomdDbContext db, int[] romIds, CancellationToken ct)
     {
         if (db.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Import outcome ROMs require the caller's transaction.");
