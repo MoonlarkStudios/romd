@@ -74,13 +74,15 @@ public sealed class MaterializationPublicationScenario : IScenario
             var published = await VerifyPublicationAsync(provider, projection, selectedSets, cancellationToken);
             VerifyStableTitleAndReleaseIds(previous, published);
             int discSetRowIdChanges = previous?.DiscSetRowIds.Count(pair => published.DiscSetRowIds[pair.Key] != pair.Value) ?? 0;
+            if (discSetRowIdChanges != 0)
+                throw new InvalidOperationException($"Publication changed the row ID of {discSetRowIdChanges} retained disc sets.");
             result = result with
             {
                 Materialization = result.Materialization with { ChangedDiscSetRowIds = discSetRowIdChanges }
             };
             previous = published;
             if (selectedSets > 0 && selectedSets == maximumSets)
-                result = result with { QueryPlans = await ExplainClaimsAsync(provider, runner, sql, cancellationToken) };
+                result = result with { QueryPlans = await ExplainClaimsAsync(provider, runner, sql, scale, cancellationToken) };
             cases.Add(result);
         }
 
@@ -252,7 +254,7 @@ public sealed class MaterializationPublicationScenario : IScenario
         Dictionary<int, int> DiscSetRowIds);
 
     private static async Task<IReadOnlyList<QueryPlan>> ExplainClaimsAsync(ServiceProvider provider, ScenarioRunner runner,
-        SqlCaptureInterceptor capture, CancellationToken ct)
+        SqlCaptureInterceptor capture, ScaleParameters scale, CancellationToken ct)
     {
         await using var scope = provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
@@ -260,7 +262,10 @@ public sealed class MaterializationPublicationScenario : IScenario
         IReadOnlyList<CapturedCommand> commands;
         try
         {
-            await new DiscSetService(db).ClaimsAsync(MaterializationDataset.DiscPlatform, ct, MaterializationDataset.DiscSource);
+            var keys = Enumerable.Range(1, MaterializationDataset.DiscSets(scale))
+                .SelectMany(id => MaterializationDataset.DiscSet(id, scale.Titles).Members)
+                .Select(member => (MaterializationDataset.DiscPlatform, MaterializationDataset.DiscSource, member.EntryKey));
+            await new DiscSetService(db).ReadPublicationClaimsAsync(keys, ct);
         }
         finally
         {
