@@ -878,12 +878,15 @@ public sealed class PathImportStagingTests : IDisposable
 
     private static readonly ArchiveExtractorResolver Archives = new([new ZipArchiveExtractor()]);
 
-    [Fact]
-    public async Task Stage_TrackedOnly_UsesTheLiveIngestPathEvenWhenAnIndexIsAvailable()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Stage_TrackedOnlyOrRescan_UsesTheLiveIngestPathEvenWhenAnIndexIsAvailable(bool trackedOnly, bool rescan)
     {
         var (job, lease) = await AcceptedAsync(move: false);
         await using var _ = lease;
-        job.SetTrackedOnly(true);
+        job.SetTrackedOnly(trackedOnly);
+        job.SetImportSource(SourceRoot, move: false, rescan: rescan);
         var index = Substitute.For<IImportSourceIndex>();
 
         var staged = await Staging(sourceIndex: index).StageAsync(job, Workspace(job.Id), NoProgress, default, useSourceIndex: true);

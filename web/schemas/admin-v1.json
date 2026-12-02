@@ -22557,6 +22557,12 @@
               "boolean"
             ]
           },
+          "rescan": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
           "requestId": {
             "type": [
               "null",

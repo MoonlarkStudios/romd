@@ -242,7 +242,9 @@ requirement facts build a batch's fingerprints in one call. The additive
 `20261201195234_ImportSourceIndex` migration adds the worker's path-import source
 index. Each source entry records its size, modification time, device, inode, and
 change time. Each member records the ROM it produced.
-Current readiness is version 103.
+The additive `20261202080000_PathImportRescan` migration records whether a path
+import should process unchanged sources again.
+Current readiness is version 108.
 The SQL resources executed by the baseline are immutable and SHA-256 pinned by
 `FreshMediaBaselineResourceTests`;
 subsequent schema changes require a new migration. `RuntimeFactGrants.sql` is

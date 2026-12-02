@@ -130,6 +130,10 @@ identity cannot be verified use the ordinary import path. Tracked-only imports
 always check the current tracked selection. Move and server-folder imports
 continue to process their source files.
 
+Set `"rescan": true` in a `POST /api/upload/from-path` request to process every
+source in that copy-mode import and refresh the index from successful outcomes.
+A rescan can track matching titles again when tracking is enabled for the import.
+
 Before extraction mutates output, the journal records the retained source, chosen
 target and pre-attempt quota. A retry removes a partial target and replays the
 same archive into the same directory. Publication precedes staged-source deletion;

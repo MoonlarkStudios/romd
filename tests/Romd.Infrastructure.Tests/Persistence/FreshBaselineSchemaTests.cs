@@ -52,12 +52,13 @@ public sealed class FreshBaselineSchemaTests
             "20261130030920_BulkEnrichmentUnresolvedTitles",
             "20261130120000_MediaFactRepresentationIndexes",
             "20261201000000_SetBasedProviderIdentityFingerprints",
-            "20261201195234_ImportSourceIndex"
+            "20261201195234_ImportSourceIndex",
+            "20261202080000_PathImportRescan"
         ]);
         (await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
         db.Database.HasPendingModelChanges().ShouldBeFalse();
-        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(103);
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(103);
+        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(108);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(108);
         (await new Romd.Persistence.Identity.SignInMessageReader(db).GetMessageAsync(default)).ShouldBeEmpty();
         (await db.Database.SqlQueryRaw<string>("""
             SELECT c.relname AS "Value" FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -95,7 +96,8 @@ public sealed class FreshBaselineSchemaTests
             "20261130030920_BulkEnrichmentUnresolvedTitles",
             "20261130120000_MediaFactRepresentationIndexes",
             "20261201000000_SetBasedProviderIdentityFingerprints",
-            "20261201195234_ImportSourceIndex"
+            "20261201195234_ImportSourceIndex",
+            "20261202080000_PathImportRescan"
         ]);
 
         await database.ProvisionAsync();
@@ -111,7 +113,7 @@ public sealed class FreshBaselineSchemaTests
         system.ConsoleArtworkOverrideHash.ShouldBeNull();
         system.BaseControllerArtworkHash.ShouldBeNull();
         system.ControllerArtworkOverrideHash.ShouldBeNull();
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(103);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(108);
     }
 
     [Fact]
@@ -121,7 +123,23 @@ public sealed class FreshBaselineSchemaTests
         await using var db = database.CreateContext();
         await db.Database.GetService<IMigrator>().MigrateAsync("20261109000000_SaturnCdObservations");
         var job = UploadJob.Create("queued.zip", DateTimeOffset.UnixEpoch);
-        db.Add(UploadJobEntity.FromDomain(job));
+        // Write the historical upload shape before the new flag exists.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO romd."Jobs" ("Id", "CorrelationId", "JobType", "SourceFilename", "Phase", "ErrorsJson",
+                "LastAttemptErrorTruncated", "IsArchived", "UpdatedAt", "CreatedAt", "DeferralCount",
+                "DatsDiscovered", "DatsProcessed", "DatsSucceeded", "RomsDiscovered", "RomsProcessed",
+                "RomsIngested", "RomsDeduplicated", "RomsRejected", "MaxParallelRoms",
+                "AllowUnidentified", "ArchiveOnly", "TrackedOnly", "ImportMove")
+            VALUES ({job.Id}, {job.CorrelationId}, 'upload', {job.SourceFilename}, 'Pending', '[]',
+                FALSE, FALSE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, FALSE, FALSE, FALSE, FALSE)
+            """);
+        db.JobDispatches.Add(new JobDispatchEntity
+        {
+            JobId = job.Id,
+            JobType = "upload",
+            CreatedAtUtc = job.CreatedAt,
+            AvailableAtUtc = job.CreatedAt,
+        });
         await db.SaveChangesAsync();
 
         await database.ProvisionAsync();
@@ -134,6 +152,7 @@ public sealed class FreshBaselineSchemaTests
         index.ShouldContain("\"CompletedAt\" IS NULL");
         index.ShouldContain("\"ExecutionFenceToken\" IS NOT NULL");
         (await new JobDispatchRepository(db, TimeProvider.System).GetAvailableAsync(25, default)).ShouldBe([job.Id]);
+        (await db.Set<UploadJobEntity>().SingleAsync(row => row.Id == job.Id)).ToDomain().ImportRescan.ShouldBeFalse();
     }
 
     [Fact]

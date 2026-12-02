@@ -62,7 +62,8 @@ public sealed class UploadJob : CancellableJob
         bool isArchived,
         DateTimeOffset? archivedAt,
         Guid? createdByUserId,
-        bool trackedOnly = false)
+        bool trackedOnly = false,
+        bool importRescan = false)
     {
         var job = new UploadJob
         {
@@ -86,6 +87,7 @@ public sealed class UploadJob : CancellableJob
             TrackedOnly = trackedOnly,
             ImportSourcePath = importSourcePath,
             ImportMove = importMove,
+            ImportRescan = importRescan,
             CurrentItem = currentItem,
             CreatedAt = createdAt,
             StartedAt = startedAt,
@@ -137,6 +139,9 @@ public sealed class UploadJob : CancellableJob
     ///     completion. Population always copies; sources are never at risk before then.
     /// </summary>
     public bool ImportMove { get; private set; }
+
+    /// <summary>Whether this path import processes unchanged sources as well as changed ones.</summary>
+    public bool ImportRescan { get; private set; }
 
     /// <inheritdoc />
     public override string Phase => PhaseEnum.ToString();
@@ -203,11 +208,12 @@ public sealed class UploadJob : CancellableJob
     /// <summary>Sets whether this upload should avoid creating tracked-title intent.</summary>
     public void SetArchiveOnly(bool value) => ArchiveOnly = value;
 
-    /// <summary>Records the server-local import source and whether originals move on success.</summary>
-    public void SetImportSource(string sourcePath, bool move)
+    /// <summary>Records the path import source and its requested copy behavior.</summary>
+    public void SetImportSource(string sourcePath, bool move, bool rescan = false)
     {
         ImportSourcePath = sourcePath;
         ImportMove = move;
+        ImportRescan = rescan;
     }
 
     /// <summary>

@@ -187,7 +187,8 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         (await db.Set<JobItemEntity>().AsNoTracking().Where(item => item.JobId == accepted.JobId)
                 .Select(item => item.FileName).ToListAsync())
             .ShouldBe([Path.Combine("game", "foo.rom"), Path.Combine("game.extracted", "foo.rom")], ignoreOrder: true);
-        var matches = await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>().FindUnchangedAsync(probes, default);
+        var sourceIndex = scope.ServiceProvider.GetRequiredService<IImportSourceIndex>();
+        var matches = await sourceIndex.FindUnchangedAsync(probes, default);
         matches.Keys.ShouldBe(move ? [] : probes.Select(probe => probe.AbsolutePath), ignoreOrder: true);
         foreach (var match in matches)
         {
@@ -202,7 +203,7 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         {
             File.ReadAllBytes(stagedFile).ShouldBe(stagedRomBytes);
             File.Exists(Path.Combine(sourceRoot, "game.zip")).ShouldBeTrue();
-            await AssertCopyRerunAsync(client, sourceRoot, stagedFile, archivePath, db, matches);
+            await AssertCopyRerunAsync(client, sourceRoot, stagedFile, archivePath, db, sourceIndex, probes);
             return;
         }
         // The original is deleted only because its own bytes were durably stored.
@@ -212,12 +213,13 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
     }
 
     private static async Task AssertCopyRerunAsync(HttpClient client, string sourceRoot, string stagedFile,
-        string archivePath, RomdDbContext db, IReadOnlyDictionary<string, ImportSourceMatch> matches)
+        string archivePath, RomdDbContext db, IImportSourceIndex sourceIndex, IReadOnlyCollection<ImportSourceProbe> probes)
     {
-        async Task<Guid> RunAsync(bool allowUnidentified)
+        async Task<Guid> RunAsync(bool allowUnidentified, bool? rescan = null)
         {
+            Guid? requestId = rescan is true ? Guid.NewGuid() : null;
             using var response = await client.PostAsJsonAsync("/api/upload/from-path",
-                new { path = sourceRoot, allowUnidentified });
+                new { path = sourceRoot, allowUnidentified, rescan, requestId });
             response.StatusCode.ShouldBe(HttpStatusCode.Accepted);
             var accepted = (await response.Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
             await TestHelpers.WaitForJobCompletionAsync(client, accepted.JobId.ToString());
@@ -230,11 +232,30 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         var outcomes = await OutcomesAsync(rerun);
         outcomes.Select(item => item.FileName).ShouldBe(
             [Path.Combine("game", "foo.rom"), Path.Combine("game.extracted", "foo.rom")], ignoreOrder: true);
-        outcomes.Count(item => item.Reason == JobItemReason.UnchangedSource).ShouldBe(matches.Count);
+        outcomes.Count(item => item.Reason == JobItemReason.UnchangedSource).ShouldBe(probes.Count);
         outcomes.ShouldAllBe(item => item.Outcome == (int)JobItemOutcome.Deduplicated && item.RomFileId != null);
         var progress = await db.Set<UploadJobEntity>().AsNoTracking().SingleAsync(job => job.Id == rerun);
         progress.RomsDiscovered.ShouldBe(2);
         progress.RomsDeduplicated.ShouldBe(2);
+        progress.ImportRescan.ShouldBeFalse();
+
+        var rescan = await RunAsync(allowUnidentified: true, rescan: true);
+        var rescanned = await OutcomesAsync(rescan);
+        rescanned.Count.ShouldBe(2);
+        rescanned.ShouldAllBe(item => item.Outcome == (int)JobItemOutcome.Deduplicated &&
+            item.Reason != JobItemReason.UnchangedSource && item.RomFileId != null);
+        (await db.Set<UploadJobEntity>().AsNoTracking().SingleAsync(job => job.Id == rescan)).ImportRescan.ShouldBeTrue();
+        var refreshed = await sourceIndex.FindUnchangedAsync(probes, default);
+        refreshed.Keys.ShouldBe(probes.Select(probe => probe.AbsolutePath), ignoreOrder: true);
+        refreshed.Values.ShouldAllBe(match => match.JobId == rescan);
+
+        var retry = new { path = sourceRoot, allowUnidentified = true, rescan = true, requestId = rescan };
+        using var replay = await client.PostAsJsonAsync("/api/upload/from-path", retry);
+        replay.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        (await replay.Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull().JobId.ShouldBe(rescan);
+        (await PostImportAsync(client, retry with { rescan = false })).ShouldBe((HttpStatusCode.Conflict, "Upload.RequestIdReused"));
+        var next = await OutcomesAsync(await RunAsync(allowUnidentified: true));
+        next.Count(item => item.Reason == JobItemReason.UnchangedSource).ShouldBe(probes.Count);
 
         var restricted = await OutcomesAsync(await RunAsync(allowUnidentified: false));
         restricted.Count.ShouldBe(2);
@@ -246,7 +267,7 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         File.SetLastWriteTimeUtc(stagedFile, priorWrite);
         var mixed = await OutcomesAsync(await RunAsync(allowUnidentified: true));
         var archive = mixed.Single(item => item.FileName == Path.Combine("game.extracted", "foo.rom"));
-        (archive.Reason == JobItemReason.UnchangedSource).ShouldBe(matches.ContainsKey(archivePath));
+        (archive.Reason == JobItemReason.UnchangedSource).ShouldBe(refreshed.ContainsKey(archivePath));
         var changed = mixed.Single(item => item.FileName == Path.Combine("game", "foo.rom"));
         changed.Reason.ShouldNotBe(JobItemReason.UnchangedSource);
         (await db.RomFiles.AsNoTracking().SingleAsync(row => row.Id == changed.RomFileId)).Sha1

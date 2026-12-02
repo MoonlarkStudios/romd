@@ -98,7 +98,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                         finally { copyGate.Release(); }
                     }
 
-                    bool useSourceIndex = !job.ImportMove && !job.TrackedOnly;
+                    bool useSourceIndex = !job.ImportMove && !job.TrackedOnly && !job.ImportRescan;
                     var recovered = useSourceIndex ? await _sourceSkips.TryRecoverAsync(job, workDirectory, token) : null;
                     if (recovered is not null)
                     {
