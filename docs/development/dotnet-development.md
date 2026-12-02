@@ -251,7 +251,8 @@ same title without locking each other or acquiring a title lock in a trigger.
 The additive `20261202010000_ProviderIdentityFingerprintRefreshJobs` migration
 enforces a single active worker-internal refresh job. The function-only
 `20261202020000_UseFreshProviderIdentityFingerprints` migration joins fresh
-fingerprint evidence into assessment and provisional presentation queries.
+fingerprint evidence into provisional presentation queries. Requirement facts
+read fresh evidence through the existing batched fingerprint query.
 Current readiness is version 106.
 
 Fingerprint input writes use read committed transactions. Their triggers take

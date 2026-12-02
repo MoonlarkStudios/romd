@@ -424,10 +424,16 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
         const string provisionalGame = "provider_provisional_game";
         const string provisionalMetadataGame = "provider_provisional_metadata_game";
         counts.Calls("enrichment_requirement_facts_set").ShouldBe((titles + 511) / 512);
-        counts.Calls(fingerprints).ShouldBe(baseline ? (titles + 511) / 512 : 0);
+        counts.Calls(fingerprints).ShouldBe((titles + 511) / 512);
         counts.Calls(fingerprint).ShouldBe(0);
-        batch.Calls(fingerprints).ShouldBe(baseline ? 1 : 0);
+        batch.Calls(fingerprints).ShouldBe(1);
         batch.Calls(fingerprint).ShouldBe(0);
+        if (!stale)
+        {
+            counts.Calls(liveBatch).ShouldBe(0);
+            batch.Calls(liveBatch).ShouldBe(0);
+        }
+
         genre.Calls(artworkCurrent).ShouldBeGreaterThan(0);
         genre.Plans.ShouldNotBeEmpty();
         if (baseline)
@@ -443,16 +449,10 @@ public sealed class EnrichmentWorkbenchScaleTests(ITestOutputHelper output) : ID
             genre.Plans[0].ShouldNotContain(provisionalMetadataGame);
             genre.Calls(provisionalMetadataGame).ShouldBeLessThanOrEqualTo(51);
             genre.Calls(fingerprint).ShouldBe(0);
-            // PostgreSQL can inline the stale facts batch. The provider-identity database tests
-            // also verify the classified facts on both paths.
             if (stale)
                 genre.Calls(liveFallback).ShouldBeGreaterThan(0);
             else
-            {
-                counts.Calls(liveBatch).ShouldBe(0);
-                batch.Calls(liveBatch).ShouldBe(0);
                 genre.Calls(liveFallback).ShouldBe(0);
-            }
         }
         preview.Calls(artworkCurrent).ShouldBeGreaterThan(0);
         preview.Calls(provisionalGame).ShouldBeGreaterThan(0);
