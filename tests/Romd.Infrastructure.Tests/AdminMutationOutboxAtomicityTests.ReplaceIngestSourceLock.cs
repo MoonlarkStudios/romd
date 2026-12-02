@@ -235,6 +235,51 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     }
 
     [Fact]
+    public async Task ReplaceIngest_MergeCommitsBeforeBiosUnlink_ClearsSurvivingTitlesPayloadAtCommit()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await SeedCatalogMutationGraphAsync(database.Context, routed: true, withLocalPayload: true);
+        await RefreshEntryAssertionsAsync(database.Context, 30);
+        await SeedFileAsync(database.Context, fileId: 51, createdAt: DateTimeOffset.UtcNow);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = limit.Token;
+        var streaming = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var ingestContext = database.CreateReadContext();
+        var ingest = NewReplaceIngestHandler(ingestContext, new EfUnitOfWork(ingestContext), storedFileId: 51,
+                games: BiosAfterMergeAsync)
+            .HandleAsync(ReplaceMutationDatCommand(), ct);
+        try
+        {
+            await Task.WhenAny(streaming.Task, ingest).WaitAsync(ct);
+            streaming.Task.IsCompleted.ShouldBeTrue("the ingest snapshots linked titles before opening the game stream");
+
+            var command = await MergeCommandAsync(database.Context, 101, 202);
+            (await NewMergeHandler(database, database.UnitOfWork).HandleAsync(command, ct)).IsError.ShouldBeFalse();
+            await using var merged = database.CreateReadContext();
+            (await LinkedTitleIdAsync(merged, "Source Game")).ShouldBe(202);
+            (await merged.Titles.SingleAsync(title => title.Id == 202, ct)).HasLocalPayload.ShouldBeTrue();
+        }
+        finally
+        {
+            resume.TrySetResult();
+            await Task.WhenAny(ingest);
+        }
+
+        (await ingest).IsError.ShouldBeFalse();
+        await using var committed = database.CreateReadContext();
+        (await LinkedTitleIdAsync(committed, "Source Game")).ShouldBeNull();
+        (await committed.Titles.SingleAsync(title => title.Id == 202, ct)).HasLocalPayload.ShouldBeFalse();
+
+        async IAsyncEnumerable<ErrorOr<DatGame>> BiosAfterMergeAsync(int datFileId)
+        {
+            streaming.SetResult();
+            await resume.Task.WaitAsync(ct);
+            yield return DatGame.CreateNew(datFileId, "Source Game", isBios: true);
+        }
+    }
+
+    [Fact]
     public async Task MergeTitles_TargetLockIsContended_LeavesTheHigherSourceAvailableAndRefusesWithoutWaiting()
     {
         await using var database = await TestDatabase.CreateAsync();

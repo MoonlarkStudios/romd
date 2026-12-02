@@ -166,6 +166,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/TitleRepository.cs", "TitleRepository", "LockMergeSnapshotAsync", "SqlQuery", 2),
         // Merge and lifecycle apply lock links and entries against BIOS unlinks and new DAT game references.
         Sql(Persistence + "Catalog/TitleSourceLinkLock.cs", "TitleSourceLinkLock", "AcquireAsync", "ExecuteSqlAsync"),
+        // Report the exact former title of each deleted BIOS link for the same-commit payload rollup.
+        Sql(Persistence + "Catalog/TitleSourceUnlink.cs", "TitleSourceUnlink", "ForBiosAsync", "SqlQuery"),
         // Parameterized visible-job root lock revalidates cancellation under the caller's transaction.
         Sql(Persistence + "Repositories/JobCancellationStore.cs", "JobCancellationStore", "LockVisibleForCancellationStagedAsync", "SqlQuery"),
         // Set-based matching against the existing per-job selections avoids a second folder history.
