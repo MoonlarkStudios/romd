@@ -18,11 +18,12 @@ public sealed class ProviderIdentityFingerprintRefreshSchedule(
     public async Task ExecuteAsync(CancellationToken ct)
     {
         var backlog = await store.ReadBacklogAsync(ct);
+        bool hasWork = backlog.StaleTitles > 0 || backlog.HasOrphanedInvalidations;
         bool scheduled = false;
-        if (backlog.StaleTitles > 0 || backlog.HasOrphanedInvalidations)
+        if (hasWork || await jobs.HasUnfinishedAsync(ct))
         {
             var accepted = await unitOfWork.ExecuteInTransactionAsync<bool>(
-                async token => await jobs.StageOrRearmAsync(token), logger, ct);
+                async token => await jobs.StageOrRearmAsync(hasWork, token), logger, ct);
             scheduled = accepted.Value;
         }
 

@@ -9,7 +9,6 @@ public sealed class UseFreshProviderIdentityFingerprints : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.Sql(SetBasedProviderIdentityFingerprints.RequirementFactsSql(RequirementFingerprintsSql));
         // Keep the catalog walk out of each inlined browse and ratings subquery plan.
         migrationBuilder.Sql("""
             CREATE FUNCTION romd.provider_identity_fingerprint_live(title_id integer, policy_version text)
@@ -37,7 +36,6 @@ public sealed class UseFreshProviderIdentityFingerprints : Migration
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.Sql(SetBasedProviderIdentityFingerprints.SetBasedRequirementFactsSql);
         migrationBuilder.Sql(ProvisionalTitleMetadata.MatchFunctionsSql.Replace(
             "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", StringComparison.Ordinal));
         migrationBuilder.Sql("DROP FUNCTION romd.provider_provisional_metadata_matches(text, text);");
@@ -45,30 +43,6 @@ public sealed class UseFreshProviderIdentityFingerprints : Migration
             ProvisionalArtworkPlatformAliasEvidence.PlatformAliasCheck));
         migrationBuilder.Sql("DROP FUNCTION romd.provider_identity_fingerprint_live(integer, text);");
     }
-
-    private const string RequirementFingerprintsSql = """
-         WITH candidates AS MATERIALIZED (
-           SELECT eligible."TitleId", stored."Fingerprint"
-           FROM (
-             SELECT DISTINCT s."TitleId" FROM romd."TitleProviderMatchStates" s
-             WHERE s."TitleId" = ANY(title_ids)
-               AND NOT s."SuppressAutomaticMatch" AND s."MatcherVersion" = policy_version
-           ) eligible
-           LEFT JOIN romd."FreshTitleIdentityFingerprints" stored
-             ON stored."TitleId" = eligible."TitleId" AND stored."PolicyVersion" = policy_version
-         ), evidence AS (
-           SELECT "TitleId", "Fingerprint" FROM candidates WHERE "Fingerprint" IS NOT NULL
-           UNION ALL
-           SELECT live."TitleId", live."Fingerprint"
-           FROM (
-             SELECT array_agg("TitleId") AS ids FROM candidates WHERE "Fingerprint" IS NULL
-             HAVING count(*) > 0
-           ) missing
-           CROSS JOIN LATERAL romd.provider_identity_fingerprints_live(missing.ids, policy_version) live
-         )
-         SELECT t."Id", evidence."Fingerprint" AS fingerprint FROM title t
-         LEFT JOIN evidence ON evidence."TitleId" = t."Id"
-        """;
 
     private const string ProvisionalMetadataSql = """
         CREATE FUNCTION romd.provider_provisional_metadata_matches(policy_version text, provisional_policy_version text)
