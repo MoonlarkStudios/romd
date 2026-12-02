@@ -249,8 +249,10 @@ value for the policy version and otherwise compute from live facts. The
 invalidation table has no title foreign key, so two input writers can mark the
 same title without locking each other or acquiring a title lock in a trigger.
 The additive `20261202010000_ProviderIdentityFingerprintRefreshJobs` migration
-enforces a single active worker-internal refresh job. Current readiness is
-version 105.
+enforces a single active worker-internal refresh job. The function-only
+`20261202020000_UseFreshProviderIdentityFingerprints` migration joins fresh
+fingerprint evidence into assessment and provisional presentation queries.
+Current readiness is version 106.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

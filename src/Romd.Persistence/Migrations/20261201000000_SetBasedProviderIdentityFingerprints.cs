@@ -31,11 +31,7 @@ public sealed class SetBasedProviderIdentityFingerprints : Migration
                 ) THEN romd.provider_identity_fingerprint(title_id, policy_version) END
             """));
         // As before, only a title with a current match state that is not suppressed gets a fingerprint.
-        migrationBuilder.Sql(RequirementFactsSql("""
-             SELECT t."Id", f."Fingerprint" AS fingerprint FROM title t
-             LEFT JOIN romd.provider_identity_fingerprints(ARRAY(SELECT s."TitleId" FROM romd."TitleProviderMatchStates" s
-             WHERE s."TitleId"=ANY(title_ids) AND NOT s."SuppressAutomaticMatch" AND s."MatcherVersion"=policy_version),policy_version) f ON f."TitleId"=t."Id"
-            """));
+        migrationBuilder.Sql(SetBasedRequirementFactsSql);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
@@ -93,8 +89,14 @@ public sealed class SetBasedProviderIdentityFingerprints : Migration
         $function$;
         """;
 
+    internal static string SetBasedRequirementFactsSql => RequirementFactsSql("""
+         SELECT t."Id", f."Fingerprint" AS fingerprint FROM title t
+         LEFT JOIN romd.provider_identity_fingerprints(ARRAY(SELECT s."TitleId" FROM romd."TitleProviderMatchStates" s
+         WHERE s."TitleId"=ANY(title_ids) AND NOT s."SuppressAutomaticMatch" AND s."MatcherVersion"=policy_version),policy_version) f ON f."TitleId"=t."Id"
+        """);
+
     // The baseline's facts function, whole or with only the body of its fingerprint CTE replaced.
-    private static string RequirementFactsSql(string? fingerprints)
+    internal static string RequirementFactsSql(string? fingerprints)
     {
         const string end = "$function$;";
         const string bodyStart = " SELECT t.\"Id\", CASE WHEN EXISTS(SELECT 1 FROM romd.\"TitleProviderMatchStates\" s";
