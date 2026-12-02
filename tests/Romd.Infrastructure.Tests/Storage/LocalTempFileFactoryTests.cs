@@ -18,7 +18,8 @@ public sealed class LocalTempFileFactoryTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "romd-staging-test-" + Guid.NewGuid().ToString("N"));
 
-    private LocalTempFileFactory Factory(long maxFile = 8, long total = 16, int slots = 2, int copyTimeout = 30)
+    private LocalTempFileFactory Factory(long maxFile = 8, long total = 16, int slots = 2, int copyTimeout = 30,
+        TimeProvider? timeProvider = null)
     {
         var options = Substitute.For<IRomdOptions>();
         options.DataDirectory.Returns(_root);
@@ -30,7 +31,7 @@ public sealed class LocalTempFileFactoryTests : IDisposable
             MinimumFreeBytes = 0,
             AdmissionTimeoutSeconds = 1,
             CopyTimeoutSeconds = copyTimeout
-        });
+        }, timeProvider: timeProvider);
     }
 
     private static TempFileArtifactMeasurement Measured(byte[] bytes) => new(Sha256.FromSpan(SHA256.HashData(bytes)),
@@ -711,16 +712,93 @@ public sealed class LocalTempFileFactoryTests : IDisposable
     [Fact]
     public async Task CreateAsync_PreCopyAdmissionWait_DoesNotConsumeCopyDeadlineAndReplaysPrefix()
     {
-        using var source = new NonSeekableInput([82, 86, 90, 1, 2, 3, 4, 5]);
-        await using var file = await Factory(copyTimeout: 1).CreateAsync(source,
-            beforeCopy: async (prefix, ct) =>
+        byte[] bytes = [82, 86, 90, 1, 2, 3, 4, 5];
+        var clock = new CopyDeadlineClock();
+        using var source = new NonSeekableInput(bytes);
+
+        await using var file = await Factory(copyTimeout: 1, timeProvider: clock).CreateAsync(source,
+            beforeCopy: (prefix, ct) =>
             {
+                prefix.ToArray().ShouldBe(bytes[..4]);
                 source.Position.ShouldBe(4);
-                await Task.Delay(1200, ct);
+                clock.Advance(TimeSpan.FromSeconds(2));
+                ct.IsCancellationRequested.ShouldBeFalse();
+                return Task.CompletedTask;
             });
-        File.ReadAllBytes(file.Path).ShouldBe(new byte[] { 82, 86, 90, 1, 2, 3, 4, 5 });
-        source.Position.ShouldBe(8);
-        file.FileSha256.ShouldBe(Sha256.FromSpan(SHA256.HashData(new byte[] { 82, 86, 90, 1, 2, 3, 4, 5 })));
+
+        File.ReadAllBytes(file.Path).ShouldBe(bytes);
+        source.Position.ShouldBe(bytes.Length);
+        file.FileSha256.ShouldBe(Sha256.FromSpan(SHA256.HashData(bytes)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateAsync_DeadlineExpires_RejectsAndReclaimsStaging(bool duringCopy)
+    {
+        var clock = new CopyDeadlineClock();
+        using var source = new DeadlineInput([82, 86, 90, 1, 2, 3, 4, 5], clock, atPosition: duringCopy ? 4 : 0);
+        bool admitted = false;
+        var error = await Should.ThrowAsync<InvalidDataException>(() => Factory(copyTimeout: 1, timeProvider: clock)
+            .CreateAsync(source, beforeCopy: (_, _) =>
+            {
+                admitted = true;
+                return Task.CompletedTask;
+            }));
+
+        error.Message.ShouldBe("Temporary staging copy exceeded this file's deadline.");
+        admitted.ShouldBe(duringCopy);
+        Payloads().ShouldBeEmpty();
+    }
+
+    private sealed class DeadlineInput(byte[] bytes, CopyDeadlineClock clock, long atPosition) : MemoryStream(bytes)
+    {
+        public override bool CanSeek => false;
+
+        public override ValueTask<int> ReadAsync(Memory<byte> destination, CancellationToken ct = default)
+        {
+            if (Position == atPosition)
+                clock.Advance(TimeSpan.FromSeconds(1));
+            return base.ReadAsync(destination, ct);
+        }
+    }
+
+    private sealed class CopyDeadlineClock : TimeProvider
+    {
+        private readonly List<DeadlineTimer> _timers = [];
+        private TimeSpan _elapsed;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            period.ShouldBe(Timeout.InfiniteTimeSpan);
+            var timer = new DeadlineTimer(callback, state, _elapsed + dueTime);
+            _timers.Add(timer);
+            return timer;
+        }
+
+        internal void Advance(TimeSpan delta)
+        {
+            _elapsed += delta;
+            foreach (var timer in _timers)
+                timer.FireIfDue(_elapsed);
+        }
+
+        private sealed class DeadlineTimer(TimerCallback callback, object? state, TimeSpan due) : ITimer
+        {
+            private bool _disposed;
+
+            internal void FireIfDue(TimeSpan now)
+            {
+                if (_disposed || now < due)
+                    return;
+                _disposed = true;
+                callback(state);
+            }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+            public void Dispose() => _disposed = true;
+            public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+        }
     }
 
     [Fact]

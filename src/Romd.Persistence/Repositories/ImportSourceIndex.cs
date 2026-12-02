@@ -38,12 +38,19 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             var devices = batch.Select(source => StoredFileIdentity(source.Value.Fingerprint.Device)).ToArray();
             var inodes = batch.Select(source => StoredFileIdentity(source.Value.Fingerprint.Inode)).ToArray();
             var changes = batch.Select(source => source.Value.Fingerprint.ChangeTimeNanoseconds).ToArray();
-            // Probe by path and fingerprint first. The matched entries bound the member reads even
-            // when several large archives from different prior jobs are submitted together.
+            var witnesses = batch.Select(source => source.Value.Fingerprint.Witness(source.Value.AbsolutePath).ToArray()).ToArray();
+            var requiresTracking = batch.Select(source => source.Value.RequiresTracking).ToArray();
+            // Read indexed and pending CD evidence in one snapshot. Promotion moves the latter to the
+            // index in one transaction. Either side of that commit must retain the ordinary proof.
             var rows = await db.Database.SqlQuery<MemberRow>($"""
-                WITH matched AS MATERIALIZED (
-                    SELECT entry."PathKey", entry."MemberCount", entry."TrackingApplied", entry."JobId", entry."CdProof"
-                    FROM unnest({keys}, {sizes}, {writes}, {devices}, {inodes}, {changes}) AS probe(path, size, mtime, device, inode, ctime)
+                WITH probes AS MATERIALIZED (
+                    SELECT path, size, mtime, device, inode, ctime, witness, requires_tracking,
+                        (ordinal - 1)::integer AS "ProbeIndex"
+                    FROM unnest({keys}, {sizes}, {writes}, {devices}, {inodes}, {changes}, {witnesses}, {requiresTracking})
+                        WITH ORDINALITY AS probe(path, size, mtime, device, inode, ctime, witness, requires_tracking, ordinal)
+                ), matched AS MATERIALIZED (
+                    SELECT probe."ProbeIndex", entry."PathKey", entry."MemberCount", entry."TrackingApplied", entry."JobId", entry."CdProof"
+                    FROM probes probe
                     CROSS JOIN LATERAL (
                         SELECT e."PathKey", e."MemberCount", e."TrackingApplied", e."JobId", e."CdProof"
                         FROM romd."ImportSourceEntries" AS e
@@ -51,32 +58,69 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                             AND e."Device" = probe.device AND e."Inode" = probe.inode AND e."ChangeTimeNanoseconds" = probe.ctime
                         OFFSET 0
                     ) AS entry
+                ), indexed AS MATERIALIZED (
+                    SELECT entry."ProbeIndex", entry."MemberCount", entry."TrackingApplied", entry."JobId", entry."CdProof"::text AS "CdProof",
+                        member."MemberIndex", member."MemberPath", member."RomId"
+                    FROM matched AS entry
+                    CROSS JOIN LATERAL (
+                        SELECT m."MemberIndex", m."MemberPath", m."RomId"
+                        FROM romd."ImportSourceEntryRoms" AS m WHERE m."PathKey" = entry."PathKey"
+                        OFFSET 0
+                    ) AS member
+                    WHERE (SELECT sum("MemberCount") FROM matched) <= {remainingMembers}
+                ), complete_entries AS (
+                    SELECT "ProbeIndex", "JobId", ("CdProof" IS NOT NULL) AS compound
+                    FROM indexed
+                    GROUP BY "ProbeIndex", "JobId", "MemberCount", ("CdProof" IS NOT NULL)
+                    HAVING count(*) = "MemberCount"
                 )
-                SELECT entry."PathKey", entry."MemberCount", entry."TrackingApplied", entry."JobId", entry."CdProof"::text AS "CdProof",
-                    member."MemberIndex", member."MemberPath", member."RomId"
-                FROM matched AS entry
+                SELECT "ProbeIndex", "MemberCount", "TrackingApplied", "JobId", "CdProof", "MemberIndex", "MemberPath", "RomId",
+                    NULL::text AS "PendingCd", NULL::boolean AS "PendingArchiveOnly"
+                FROM indexed
+                UNION ALL
+                SELECT probe."ProbeIndex", NULL::integer, NULL::boolean, prior."JobId", NULL::text, NULL::integer, NULL::text,
+                    NULL::integer, prior."CdSource"::text, prior."ArchiveOnly"
+                FROM probes probe
+                LEFT JOIN complete_entries entry ON entry."ProbeIndex" = probe."ProbeIndex"
                 CROSS JOIN LATERAL (
-                    SELECT m."MemberIndex", m."MemberPath", m."RomId"
-                    FROM romd."ImportSourceEntryRoms" AS m WHERE m."PathKey" = entry."PathKey"
-                    OFFSET 0
-                ) AS member
-                WHERE (SELECT sum("MemberCount") FROM matched) <= {remainingMembers}
+                    SELECT recovery."JobId", recovery."CdSource", recovery."ArchiveOnly"
+                    FROM romd."ImportSourceCdRecoveries" recovery
+                    WHERE (entry."ProbeIndex" IS NULL OR entry.compound) AND recovery."SourceWitness" = probe.witness
+                        AND recovery."JobId" IS DISTINCT FROM entry."JobId"
+                        AND (NOT probe.requires_tracking OR NOT recovery."ArchiveOnly")
+                    ORDER BY recovery."CreatedAt" DESC, recovery."ArchiveOnly"
+                    LIMIT 1
+                ) AS prior
                 """).ToListAsync(ct);
-            remainingMembers -= rows.Count;
-            var entries = rows.GroupBy(row => Sha256.FromSpan(row.PathKey)).ToDictionary(
-                recorded => recorded.Key,
-                recorded => (Entry: recorded.First(), Members: recorded.OrderBy(row => row.MemberIndex)
-                    .Select(row => new ImportSourceMember(row.MemberPath, row.RomId)).ToArray()));
-
-            foreach (var (key, source) in batch)
+            var indexedRows = rows.Where(row => row.MemberIndex.HasValue).ToLookup(row => row.ProbeIndex);
+            var pendingRows = rows.Where(row => row.PendingCd is not null).ToDictionary(row => row.ProbeIndex);
+            remainingMembers -= rows.Count - pendingRows.Count;
+            for (int index = 0; index < batch.Length; index++)
             {
-                if (entries.TryGetValue(key, out var indexed)
-                    // A deleted ROM takes its rows with it, so fewer rows than the count means a recorded ROM is gone.
-                    && indexed.Members.Length == indexed.Entry.MemberCount)
-                    matches.Add(source.AbsolutePath, new(indexed.Members, indexed.Entry.TrackingApplied, indexed.Entry.JobId)
+                ImportSourceMatch? match = null;
+                var indexed = indexedRows[index].OrderBy(row => row.MemberIndex).ToArray();
+                // A deleted ROM takes its rows with it, so only complete entries supply a match.
+                if (indexed is [var first, ..] && indexed.Length == first.MemberCount)
+                    match = new(indexed.Select(row => new ImportSourceMember(row.MemberPath!, row.RomId!.Value)).ToArray(),
+                        first.TrackingApplied == true, first.JobId)
                     {
-                        CdProof = indexed.Entry.CdProof is { } proof ? JsonSerializer.Deserialize<ImportSourceCdProof>(proof) : null
-                    });
+                        CdProof = first.CdProof is { } proof ? JsonSerializer.Deserialize<ImportSourceCdProof>(proof) : null
+                    };
+
+                if (remainingMembers > 0 && pendingRows.TryGetValue(index, out var pending))
+                {
+                    var cd = JsonSerializer.Deserialize<ImportSourceCd>(pending.PendingCd!)
+                        ?? throw new InvalidDataException("The committed CD source receipt has no proof.");
+                    if (cd.Members.Count <= remainingMembers)
+                    {
+                        var recovery = new ImportSourceCdRecovery(pending.JobId, cd, TrackingApplied: pending.PendingArchiveOnly == false);
+                        match = (match ?? new([], TrackingApplied: false, pending.JobId)) with { CdRecovery = recovery };
+                        remainingMembers -= cd.Members.Count;
+                    }
+                }
+
+                if (match is not null)
+                    matches.Add(batch[index].Value.AbsolutePath, match);
             }
         }
 
@@ -231,8 +275,8 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
 
     private sealed record TrackingCoverageRow(byte[] PathKey, int[] TitleIds);
 
-    private sealed record MemberRow(byte[] PathKey, int MemberCount, bool TrackingApplied, Guid JobId,
-        string? CdProof, int MemberIndex, string MemberPath, int RomId);
+    private sealed record MemberRow(int ProbeIndex, int? MemberCount, bool? TrackingApplied, Guid JobId,
+        string? CdProof, int? MemberIndex, string? MemberPath, int? RomId, string? PendingCd, bool? PendingArchiveOnly);
 
     private sealed record LockedRomRow(int Id, byte[] Sha1);
 
@@ -392,6 +436,20 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                     AS member(path_key, member_index, member_path, rom_id)
                 JOIN romd."Roms" AS rom ON rom."Id" = member.rom_id
                 """, ct);
+            if (cdSource is not null)
+            {
+                var source = batch[0].Source;
+                byte[] witness = source.Fingerprint.Witness(source.AbsolutePath).ToArray();
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    WITH promoted AS (
+                        SELECT "SourceWitness", "ArchiveOnly" FROM romd."ImportSourceCdRecoveries"
+                        WHERE "SourceWitness" = {witness} AND "ArchiveOnly" = {!source.TrackingApplied} AND "JobId" = {jobId}
+                        FOR UPDATE SKIP LOCKED
+                    )
+                    DELETE FROM romd."ImportSourceCdRecoveries" pending USING promoted
+                    WHERE pending."SourceWitness" = promoted."SourceWitness" AND pending."ArchiveOnly" = promoted."ArchiveOnly"
+                    """, ct);
+            }
             await transaction.CommitAsync(ct);
         }
         return result;

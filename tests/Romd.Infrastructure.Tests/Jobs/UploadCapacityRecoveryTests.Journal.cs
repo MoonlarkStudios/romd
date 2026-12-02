@@ -332,7 +332,7 @@ public sealed partial class UploadCapacityRecoveryTests
     }
 
     [Fact]
-    public async Task BusyCdSourceProof_DefersCompletionAndReplaysItsDurableReceiptWithoutIngest()
+    public async Task BusyCdSourceProof_DoesNotSpendUploadRetryBudgetOrReplayIngest()
     {
         var job = await SeedAsync();
         const string name = "disc.chd";
@@ -385,41 +385,31 @@ public sealed partial class UploadCapacityRecoveryTests
         index.RecordAsync(job.Id, Arg.Any<IReadOnlyCollection<ImportSourceRecord>>(), Arg.Any<CancellationToken>()).Returns(call =>
         {
             recorded.Add(call.Arg<IReadOnlyCollection<ImportSourceRecord>>().ShouldHaveSingleItem());
-            return recorded.Count == 1 ? ImportSourceRecordingResult.CdProofBusy : ImportSourceRecordingResult.Finished;
+            return ImportSourceRecordingResult.CdProofBusy;
         });
         var descriptorIntake = Substitute.For<IOriginalDiscDescriptorIntake>();
-        void RegisterProof(IServiceCollection services) => services.AddSingleton(index).AddSingleton(receipts).AddSingleton(descriptorIntake);
+        await using var host = Host(configure: services => services.AddSingleton(index).AddSingleton(receipts).AddSingleton(descriptorIntake));
+        var runner = Runner(host);
 
-        await using (var initial = Host(configure: RegisterProof))
-            await Runner(initial).RunAsync(job.Id, "cd-proof-busy", default);
+        await runner.RunAsync(job.Id, "cd-proof-busy", default);
+        _clock.Advance(TimeSpan.FromDays(1) + TimeSpan.FromSeconds(1));
+        await runner.RunAsync(job.Id, "cd-proof-after-upload-budget", default);
 
-        recorded.Count.ShouldBe(1);
-        await descriptorIntake.DidNotReceive().ReconcileAsync(job.Id, Arg.Any<CancellationToken>());
-        File.Exists(ImportManifest.PathFor(_root, job.Id)).ShouldBeTrue();
-        await using (var deferred = _database.CreateContext())
-        {
-            var row = await deferred.Set<UploadJobEntity>().SingleAsync();
-            row.Phase.ShouldBe("IngestingRoms");
-            row.RomsProcessed.ShouldBe(1);
-            row.LastDeferralError.ShouldBe("The CD source proof is waiting for its current catalog binding.");
-            _clock.SetUtcNow(row.NextAttemptAtUtc.ShouldNotBeNull());
-        }
-
-        await using (var retry = Host(configure: RegisterProof))
-            await Runner(retry).RunAsync(job.Id, "cd-proof-redelivery", default);
-
-        recorded.Count.ShouldBe(2);
-        foreach (var record in recorded)
-        {
-            record.AbsolutePath.ShouldBe(source);
-            record.Fingerprint.ShouldBe(fingerprint);
-            record.CdProof.ShouldBe(proof);
-            record.Members.ShouldBe([new ImportSourceMember("track.bin", 12)]);
-        }
+        var record = recorded.ShouldHaveSingleItem();
+        record.AbsolutePath.ShouldBe(source);
+        record.Fingerprint.ShouldBe(fingerprint);
+        record.CdProof.ShouldBe(proof);
+        record.Members.ShouldBe([new ImportSourceMember("track.bin", 12)]);
         await descriptorIntake.Received(1).ReconcileAsync(job.Id, Arg.Any<CancellationToken>());
         _handler.ReceivedCalls().ShouldBeEmpty();
         await using var final = _database.CreateContext();
-        (await final.Set<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+        var settled = await final.Set<UploadJobEntity>().SingleAsync();
+        settled.Phase.ShouldBe("Completed", settled.GetErrors().LastOrDefault()?.Message);
+        settled.RomsProcessed.ShouldBe(1);
+        settled.RomsIngested.ShouldBe(1);
+        settled.FirstDeferralAt.ShouldBeNull();
+        settled.DeferralCount.ShouldBe(0);
+        settled.NextAttemptAtUtc.ShouldBeNull();
         (await final.JobItems.SingleAsync()).Id.ShouldBe(item.Id);
     }
 

@@ -63,7 +63,7 @@ public sealed partial class UploadCapacityRecoveryTests
 
         var index = Substitute.For<IImportSourceIndex>();
         index.FindUnchangedAsync(Arg.Any<IReadOnlyCollection<ImportSourceProbe>>(), Arg.Any<CancellationToken>())
-            .Returns(call => call.Arg<IReadOnlyCollection<ImportSourceProbe>>().Contains(new(file, fingerprint))
+            .Returns(call => call.Arg<IReadOnlyCollection<ImportSourceProbe>>().Contains(new(file, fingerprint) { RequiresTracking = true })
                 ? new Dictionary<string, ImportSourceMatch> { [file] = new([ImportSourceMember.LooseFile(12)], true, Guid.NewGuid()) }
                 : new Dictionary<string, ImportSourceMatch>());
         index.LockLiveRomsStagedAsync(Arg.Any<int[]>(), Arg.Any<CancellationToken>()).Returns(async call =>

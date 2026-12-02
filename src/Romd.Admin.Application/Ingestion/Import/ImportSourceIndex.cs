@@ -85,7 +85,11 @@ public sealed record ImportSourceFingerprint
 }
 
 /// <summary>A source file as it is now, to compare with what the index recorded for its path.</summary>
-public sealed record ImportSourceProbe(string AbsolutePath, ImportSourceFingerprint Fingerprint);
+public sealed record ImportSourceProbe(string AbsolutePath, ImportSourceFingerprint Fingerprint)
+{
+    /// <summary>Recovered receipt evidence must cover ordinary tracking for this import.</summary>
+    public bool RequiresTracking { get; init; }
+}
 
 /// <summary>
 ///     One file a source produced and the ROM it became. A loose file is its own only member, with an empty
@@ -150,7 +154,13 @@ public sealed record ImportSourceRecord(
 public sealed record ImportSourceMatch(IReadOnlyList<ImportSourceMember> Members, bool TrackingApplied, Guid JobId)
 {
     public ImportSourceCdProof? CdProof { get; init; }
+
+    /// <summary>Alternate evidence from a committed CD receipt if the indexed proof is unavailable.</summary>
+    public ImportSourceCdRecovery? CdRecovery { get; init; }
 }
+
+/// <summary>Committed CD evidence to recheck against the current binding.</summary>
+public sealed record ImportSourceCdRecovery(Guid JobId, ImportSourceCd Source, bool TrackingApplied);
 
 /// <summary>Worker-only validation of a compound source inside the caller's outcome transaction.</summary>
 public interface IImportSourceCdReader
@@ -179,7 +189,8 @@ public interface IImportSourceIndex
 {
     /// <summary>
     ///     Returns, by <see cref="ImportSourceProbe.AbsolutePath" />, the sources whose recorded fingerprint
-    ///     equals the probe's and whose recorded members' ROMs all still exist. Every other source is absent.
+    ///     equals the probe's and whose indexed members' ROMs still exist. A committed CD receipt can
+    ///     also supply a candidate. The caller revalidates its current binding and members.
     /// </summary>
     Task<IReadOnlyDictionary<string, ImportSourceMatch>> FindUnchangedAsync(
         IReadOnlyCollection<ImportSourceProbe> sources, CancellationToken ct);
@@ -210,7 +221,8 @@ public interface IImportSourceIndex
     ///     its source from matching. If a batch cannot immediately lock a ROM it needs, the batch leaves
     ///     its previous cache entries in place and recording continues with the next batch. Imports that
     ///     record the same source at once take turns, and the last successful recording stands. A busy
-    ///     CD proof is returned to the caller for retry after the other batches have settled.
+    ///     CD proof is returned to the caller after the other batches settle. Its durable receipt can be recovered
+    ///     on a later import.
     /// </summary>
     Task<ImportSourceRecordingResult> RecordAsync(Guid jobId, IReadOnlyCollection<ImportSourceRecord> sources, CancellationToken ct);
 }

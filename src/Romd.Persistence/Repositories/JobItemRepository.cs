@@ -128,12 +128,23 @@ public sealed class JobItemRepository : IJobItemRepository
         _context.JobItems.Add(JobItemEntity.FromDomain(item));
         if (cdReceipt is not null)
         {
+            string source = JsonSerializer.Serialize(cdReceipt.Source);
             _context.Add(new ImportSourceCdReceiptEntity
             {
                 JobItemId = item.Id,
                 SourceWitness = cdReceipt.SourceWitness,
-                CdSource = JsonSerializer.Serialize(cdReceipt.Source)
+                CdSource = source
             });
+
+            // Keep the exact proven source available even if the job journal is later purged.
+            // This independent row does not need the source-index or promotion locks.
+            await _context.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO romd."ImportSourceCdRecoveries" ("SourceWitness", "ArchiveOnly", "JobId", "CreatedAt", "CdSource")
+                VALUES ({cdReceipt.SourceWitness.ToArray()}, {item.ArchiveOnly != false}, {item.JobId},
+                    {item.CreatedAt.ToUnixTimeMilliseconds()}, {source}::jsonb)
+                ON CONFLICT ("SourceWitness", "ArchiveOnly") DO UPDATE
+                SET "JobId" = EXCLUDED."JobId", "CreatedAt" = EXCLUDED."CreatedAt", "CdSource" = EXCLUDED."CdSource"
+                """, ct);
         }
     }
 

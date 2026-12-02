@@ -59,6 +59,8 @@ public class IntegrationTestFixture : WebApplicationFactory<Romd.Admin.Host.Prog
 
     public string ServerImportPath => _tempDataDirectory + "-inbox";
 
+    protected virtual string[] WorkerQueues => ["default", "upload", "enrichment", "enrichment_interactive", "media"];
+
     // Every fixture gets its own PostgreSQL database copy and data directory for full isolation.
 
     public async Task InitializeAsync()
@@ -191,7 +193,7 @@ public class IntegrationTestFixture : WebApplicationFactory<Romd.Admin.Host.Prog
             services.AddHostedService<Romd.Infrastructure.Jobs.JobDispatchWorker>();
             services.AddHangfireServer(options =>
             {
-                options.Queues = ["default", "upload", "enrichment", "enrichment_interactive", "media"];
+                options.Queues = WorkerQueues;
                 options.WorkerCount = 1;
             });
 
