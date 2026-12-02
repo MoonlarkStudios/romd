@@ -48,9 +48,9 @@ public static class ExportEndpoints
         tickets.MapGet("{token}", RedeemDownload)
             .WithName("RedeemAdminDownload")
             .WithDescription("Download a ticket's artifact. Completed export archives support conditional requests and single byte ranges.")
-            .Produces(StatusCodes.Status200OK, contentType: "application/zip")
-            .Produces(StatusCodes.Status206PartialContent, contentType: "application/zip")
-            .ConditionalRead()
+            .Produces(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status206PartialContent)
+            .Produces(StatusCodes.Status304NotModified)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status412PreconditionFailed)
@@ -58,14 +58,7 @@ public static class ExportEndpoints
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .AddOpenApiOperationTransformer((operation, _, _) =>
             {
-                operation.Parameters ??= [];
-                operation.Parameters.Add(new OpenApiParameter
-                {
-                    Name = HeaderNames.IfMatch,
-                    In = ParameterLocation.Header,
-                    Description = "Optional strong validator for a completed export archive. A failed precondition returns 412.",
-                    Schema = new OpenApiSchema { Type = JsonSchemaType.String }
-                });
+                DescribeArchiveDownload(operation);
                 return Task.CompletedTask;
             })
             .AllowAnonymous();
@@ -81,6 +74,56 @@ public static class ExportEndpoints
 
         return app;
     }
+
+    private static void DescribeArchiveDownload(OpenApiOperation operation)
+    {
+        (string Name, string Description)[] headers =
+        [
+            (HeaderNames.Range, "A single byte range for a completed export archive, such as bytes=1024-. Malformed or multiple ranges can return the full archive."),
+            (HeaderNames.IfRange, "Resume only if this strong ETag or HTTP date exactly matches the completed archive. A mismatch returns the full archive."),
+            (HeaderNames.IfMatch, "Require a matching strong ETag for a completed archive. A failed precondition returns 412."),
+            (HeaderNames.IfNoneMatch, "Return 304 if a listed ETag matches the completed archive."),
+            (HeaderNames.IfModifiedSince, "Return 304 if the completed archive has not changed since this HTTP date. Ignored when If-None-Match is present."),
+            (HeaderNames.IfUnmodifiedSince, "Return 412 if the completed archive changed after this HTTP date. Ignored when If-Match is present.")
+        ];
+        operation.Parameters ??= [];
+        foreach (var header in headers)
+            operation.Parameters.Add(new OpenApiParameter
+            {
+                Name = header.Name,
+                In = ParameterLocation.Header,
+                Description = header.Description,
+                Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+            });
+
+        foreach (string status in new[] { "200", "206", "304", "412", "416" })
+        {
+            if (operation.Responses?[status] is not OpenApiResponse response)
+                continue;
+            response.Headers ??= new Dictionary<string, IOpenApiHeader>(StringComparer.Ordinal);
+            response.Headers[HeaderNames.ETag] = DescribeResponseHeader("The completed archive's strong validator.");
+            response.Headers[HeaderNames.LastModified] = DescribeResponseHeader("The completed archive's modification time as an HTTP date.");
+            response.Headers[HeaderNames.AcceptRanges] = DescribeResponseHeader("Completed archives accept byte ranges.");
+            if (status is "206" or "416")
+                response.Headers[HeaderNames.ContentRange] = DescribeResponseHeader(status == "206"
+                    ? "The returned byte range and total archive length."
+                    : "The total archive length, expressed as bytes */length.");
+
+            if (status is "200" or "206")
+            {
+                var file = new OpenApiMediaType { Schema = new OpenApiSchema { Type = JsonSchemaType.String, Format = "binary" } };
+                response.Content = new Dictionary<string, OpenApiMediaType> { ["application/zip"] = file };
+                if (status == "200")
+                    response.Content["application/octet-stream"] = file;
+            }
+        }
+    }
+
+    private static OpenApiHeader DescribeResponseHeader(string description) => new()
+    {
+        Description = description,
+        Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+    };
 
     /// <summary>
     ///     Validates the id and format in one stage, each failure keyed by its field, then issues the ticket for the

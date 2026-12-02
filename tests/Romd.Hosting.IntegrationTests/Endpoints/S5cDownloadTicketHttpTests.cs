@@ -134,12 +134,29 @@ public sealed class S5cDownloadTicketHttpTests(IntegrationTestFixture fixture)
 
             using var cached = new HttpRequestMessage(HttpMethod.Get, url);
             cached.Headers.IfNoneMatch.Add(etag);
+            cached.Headers.IfModifiedSince = lastModified.AddSeconds(-1);
             using var notModified = await anonymous.SendAsync(cached);
             notModified.StatusCode.ShouldBe(HttpStatusCode.NotModified);
             (await notModified.Content.ReadAsByteArrayAsync()).ShouldBeEmpty();
+            notModified.Headers.ETag.ShouldBe(etag);
+
+            using var current = new HttpRequestMessage(HttpMethod.Get, url);
+            current.Headers.IfMatch.Add(etag);
+            current.Headers.IfUnmodifiedSince = lastModified.AddSeconds(-1);
+            current.Headers.Range = new RangeHeaderValue(2, 3);
+            using var matchedRange = await anonymous.SendAsync(current);
+            matchedRange.StatusCode.ShouldBe(HttpStatusCode.PartialContent);
+            (await matchedRange.Content.ReadAsByteArrayAsync()).ShouldBe(bytes[2..4]);
+
+            using var bothTags = new HttpRequestMessage(HttpMethod.Get, url);
+            bothTags.Headers.IfMatch.Add(etag);
+            bothTags.Headers.IfNoneMatch.Add(etag);
+            using var bothTagsResponse = await anonymous.SendAsync(bothTags);
+            bothTagsResponse.StatusCode.ShouldBe(HttpStatusCode.NotModified);
 
             using var needsMatch = new HttpRequestMessage(HttpMethod.Get, url);
             needsMatch.Headers.IfMatch.Add(new EntityTagHeaderValue("\"old-attempt\""));
+            needsMatch.Headers.IfNoneMatch.Add(etag);
             using var mismatch = await anonymous.SendAsync(needsMatch);
             using var mismatchProblem = await ProblemEnvelope.ReadAsync(mismatch, 412, "Export.DownloadPreconditionFailed");
 
@@ -154,6 +171,15 @@ public sealed class S5cDownloadTicketHttpTests(IntegrationTestFixture fixture)
             using var beyond = await anonymous.SendAsync(pastEof);
             beyond.Content.Headers.ContentRange!.ToString().ShouldBe("bytes */5");
             using var rangeProblem = await ProblemEnvelope.ReadAsync(beyond, 416, "Export.DownloadRangeNotSatisfiable");
+
+            foreach (string range in new[] { "bytes=not-a-range", "bytes=0-0,2-3" })
+            {
+                using var unsupportedRange = new HttpRequestMessage(HttpMethod.Get, url);
+                unsupportedRange.Headers.TryAddWithoutValidation("Range", range);
+                using var entireArchive = await anonymous.SendAsync(unsupportedRange);
+                entireArchive.StatusCode.ShouldBe(HttpStatusCode.OK);
+                (await entireArchive.Content.ReadAsByteArrayAsync()).ShouldBe(bytes);
+            }
         }
         finally { File.Delete(path); }
     }

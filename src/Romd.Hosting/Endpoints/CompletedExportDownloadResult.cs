@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Headers;
 using Microsoft.Net.Http.Headers;
 
 namespace Romd.Host.Endpoints;
@@ -14,28 +15,51 @@ internal sealed class CompletedExportDownloadResult(
             return;
         }
 
-        var condition = context.Request.GetTypedHeaders().IfRange;
-        // ASP.NET treats a later date as valid. Range dates must match the emitted HTTP date exactly.
-        bool allowRange = !context.Request.Headers.ContainsKey(HeaderNames.IfRange) ||
-            condition?.EntityTag is not null || condition?.LastModified?.ToUnixTimeSeconds() == lastModified.ToUnixTimeSeconds();
+        var modified = DateTimeOffset.FromUnixTimeSeconds(lastModified.ToUnixTimeSeconds());
+        var requestHeaders = context.Request.GetTypedHeaders();
+        var responseHeaders = context.Response.GetTypedHeaders();
+        responseHeaders.LastModified = modified;
+        responseHeaders.ETag = entityTag;
         context.Response.Headers.AcceptRanges = "bytes";
-        await Results.File(archive, "application/zip", filename, lastModified: lastModified,
-            entityTag: entityTag, enableRangeProcessing: allowRange).ExecuteAsync(context);
 
-        var problem = context.Response.StatusCode switch
+        if (EvaluatePreconditions(context.Request.Headers, requestHeaders, modified, DateTimeOffset.UtcNow) is { } precondition)
         {
-            StatusCodes.Status412PreconditionFailed => ProblemResults.Problem(StatusCodes.Status412PreconditionFailed,
-                "Export.DownloadPreconditionFailed", "The completed export does not match the requested validator."),
-            StatusCodes.Status416RangeNotSatisfiable => ProblemResults.Problem(StatusCodes.Status416RangeNotSatisfiable,
-                "Export.DownloadRangeNotSatisfiable", "The requested range does not overlap the completed export."),
-            _ => null
-        };
-        if (problem is not null)
+            await archive.DisposeAsync();
+            await precondition.ExecuteAsync(context);
+            return;
+        }
+
+        var ifRange = requestHeaders.IfRange;
+        bool allowRange = !context.Request.Headers.ContainsKey(HeaderNames.IfRange) ||
+            ifRange?.EntityTag?.Compare(entityTag, useStrongComparison: true) == true || ifRange?.LastModified == modified;
+
+        // The validators are already applied in RFC 9110 order. The file result still handles streaming and range bounds.
+        await Results.File(archive, "application/zip", filename, enableRangeProcessing: allowRange).ExecuteAsync(context);
+        if (context.Response.StatusCode == StatusCodes.Status416RangeNotSatisfiable)
         {
-            // File results end these responses before writing a body. Retain the 416 Content-Range.
+            // The file result has not written a body. Retain the Content-Range it set.
             context.Response.ContentLength = null;
             context.Response.Headers.Remove(HeaderNames.ContentDisposition);
-            await problem.ExecuteAsync(context);
+            await ProblemResults.Problem(StatusCodes.Status416RangeNotSatisfiable,
+                "Export.DownloadRangeNotSatisfiable", "The requested range does not overlap the completed export.").ExecuteAsync(context);
         }
     }
+
+    private IResult? EvaluatePreconditions(IHeaderDictionary raw, RequestHeaders headers, DateTimeOffset modified, DateTimeOffset now)
+    {
+        bool allowed = raw.ContainsKey(HeaderNames.IfMatch)
+            ? Matches(headers.IfMatch, strong: true)
+            : headers.IfUnmodifiedSince is not { } unmodifiedSince || unmodifiedSince > now || modified <= unmodifiedSince;
+        if (!allowed)
+            return ProblemResults.Problem(StatusCodes.Status412PreconditionFailed,
+                "Export.DownloadPreconditionFailed", "The completed export does not match the requested validator.");
+
+        bool notModified = raw.ContainsKey(HeaderNames.IfNoneMatch)
+            ? Matches(headers.IfNoneMatch, strong: false)
+            : headers.IfModifiedSince is { } modifiedSince && modifiedSince <= now && modified <= modifiedSince;
+        return notModified ? Results.StatusCode(StatusCodes.Status304NotModified) : null;
+    }
+
+    private bool Matches(IList<EntityTagHeaderValue> tags, bool strong) =>
+        tags.Any(tag => tag.Equals(EntityTagHeaderValue.Any) || tag.Compare(entityTag, useStrongComparison: strong));
 }

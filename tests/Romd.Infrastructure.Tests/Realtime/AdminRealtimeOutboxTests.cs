@@ -528,6 +528,33 @@ public sealed class AdminRealtimeOutboxTests : IDisposable
     }
 
     [Fact]
+    public async Task OutboxJobNotifier_CompletedExport_UsesConfiguredClockForDownloadStatus()
+    {
+        await using var db = CreateDb();
+        var outbox = new AdminRealtimeOutbox(db, _timeProvider);
+        var notifier = new OutboxJobNotifier(outbox, db, new AdminRealtimeOutboxNotifierCommitGate(),
+            NullLogger<OutboxJobNotifier>.Instance, _timeProvider);
+        var completedAt = _timeProvider.GetUtcNow();
+        var job = ExportJob.CreateAllCatalog(createdAt: completedAt.AddMinutes(-10));
+        job.Start("test-export", startedAt: completedAt.AddMinutes(-5));
+        job.BeginPackaging();
+        job.BeginStoring();
+        job.SetExportPath(Path.GetFullPath("completed.zip"));
+        job.Complete(completedAt: completedAt);
+
+        _timeProvider.Advance(TimeSpan.FromHours(24) - TimeSpan.FromTicks(1));
+        await notifier.NotifyJobUpdatedAsync(job);
+        _timeProvider.Advance(TimeSpan.FromTicks(1));
+        await notifier.NotifyJobUpdatedAsync(job);
+
+        var messages = await outbox.ClaimPendingAsync(10, TimeSpan.FromMinutes(1));
+        var downloads = messages.OrderBy(message => message.Id)
+            .Select(message => AdminRealtimePayloadSerializer.Deserialize<ContractJob>(message.PayloadJson)
+                .ShouldBeOfType<Romd.Contracts.Management.Models.ExportJob>().HasDownload);
+        downloads.ShouldBe([true, false]);
+    }
+
+    [Fact]
     public async Task OutboxJobNotifier_NotifyTitleEnrichedAsync_EnqueuesInternalIdPayload()
     {
         await using var db = CreateDb();

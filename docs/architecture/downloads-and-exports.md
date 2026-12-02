@@ -149,8 +149,12 @@ ticket for a new archive at capacity returns `503`.
 The finished ZIP has a strong `ETag` tied to the export attempt and a
 `Last-Modified` timestamp from the file. A single byte range returns `206`.
 When a request includes `If-Range`, the strong tag or HTTP date must match
-exactly to resume. A mismatch returns the whole archive. Other conditional
-requests can return `304` or `412`, and an unsatisfiable range returns `416`.
+exactly to resume. A mismatch returns the whole archive. Malformed byte ranges
+and requests for multiple ranges can also return the full archive. A conditional
+GET can return `304` or `412`. When both validators are sent, `If-None-Match`
+takes precedence over `If-Modified-Since`, and `If-Match` takes precedence over
+`If-Unmodified-Since`. An unsatisfiable range returns `416` with the archive's
+length in `Content-Range`.
 
 Consumer saving uses signed content grants for the chosen manifest-item format.
 The signed payload binds its filename, SHA-256 and length. Older grants without

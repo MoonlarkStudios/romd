@@ -11651,9 +11651,49 @@
             }
           },
           {
+            "name": "Range",
+            "in": "header",
+            "description": "A single byte range for a completed export archive, such as bytes=1024-. Malformed or multiple ranges can return the full archive.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Range",
+            "in": "header",
+            "description": "Resume only if this strong ETag or HTTP date exactly matches the completed archive. A mismatch returns the full archive.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
-            "description": "Optional strong validator for a completed export archive. A failed precondition returns 412.",
+            "description": "Require a matching strong ETag for a completed archive. A failed precondition returns 412.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Return 304 if a listed ETag matches the completed archive.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Modified-Since",
+            "in": "header",
+            "description": "Return 304 if the completed archive has not changed since this HTTP date. Ignored when If-None-Match is present.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Unmodified-Since",
+            "in": "header",
+            "description": "Return 412 if the completed archive changed after this HTTP date. Ignored when If-Match is present.",
             "schema": {
               "type": "string"
             }
@@ -11664,9 +11704,35 @@
             "description": "OK",
             "headers": {
               "ETag": {
-                "description": "The resource's current validator: its revision in double quotes.",
+                "description": "The completed archive's strong validator.",
                 "schema": {
                   "type": "string"
+                }
+              },
+              "Last-Modified": {
+                "description": "The completed archive's modification time as an HTTP date.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Accept-Ranges": {
+                "description": "Completed archives accept byte ranges.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
@@ -11675,15 +11741,61 @@
             "description": "Partial Content",
             "headers": {
               "ETag": {
-                "description": "The resource's current validator: its revision in double quotes.",
+                "description": "The completed archive's strong validator.",
                 "schema": {
                   "type": "string"
+                }
+              },
+              "Last-Modified": {
+                "description": "The completed archive's modification time as an HTTP date.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Accept-Ranges": {
+                "description": "Completed archives accept byte ranges.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Range": {
+                "description": "The returned byte range and total archive length.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
                 }
               }
             }
           },
           "304": {
-            "description": "Not Modified"
+            "description": "Not Modified",
+            "headers": {
+              "ETag": {
+                "description": "The completed archive's strong validator.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Last-Modified": {
+                "description": "The completed archive's modification time as an HTTP date.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Accept-Ranges": {
+                "description": "Completed archives accept byte ranges.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "description": "Bad Request",
@@ -11707,6 +11819,26 @@
           },
           "412": {
             "description": "Precondition Failed",
+            "headers": {
+              "ETag": {
+                "description": "The completed archive's strong validator.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Last-Modified": {
+                "description": "The completed archive's modification time as an HTTP date.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Accept-Ranges": {
+                "description": "Completed archives accept byte ranges.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11717,6 +11849,32 @@
           },
           "416": {
             "description": "Range Not Satisfiable",
+            "headers": {
+              "ETag": {
+                "description": "The completed archive's strong validator.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Last-Modified": {
+                "description": "The completed archive's modification time as an HTTP date.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Accept-Ranges": {
+                "description": "Completed archives accept byte ranges.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Range": {
+                "description": "The total archive length, expressed as bytes */length.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {

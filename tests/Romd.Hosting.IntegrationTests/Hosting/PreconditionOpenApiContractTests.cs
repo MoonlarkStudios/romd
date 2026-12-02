@@ -24,18 +24,37 @@ public sealed class PreconditionOpenApiContractTests(ApiContractPolicyGuardrailT
     public void CompletedExportDownload_DeclaresRangesValidatorsAndReadPreconditionProblems()
     {
         var operation = Operation("admin", "/api/download-tickets/{token}", "get");
-        var ifMatch = operation.GetProperty("parameters").EnumerateArray()
-            .Where(parameter => parameter.GetProperty("name").GetString() == "If-Match").ShouldHaveSingleItem();
-        ifMatch.GetProperty("in").GetString().ShouldBe("header");
-        (!ifMatch.TryGetProperty("required", out var required) || !required.GetBoolean()).ShouldBeTrue();
+        var requestHeaders = operation.GetProperty("parameters").EnumerateArray()
+            .Where(parameter => parameter.GetProperty("in").GetString() == "header")
+            .ToDictionary(parameter => parameter.GetProperty("name").GetString().ShouldNotBeNull());
+        requestHeaders.Keys.Order(StringComparer.Ordinal).ShouldBe(
+            new[] { "If-Match", "If-Modified-Since", "If-None-Match", "If-Range", "If-Unmodified-Since", "Range" });
+        foreach (var parameter in requestHeaders.Values)
+            (!parameter.TryGetProperty("required", out var required) || !required.GetBoolean()).ShouldBeTrue();
         var responses = operation.GetProperty("responses");
-        HasETag(responses.GetProperty("200")).ShouldBeTrue();
-        HasETag(responses.GetProperty("206")).ShouldBeTrue();
+        foreach (string status in new[] { "200", "206", "304", "412", "416" })
+        {
+            var headers = responses.GetProperty(status).GetProperty("headers");
+            headers.TryGetProperty("ETag", out _).ShouldBeTrue();
+            headers.TryGetProperty("Last-Modified", out _).ShouldBeTrue();
+            headers.TryGetProperty("Accept-Ranges", out _).ShouldBeTrue();
+            headers.TryGetProperty("Content-Range", out _).ShouldBe(status is "206" or "416");
+        }
+        AssertBinary("200", "application/zip");
+        AssertBinary("200", "application/octet-stream");
+        AssertBinary("206", "application/zip");
         responses.GetProperty("304").TryGetProperty("content", out _).ShouldBeFalse();
         foreach (string status in new[] { "412", "416" })
         {
             responses.GetProperty(status).GetProperty("content").GetProperty("application/problem+json")
                 .GetProperty("schema").GetProperty("$ref").GetString().ShouldBe(ProblemDetailsReference);
+        }
+
+        void AssertBinary(string status, string mediaType)
+        {
+            var schema = responses.GetProperty(status).GetProperty("content").GetProperty(mediaType).GetProperty("schema");
+            schema.GetProperty("type").GetString().ShouldBe("string");
+            schema.GetProperty("format").GetString().ShouldBe("binary");
         }
     }
 
