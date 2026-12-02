@@ -18,6 +18,14 @@ server {
         try_files /player-config.json =404;
     }
 
+    location = /shipweb/play {
+        try_files /index.html =404;
+    }
+
+    location /shipweb/ {
+        try_files $uri =404;
+    }
+
     location / {
         try_files $uri $uri/ /index.html;
     }

@@ -234,6 +234,32 @@ account. Switching accounts cancels pending preparation and discards old frame
 callbacks. Authentication profile requests are generation-fenced so an earlier
 response cannot restore a signed-out or replaced account.
 
+## Ship of Harkinian prototype
+
+The consumer offers **Play with Ship of Harkinian** in the **Releases** tab
+when the dedicated player advertises ShipWeb and the selected Nintendo 64
+release has compatible original ROM metadata. The consumer checks the
+release's checksum, size, and extension locally. Launch requests a signed
+delivery manifest, rechecks compatibility, and verifies the SHA-256 of the
+delivered file before passing its bytes to the frame.
+ShipWeb extracts the assets in the frame and uses its own controller settings.
+Its save and asset databases are scoped to the opaque browser save ID, and the
+player waits for an IndexedDB flush when the user quits through ROMD.
+
+From `web/`, run `node tools/shipweb/stage.mjs` before starting the player.
+The script checks the published build against the SHA-256 pin and stages only
+the runtime and extraction recipes under the ignored
+`web/packages/romd-player-app/public/shipweb/` directory. Pass `--from <directory>`
+to verify a local copy of the same build. If the upstream demo has moved to a
+new build, use a saved copy of the pinned files or update and requalify the pin.
+For container testing, mount the staged directory read-only at
+`/usr/share/nginx/html/shipweb` in `romd-player` and restart that service.
+
+To qualify gameplay, launch a compatible dump through the consumer app, use a
+connected controller to advance the title screen and move Link, then make an
+in-game save. Quit through ROMD, reopen the browser, and relaunch the same release
+under the same account. Confirm that ShipWeb can load the saved file.
+
 ## Validation
 
 Changes here touch web, deployment composition, and the auth/storage boundary.

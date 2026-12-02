@@ -43,6 +43,8 @@ out/
 /packages/
 
 ## Build results
+/web/packages/romd-player-app/public/shipweb/
+/web/packages/romd-player-app/public/.shipweb-*/
 artifacts/
 [Dd]ebug/
 [Rr]elease/

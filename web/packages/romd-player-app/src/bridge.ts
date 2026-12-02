@@ -7,12 +7,15 @@ import {
   type PlayerToParentMessage,
   parseParentToPlayerMessage,
   parsePlayerInitMessage,
+  SHIPWEB_PLAYER_PATH,
+  SHIPWEB_RUNTIME,
 } from '@romd/player-protocol';
 import type { PlayerRuntimeConfig } from './config';
 import { createSessionControls } from './controls';
 import { repairGamepads } from './gamepads';
 import { prepareBrowserSaves } from './saveRecovery';
 import { browserSaveName, scopeBrowserSaveDatabase } from './saveStorage';
+import { type ShipWebSession, startShipWeb } from './shipWeb';
 import { type EmulatorJsExitApi, EmulatorJsShutdownAdapter } from './shutdown';
 
 export const ASSET_LOADING_TIMEOUT_MS = 20_000;
@@ -89,12 +92,23 @@ export class PlayerBridge {
   private assetTimer: number | undefined;
   private coreTimer: number | undefined;
   private readonly savePreparation = new AbortController();
+  private shipWebSession: ShipWebSession | undefined;
+  private readonly shipWebFrame: boolean;
+  private readonly runtimes: string[];
 
   constructor(
     private readonly config: PlayerRuntimeConfig,
     private readonly dependencies: PlayerBridgeDependencies = defaultDependencies(),
   ) {
     this.allowedParents = new Set(config.allowedParents);
+    this.shipWebFrame = dependencies.window.location.pathname === SHIPWEB_PLAYER_PATH;
+    this.runtimes = this.shipWebFrame
+      ? config.shipWeb
+        ? [
+            SHIPWEB_RUNTIME,
+          ]
+        : []
+      : config.cores;
     this.shutdownAdapter = new EmulatorJsShutdownAdapter({
       emulatorJsVersion: config.emulatorJs.version,
       setTimeout: dependencies.setTimeout,
@@ -114,6 +128,7 @@ export class PlayerBridge {
   }
 
   dispose(): void {
+    this.shipWebSession?.dispose();
     this.savePreparation.abort();
     this.disposeGamepads?.();
     this.disposeGamepads = null;
@@ -141,17 +156,26 @@ export class PlayerBridge {
     this.port = event.ports[0];
     this.port.onmessage = this.handlePortMessage;
     this.port.start();
+    if (this.shipWebFrame && !this.config.shipWeb) {
+      this.failLoading(
+        'unsupported-core',
+        'Ship of Harkinian is unavailable on this browser player.',
+      );
+      return;
+    }
     this.post({
       type: 'hello',
-      features: [
-        'session-controls',
-      ],
+      features: this.shipWebFrame
+        ? []
+        : [
+            'session-controls',
+          ],
       protocol: PLAYER_PROTOCOL_VERSION,
       emulatorJs: {
         version: this.config.emulatorJs.version,
         source: this.config.emulatorJs.source,
       },
-      cores: this.config.cores,
+      cores: this.runtimes,
     } satisfies PlayerHelloMessage);
   };
 
@@ -175,6 +199,11 @@ export class PlayerBridge {
       return;
     }
     if (message.type === 'shutdown') {
+      if (this.shipWebFrame) {
+        if (this.shipWebSession) this.shipWebSession.shutdown();
+        else this.finishExit();
+        return;
+      }
       this.savePreparation.abort();
       this.disposeGamepads?.();
       this.disposeGamepads = null;
@@ -189,7 +218,7 @@ export class PlayerBridge {
       this.sendError('already-loaded', 'The player accepts one ROM load per frame.');
       return;
     }
-    if (!this.config.cores.includes(message.core)) {
+    if (!this.runtimes.includes(message.core)) {
       this.sendError(
         'unsupported-core',
         `The configured player does not advertise ${message.core}.`,
@@ -198,6 +227,24 @@ export class PlayerBridge {
     }
 
     this.acceptedLoad = true;
+    if (this.shipWebFrame) {
+      try {
+        this.shipWebSession = startShipWeb(
+          message,
+          this.dependencies.window,
+          this.dependencies.document,
+          {
+            ready: () => this.postEvent('ready'),
+            started: () => this.postEvent('game-started'),
+            exit: () => this.finishExit(),
+            fail: (code, text) => this.failLoading(code, text),
+          },
+        );
+      } catch (error) {
+        this.failLoading('shipweb-runtime-failed', toErrorMessage(error));
+      }
+      return;
+    }
     this.load(message);
   };
 

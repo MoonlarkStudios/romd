@@ -26,6 +26,7 @@ import type {
   ConsumerTitleCard,
   ConsumerTitleDetail,
 } from '@romd/consumer-api-client';
+import { SHIPWEB_RUNTIME } from '@romd/player-protocol';
 import { IconArrowLeft, IconDownload, IconPlayerPlayFilled } from '@tabler/icons-react';
 import { type ReactNode, useContext, useState } from 'react';
 import { Link, useLocation, useOutletContext, useParams, useSearchParams } from 'react-router';
@@ -53,6 +54,7 @@ import {
 import { getDownloadVerificationUnavailableReason } from '../services/downloadVerification';
 import { ConsumerGameUnavailableError } from '../services/libraryErrors';
 import type { PlayerCapabilityResult } from '../services/playerBridge';
+import { canPlayWithShipWeb } from '../services/shipWebPlayback';
 import { artworkDeliveryUrl, selectArtwork, titleLogoWidth } from '../utils/artwork';
 import { formatBytes } from '../utils/format';
 import { formatList } from '../utils/library';
@@ -188,6 +190,47 @@ export function TitleDetail() {
   const playback = selectedRelease
     ? getCapabilityGatedPreflight(title, selectedRelease, capability.data, capability.isLoading)
     : null;
+  const canPlayShipWeb =
+    tab === 'releases' &&
+    selectedRelease &&
+    capability.data?.status === 'available' &&
+    capability.data.capability.shipWeb &&
+    !getDownloadVerificationUnavailableReason() &&
+    canPlayWithShipWeb(title, selectedRelease);
+  const releasePlayUrl =
+    selectedRelease && `/titles/${title.id}/releases/${selectedRelease.id}/play`;
+  const releasePlayAction = releasePlayUrl && (
+    <>
+      {playback?.status === 'playable' && (
+        <Button
+          component={TitleLink}
+          to={releasePlayUrl}
+          leftSection={<IconPlayerPlayFilled size={16} />}
+        >
+          Play
+        </Button>
+      )}
+      {canPlayShipWeb && (
+        <Button
+          variant="default"
+          component={TitleLink}
+          to={`${releasePlayUrl}?runtime=${SHIPWEB_RUNTIME}`}
+        >
+          Play with Ship of Harkinian
+        </Button>
+      )}
+      {playback?.status !== 'playable' && !canPlayShipWeb && (
+        <Text
+          size="sm"
+          c="dimmed"
+        >
+          {capability.isLoading
+            ? 'Checking play availability…'
+            : 'Browser play is unavailable for this release.'}
+        </Text>
+      )}
+    </>
+  );
   return (
     <div className={classes.page}>
       <TitleOverview
@@ -336,26 +379,7 @@ export function TitleDetail() {
                 release={selectedRelease}
                 autoDownload={downloadRelease === selectedRelease?.id}
                 onDownloadStarted={() => setDownloadRelease(null)}
-                playAction={
-                  playback?.status === 'playable' ? (
-                    <Button
-                      component={TitleLink}
-                      to={`/titles/${title.id}/releases/${selectedRelease?.id}/play`}
-                      leftSection={<IconPlayerPlayFilled size={16} />}
-                    >
-                      Play
-                    </Button>
-                  ) : (
-                    <Text
-                      size="sm"
-                      c="dimmed"
-                    >
-                      {capability.isLoading
-                        ? 'Checking play availability…'
-                        : 'Browser play is unavailable for this release.'}
-                    </Text>
-                  )
-                }
+                playAction={releasePlayAction}
               />
             ) : (
               <Stack gap="md">
@@ -410,26 +434,7 @@ export function TitleDetail() {
                             release={release}
                             autoDownload={downloadRelease === release.id}
                             onDownloadStarted={() => setDownloadRelease(null)}
-                            playAction={
-                              playback?.status === 'playable' ? (
-                                <Button
-                                  component={TitleLink}
-                                  to={`/titles/${title.id}/releases/${release.id}/play`}
-                                  leftSection={<IconPlayerPlayFilled size={16} />}
-                                >
-                                  Play
-                                </Button>
-                              ) : (
-                                <Text
-                                  size="sm"
-                                  c="dimmed"
-                                >
-                                  {capability.isLoading
-                                    ? 'Checking play availability…'
-                                    : 'Browser play is unavailable for this release.'}
-                                </Text>
-                              )
-                            }
+                            playAction={releasePlayAction}
                           />
                         )}
                       </Accordion.Panel>

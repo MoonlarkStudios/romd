@@ -21,12 +21,16 @@ vi.mock('../hooks/useBrowserPlaybackCapability', () => ({
 }));
 
 describe('TitleDetail', () => {
+  const issueManifest = vi.fn();
+
   beforeEach(() => {
+    issueManifest.mockClear();
     vi.mocked(useBrowserPlaybackCapability).mockReturnValue({
       data: {
         status: 'available',
         capability: {
           playerOrigin: 'http://player.localhost:5175',
+          shipWeb: true,
           emulatorJs: {
             version: '4.2.3',
             source: 'cdn',
@@ -37,13 +41,14 @@ describe('TitleDetail', () => {
             'snes9x',
             'gambatte',
             'mgba',
+            'mupen64plus_next',
           ],
         },
       },
       isLoading: false,
     } as ReturnType<typeof useBrowserPlaybackCapability>);
     vi.mocked(useIssueReleaseManifest).mockReturnValue({
-      mutateAsync: vi.fn(),
+      mutateAsync: issueManifest,
       isPending: false,
       isError: false,
     } as ReturnType<typeof useIssueReleaseManifest>);
@@ -235,6 +240,83 @@ describe('TitleDetail', () => {
       }),
     ).toBeInTheDocument();
     expect(screen.getAllByText(/USA/).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('offers ShipWeb only for a compatible selected release without issuing a manifest', async () => {
+    const title = createTitle();
+    const rom = {
+      sha1: 'ad69c91157f6705e8ab06c79fe08aad47bb57ba7',
+      sizeBytes: '33554432',
+      fileExtension: '.z64',
+    };
+    const release = {
+      ...title.releases[0],
+      name: 'The Legend of Zelda: Ocarina of Time',
+      sizeBytes: rom.sizeBytes,
+      originalRom: rom,
+    };
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: {
+        ...title,
+        name: release.name,
+        system: {
+          key: 'n64',
+          name: 'Nintendo 64',
+          compactLabel: 'N64',
+        },
+        releases: [
+          release,
+          {
+            ...release,
+            id: 'release-2',
+            regions: [
+              'Europe',
+            ],
+            originalRom: {
+              ...rom,
+              sha1: 'b'.repeat(40),
+            },
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    } as ReturnType<typeof useTitleDetail>);
+    render(<TitleDetail />, {
+      routerOptions: {
+        initialEntries: [
+          '/titles/title-1',
+        ],
+      },
+    });
+    const shipWebLink = {
+      name: 'Play with Ship of Harkinian',
+    };
+    expect(screen.queryByRole('link', shipWebLink)).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('tab', {
+        name: 'Releases',
+      }),
+    );
+    expect(screen.getByRole('link', shipWebLink)).toHaveAttribute(
+      'href',
+      '/titles/title-1/releases/release-1/play?runtime=shipweb',
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /Europe/,
+      }),
+    );
+    expect(
+      await screen.findByRole('link', {
+        name: 'Play',
+        exact: true,
+      }),
+    ).toHaveAttribute('href', '/titles/title-1/releases/release-2/play');
+    expect(screen.queryByRole('link', shipWebLink)).not.toBeInTheDocument();
+    expect(issueManifest).not.toHaveBeenCalled();
   });
 
   it('keeps unsupported platforms Download-only on detail actions', () => {

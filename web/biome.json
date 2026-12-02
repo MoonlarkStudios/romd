@@ -75,6 +75,8 @@
       "**/*.mjs",
       "**/*.jsx",
       "**/*.json",
+      "!packages/romd-player-app/public/shipweb",
+      "!packages/romd-player-app/public/.shipweb-*",
       "!**/generated"
     ]
   }

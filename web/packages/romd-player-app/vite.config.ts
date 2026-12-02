@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 import {
@@ -10,6 +11,9 @@ export default defineConfig(({ mode }) => {
   const developmentConfig = createDevelopmentPlayerConfig(
     loadEnv(mode, envDirectory, 'VITE_ROMD_PLAYER_'),
   );
+  if (existsSync(new URL('./public/shipweb/ready.json', import.meta.url))) {
+    developmentConfig.shipWeb = true;
+  }
 
   return {
     plugins: [

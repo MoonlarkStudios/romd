@@ -5,8 +5,9 @@ import {
   type PlayerEventMessage,
   type PlayerHelloMessage,
   parsePlayerToParentMessage,
+  SHIPWEB_RUNTIME,
 } from '@romd/player-protocol';
-import type { EmulatorJsCore } from './browserPlayback';
+import type { BrowserPlaybackRuntime } from './browserPlayback';
 import type { VerifiedDownload } from './downloadVerification';
 
 const frameLoadTimeoutMs = 10_000;
@@ -17,6 +18,7 @@ const shutdownTimeoutMs = 5_000;
 export interface PlayerCapability {
   playerOrigin: string;
   saveStorageWarning?: string;
+  shipWeb?: boolean;
   emulatorJs: {
     version: string;
     source: 'cdn' | 'bundled';
@@ -36,7 +38,7 @@ export type PlayerCapabilityResult =
     };
 
 export interface PlayerBridgeLoad {
-  core: EmulatorJsCore;
+  core: BrowserPlaybackRuntime;
   displayName: string;
   verifiedFile: Pick<VerifiedDownload, 'blob' | 'sha256' | 'relativePath'>;
   saveId: string;
@@ -60,6 +62,7 @@ interface PlayerRuntimeConfig {
   };
   cores: string[];
   allowedParents: string[];
+  shipWeb?: boolean;
 }
 
 export class PlayerBridgeError extends Error {
@@ -137,6 +140,9 @@ export async function fetchPlayerCapability(signal?: AbortSignal): Promise<Playe
         : {}),
       emulatorJs: runtimeConfig.emulatorJs,
       cores: runtimeConfig.cores,
+      ...(runtimeConfig.shipWeb && {
+        shipWeb: true,
+      }),
     },
   };
 }
@@ -229,7 +235,11 @@ export function createPlayerBridge(
         );
         return;
       }
-      if (!message.cores.includes(load.core) || !capability.cores.includes(load.core)) {
+      const advertised =
+        load.core === SHIPWEB_RUNTIME
+          ? capability.shipWeb === true
+          : capability.cores.includes(load.core);
+      if (!message.cores.includes(load.core) || !advertised) {
         settleFailure(
           new PlayerBridgeError('The selected emulator core is not available.', 'unsupported-core'),
         );
@@ -468,6 +478,9 @@ function parseRuntimeConfig(value: unknown): PlayerRuntimeConfig | null {
     allowedParents: [
       ...value.allowedParents,
     ],
+    ...(value.shipWeb === true && {
+      shipWeb: true,
+    }),
   };
 }
 

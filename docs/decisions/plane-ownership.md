@@ -98,6 +98,13 @@ the current process map and its operation.
   and curation configuration. Do not broaden the exception beyond those two
   file properties or the closed marker vocabulary.
 
+### Clients Select Compatible Runtimes
+
+- Title release pages may expose the catalog SHA-1, byte count, and extension
+  for the sole ROM of a complete owned release. Clients use these fields to
+  check runtime compatibility locally.
+- The release manifest resolves current delivery availability and authorization.
+
 ### Exports Execute On The Worker
 
 - Only the worker executes exports.

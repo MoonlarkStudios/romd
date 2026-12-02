@@ -10,6 +10,7 @@ import {
   Text,
   Tooltip,
 } from '@mantine/core';
+import { SHIPWEB_PLAYER_PATH, SHIPWEB_RUNTIME } from '@romd/player-protocol';
 import {
   IconArrowLeft,
   IconDeviceGamepad2,
@@ -20,7 +21,15 @@ import {
   IconPower,
 } from '@tabler/icons-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { Link, type Location, useBlocker, useLocation, useNavigate, useParams } from 'react-router';
+import {
+  Link,
+  type Location,
+  useBlocker,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router';
 import { ArtworkImage } from '../components/library/ArtworkImage';
 import { StatusState } from '../components/status/StatusState';
 import { useAuth } from '../contexts/AuthContext';
@@ -47,6 +56,7 @@ import {
   type PlayerBridge,
   type PlayerCapability,
 } from '../services/playerBridge';
+import { getShipWebPlaybackSupport } from '../services/shipWebPlayback';
 import classes from './BrowserPlayer.module.css';
 
 type PlayerStatus =
@@ -98,6 +108,8 @@ interface PlayerSession {
 
 export function BrowserPlayer() {
   const { user, isAuthenticated, isLoading } = useAuth();
+  const [searchParams] = useSearchParams();
+  const shipWeb = searchParams.get('runtime') === SHIPWEB_RUNTIME;
   if (isLoading)
     return (
       <StatusState
@@ -114,13 +126,17 @@ export function BrowserPlayer() {
     );
   return (
     <AccountBrowserPlayer
-      key={user.id}
+      key={JSON.stringify([
+        user.id,
+        shipWeb,
+      ])}
       userId={user.id}
+      shipWeb={shipWeb}
     />
   );
 }
 
-function AccountBrowserPlayer({ userId }: { userId: string }) {
+function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: boolean }) {
   const { titleId, releaseId } = useParams();
   const navigate = useNavigate();
   const { state: navigationState } = useLocation();
@@ -338,7 +354,14 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
 
         const capability = capabilityResult.capability;
         preflight = getBrowserPlaybackPreflight(title, release, capability.cores);
-        if (preflight.status === 'download-only') {
+        if (shipWeb && !capability.shipWeb) {
+          setPlayerStatus({
+            status: 'failed',
+            message: 'Ship of Harkinian is unavailable on this browser player.',
+          });
+          return;
+        }
+        if (!shipWeb && preflight.status === 'download-only') {
           setPlayerStatus({
             status: 'failed',
             message: preflight.reason,
@@ -354,7 +377,9 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
           return;
         }
 
-        const support = getBrowserPlaybackSupport(title, release, manifest, capability.cores);
+        const support = shipWeb
+          ? getShipWebPlaybackSupport(title, release, manifest)
+          : getBrowserPlaybackSupport(title, release, manifest, capability.cores);
         if (support.status === 'unsupported') {
           setPlayerStatus({
             status: 'failed',
@@ -436,6 +461,7 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
       playActivity,
       release,
       replaceVerifiedFile,
+      shipWeb,
       title,
       userId,
     ],
@@ -787,7 +813,7 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
               gap="xs"
               wrap="nowrap"
             >
-              {isReady && (
+              {isReady && !shipWeb && (
                 <Button
                   variant="subtle"
                   color="gray"
@@ -885,18 +911,27 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
                           tabIndex={-1}
                           data-autofocus
                         >
-                          <Text className="romd-card-title">Make it yours</Text>
-                          <Text size="sm">
-                            Move your pointer over the game or tap it to reveal the player toolbar.
-                            Use Tab to navigate its controls.
-                          </Text>
-                          <Text size="sm">
-                            Open Control Settings to view keyboard mappings and configure your
-                            controller.
-                          </Text>
-                          <Text size="sm">
-                            Choose Fullscreen in the game toolbar. Press Esc to return to ROMD.
-                          </Text>
+                          {shipWeb ? (
+                            <Text size="sm">
+                              Click the game to focus it. Press Esc to open the Ship of Harkinian
+                              menu and use Settings to configure your controller.
+                            </Text>
+                          ) : (
+                            <>
+                              <Text className="romd-card-title">Make it yours</Text>
+                              <Text size="sm">
+                                Move your pointer over the game or tap it to reveal the player
+                                toolbar. Use Tab to navigate its controls.
+                              </Text>
+                              <Text size="sm">
+                                Open Control Settings to view keyboard mappings and configure your
+                                controller.
+                              </Text>
+                              <Text size="sm">
+                                Choose Fullscreen in the game toolbar. Press Esc to return to ROMD.
+                              </Text>
+                            </>
+                          )}
                         </Stack>
                       </Popover.Dropdown>
                     </Popover>
@@ -993,7 +1028,7 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
                 data-ready={isReady || isPlaying || isRecovering || undefined}
                 data-recovering={isRecovering || undefined}
                 title={`${title.name} browser player`}
-                src={`${playerSession.capability.playerOrigin}/`}
+                src={`${playerSession.capability.playerOrigin}${shipWeb ? SHIPWEB_PLAYER_PATH : '/'}`}
                 sandbox="allow-scripts allow-same-origin allow-pointer-lock allow-downloads"
                 allow="autoplay; gamepad; fullscreen; screen-wake-lock"
                 referrerPolicy="no-referrer"

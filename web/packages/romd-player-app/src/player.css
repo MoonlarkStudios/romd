@@ -9,6 +9,8 @@ body { overflow: hidden; background: transparent; color: var(--romd-text-strong)
 .romd-save-recovery :is(button, a):focus-visible { outline: 2px solid var(--romd-accent); outline-offset: 3px; }
 body[data-playing] { background: black; }
 #status { position: fixed; inset: auto 1rem 1rem; text-align: center; pointer-events: none; font: inherit; color: var(--romd-text-muted); }
+.shipweb-start { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); padding: 16px 32px; border: 1px solid var(--romd-accent-line); border-radius: 6px; background: var(--romd-accent); color: var(--romd-on-accent); font: inherit; font-weight: 700; cursor: pointer; }
+.shipweb-canvas { display: block; width: 100%; height: 100%; border: 0; background: black; }
 /* Pinned EmulatorJS 4.2.3 selectors. Keep overrides scoped to presentation;
    native input, saves, fullscreen and runtime sizing remain emulator-owned. */
 #game .ejs_start_button {

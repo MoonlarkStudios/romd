@@ -2,6 +2,7 @@ using Romd.Application.Common.Systems;
 using Romd.Application.Common.ReferenceCatalog;
 using Romd.Domain.ReferenceData;
 using Romd.Domain.Catalog;
+using Romd.Domain.Hashing;
 
 namespace Romd.Consumer.Application.Browse.ReadModels;
 
@@ -14,7 +15,10 @@ public sealed record ConsumerReleaseData
     public required IReadOnlyList<string> Languages { get; init; }
     public required long SizeBytes { get; init; }
     public required bool IsComplete { get; init; }
+    public ConsumerReleaseRomData? OriginalRom { get; init; }
 }
+
+public sealed record ConsumerReleaseRomData(Sha1 Sha1, long SizeBytes, string FileExtension);
 
 public sealed record ConsumerPlatformSummaryData
 {

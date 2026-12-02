@@ -5371,6 +5371,16 @@
           },
           "isComplete": {
             "type": "boolean"
+          },
+          "originalRom": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ConsumerReleaseRom"
+              }
+            ]
           }
         }
       },
@@ -5636,6 +5646,25 @@
             }
           },
           "revisionStrategy": {
+            "type": "string"
+          }
+        }
+      },
+      "ConsumerReleaseRom": {
+        "required": [
+          "sha1",
+          "sizeBytes",
+          "fileExtension"
+        ],
+        "type": "object",
+        "properties": {
+          "sha1": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "$ref": "#/components/schemas/ByteCount"
+          },
+          "fileExtension": {
             "type": "string"
           }
         }
