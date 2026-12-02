@@ -54,6 +54,8 @@ server {
         proxy_buffering off;
         proxy_pass $romd_upstream$request_uri;
     }
+    # Pass ticket creation upstream without redirecting to the download location.
+    location = /api/download-tickets { proxy_pass $romd_upstream$request_uri; }
     # No gzip here: it weakens strong ETags and removes byte ranges from a download.
     location /api/download-tickets/ {
         proxy_buffering off;

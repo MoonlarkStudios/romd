@@ -13,6 +13,7 @@ using Romd.Admin.Application.Enrichment;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Catalog;
 using Romd.Domain.Hashing;
+using Romd.Domain.Libraries;
 using Romd.Domain.Source.Rom;
 using Romd.Infrastructure.Jobs;
 using Romd.Infrastructure.Readiness;
@@ -20,6 +21,7 @@ using Romd.Persistence;
 using Romd.Persistence.Enrichment;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Identity;
+using Romd.Persistence.MetadataProviders;
 using Romd.Persistence.Repositories;
 using Shouldly;
 using Xunit;
@@ -68,6 +70,110 @@ public sealed class PostgreSqlRolePrivilegeTests
         await AssertDiscReferenceAdmissionIsWorkerOnlyAsync(postgres);
         await AssertMeasurementPublicationIsWorkerOnlyAsync(postgres);
         await AssertWorkerAndAdminCanAssessEnrichmentAsync(postgres);
+        await AssertLibraryClaimsAreManagementOnlyAsync(postgres);
+    }
+
+    [Fact]
+    public async Task FingerprintCache_AdminMutatesInputs_OnlyWorkerCanRefresh()
+    {
+        await using var postgres = await RomdPostgreSqlContainer.StartWithRomdRolesAsync();
+        await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
+        await using var admin = RuntimeContext(postgres.AdminConnectionString);
+        var platform = new PlatformEntity { Name = "Fingerprint probe", ShortName = "fingerprint-probe" };
+        admin.Platforms.Add(platform);
+        await admin.SaveChangesAsync();
+        var title = new TitleEntity
+        {
+            PlatformId = platform.Id,
+            Name = "Fingerprint probe",
+            NormalizedName = "fingerprint probe",
+            EnrichmentStatus = "None",
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+        admin.Titles.Add(title);
+        await admin.SaveChangesAsync();
+
+        const string cache = """romd."TitleIdentityFingerprints" """;
+        const string invalidations = """romd."TitleIdentityFingerprintInvalidations" """;
+        const string fresh = """romd."FreshTitleIdentityFingerprints" """;
+        const string refreshLock = "SELECT romd.title_identity_try_lock_refresh()";
+        foreach (string reader in new[] { postgres.AdminConnectionString, postgres.ConsumerConnectionString })
+        {
+            await AssertDeniedAsync(reader, $"""UPDATE {cache} SET "Fingerprint" = 'forged'""");
+            await AssertDeniedAsync(reader, $"""
+                INSERT INTO {cache} ("TitleId", "PolicyVersion", "Fingerprint", "HasDatMatches")
+                VALUES ({title.Id}, 'forged', 'forged', false)
+                """);
+            await AssertDeniedAsync(reader, $"DELETE FROM {cache}");
+            await AssertDeniedAsync(reader, $"DELETE FROM {invalidations}");
+            await AssertDeniedAsync(reader, refreshLock);
+        }
+        await AssertDeniedAsync(postgres.ConsumerConnectionString, $"""
+            INSERT INTO {invalidations} ("TitleId", "WriterXid") VALUES ({title.Id}, pg_current_xact_id())
+            """);
+        await AssertDeniedAsync(postgres.ConsumerConnectionString, $"""
+            INSERT INTO {cache} ("TitleId") VALUES ({title.Id})
+            """);
+
+        await using var worker = RuntimeContext(postgres.WorkerConnectionString);
+        string consumer = postgres.ConsumerConnectionString;
+        string fingerprintSql = $"SELECT romd.provider_identity_fingerprint({title.Id}, '{ProviderIdentityPolicy.Version}')";
+        string original = Convert.ToString(await ScalarAsync(consumer, fingerprintSql)).ShouldNotBeNull();
+        await RefreshAsync(worker, title.Id);
+        Convert.ToString(await ScalarAsync(consumer, $"""SELECT "Fingerprint" FROM {fresh}""")).ShouldBe(original);
+
+        await admin.Titles.Where(value => value.Id == title.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(value => value.Name, "Renamed fingerprint probe"));
+        Convert.ToInt32(await ScalarAsync(consumer, $"SELECT count(*) FROM {invalidations}")).ShouldBe(1);
+        Convert.ToInt32(await ScalarAsync(consumer, $"SELECT count(*) FROM {fresh}")).ShouldBe(0);
+        string updated = Convert.ToString(await ScalarAsync(consumer, fingerprintSql)).ShouldNotBeNull();
+        updated.ShouldNotBe(original);
+        await RefreshAsync(worker, title.Id);
+        Convert.ToInt32(await ScalarAsync(consumer, $"SELECT count(*) FROM {invalidations}")).ShouldBe(0);
+        Convert.ToString(await ScalarAsync(consumer, $"""SELECT "Fingerprint" FROM {fresh}""")).ShouldBe(updated);
+
+        (await admin.Titles.Where(value => value.Id == title.Id).ExecuteDeleteAsync()).ShouldBe(1);
+        Convert.ToInt32(await ScalarAsync(consumer, $"SELECT count(*) FROM {cache}")).ShouldBe(0);
+        await using var systemDelete = await admin.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        (await admin.Platforms.Where(value => value.Id == platform.Id).ExecuteDeleteAsync()).ShouldBe(1);
+        await systemDelete.CommitAsync();
+
+        static async Task RefreshAsync(RomdDbContext db, int titleId)
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            var batch = (await new ProviderIdentityFingerprintRefreshStore(db).TryRefreshStagedAsync(0, 1, default)).ShouldNotBeNull();
+            batch.LastTitleId.ShouldBe(titleId);
+            batch.RefreshedTitles.ShouldBe(1);
+            await transaction.CommitAsync();
+        }
+    }
+
+    [Fact]
+    public async Task LibraryPublication_WorkerRoleCanStageTemporaryTables_CommitDropsThem()
+    {
+        await using var postgres = await RomdPostgreSqlContainer.StartWithRomdRolesAsync();
+        await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
+        await using var worker = RuntimeContext(postgres.WorkerConnectionString);
+        await worker.Database.OpenConnectionAsync();
+        var library = LibraryEntity.FromDomain(Library.CreateNew("Worker publication", new(), now: DateTimeOffset.UnixEpoch));
+        worker.Libraries.Add(library);
+        await worker.SaveChangesAsync();
+
+        const string stagingTableCount = """
+            SELECT (to_regclass('pg_temp.romd_publication_titles') IS NOT NULL)::int
+                + (to_regclass('pg_temp.romd_publication_releases') IS NOT NULL)::int AS "Value"
+            """;
+        await using (var transaction = await worker.Database.BeginTransactionAsync())
+        {
+            var repository = new LibraryRepository(worker);
+            (await repository.StageMaterializedProjectionsAndActivateAsync(
+                library.Id, new MaterializedLibraryProjection([], []), 0, library.MaterializationRevision)).ShouldBeTrue();
+            (await worker.Database.SqlQueryRaw<int>(stagingTableCount).SingleAsync()).ShouldBe(2);
+            await transaction.CommitAsync();
+        }
+
+        (await worker.Database.SqlQueryRaw<int>(stagingTableCount).SingleAsync()).ShouldBe(0);
+        (await worker.Libraries.Select(row => row.MaterializationGeneration).SingleAsync()).ShouldBe(1);
     }
 
     [Fact]
@@ -785,6 +891,30 @@ public sealed class PostgreSqlRolePrivilegeTests
         var builder = new DbContextOptionsBuilder<RomdDbContext>();
         PostgreSqlConfiguration.Configure(builder, connectionString);
         return new RomdDbContext(builder.Options);
+    }
+
+    private static async Task AssertLibraryClaimsAreManagementOnlyAsync(RomdPostgreSqlContainer postgres)
+    {
+        await using var admin = RuntimeContext(postgres.AdminConnectionString);
+        var library = new LibraryEntity { Name = "Publication claim probe", CreatedAt = DateTimeOffset.UtcNow };
+        admin.Libraries.Add(library);
+        await admin.SaveChangesAsync();
+        var revision = library.MaterializationRevision;
+
+        foreach (string runtime in new[] { postgres.WorkerConnectionString, postgres.AdminConnectionString })
+        {
+            await using var context = RuntimeContext(runtime);
+            var repository = new LibraryRepository(context);
+            await repository.MarkUpdatesAvailableByPlatformAsync(platformId: 1);
+            var claim = await repository.ClaimMaterializationRevisionAsync(library.Id, default);
+            claim.Value.ShouldNotBe(revision);
+            revision = claim.Value;
+        }
+
+        await AssertDeniedAsync(postgres.ConsumerConnectionString,
+            $"SELECT * FROM romd.claim_library_materialization_revision({library.Id})");
+        await AssertDeniedAsync(postgres.ConsumerConnectionString,
+            "SELECT romd.mark_platform_library_materialization_changed(1, false, 0::bigint)");
     }
 
     private static async Task ProvisionAsync(string provisionerConnectionString)

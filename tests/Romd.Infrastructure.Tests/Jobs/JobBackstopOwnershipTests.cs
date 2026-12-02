@@ -106,6 +106,28 @@ public sealed class JobBackstopOwnershipTests
         after.ErrorsJson.ShouldContain("retained error");
     }
 
+    [Fact]
+    public async Task ExportCleanup_ArtifactStates_ReportOnlyExistingJobsWithTerminalStateAndPath()
+    {
+        using var database = PostgreSqlTestDatabase.Create();
+        var finished = CompletedExport(Now.AddDays(-2));
+        var running = ExportJob.CreateAllCatalog(Now.AddDays(-3), null);
+        running.Start("delivery", Now.AddDays(-3));
+        running.BeginPackaging();
+        await using var context = database.CreateContext();
+        context.AddRange(ExportJobEntity.FromDomain(finished, Now), ExportJobEntity.FromDomain(running, Now));
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+        var store = new ExportJobRepository(context, new ManualTimeProvider(Now));
+
+        var states = await store.GetArtifactStatesAsync([finished.Id, running.Id, Guid.NewGuid()]);
+
+        states.OrderBy(state => state.IsTerminal).ShouldBe([
+            new ExportJobArtifactState(running.Id, IsTerminal: false, ExportPath: null),
+            new ExportJobArtifactState(finished.Id, IsTerminal: true, "old.zip")
+        ]);
+    }
+
     [Theory]
     [InlineData(-1, true)]
     [InlineData(0, false)]

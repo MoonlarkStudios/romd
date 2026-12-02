@@ -37,16 +37,21 @@ public interface ILibraryRepository
     /// </summary>
     Task<Library?> FlagForRematerializationAsync(int libraryId, CancellationToken ct = default);
     Task<bool> FlagReviewedPublicationAsync(int libraryId, Guid revision, CancellationToken ct);
+    /// <summary>
+    ///     Captures a revision that subsequent input changes must invalidate. Call before reading
+    ///     the projection inputs and outside any snapshot or publication transaction.
+    /// </summary>
+    Task<ErrorOr<Guid>> ClaimMaterializationRevisionAsync(int libraryId, CancellationToken ct);
     Task<IReadOnlyList<int>> GetHandpickedPlatformIdsAsync(IReadOnlyList<int> titleIds, CancellationToken ct);
     /// <summary>Marks additive ROM availability changes without revoking published access.</summary>
     Task MarkUpdatesAvailableByPlatformAsync(int platformId, CancellationToken ct = default);
     Task FlagAllForRematerializationAsync(CancellationToken ct = default);
     Task FlagForRematerializationByPlatformAsync(int platformId, CancellationToken ct = default);
     /// <summary>
-    ///     Stages projection publication inside the caller's active transaction. Keep the returned
-    ///     receipt alive through the caller's flush and commit or rollback, then dispose it.
+    ///     Applies projection publication inside the caller's active transaction and returns whether
+    ///     the materialization token was accepted. The caller owns the job outcome, outbox and commit.
     /// </summary>
-    Task<IStagedLibraryPublication> StageMaterializedProjectionsAndActivateAsync(
+    Task<bool> StageMaterializedProjectionsAndActivateAsync(
         int libraryId,
         MaterializedLibraryProjection projection,
         int itemCount,
@@ -70,15 +75,6 @@ public interface ILibraryRepository
         int libraryId,
         int titleId,
         CancellationToken ct = default);
-}
-
-/// <summary>
-///     A publication's staged state. Disposal releases only publication-owned tracking; it never
-///     flushes or commits. Dispose after the owning transaction has committed or rolled back.
-/// </summary>
-public interface IStagedLibraryPublication : IDisposable
-{
-    bool Applied { get; }
 }
 
 public sealed record LibraryContentCounts(int OwnedTitleCount, int AvailableTitleCount, int CollectionCount);

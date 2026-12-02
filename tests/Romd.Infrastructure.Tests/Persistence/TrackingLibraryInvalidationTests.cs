@@ -96,6 +96,74 @@ public sealed class TrackingLibraryInvalidationTests : IDisposable
     }
 
     [Fact]
+    public async Task MarkUpdatesAvailableByPlatform_PendingBatchAvoidsRowWritesUntilClaim()
+    {
+        await using var db = database.CreateContext();
+        await SeedAsync(db);
+        var libraries = new LibraryRepository(db);
+        var initial = await ReadLibraryAsync();
+        initial.HasUnclaimedMaterializationUpdates.ShouldBeFalse();
+
+        await libraries.MarkUpdatesAvailableByPlatformAsync(1);
+        var pending = await ReadLibraryAsync();
+        pending.MaterializationRevision.ShouldNotBe(initial.MaterializationRevision);
+        pending.HasUnclaimedMaterializationUpdates.ShouldBeTrue();
+        pending.NeedsMaterialization.ShouldBeFalse();
+        string pendingTuple = await ReadTupleAsync();
+
+        await libraries.MarkUpdatesAvailableByPlatformAsync(1);
+        (await ReadTupleAsync()).ShouldBe(pendingTuple);
+        (await ReadLibraryAsync()).MaterializationRevision.ShouldBe(pending.MaterializationRevision);
+
+        (await libraries.ClaimMaterializationRevisionAsync(1, default)).Value.ShouldBe(pending.MaterializationRevision);
+        var claimed = await ReadLibraryAsync();
+        claimed.HasUnclaimedMaterializationUpdates.ShouldBeFalse();
+        claimed.UpdatedAt.ShouldBe(pending.UpdatedAt);
+
+        await libraries.MarkUpdatesAvailableByPlatformAsync(1);
+        var newPending = await ReadLibraryAsync();
+        newPending.MaterializationRevision.ShouldNotBe(pending.MaterializationRevision);
+        newPending.HasUnclaimedMaterializationUpdates.ShouldBeTrue();
+
+        await libraries.FlagForRematerializationByPlatformAsync(1);
+        var narrowed = await ReadLibraryAsync();
+        narrowed.MaterializationRevision.ShouldNotBe(newPending.MaterializationRevision);
+        narrowed.NeedsMaterialization.ShouldBeTrue();
+        narrowed.HasUnclaimedMaterializationUpdates.ShouldBeTrue();
+
+        Task<LibraryEntity> ReadLibraryAsync() => db.Libraries.AsNoTracking().SingleAsync(library => library.Id == 1);
+        Task<string> ReadTupleAsync() => db.Database.SqlQuery<string>(
+            $"""SELECT ctid::text AS "Value" FROM romd."Libraries" WHERE "Id" = {1}""").SingleAsync();
+    }
+
+    [Fact]
+    public async Task ClaimMaterializationRevision_SkippedAdditiveWriterMustCommitBeforeClaim()
+    {
+        await using var writer = database.CreateContext();
+        await using var reader = database.CreateContext();
+        await SeedAsync(writer);
+        var writerLibraries = new LibraryRepository(writer);
+        var readerLibraries = new LibraryRepository(reader);
+        await writerLibraries.MarkUpdatesAvailableByPlatformAsync(1);
+        var pending = (await readerLibraries.GetByIdAsync(1))!.MaterializationRevision;
+
+        await using (var transaction = await writer.Database.BeginTransactionAsync())
+        {
+            await writerLibraries.MarkUpdatesAvailableByPlatformAsync(1);
+            bool busy = await reader.Database.SqlQuery<bool>(
+                $"""SELECT "Busy" AS "Value" FROM romd.claim_library_materialization_revision({1})""").SingleAsync();
+            busy.ShouldBeTrue();
+            (await reader.Libraries.AsNoTracking().SingleAsync(library => library.Id == 1))
+                .HasUnclaimedMaterializationUpdates.ShouldBeTrue();
+            await transaction.CommitAsync();
+        }
+
+        (await readerLibraries.ClaimMaterializationRevisionAsync(1, default)).Value.ShouldBe(pending);
+        (await reader.Libraries.AsNoTracking().SingleAsync(library => library.Id == 1))
+            .HasUnclaimedMaterializationUpdates.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task Track_InCallerTransaction_RollbackRestoresMembershipFlagsAndJobs()
     {
         await using var db = database.CreateContext();
@@ -215,13 +283,13 @@ public sealed class TrackingLibraryInvalidationTests : IDisposable
             requested.NeedsRefresh.ShouldBeTrue();
             await transaction.CommitAsync();
         }
-        var pendingToken = (await libraries.GetByIdAsync(1))!.MaterializationRevision;
+        var pendingToken = (await libraries.ClaimMaterializationRevisionAsync(1, default)).Value;
         // A concurrent upload must reject the old snapshot rather than falsely publish it.
         await libraries.MarkUpdatesAvailableByPlatformAsync(1);
         (await libraries.PublishProjectionAsync(db,
             1, new MaterializedLibraryProjection([], []), 0, pendingToken)).ShouldBeFalse();
         (await libraries.GetByIdAsync(1))!.NeedsRefresh.ShouldBeTrue();
-        var currentToken = (await libraries.GetByIdAsync(1))!.MaterializationRevision;
+        var currentToken = (await libraries.ClaimMaterializationRevisionAsync(1, default)).Value;
         (await libraries.PublishProjectionAsync(db,
             1, new MaterializedLibraryProjection([], []), 0, currentToken)).ShouldBeTrue();
         (await libraries.GetByIdAsync(1))!.NeedsRefresh.ShouldBeFalse();

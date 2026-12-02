@@ -43,7 +43,7 @@ public sealed class ForceMaterializeLibraryCommandHandler(
                     return LibraryErrors.NotFound();
                 }
                 if (command.ReviewedRevision is { } revision && library.MaterializationRevision != revision)
-                    return ReviewExpired();
+                    return LibraryErrors.PublicationReviewExpired();
 
                 acceptedJob = await materializationJobs.GetActiveForLibraryAsync(library.Id, ct);
                 if (acceptedJob is not null)
@@ -58,7 +58,7 @@ public sealed class ForceMaterializeLibraryCommandHandler(
                     if (command.ReviewedRevision is { } expected)
                     {
                         if (!await libraryRepository.FlagReviewedPublicationAsync(library.Id, expected, ct))
-                            return ReviewExpired();
+                            return LibraryErrors.PublicationReviewExpired();
                         library = await libraryRepository.GetByIdAsync(library.Id, ct);
                     }
                     else
@@ -98,7 +98,7 @@ public sealed class ForceMaterializeLibraryCommandHandler(
             if (convergedJob is not null)
             {
                 if (!MatchesReview(convergedJob, command.ReviewedRevision))
-                    return ReviewExpired();
+                    return LibraryErrors.PublicationReviewExpired();
                 logger.LogWarning(
                     ex,
                     "Library materialization request lost a concurrent accept race but converged " +
@@ -125,9 +125,6 @@ public sealed class ForceMaterializeLibraryCommandHandler(
 
     private static bool MatchesReview(MaterializationJob job, Guid? revision) =>
         revision is null || job.ReviewedRevision == revision;
-
-    private static Error ReviewExpired() =>
-        Error.Conflict("Libraries.PublicationReviewExpired", "The library changed. Review publication changes again.");
 
     private async Task<MaterializationJob?> TryGetActiveJobAsync(int libraryId, CancellationToken ct)
     {

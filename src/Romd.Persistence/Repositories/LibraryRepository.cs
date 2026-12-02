@@ -1,11 +1,8 @@
-using System.Text.Json;
-using Romd.Persistence.Catalog;
+using ErrorOr;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Romd.Consumer.Application.Libraries;
 using Romd.Admin.Application.Libraries;
 using Romd.Domain.Libraries;
-using Romd.Domain.Catalog;
 using Romd.Persistence.MetadataProviders;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Identity;
@@ -180,6 +177,9 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     public async Task<bool> FlagReviewedPublicationAsync(int libraryId, Guid revision, CancellationToken ct) =>
         await FlagPublicationRequestAsync(libraryId, revision, ct) == 1;
 
+    public Task<ErrorOr<Guid>> ClaimMaterializationRevisionAsync(int libraryId, CancellationToken ct) =>
+        LibraryMaterializationClaim.GetRevisionAsync(context, libraryId, ct);
+
     private async Task<int> FlagPublicationRequestAsync(int libraryId, Guid? reviewedRevision, CancellationToken ct)
     {
         if (context.Database.CurrentTransaction is null)
@@ -194,7 +194,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             SET "NeedsMaterialization" = "NeedsMaterialization" OR {isReviewed},
                 "MaterializationRevision" = {revision},
                 "UpdatedAt" = GREATEST({now}, "LastMaterializedAt" + 1)
-            WHERE "Id" = {libraryId} AND (NOT {isReviewed} OR "MaterializationRevision" = {revision})
+            WHERE "Id" = {libraryId} AND (NOT {isReviewed} OR (
+                "MaterializationRevision" = {revision} AND NOT "HasUnclaimedMaterializationUpdates"))
             """, ct);
     }
 
@@ -220,38 +221,13 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
 
     private async Task MarkPlatformChangedAsync(int platformId, bool revokePublishedAccess, CancellationToken ct)
     {
-        // SQL evaluates the current configuration while locking each library, so a concurrent
-        // configuration edit cannot be missed and no call reads or deserializes every library.
-        // Id-ordered locks keep parallel ingests touching several libraries from deadlocking.
-        // Unparseable JSON is skipped, matching the fail-closed configuration read.
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var revision = Guid.NewGuid();
         await context.Database.ExecuteSqlInterpolatedAsync($"""
-            WITH affected AS MATERIALIZED (
-                SELECT library."Id"
-                FROM romd."Libraries" library
-                CROSS JOIN LATERAL (
-                    SELECT CASE WHEN pg_input_is_valid(library."ConfigurationJson", 'jsonb')
-                        THEN library."ConfigurationJson"::jsonb END AS config
-                ) policy
-                WHERE library."ConfigurationState" = {ValidConfigurationState}
-                  AND policy.config IS NOT NULL
-                  AND (policy.config->'TitleSelectionMode' = '1'::jsonb
-                       OR COALESCE(policy.config->'AllowedPlatformIds', '[]'::jsonb) = '[]'::jsonb
-                       OR policy.config->'AllowedPlatformIds' @> jsonb_build_array({platformId}))
-                ORDER BY library."Id"
-                FOR UPDATE OF library
-            )
-            UPDATE romd."Libraries" library
-            SET "NeedsMaterialization" = library."NeedsMaterialization" OR {revokePublishedAccess},
-                "MaterializationRevision" = {revision},
-                "UpdatedAt" = GREATEST({now}, library."LastMaterializedAt" + 1)
-            FROM affected
-            WHERE library."Id" = affected."Id"
+            SELECT romd.mark_platform_library_materialization_changed({platformId}, {revokePublishedAccess}, {now})
             """, ct);
     }
 
-    public async Task<IStagedLibraryPublication> StageMaterializedProjectionsAndActivateAsync(
+    public async Task<bool> StageMaterializedProjectionsAndActivateAsync(
         int libraryId,
         MaterializedLibraryProjection projection,
         int itemCount,
@@ -262,235 +238,28 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
         if (context.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Library publication requires a caller-owned transaction.");
 
-        var previouslyTrackedEntities = context.ChangeTracker.Entries()
-            .Select(entry => entry.Entity)
-            .ToHashSet(ReferenceEqualityComparer.Instance);
-        bool autoDetectChangesEnabled = context.ChangeTracker.AutoDetectChangesEnabled;
-        context.ChangeTracker.AutoDetectChangesEnabled = false;
-        try
-        {
-            await CatalogTopologyFence.AcquireAsync(context, ct);
-            var now = DateTimeOffset.UtcNow;
-            var revision = Guid.NewGuid();
-            int activated = await context.Libraries
-                .Where(l => l.Id == libraryId && l.MaterializationRevision == materializationToken)
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(l => l.NeedsMaterialization, false)
-                    .SetProperty(l => l.LastMaterializedAt, now)
-                    .SetProperty(l => l.ItemCount, itemCount)
-                    .SetProperty(l => l.MaterializationGeneration, l => l.MaterializationGeneration + 1)
-                    .SetProperty(l => l.MaterializationRevision, revision)
-                    .SetProperty(l => l.UpdatedAt, now), ct);
-            if (activated == 0)
-            {
-                return new StagedLibraryPublication(false, []);
-            }
+        await CopyPublicationToTemporaryTablesAsync(libraryId, projection, ct);
+        await CatalogTopologyFence.AcquireSharedForPublicationAsync(context, ct);
 
-            var existingTitles = await context.MaterializedLibraryTitles
-                .AsTracking()
-                .Where(m => m.LibraryId == libraryId)
-                .ToListAsync(ct);
+        var now = DateTimeOffset.UtcNow;
+        var revision = Guid.NewGuid();
+        int activated = await context.Libraries
+            .Where(l => l.Id == libraryId && l.MaterializationRevision == materializationToken &&
+                !l.HasUnclaimedMaterializationUpdates)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(l => l.NeedsMaterialization, false)
+                .SetProperty(l => l.LastMaterializedAt, now)
+                .SetProperty(l => l.ItemCount, itemCount)
+                .SetProperty(l => l.MaterializationGeneration, l => l.MaterializationGeneration + 1)
+                .SetProperty(l => l.MaterializationRevision, revision)
+                .SetProperty(l => l.UpdatedAt, now), ct);
+        if (activated == 0)
+            return false;
 
-            var existingReleases = await context.MaterializedLibraryReleases
-                .AsTracking()
-                .Where(m => m.LibraryId == libraryId)
-                .ToListAsync(ct);
-
-            await PublishDiscSetsAsync(libraryId, projection, ct);
-            SyncMaterializedTitles(existingTitles, projection.Titles);
-            SyncMaterializedReleases(existingReleases, projection.Releases);
-
-            context.ChangeTracker.DetectChanges();
-            return new StagedLibraryPublication(true, OwnedProjectionEntries());
-        }
-        catch (Exception stagingFailure)
-        {
-            try
-            {
-                new StagedLibraryPublication(false, OwnedProjectionEntries()).Dispose();
-            }
-            catch (Exception cleanupFailure)
-            {
-                throw new AggregateException("Library publication staging and cleanup failed.", stagingFailure, cleanupFailure);
-            }
-            throw;
-        }
-        finally
-        {
-            context.ChangeTracker.AutoDetectChangesEnabled = autoDetectChangesEnabled;
-        }
-
-        EntityEntry[] OwnedProjectionEntries() =>
-            context.ChangeTracker.Entries()
-                .Where(entry => !previouslyTrackedEntities.Contains(entry.Entity)
-                                && (entry.Entity switch
-                                {
-                                    MaterializedLibraryTitleEntity row => row.LibraryId == libraryId,
-                                    MaterializedLibraryReleaseEntity row => row.LibraryId == libraryId,
-                                    MaterializedLibraryDiscSetEntity row => row.LibraryId == libraryId,
-                                    _ => false
-                                }))
-                .ToArray();
-    }
-
-    private sealed class StagedLibraryPublication(
-        bool applied,
-        IReadOnlyList<EntityEntry> entries) : IStagedLibraryPublication
-    {
-        private bool _disposed;
-        public bool Applied { get; } = applied;
-
-        public void Dispose()
-        {
-            if (_disposed)
-                return;
-            _disposed = true;
-            List<Exception>? failures = null;
-            foreach (var entry in entries)
-            {
-                try
-                {
-                    entry.State = EntityState.Detached;
-                }
-                catch (Exception failure)
-                {
-                    (failures ??= []).Add(failure);
-                }
-            }
-            if (failures is not null)
-                throw new AggregateException("Library publication tracking cleanup failed.", failures);
-        }
-    }
-
-    private async Task PublishDiscSetsAsync(int libraryId, MaterializedLibraryProjection projection, CancellationToken ct)
-    {
-        // Library row is already revision-locked by activation. Capture grouping under the same
-        // transaction as release projection replacement; do not consult pending config at read time.
-        var config = await context.Libraries.Where(x => x.Id == libraryId).Select(x => x.ConfigurationJson).SingleAsync(ct);
-        var selected = LibraryEntity.DeserializeConfig(config).SelectedDiscSetIds;
-        await context.MaterializedLibraryDiscSets.Where(x => x.LibraryId == libraryId).ExecuteDeleteAsync(ct);
-        var sets = await context.DiscSets.Where(x => selected.Contains(x.Id) && x.Decision == "accepted" && x.CorrectionJson != null).ToListAsync(ct);
-        foreach (var set in sets)
-        {
-            var definition = DiscSetService.Decode(set.CorrectionJson!);
-            var claims = await new DiscSetService(context).ClaimsAsync(set.PlatformId, ct, set.CatalogSourceId);
-            if (DiscSetDecisionPolicy.Resolve(definition, set.CatalogSourceId, new DiscSetClaims(claims)).Any(x => x.Issue != null))
-                continue;
-            var members = definition.Members.OrderBy(x => x.Ordinal).Select(m => new PublishedDiscSetMember(
-                claims.Single(c => c.SourceId == set.CatalogSourceId && c.EntryKey == m.EntryKey).ReleaseId,
-                m.Fingerprint, m.Ordinal, m.TitleId)).ToArray();
-            if (members.Length is < 1 or > 99 || members.Select(m => m.TitleId).Distinct().Count() != 1)
-                continue;
-            // Group selection cannot grant a policy override or borrow a member from another Library.
-            if (members.Any(m => projection.Releases.Count(r => r.CatalogReleaseId == m.ReleaseId
-                && r.TitleId == m.TitleId && r.PlatformId == set.PlatformId && r.IsEligible && r.IsExposed && !r.IsBlocked) != 1))
-                continue;
-            context.MaterializedLibraryDiscSets.Add(new()
-            {
-                LibraryId = libraryId,
-                DiscSetId = set.Id,
-                PlatformId = set.PlatformId,
-                TitleId = members[0].TitleId,
-                Revision = set.Revision,
-                DefinitionJson = JsonSerializer.Serialize(new PublishedDiscSetDefinition(definition.Name, definition.ExpectedDiscCount, members))
-            });
-        }
-    }
-
-    private void SyncMaterializedTitles(
-        IReadOnlyList<MaterializedLibraryTitleEntity> existingTitles,
-        IReadOnlyList<MaterializedLibraryTitle> projectedTitles)
-    {
-        var projectedByTitleId = projectedTitles.ToDictionary(title => title.TitleId);
-        var existingTitleIds = existingTitles.Select(title => title.TitleId).ToHashSet();
-
-        foreach (var existing in existingTitles)
-        {
-            if (projectedByTitleId.TryGetValue(existing.TitleId, out var projected))
-            {
-                UpdateMaterializedTitle(existing, projected);
-                continue;
-            }
-
-            context.MaterializedLibraryTitles.Remove(existing);
-        }
-
-        foreach (var projected in projectedTitles.Where(title => !existingTitleIds.Contains(title.TitleId)))
-        {
-            context.MaterializedLibraryTitles.Add(MaterializedLibraryTitleEntity.FromDomain(projected));
-        }
-    }
-
-    private void SyncMaterializedReleases(
-        IReadOnlyList<MaterializedLibraryReleaseEntity> existingReleases,
-        IReadOnlyList<MaterializedLibraryRelease> projectedReleases)
-    {
-        var projectedByDatGameId = projectedReleases.ToDictionary(release => release.DatGameId);
-        var existingDatGameIds = existingReleases.Select(release => release.DatGameId).ToHashSet();
-
-        foreach (var existing in existingReleases)
-        {
-            if (projectedByDatGameId.TryGetValue(existing.DatGameId, out var projected))
-            {
-                UpdateMaterializedRelease(existing, projected);
-                continue;
-            }
-
-            context.MaterializedLibraryReleases.Remove(existing);
-        }
-
-        foreach (var projected in projectedReleases.Where(release => !existingDatGameIds.Contains(release.DatGameId)))
-        {
-            context.MaterializedLibraryReleases.Add(MaterializedLibraryReleaseEntity.FromDomain(projected));
-        }
-    }
-
-    private static void UpdateMaterializedTitle(
-        MaterializedLibraryTitleEntity existing,
-        MaterializedLibraryTitle projected)
-    {
-        string availability = projected.Availability.ToString();
-
-        if (existing.Genre != projected.Genre)
-            existing.Genre = projected.Genre;
-        if (existing.IsVisible != projected.IsVisible)
-            existing.IsVisible = projected.IsVisible;
-        if (existing.IsOwned != projected.IsOwned)
-            existing.IsOwned = projected.IsOwned;
-        if (existing.IsPlayable != projected.IsPlayable)
-            existing.IsPlayable = projected.IsPlayable;
-        if (existing.EligibleReleaseCount != projected.EligibleReleaseCount)
-            existing.EligibleReleaseCount = projected.EligibleReleaseCount;
-        if (existing.PlayableReleaseCount != projected.PlayableReleaseCount)
-            existing.PlayableReleaseCount = projected.PlayableReleaseCount;
-        if (existing.ExposedReleaseCount != projected.ExposedReleaseCount)
-            existing.ExposedReleaseCount = projected.ExposedReleaseCount;
-        if (existing.Availability != availability)
-            existing.Availability = availability;
-    }
-
-    private static void UpdateMaterializedRelease(
-        MaterializedLibraryReleaseEntity existing,
-        MaterializedLibraryRelease projected)
-    {
-        if (existing.CatalogReleaseId != projected.CatalogReleaseId)
-            existing.CatalogReleaseId = projected.CatalogReleaseId;
-        if (existing.IsEligible != projected.IsEligible)
-            existing.IsEligible = projected.IsEligible;
-        if (existing.IsComplete != projected.IsComplete)
-            existing.IsComplete = projected.IsComplete;
-        if (existing.IsOwned != projected.IsOwned)
-            existing.IsOwned = projected.IsOwned;
-        if (existing.IsPlayable != projected.IsPlayable)
-            existing.IsPlayable = projected.IsPlayable;
-        if (existing.IsBlocked != projected.IsBlocked)
-            existing.IsBlocked = projected.IsBlocked;
-        if (existing.BlockReason != projected.BlockReason)
-            existing.BlockReason = projected.BlockReason;
-        if (existing.IsExposed != projected.IsExposed)
-            existing.IsExposed = projected.IsExposed;
-        if (existing.ExposureReason != projected.ExposureReason)
-            existing.ExposureReason = projected.ExposureReason;
+        await MergeMaterializedTitlesAsync(libraryId, ct);
+        await MergeMaterializedReleasesAsync(libraryId, ct);
+        await PublishDiscSetsAsync(libraryId, projection, ct);
+        return true;
     }
 
     private async Task ApplyMutableFieldsAsync(Library library, CancellationToken ct)
@@ -529,7 +298,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             // Deleting the projection withdraws the publication, so repaired rules await a first refresh
             // instead of serving an empty snapshot.
             int invalidated = await context.Libraries
-                .Where(l => l.Id == libraryId && l.MaterializationRevision == materializationToken)
+                .Where(l => l.Id == libraryId && l.MaterializationRevision == materializationToken &&
+                    !l.HasUnclaimedMaterializationUpdates)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(l => l.ConfigurationState, LibraryConfigurationState.Invalid.ToString())
                     .SetProperty(l => l.ConfigurationError, error ?? "Library configuration is invalid.")

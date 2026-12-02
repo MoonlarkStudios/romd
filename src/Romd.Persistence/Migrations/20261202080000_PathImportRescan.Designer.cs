@@ -2459,6 +2459,10 @@ namespace Romd.Persistence.Migrations
                     b.HasIndex("JobType", "Phase", "HangfireJobId", "CreatedAt", "Id")
                         .HasDatabaseName("IX_Jobs_Diagnostics_BulkEnrichment");
 
+                    b.HasIndex(new[] { "JobType" }, "IX_Jobs_ActiveFingerprintRefresh")
+                        .IsUnique()
+                        .HasFilter("\"JobType\" = 'provider-identity-fingerprint-refresh' AND \"CompletedAt\" IS NULL");
+
                     b.ToTable("Jobs", "romd");
 
                     b.HasDiscriminator<string>("JobType").HasValue("JobEntity");
@@ -2574,6 +2578,11 @@ namespace Romd.Persistence.Migrations
 
                     b.Property<Guid>("CreatedByUserId")
                         .HasColumnType("uuid");
+
+                    b.Property<bool>("HasUnclaimedMaterializationUpdates")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<bool>("IsDefault")
                         .ValueGeneratedOnAdd()
@@ -5747,6 +5756,13 @@ namespace Romd.Persistence.Migrations
                         .HasColumnName("RematerializationTotalTitles");
 
                     b.HasDiscriminator().HasValue("metadata-rematerialization");
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.ProviderIdentityFingerprintRefreshJobEntity", b =>
+                {
+                    b.HasBaseType("Romd.Persistence.Entities.JobEntity");
+
+                    b.HasDiscriminator().HasValue("provider-identity-fingerprint-refresh");
                 });
 
             modelBuilder.Entity("Romd.Persistence.Entities.ReplaceDatJobEntity", b =>

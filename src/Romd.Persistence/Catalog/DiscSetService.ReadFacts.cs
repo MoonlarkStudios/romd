@@ -12,6 +12,30 @@ public sealed partial class DiscSetService
     private const int ReadBatchSize = 100;
     private sealed record BatchReadFacts(IReadOnlyDictionary<int, DiscSetSnapshot> Rows, IReadOnlyDictionary<int, DiscSetClaims> ClaimsByPlatform);
     private sealed record ScopedClaim(int PlatformId, DiscSetSourceClaim Claim);
+    private sealed record PublicationClaimKey(int PlatformId, int SourceId, string EntryKey);
+
+    internal async Task<IReadOnlyDictionary<int, DiscSetClaims>> ReadPublicationClaimsAsync(
+        IEnumerable<(int PlatformId, int SourceId, string EntryKey)> required, CancellationToken ct)
+    {
+        var requested = required.Distinct().ToArray();
+        if (requested.Length == 0)
+            return new Dictionary<int, DiscSetClaims>();
+
+        var keys = db.Database.SqlQuery<PublicationClaimKey>($"""
+            SELECT requested."PlatformId", requested."SourceId", requested."EntryKey"
+            FROM unnest({requested.Select(key => key.PlatformId).ToArray()},
+                {requested.Select(key => key.SourceId).ToArray()},
+                {requested.Select(key => key.EntryKey).ToArray()}) AS requested("PlatformId", "SourceId", "EntryKey")
+            """);
+        var entries =
+            from key in keys
+            join entry in db.EffectiveSourceEntries()
+                on new { PlatformId = (int?)key.PlatformId, key.SourceId, key.EntryKey }
+                equals new { entry.PlatformId, SourceId = entry.CatalogSourceId, entry.EntryKey }
+            select entry;
+        var claims = await ScopedClaimsQuery(entries).ToListAsync(ct);
+        return IndexClaimsByPlatform(claims);
+    }
 
     // Facts live for this bounded batch only, including absent members. A long options scan does
     // not accumulate the catalog in memory, and DTO projection never performs database reads.
@@ -26,12 +50,15 @@ public sealed partial class DiscSetService
         var platformIds = snapshots.Select(row => row.PlatformId).Distinct().ToArray();
         Dictionary<int, string?> systemKeys = platformIds.Length == 0 ? [] : await db.Platforms.Where(platform => platformIds.Contains(platform.Id))
             .Select(platform => new { platform.Id, Key = (string?)platform.CanonicalKey }).ToDictionaryAsync(platform => platform.Id, platform => platform.Key, ct);
-        var claimsByPlatform = claims.GroupBy(row => row.PlatformId)
-            .ToDictionary(group => group.Key, group => new DiscSetClaims(group.Select(row => row.Claim)));
+        var claimsByPlatform = IndexClaimsByPlatform(claims);
         foreach (int platformId in platformIds)
             claimsByPlatform.TryAdd(platformId, new DiscSetClaims([]));
         return new(snapshots.ToDictionary(row => row.Id, row => row with { SystemKey = systemKeys.GetValueOrDefault(row.PlatformId) }), claimsByPlatform);
     }
+
+    private static Dictionary<int, DiscSetClaims> IndexClaimsByPlatform(IEnumerable<ScopedClaim> claims) =>
+        claims.GroupBy(row => row.PlatformId)
+            .ToDictionary(group => group.Key, group => new DiscSetClaims(group.Select(row => row.Claim)));
 
     private static Expression<Func<SourceEntryEntity, bool>> RequiredClaimsPredicate(
         IReadOnlyList<(int PlatformId, int SourceId, string EntryKey)> required)

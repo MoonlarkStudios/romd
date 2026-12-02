@@ -252,6 +252,67 @@ public sealed partial class ProviderIdentityDatabaseTests
         (await db.Set<TitleProvisionalMetadataEntity>().CountAsync()).ShouldBe(0);
     }
 
+    [Fact]
+    public async Task ProvisionalMetadataAndRequirementFacts_UseFreshEvidenceAndFallBackForWrongPolicyOrInvalidation()
+    {
+        await using var db = _database.CreateContext();
+        var (game, match) = await SeedProvisionalMetadataMatchAsync(db);
+        var titles = new TitleRepository(db);
+        var title = (await titles.GetAggregateAsync(1)).ShouldNotBeNull();
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            await titles.ApplyProvisionalMetadataStagedAsync(title, [new(match, Payload(game.Id))]);
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+
+        var liveFacts = await FactsAsync();
+        liveFacts.ShouldContain("MatchDecisionRequired");
+        await AssertPresentationAsync(expected: true);
+
+        await RefreshStoredFingerprintsAsync(db);
+        (await ReadStoredAsync(db)).ShouldHaveSingleItem().HasDatMatches.ShouldBe(true);
+        (await FactsAsync()).ShouldBe(liveFacts);
+        await AssertPresentationAsync(expected: true);
+
+        await RefreshStoredFingerprintsAsync(db, "prior-matcher");
+        (await ReadStoredAsync(db)).ShouldHaveSingleItem().Fingerprint.ShouldNotBe(await Fingerprint(db));
+        (await FactsAsync()).ShouldBe(liveFacts);
+        await AssertPresentationAsync(expected: true);
+
+        await RefreshStoredFingerprintsAsync(db);
+        await db.CatalogSources.ExecuteUpdateAsync(set => set.SetProperty(source => source.Status, "Paused"));
+        (await ReadStoredAsync(db)).ShouldHaveSingleItem().Fingerprint.ShouldBeNull();
+        var invalidatedFacts = await FactsAsync();
+        invalidatedFacts.ShouldNotContain("MatchDecisionRequired");
+        await AssertPresentationAsync(expected: false);
+
+        // The DAT evidence flag is independently required, even with a matching fingerprint.
+        var withoutDat = await Fingerprint(db);
+        await db.Set<TitleProviderMatchStateEntity>().ExecuteUpdateAsync(set =>
+            set.SetProperty(state => state.InputFingerprint, withoutDat));
+        await AssertPresentationAsync(expected: false);
+        await RefreshStoredFingerprintsAsync(db);
+        (await ReadStoredAsync(db)).ShouldHaveSingleItem().HasDatMatches.ShouldBe(false);
+        await AssertPresentationAsync(expected: false);
+
+        Task<string> FactsAsync() => db.Database.SqlQuery<string>($"""
+            SELECT jsonb_agg(to_jsonb(f) ORDER BY f."Kind", f."Subject")::text AS "Value"
+            FROM romd.enrichment_requirement_facts_set(ARRAY[1], {ProviderIdentityPolicy.Version},
+                true, true, true, ARRAY['igdb'], ARRAY['igdb'], ARRAY[]::text[]) f
+            """).SingleAsync();
+
+        async Task AssertPresentationAsync(bool expected)
+        {
+            (await db.Titles.Select(t => ProviderIdentityDatabaseFunctions.ProvisionalMetadataGame(
+                t.Id, "igdb", ProviderIdentityPolicy.Version, ProvisionalProviderMatchPolicy.MetadataVersion))
+                .SingleAsync()).ShouldBe(expected ? game.Id : null);
+            (await db.PresentedTitles().Select(t => t.Genre).SingleAsync())
+                .ShouldBe(expected ? "Provisional genre" : null);
+            (await db.PresentedRatings().CountAsync()).ShouldBe(expected ? 1 : 0);
+        }
+    }
+
     private static TitleMetadataPayload Payload(string gameId) => new()
     {
         ProviderGameId = gameId,

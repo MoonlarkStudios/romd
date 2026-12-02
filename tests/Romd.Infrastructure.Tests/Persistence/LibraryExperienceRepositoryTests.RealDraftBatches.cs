@@ -49,7 +49,9 @@ public sealed partial class LibraryExperienceRepositoryTests
         await using var context = new RomdDbContext(new DbContextOptionsBuilder<RomdDbContext>()
             .UseNpgsql(database.ConnectionString).UseOpenIddict().AddInterceptors(commands).Options);
         var evaluator = EvaluationService(context, new MaterializationDataProvider(context), batchSize: 3);
-        var handler = new ReviewLibraryPublicationQueryHandler(evaluator, new EfReadSnapshotTransactionFactory(context),
+        var libraries = new LibraryRepository(context);
+        await libraries.MarkUpdatesAvailableByPlatformAsync(1);
+        var handler = new ReviewLibraryPublicationQueryHandler(evaluator, libraries, new EfReadSnapshotTransactionFactory(context),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ReviewLibraryPublicationQueryHandler>.Instance);
 
         var review = (await handler.HandleAsync(new(1))).Value;
@@ -61,6 +63,12 @@ public sealed partial class LibraryExperienceRepositoryTests
         review.RemovedExamples.ShouldHaveSingleItem().Reason.ShouldBe("ContentRating");
         review.ShelvesEmptiedExamples.ShouldBe(["First shelf"]);
         commands.CandidateScopes.Select(ids => ids.Length).ShouldBe([3, 3, 2]);
+        (await libraries.GetByIdAsync(1))!.MaterializationRevision.ShouldBe(review.Revision);
+
+        await using (var writer = CreateContext())
+            await new LibraryRepository(writer).MarkUpdatesAvailableByPlatformAsync(1);
+        await using var acceptance = await context.Database.BeginTransactionAsync();
+        (await libraries.FlagReviewedPublicationAsync(1, review.Revision, default)).ShouldBeFalse();
     }
 
     [Fact]

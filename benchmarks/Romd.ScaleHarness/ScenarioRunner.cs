@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,7 +28,8 @@ public sealed class ScenarioRunner
         string caseName,
         int iterations,
         Func<IServiceProvider, CancellationToken, Task<long>> operation,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool captureSql = true)
     {
         var latencies = new List<double>(iterations);
         var allocations = new List<long>(iterations);
@@ -42,7 +44,7 @@ public sealed class ScenarioRunner
         {
             await using var scope = _context.Provider.CreateAsyncScope();
 
-            bool capture = i == 0;
+            bool capture = captureSql && i == 0;
             if (capture)
             {
                 _context.SqlCapture.Begin();
@@ -244,7 +246,8 @@ public sealed class ScenarioRunner
 
     public async Task<IReadOnlyList<QueryPlan>> ExplainAsync(
         IReadOnlyList<CapturedCommand> captured,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool analyzeReads = false)
     {
         const int maxPlans = 15;
         var plans = new List<QueryPlan>();
@@ -257,12 +260,13 @@ public sealed class ScenarioRunner
         {
             foreach (string text in Statements(command.Text))
             {
-                if (IsNonPlannable(text) || !seen.Add(text) || plans.Count >= maxPlans)
+                if (IsNonPlannable(text) || !seen.Add(text) || plans.Count >= maxPlans ||
+                    (analyzeReads && !text.StartsWith("SELECT ", StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }
 
-                plans.Add(await ExplainSingleAsync(connection, command with { Text = text }, cancellationToken));
+                plans.Add(await ExplainSingleAsync(connection, command with { Text = text }, analyzeReads, cancellationToken));
             }
         }
 
@@ -270,11 +274,120 @@ public sealed class ScenarioRunner
     }
 
     /// <summary>
-    ///     Splits a multi-statement command (EF batches, the media fact graph) into the statements EXPLAIN plans one at
-    ///     a time. EF and the fact reader end each statement with a terminator at the end of a line.
+    ///     Splits a multi-statement command (EF batches, the media fact graph, hand-written commands) into the
+    ///     statements EXPLAIN plans one at a time. A terminator inside a quoted literal or identifier, a dollar-quoted
+    ///     body or a comment does not end a statement, and it need not be at the end of a line. Backslash escapes in
+    ///     an <c>E''</c> literal and nested block comments are not recognised.
     /// </summary>
-    public static IEnumerable<string> Statements(string commandText) =>
-        Regex.Split(commandText, @";[ \t]*\r?\n").Select(statement => statement.Trim().TrimEnd(';').TrimEnd()).Where(statement => statement.Length > 0);
+    public static IEnumerable<string> Statements(string commandText)
+    {
+        for (int start = 0; start < commandText.Length;)
+        {
+            int end = StatementEnd(commandText, start, out bool hasContent);
+            if (hasContent)
+            {
+                yield return commandText[start..end].Trim();
+            }
+
+            start = end + 1;
+        }
+    }
+
+    /// <summary>The number of statements <see cref="Statements" /> yields, without allocating them.</summary>
+    public static int CountStatements(string commandText)
+    {
+        int count = 0;
+        for (int start = 0; start < commandText.Length;)
+        {
+            int end = StatementEnd(commandText, start, out bool hasContent);
+            if (hasContent)
+            {
+                count++;
+            }
+
+            start = end + 1;
+        }
+
+        return count;
+    }
+
+    private static readonly SearchValues<char> StatementDelimiters = SearchValues.Create(";'\"$-/");
+
+    /// <summary>
+    ///     Index of the terminator that ends the statement starting at <paramref name="start" />, or the text length
+    ///     when it has none. Comments and whitespace alone are not content.
+    /// </summary>
+    private static int StatementEnd(ReadOnlySpan<char> sql, int start, out bool hasContent)
+    {
+        hasContent = false;
+        int i = start;
+        while (i < sql.Length)
+        {
+            int next = sql[i..].IndexOfAny(StatementDelimiters);
+            int stop = next < 0 ? sql.Length : i + next;
+            hasContent = hasContent || !sql[i..stop].IsWhiteSpace();
+            if (next < 0)
+            {
+                break;
+            }
+
+            char delimiter = sql[stop];
+            var rest = sql[(stop + 1)..];
+            if (delimiter == ';')
+            {
+                return stop;
+            }
+
+            if (delimiter == '-' && rest.StartsWith("-"))
+            {
+                i = SkipPast(sql, stop + 2, "\n");
+            }
+            else if (delimiter == '/' && rest.StartsWith("*"))
+            {
+                i = SkipPast(sql, stop + 2, "*/");
+            }
+            else
+            {
+                hasContent = true;
+                i = delimiter switch
+                {
+                    '\'' => SkipPast(sql, stop + 1, "'"),
+                    '"' => SkipPast(sql, stop + 1, "\""),
+                    '$' when DollarQuoteTagLength(rest) is > 0 and var tag => SkipPast(sql, stop + tag, sql.Slice(stop, tag)),
+                    _ => stop + 1
+                };
+            }
+        }
+
+        return sql.Length;
+    }
+
+    /// <summary>
+    ///     Length of the opening tag of a dollar-quoted body, <c>$$</c> or <c>$name$</c>, given the text after its
+    ///     first dollar sign; zero when it is not one, as for a positional parameter.
+    /// </summary>
+    private static int DollarQuoteTagLength(ReadOnlySpan<char> afterDollar)
+    {
+        int name = 0;
+        while (name < afterDollar.Length && (char.IsLetter(afterDollar[name]) || afterDollar[name] == '_' ||
+                                              (name > 0 && char.IsDigit(afterDollar[name]))))
+        {
+            name++;
+        }
+
+        return name < afterDollar.Length && afterDollar[name] == '$' ? name + 2 : 0;
+    }
+
+    private static int SkipPast(ReadOnlySpan<char> sql, int from, ReadOnlySpan<char> closing)
+    {
+        if (from >= sql.Length)
+        {
+            return sql.Length;
+        }
+
+        int found = sql[from..].IndexOf(closing);
+        return found < 0 ? sql.Length : from + found + closing.Length;
+    }
 
     private static bool IsNonPlannable(string sql) =>
         sql.StartsWith("SET ", StringComparison.OrdinalIgnoreCase) ||
@@ -285,14 +398,17 @@ public sealed class ScenarioRunner
         sql.StartsWith("RELEASE", StringComparison.OrdinalIgnoreCase) ||
         sql.StartsWith("SELECT pg_advisory", StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<QueryPlan> ExplainSingleAsync(
+    internal static async Task<QueryPlan> ExplainSingleAsync(
         NpgsqlConnection connection,
         CapturedCommand command,
-        CancellationToken cancellationToken)
+        bool analyze,
+        CancellationToken cancellationToken,
+        NpgsqlTransaction? transaction = null)
     {
         try
         {
-            await using var explain = new NpgsqlCommand("EXPLAIN " + command.Text, connection);
+            string prefix = analyze ? "EXPLAIN (ANALYZE, BUFFERS) " : "EXPLAIN ";
+            await using var explain = new NpgsqlCommand(prefix + command.Text, connection, transaction);
             foreach (var parameter in command.Parameters)
             {
                 explain.Parameters.Add(parameter.Value is null

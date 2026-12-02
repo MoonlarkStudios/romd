@@ -33,42 +33,8 @@ public sealed class ProvisionalTitleMetadata : Migration
                     principalColumn: "Id",
                     onDelete: ReferentialAction.Cascade);
             });
+        migrationBuilder.Sql(MatchFunctionsSql);
         migrationBuilder.Sql("""
-            CREATE FUNCTION romd.provider_provisional_metadata_game(
-              title_id integer, provider_id text, policy_version text, provisional_policy_version text)
-            RETURNS text
-            LANGUAGE sql STABLE AS $function$
-              SELECT decision.value ->> 'ProvisionalGameId'
-              FROM romd."TitleProviderMatchStates" candidate
-              CROSS JOIN LATERAL (
-                SELECT CASE WHEN candidate."DecisionJson" IS JSON OBJECT THEN candidate."DecisionJson"::jsonb END AS value
-              ) decision
-              WHERE provider_id = 'igdb'
-                AND candidate."TitleId" = title_id AND candidate."ProviderId" = provider_id
-                AND NOT candidate."SuppressAutomaticMatch" AND NOT candidate."AutomaticallyTrusted"
-                AND candidate."MatcherVersion" = policy_version
-                AND candidate."InputFingerprint" = romd.provider_identity_fingerprint(title_id, policy_version)
-                AND decision.value ->> 'State' = 'NeedsReview'
-                AND decision.value ->> 'PosterPolicyVersion' = provisional_policy_version
-                AND decision.value #>> '{Candidates,0,Game,Id}' = decision.value ->> 'ProvisionalGameId'
-                AND EXISTS (SELECT FROM romd.provider_identity_dat_matches(title_id))
-                AND NOT EXISTS (
-                  SELECT FROM romd."TitleExternalIds" existing
-                  WHERE existing."TitleId" = title_id AND lower(existing."Provider") = provider_id
-                );
-            $function$;
-
-            CREATE FUNCTION romd.current_provisional_title_metadata(policy_version text, provisional_policy_version text)
-            RETURNS SETOF romd."TitleProvisionalMetadata"
-            LANGUAGE sql STABLE AS $function$
-              SELECT metadata.*
-              FROM romd."TitleProvisionalMetadata" metadata
-              JOIN romd."TitleProviderMatchStates" current_match ON current_match."TitleId" = metadata."TitleId"
-                AND current_match."ProviderId" = metadata."ProviderId" AND current_match."Revision" = metadata."MatchRevision"
-              WHERE metadata."ProviderGameId" = romd.provider_provisional_metadata_game(
-                metadata."TitleId", metadata."ProviderId", policy_version, provisional_policy_version);
-            $function$;
-
             CREATE FUNCTION romd.presented_title_ratings(policy_version text, provisional_policy_version text)
             RETURNS TABLE (
               "TitleId" integer, "Board" integer, "Code" text, "Designation" integer, "MinimumAge" integer,
@@ -101,4 +67,41 @@ public sealed class ProvisionalTitleMetadata : Migration
             """);
         migrationBuilder.DropTable("TitleProvisionalMetadata", "romd");
     }
+
+    internal const string MatchFunctionsSql = """
+        CREATE FUNCTION romd.provider_provisional_metadata_game(
+          title_id integer, provider_id text, policy_version text, provisional_policy_version text)
+        RETURNS text
+        LANGUAGE sql STABLE AS $function$
+          SELECT decision.value ->> 'ProvisionalGameId'
+          FROM romd."TitleProviderMatchStates" candidate
+          CROSS JOIN LATERAL (
+            SELECT CASE WHEN candidate."DecisionJson" IS JSON OBJECT THEN candidate."DecisionJson"::jsonb END AS value
+          ) decision
+          WHERE provider_id = 'igdb'
+            AND candidate."TitleId" = title_id AND candidate."ProviderId" = provider_id
+            AND NOT candidate."SuppressAutomaticMatch" AND NOT candidate."AutomaticallyTrusted"
+            AND candidate."MatcherVersion" = policy_version
+            AND candidate."InputFingerprint" = romd.provider_identity_fingerprint(title_id, policy_version)
+            AND decision.value ->> 'State' = 'NeedsReview'
+            AND decision.value ->> 'PosterPolicyVersion' = provisional_policy_version
+            AND decision.value #>> '{Candidates,0,Game,Id}' = decision.value ->> 'ProvisionalGameId'
+            AND EXISTS (SELECT FROM romd.provider_identity_dat_matches(title_id))
+            AND NOT EXISTS (
+              SELECT FROM romd."TitleExternalIds" existing
+              WHERE existing."TitleId" = title_id AND lower(existing."Provider") = provider_id
+            );
+        $function$;
+
+        CREATE FUNCTION romd.current_provisional_title_metadata(policy_version text, provisional_policy_version text)
+        RETURNS SETOF romd."TitleProvisionalMetadata"
+        LANGUAGE sql STABLE AS $function$
+          SELECT metadata.*
+          FROM romd."TitleProvisionalMetadata" metadata
+          JOIN romd."TitleProviderMatchStates" current_match ON current_match."TitleId" = metadata."TitleId"
+            AND current_match."ProviderId" = metadata."ProviderId" AND current_match."Revision" = metadata."MatchRevision"
+          WHERE metadata."ProviderGameId" = romd.provider_provisional_metadata_game(
+            metadata."TitleId", metadata."ProviderId", policy_version, provisional_policy_version);
+        $function$;
+        """;
 }

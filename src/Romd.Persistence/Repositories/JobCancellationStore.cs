@@ -31,6 +31,7 @@ public sealed class JobCancellationStore(RomdDbContext context, IJobRepository j
         var locked = await context.Database.SqlQuery<Guid>($"""
             SELECT "Id" AS "Value" FROM romd."Jobs"
             WHERE "Id" = {jobId}
+              AND "JobType" <> {ProviderIdentityFingerprintRefreshJob.Type}
               AND (NOT {restrictOwner} OR "CreatedByUserId" = {ownerId})
               AND ({visibility.IncludeAdminOnly} OR "JobType" <> ALL({adminOnlyTypes}))
             FOR NO KEY UPDATE

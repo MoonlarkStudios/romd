@@ -53,6 +53,10 @@ public sealed class FreshBaselineSchemaTests
             "20261130120000_MediaFactRepresentationIndexes",
             "20261201000000_SetBasedProviderIdentityFingerprints",
             "20261201195234_ImportSourceIndex",
+            "20261202000000_TitleIdentityFingerprints",
+            "20261202010000_ProviderIdentityFingerprintRefreshJobs",
+            "20261202020000_UseFreshProviderIdentityFingerprints",
+            "20261202030000_LibraryMaterializationClaims",
             "20261202080000_PathImportRescan"
         ]);
         (await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
@@ -97,6 +101,10 @@ public sealed class FreshBaselineSchemaTests
             "20261130120000_MediaFactRepresentationIndexes",
             "20261201000000_SetBasedProviderIdentityFingerprints",
             "20261201195234_ImportSourceIndex",
+            "20261202000000_TitleIdentityFingerprints",
+            "20261202010000_ProviderIdentityFingerprintRefreshJobs",
+            "20261202020000_UseFreshProviderIdentityFingerprints",
+            "20261202030000_LibraryMaterializationClaims",
             "20261202080000_PathImportRescan"
         ]);
 
@@ -117,21 +125,52 @@ public sealed class FreshBaselineSchemaTests
     }
 
     [Fact]
-    public async Task Provision_ExistingDispatch_AppliesPartialLeaseIndexAndPreservesDueWork()
+    public async Task Provision_ExistingLibrary_KeepsIssuedReviewRevisionUntilNextAdditiveChange()
     {
         await using var database = PostgreSqlTestDatabase.CreateEmpty();
         await using var db = database.CreateContext();
-        await db.Database.GetService<IMigrator>().MigrateAsync("20261109000000_SaturnCdObservations");
+        await db.Database.GetService<IMigrator>().MigrateAsync("20261202020000_UseFreshProviderIdentityFingerprints");
+        var issuedRevision = Guid.NewGuid();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO romd."Libraries" ("Id", "Name", "ConfigurationJson", "NeedsMaterialization",
+                "ItemCount", "CreatedAt", "CreatedByUserId", "MaterializationRevision")
+            VALUES (1, 'Existing library', {"{}"}, false, 0, 0, {Guid.Empty}, {issuedRevision});
+            """);
+
+        await database.ProvisionAsync();
+
+        var repository = new LibraryRepository(db);
+        (await repository.ClaimMaterializationRevisionAsync(1, default)).Value.ShouldBe(issuedRevision);
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            (await repository.FlagReviewedPublicationAsync(1, issuedRevision, default)).ShouldBeTrue();
+            await transaction.RollbackAsync();
+        }
+        await repository.MarkUpdatesAvailableByPlatformAsync(1);
+        (await repository.GetByIdAsync(1))!.MaterializationRevision.ShouldNotBe(issuedRevision);
+    }
+
+    [Theory]
+    [InlineData("20261109000000_SaturnCdObservations")]
+    [InlineData("20261202030000_LibraryMaterializationClaims")]
+    public async Task Provision_ExistingDispatch_PreservesDueWorkAndDefaultsToRegularImport(string previousMigration)
+    {
+        await using var database = PostgreSqlTestDatabase.CreateEmpty();
+        await using var db = database.CreateContext();
+        await db.Database.GetService<IMigrator>().MigrateAsync(previousMigration);
+        if (previousMigration == "20261202030000_LibraryMaterializationClaims")
+            (await db.Database.GetPendingMigrationsAsync()).ShouldBe(["20261202080000_PathImportRescan"]);
         var job = UploadJob.Create("queued.zip", DateTimeOffset.UnixEpoch);
+        string source = Path.GetFullPath("queued-copy-import");
         // Write the historical upload shape before the new flag exists.
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO romd."Jobs" ("Id", "CorrelationId", "JobType", "SourceFilename", "Phase", "ErrorsJson",
                 "LastAttemptErrorTruncated", "IsArchived", "UpdatedAt", "CreatedAt", "DeferralCount",
                 "DatsDiscovered", "DatsProcessed", "DatsSucceeded", "RomsDiscovered", "RomsProcessed",
                 "RomsIngested", "RomsDeduplicated", "RomsRejected", "MaxParallelRoms",
-                "AllowUnidentified", "ArchiveOnly", "TrackedOnly", "ImportMove")
+                "AllowUnidentified", "ArchiveOnly", "TrackedOnly", "ImportMove", "ImportSourcePath")
             VALUES ({job.Id}, {job.CorrelationId}, 'upload', {job.SourceFilename}, 'Pending', '[]',
-                FALSE, FALSE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, FALSE, FALSE, FALSE, FALSE)
+                FALSE, FALSE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, FALSE, FALSE, FALSE, FALSE, {source})
             """);
         db.JobDispatches.Add(new JobDispatchEntity
         {
@@ -152,7 +191,10 @@ public sealed class FreshBaselineSchemaTests
         index.ShouldContain("\"CompletedAt\" IS NULL");
         index.ShouldContain("\"ExecutionFenceToken\" IS NOT NULL");
         (await new JobDispatchRepository(db, TimeProvider.System).GetAvailableAsync(25, default)).ShouldBe([job.Id]);
-        (await db.Set<UploadJobEntity>().SingleAsync(row => row.Id == job.Id)).ToDomain().ImportRescan.ShouldBeFalse();
+        var upgraded = (await db.Set<UploadJobEntity>().SingleAsync(row => row.Id == job.Id)).ToDomain();
+        upgraded.ImportSourcePath.ShouldBe(source);
+        upgraded.ImportRescan.ShouldBeFalse();
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(108);
     }
 
     [Fact]

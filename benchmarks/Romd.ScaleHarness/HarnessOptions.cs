@@ -14,20 +14,27 @@ public sealed record HarnessOptions(
 {
     public static readonly string[] ScenarioNames =
         ["title-matcher", "title-search", "catalog-filters", "export", "job-items", "materialization", "concurrency",
-         "payload-availability", "library-preview", "catalog-memory"];
+         "payload-availability", "library-preview", "catalog-memory", "catalog-rebuild"];
 
     public bool UsesLibraryPreviewDataset => Scenario is "library-preview" or "catalog-memory";
 
-    public string DatasetKind => UsesLibraryPreviewDataset ? "library-preview-v1" : "admin-v4";
+    public bool UsesCatalogRebuildDataset => Scenario is "catalog-rebuild";
+    public bool UsesMaterializationDataset => Scenario is "materialization";
+
+    public string DatasetKind => UsesLibraryPreviewDataset ? "library-preview-v1"
+        : UsesCatalogRebuildDataset ? "catalog-rebuild-v1"
+        : UsesMaterializationDataset ? "library-materialization-v1" : "admin-v4";
 
     /// <summary>One database per fixture/scale, never the checkout's dev database.</summary>
-    public string DatabaseName => $"romd_scale_{Scale.Name}" + (UsesLibraryPreviewDataset ? "_preview" : "");
+    public string DatabaseName => $"romd_scale_{Scale.Name}"
+        + (UsesLibraryPreviewDataset ? "_preview" : UsesCatalogRebuildDataset ? "_rebuild"
+            : UsesMaterializationDataset ? "_publication" : "");
 
     public string ScaleConnectionString => WithDatabase(ConnectionString, DatabaseName);
 
     public string MaintenanceConnectionString => WithDatabase(ConnectionString, "postgres");
 
-    public string ManifestPath => Path.Combine(DataDirectory, UsesLibraryPreviewDataset
+    public string ManifestPath => Path.Combine(DataDirectory, UsesLibraryPreviewDataset || UsesCatalogRebuildDataset || UsesMaterializationDataset
         ? $"{DatabaseName}.manifest.json" : $"romd-scale-{Scale.Name}.manifest.json");
 
     /// <summary>Server and database without credentials, for reports.</summary>

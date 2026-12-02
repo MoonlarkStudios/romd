@@ -52,6 +52,11 @@ public sealed class RecurringJobRegistrar : IHostedService
             job => job.ExecuteAsync(CancellationToken.None),
             "*/30 * * * *");
 
+        _recurringJobs.AddOrUpdate<ProviderIdentityFingerprintRefreshSchedule>(
+            "provider-identity-fingerprint-refresh",
+            job => job.ExecuteAsync(CancellationToken.None),
+            Cron.Minutely);
+
         _recurringJobs.AddOrUpdate<IJobRepository>(
             "purge-archived-jobs",
             repo => repo.PurgeArchivedAsync(TimeSpan.FromDays(30), CancellationToken.None),
