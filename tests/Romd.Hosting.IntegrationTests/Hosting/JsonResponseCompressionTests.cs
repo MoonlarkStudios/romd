@@ -99,6 +99,22 @@ public sealed class JsonResponseCompressionTests
         (await response.Content.ReadAsStringAsync()).ShouldBe(Payload);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Head_IgnoresRangeWhenSelectingEncoding(bool hasRange)
+    {
+        await using var app = await StartAsync("application/json");
+        using var client = CreateClient(app);
+        using var request = new HttpRequestMessage(HttpMethod.Head, "/api/probe");
+        if (hasRange)
+            request.Headers.Range = new(0, 1);
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Content.Headers.ContentEncoding.ShouldBe(["gzip"]);
+    }
+
     [Fact]
     public async Task Read_FrameworkBindingFailure_PreservesNoStoreProblemWithoutCompression()
     {

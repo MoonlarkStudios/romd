@@ -49,6 +49,9 @@ public sealed class SignInMessageEndpointsTests(IntegrationTestFixture fixture)
         using var unchanged = await admin.SendAsync(conditional);
         unchanged.StatusCode.ShouldBe(HttpStatusCode.NotModified);
         unchanged.Content.Headers.ContentEncoding.ShouldBeEmpty();
+        unchanged.Headers.ETag?.ToString().ShouldBe(Tag(configured));
+        unchanged.Headers.CacheControl?.Private.ShouldBe(true);
+        unchanged.Headers.CacheControl?.NoCache.ShouldBe(true);
 
         foreach (var portal in new[] { browser, consumer })
         {

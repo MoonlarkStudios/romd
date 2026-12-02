@@ -35,7 +35,8 @@ public static class RomdJsonCompressionExtensions
         public override ICompressionProvider? GetCompressionProvider(HttpContext context)
         {
             // A server can ignore Range and produce a full JSON response. That response is still an identity variant.
-            if (context.Request.Headers.ContainsKey(HeaderNames.Range) ||
+            bool rangeRead = HttpMethods.IsGet(context.Request.Method) && context.Request.Headers.ContainsKey(HeaderNames.Range);
+            if (rangeRead ||
                 !StringWithQualityHeaderValue.TryParseList(context.Request.Headers.AcceptEncoding, out var codings))
                 return null;
 
