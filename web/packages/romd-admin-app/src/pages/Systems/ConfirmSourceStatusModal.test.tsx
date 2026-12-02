@@ -97,6 +97,35 @@ it('holds the dialog open and refreshes impact after a stale review', async () =
   expect(close).not.toHaveBeenCalled();
   await waitFor(() => expect(previewSourceLifecycle).toHaveBeenCalledTimes(2));
 });
+it('shows the server reason and refreshes impact when apply finds the source busy', async () => {
+  const user = userEvent.setup();
+  const close = vi.fn();
+  const detail = 'A source check or import is running. Wait for it to finish, then try again.';
+  vi.mocked(applySourceLifecycle).mockResolvedValue({
+    error: {
+      errorCode: 'SourceLifecycle.Busy',
+      detail,
+      status: 409,
+    },
+  } as Awaited<ReturnType<typeof applySourceLifecycle>>);
+  render(
+    <ConfirmSourceStatusModal
+      dat={dat}
+      targetStatus="Disabled"
+      onClose={close}
+    />,
+  );
+  await screen.findByText('Titles still covered by another source');
+  await user.click(
+    screen.getByRole('button', {
+      name: 'Disable source',
+    }),
+  );
+
+  expect(await screen.findByText(detail)).toBeInTheDocument();
+  expect(close).not.toHaveBeenCalled();
+  await waitFor(() => expect(previewSourceLifecycle).toHaveBeenCalledTimes(2));
+});
 it('prevents mutation while a source job is running', async () => {
   vi.mocked(previewSourceLifecycle).mockResolvedValue({
     data: {

@@ -13,13 +13,6 @@ vi.mock('@romd/admin-api-client', async () => {
   };
 });
 
-vi.mock('@mantine/notifications', () => ({
-  notifications: {
-    show: vi.fn(),
-  },
-}));
-
-import { notifications } from '@mantine/notifications';
 import { updateDatSourceStatus } from '@romd/admin-api-client';
 
 const mockSetDatSourceStatus = updateDatSourceStatus as ReturnType<typeof vi.fn>;
@@ -124,46 +117,5 @@ describe('useSetDatSourceStatus', () => {
 
     expect(queryClient.getQueryState(datKeys.all)?.isInvalidated).toBe(false);
     expect(queryClient.getQueryState(titleDetailKeys.all)?.isInvalidated).toBe(false);
-    expect(notifications.show).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: 'Status change failed',
-        message: 'Could not set No-Intro SNES to Disabled.',
-      }),
-    );
-  });
-
-  it('shows the server reason when the source is busy', async () => {
-    const reason = 'A source check or import is running. Wait for it to finish, then try again.';
-    mockSetDatSourceStatus.mockResolvedValue({
-      data: undefined,
-      error: {
-        status: 409,
-        detail: reason,
-      },
-      response: {
-        status: 409,
-      },
-    });
-    const { wrapper } = createHarness();
-    const { result } = renderHook(() => useSetDatSourceStatus(), {
-      wrapper,
-    });
-
-    await expect(
-      act(() =>
-        result.current.mutateAsync({
-          datId: 'dat-1',
-          datName: 'No-Intro SNES',
-          status: 'Disabled',
-        }),
-      ),
-    ).rejects.toThrow(reason);
-
-    expect(notifications.show).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: 'Status change failed',
-        message: reason,
-      }),
-    );
   });
 });
