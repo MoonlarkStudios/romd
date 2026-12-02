@@ -10,7 +10,6 @@ import {
   Text,
   Tooltip,
 } from '@mantine/core';
-import { useFullscreenElement } from '@mantine/hooks';
 import { SHIPWEB_PLAYER_PATH, SHIPWEB_RUNTIME } from '@romd/player-protocol';
 import {
   IconArrowLeft,
@@ -59,11 +58,6 @@ import {
 } from '../services/playerBridge';
 import { getShipWebPlaybackSupport } from '../services/shipWebPlayback';
 import classes from './BrowserPlayer.module.css';
-
-const playerOverlaysId = 'romd-browser-player-overlays';
-const playerPortalProps = {
-  target: `#${playerOverlaysId}`,
-};
 
 type PlayerStatus =
   | {
@@ -179,26 +173,10 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const [isLeaving, setIsLeaving] = useState(false);
   const [playerSession, setPlayerSession] = useState<PlayerSession | null>(null);
 
-  const {
-    ref: fullscreenRef,
-    toggle: toggleFullscreen,
-    fullscreen,
-  } = useFullscreenElement<HTMLDivElement>();
-  const [viewportOnly, setViewportOnly] = useState(() => !document.fullscreenEnabled);
   const [expanded, setExpanded] = useState(false);
 
-  async function togglePlayerSize() {
-    if (viewportOnly) {
-      setExpanded((value) => !value);
-    } else {
-      try {
-        await toggleFullscreen();
-      } catch {
-        if (fullscreen) return;
-        setViewportOnly(true);
-        setExpanded(true);
-      }
-    }
+  function togglePlayerSize() {
+    setExpanded((value) => !value);
     playerFrameRef.current?.focus();
   }
 
@@ -735,25 +713,17 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     'loading-emulator',
   ].includes(playerStatus.status);
 
-  const sizeAction = viewportOnly
-    ? expanded
-      ? 'Restore player size'
-      : 'Expand player'
-    : fullscreen
-      ? 'Exit fullscreen'
-      : 'Fullscreen';
-  const SizeIcon = fullscreen || expanded ? IconMinimize : IconMaximize;
+  const sizeAction = expanded ? 'Restore player size' : 'Expand player';
+  const SizeIcon = expanded ? IconMinimize : IconMaximize;
 
   return (
     <Box
       id="romd-browser-player"
-      ref={fullscreenRef}
       className={classes.page}
-      data-expanded={fullscreen || expanded || undefined}
+      data-expanded={expanded || undefined}
     >
       <Modal
         opened={showLeaveDialog}
-        portalProps={playerPortalProps}
         onClose={keepPlaying}
         returnFocus={false}
         onExitTransitionEnd={() => {
@@ -869,11 +839,10 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                         ? 'Unavailable'
                         : 'Preparing'}
               </Badge>
-              {(isReady || isPlaying || expanded || fullscreen) && (
+              {(isReady || isPlaying || expanded) && (
                 <Tooltip
                   label={sizeAction}
                   position="bottom"
-                  portalProps={playerPortalProps}
                 >
                   <ActionIcon
                     aria-label={sizeAction}
@@ -881,7 +850,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                     variant="subtle"
                     size="lg"
                     disabled={isLeaving}
-                    onClick={() => void togglePlayerSize()}
+                    onClick={togglePlayerSize}
                   >
                     <SizeIcon size={18} />
                   </ActionIcon>
@@ -923,7 +892,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                     <Popover
                       width={300}
                       position="bottom-end"
-                      portalProps={playerPortalProps}
                       withArrow
                       trapFocus
                       returnFocus
@@ -960,7 +928,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                                 controller.
                               </Text>
                               <Text size="sm">
-                                Pause, sound, fullscreen, and save tools are also in the toolbar.
+                                Choose Fullscreen in the game toolbar. Press Esc to return to ROMD.
                               </Text>
                             </>
                           )}
@@ -1101,10 +1069,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           )}
         </div>
       </section>
-      <div
-        id={playerOverlaysId}
-        className={classes.overlays}
-      />
     </Box>
   );
 }

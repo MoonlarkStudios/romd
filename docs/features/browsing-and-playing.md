@@ -59,11 +59,11 @@ ROMD checks and prepares the game before showing **Start game**. Starting the
 game loads its emulator; supported systems, required firmware, browser
 capabilities and available files determine whether playback is offered.
 
-Use the player's controls for pause, sound and save tools. Choose **Fullscreen**
-in the player toolbar to keep the game and its controls on screen. If the
-browser cannot enter fullscreen, **Expand player** fills the browser viewport.
-Use the back control to return to game details, and save your progress before
-closing a session.
+In EmulatorJS, move the pointer over the game or tap it to reveal its toolbar.
+Choose **Fullscreen** in that toolbar and press Esc to return to ROMD.
+**Expand player** in the ROMD toolbar fills the browser window and keeps the
+ROMD controls visible. Use the back control to return to game details, and save
+your progress before closing a session.
 
 Browser saves and save states are separate for each account, server installation
 and game-file identity. They live in the browser's storage for the player
