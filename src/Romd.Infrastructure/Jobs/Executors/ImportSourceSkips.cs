@@ -4,6 +4,7 @@ using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Ingestion.Classification;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Jobs;
+using Romd.Admin.Application.Source.Rom.Commands.IngestRom;
 using Romd.Domain.Jobs;
 using Romd.Infrastructure.Import;
 
@@ -18,6 +19,12 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
     {
         internal ImportSourcePriorRom? PriorRom => PriorJobId is { } id ? new(id, RomId) : null;
     }
+
+    internal sealed record DeferredOutcomes(
+        IReadOnlyList<JobItem> Reused, IReadOnlyDictionary<string, RetainedRomTrackingEvidence>? PriorTracking = null);
+
+    private sealed record DeferredAdmission(
+        IEnumerable<DeferredMember> Reusable, IReadOnlyDictionary<string, RetainedRomTrackingEvidence>? PriorTracking = null);
 
     internal static IReadOnlyList<Member> Members(ImportManifest? manifest)
     {
@@ -102,14 +109,14 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
             new("The unchanged import source checkpoint disagrees with its durable outcomes.");
     }
 
-    internal async Task<IReadOnlyList<JobItem>> RecordDeferredLooseOutcomesAsync(
+    internal async Task<DeferredOutcomes> RecordDeferredLooseOutcomesAsync(
         UploadJob job, IReadOnlyList<DeferredMember> candidates, bool allowUnidentified, CancellationToken ct)
     {
         if (job.PhaseEnum != UploadPhase.IngestingRoms)
             throw new InvalidOperationException("Deferred loose source outcomes require the ROM ingestion phase.");
         var unchanged = candidates.Where(candidate => candidate.RomId > 0 && StillMatches(candidate)).ToArray();
         if (unchanged.Length == 0)
-            return [];
+            return new([]);
 
         using var scope = scopes.CreateScope();
         var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -117,16 +124,16 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         var ids = unchanged.Select(candidate => candidate.RomId).Distinct().ToArray();
         var index = scope.ServiceProvider.GetRequiredService<IImportSourceIndex>();
         var live = await index.LockLiveRomsStagedAsync(ids, ct);
-        var admissible = await AdmitDeferredMembersAsync(job, unchanged, live, allowUnidentified,
+        var admitted = await AdmitDeferredMembersAsync(job, unchanged, live, allowUnidentified,
             scope.ServiceProvider.GetRequiredService<IImportSourceCatalogMatchReader>(), index, ct);
 
         var now = clock.GetUtcNow();
-        var outcomes = admissible.Where(StillMatches)
+        var outcomes = admitted.Reusable.Where(StillMatches)
             .Select(candidate => JobItem.ForRom(job.Id, candidate.JournalPath, candidate.Identity.SizeBytes,
                 RomIngestOutcome.Deduplicated, candidate.RomId, null, null, null, now, job.ArchiveOnly, JobItemReason.UnchangedSource)
                 .WithUploadIdentity()).ToArray();
         if (outcomes.Length == 0)
-            return [];
+            return new([], admitted.PriorTracking);
 
         await scope.ServiceProvider.GetRequiredService<IJobItemRepository>().AddRangeStagedAsync(outcomes, ct);
         try
@@ -137,7 +144,7 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         {
             throw new UploadOutcomeUncertainException("The deferred unchanged source outcomes were not acknowledged.", error);
         }
-        return outcomes;
+        return new(outcomes, admitted.PriorTracking);
 
         bool StillMatches(DeferredMember candidate)
         {
@@ -146,7 +153,7 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         }
     }
 
-    private static async Task<IEnumerable<DeferredMember>> AdmitDeferredMembersAsync(
+    private static async Task<DeferredAdmission> AdmitDeferredMembersAsync(
         UploadJob job, IReadOnlyList<DeferredMember> candidates, IReadOnlyList<ImportSourceRom> live,
         bool allowUnidentified, IImportSourceCatalogMatchReader matches, IImportSourceIndex index, CancellationToken ct)
     {
@@ -156,9 +163,9 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         if (job.ArchiveOnly || job.DatsSucceeded == 0)
         {
             if (allowUnidentified)
-                return present;
+                return new(present);
             var identified = await matches.ReadIdentifiedAsync(hashes, ct);
-            return present.Where(candidate => identified.Contains(liveById[candidate.RomId]));
+            return new(present.Where(candidate => identified.Contains(liveById[candidate.RomId])));
         }
 
         // A DAT processed in this job can create a match that the prior import did not track.
@@ -168,13 +175,26 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
             current.TryGetValue(liveById[candidate.RomId], out var titles) && titles.Count > 0);
         var priorRoms = needingProof.Select(candidate => candidate.PriorRom).OfType<ImportSourcePriorRom>().Distinct().ToArray();
         var prior = await index.ReadPriorTrackedTitlesStagedAsync(priorRoms, ct);
-        return present.Where(candidate =>
+        var reusable = new List<DeferredMember>();
+        var priorTracking = new Dictionary<string, RetainedRomTrackingEvidence>(StringComparer.Ordinal);
+        foreach (var candidate in present)
         {
             if (!current.TryGetValue(liveById[candidate.RomId], out var titles))
-                return allowUnidentified;
-            return titles.Count == 0 || candidate.PriorRom is { } history && prior.TryGetValue(history, out var covered) &&
-                titles.All(covered.Contains);
-        });
+            {
+                if (allowUnidentified)
+                    reusable.Add(candidate);
+            }
+            else if (titles.Count == 0)
+                reusable.Add(candidate);
+            else if (candidate.PriorRom is { } history && prior.TryGetValue(history, out var covered))
+            {
+                if (titles.All(covered.Contains))
+                    reusable.Add(candidate);
+                else if (covered.Count > 0)
+                    priorTracking.Add(candidate.JournalPath, new(candidate.RomId, covered));
+            }
+        }
+        return new(reusable, priorTracking);
     }
 
     internal async Task<bool> TryRecordUnchangedOutcomesAsync(UploadJob job, ImportManifest manifest, bool allowUnidentified, CancellationToken ct)

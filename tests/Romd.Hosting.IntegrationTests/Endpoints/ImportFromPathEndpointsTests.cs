@@ -366,7 +366,7 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ImportFromPath_NewDatMatchesRetainedLooseRom_TracksNewTitleAndPreservesExplicitUntrack(bool allowUnidentified)
+    public async Task ImportFromPath_NewDatMatchesRetainedLooseRoms_TracksOnlyNewlyMatchedTitles(bool allowUnidentified)
     {
         string prefix = $"archive-dat-cache-{Guid.NewGuid():N}";
         string root = Directory.CreateDirectory(Path.Combine(fixture.ImportRootPath, prefix)).FullName;
@@ -394,12 +394,23 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         var retainedId = prior.RomFileId.ShouldNotBeNull();
         if (supportsIndex)
         {
-            var identity = PathImportFiles.ReadCacheIdentity(newTitlePath, TimeProvider.System).ShouldNotBeNull();
-            var fingerprint = ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc, identity.Device,
-                identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true).ShouldNotBeNull();
-            var probe = await index.FindUnchangedAsync([new(newTitlePath, fingerprint)], default);
-            probe[newTitlePath].Members.ShouldBe([ImportSourceMember.LooseFile(retainedId)]);
-            probe[newTitlePath].TrackingApplied.ShouldBeTrue();
+            var match = await ProbeAsync(newTitlePath);
+            match.Members.ShouldBe([ImportSourceMember.LooseFile(retainedId)]);
+            match.TrackingApplied.ShouldBeTrue();
+            match.JobId.ShouldBe(initial);
+        }
+
+        var archiveOnlyReplay = await RunAsync(allow: false, trackedOnly: true);
+        var replayed = await db.JobItems.AsNoTracking().SingleAsync(item => item.JobId == archiveOnlyReplay && item.FileName == "known.rom");
+        replayed.Outcome.ShouldBe((int)JobItemOutcome.Deduplicated);
+        replayed.ArchiveOnly.ShouldBe(true);
+        replayed.Reason.ShouldBeNull();
+        if (supportsIndex)
+        {
+            var match = await ProbeAsync(knownPath);
+            match.Members.ShouldBe([ImportSourceMember.LooseFile(replayed.RomFileId.ShouldNotBeNull())]);
+            match.TrackingApplied.ShouldBeTrue();
+            match.JobId.ShouldBe(initial);
         }
 
         int knownTitle = (await matches.ReadAsync(Sha1.FromSpan(SHA1.HashData(known)))).TitleIds.ShouldHaveSingleItem();
@@ -411,7 +422,8 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         using (var archive = ZipFile.Open(Path.Combine(root, "pack.zip"), ZipArchiveMode.Create))
         {
             using (var dat = new StreamWriter(archive.CreateEntry("catalog.dat").Open()))
-                await dat.WriteAsync(Catalog("newly-matched", ("New title", newTitle), ("New Member", member)));
+                await dat.WriteAsync(Catalog("newly-matched",
+                    ("New title", newTitle), ("New sibling", known), ("New Member", member)));
             using var entry = archive.CreateEntry("member.rom").Open();
             await entry.WriteAsync(member);
         }
@@ -429,15 +441,30 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         newOutcome.RomFileId.ShouldBe(retainedId);
         newOutcome.ToDomain().MatchedTitleIds.ShouldBe([gainedTitle]);
         (await db.TrackedTitles.AnyAsync(tracked => tracked.TitleId == gainedTitle)).ShouldBeTrue();
-        outcomes["known.rom"].Reason.ShouldBe(supportsIndex ? JobItemReason.UnchangedSource : null);
+        var knownOutcome = outcomes["known.rom"];
+        knownOutcome.Reason.ShouldBeNull();
+        knownOutcome.RomFileId.ShouldBe(replayed.RomFileId);
+        var sharedTitleIds = (await matches.ReadAsync(Sha1.FromSpan(SHA1.HashData(known)))).TitleIds;
+        sharedTitleIds.Count.ShouldBe(2);
+        int siblingTitle = sharedTitleIds.Single(id => id != knownTitle);
+        knownOutcome.ToDomain().MatchedTitleIds.ShouldBe([knownTitle, siblingTitle], ignoreOrder: true);
         (await db.TrackedTitles.AnyAsync(tracked => tracked.TitleId == knownTitle)).ShouldBe(!supportsIndex);
+        (await db.TrackedTitles.AnyAsync(tracked => tracked.TitleId == siblingTitle)).ShouldBeTrue();
         outcomes[Path.Combine("pack", "catalog.dat")].Outcome.ShouldBe((int)JobItemOutcome.DatRouted);
         outcomes[Path.Combine("pack", "member.rom")].Outcome.ShouldBe((int)JobItemOutcome.Ingested);
 
-        async Task<Guid> RunAsync(bool allow)
+        async Task<ImportSourceMatch> ProbeAsync(string path)
+        {
+            var identity = PathImportFiles.ReadCacheIdentity(path, TimeProvider.System).ShouldNotBeNull();
+            var fingerprint = ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc, identity.Device,
+                identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true).ShouldNotBeNull();
+            return (await index.FindUnchangedAsync([new(path, fingerprint)], default))[path];
+        }
+
+        async Task<Guid> RunAsync(bool allow, bool trackedOnly = false)
         {
             using var response = await client.PostAsJsonAsync("/api/upload/from-path",
-                new { path = root, systemKey = "snes", allowUnidentified = allow ? true : (bool?)null });
+                new { path = root, systemKey = "snes", allowUnidentified = allow ? true : (bool?)null, archiveOnly = trackedOnly, trackedOnly });
             response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
             var accepted = (await response.Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
             await TestHelpers.WaitForJobCompletionAsync(client, accepted.JobId.ToString());

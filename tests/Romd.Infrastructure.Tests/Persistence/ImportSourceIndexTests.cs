@@ -162,8 +162,10 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         var results = await new ImportSourceIndex(db).ReadPriorTrackedTitlesStagedAsync(
             [proven, new(job.Id, 2), new(SecondJob, 1), proven], default);
 
-        results.Keys.ShouldBe([proven]);
+        var unmatched = new ImportSourcePriorRom(job.Id, 2);
+        results.Keys.ShouldBe([proven, unmatched], ignoreOrder: true);
         results[proven].Order().ShouldBe([4, 5]);
+        results[unmatched].ShouldBeEmpty();
         var query = commands.HistoricalOutcomeReads.ShouldHaveSingleItem();
         query.Parameters.Select(parameter => parameter.Value).OfType<int[]>().ShouldHaveSingleItem().Order().ShouldBe([1, 1, 2]);
     }
@@ -392,6 +394,26 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
 
         var match = (await index.FindUnchangedAsync([new("/imports/pack.zip", fingerprint)], default))["/imports/pack.zip"];
         ShouldBe(match, members.Select(member => new ImportSourceMember(member.Path, member.RomId)).ToArray(), carried, SecondJob);
+    }
+
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("time", false)]
+    [InlineData("rom", false)]
+    public async Task RecordAsync_RestrictedLooseReplay_RetainsTheOrdinaryJobOnlyForAnExactMatch(string change, bool carried)
+    {
+        await using var db = _database.CreateContext();
+        await SeedRomsAsync(db, 2);
+        var index = new ImportSourceIndex(db);
+        var original = Loose("loose.sfc", Recorded, 1);
+        await index.RecordAsync(FirstJob, [original], default);
+        var observed = change == "time" ? Fingerprint(changeTime: Recorded.ChangeTimeNanoseconds + 1) : Recorded;
+        int currentRom = change == "rom" ? 2 : 1;
+
+        await index.RecordAsync(SecondJob, [Loose("loose.sfc", observed, currentRom) with { TrackingApplied = false }], default);
+
+        var match = (await index.FindUnchangedAsync([new(original.AbsolutePath, observed)], default))[original.AbsolutePath];
+        ShouldBe(match, [ImportSourceMember.LooseFile(currentRom)], carried, carried ? FirstJob : SecondJob);
     }
 
     [Theory]

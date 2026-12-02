@@ -32,7 +32,13 @@ public sealed record IngestRomCommand(
     bool AllowUnidentified = false,
     bool ArchiveOnly = false,
     bool TrackedOnly = false,
-    UploadItemContext? UploadItem = null) : ICommand<RomIngestResult>;
+    UploadItemContext? UploadItem = null) : ICommand<RomIngestResult>
+{
+    /// <summary>Tracking already applied by a prior ordinary import of this unchanged loose source.</summary>
+    public RetainedRomTrackingEvidence? PriorTracking { get; init; }
+}
+
+public sealed record RetainedRomTrackingEvidence(int RomId, IReadOnlySet<int> TitleIds);
 
 public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, RomIngestResult>
 {
@@ -139,7 +145,8 @@ public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, 
             if (existing is not null)
             {
                 var existingMatch = await LinkExistingRomToMatchedDatRomsAsync(
-                    existing, datHashes.Sha1, catalogMatch, archiveOnly, ct, prepared, command.UploadItem, tempFile.FileSize, catalogMatch.HasCatalogMatch || command.AllowUnidentified);
+                    existing, datHashes.Sha1, catalogMatch, archiveOnly, ct, prepared, command.UploadItem,
+                    tempFile.FileSize, catalogMatch.HasCatalogMatch || command.AllowUnidentified, command.PriorTracking);
                 if (existingMatch.IsError)
                     return existingMatch.Errors;
 
@@ -181,7 +188,8 @@ public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, 
                 var romFile = await _publisher.PublishAsync(prepared, null, true,
                     async (rom, _, token) =>
                     {
-                        await LinkAndApplyTrackingAsync(datHashes.Sha1, rom.Id, catalogMatch, archiveOnly, token);
+                        var trackingTitles = archiveOnly ? [] : catalogMatch.TitleIds;
+                        await LinkAndApplyTrackingAsync(datHashes.Sha1, rom.Id, catalogMatch, trackingTitles, token);
                         await EnqueueStatsChangedAsync(token);
                     }, rom => command.UploadItem is { } item ? JobItem.ForRom(item.JobId, item.RelativePath,
                         tempFile.FileSize, RomIngestOutcome.Ingested, rom.Id, catalogMatch.TitleIds,
@@ -204,7 +212,8 @@ public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, 
                 if (concurrent is null)
                     throw;
                 var recovered = await LinkExistingRomToMatchedDatRomsAsync(concurrent, datHashes.Sha1, catalogMatch,
-                    archiveOnly, ct, prepared, command.UploadItem, tempFile.FileSize, catalogMatch.HasCatalogMatch || command.AllowUnidentified);
+                    archiveOnly, ct, prepared, command.UploadItem, tempFile.FileSize,
+                    catalogMatch.HasCatalogMatch || command.AllowUnidentified, command.PriorTracking);
                 if (recovered.IsError)
                     return recovered.Errors;
                 return new RomIngestResult.WholeFile
@@ -238,7 +247,8 @@ public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, 
             PreparedRom.WholeFile prepared,
             UploadItemContext? uploadItem,
             long sourceSize,
-            bool canRetain)
+            bool canRetain,
+            RetainedRomTrackingEvidence? priorTracking)
     {
         if (romFile.ContentSha256 is { } knownHash && knownHash != prepared.ContentSha256)
             throw new InvalidDataException("A ROM with the same DAT hash has a different logical SHA-256.");
@@ -246,8 +256,11 @@ public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, 
         return await _publisher.PublishAsync(prepared, romFile, canRetain,
             async (rom, representationChanged, token) =>
             {
-                int linkedCount = await LinkAndApplyTrackingAsync(sha1, rom.Id, catalogMatch, archiveOnly, token);
-                if (representationChanged || linkedCount > 0 || (!archiveOnly && catalogMatch.TitleIds.Count > 0))
+                var trackingTitles = archiveOnly ? [] : catalogMatch.TitleIds;
+                if (uploadItem is not null && priorTracking is { } proof && rom.Id == proof.RomId)
+                    trackingTitles = trackingTitles.Where(id => !proof.TitleIds.Contains(id)).ToArray();
+                int linkedCount = await LinkAndApplyTrackingAsync(sha1, rom.Id, catalogMatch, trackingTitles, token);
+                if (representationChanged || linkedCount > 0 || trackingTitles.Count > 0)
                     await EnqueueStatsChangedAsync(token);
             }, rom => uploadItem is { } item ? JobItem.ForRom(item.JobId, item.RelativePath,
                 sourceSize, RomIngestOutcome.Deduplicated, rom.Id, catalogMatch.TitleIds,
@@ -256,14 +269,14 @@ public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, 
 
     /// <summary>
     ///     Links DatRoms for the supplied SHA-1 to the ROM file, flags affected libraries, and
-    ///     idempotently tracks every matched title unless this is an archive-only upload. Must run
+    ///     applies the requested tracking changes. Must run
     ///     inside an open transaction.
     /// </summary>
     private async Task<int> LinkAndApplyTrackingAsync(
         Sha1 sha1,
         int romFileId,
         RomCatalogMatch catalogMatch,
-        bool archiveOnly,
+        IReadOnlyList<int> trackingTitles,
         CancellationToken ct)
     {
         int linkedCount = await _datRepository.LinkDatRomsToRomFileAsync(sha1, romFileId, ct);
@@ -281,10 +294,8 @@ public sealed class IngestRomCommandHandler : ICommandHandler<IngestRomCommand, 
             }
         }
 
-        if (!archiveOnly && catalogMatch.TitleIds.Count > 0)
-        {
-            await _tracking.TrackByTitleIdsAsync(catalogMatch.TitleIds, ct);
-        }
+        if (trackingTitles.Count > 0)
+            await _tracking.TrackByTitleIdsAsync(trackingTitles, ct);
 
         return linkedCount;
     }

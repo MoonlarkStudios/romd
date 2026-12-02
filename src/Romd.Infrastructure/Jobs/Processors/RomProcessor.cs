@@ -39,7 +39,8 @@ public sealed class RomProcessor
         bool trackedOnly = false,
         UploadItemContext? uploadItem = null,
         SourceFileFence? source = null,
-        bool reuseDescriptors = false)
+        bool reuseDescriptors = false,
+        RetainedRomTrackingEvidence? priorTracking = null)
     {
         var policy = _resilience.GetPipeline(ResiliencePolicyKey.TransientFault);
         long sizeBytes = TryGetSize(path);
@@ -47,10 +48,11 @@ public sealed class RomProcessor
         try
         {
             if (uploadItem is not null)
-                return await ProcessCoreAsync(path, sizeBytes, allowUnidentified, archiveOnly, trackedOnly, uploadItem, source, reuseDescriptors, ct);
+                return await ProcessCoreAsync(path, sizeBytes, allowUnidentified, archiveOnly, trackedOnly,
+                    uploadItem, source, reuseDescriptors, priorTracking, ct);
             return await policy.ExecuteAsync(
                 async token => await ProcessCoreAsync(
-                    path, sizeBytes, allowUnidentified, archiveOnly, trackedOnly, uploadItem, source, false, token),
+                    path, sizeBytes, allowUnidentified, archiveOnly, trackedOnly, uploadItem, source, false, null, token),
                 ct);
         }
         catch (Exception ex) when (IngestionFailure.Classify(ex) is IngestionFailureKind.Permanent or IngestionFailureKind.Uncertain)
@@ -74,6 +76,7 @@ public sealed class RomProcessor
         UploadItemContext? uploadItem,
         SourceFileFence? source,
         bool reuseDescriptors,
+        RetainedRomTrackingEvidence? priorTracking,
         CancellationToken ct)
     {
         var prior = await UploadOutcomeRecovery.ReadAsync(_serviceProvider, uploadItem, JobItemKind.Rom, ct);
@@ -104,7 +107,10 @@ public sealed class RomProcessor
         var handler = scope.ServiceProvider.GetRequiredService<ICommandHandler<IngestRomCommand, RomIngestResult>>();
         string filename = Path.GetFileName(path);
         var command = new IngestRomCommand(
-            stream, filename, !isCue && allowUnidentified, archiveOnly, trackedOnly, uploadItem);
+            stream, filename, !isCue && allowUnidentified, archiveOnly, trackedOnly, uploadItem)
+        {
+            PriorTracking = source is not null ? priorTracking : null
+        };
         var result = await handler.HandleAsync(command, ct);
         var committed = await UploadOutcomeRecovery.ReadAsync(_serviceProvider, uploadItem, JobItemKind.Rom, CancellationToken.None);
         if (committed is not null)

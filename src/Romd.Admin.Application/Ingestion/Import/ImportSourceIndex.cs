@@ -93,7 +93,7 @@ public sealed record ImportSourceRecord(
 
 /// <summary>
 ///     What the index holds for an unchanged source file: its members in ordinal path order, and the import
-///     that recorded them.
+///     that recorded them or proved tracking for an exact loose source.
 /// </summary>
 public sealed record ImportSourceMatch(IReadOnlyList<ImportSourceMember> Members, bool TrackingApplied, Guid JobId);
 
@@ -129,7 +129,10 @@ public interface IImportSourceIndex
     Task<IReadOnlyDictionary<ImportSourceArchiveOutcome, long>> ReadArchiveOutcomeSizesStagedAsync(
         IReadOnlyCollection<ImportSourceArchiveOutcome> members, CancellationToken ct);
 
-    /// <summary>Reads title IDs from successful prior, non-archive-only ROM outcomes in the caller's transaction.</summary>
+    /// <summary>
+    ///     Reads title IDs from successful prior, non-archive-only ROM outcomes in the caller's transaction.
+    ///     A confirmed outcome can have an empty set. Missing or unusable outcomes are omitted.
+    /// </summary>
     Task<IReadOnlyDictionary<ImportSourcePriorRom, IReadOnlySet<int>>> ReadPriorTrackedTitlesStagedAsync(
         IReadOnlyCollection<ImportSourcePriorRom> roms, CancellationToken ct);
 

@@ -239,7 +239,8 @@ A copy-mode archive enters the index when the same worker delivery extracts the
 copy identified by staging and records successful outcomes for every member.
 The extraction checkpoint saves archive roots for resuming ordinary ingestion.
 The index retains earlier tracking evidence across restricted imports when the
-fingerprint and every live member still match.
+fingerprint and every live member still match. A loose entry keeps the job ID
+that proves its tracking. Archive members use the latest job's size receipts.
 
 Copy-mode path imports can reuse complete prior ROM outcomes when an opened
 source has the same size, modification time, device, inode and change time.
@@ -257,8 +258,9 @@ archives normally. It keeps unchanged loose files available for a separate
 check after the DAT phase. The worker skips one only if the source identity,
 live ROM and current admission all agree. After a successful DAT import, a
 tracking job also checks prior durable ROM outcomes for all current matched
-titles. A title newly matched to an unchanged ROM goes through ordinary
-ingestion so the worker applies tracking. A redelivery before
+titles. Ordinary ingestion tracks newly matched titles and preserves
+tracking choices for previously covered titles on the same retained ROM.
+A redelivery before
 the Copying phase checkpoint verifies the outcomes against the existing
 manifest before reusing it. Cancellation or failure before ingestion preserves
 those committed skips in the upload's progress. A skipped member still has a
