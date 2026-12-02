@@ -172,7 +172,7 @@ public sealed class SetSourceStatusCommandHandlerTests
     }
 
     [Fact]
-    public async Task HandleAsync_StatusChanged_TakesTheSourceLockBeforeTheFence()
+    public async Task HandleAsync_StatusChanged_LocksSourceFenceAndAffectedTitlesBeforeRefreshingPayload()
     {
         SetupExistingDat(currentStatus: CatalogSourceStatus.Active);
 
@@ -182,7 +182,27 @@ public sealed class SetSourceStatusCommandHandlerTests
         {
             _ = _sourceLocks.TryLockSourceAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
             _ = _datRepository.AcquireMutationWriteLockAsync(DatId, Arg.Any<CancellationToken>());
+            _ = _sourceLocks.LockAffectedTitlesAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+            _ = _catalogProjection.RefreshCatalogSourcePayloadAsync(CatalogSourceId, Arg.Any<CancellationToken>());
         });
+    }
+
+    [Fact]
+    public async Task HandleAsync_LinkedTitleDataContended_ReturnsBusyBeforeWrites()
+    {
+        SetupExistingDat(currentStatus: CatalogSourceStatus.Disabled);
+        var contention = new TimeoutException("linked row is held");
+        _sourceLocks.LockAffectedTitlesAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).ThrowsAsync(contention);
+        _unitOfWork.ConflictOf(contention).Returns(TransactionConflict.LockTimeout);
+
+        var result = await CreateHandler().HandleAsync(Command(CatalogSourceStatus.Active));
+
+        result.FirstError.Code.ShouldBe("SourceLifecycle.Busy");
+        result.FirstError.Description.ShouldContain("catalog data");
+        await _catalogProjection.DidNotReceiveWithAnyArgs().RefreshCatalogSourcePayloadAsync(default);
+        await _sourceLifecycle.DidNotReceiveWithAnyArgs().SetStatusAsync(default, default);
+        await _outbox.DidNotReceive().EnqueueAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _transaction.DidNotReceive().CommitAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]

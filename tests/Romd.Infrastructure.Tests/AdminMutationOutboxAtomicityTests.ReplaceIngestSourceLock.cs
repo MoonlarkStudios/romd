@@ -279,6 +279,148 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReplaceIngest_BiosUnlinkOverlapsAnotherPayloadMutation_PreservesTheOtherSourcesPayload(bool merge)
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var context = database.Context;
+        await SeedCatalogMutationGraphAsync(context, routed: true, withLocalPayload: true);
+        await SeedSecondSourceSharingTitleAsync(context);
+        await AddLocalPayloadAsync(context, datGameId: 41, romFileId: 70, datRomId: 80,
+            fileId: 60, Sha1Two, Md5Two, CrcTwo);
+        await context.TitleSourceLinks.Where(link => link.SourceEntryId == 30 || !merge && link.SourceEntryId == 31)
+            .ExecuteUpdateAsync(update => update.SetProperty(link => link.TitleId, 202));
+        if (!merge)
+        {
+            // Keep the real status action from writing personal-state retention to the title row.
+            await context.Titles.Where(title => title.Id == 202)
+                .ExecuteUpdateAsync(update => update.SetProperty(title => title.RetainWithoutCatalog, true));
+            await context.CatalogSources.Where(source => source.Id == 24)
+                .ExecuteUpdateAsync(update => update.SetProperty(source => source.Status, nameof(CatalogSourceStatus.Disabled)));
+        }
+        await RefreshEntriesAssertionsAsync(context, 30, 31);
+        (await context.Titles.SingleAsync(title => title.Id == 202)).HasLocalPayload.ShouldBeTrue();
+        await SeedFileAsync(context, fileId: 51, createdAt: DateTimeOffset.UtcNow);
+
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var ct = limit.Token;
+        int mutationPid = await context.OpenBackendProcessIdAsync(ct);
+        await using var ingestContext = database.CreateReadContext();
+        int ingestPid = await ingestContext.OpenBackendProcessIdAsync(ct);
+        var staged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var actualProjection = RealProjection(database);
+        var projection = Substitute.For<ICatalogProjectionService>();
+        projection.RefreshCatalogSourcePayloadAsync(24, Arg.Any<CancellationToken>()).Returns(call =>
+            actualProjection.RefreshCatalogSourcePayloadAsync(24, call.Arg<CancellationToken>()));
+        projection.MarkCatalogSourceDirtyAsync(10, 24, Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var token = call.Arg<CancellationToken>();
+            await actualProjection.MarkCatalogSourceDirtyAsync(10, 24, token);
+            staged.SetResult();
+            await resume.Task.WaitAsync(token);
+        });
+        projection.MarkPlatformDirtyAsync(10, Arg.Any<CancellationToken>(), Arg.Any<IReadOnlyCollection<int>>()).Returns(async call =>
+        {
+            // The merge has flushed the incoming link and still owns the survivor's title lock.
+            var token = call.Arg<CancellationToken>();
+            staged.SetResult();
+            await resume.Task.WaitAsync(token);
+            await actualProjection.MarkPlatformDirtyAsync(10, token, call.Arg<IReadOnlyCollection<int>>());
+        });
+
+        var mutation = MutateAsync();
+        Task<ErrorOr<DatIngestResult>>? ingest = null;
+        try
+        {
+            await Task.WhenAny(staged.Task, mutation).WaitAsync(ct);
+            staged.Task.IsCompleted.ShouldBeTrue();
+            ingest = NewReplaceIngestHandler(ingestContext, new EfUnitOfWork(ingestContext), storedFileId: 51,
+                    games: OneBiosGame)
+                .HandleAsync(ReplaceMutationDatCommand(), ct);
+            await using var observer = database.CreateReadContext();
+            bool blocked = false;
+            while (!blocked && !ingest.IsCompleted)
+            {
+                blocked = await observer.Database.SqlQuery<bool>(
+                        $"SELECT {mutationPid} = ANY(pg_blocking_pids({ingestPid})) AS \"Value\"")
+                    .SingleAsync(ct);
+                if (!blocked)
+                    await Task.Delay(10, ct);
+            }
+            blocked.ShouldBeTrue("the replacement must overlap the other payload mutation");
+        }
+        finally
+        {
+            resume.TrySetResult();
+            await Task.WhenAny(mutation);
+            if (ingest is not null)
+                await Task.WhenAny(ingest);
+        }
+
+        (await mutation).ShouldBeTrue();
+        (await ingest.ShouldNotBeNull()).IsError.ShouldBeFalse();
+        await using var read = database.CreateReadContext();
+        (await LinkedTitleIdAsync(read, "Source Game")).ShouldBeNull();
+        (await LinkedTitleIdAsync(read, "Other Source Game")).ShouldBe(202);
+        (await read.Titles.SingleAsync(title => title.Id == 202, ct)).HasLocalPayload.ShouldBeTrue();
+
+        async Task<bool> MutateAsync()
+        {
+            if (merge)
+            {
+                var command = await MergeCommandAsync(context, 101, 202);
+                return !(await NewMergeHandler(database, database.UnitOfWork, projection).HandleAsync(command, ct)).IsError;
+            }
+
+            var status = new SetSourceStatusCommandHandler(
+                new DatRepository(context, TimeProvider.System), new SourceLifecycleStore(context), SourceLocks(database),
+                projection, new LibraryRepository(context), database.Outbox, database.UnitOfWork,
+                NullLogger<SetSourceStatusCommandHandler>.Instance);
+            return !(await status.HandleAsync(SetSourceStatusCommand.Create(9, nameof(CatalogSourceStatus.Active)).Value, ct)).IsError;
+        }
+    }
+
+    [Fact]
+    public async Task MergeTitles_SurvivorReceivesANewLinkFromAnOpenIngest_AllowsTheCompatibleTitleLock()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await SeedCatalogMutationGraphAsync(database.Context, routed: true);
+        await SeedFileAsync(database.Context, fileId: 51, createdAt: DateTimeOffset.UtcNow);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = limit.Token;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var ingestContext = database.CreateReadContext();
+        var ingest = await StartReplaceIngestPausedInItsGameStreamAsync(
+            ingestContext, release.Task, ct, FullDerivationBatch("Target Title"));
+        try
+        {
+            (await LinkedTitleIdAsync(ingestContext, "Target Title")).ShouldBe(202);
+            var command = await MergeCommandAsync(database.Context, 101, 202);
+            var result = await NewMergeHandler(database, database.UnitOfWork).HandleAsync(command, ct);
+
+            result.IsError.ShouldBeFalse();
+        }
+        finally
+        {
+            release.TrySetResult();
+            await Task.WhenAny(ingest);
+        }
+
+        (await ingest).IsError.ShouldBeFalse();
+        await using var read = database.CreateReadContext();
+        (await LinkedTitleIdAsync(read, "Source Game")).ShouldBe(202);
+        (await LinkedTitleIdAsync(read, "Target Title")).ShouldBe(202);
+    }
+
+    private static async IAsyncEnumerable<ErrorOr<DatGame>> OneBiosGame(int datFileId)
+    {
+        await Task.CompletedTask;
+        yield return DatGame.CreateNew(datFileId, "Source Game", isBios: true);
+    }
+
     [Fact]
     public async Task MergeTitles_TargetLockIsContended_LeavesTheHigherSourceAvailableAndRefusesWithoutWaiting()
     {

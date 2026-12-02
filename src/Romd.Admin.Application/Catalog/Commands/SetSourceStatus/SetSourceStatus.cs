@@ -141,6 +141,8 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
                     return new SourceStatusResult(command.Status, Changed: false);
                 }
 
+                // Other sources linked to these titles also contribute to the payload rollup.
+                await _sourceLocks.LockAffectedTitlesAsync(existing.DatSourceId, token);
                 current = locked;
                 await _catalogProjection.RefreshCatalogSourcePayloadAsync(catalogSourceId, token);
                 await _sourceLifecycle.PreserveOwnedTitleIdentitiesAsync(catalogSourceId, token);
@@ -169,6 +171,10 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
                 catalogSourceId, current, command.Status, platformCount);
 
             return result;
+        }
+        catch (Exception error) when (_unitOfWork.ConflictOf(error) is TransactionConflict.LockTimeout)
+        {
+            return DatSourceLifecycleIntent.StatusChangeBusy();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

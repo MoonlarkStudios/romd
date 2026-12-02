@@ -377,8 +377,8 @@ public sealed partial class TitleRepository
             await LockMergeSnapshotAsync(snapshot, protectLinks, cancellationToken);
         }
 
-        int[] linkedTitles = datGroupingEvidence is null ? [source.Id] : [source.Id, target.Id];
-        await TitleSourceLinkLock.AcquireAsync(_context, linkedTitles, cancellationToken);
+        // The payload rollup depends on existing links on both titles, including in a plain merge.
+        await TitleSourceLinkLock.AcquireAsync(_context, [source.Id, target.Id], cancellationToken);
         if (datGroupingEvidence is not null &&
             !await ValidateDatGroupingAsync(source.Id, target.Id, datGroupingEvidence, cancellationToken))
             return false;
