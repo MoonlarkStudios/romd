@@ -13,6 +13,7 @@ using Romd.Admin.Application.Source.Dat.Commands.IngestDat;
 using Romd.Admin.Application.Titles;
 using Romd.Admin.Application.Titles.Matching;
 using Romd.Domain.Catalog;
+using Romd.Domain.Libraries;
 using Romd.Domain.Source.Dat;
 using Romd.Infrastructure.Catalog;
 using Romd.Infrastructure.Tests.Helpers;
@@ -232,6 +233,48 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         retried.IsError.ShouldBeFalse();
         await using var read = database.CreateReadContext();
         (await LinkedTitleIdAsync(read, "Source Game")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ReplaceIngest_BiosOnlyUnlinkWhileLibraryHoldsSharedFence_RejectsPreparedPublication()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await SeedCatalogMutationGraphAsync(database.Context, routed: true, withLocalPayload: true);
+        await SeedFileAsync(database.Context, fileId: 51, createdAt: DateTimeOffset.UtcNow);
+        const int libraryId = 3;
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = limit.Token;
+        await using var publisher = database.CreateReadContext();
+        var libraries = new LibraryRepository(publisher);
+        var original = (await libraries.GetByIdAsync(libraryId, ct)).ShouldNotBeNull();
+        (await LinkedTitleIdAsync(publisher, "Source Game")).ShouldBe(101);
+        var candidate = new MaterializedLibraryProjection(
+            [new(libraryId, 101, 10, null, true, true, true, 1, 1, 1, LibraryTitleAvailability.Playable)],
+            [new(libraryId, 101, null, 40, 7, 10, true, true, true, true, false, null, true, "ExposedDefault")]);
+
+        await using var transaction = await publisher.Database.BeginTransactionAsync(ct);
+        await libraries.PrepareMaterializedPublicationAsync(libraryId, candidate, ct);
+        var context = database.Context;
+        var ingest = await NewReplaceIngestHandler(context, database.UnitOfWork, storedFileId: 51,
+                games: OneBiosGame, libraries: new LibraryRepository(context))
+            .HandleAsync(ReplaceMutationDatCommand(), ct);
+
+        ingest.IsError.ShouldBeFalse();
+        ingest.Value.DatFile.Lifecycle.ShouldBe(DatFileLifecycle.PendingActivation);
+        bool activated = await libraries.StagePreparedMaterializedPublicationAsync(
+            libraryId, candidate, itemCount: 1, original.MaterializationRevision, ct);
+        await transaction.CommitAsync(ct);
+
+        activated.ShouldBeFalse();
+        await using var read = database.CreateReadContext();
+        (await LinkedTitleIdAsync(read, "Source Game")).ShouldBeNull();
+        (await read.Platforms.SingleAsync(platform => platform.Id == 10, ct)).CatalogRebuildState.ShouldBe(CatalogRebuildState.Dirty);
+        var current = (await new LibraryRepository(read).GetByIdAsync(libraryId, ct)).ShouldNotBeNull();
+        current.MaterializationRevision.ShouldNotBe(original.MaterializationRevision);
+        current.NeedsMaterialization.ShouldBeTrue();
+        current.MaterializationGeneration.ShouldBe(original.MaterializationGeneration);
+        (await read.MaterializedLibraryTitles.AnyAsync(ct)).ShouldBeFalse();
+        (await read.MaterializedLibraryReleases.AnyAsync(ct)).ShouldBeFalse();
     }
 
     [Fact]
