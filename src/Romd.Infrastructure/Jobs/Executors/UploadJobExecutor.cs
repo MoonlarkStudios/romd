@@ -382,10 +382,10 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
 
         // Redelivery filters out settled ROMs, so preserve their exact source proofs before handing off.
         // A pending retry cannot prove that the freshly extracted archives have settled.
-        bool isDeferred = context.DeferredUntil is not null;
         if (sourceManifest?.ShouldIndex(job) == true && sourceManifest.Entries.Any(entry => entry.StableSourceIdentity))
-            await RecordImportSourcesAsync(job, context, sourceManifest, roms, outcomes, isDeferred ? null : freshArchiveRoots, ct);
-        if (isDeferred)
+            await RecordImportSourcesAsync(job, context, sourceManifest, roms, outcomes,
+                context.DeferredUntil is null ? freshArchiveRoots : null, ct);
+        if (context.DeferredUntil is not null)
             return;
 
         // All sibling outcomes committed. Association candidates no longer depend on enumeration order.
@@ -435,7 +435,12 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             var cdSources = await ReadVerifiedCdSourcesAsync(scope.ServiceProvider, job.Id, manifest, outcomes, ct);
             var records = ImportSourceIndexRecords.Create(job, manifest, outcomes, exactReads, freshArchiveRoots, ct, cdSources);
             if (records.Count > 0)
-                await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>().RecordAsync(job.Id, records, ct);
+            {
+                var recorded = await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>().RecordAsync(job.Id, records, ct);
+                if (recorded == ImportSourceRecordingResult.CdProofBusy && context.DeferredUntil is null)
+                    context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)),
+                        "The CD source proof is waiting for its current catalog binding.");
+            }
         }
         catch (Exception error) when (error is not (OperationCanceledException or JobExecutionOwnershipLostException))
         {

@@ -236,7 +236,7 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
 
     private sealed record LockedRomRow(int Id, byte[] Sha1);
 
-    public async Task RecordAsync(Guid jobId, IReadOnlyCollection<ImportSourceRecord> sources, CancellationToken ct)
+    public async Task<ImportSourceRecordingResult> RecordAsync(Guid jobId, IReadOnlyCollection<ImportSourceRecord> sources, CancellationToken ct)
     {
         // Each batch commits on its own, and its later statements must see what another import committed
         // while the first one waited for it. A caller's transaction could give neither.
@@ -246,6 +246,7 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         var recorded = Keyed(sources, source => source.AbsolutePath)
             .Select(source => (source.Key, Source: source.Value, Members: OrderedMembers(source.Value)))
             .ToArray();
+        var result = ImportSourceRecordingResult.Finished;
         var batches = new Stack<(Sha256 Key, ImportSourceRecord Source, ImportSourceMember[] Members)[]>(WriteBatches(recorded).Reverse());
         while (batches.TryPop(out var batch))
         {
@@ -311,10 +312,17 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             }
             // The tentative upsert serializes promotions for this path. Keep the nonwaiting
             // catalog and graph locks through commit, or roll back if this receipt lost authority.
-            if (batch is [{ Source.CdProof: { } proof, Members: var cdMembers }] &&
-                await new ImportSourceCdReader(db, new RomCdImportCatalogReader(db))
-                    .LockCurrentBindingStagedAsync(new(proof, cdMembers), ct) != ImportSourceCdReuse.Reusable)
-                continue;
+            var cdSource = batch is [{ Source.CdProof: { } proof, Members: var cdMembers }]
+                ? new ImportSourceCd(proof, cdMembers) : null;
+            if (cdSource is not null)
+            {
+                var reuse = await new ImportSourceCdReader(db, new RomCdImportCatalogReader(db))
+                    .LockCurrentBindingStagedAsync(cdSource, ct);
+                if (reuse == ImportSourceCdReuse.Busy)
+                    result = ImportSourceRecordingResult.CdProofBusy;
+                if (reuse != ImportSourceCdReuse.Reusable)
+                    continue;
+            }
 
             // Protect both old and new members before touching their rows, since a delete can cascade.
             // A bulk delete can lock ROMs in a different order. If a required lock is busy, dispose the
@@ -330,6 +338,8 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.LockNotAvailable)
             {
                 ct.ThrowIfCancellationRequested();
+                if (cdSource is not null)
+                    result = ImportSourceRecordingResult.CdProofBusy;
                 continue;
             }
             var trackingCandidates = previous.Where(source => source.CanCarryTracking && source.PriorJobId.HasValue).ToArray();
@@ -384,6 +394,7 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                 """, ct);
             await transaction.CommitAsync(ct);
         }
+        return result;
     }
 
     private async Task<string?[]> ReadCarriedTrackingCoverageAsync(

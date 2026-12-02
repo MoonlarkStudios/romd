@@ -123,6 +123,12 @@ public enum ImportSourceCdReuse
     Reusable
 }
 
+public enum ImportSourceRecordingResult
+{
+    Finished,
+    CdProofBusy
+}
+
 /// <summary>
 ///     A source file whose every member in <paramref name="Members" /> is an ingested or deduplicated ROM.
 ///     <paramref name="RelativePath" /> is the path the import manifest stores, kept for operators reading
@@ -203,7 +209,8 @@ public interface IImportSourceIndex
     ///     Records each batch independently. A member whose ROM no longer exists is left out, which keeps
     ///     its source from matching. If a batch cannot immediately lock a ROM it needs, the batch leaves
     ///     its previous cache entries in place and recording continues with the next batch. Imports that
-    ///     record the same source at once take turns, and the last successful recording stands.
+    ///     record the same source at once take turns, and the last successful recording stands. A busy
+    ///     CD proof is returned to the caller for retry after the other batches have settled.
     /// </summary>
-    Task RecordAsync(Guid jobId, IReadOnlyCollection<ImportSourceRecord> sources, CancellationToken ct);
+    Task<ImportSourceRecordingResult> RecordAsync(Guid jobId, IReadOnlyCollection<ImportSourceRecord> sources, CancellationToken ct);
 }

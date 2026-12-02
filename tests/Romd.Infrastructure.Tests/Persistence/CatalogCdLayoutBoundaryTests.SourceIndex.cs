@@ -11,6 +11,44 @@ namespace Romd.Infrastructure.Tests.Persistence;
 
 public sealed partial class CatalogCdLayoutBoundaryTests
 {
+    [Fact]
+    public async Task RecordAsync_RepresentationBusyOnFirstPromotion_RollsBackUntilRetryAndSettlesOtherSources()
+    {
+        var (graph, _, revision) = await RetainAsync(preferred: true, ObservedContainer(canonical: false));
+        var layout = graph.Manifest.ShouldBeOfType<RomReconstructionManifest.CdTracks>();
+        var requirement = Publication(graph.Id, revision).Requirement;
+        var fingerprint = ImportSourceFingerprint.From(graph.ArtifactSize, Observed.UtcDateTime, 1, 2, 3, true).ShouldNotBeNull();
+        int romId = graph.Outputs.Single().RomId!.Value;
+        var cd = new ImportSourceRecord("/imports/disc.chd", "disc.chd", fingerprint, [new("track.bin", romId)], TrackingApplied: true)
+        {
+            CdProof = new(ImportSourceCdBinding.From(requirement), 1, ["fixture"], ["track.bin"], layout.LayoutFingerprint().ToString())
+        };
+        var sibling = new ImportSourceRecord("/imports/track.bin", "track.bin", fingerprint, [ImportSourceMember.LooseFile(romId)],
+            TrackingApplied: true);
+        var jobId = Guid.NewGuid();
+        ImportSourceProbe[] probes = [new(cd.AbsolutePath, fingerprint), new(sibling.AbsolutePath, fingerprint)];
+
+        await using var db = database.CreateContext();
+        var index = new ImportSourceIndex(db);
+        await using (var blocker = database.CreateContext())
+        {
+            await using var block = await blocker.Database.BeginTransactionAsync();
+            await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(9415, {graph.Id})");
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            (await index.RecordAsync(jobId, [cd, sibling], deadline.Token)).ShouldBe(ImportSourceRecordingResult.CdProofBusy);
+            var recorded = await index.FindUnchangedAsync(probes, default);
+            recorded.Keys.ShouldBe([sibling.AbsolutePath]);
+            recorded[sibling.AbsolutePath].JobId.ShouldBe(jobId);
+        }
+
+        (await index.RecordAsync(jobId, [cd], default)).ShouldBe(ImportSourceRecordingResult.Finished);
+        var match = (await index.FindUnchangedAsync(probes, default))[cd.AbsolutePath];
+        match.JobId.ShouldBe(jobId);
+        match.CdProof.ShouldNotBeNull().Binding.ShouldBe(cd.CdProof.Binding);
+        match.Members.ShouldBe(cd.Members);
+        match.TrackingApplied.ShouldBeTrue();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -57,11 +95,11 @@ public sealed partial class CatalogCdLayoutBoundaryTests
             await using var block = await blocker.Database.BeginTransactionAsync();
             await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(9415, {graph.Id})");
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await index.RecordAsync(oldJob, [newRecord], deadline.Token);
+            (await index.RecordAsync(oldJob, [newRecord], deadline.Token)).ShouldBe(ImportSourceRecordingResult.CdProofBusy);
         }
         else
         {
-            await index.RecordAsync(oldJob, [oldRecord], default);
+            (await index.RecordAsync(oldJob, [oldRecord], default)).ShouldBe(ImportSourceRecordingResult.Finished);
         }
 
         var match = (await index.FindUnchangedAsync([probe], default))[path];
