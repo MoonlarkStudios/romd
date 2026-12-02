@@ -1,9 +1,11 @@
 using System.Data.Common;
+using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Taxonomy;
@@ -934,61 +936,112 @@ public sealed partial class CatalogProjectionServiceTests : IDisposable
         platform.CatalogRebuildFailedAtUtc.ShouldBe(failedAt);
     }
 
-    [Fact]
-    public async Task RebuildPlatformAsync_DeadlockVictimOfATaxonomyMerge_StaysDirtyForRecovery()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task RebuildPlatformAsync_OverlappingTaxonomyMerge_ConvergesWithCorrectLinks(bool language, bool retained)
     {
         int source, target;
+        string sourceKey = UnregisteredTaxonomyFixtures.KeyFor("Source");
+        string targetKey = UnregisteredTaxonomyFixtures.KeyFor("Target");
         using (var seedDb = CreateDb())
         {
             SeedTitle(seedDb, titleId: 10);
             SeedMappedGame(seedDb, datFileId: 1, gameId: 1, romId: 1, titleId: 10, NewSha1(0x11));
-            var sourceRow = new RegionEntity { Name = "Source", CanonicalKey = UnregisteredTaxonomyFixtures.KeyFor("Source") };
-            var targetRow = new RegionEntity { Name = "Target", CanonicalKey = UnregisteredTaxonomyFixtures.KeyFor("Target") };
-            seedDb.Regions.AddRange(sourceRow, targetRow);
+            if (language)
+            {
+                var sourceRow = new GameLanguageEntity { Name = "Source", Code = "SRC", CanonicalKey = sourceKey };
+                var targetRow = new GameLanguageEntity { Name = "Target", Code = "DST", CanonicalKey = targetKey };
+                seedDb.GameLanguages.AddRange(sourceRow, targetRow);
+                await seedDb.SaveChangesAsync();
+                (source, target) = (sourceRow.Id, targetRow.Id);
+                seedDb.DatGameLanguages.Add(new DatGameLanguageEntity { DatGameId = 1, GameLanguageId = source });
+            }
+            else
+            {
+                var sourceRow = new RegionEntity { Name = "Source", CanonicalKey = sourceKey };
+                var targetRow = new RegionEntity { Name = "Target", CanonicalKey = targetKey };
+                seedDb.Regions.AddRange(sourceRow, targetRow);
+                await seedDb.SaveChangesAsync();
+                (source, target) = (sourceRow.Id, targetRow.Id);
+                seedDb.DatGameRegions.Add(new DatGameRegionEntity { DatGameId = 1, RegionId = source });
+            }
             await seedDb.SaveChangesAsync();
-            seedDb.DatGameRegions.Add(new DatGameRegionEntity { DatGameId = 1, RegionId = sourceRow.Id });
-            await seedDb.SaveChangesAsync();
-            (source, target) = (sourceRow.Id, targetRow.Id);
         }
 
+        int originalReleaseId;
         using (var firstDb = CreateDb())
         {
             (await CreateService(firstDb).RebuildPlatformAsync(PlatformId)).ShouldBeTrue();
-            // Move the claim to a new release so the rebuild actually removes the old region link.
-            await firstDb.DatRoms.Where(rom => rom.Id == 1)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(rom => rom.Sha1, NewSha1(0x12)));
+            originalReleaseId = await firstDb.CatalogReleases.Select(release => release.Id).SingleAsync();
+            (await ReleaseLinks(firstDb).SingleAsync()).ShouldBe(source);
+            if (!retained)
+                await firstDb.DatRoms.Where(rom => rom.Id == 1)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(rom => rom.Sha1, NewSha1(0x12)));
+            else if (language)
+                await firstDb.DatGameLanguages.Where(link => link.DatGameId == 1).ExecuteDeleteAsync();
+            else
+                await firstDb.DatGameRegions.Where(link => link.DatGameId == 1).ExecuteDeleteAsync();
         }
-        var gate = new RegionLinkInsertGate();
+        string table = language ? "CatalogReleaseLanguages" : "CatalogReleaseRegions";
+        var gate = new ReleaseJunctionWriteGate(retained ? $"DELETE FROM romd.\"{table}\"" : $"INSERT INTO romd.\"{table}\"");
         using var rebuildDb = CreateDb(gate);
         await using var mergeDb = _connection.CreateContext();
-        // Only the rebuild's deadlock check may break the cycle, so the rebuild is its victim.
-        await mergeDb.Database.OpenConnectionAsync();
-        await mergeDb.Database.ExecuteSqlRawAsync("SET deadlock_timeout = '1min'");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-
-        // The rebuild pruned the old release and is about to link the new release to the same source region.
+        // A retained release's stored key is already read when this gate pauses the exact-key delete.
         var rebuild = CreateService(rebuildDb).RebuildPlatformAsync(PlatformId, timeout.Token);
-        await gate.Reached.WaitAsync(timeout.Token);
-        var (merge, mergeWaited) = await _connection.StartWaitingForALockAsync(mergeDb,
-            ct => new TaxonomyService<Region>(new RegionRepository(mergeDb), new EfUnitOfWork(mergeDb), Microsoft.Extensions.Logging.Abstractions.NullLogger<TaxonomyService<Region>>.Instance)
-                .MergeAsync("dat-source", "dat-target", ct), timeout.Token);
-        gate.Release();
-
-        mergeWaited.ShouldBeTrue();
-        (await rebuild.WaitAsync(timeout.Token)).ShouldBeFalse();
-        (await merge.WaitAsync(timeout.Token)).IsError.ShouldBeFalse();
+        Task<ErrorOr<Deleted>>? merge = null;
+        Exception? failure = null;
+        bool mergeWaited;
+        try
+        {
+            await gate.Reached.WaitAsync(timeout.Token);
+            (merge, mergeWaited) = await _connection.StartWaitingForALockAsync(mergeDb, ct => language
+                ? new TaxonomyService<GameLanguage>(new LanguageRepository(mergeDb), new EfUnitOfWork(mergeDb),
+                    NullLogger<TaxonomyService<GameLanguage>>.Instance).MergeAsync(sourceKey, targetKey, ct)
+                : new TaxonomyService<Region>(new RegionRepository(mergeDb), new EfUnitOfWork(mergeDb),
+                    NullLogger<TaxonomyService<Region>>.Instance).MergeAsync(sourceKey, targetKey, ct),
+                timeout.Token);
+            gate.Release();
+            await Task.WhenAll(rebuild, merge);
+            (await rebuild).ShouldBeTrue();
+            (await merge).IsError.ShouldBeFalse();
+        }
+        catch (Exception error)
+        {
+            failure = error;
+            throw;
+        }
+        finally
+        {
+            gate.Release();
+            await PostgreSqlLockQueue.CancelAndJoinAsync(timeout, failure, rebuild, merge ?? Task.CompletedTask);
+        }
         using var assertDb = CreateDb();
         var platform = await assertDb.Platforms.AsNoTracking().SingleAsync(p => p.Id == PlatformId);
-        platform.CatalogRebuildState.ShouldBe(CatalogRebuildState.Dirty);
+        platform.CatalogRebuildState.ShouldBe(CatalogRebuildState.Clean);
         platform.CatalogRebuildError.ShouldBeNull();
-        // The rebuild's deletion rolled back, so the merge moved the release's link to its target.
-        (await assertDb.CatalogReleases.Select(release => release.Fingerprint).SingleAsync()).ShouldBe($"sha1-v1:{NewSha1(0x11)}");
-        (await assertDb.CatalogReleaseRegions.Select(link => link.RegionId).SingleAsync()).ShouldBe(target);
-        (await assertDb.Regions.AnyAsync(row => row.Id == source)).ShouldBeFalse();
+        var release = await assertDb.CatalogReleases.SingleAsync();
+        if (retained)
+        {
+            release.Id.ShouldBe(originalReleaseId);
+            (await ReleaseLinks(assertDb).ToArrayAsync()).ShouldBeEmpty();
+        }
+        else
+        {
+            release.Fingerprint.ShouldBe($"sha1-v1:{NewSha1(0x12)}");
+            (await ReleaseLinks(assertDb).SingleAsync()).ShouldBe(target);
+        }
+        mergeWaited.ShouldBeTrue();
+
+        IQueryable<int> ReleaseLinks(RomdDbContext db) => language
+            ? db.CatalogReleaseLanguages.Select(link => link.GameLanguageId)
+            : db.CatalogReleaseRegions.Select(link => link.RegionId);
     }
 
-    /// <summary>Holds a rebuild just before it inserts release region links, until the test releases it.</summary>
-    private sealed class RegionLinkInsertGate : DbCommandInterceptor
+    /// <summary>Holds a rebuild just before it writes taxonomy links, until the test releases it.</summary>
+    private sealed class ReleaseJunctionWriteGate(string statement) : DbCommandInterceptor
     {
         private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1013,7 +1066,7 @@ public sealed partial class CatalogProjectionServiceTests : IDisposable
 
         private async Task HoldAsync(DbCommand command, CancellationToken cancellationToken)
         {
-            if (!command.CommandText.Contains("INSERT INTO romd.\"CatalogReleaseRegions\"", StringComparison.Ordinal))
+            if (!command.CommandText.Contains(statement, StringComparison.Ordinal))
                 return;
             _reached.TrySetResult();
             await _released.Task.WaitAsync(cancellationToken);

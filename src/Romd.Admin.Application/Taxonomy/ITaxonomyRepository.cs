@@ -79,6 +79,9 @@ public interface ITaxonomyRepository<TEntity> where TEntity : class, ITaxonomyEn
     /// </summary>
     Task LimitLockWaitsAsync(TimeSpan timeout, CancellationToken ct = default);
 
+    /// <summary>Orders a merge's junction rewrites with catalog rebuilds before locking either taxonomy row.</summary>
+    Task AcquireMergeFenceAsync(CancellationToken ct);
+
     Task ReassignAliasesAsync(int sourceId, int targetId, CancellationToken ct = default);
     Task ReassignJunctionsAsync(int sourceId, int targetId, CancellationToken ct = default);
 

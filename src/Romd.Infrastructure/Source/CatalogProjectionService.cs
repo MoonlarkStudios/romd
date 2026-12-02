@@ -86,8 +86,8 @@ public sealed class CatalogProjectionService(
             catch (Exception ex) when (!commitAttempted && PostgreSqlTransactionConflicts.Classify(ex) is not TransactionConflict.None)
             {
                 primary = ex;
-                // A taxonomy merge can deadlock with this pass (see TaxonomyService.MergeAsync). Losing leaves the old graph,
-                // and nothing about the catalog failed: the platform stays Dirty, so the recovery dispatcher rebuilds it.
+                // A competing transaction won the lock conflict. Preserve the previous graph and leave the platform
+                // Dirty for the recovery dispatcher.
                 logger.LogWarning(
                     ex,
                     "Catalog projection rebuild for platform {PlatformId} lost a lock conflict; recovery will rebuild it",
