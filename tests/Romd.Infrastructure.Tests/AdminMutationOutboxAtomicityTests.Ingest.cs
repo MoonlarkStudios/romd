@@ -206,7 +206,8 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         finally
         {
             await deadline.CancelAsync();
-            await ((Task)ingest).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await ((Task)ingest).ConfigureAwait(
+                ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
         }
 
         (await observer.TrackedTitles.OrderBy(title => title.TitleId).Select(title => title.TitleId).ToArrayAsync())

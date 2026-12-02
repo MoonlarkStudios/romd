@@ -90,7 +90,8 @@ public sealed class ArchiveDeliveryEndpointsTests
             var result = await Invoke("PrepareExportJobDownload", job.Id, new DefaultHttpContext(), handler, tickets, CancellationToken.None);
 
             var issued = result.ShouldBeAssignableTo<IValueHttpResult<AdminDownloadTicket>>().Value.ShouldNotBeNull();
-            tickets.Resolve(issued.DownloadUrl.Split('/').Last()).ShouldNotBeNull().CompletedExportPath.ShouldBe(Path.GetFullPath(path));
+            tickets.Resolve(issued.DownloadUrl.Split('/').Last()).ShouldNotBeNull().CompletedExport.ShouldNotBeNull().Path
+                .ShouldBe(Path.GetFullPath(path));
             Environment.CurrentDirectory.ShouldBe(cwd);
         }
         finally { if (File.Exists(path)) File.Delete(path); }
@@ -148,7 +149,7 @@ public sealed class ArchiveDeliveryEndpointsTests
 
         var context = new DefaultHttpContext();
         var redeemed = await Invoke("RedeemDownload", token, context, tickets,
-            new ExportArchiveWriter(storage, reader), storage, reader, CancellationToken.None);
+            new ExportArchiveWriter(storage, reader), storage, reader, TimeProvider.System, CancellationToken.None);
         byte[] zip = await ExecuteAsync(redeemed, context);
         using var archive = new ZipArchive(new MemoryStream(zip));
         archive.Entries.Select(entry => entry.FullName).ShouldBe(plan.Entries.Select(entry => entry.Path));
@@ -263,7 +264,7 @@ public sealed class ArchiveDeliveryEndpointsTests
             var ticket = prepared.ShouldBeAssignableTo<IValueHttpResult<AdminDownloadTicket>>().Value.ShouldNotBeNull();
             ticket.DownloadUrl.ShouldNotContain(path);
             string token = ticket.DownloadUrl.Split('/').Last();
-            tickets.Resolve(token).ShouldNotBeNull().CompletedExportPath.ShouldBe(path);
+            tickets.Resolve(token).ShouldNotBeNull().CompletedExport.ShouldNotBeNull().Path.ShouldBe(path);
             var writer = Substitute.For<IExportArchiveWriter>();
             var storage = Substitute.For<IFileStorageService>();
             var reader = Substitute.For<IRomContentReader>();
@@ -272,12 +273,17 @@ public sealed class ArchiveDeliveryEndpointsTests
             var denied = await Invoke("PrepareExportJobDownload", job.Id, new DefaultHttpContext(), authorization, tickets, CancellationToken.None);
             denied.ShouldBeAssignableTo<IStatusCodeHttpResult>().StatusCode.ShouldBe(403);
             if (change == "expired")
-                clock.Advance(TimeSpan.FromMinutes(2));
+            {
+                clock.Advance(TimeSpan.FromMinutes(3));
+                tickets.Resolve(token).ShouldNotBeNull();
+                clock.Advance(ticket.ExpiresAt - clock.GetUtcNow());
+                tickets.IssueCompletedExport(new(path, job.CompletedAt!.Value)).FirstError.ShouldBe(ExportErrors.NotFound());
+            }
             if (change == "missing")
                 File.Delete(path);
 
             var context = new DefaultHttpContext();
-            var redeemed = await Invoke("RedeemDownload", token, context, tickets, writer, storage, reader, CancellationToken.None);
+            var redeemed = await Invoke("RedeemDownload", token, context, tickets, writer, storage, reader, clock, CancellationToken.None);
 
             if (change == "revoked")
                 (await ExecuteAsync(redeemed, context)).ShouldBe(bytes);
@@ -314,7 +320,7 @@ public sealed class ArchiveDeliveryEndpointsTests
         context.Response.Body = output;
 
         var result = await Invoke("RedeemDownload", "token", context, tickets,
-            new ExportArchiveWriter(storage, reader), storage, reader, CancellationToken.None);
+            new ExportArchiveWriter(storage, reader), storage, reader, TimeProvider.System, CancellationToken.None);
 
         result.ShouldBeAssignableTo<PushStreamHttpResult>();
         await result.ExecuteAsync(context);

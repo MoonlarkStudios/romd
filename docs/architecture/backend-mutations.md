@@ -463,7 +463,7 @@ new mutation paths must respect the revision protocol and preserve fields owned
 by catalog projections.
 
 Libraries carry `MaterializationRevision`. A publication, publication review,
-or configuration comparison claims the revision before reading inputs.
+or configuration comparison claims the saved library revision before reading inputs.
 Browsing published membership reads its revision without claiming it. The first
 additive platform invalidation after a claim rotates the revision and marks its
 update batch unclaimed. Further additive invalidations can reuse that batch

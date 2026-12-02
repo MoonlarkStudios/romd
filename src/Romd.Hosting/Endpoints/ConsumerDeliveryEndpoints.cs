@@ -67,8 +67,10 @@ public static class ConsumerDeliveryEndpoints
     private static async Task<IResult> GetPlatformBios(
         SystemKeyParameter systemKey,
         IQueryHandler<GetConsumerPlatformBiosQuery, ContractConsumerPlatformBios> handler,
+        HttpContext context,
         CancellationToken ct)
     {
+        context.Response.Headers.CacheControl = "private, no-store";
         var query = new GetConsumerPlatformBiosQuery(systemKey.SystemId);
         var result = await handler.HandleAsync(query, ct);
 

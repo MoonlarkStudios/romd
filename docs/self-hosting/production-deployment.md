@@ -388,6 +388,13 @@ mounted reads and multi-GB downloads from staging in nginx temporary files. Othe
 routes retain nginx's default response buffering. The built-in ingress and the
 HTTPS example also offer HTTP/2 on their TLS listeners. Keep the original escaped
 request URI when forwarding filenames containing spaces, percent signs or `#`.
+
+The API hosts negotiate gzip for JSON and problem details on API reads. An
+ETag or `Cache-Control: no-store` keeps the response in its original encoding.
+Partial responses, ticket redemption and binary media delivery also keep their
+original encoding. Leave proxy gzip off for these API responses so the proxy
+preserves the host's validators and byte ranges.
+
 For the shipped Compose stack, set `ROMD_VFS_ENABLED=true` in `.env`. The consumer
 host alone receives the VFS settings. Optional limits are `ROMD_VFS_MAX_REQUESTS`
 (default 8), `ROMD_VFS_MAX_REQUESTS_PER_USER` (default 4), and

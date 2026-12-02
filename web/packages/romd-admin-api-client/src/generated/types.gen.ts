@@ -8876,6 +8876,10 @@ export type CreateDownloadTicketErrors = {
      * Conflict
      */
     409: ProblemDetails;
+    /**
+     * Service Unavailable
+     */
+    503: ProblemDetails;
 };
 
 export type CreateDownloadTicketError = CreateDownloadTicketErrors[keyof CreateDownloadTicketErrors];
@@ -8891,6 +8895,32 @@ export type CreateDownloadTicketResponse = CreateDownloadTicketResponses[keyof C
 
 export type RedeemAdminDownloadData = {
     body?: never;
+    headers?: {
+        /**
+         * A single byte range for a completed export archive, such as bytes=1024-. Malformed or multiple ranges can return the full archive.
+         */
+        Range?: string;
+        /**
+         * Resume only if this strong ETag or HTTP date exactly matches the completed archive. A mismatch returns the full archive.
+         */
+        'If-Range'?: string;
+        /**
+         * Require a matching strong ETag for a completed archive. A failed precondition returns 412.
+         */
+        'If-Match'?: string;
+        /**
+         * Return 304 if a listed ETag matches the completed archive.
+         */
+        'If-None-Match'?: string;
+        /**
+         * Return 304 if the completed archive has not changed since this HTTP date. Ignored when If-None-Match is present.
+         */
+        'If-Modified-Since'?: string;
+        /**
+         * Return 412 if the completed archive changed after this HTTP date. Ignored when If-Match is present.
+         */
+        'If-Unmodified-Since'?: string;
+    };
     path: {
         token: string;
     };
@@ -8908,6 +8938,14 @@ export type RedeemAdminDownloadErrors = {
      */
     404: ProblemDetails;
     /**
+     * Precondition Failed
+     */
+    412: ProblemDetails;
+    /**
+     * Range Not Satisfiable
+     */
+    416: ProblemDetails;
+    /**
      * Service Unavailable
      */
     503: ProblemDetails;
@@ -8919,8 +8957,14 @@ export type RedeemAdminDownloadResponses = {
     /**
      * OK
      */
-    200: unknown;
+    200: Blob | File;
+    /**
+     * Partial Content
+     */
+    206: Blob | File;
 };
+
+export type RedeemAdminDownloadResponse = RedeemAdminDownloadResponses[keyof RedeemAdminDownloadResponses];
 
 export type SearchGamesData = {
     body?: never;
