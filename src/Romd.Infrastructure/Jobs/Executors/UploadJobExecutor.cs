@@ -560,20 +560,20 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
 
         var candidates = roms.Where(input => canReuseSources && input.DeferredRomId.HasValue && !unsupportedArchives.Contains(input.Path))
             .Select(input => new ImportSourceSkips.DeferredMember(
-                input.Path, input.RelativePath, input.DeferredRomId!.Value, input.Source!.Staged)).ToArray();
+                input.Path, input.RelativePath, input.DeferredRomId!.Value, input.Source!.Staged, input.DeferredPriorJobId)).ToArray();
+        var deferred = new ImportSourceSkips.DeferredOutcomes([]);
         if (candidates.Length > 0)
         {
-            IReadOnlyList<JobItem> deferred = [];
             await WithHeartbeatAsync(async token =>
             {
                 deferred = await _sourceSkips.RecordDeferredLooseOutcomesAsync(job, candidates, allowUnidentified, token);
             }, context.CheckpointAsync, ct);
-            if (deferred.Count > 0)
+            if (deferred.Reused.Count > 0)
             {
-                foreach (var outcome in deferred)
+                foreach (var outcome in deferred.Reused)
                     job.RecordRomResult(RomIngestOutcome.Deduplicated, outcome.CreatedAt);
                 context.ReportUploadProgress();
-                var reusedPaths = deferred.Select(outcome => outcome.FileName).ToHashSet(StringComparer.Ordinal);
+                var reusedPaths = deferred.Reused.Select(outcome => outcome.FileName).ToHashSet(StringComparer.Ordinal);
                 roms.RemoveAll(input => reusedPaths.Contains(input.RelativePath));
                 reuseDescriptors = true;
             }
@@ -603,7 +603,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                         rom.Source?.Staged.SizeBytes ?? new FileInfo(rom.Path).Length, Reason: JobItemReason.UnsupportedArchive)
                     : await _romProcessor.ProcessAsync(
                     rom.Path, allowUnidentified, job.ArchiveOnly, innerCt, job.TrackedOnly,
-                    new UploadItemContext(job.Id, rom.RelativePath), rom.Source, reuseDescriptors);
+                    new UploadItemContext(job.Id, rom.RelativePath), rom.Source, reuseDescriptors,
+                    deferred.PriorTracking?.GetValueOrDefault(rom.RelativePath));
 
                 if (result.RetryReason is { } reason)
                 {
@@ -767,7 +768,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 throw new JobPermanentFailureException("An import manifest source entry has no recorded identity or classification.");
             yield return new IngestInput(manifest.SourcePathOf(entry),
                 entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar),
-                new SourceFileFence(root, identity) { StagedRoot = manifest.StagedRoot }, classification, entry.DeferredRomId);
+                new SourceFileFence(root, identity) { StagedRoot = manifest.StagedRoot },
+                classification, entry.DeferredRomId, entry.DeferredPriorJobId);
         }
     }
 
@@ -823,5 +825,6 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
     ///     classification when read in place.
     /// </summary>
     private sealed record IngestInput(
-        string Path, string RelativePath, SourceFileFence? Source, FileType? StagedClassification = null, int? DeferredRomId = null);
+        string Path, string RelativePath, SourceFileFence? Source, FileType? StagedClassification = null,
+        int? DeferredRomId = null, Guid? DeferredPriorJobId = null);
 }

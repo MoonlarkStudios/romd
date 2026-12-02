@@ -169,6 +169,7 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireAsync", "ExecuteSqlAsync"),
         // Consumer play writes and worker publication hold a shared topology fence through commit.
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireSharedCoreAsync", "ExecuteSqlAsync"),
+        // Import source reuse can pass on a busy topology fence and use normal intake.
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "TryAcquireSharedAsync", "SqlQuery"),
         // Parameterized transaction-local lock_timeout that bounds a request's wait for the topology fence, then
         // restores the lock_timeout it read before the wait.
@@ -194,6 +195,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "LockLiveRomsStagedAsync", "SqlQuery"),
         // Use prior physical outcomes for archive members without reading their payload or guessing from logical ROM size.
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "ReadArchiveOutcomeSizesStagedAsync", "SqlQuery"),
+        // Read successful prior tracking outcomes in one set-based statement for a batch of historical jobs.
+        Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "ReadPriorTrackedTitlesStagedAsync", "SqlQuery"),
         // Parameterized key-share lock retains selected cover media through the caller-owned collection transaction.
         Sql(Persistence + "Queries/CollectionCoverMediaReader.cs", "CollectionCoverMediaReader", "LockStagedAsync", "SqlQuery"),
         // Parameterized read intersects title links with the selected claims before applying the per-release lookahead.

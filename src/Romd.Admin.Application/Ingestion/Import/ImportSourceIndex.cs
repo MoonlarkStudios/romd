@@ -93,12 +93,15 @@ public sealed record ImportSourceRecord(
 
 /// <summary>
 ///     What the index holds for an unchanged source file: its members in ordinal path order, and the import
-///     that recorded them.
+///     that recorded them or proved tracking for an exact loose source.
 /// </summary>
 public sealed record ImportSourceMatch(IReadOnlyList<ImportSourceMember> Members, bool TrackingApplied, Guid JobId);
 
 /// <summary>A previously ingested archive member, named relative to its original extraction root.</summary>
 public sealed record ImportSourceArchiveOutcome(Guid JobId, int RomId, string MemberPath);
+
+/// <summary>A ROM and the prior import whose ordinary outcomes can prove its tracking work.</summary>
+public sealed record ImportSourcePriorRom(Guid JobId, int RomId);
 
 /// <summary>A live ROM locked for writing an unchanged source outcome.</summary>
 public sealed record ImportSourceRom(int Id, Sha1 Sha1);
@@ -125,6 +128,13 @@ public interface IImportSourceIndex
     /// </summary>
     Task<IReadOnlyDictionary<ImportSourceArchiveOutcome, long>> ReadArchiveOutcomeSizesStagedAsync(
         IReadOnlyCollection<ImportSourceArchiveOutcome> members, CancellationToken ct);
+
+    /// <summary>
+    ///     Reads title IDs from successful prior, non-archive-only ROM outcomes in the caller's transaction.
+    ///     A confirmed outcome can have an empty set. Missing or unusable outcomes are omitted.
+    /// </summary>
+    Task<IReadOnlyDictionary<ImportSourcePriorRom, IReadOnlySet<int>>> ReadPriorTrackedTitlesStagedAsync(
+        IReadOnlyCollection<ImportSourcePriorRom> roms, CancellationToken ct);
 
     /// <summary>
     ///     Records each batch independently. A member whose ROM no longer exists is left out, which keeps

@@ -268,7 +268,7 @@ internal static class PathImportFiles
                     if (deferLooseMatches && source.Classification == FileType.Rom && source.StableSourceIdentity &&
                         unchanged is not null && unchanged.Match.Members is [{ MemberPath.Length: 0, RomId: > 0 } member] &&
                         source.Identity == unchanged.Identity)
-                        source = source with { DeferredRomId = member.RomId };
+                        source = source with { DeferredRomId = member.RomId, DeferredPriorJobId = unchanged.Match.JobId };
                     copied.Add(source);
                 }
                 continue;

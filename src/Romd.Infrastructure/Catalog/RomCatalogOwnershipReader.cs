@@ -41,6 +41,21 @@ public sealed class RomCatalogOwnershipReader(RomdDbContext context) :
         return identified;
     }
 
+    async Task<IReadOnlyDictionary<Sha1, IReadOnlyList<int>>> IImportSourceCatalogMatchReader.ReadCurrentMatchesAsync(
+        IReadOnlyCollection<Sha1> hashes, CancellationToken ct)
+    {
+        var matches = new Dictionary<Sha1, IReadOnlyList<int>>();
+        foreach (var batch in hashes.Distinct().Select(hash => (Sha1?)hash).Chunk(500))
+        {
+            var datRoms = context.DatRoms.Where(rom => rom.Sha1 != null && batch.Contains(rom.Sha1));
+            var candidates = TitleMatches(datRoms).Select(match => new { match.Sha1, TitleId = (int?)match.TitleId })
+                .Union(BiosMatches(datRoms).Select(match => new { match.Sha1, TitleId = (int?)null }));
+            foreach (var group in (await candidates.ToListAsync(ct)).GroupBy(match => match.Sha1!.Value))
+                matches.Add(group.Key, group.Where(match => match.TitleId.HasValue).Select(match => match.TitleId!.Value).ToArray());
+        }
+        return matches;
+    }
+
     public async Task<IReadOnlyList<int>> ReadTitlePlatformIdsAsync(
         int romFileId,
         CancellationToken cancellationToken = default)

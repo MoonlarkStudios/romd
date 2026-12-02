@@ -384,6 +384,126 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImportFromPath_NewDatMatchesRetainedLooseRoms_TracksOnlyNewlyMatchedTitles(bool allowUnidentified)
+    {
+        string prefix = $"archive-dat-cache-{Guid.NewGuid():N}";
+        string root = Directory.CreateDirectory(Path.Combine(fixture.ImportRootPath, prefix)).FullName;
+        string newTitlePath = Path.Combine(root, "new-title.rom");
+        string knownPath = Path.Combine(root, "known.rom");
+        byte[] newTitle = System.Text.Encoding.UTF8.GetBytes(prefix + " newly identified");
+        byte[] known = System.Text.Encoding.UTF8.GetBytes(prefix + " already identified");
+        await File.WriteAllBytesAsync(newTitlePath, newTitle);
+        await File.WriteAllBytesAsync(knownPath, known);
+        await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
+        bool supportsIndex = PathImportFiles.ReadCacheIdentity(newTitlePath, TimeProvider.System) is not null;
+        if (new DriveInfo(root).DriveFormat is "apfs" or "ext4")
+            supportsIndex.ShouldBeTrue();
+
+        using var client = fixture.CreateAuthenticatedClient();
+        await TestHelpers.UploadDatWithPlatformAsync(client, Catalog("known", ("Known", known)), "known.dat", "snes");
+        var initial = await RunAsync(allow: true);
+        await using var scope = fixture.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
+        var matches = scope.ServiceProvider.GetRequiredService<IRomCatalogMatchReader>();
+        var index = scope.ServiceProvider.GetRequiredService<IImportSourceIndex>();
+        var prior = await db.JobItems.AsNoTracking().SingleAsync(item => item.JobId == initial && item.FileName == "new-title.rom");
+        prior.Reason.ShouldBe(JobItemReason.KeptWithoutMatch);
+        prior.ToDomain().MatchedTitleIds.ShouldBeEmpty();
+        var retainedId = prior.RomFileId.ShouldNotBeNull();
+        if (supportsIndex)
+        {
+            var match = await ProbeAsync(newTitlePath);
+            match.Members.ShouldBe([ImportSourceMember.LooseFile(retainedId)]);
+            match.TrackingApplied.ShouldBeTrue();
+            match.JobId.ShouldBe(initial);
+        }
+
+        var archiveOnlyReplay = await RunAsync(allow: false, trackedOnly: true);
+        var replayed = await db.JobItems.AsNoTracking().SingleAsync(item => item.JobId == archiveOnlyReplay && item.FileName == "known.rom");
+        replayed.Outcome.ShouldBe((int)JobItemOutcome.Deduplicated);
+        replayed.ArchiveOnly.ShouldBe(true);
+        replayed.Reason.ShouldBeNull();
+        if (supportsIndex)
+        {
+            var match = await ProbeAsync(knownPath);
+            match.Members.ShouldBe([ImportSourceMember.LooseFile(replayed.RomFileId.ShouldNotBeNull())]);
+            match.TrackingApplied.ShouldBeTrue();
+            match.JobId.ShouldBe(initial);
+        }
+
+        int knownTitle = (await matches.ReadAsync(Sha1.FromSpan(SHA1.HashData(known)))).TitleIds.ShouldHaveSingleItem();
+        (await db.TrackedTitles.AnyAsync(tracked => tracked.TitleId == knownTitle)).ShouldBeTrue();
+        using var untrack = await client.PutAsJsonAsync($"/api/titles/{IdCoder.Encode(knownTitle)}/tracking", new { tracked = false });
+        untrack.IsSuccessStatusCode.ShouldBeTrue(await untrack.Content.ReadAsStringAsync());
+
+        byte[] member = System.Text.Encoding.UTF8.GetBytes(prefix + " archive ROM");
+        using (var archive = ZipFile.Open(Path.Combine(root, "pack.zip"), ZipArchiveMode.Create))
+        {
+            using (var dat = new StreamWriter(archive.CreateEntry("catalog.dat").Open()))
+                await dat.WriteAsync(Catalog("newly-matched",
+                    ("New title", newTitle), ("New sibling", known), ("New Member", member)));
+            using var entry = archive.CreateEntry("member.rom").Open();
+            await entry.WriteAsync(member);
+        }
+
+        var rerun = await RunAsync(allowUnidentified);
+        var row = await db.Set<UploadJobEntity>().SingleAsync(job => job.Id == rerun);
+        row.Phase.ShouldBe("Completed");
+        row.DatsSucceeded.ShouldBe(1);
+        row.RomsIngested.ShouldBe(1);
+        var outcomes = await db.JobItems.AsNoTracking().Where(item => item.JobId == rerun).ToDictionaryAsync(item => item.FileName);
+        var newOutcome = outcomes["new-title.rom"];
+        int gainedTitle = (await matches.ReadAsync(Sha1.FromSpan(SHA1.HashData(newTitle)))).TitleIds.ShouldHaveSingleItem();
+        newOutcome.Reason.ShouldBeNull();
+        newOutcome.Outcome.ShouldBe((int)JobItemOutcome.Deduplicated);
+        newOutcome.RomFileId.ShouldBe(retainedId);
+        newOutcome.ToDomain().MatchedTitleIds.ShouldBe([gainedTitle]);
+        (await db.TrackedTitles.AnyAsync(tracked => tracked.TitleId == gainedTitle)).ShouldBeTrue();
+        var knownOutcome = outcomes["known.rom"];
+        knownOutcome.Reason.ShouldBeNull();
+        knownOutcome.RomFileId.ShouldBe(replayed.RomFileId);
+        var sharedTitleIds = (await matches.ReadAsync(Sha1.FromSpan(SHA1.HashData(known)))).TitleIds;
+        sharedTitleIds.Count.ShouldBe(2);
+        int siblingTitle = sharedTitleIds.Single(id => id != knownTitle);
+        knownOutcome.ToDomain().MatchedTitleIds.ShouldBe([knownTitle, siblingTitle], ignoreOrder: true);
+        (await db.TrackedTitles.AnyAsync(tracked => tracked.TitleId == knownTitle)).ShouldBe(!supportsIndex);
+        (await db.TrackedTitles.AnyAsync(tracked => tracked.TitleId == siblingTitle)).ShouldBeTrue();
+        outcomes[Path.Combine("pack", "catalog.dat")].Outcome.ShouldBe((int)JobItemOutcome.DatRouted);
+        outcomes[Path.Combine("pack", "member.rom")].Outcome.ShouldBe((int)JobItemOutcome.Ingested);
+
+        async Task<ImportSourceMatch> ProbeAsync(string path)
+        {
+            var identity = PathImportFiles.ReadCacheIdentity(path, TimeProvider.System).ShouldNotBeNull();
+            var fingerprint = ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc, identity.Device,
+                identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true).ShouldNotBeNull();
+            return (await index.FindUnchangedAsync([new(path, fingerprint)], default))[path];
+        }
+
+        async Task<Guid> RunAsync(bool allow, bool trackedOnly = false)
+        {
+            using var response = await client.PostAsJsonAsync("/api/upload/from-path",
+                new { path = root, systemKey = "snes", allowUnidentified = allow ? true : (bool?)null, archiveOnly = trackedOnly, trackedOnly });
+            response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+            var accepted = (await response.Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
+            await TestHelpers.WaitForJobCompletionAsync(client, accepted.JobId.ToString());
+            return accepted.JobId;
+        }
+
+        string Catalog(string name, params (string Label, byte[] Bytes)[] entries)
+        {
+            var games = entries.Select(entry => $"""
+                <game name="{prefix} {entry.Label} (USA)">
+                  <rom name="member.rom" size="{entry.Bytes.Length}" crc="{System.IO.Hashing.Crc32.HashToUInt32(entry.Bytes):x8}"
+                       md5="{Convert.ToHexStringLower(MD5.HashData(entry.Bytes))}" sha1="{Convert.ToHexStringLower(SHA1.HashData(entry.Bytes))}"/>
+                </game>
+                """);
+            return $"<datafile><header><name>{prefix}-{name}</name><description>{name}</description></header>{string.Concat(games)}</datafile>";
+        }
+    }
+
     [Fact]
     public async Task ImportFromPath_CachedArchiveMemberKeepsPhysicalBytesAndRequiresPriorOutcomes()
     {

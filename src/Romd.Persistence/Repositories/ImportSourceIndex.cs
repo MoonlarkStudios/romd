@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Romd.Admin.Application.Ingestion.Import;
@@ -127,7 +128,62 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         return sizes.Confirmed();
     }
 
+    public async Task<IReadOnlyDictionary<ImportSourcePriorRom, IReadOnlySet<int>>> ReadPriorTrackedTitlesStagedAsync(
+        IReadOnlyCollection<ImportSourcePriorRom> roms, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Prior tracking evidence requires the caller's transaction.");
+
+        var covered = new Dictionary<ImportSourcePriorRom, IReadOnlySet<int>>();
+        if (roms.Count > MaxLookupMembers)
+            return covered;
+
+        // An older journal is read once, even if it recorded thousands of relevant ROMs.
+        foreach (var groupedJobs in roms.Distinct().GroupBy(pair => pair.JobId).Chunk(BatchSize))
+        {
+            var pairs = groupedJobs.SelectMany(job => job).ToArray();
+            var jobs = pairs.Select(pair => pair.JobId).ToArray();
+            var romIds = pairs.Select(pair => pair.RomId).ToArray();
+            var jobIds = groupedJobs.Select(job => job.Key).ToArray();
+            var rows = db.Database.SqlQuery<PriorTrackingOutcome>($"""
+                SELECT item."JobId", item."RomFileId" AS "RomId", item."MatchedTitleIdsJson"
+                FROM unnest({jobs}, {romIds}) AS request(job_id, rom_id)
+                JOIN romd."JobItems" item ON item."JobId" = request.job_id AND item."RomFileId" = request.rom_id
+                WHERE item."JobId" = ANY({jobIds})
+                    AND item."Kind" = {(int)JobItemKind.Rom}
+                    AND item."Outcome" IN ({(int)JobItemOutcome.Ingested}, {(int)JobItemOutcome.Deduplicated})
+                    AND item."ArchiveOnly" IS FALSE
+                    AND (item."Reason" IS NULL OR item."Reason" = {(int)JobItemReason.KeptWithoutMatch})
+                """).AsAsyncEnumerable();
+            var titlesByRom = new Dictionary<ImportSourcePriorRom, HashSet<int>>();
+            await foreach (var row in rows.WithCancellation(ct))
+            {
+                int[]? ids;
+                try
+                {
+                    ids = JsonSerializer.Deserialize<int[]>(row.MatchedTitleIdsJson);
+                }
+                catch (JsonException)
+                {
+                    // Invalid history cannot prove prior tracking.
+                    continue;
+                }
+                if (ids is null)
+                    continue;
+                var key = new ImportSourcePriorRom(row.JobId, row.RomId);
+                if (!titlesByRom.TryGetValue(key, out var titles))
+                    titlesByRom.Add(key, titles = []);
+                titles.UnionWith(ids);
+            }
+            foreach (var (key, titles) in titlesByRom)
+                covered.Add(key, titles);
+        }
+        return covered;
+    }
+
     private sealed record PriorArchiveOutcome(Guid JobId, int RomId, string FileName, long SizeBytes);
+
+    private sealed record PriorTrackingOutcome(Guid JobId, int RomId, string MatchedTitleIdsJson);
 
     private sealed record MemberRow(byte[] PathKey, int MemberCount, bool TrackingApplied, Guid JobId,
         int MemberIndex, string MemberPath, int RomId);
@@ -185,7 +241,7 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                     old."TrackingApplied" IS TRUE AND NOT new."TrackingApplied"
                         AND (old."SizeBytes", old."LastWriteTicks", old."Device", old."Inode", old."ChangeTimeNanoseconds", old."MemberCount")
                           = (new."SizeBytes", new."LastWriteTicks", new."Device", new."Inode", new."ChangeTimeNanoseconds", new."MemberCount")
-                        AS "CanCarryTracking"
+                        AS "CanCarryTracking", old."JobId" AS "PriorJobId"
                 """).ToArrayAsync(ct);
             if (batch.Length > 1 && previous.Sum(source => (long)source.MemberCount) + members.LongLength > MaxMembersPerBatch)
             {
@@ -212,25 +268,31 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                 ct.ThrowIfCancellationRequested();
                 continue;
             }
-            var trackingCandidates = previous.Where(source => source.CanCarryTracking).Select(source => source.PathKey).ToArray();
+            var trackingCandidates = previous.Where(source => source.CanCarryTracking && source.PriorJobId.HasValue).ToArray();
             if (trackingCandidates.Length > 0)
             {
-                // Both archive maps count and compare their exact indexed paths and live ROM IDs under
-                // the same locks that protect replacement. A restrictive replay retains this evidence.
+                // Count and compare exact paths and live ROM IDs under the locks that protect replacement.
+                // A loose source retains its prior tracking receipt. Archives retain the latest member-size receipts.
+                var trackingKeys = trackingCandidates.Select(source => source.PathKey).ToArray();
+                var trackingJobs = trackingCandidates.Select(source => source.PriorJobId!.Value).ToArray();
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    WITH matching AS (
-                        SELECT incoming.path_key
+                    WITH candidates AS (
+                        SELECT * FROM unnest({trackingKeys}, {trackingJobs}) AS prior(path_key, job_id)
+                    ), matching AS (
+                        SELECT incoming.path_key, bool_and(incoming.member_path = '') AS loose
                         FROM unnest({memberKeys}, {memberIndexes}, {memberPaths}, {memberRomIds})
                             AS incoming(path_key, member_index, member_path, rom_id)
                         LEFT JOIN romd."ImportSourceEntryRoms" AS existing
                             ON existing."PathKey" = incoming.path_key AND existing."MemberIndex" = incoming.member_index
-                        WHERE incoming.path_key = ANY({trackingCandidates})
+                        WHERE incoming.path_key = ANY({trackingKeys})
                         GROUP BY incoming.path_key
                         HAVING bool_and(existing."MemberPath" COLLATE "C" IS NOT DISTINCT FROM incoming.member_path
                             AND existing."RomId" IS NOT DISTINCT FROM incoming.rom_id)
                     )
-                    UPDATE romd."ImportSourceEntries" AS entry SET "TrackingApplied" = TRUE
-                    FROM matching WHERE entry."PathKey" = matching.path_key
+                    UPDATE romd."ImportSourceEntries" AS entry SET "TrackingApplied" = TRUE,
+                        "JobId" = CASE WHEN matching.loose THEN candidates.job_id ELSE entry."JobId" END
+                    FROM matching JOIN candidates ON candidates.path_key = matching.path_key
+                    WHERE entry."PathKey" = matching.path_key
                         AND entry."MemberCount" = (SELECT count(*) FROM romd."ImportSourceEntryRoms" AS member
                             WHERE member."PathKey" = matching.path_key)
                     """, ct);
@@ -250,7 +312,7 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         }
     }
 
-    private sealed record PreviousSource(byte[] PathKey, int MemberCount, bool CanCarryTracking);
+    private sealed record PreviousSource(byte[] PathKey, int MemberCount, bool CanCarryTracking, Guid? PriorJobId);
 
     // A path has one key, so a repeated source is a caller error: a lookup could not say which probe
     // matched, and an upsert cannot write one row twice in a statement.

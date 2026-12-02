@@ -54,6 +54,10 @@ public sealed record ImportManifestEntry(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? DeferredRomId { get; init; }
 
+    /// <summary>The prior import that can prove which titles a deferred loose ROM already covered.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? DeferredPriorJobId { get; init; }
+
     /// <summary>
     ///     Where ingestion reads this entry. A version 2 entry has no kind and deserializes as
     ///     <see cref="ImportManifestEntryKind.Workspace" />, the copy every version 2 import made.
