@@ -181,7 +181,7 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         var probes = needingProof.Select(candidate => candidate.TrackingProbe(current[liveById[candidate.RomId]]))
             .OfType<ImportSourceTrackingProbe>().DistinctBy(probe => probe.Source.AbsolutePath).ToArray();
         var coverage = await index.ReadLooseTrackingCoverageStagedAsync(probes, ct);
-        // The latest ordinary receipt may cover additional titles after the stored evidence reaches its cap.
+        // The latest ordinary receipt can supplement incomplete stored coverage.
         var priorRoms = needingProof.Where(candidate => !coverage.TryGetValue(candidate.SourcePath, out var covered) ||
                 !current[liveById[candidate.RomId]].All(covered.Contains))
             .Select(candidate => candidate.PriorRom).OfType<ImportSourcePriorRom>().Distinct().ToArray();
