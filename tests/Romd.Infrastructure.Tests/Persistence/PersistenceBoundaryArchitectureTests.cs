@@ -147,6 +147,11 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "DatSourceLock.cs", "DatSourceLock", "TryAcquireAsync", "SqlQuery"),
         // Freeze reviewed personal state and FK additions without waiting under the topology fence.
         Sql(Persistence + "Catalog/DatSourceManagement.Staging.cs", "DatSourceManagement", "LockAffectedTitlesAsync", "SqlQuery"),
+        // Parameterized child deltas use the rebuild caller's transaction, topology fence and savepoint.
+        Sql(Persistence + "Catalog/CatalogProjectionChildren.cs", "CatalogProjectionChildren", "WriteFileGraphAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Catalog/CatalogProjectionChildren.cs", "CatalogProjectionChildren", "WriteSourcesAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Catalog/CatalogProjectionChildren.cs", "CatalogProjectionChildren", "ApplyRegionsAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Catalog/CatalogProjectionChildren.cs", "CatalogProjectionChildren", "ApplyLanguagesAsync", "ExecuteSqlInterpolatedAsync"),
         // Serializes reviewed reference updates with other checks and applies.
         Sql(Persistence + "ReferenceData/ReferenceCatalogService.cs", "ReferenceCatalogService", "LockAsync", "ExecuteSqlRawAsync"),
         Sql(

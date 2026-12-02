@@ -427,6 +427,11 @@ graph and persists the existing Dirty or Failed decision. Once any commit has
 been attempted, a lost acknowledgement cannot enter savepoint repair or attempt
 a second commit. If repair itself fails, retain the original work cause and
 report the secondary failure. An acknowledged rebuild result survives disposal.
+The rebuild diffs files, provenance, regions and languages by their natural keys.
+It writes changed rows in the same transaction and leaves unchanged file IDs and
+CD layout bindings in place. A binding on a changed file stays out of consumer
+reads when its evidence no longer matches the current release. A later CD import
+can replace it. Deleting a file removes its binding.
 Media-fact and CD-layout savepoints preserve cancellation if restoring their
 savepoint also fails. For a failed constraint repair, the recovery failure still
 fails closed: it does not become `SourceChanged` or authorize continuing in the
