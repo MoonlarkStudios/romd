@@ -763,6 +763,7 @@ public static class DependencyInjection
         services.AddScoped<ArtworkCompletionJobHangfireHandler>();
         services.AddScoped<IJobExecutor<ArtworkCompletionJob>, ArtworkCompletionJobExecutor>();
         services.AddScoped<MetadataRematerializationJobHangfireHandler>();
+        services.AddScoped<ProviderIdentityFingerprintRefreshJobHangfireHandler>();
         services.AddScoped<IJobExecutor<MetadataRematerializationJob>, MetadataRematerializationJobExecutor>();
         services.AddScoped<ArtworkCompletionJobRepository>();
         services.AddScoped<IJobRepository<ArtworkCompletionJob>, ClaimedJobRepository<ArtworkCompletionJob, ArtworkCompletionJobRepository>>();
@@ -776,6 +777,7 @@ public static class DependencyInjection
 
     public static IServiceCollection AddRomdJobExecution(this IServiceCollection services)
     {
+        services.AddScoped<IImportSourceIndex, ImportSourceIndex>();
         services.AddScoped<Import.ImportSourceCleanup>();
         services.AddScoped<Import.PathImportStaging>();
         services.AddScoped<ArchiveExtractionStep>();
@@ -788,6 +790,11 @@ public static class DependencyInjection
         services.AddScoped<IJobExecutor<MaterializationJob>, MaterializationJobExecutor>();
         services.AddScoped<IJobExecutor<ArtworkImportJob>, ArtworkImportJobExecutor>();
         services.AddScoped<IJobExecutor<MediaReconciliationJob>, MediaReconciliationJobExecutor>();
+        services.AddScoped<IJobExecutor<ProviderIdentityFingerprintRefreshJob>, ProviderIdentityFingerprintRefreshJobExecutor>();
+        services.AddScoped<IProviderIdentityFingerprintRefreshStore, ProviderIdentityFingerprintRefreshStore>();
+        services.AddScoped<ProviderIdentityFingerprintRefreshJobRepository>();
+        services.AddScoped<IJobRepository<ProviderIdentityFingerprintRefreshJob>,
+            ClaimedJobRepository<ProviderIdentityFingerprintRefreshJob, ProviderIdentityFingerprintRefreshJobRepository>>();
 
         return services
             .AddRomdJobLifecyclePolicies()
@@ -888,6 +895,7 @@ public static class DependencyInjection
         services.AddScoped<RomdOpenIddictPruneJob>();
         services.AddScoped<DatReplacementConvergenceSweepJob>();
         services.AddScoped<TitlePayloadAvailabilitySweepJob>();
+        services.AddScoped<ProviderIdentityFingerprintRefreshSchedule>();
         services.AddScoped<IDatVersionRetentionCoordinator, DatVersionRetentionCoordinator>();
         services.AddHostedService<RecurringJobRegistrar>();
 

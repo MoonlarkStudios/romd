@@ -120,6 +120,12 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "MetadataProviders/HashBackedDatFamilyReader.cs", "HashBackedDatFamilyReader", "ReadAsync", "SqlQuery", count: 2),
         // Read published facts and current DAT-authorized provisional gaps in one statement.
         Sql(Persistence + "MetadataProviders/TitleMetadataPresentation.cs", "TitleMetadataPresentation", "PresentedTitles", "FromSqlInterpolated"),
+        // Read the cache backlog as one snapshot. Refresh takes a separate advisory statement before the
+        // bounded locked read, then publishes live fingerprints and clears their markers in the owning transaction.
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "ReadBacklogAsync", "SqlQuery"),
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "TryRefreshStagedAsync", "SqlQuery", count: 2),
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "TryRefreshStagedAsync", "ExecuteSqlAsync", count: 2),
+        Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "RemoveOrphansAsync", "ExecuteSqlAsync"),
         // Join parameterized bundled hardware facts before ordering the system keyset and bounded era suggestions.
         Sql(Persistence + "Repositories/ConsumerBrowseRepository.cs", "ConsumerBrowseRepository", "ProjectPlatformSummaries", "SqlQuery"),
         // Serializes retryable session upserts for one user inside the application-owned transaction.
@@ -166,6 +172,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/JobCancellationStore.cs", "JobCancellationStore", "LockVisibleForCancellationStagedAsync", "SqlQuery"),
         // Set-based matching against the existing per-job selections avoids a second folder history.
         Sql(Persistence + "Repositories/ServerImportStore.cs", "ServerImportStore", "FindUnsubmittedFilesAsync", "SqlQuery"),
+        // Parameterized set-based statements upsert a batch of source entries, lock its ROMs in ID order and replace its member rows.
+        Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "ExecuteSqlInterpolatedAsync", 4),
         // Parameterized key-share lock retains selected cover media through the caller-owned collection transaction.
         Sql(Persistence + "Queries/CollectionCoverMediaReader.cs", "CollectionCoverMediaReader", "LockStagedAsync", "SqlQuery"),
         // Parameterized read intersects title links with the selected claims before applying the per-release lookahead.
@@ -200,7 +208,7 @@ public sealed class PersistenceBoundaryArchitectureTests
             "PostgreSqlSchemaProvisioner",
             "StartAsync",
             "ExecuteSqlRawAsync",
-            4),
+            5),
         // Parameterized tracking mutation + scoped invalidation + deduplicated job acceptance
         // are one PostgreSQL statement; changed IDs remain server-side even for platform batches.
         // Keep refresh timestamps strictly newer than publication at millisecond storage precision.

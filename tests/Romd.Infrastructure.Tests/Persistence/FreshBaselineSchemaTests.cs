@@ -52,12 +52,16 @@ public sealed class FreshBaselineSchemaTests
             "20261130030920_BulkEnrichmentUnresolvedTitles",
             "20261130120000_MediaFactRepresentationIndexes",
             "20261201000000_SetBasedProviderIdentityFingerprints",
-            "20261202000000_LibraryMaterializationClaims"
+            "20261201195234_ImportSourceIndex",
+            "20261202000000_TitleIdentityFingerprints",
+            "20261202010000_ProviderIdentityFingerprintRefreshJobs",
+            "20261202020000_UseFreshProviderIdentityFingerprints",
+            "20261202030000_LibraryMaterializationClaims"
         ]);
         (await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
         db.Database.HasPendingModelChanges().ShouldBeFalse();
-        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(103);
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(103);
+        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(107);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(107);
         (await new Romd.Persistence.Identity.SignInMessageReader(db).GetMessageAsync(default)).ShouldBeEmpty();
         (await db.Database.SqlQueryRaw<string>("""
             SELECT c.relname AS "Value" FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -95,7 +99,11 @@ public sealed class FreshBaselineSchemaTests
             "20261130030920_BulkEnrichmentUnresolvedTitles",
             "20261130120000_MediaFactRepresentationIndexes",
             "20261201000000_SetBasedProviderIdentityFingerprints",
-            "20261202000000_LibraryMaterializationClaims"
+            "20261201195234_ImportSourceIndex",
+            "20261202000000_TitleIdentityFingerprints",
+            "20261202010000_ProviderIdentityFingerprintRefreshJobs",
+            "20261202020000_UseFreshProviderIdentityFingerprints",
+            "20261202030000_LibraryMaterializationClaims"
         ]);
 
         await database.ProvisionAsync();
@@ -111,7 +119,7 @@ public sealed class FreshBaselineSchemaTests
         system.ConsoleArtworkOverrideHash.ShouldBeNull();
         system.BaseControllerArtworkHash.ShouldBeNull();
         system.ControllerArtworkOverrideHash.ShouldBeNull();
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(103);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(107);
     }
 
     [Fact]
@@ -119,7 +127,7 @@ public sealed class FreshBaselineSchemaTests
     {
         await using var database = PostgreSqlTestDatabase.CreateEmpty();
         await using var db = database.CreateContext();
-        await db.Database.GetService<IMigrator>().MigrateAsync("20261201000000_SetBasedProviderIdentityFingerprints");
+        await db.Database.GetService<IMigrator>().MigrateAsync("20261202020000_UseFreshProviderIdentityFingerprints");
         var issuedRevision = Guid.NewGuid();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO romd."Libraries" ("Id", "Name", "ConfigurationJson", "NeedsMaterialization",

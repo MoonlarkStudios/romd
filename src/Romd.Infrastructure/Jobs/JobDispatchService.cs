@@ -50,6 +50,8 @@ public sealed class JobDispatchService(
         "bulk_enrichment" => (Job.FromExpression<BulkEnrichmentJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Enrichment),
         "materialization" => (Job.FromExpression<MaterializationJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Materialization),
         "metadata-rematerialization" => (Job.FromExpression<MetadataRematerializationJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Enrichment),
+        Romd.Domain.Jobs.ProviderIdentityFingerprintRefreshJob.Type =>
+            (Job.FromExpression<ProviderIdentityFingerprintRefreshJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Default),
         "artwork-completion" => (Job.FromExpression<ArtworkCompletionJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.Enrichment),
         "artwork-import" => (Job.FromExpression<ArtworkImportJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!)), JobQueues.EnrichmentInteractive),
         "media-reconciliation" => (Job.FromExpression<MediaReconciliationJobHangfireHandler>(h => h.ExecuteAsync(jobId, null!, CancellationToken.None)), JobQueues.Media),

@@ -382,7 +382,8 @@ For ROMD Mount, also verify authenticated `PROPFIND`, `HEAD`, and ranged `GET`
 requests under `/vfs/`; preserve Authorization, Range, ETag, and Content-Range.
 Stream VFS responses and downloads to the client without proxy disk buffering.
 The built-in ingress and both nginx examples disable response buffering under
-`/vfs/`, `/delivery/` and `/api/releases/{releaseId}/cd-archive`; this keeps slow
+`/vfs/`, `/delivery/`, `/api/download-tickets/` and
+`/api/releases/{releaseId}/cd-archive`; this keeps slow
 mounted reads and multi-GB downloads from staging in nginx temporary files. Other
 routes retain nginx's default response buffering. The built-in ingress and the
 HTTPS example also offer HTTP/2 on their TLS listeners. Keep the original escaped

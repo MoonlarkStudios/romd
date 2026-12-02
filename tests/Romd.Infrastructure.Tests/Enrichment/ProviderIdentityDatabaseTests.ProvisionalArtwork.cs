@@ -138,6 +138,30 @@ public sealed partial class ProviderIdentityDatabaseTests
     }
 
     [Fact]
+    public async Task ProvisionalArtwork_FreshFingerprintCannotHideAnIgdbRevisionChange()
+    {
+        await using var db = _database.CreateContext();
+        var game = await SeedProvisionalMatchAsync(db);
+        db.ArtworkAssets.Add(ProvisionalAsset(game.Id, ArtworkRole.Poster, 1));
+        await db.SaveChangesAsync();
+
+        var reader = new ArtworkReader(db);
+        (await reader.FindVariantAsync(1, "large", "v1")).ShouldNotBeNull();
+        await RefreshStoredFingerprintsAsync(db, "prior-matcher");
+        (await reader.FindVariantAsync(1, "large", "v1")).ShouldNotBeNull();
+        await RefreshStoredFingerprintsAsync(db);
+        var fresh = (await ReadStoredAsync(db)).ShouldHaveSingleItem();
+        fresh.HasDatMatches.ShouldBe(true);
+        (await reader.FindVariantAsync(1, "large", "v1")).ShouldNotBeNull();
+
+        await db.Set<TitleProviderMatchStateEntity>().Where(state => state.ProviderId == "igdb")
+            .ExecuteUpdateAsync(update => update.SetProperty(state => state.Revision, Guid.NewGuid()));
+
+        (await ReadStoredAsync(db)).ShouldHaveSingleItem().ShouldBe(fresh);
+        (await reader.FindVariantAsync(1, "large", "v1")).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task Upgrade_FromPosterOnlyMigration_KeepsTheEarlierDecisionAndPosterVisible()
     {
         await using var database = PostgreSqlTestDatabase.CreateEmpty();

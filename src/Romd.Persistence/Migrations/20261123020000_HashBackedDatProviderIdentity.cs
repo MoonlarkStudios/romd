@@ -40,16 +40,18 @@ public sealed class HashBackedDatProviderIdentity : Migration
               JOIN romd."CatalogSources" c ON c."Id" = s."CatalogSourceId" AND c."Status" = 'Active';
             $function$;
             """);
-        migrationBuilder.Sql(FingerprintSql("""
-             || COALESCE((
-                SELECT jsonb_build_object('DatMatches', jsonb_agg(
-                  jsonb_build_array(m."DatFileId", m."GameId", m."RomFileId")
-                  ORDER BY m."DatFileId", m."GameId", m."RomFileId"))
-                FROM romd.provider_identity_dat_matches(t."Id") m
-                HAVING count(*) > 0
-              ), '{}'::jsonb)
-            """));
+        migrationBuilder.Sql(HashBackedFingerprintSql);
     }
+
+    internal static string HashBackedFingerprintSql => FingerprintSql("""
+         || COALESCE((
+            SELECT jsonb_build_object('DatMatches', jsonb_agg(
+              jsonb_build_array(m."DatFileId", m."GameId", m."RomFileId")
+              ORDER BY m."DatFileId", m."GameId", m."RomFileId"))
+            FROM romd.provider_identity_dat_matches(t."Id") m
+            HAVING count(*) > 0
+          ), '{}'::jsonb)
+        """);
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {

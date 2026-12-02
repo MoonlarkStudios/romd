@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Diagnostics;
 using Romd.Domain.Hashing;
+using Romd.Domain.Jobs;
 using Romd.Persistence.Converters;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Identity;
@@ -219,6 +220,8 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
         JobItemEntity.Configure(modelBuilder.Entity<JobItemEntity>());
         ServerImportActivityEntity.Configure(modelBuilder.Entity<ServerImportActivityEntity>());
         ServerImportSelectionEntity.Configure(modelBuilder.Entity<ServerImportSelectionEntity>());
+        ImportSourceEntryEntity.Configure(modelBuilder.Entity<ImportSourceEntryEntity>());
+        ImportSourceEntryRomEntity.Configure(modelBuilder.Entity<ImportSourceEntryRomEntity>());
         AccountLinkEntity.Configure(modelBuilder.Entity<AccountLinkEntity>());
         AdminAuditEventEntity.Configure(modelBuilder.Entity<AdminAuditEventEntity>());
         PlatformFieldDefaultEntity.Configure(modelBuilder.Entity<PlatformFieldDefaultEntity>());
@@ -283,7 +286,8 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
                 .HasValue<ArtworkImportJobEntity>("artwork-import")
                 .HasValue<ArtworkCompletionJobEntity>("artwork-completion")
                 .HasValue<MetadataRematerializationJobEntity>(MetadataRematerializationJobEntity.Type)
-                .HasValue<MediaReconciliationJobEntity>(MediaReconciliationJobEntity.Type);
+                .HasValue<MediaReconciliationJobEntity>(MediaReconciliationJobEntity.Type)
+                .HasValue<ProviderIdentityFingerprintRefreshJobEntity>(ProviderIdentityFingerprintRefreshJob.Type);
 
             entity.Property(j => j.SourceFilename)
                 .IsRequired()
@@ -323,6 +327,9 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
             entity.HasIndex(j => new { j.ExecutionLeaseExpiresAtUtc, j.Id })
                 .HasDatabaseName("IX_Jobs_ExecutionLeaseRecovery")
                 .HasFilter("\"CompletedAt\" IS NULL AND \"ExecutionFenceToken\" IS NOT NULL");
+            entity.HasIndex(j => j.JobType, "IX_Jobs_ActiveFingerprintRefresh")
+                .IsUnique()
+                .HasFilter($"\"JobType\" = '{ProviderIdentityFingerprintRefreshJob.Type}' AND \"CompletedAt\" IS NULL");
             entity.HasIndex(j => j.Phase);
             entity.HasIndex(j => j.IsArchived);
             entity.HasIndex(j => j.CreatedAt);

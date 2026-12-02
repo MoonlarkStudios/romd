@@ -1,0 +1,64 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Romd.Domain.Hashing;
+
+namespace Romd.Persistence.Entities;
+
+/// <summary>
+///     The version of one path-import source file that the worker last ingested completely. Every
+///     fingerprint column is required: a file without a full fingerprint is never recorded.
+///     <see cref="Device" /> and <see cref="Inode" /> hold the unsigned filesystem identifiers' bits.
+///     <see cref="JobId" /> names the import that wrote the row without a foreign key, so the entry outlives its job.
+/// </summary>
+internal sealed class ImportSourceEntryEntity
+{
+    public Sha256 PathKey { get; set; }
+    public string RelativePath { get; set; } = null!;
+    public long SizeBytes { get; set; }
+    public long LastWriteTicks { get; set; }
+    public long Device { get; set; }
+    public long Inode { get; set; }
+    public long ChangeTimeNanoseconds { get; set; }
+
+    /// <summary>
+    ///     How many members the file produced. Deleting a ROM removes its
+    ///     <see cref="ImportSourceEntryRomEntity" /> rows, so fewer rows than this count means a recorded ROM
+    ///     is gone.
+    /// </summary>
+    public int MemberCount { get; set; }
+
+    public bool TrackingApplied { get; set; }
+    public Guid JobId { get; set; }
+
+    internal static void Configure(EntityTypeBuilder<ImportSourceEntryEntity> builder)
+    {
+        builder.ToTable("ImportSourceEntries", table =>
+            table.HasCheckConstraint("CK_ImportSourceEntries_MemberCount", "\"MemberCount\" > 0"));
+        builder.HasKey(row => row.PathKey);
+        builder.Property(row => row.PathKey).ValueGeneratedNever();
+    }
+}
+
+/// <summary>
+///     The ROM one member of a source file produced. <see cref="MemberPath" /> is empty for a loose file and
+///     names the extracted file for an archive. <see cref="MemberIndex" /> is the member's position among the
+///     source's members in ordinal path order; it keys the row because a member path can be longer than a
+///     b-tree entry allows. The row has no reference to <c>Files</c>, so stored content is retained as before.
+/// </summary>
+internal sealed class ImportSourceEntryRomEntity
+{
+    public Sha256 PathKey { get; set; }
+    public int MemberIndex { get; set; }
+    public string MemberPath { get; set; } = null!;
+    public int RomId { get; set; }
+
+    internal static void Configure(EntityTypeBuilder<ImportSourceEntryRomEntity> builder)
+    {
+        builder.ToTable("ImportSourceEntryRoms");
+        builder.HasKey(row => new { row.PathKey, row.MemberIndex });
+        // Deleting a ROM cascades here by ROM ID.
+        builder.HasIndex(row => row.RomId);
+        builder.HasOne<ImportSourceEntryEntity>().WithMany().HasForeignKey(row => row.PathKey).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne<RomFileEntity>().WithMany().HasForeignKey(row => row.RomId).OnDelete(DeleteBehavior.Cascade);
+    }
+}

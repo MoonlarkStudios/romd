@@ -20,6 +20,7 @@ public sealed class JobRepository : IJobRepository
     }
 
     private IQueryable<JobEntity> ReadableJobs() => _context.Jobs
+        .Where(row => row.JobType != ProviderIdentityFingerprintRefreshJob.Type)
         .Include(row => ((MediaReconciliationJobEntity)row).Definition).ThenInclude(definition => definition.Outcome);
 
     public async Task<IReadOnlyList<Job>> ListAsync(JobListFilter filter, CancellationToken ct = default)
@@ -123,6 +124,7 @@ public sealed class JobRepository : IJobRepository
         string[] terminal = ["Completed", "CompletedWithErrors", "Failed", "Cancelled", "Deferred", "Superseded"];
         var now = _timeProvider.GetUtcNow();
         int updated = await _context.Jobs.Where(row => row.Id == jobId && terminal.Contains(row.Phase)
+            && row.JobType != ProviderIdentityFingerprintRefreshJob.Type
             && (visibility.OwnerId == null || row.CreatedByUserId == visibility.OwnerId)
             && (visibility.IncludeAdminOnly || !JobVisibility.AdminOnlyJobTypes.Contains(row.JobType)))
             .ExecuteUpdateAsync(set => set.SetProperty(row => row.IsArchived, isArchived)
@@ -269,6 +271,7 @@ public sealed class JobRepository : IJobRepository
 
         return await _context.Jobs
             .Where(j => !j.IsArchived && allTerminalPhases.Contains(j.Phase) &&
+                j.JobType != ProviderIdentityFingerprintRefreshJob.Type &&
                 (visibility.OwnerId == null || j.CreatedByUserId == visibility.OwnerId) &&
                 (visibility.IncludeAdminOnly || !JobVisibility.AdminOnlyJobTypes.Contains(j.JobType)))
             .ExecuteUpdateAsync(

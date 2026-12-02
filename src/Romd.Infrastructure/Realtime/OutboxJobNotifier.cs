@@ -18,8 +18,12 @@ public sealed class OutboxJobNotifier(
     AdminRealtimeOutboxNotifierCommitGate commitGate,
     ILogger<OutboxJobNotifier> logger) : IJobNotifier
 {
-    public Task NotifyJobUpdatedAsync(Job job, CancellationToken ct = default) =>
-        commitGate.RunNotifierCommitAsync(async () =>
+    public Task NotifyJobUpdatedAsync(Job job, CancellationToken ct = default)
+    {
+        if (job is ProviderIdentityFingerprintRefreshJob)
+            return Task.CompletedTask;
+
+        return commitGate.RunNotifierCommitAsync(async () =>
         {
             ContractJob payload = job.ToContract(await new Romd.Persistence.Queries.SystemSummaryReader(context).ReadKeysAsync(ct));
             var previouslyTrackedEvents = CaptureTrackedEvents();
@@ -42,6 +46,7 @@ public sealed class OutboxJobNotifier(
                 DetachNewlyAddedEvents(previouslyTrackedEvents);
             }
         }, ct);
+    }
 
     public Task NotifyTitleEnrichedAsync(
         int titleId,
