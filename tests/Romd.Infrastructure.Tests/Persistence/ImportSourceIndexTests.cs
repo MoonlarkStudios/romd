@@ -782,7 +782,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     }
 
     [Fact]
-    public async Task Migrate_DownAndUp_DropsAndRestoresBothTablesWithoutTouchingRoms()
+    public async Task Migrate_DownAndUp_RestoresAllImportSourceTablesWithoutTouchingRoms()
     {
         await using var db = _database.CreateContext();
         await SeedRomsAsync(db, 1);
@@ -796,8 +796,9 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
 
         await migrator.MigrateAsync();
 
-        (await TablesAsync(db)).ShouldBe(["ImportSourceEntries", "ImportSourceEntryRoms"]);
+        (await TablesAsync(db)).ShouldBe(["ImportSourceCdReceipts", "ImportSourceEntries", "ImportSourceEntryRoms"]);
         (await db.Set<ImportSourceEntryEntity>().AnyAsync()).ShouldBeFalse();
+        (await db.Set<ImportSourceCdReceiptEntity>().AnyAsync()).ShouldBeFalse();
     }
 
     private static ImportSourceFingerprint Fingerprint(
