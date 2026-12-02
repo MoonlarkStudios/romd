@@ -253,7 +253,11 @@ enforces a single active worker-internal refresh job. The function-only
 `20261202020000_UseFreshProviderIdentityFingerprints` migration joins fresh
 fingerprint evidence into provisional presentation queries. Requirement facts
 read fresh evidence through the existing batched fingerprint query.
-Current readiness is version 106.
+The additive `20261202030000_LibraryMaterializationClaims` migration stores
+the pending library update flag and adds the claim and invalidation functions.
+Worker provisioning reapplies their Admin and Worker execution grants after a
+restore that recreated the functions with default privileges.
+Current readiness is version 107.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

@@ -343,11 +343,14 @@ public sealed class MaterializationDataProviderTests : IDisposable
         var provider = new MaterializationDataProvider(db);
         async Task Rebuild(int id)
         {
+            var claim = await libraries.ClaimMaterializationRevisionAsync(id, default);
+            claim.IsError.ShouldBeFalse();
             var library = (await libraries.GetByIdAsync(id))!;
+            library.MaterializationRevision.ShouldBe(claim.Value);
             var candidates = await provider.GetCandidatesAsync(library.Configuration);
             var projection = MaterializedLibraryProjectionBuilder.Build(id, candidates, library.Configuration);
             (await libraries.PublishProjectionAsync(db, id, projection,
-                projection.Releases.Count, library.MaterializationRevision)).ShouldBeTrue();
+                projection.Releases.Count, claim.Value)).ShouldBeTrue();
         }
         Task<ConsumerLibraryReadResult<int>> Read() => new LiveConsumerLibraryQuery(db).ReadAsync<int>(
             new ConsumerLibraryScope(userId), async (id, ct) =>

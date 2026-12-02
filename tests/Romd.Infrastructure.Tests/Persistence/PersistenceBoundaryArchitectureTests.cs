@@ -223,12 +223,13 @@ public sealed class PersistenceBoundaryArchitectureTests
             "PostgreSqlSchemaProvisioner",
             "StartAsync",
             "ExecuteSqlRawAsync",
-            6),
+            7),
         // Parameterized tracking mutation + scoped invalidation + deduplicated job acceptance
         // are one PostgreSQL statement; changed IDs remain server-side even for platform batches.
         // Keep refresh timestamps strictly newer than publication at millisecond storage precision.
         Sql(Persistence + "Repositories/LibraryRepository.cs", "LibraryRepository", "FlagPublicationRequestAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/LibraryRepository.cs", "LibraryRepository", "MarkPlatformChangedAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/LibraryMaterializationClaim.cs", "LibraryMaterializationClaim", "GetRevisionAsync", "SqlQuery"),
         // Parameterized claim tuples preserve the member scope. Disc-set deltas run in the caller's publication transaction.
         Sql(Persistence + "Catalog/DiscSetService.ReadFacts.cs", "DiscSetService", "ReadPublicationClaimsAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/LibraryRepository.DiscSets.cs", "LibraryRepository", "PublishDiscSetsAsync", "ExecuteSqlInterpolatedAsync", 2),
@@ -239,6 +240,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "CopyMaterializedReleasesAsync", "BeginBinaryImportAsync"),
         Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "MergeMaterializedTitlesAsync", "ExecuteSqlInterpolatedAsync", 2),
         Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "MergeMaterializedReleasesAsync", "ExecuteSqlInterpolatedAsync", 2),
+        // Take transaction-scoped platform advisory locks before reading eligible library rows.
+        Sql(Persistence + "Repositories/TrackedTitleRepository.cs", "TrackedTitleRepository", "StageRomIngestAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/TrackingLibraryInvalidation.cs", "TrackingLibraryInvalidation", "ApplyAsync", "SqlQueryRaw"),
         // Parameterized conditional insert locks a reusable pending signal with SKIP LOCKED until the caller commits.
         Sql(Persistence + "Realtime/AdminRealtimeSignalCoalescing.cs", "AdminRealtimeSignalCoalescing", "StageAsync", "ExecuteSqlInterpolatedAsync"),

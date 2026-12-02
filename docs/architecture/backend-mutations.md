@@ -462,11 +462,30 @@ retry by resaving the same stale aggregate; reload and recompute. Bulk SQL and
 new mutation paths must respect the revision protocol and preserve fields owned
 by catalog projections.
 
-Libraries carry `MaterializationRevision`. Invalidation rotates it atomically
-with the relevant write. Materialization reads that token before building its
-projection, then activates only if the token still matches. A new invalidation
-makes the previous materialization ineligible to activate even when both writes
-have the same `UpdatedAt`.
+Libraries carry `MaterializationRevision`. A publication, publication review,
+or the first page of a configuration comparison claims the saved library revision.
+Comparison cursors validate that revision in their read snapshot.
+Browsing published membership reads its revision without claiming it. The first
+additive platform invalidation after a claim rotates the revision and marks its
+update batch unclaimed. Further additive invalidations can reuse that batch
+until the next claim, avoiding repeat writes to the library row. Access-narrowing
+invalidation always rotates the revision and marks the library for materialization.
+
+Additive invalidation takes shared transaction advisory locks for the changed
+platform and the wildcard, even when it finds no eligible library. This also
+covers a configuration edit that makes an in-flight writer relevant to a
+subsequent claim. The two-integer advisory family 153 reserves key 0 for the
+wildcard and uses platform IDs for filtered policies. A claim tries the relevant
+platform keys exclusively, or the wildcard for all-system and handpicked
+policies. It confirms the revision used to choose that scope and clears the
+flag when it is set. A claim tries its advisory and row locks without joining
+a wait queue and finishes outside the caller's snapshot or topology fence.
+Activation and review acceptance require the claimed revision to still match.
+
+Plain ROM and CD ingest lock the union of linked-platform and tracking
+effects in library ID order. They rotate a library revision once when both
+effects apply. Actual tracking membership changes still rotate the revision
+immediately, including when a library has an unclaimed linked-ROM batch.
 
 ## Background-work acceptance
 

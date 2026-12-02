@@ -4,7 +4,6 @@ using NSubstitute;
 using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
-using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Source.Dat;
 using Romd.Admin.Application.Source.Rom;
 using Romd.Admin.Application.Source.Rom.Commands.IngestRom;
@@ -52,8 +51,8 @@ public sealed class IngestRomPs2PublicationTests
         await fixture.Dat.Received(1).LinkDatRomsToRomFileAsync(PublisherChdFacts.LogicalSha1, 7, fixture.Token);
         await fixture.Payload.Received(1).RefreshSourceEntryPayloadAssertionsAsync(
             Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 31 })), fixture.Token);
-        await fixture.Libraries.Received(1).MarkUpdatesAvailableByPlatformAsync(2, fixture.Token);
-        await fixture.Titles.Received(1).TrackByTitleIdsAsync(
+        await fixture.Titles.Received(1).StageRomIngestAsync(
+            Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 2 })),
             Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 11 })), fixture.Token);
         await fixture.Outbox.Received(1).EnqueueCoalescedAsync(Arg.Is<IReadOnlyCollection<string>>(types => types.SequenceEqual(new[]
         {
@@ -112,7 +111,6 @@ public sealed class IngestRomPs2PublicationTests
         public readonly ITransaction Transaction = Substitute.For<ITransaction>();
         public readonly IRomPs2CurrentReferenceAuthority Authority = Substitute.For<IRomPs2CurrentReferenceAuthority>();
         public readonly IDatRepository Dat = Substitute.For<IDatRepository>();
-        public readonly ILibraryRepository Libraries = Substitute.For<ILibraryRepository>();
         public readonly ITrackedTitleRepository Titles = Substitute.For<ITrackedTitleRepository>();
         public readonly ITrackedTitleReader TrackedTitles = Substitute.For<ITrackedTitleReader>();
         public readonly ITitlePayloadAvailabilityProjection Payload = Substitute.For<ITitlePayloadAvailabilityProjection>();
@@ -227,9 +225,8 @@ public sealed class IngestRomPs2PublicationTests
                 .Returns(new[] { 31 });
             Payload.When(value => value.RefreshSourceEntryPayloadAssertionsAsync(Arg.Any<IReadOnlyCollection<int>>(), Token))
                 .Do(_ => RecordTransactionEvent("payload", Token));
-            Libraries.When(value => value.MarkUpdatesAvailableByPlatformAsync(2, Token))
-                .Do(_ => RecordTransactionEvent("library", Token));
-            Titles.When(value => value.TrackByTitleIdsAsync(Arg.Any<IReadOnlyCollection<int>>(), Token))
+            Titles.When(value => value.StageRomIngestAsync(
+                    Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<IReadOnlyCollection<int>>(), Token))
                 .Do(_ => RecordTransactionEvent("track", Token));
             Outbox.When(value => value.EnqueueCoalescedAsync(Arg.Any<IReadOnlyCollection<string>>(), Token))
                 .Do(_ => RecordTransactionEvent("outbox", Token));
@@ -247,7 +244,7 @@ public sealed class IngestRomPs2PublicationTests
             audit.IsSystem.Returns(false);
             var publisher = new RomRepresentationPublisher(Files, Work, Roms, TestRomMediaPolicies.Create(), TestRomEncodings.Create(), locks, null,
                 FactPublisher, Observations, Creations, audit, TimeProvider.System, imports: Substitute.For<Romd.Admin.Application.Source.Rom.Reconciliation.IMediaReconciliationImportDemand>(), ps2Authority: Authority);
-            _handler = new(Roms, Dat, catalog, tempFiles, preparation, Substitute.For<Romd.Admin.Application.Source.Rom.Compressed.IRomCdIngestor>(), publisher, Outbox, Libraries, TrackedTitles, Titles,
+            _handler = new(Roms, Dat, catalog, tempFiles, preparation, Substitute.For<Romd.Admin.Application.Source.Rom.Compressed.IRomCdIngestor>(), publisher, Outbox, TrackedTitles, Titles,
                 Impact, Payload, NullLogger<IngestRomCommandHandler>.Instance, TimeProvider.System);
         }
 
@@ -270,7 +267,6 @@ public sealed class IngestRomPs2PublicationTests
             Dat.ReceivedCalls().ShouldBeEmpty();
             Impact.ReceivedCalls().ShouldBeEmpty();
             Payload.ReceivedCalls().ShouldBeEmpty();
-            Libraries.ReceivedCalls().ShouldBeEmpty();
             Titles.ReceivedCalls().ShouldBeEmpty();
             Outbox.ReceivedCalls().ShouldBeEmpty();
             await Transaction.Received(1).RollbackAsync(rollbackToken);

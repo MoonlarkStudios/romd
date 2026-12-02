@@ -66,7 +66,7 @@ public sealed class MaterializationInvalidationTests
         result.FirstError.Code.ShouldBe("Library.UntrackedRom");
         await ports.FileStorage.DidNotReceiveWithAnyArgs().StageAsync(default(ITempFile)!, default);
         await ports.DatRepository.DidNotReceiveWithAnyArgs().LinkDatRomsToRomFileAsync(default, default, default);
-        await ports.Tracking.DidNotReceiveWithAnyArgs().TrackByTitleIdsAsync(default!, default);
+        await ports.Tracking.DidNotReceiveWithAnyArgs().StageRomIngestAsync(default!, default!, default);
         await ports.UnitOfWork.DidNotReceiveWithAnyArgs().BeginTransactionAsync(default);
     }
 
@@ -77,6 +77,7 @@ public sealed class MaterializationInvalidationTests
     {
         var (handler, ports) = CreateIngestRomHandler();
         SetupCatalogMatch(ports, [123, 456], [10]);
+        ports.DatRepository.LinkDatRomsToRomFileAsync(TestSha1, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(1);
         ports.TrackedTitles.HasTrackedAsync(
             Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 123, 456 })), Arg.Any<CancellationToken>()).Returns(true);
         if (duplicate)
@@ -87,7 +88,9 @@ public sealed class MaterializationInvalidationTests
 
         result.IsError.ShouldBeFalse();
         result.Value.IsNew.ShouldBe(!duplicate);
-        await ports.Tracking.DidNotReceiveWithAnyArgs().TrackByTitleIdsAsync(default!, default);
+        await ports.Tracking.Received(1).StageRomIngestAsync(
+            Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 10 })),
+            Arg.Is<IReadOnlyCollection<int>>(ids => ids.Count == 0), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -101,23 +104,23 @@ public sealed class MaterializationInvalidationTests
         var result = await handler.HandleAsync(new IngestRomCommand(new MemoryStream([1]), "unmatched.rom", true));
 
         result.IsError.ShouldBeFalse();
-        await ports.LibraryRepository.DidNotReceive()
-            .MarkUpdatesAvailableByPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await ports.Tracking.DidNotReceiveWithAnyArgs().StageRomIngestAsync(default!, default!, default);
     }
 
     [Fact]
-    public async Task IngestRomCommandHandler_MatchedRomLink_FlagsMatchedTitlePlatform()
+    public async Task IngestRomCommandHandler_MatchedRomLinks_StageAllPlatformAndTitleEffectsTogether()
     {
         var (handler, ports) = CreateIngestRomHandler();
-        SetupCatalogMatch(ports, [123], [10]);
+        SetupCatalogMatch(ports, [123, 456], [10, 20]);
         ports.DatRepository.LinkDatRomsToRomFileAsync(TestSha1, Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(1);
 
         var result = await handler.HandleAsync(new IngestRomCommand(new MemoryStream([1]), "matched.rom"));
 
         result.IsError.ShouldBeFalse();
-        await ports.LibraryRepository.Received(1)
-            .MarkUpdatesAvailableByPlatformAsync(10, Arg.Any<CancellationToken>());
+        await ports.Tracking.Received(1).StageRomIngestAsync(
+            Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 10, 20 })),
+            Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 123, 456 })), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -135,10 +138,7 @@ public sealed class MaterializationInvalidationTests
         result.Value.PlatformId.ShouldBe(10);
         await ports.DatRepository.Received(1)
             .LinkDatRomsToRomFileAsync(TestSha1, Arg.Any<int>(), Arg.Any<CancellationToken>());
-        await ports.LibraryRepository.DidNotReceive()
-            .MarkUpdatesAvailableByPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
-        await ports.Tracking.DidNotReceive()
-            .TrackByTitleIdsAsync(Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>());
+        await ports.Tracking.DidNotReceiveWithAnyArgs().StageRomIngestAsync(default!, default!, default);
     }
 
     [Fact]
@@ -151,7 +151,8 @@ public sealed class MaterializationInvalidationTests
         var result = await handler.HandleAsync(new IngestRomCommand(new MemoryStream([1]), "matched.rom"));
 
         result.IsError.ShouldBeFalse();
-        await ports.Tracking.Received(1).TrackByTitleIdsAsync(
+        await ports.Tracking.Received(1).StageRomIngestAsync(
+            Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 10 })),
             Arg.Is<IReadOnlyCollection<int>>(ids => ids.Contains(123)), Arg.Any<CancellationToken>());
     }
 
@@ -165,7 +166,8 @@ public sealed class MaterializationInvalidationTests
         var result = await handler.HandleAsync(new IngestRomCommand(new MemoryStream([1]), "matched.rom"));
 
         result.IsError.ShouldBeFalse();
-        await ports.Tracking.Received(1).TrackByTitleIdsAsync(
+        await ports.Tracking.Received(1).StageRomIngestAsync(
+            Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 10 })),
             Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 123 })),
             Arg.Any<CancellationToken>());
     }
@@ -182,8 +184,9 @@ public sealed class MaterializationInvalidationTests
             new IngestRomCommand(new MemoryStream([1]), "matched.rom", ArchiveOnly: true));
 
         result.IsError.ShouldBeFalse();
-        await ports.Tracking.DidNotReceive().TrackByTitleIdsAsync(
-            Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>());
+        await ports.Tracking.Received(1).StageRomIngestAsync(
+            Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 10 })),
+            Arg.Is<IReadOnlyCollection<int>>(ids => ids.Count == 0), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -208,7 +211,8 @@ public sealed class MaterializationInvalidationTests
 
         result.IsError.ShouldBeFalse();
         result.Value.IsNew.ShouldBeFalse();
-        await ports.Tracking.Received(1).TrackByTitleIdsAsync(
+        await ports.Tracking.Received(1).StageRomIngestAsync(
+            Arg.Is<IReadOnlyCollection<int>>(ids => ids.Count == 0),
             Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 123 })),
             Arg.Any<CancellationToken>());
     }
@@ -235,8 +239,7 @@ public sealed class MaterializationInvalidationTests
             new IngestRomCommand(new MemoryStream([1]), "existing.rom", ArchiveOnly: true));
 
         result.IsError.ShouldBeFalse();
-        await ports.Tracking.DidNotReceive().TrackByTitleIdsAsync(
-            Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>());
+        await ports.Tracking.DidNotReceiveWithAnyArgs().StageRomIngestAsync(default!, default!, default);
     }
 
     [Fact]
@@ -251,10 +254,9 @@ public sealed class MaterializationInvalidationTests
             new IngestRomCommand(new MemoryStream([1]), "unmatched.rom", true));
 
         unmatchedResult.IsError.ShouldBeFalse();
-        await ports.LibraryRepository.DidNotReceive()
-            .MarkUpdatesAvailableByPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await ports.Tracking.DidNotReceiveWithAnyArgs().StageRomIngestAsync(default!, default!, default);
 
-        ports.LibraryRepository.ClearReceivedCalls();
+        ports.Tracking.ClearReceivedCalls();
         ports.DatRepository.ClearReceivedCalls();
 
         var existing = unmatchedResult.Value.ShouldBeOfType<RomIngestResult.WholeFile>().RomFile;
@@ -272,8 +274,9 @@ public sealed class MaterializationInvalidationTests
         matchedResult.Value.IsNew.ShouldBeFalse();
         matchedResult.Value.ShouldBeOfType<RomIngestResult.WholeFile>().RomFile.Id.ShouldBe(existing.Id);
         matchedResult.Value.ShouldBeOfType<RomIngestResult.WholeFile>().RomFile.FileId.ShouldBe(existing.FileId);
-        await ports.LibraryRepository.Received(1)
-            .MarkUpdatesAvailableByPlatformAsync(10, Arg.Any<CancellationToken>());
+        await ports.Tracking.Received(1).StageRomIngestAsync(
+            Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 10 })),
+            Arg.Is<IReadOnlyCollection<int>>(ids => ids.SequenceEqual(new[] { 123 })), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -288,10 +291,8 @@ public sealed class MaterializationInvalidationTests
             new IngestRomCommand(new MemoryStream([1]), "unmatched.rom", true));
 
         unmatchedResult.IsError.ShouldBeFalse();
-        await ports.LibraryRepository.DidNotReceive()
-            .FlagForRematerializationByPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await ports.Tracking.DidNotReceiveWithAnyArgs().StageRomIngestAsync(default!, default!, default);
 
-        ports.LibraryRepository.ClearReceivedCalls();
         ports.DatRepository.ClearReceivedCalls();
 
         var datHandler = CreateIngestDatHandler(ports.DatRepository, ports.LibraryRepository);
@@ -618,7 +619,6 @@ public sealed class MaterializationInvalidationTests
             Romd.Infrastructure.Tests.Storage.MediaInfrastructureTestServices.ManagedPreparation(hashingService, () => new Romd.Infrastructure.Storage.RvzVerifier(new()), new Romd.Infrastructure.Tests.Storage.MediaInfrastructureTestServices.EmptyReferences()), Substitute.For<Romd.Admin.Application.Source.Rom.Compressed.IRomCdIngestor>(),
             publisher,
             outbox,
-            libraryRepository,
             trackedTitles,
             tracking,
             Substitute.For<IRomPayloadAssertionImpactReader>(),

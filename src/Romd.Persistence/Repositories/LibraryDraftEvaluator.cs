@@ -16,7 +16,7 @@ using LibraryConfiguration = Romd.Domain.Libraries.LibraryConfiguration;
 
 namespace Romd.Persistence.Repositories;
 
-/// <summary>Read-only comparison of two policies over one PostgreSQL snapshot.</summary>
+/// <summary>Compares two policies in a PostgreSQL snapshot after claiming the saved revision for the first page.</summary>
 public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
 {
     internal const int DefaultTitleBatchSize = 2048;
@@ -94,13 +94,25 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
             view is not ("matching" or "added" or "removed" or "excluded" or "all") ||
             search?.Length > 200 || afterId < 0)
             return LibraryErrors.InvalidConfiguration();
+        if (limit is < 1 or > 100)
+            return FieldErrors.Validation("Libraries.InvalidLimit", "Use a limit between 1 and 100.", "limit");
+
+        Guid? claimedRevision = null;
+        if (cursor is null)
+        {
+            var claim = await libraries.ClaimMaterializationRevisionAsync(libraryId, ct);
+            if (claim.IsError)
+                return claim.Errors;
+            claimedRevision = claim.Value;
+        }
 
         await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
         var library = await libraries.GetByIdAsync(libraryId, ct);
         if (library is null)
             return LibraryErrors.NotFound();
-        if (limit is < 1 or > 100)
-            return FieldErrors.Validation("Libraries.InvalidLimit", "Use a limit between 1 and 100.", "limit");
+        if (claimedRevision is { } revision && library.MaterializationRevision != revision)
+            return LibraryErrors.MaterializationInputsChanging();
+        // A continuation uses the revision claimed by its first page. It only reads this snapshot.
         string fingerprint = KeysetCursor.Fingerprint("admin.library.configuration.preview", libraryId, library.MaterializationRevision, configuration, view, search?.Trim().ToLowerInvariant(), "id:asc");
         var decoded = KeysetCursor.Decode<IntegerPosition>(cursor, fingerprint, p => p.IsValid);
         if (decoded.IsError)
