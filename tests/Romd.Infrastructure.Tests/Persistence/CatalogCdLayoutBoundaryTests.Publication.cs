@@ -5,12 +5,14 @@ using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using NSubstitute;
 using Npgsql;
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Source.Rom;
 using Romd.Admin.Application.Source.Rom.Reconciliation;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Domain.Jobs;
 using Romd.Domain.Source.Rom;
+using Romd.Persistence.Catalog;
 using Romd.Persistence.Entities;
 using Romd.Persistence.MediaFacts;
 using Romd.Persistence.Repositories;
@@ -160,6 +162,17 @@ public sealed partial class CatalogCdLayoutBoundaryTests
             else
                 (await new MediaFactReader(observer).ReadAsync([source.Id])).ShouldBeEmpty();
             (await new MediaFactReader(observer).ReadAsync([graph.Id]))[graph.Id].Creations.Single().Sources.Single().VerificationId.ShouldBe(native.Id);
+
+            var originalLayout = source.Manifest.ShouldBeOfType<RomReconstructionManifest.CdTracks>();
+            string track = originalLayout.Members.OfType<RomCdBinMember>().Single().Path;
+            var cachedSource = new ImportSourceCd(
+                new(ImportSourceCdBinding.From(Publication(source.Id, revision).Requirement), 1, ["fixture"], [track],
+                    originalLayout.LayoutFingerprint().ToString()),
+                [new(track, source.Outputs.Single().RomId!.Value)]);
+            await using var cacheProbe = await observer.Database.BeginTransactionAsync();
+            var reader = new ImportSourceCdReader(observer, new RomCdImportCatalogReader(observer));
+            (await reader.LockCurrentBindingStagedAsync(cachedSource, default))
+                .ShouldBe(sharedCatalogOwner ? ImportSourceCdReuse.Missing : ImportSourceCdReuse.Reusable);
         }
         else
         {
