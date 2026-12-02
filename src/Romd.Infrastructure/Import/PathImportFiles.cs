@@ -41,7 +41,8 @@ internal static class PathImportFiles
 
     internal static ErrorOr<InspectedPathImport> Inspect(
         string dataDirectory, string sourcePath, bool move, IArchiveExtractorResolver archives, IPathValidator validator,
-        IFileSystem fileSystem, CancellationToken ct, bool deferOfflineSource = false, long workspaceBytes = 0)
+        IFileSystem fileSystem, CancellationToken ct, bool deferOfflineSource = false, long workspaceBytes = 0,
+        bool deferArchiveCopyCapacity = false)
     {
         var rootValidation = validator.ValidateImportRoot(sourcePath);
         if (rootValidation.IsError)
@@ -60,8 +61,9 @@ internal static class PathImportFiles
         }
         if (files.Any(file => file.RelativePath.Length > JobItem.MaxFileNameLength))
             return Error.Validation("Import.PathTooLong", "Upload relative paths must fit the 1000-character outcome journal.");
-        var preflight = CheckCapacity(dataDirectory, fileSystem, files.Count,
-            files.Where(file => CopiesIntoWorkspace(file, move, archives)).Sum(file => file.SizeBytes), workspaceBytes);
+        long reservedBytes = !move && deferArchiveCopyCapacity ? 0
+            : files.Where(file => CopiesIntoWorkspace(file, move, archives)).Sum(file => file.SizeBytes);
+        var preflight = CheckCapacity(dataDirectory, fileSystem, files.Count, reservedBytes, workspaceBytes);
         if (preflight.IsError)
             return preflight.Errors;
         return new InspectedPathImport(Path.GetFullPath(dataDirectory), sourcePath, rootValidation.Value, files.ToImmutableArray(),
@@ -212,18 +214,20 @@ internal static class PathImportFiles
     ///     the journal kept is reused without reading its source again once, after progress for that
     ///     file, the source's full identity is checked again; one whose source changed is copied anew.
     /// </summary>
-    internal static async Task<StagedEntries> PopulateAsync(
+    internal static async Task<ErrorOr<StagedEntries>> PopulateAsync(
         InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, IFileClassifier classifier,
         IPathValidator validator, IFileSystem fileSystem, TimeProvider clock, PathImportCopyJournal copies,
         Action<ImportCopyIssue> recordIssue, Func<SourceRootIdentity, SourceRootIdentity> measuredRoot, bool recordSourceIdentity, CancellationToken ct,
         Func<ImportFile, CancellationToken, Task>? beforeCopy = null, Action<string>? beforeSourceOpen = null,
         Action<string>? beforeCopyRecorded = null,
-        IReadOnlyDictionary<string, UnchangedImportSource>? skipped = null, bool deferLooseMatches = false)
+        IReadOnlyDictionary<string, UnchangedImportSource>? skipped = null, bool deferLooseMatches = false,
+        bool checkArchiveCopyCapacity = false)
     {
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
         Directory.CreateDirectory(workDirectory);
         string partials = Directory.CreateDirectory(PathImportCopyJournal.PartialCopiesFor(workDirectory)).FullName;
         var copied = new List<ImportManifestEntry>(plan.Files.Length);
+        long stagedArchiveBytes = 0;
         bool readsInPlace = plan.Files.Any(file => !CopiesIntoWorkspace(file, move, archives));
         SourceRootIdentity? root = readsInPlace ? MeasureRoot(plan, measuredRoot) : null;
         foreach (var file in plan.Files)
@@ -288,6 +292,7 @@ internal static class PathImportFiles
                 // discarded and the file is copied, or refused, like one that was never copied.
                 if (FileUnchanged(kept.Identity, file.AbsolutePath))
                 {
+                    stagedArchiveBytes += kept.Identity.SizeBytes;
                     copied.Add(WorkspaceEntry(sourcePath, workspacePath, kept.Identity,
                         recordSourceIdentity && kept.StableSourceIdentity && ReadCacheIdentity(file.AbsolutePath, clock) == kept.Identity));
                     continue;
@@ -307,6 +312,17 @@ internal static class PathImportFiles
                 if (plan.VerifyFileVersions && !MatchesVersion(identity, file))
                     throw new IOException("The source file changed after the folder was checked.");
 
+                if (checkArchiveCopyCapacity)
+                {
+                    // A cached fingerprint can become stale during staging. Charge the actual size
+                    // of the open source before creating a payload file. Existing copies count
+                    // toward proportional headroom and their bytes are already on disk.
+                    var fits = CheckCapacity(plan.DataDirectory, fileSystem, plan.Files.Length,
+                        checked(stagedArchiveBytes + identity.SizeBytes), stagedArchiveBytes);
+                    if (fits.IsError)
+                        return fits.Errors;
+                }
+
                 Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
                 FileSystemStream? partial = null;
                 await CopyOwnedAsync(() => fileSystem.FileStream.Wrap(opened), () => partial = fileSystem.File.Create(partialPath), ct, () =>
@@ -325,6 +341,7 @@ internal static class PathImportFiles
                 beforeCopyRecorded?.Invoke(workspacePath);
                 await copies.RecordAsync(new(workspacePath, sourcePath, identity, destination, stableSourceIdentity), ct);
                 copied.Add(WorkspaceEntry(sourcePath, workspacePath, identity, stableSourceIdentity));
+                stagedArchiveBytes += identity.SizeBytes;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {

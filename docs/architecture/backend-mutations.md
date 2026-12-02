@@ -568,6 +568,10 @@ Inspection validates the source, file count, workspace capacity and
 so the request fails fast, but acceptance copies no bytes: copying a large
 library can outlast any proxy's request timeout (Cloudflare closes origin
 responses after 100 seconds).
+For copy imports eligible for source-index reuse, acceptance checks workspace
+headroom. The worker checks capacity again before writing each archive copy
+that reuse or a resumed copy could not satisfy. Move, tracked-only, rescan, and
+configured drop-folder imports preflight their full copy plans.
 Under the worker/orphan workspace lease, acceptance reserves the job's empty
 workspace, then stages the upload and commits its dispatch in one transaction.
 GUID acceptance requires no intermediate identity flush.
