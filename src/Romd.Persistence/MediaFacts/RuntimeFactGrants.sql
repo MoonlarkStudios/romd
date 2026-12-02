@@ -68,4 +68,8 @@ BEGIN
             EXECUTE format('REVOKE ALL ON FUNCTION romd.guard_catalog_cd_layout_binding(),romd.guard_catalog_cd_layout_representation_delete() FROM %I',runtime);
         END IF;
     END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'romd_worker') THEN
+        -- Attempt capture takes a binding row lock. Its authority trigger still rejects every UPDATE.
+        GRANT UPDATE ("Id") ON romd."CatalogCdLayoutBindings" TO romd_worker;
+    END IF;
 END $body$;

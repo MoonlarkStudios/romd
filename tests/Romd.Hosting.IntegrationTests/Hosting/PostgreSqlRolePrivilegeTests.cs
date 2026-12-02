@@ -12,15 +12,19 @@ using Npgsql;
 using OpenIddict.EntityFrameworkCore;
 using Romd.Admin.Application.Enrichment;
 using Romd.Admin.Application.Ingestion.Import;
+using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Hashing;
 using Romd.Admin.Application.Source.Rom.Compressed;
+using Romd.Admin.Application.Source.Rom.Reconciliation;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Domain.Catalog;
 using Romd.Domain.Hashing;
+using Romd.Domain.Jobs;
 using Romd.Domain.Libraries;
 using Romd.Domain.Source.Rom;
 using Romd.Infrastructure.Jobs;
 using Romd.Infrastructure.Readiness;
+using Romd.Infrastructure.Storage;
 using Romd.Persistence;
 using Romd.Persistence.Catalog;
 using Romd.Persistence.Enrichment;
@@ -28,6 +32,7 @@ using Romd.Persistence.Entities;
 using Romd.Persistence.Identity;
 using Romd.Persistence.MetadataProviders;
 using Romd.Persistence.Repositories;
+using Romd.Persistence.Repositories.Reconciliation;
 using Shouldly;
 using Xunit;
 using static Romd.Hosting.IntegrationTests.Hosting.HangfirePostgreSqlTestSupport;
@@ -545,6 +550,8 @@ public sealed class PostgreSqlRolePrivilegeTests
             foreach (string privilege in new[] { "SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER" })
                 Convert.ToBoolean(await ScalarAsync(connection, $"SELECT has_table_privilege(current_user, '{table}', '{privilege}')"))
                     .ShouldBe(privilege == "SELECT" || role == "romd_worker" && privilege is "INSERT" or "DELETE", $"{role} {privilege}");
+            Convert.ToBoolean(await ScalarAsync(connection, $"SELECT has_column_privilege(current_user, '{table}', 'Id', 'UPDATE')"))
+                .ShouldBe(role == "romd_worker", $"{role} binding row lock");
             foreach (string privilege in new[] { "SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER" })
                 Convert.ToBoolean(await ScalarAsync(connection, $"""SELECT has_table_privilege(current_user,'romd."CurrentCatalogCdLayoutBindings"','{privilege}')"""))
                     .ShouldBe(privilege == "SELECT", $"{role} current-layout view {privilege}");
@@ -554,6 +561,7 @@ public sealed class PostgreSqlRolePrivilegeTests
             await AssertDeniedAsync(connection, $"DROP TABLE {table}");
             if (role != "romd_worker")
             {
+                await AssertDeniedAsync(connection, $"SELECT 1 FROM {table} FOR NO KEY UPDATE");
                 await AssertDeniedAsync(connection, $"INSERT INTO {table} (\"Id\") SELECT 0 WHERE false");
                 await AssertDeniedAsync(connection, $"DELETE FROM {table} WHERE false");
             }
@@ -633,8 +641,11 @@ public sealed class PostgreSqlRolePrivilegeTests
             await worker.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(9415, {representationId})");
             (await ReadReuseAsync()).ShouldBe(ImportSourceCdReuse.Busy, "a live locked representation is not a cache miss");
         }
-        await AssertDeniedAsync(postgres.WorkerConnectionString,
-            """SELECT 1 FROM romd."CatalogCdLayoutBindings" WHERE "CatalogFileId" = 2 FOR NO KEY UPDATE""");
+        await AssertCatalogReconciliationCaptureAsync(postgres.WorkerConnectionString, requirement.CatalogFileId, decoder, artifactHash);
+        var immutable = await Should.ThrowAsync<PostgresException>(() => ExecuteAsync(postgres.WorkerConnectionString,
+            """UPDATE romd."CatalogCdLayoutBindings" SET "Id" = "Id" WHERE "CatalogFileId" = 2"""));
+        immutable.SqlState.ShouldBe(PostgresErrorCodes.CheckViolation);
+        immutable.MessageText.ShouldContain("provenance is immutable");
         await using (var worker = RuntimeContext(postgres.WorkerConnectionString))
         await using (var transaction = await worker.Database.BeginTransactionAsync())
         {
@@ -716,6 +727,57 @@ public sealed class PostgreSqlRolePrivilegeTests
             var reader = new ImportSourceCdReader(worker, new RomCdImportCatalogReader(worker));
             return await reader.LockCurrentBindingStagedAsync(cachedSource, default);
         }
+    }
+
+    private static async Task AssertCatalogReconciliationCaptureAsync(
+        string workerConnectionString, int catalogFileId, RomChdDecoderBuild decoder, Sha256 limitsFingerprint)
+    {
+        var builder = new DbContextOptionsBuilder<RomdDbContext>();
+        PostgreSqlConfiguration.Configure(builder, workerConnectionString);
+        await using var db = new RomdDbContext(builder.Options);
+        var clock = TimeProvider.System;
+        var subject = new MediaReconciliationSubject.CatalogCdLayout(catalogFileId);
+        Guid jobId;
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            var requested = await new MediaReconciliationRequests(db, clock).StageSubjectAsync(
+                new(Guid.NewGuid(), subject, false, MediaReconciliationCause.Import, null, null));
+            requested.IsError.ShouldBeFalse();
+            jobId = requested.Value.Job.Id;
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+
+        var claim = (await new ClaimedJobRepository<MediaReconciliationJob, MediaReconciliationJobRepository>(
+            new(db, clock), db, clock, new()).TryClaimExecutionAsync(jobId, "catalog-cd-runtime-role")).ShouldNotBeNull();
+        using var fence = JobExecutionFenceScope.Enter(jobId, claim.FenceToken, clock);
+        var composition = RomMediaPolicyComposition.Create(RomMediaPolicyComposition.Registrations.Select(row =>
+            row.Kind == "ps1-cd-set" ? row with { PlatformKeys = ["fixture"] } : row).ToArray());
+        var capabilities = Substitute.For<IMediaHostCapabilities>();
+        capabilities.CanDecode(Arg.Any<string>()).Returns(true);
+        capabilities.CanEncode(Arg.Any<string>()).Returns(true);
+        capabilities.Qualifies(Arg.Any<string>(), Arg.Any<string>()).Returns(true);
+        capabilities.QualifiedRuntime(Arg.Any<string>()).Returns(decoder.Rid);
+        capabilities.Decoder(RomRepresentationEncoding.Chd).Returns(decoder);
+        var profile = Substitute.For<IMediaReconciliationMediaProfile>();
+        profile.LimitsFingerprint.Returns(limitsFingerprint);
+        profile.Encoder(Arg.Any<string>()).Returns(new MediaReconciliationEncoder("fixture-encoder", null));
+        var decision = new MediaReconciliationDecision(composition.Kinds, composition.Reconciliation, capabilities, profile);
+        var custody = Substitute.For<IMediaRunCustody>();
+        custody.EnsureJobStoppedAsync(jobId, Arg.Any<CancellationToken>()).Returns(ErrorOr.Result.Success);
+        var execution = new MediaReconciliationExecution(db, builder.Options, new EfUnitOfWork(db), custody, clock, composition.Kinds, decision);
+        var demand = (await execution.ReadDemandAsync(jobId)).ShouldNotBeNull();
+        var facts = await new MediaReconciliationSnapshotReader(builder.Options, composition.Kinds, Substitute.For<IRomCdDescriptorIdentityReader>())
+            .ReadAsync(subject);
+        facts.IsError.ShouldBeFalse();
+        var selected = decision.Decide(jobId, demand, facts.Value);
+        selected.IsError.ShouldBeFalse();
+
+        var attempt = await execution.CaptureAsync(selected.Value.ShouldBeOfType<MediaReconciliationDirective.Encode>().Capture);
+
+        attempt.IsError.ShouldBeFalse();
+        attempt.Value.Number.ShouldBe(1);
+        (await db.Set<MediaReconciliationPinEntity>().CountAsync(row => row.JobId == jobId)).ShouldBe(2);
     }
 
     private static async Task ProvisionApplicationSchemaAsync(string provisionerConnectionString)
