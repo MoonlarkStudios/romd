@@ -11,7 +11,13 @@ public interface ILibraryMaterializationService
     ///     Materializes a single library: loads candidates, runs 1G1R, replaces materialized items.
     /// </summary>
     Task<MaterializationResult> MaterializeAsync(int libraryId, CancellationToken ct = default);
-    Task PublishForJobAsync(MaterializationJob job, CancellationToken ct = default);
+
+    /// <summary>
+    ///     Publishes for an accepted job and settles its outcome. When concurrent input writers keep the
+    ///     input claim busy past its wait limit, nothing is settled and the result is
+    ///     <see cref="MaterializationOutcome.Busy" />: the caller retries the same job.
+    /// </summary>
+    Task<MaterializationResult> PublishForJobAsync(MaterializationJob job, CancellationToken ct = default);
 
     /// <summary>
     ///     Flags all libraries that include the given platform for rematerialization.
@@ -20,12 +26,19 @@ public interface ILibraryMaterializationService
 }
 
 /// <summary>
-///     How a materialization run ended: publication, or deferral because inputs are not stable.
+///     How a materialization run ended: publication, deferral because inputs are not stable, or a busy
+///     input claim that left the run unsettled.
 /// </summary>
 public enum MaterializationOutcome
 {
     Materialized = 0,
-    Deferred = 1
+    Deferred = 1,
+
+    /// <summary>
+    ///     Input writers held the claim guard past its wait limit. No revision change was observed and
+    ///     nothing was settled, so the same run can be retried.
+    /// </summary>
+    Busy = 2
 }
 
 /// <summary>
@@ -42,4 +55,10 @@ public sealed record MaterializationResult(
     /// </summary>
     public static MaterializationResult Deferred() =>
         new(0, 0, 0, MaterializationOutcome.Deferred);
+
+    /// <summary>
+    ///     A run that could not claim its inputs because writers held the claim guard; zero published counts.
+    /// </summary>
+    public static MaterializationResult Busy() =>
+        new(0, 0, 0, MaterializationOutcome.Busy);
 }

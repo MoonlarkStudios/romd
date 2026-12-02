@@ -40,6 +40,9 @@ public interface ILibraryRepository
     /// <summary>
     ///     Captures a revision that subsequent input changes must invalidate. Call before reading
     ///     the projection inputs and outside any snapshot or publication transaction.
+    ///     Returns <see cref="LibraryErrors.NotFound" /> for a missing library, or
+    ///     <see cref="LibraryErrors.MaterializationInputsChanging" /> when input writers hold the claim guard
+    ///     past the wait limit. That is temporary contention, not an observed revision change.
     /// </summary>
     Task<ErrorOr<Guid>> ClaimMaterializationRevisionAsync(int libraryId, CancellationToken ct);
     Task<IReadOnlyList<int>> GetHandpickedPlatformIdsAsync(IReadOnlyList<int> titleIds, CancellationToken ct);
