@@ -2,7 +2,9 @@ namespace Romd.Persistence.Libraries;
 
 internal static class LibraryMaterializationPrivileges
 {
-    // An already-current no-ACL restore gets PUBLIC EXECUTE from PostgreSQL's defaults.
+    // Worker startup applies these grants after migrating; the creating migration keeps a frozen
+    // copy, so a change here needs no migration edit. An already-current no-ACL restore gets
+    // PUBLIC EXECUTE from PostgreSQL's defaults.
     internal const string ApplySql = """
         DO $library_materialization_grants$
         DECLARE
