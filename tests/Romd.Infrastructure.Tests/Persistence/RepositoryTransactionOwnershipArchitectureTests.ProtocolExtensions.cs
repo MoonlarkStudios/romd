@@ -24,16 +24,19 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
             Site("src/Romd.Persistence/AdminSeeder.cs", "AdminSeeder", "SeedDefaultAdminAsync", "SaveChangesAsync")),
         Boundary(TransactionBoundaryKind.BootstrapProtocol,
             "The existing locked catalog bootstrap owner flushes staged icon file identities before recording reference assets and typed catalog foreign keys; the bridge never flushes or commits.",
-            Site("src/Romd.Persistence/ReferenceData/RomdCatalogImporter.cs", "RomdCatalogImporter", "ImportAsync", "SaveChangesAsync"))
+            Site("src/Romd.Persistence/ReferenceData/RomdCatalogImporter.cs", "RomdCatalogImporter", "ImportAsync", "SaveChangesAsync")),
+        Boundary(TransactionBoundaryKind.WorkerProtocol,
+            "The worker's import source index commits each bounded batch in its own short read-committed transaction, independently of a user command. The entry row lock taken first must be held while the batch's member rows are replaced, so the call refuses a caller's transaction.",
+            Site("src/Romd.Persistence/Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "BeginTransactionAsync"))
     ];
 
     [Fact]
     public void ReviewedProtocolExtensions_HaveExactShapeAndDoNotReplaceMeasuredDebt()
     {
         var sites = ReviewedProtocolExtensions.SelectMany(boundary => boundary.Sites).ToArray();
-        sites.Length.ShouldBe(5);
-        sites.Sum(site => site.Count).ShouldBe(5);
-        sites.Select(site => site.Key).Distinct().Count().ShouldBe(5);
+        sites.Length.ShouldBe(6);
+        sites.Sum(site => site.Count).ShouldBe(6);
+        sites.Select(site => site.Key).Distinct().Count().ShouldBe(6);
         var measured = InitialDebt.Select(site => site.Key)
             .Concat(AdditionalTransactionBoundaries.SelectMany(boundary => boundary.Sites).Select(site => site.Key))
             .ToImmutableHashSet();
@@ -43,7 +46,8 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
             TransactionBoundaryKind.UnitOfWorkAdapter,
             TransactionBoundaryKind.UnitOfWorkAdapter,
             TransactionBoundaryKind.BootstrapProtocol,
-            TransactionBoundaryKind.BootstrapProtocol
+            TransactionBoundaryKind.BootstrapProtocol,
+            TransactionBoundaryKind.WorkerProtocol
         ]);
         ReviewedProtocolExtensions.ShouldAllBe(boundary =>
             !string.IsNullOrWhiteSpace(boundary.Rationale) && !boundary.Sites.IsEmpty);

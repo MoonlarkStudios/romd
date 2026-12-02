@@ -219,6 +219,8 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
         JobItemEntity.Configure(modelBuilder.Entity<JobItemEntity>());
         ServerImportActivityEntity.Configure(modelBuilder.Entity<ServerImportActivityEntity>());
         ServerImportSelectionEntity.Configure(modelBuilder.Entity<ServerImportSelectionEntity>());
+        ImportSourceEntryEntity.Configure(modelBuilder.Entity<ImportSourceEntryEntity>());
+        ImportSourceEntryRomEntity.Configure(modelBuilder.Entity<ImportSourceEntryRomEntity>());
         AccountLinkEntity.Configure(modelBuilder.Entity<AccountLinkEntity>());
         AdminAuditEventEntity.Configure(modelBuilder.Entity<AdminAuditEventEntity>());
         PlatformFieldDefaultEntity.Configure(modelBuilder.Entity<PlatformFieldDefaultEntity>());

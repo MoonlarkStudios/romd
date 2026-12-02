@@ -1,0 +1,120 @@
+using System.Security.Cryptography;
+using System.Text;
+using Romd.Domain.Hashing;
+
+namespace Romd.Admin.Application.Ingestion.Import;
+
+/// <summary>
+///     Identifies a path-import source file across imports: the SHA-256 of its absolute path. Only a path
+///     that is already in the form <see cref="Path.GetFullPath(string)" /> returns and that encodes as UTF-8
+///     has a key, so one key comes from exactly one path string. Paths are compared byte for byte, with no
+///     case or Unicode folding and no link resolution. A file reached through another path gets its own key,
+///     which only costs a miss. A hash keeps the key a fixed 32 bytes however long the path is.
+/// </summary>
+public readonly record struct ImportSourcePathKey
+{
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    private ImportSourcePathKey(Sha256 value) => Value = value;
+
+    public Sha256 Value { get; }
+
+    public static ImportSourcePathKey Of(string absolutePath)
+    {
+        // Resolving "link/.." lexically or replacing an unpaired surrogate would give two files one key.
+        if (!Path.IsPathFullyQualified(absolutePath) || Path.GetFullPath(absolutePath) != absolutePath)
+            throw new ArgumentException(
+                "An import source is identified by its absolute path, with no '.' or '..' segment or repeated separator.",
+                nameof(absolutePath));
+        return new(Sha256.FromSpan(SHA256.HashData(StrictUtf8.GetBytes(absolutePath))));
+    }
+}
+
+/// <summary>
+///     The version of a source file the index compares: size, modification time, device and inode, and change time.
+///     <see cref="From" /> is the only way to make one, and it makes none for a file whose metadata cannot
+///     prove it unchanged, so such a file is never recorded and never matches.
+/// </summary>
+public sealed record ImportSourceFingerprint
+{
+    private ImportSourceFingerprint(long sizeBytes, DateTime lastWriteTimeUtc, ulong device, ulong inode, long changeTimeNanoseconds)
+    {
+        SizeBytes = sizeBytes;
+        LastWriteTimeUtc = lastWriteTimeUtc;
+        Device = device;
+        Inode = inode;
+        ChangeTimeNanoseconds = changeTimeNanoseconds;
+    }
+
+    public long SizeBytes { get; }
+    public DateTime LastWriteTimeUtc { get; }
+    public ulong Device { get; }
+    public ulong Inode { get; }
+    public long ChangeTimeNanoseconds { get; }
+
+    /// <summary>
+    ///     The fingerprint of a measured file, or null when the platform reported no device, inode or change
+    ///     time, or when <paramref name="inodesAreStable" /> is false. Pass true only when the import folder was
+    ///     measured and its filesystem keeps inode numbers: SMB, FUSE, WebDAV, FAT and exFAT mounts report an
+    ///     inode for every file but can give an unchanged file a new one.
+    /// </summary>
+    public static ImportSourceFingerprint? From(
+        long sizeBytes, DateTime lastWriteTimeUtc, ulong? device, ulong? inode, long? changeTimeNanoseconds, bool inodesAreStable)
+    {
+        if (lastWriteTimeUtc.Kind != DateTimeKind.Utc)
+            throw new ArgumentException("A source file's modification time is compared in UTC.", nameof(lastWriteTimeUtc));
+        return inodesAreStable && device is { } knownDevice && inode is { } knownInode && changeTimeNanoseconds is { } knownChangeTime
+            ? new(sizeBytes, lastWriteTimeUtc, knownDevice, knownInode, knownChangeTime)
+            : null;
+    }
+}
+
+/// <summary>A source file as it is now, to compare with what the index recorded for its path.</summary>
+public sealed record ImportSourceProbe(string AbsolutePath, ImportSourceFingerprint Fingerprint);
+
+/// <summary>
+///     One file a source produced and the ROM it became. A loose file is its own only member, with an empty
+///     path. An archive has one member per extracted file, and two members with the same content name the
+///     same ROM.
+/// </summary>
+public sealed record ImportSourceMember(string MemberPath, int RomId)
+{
+    public static ImportSourceMember LooseFile(int romId) => new(string.Empty, romId);
+}
+
+/// <summary>
+///     A source file whose every member in <paramref name="Members" /> is an ingested or deduplicated ROM.
+///     <paramref name="RelativePath" /> is the path the import manifest stores, kept for operators reading
+///     the table. <paramref name="TrackingApplied" /> says whether the import did its tracking work for the file.
+/// </summary>
+public sealed record ImportSourceRecord(
+    string AbsolutePath, string RelativePath, ImportSourceFingerprint Fingerprint,
+    IReadOnlyCollection<ImportSourceMember> Members, bool TrackingApplied);
+
+/// <summary>
+///     What the index holds for an unchanged source file: its members in ordinal path order, and the import
+///     that recorded them.
+/// </summary>
+public sealed record ImportSourceMatch(IReadOnlyList<ImportSourceMember> Members, bool TrackingApplied, Guid JobId);
+
+/// <summary>
+///     The worker's cache of which ROMs each path-import source file produced. A missing or stale entry only
+///     means the file is ingested in full again.
+/// </summary>
+public interface IImportSourceIndex
+{
+    /// <summary>
+    ///     Returns, by <see cref="ImportSourceProbe.AbsolutePath" />, the sources whose recorded fingerprint
+    ///     equals the probe's and whose recorded members' ROMs all still exist. Every other source is absent.
+    /// </summary>
+    Task<IReadOnlyDictionary<string, ImportSourceMatch>> FindUnchangedAsync(
+        IReadOnlyCollection<ImportSourceProbe> sources, CancellationToken ct);
+
+    /// <summary>
+    ///     Records each batch independently. A member whose ROM no longer exists is left out, which keeps
+    ///     its source from matching. If a batch cannot immediately lock a ROM it needs, the batch leaves
+    ///     its previous cache entries in place and recording continues with the next batch. Imports that
+    ///     record the same source at once take turns, and the last successful recording stands.
+    /// </summary>
+    Task RecordAsync(Guid jobId, IReadOnlyCollection<ImportSourceRecord> sources, CancellationToken ct);
+}
