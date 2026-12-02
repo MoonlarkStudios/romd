@@ -17,10 +17,10 @@ internal sealed class CompletedExportDownloadResult(
         }
 
         var now = clock.GetUtcNow();
-        // A skewed filesystem can report a future timestamp. Prefer the archive's stable completion time.
-        var safeModified = lastModified;
+        // An immutable archive cannot have changed after completion. Keep the same validator as a skewed clock catches up.
+        var safeModified = lastModified <= completedAt ? lastModified : completedAt;
         if (safeModified > now)
-            safeModified = completedAt <= now ? completedAt : now;
+            safeModified = now;
         var modified = DateTimeOffset.FromUnixTimeSeconds(safeModified.ToUnixTimeSeconds());
         var requestHeaders = context.Request.GetTypedHeaders();
         var responseHeaders = context.Response.GetTypedHeaders();

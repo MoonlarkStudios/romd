@@ -64,7 +64,8 @@ public static class JobMapping
                 Errors = metadata.Errors.Select(x => x.ToContract()).ToList()
             },
             BulkEnrichmentJob bulk => bulk.ToContract(systemKeys),
-            ExportJob export => export.ToContract(systemKeys, now),
+            ExportJob export => export.ToContract(systemKeys, now ??
+                throw new ArgumentException("Mapping an export job requires the current time.", nameof(now))),
             MaterializationJob materialization => materialization.ToContract(systemKeys),
             ArtworkImportJob artwork => artwork.ToContract(systemKeys),
             MediaReconciliationJob media => media.ToContract(systemKeys),
@@ -201,7 +202,7 @@ public static class JobMapping
     /// <summary>
     ///     Maps an ExportJob to its contract representation.
     /// </summary>
-    public static Models.ExportJob ToContract(this ExportJob job, SystemKeys systemKeys, DateTimeOffset? now = null)
+    public static Models.ExportJob ToContract(this ExportJob job, SystemKeys systemKeys, DateTimeOffset now)
     {
         return new Models.ExportJob
         {
@@ -218,7 +219,7 @@ public static class JobMapping
             ProcessedFiles = job.ProcessedFiles,
             SkippedFiles = job.SkippedFiles,
             LibraryId = job.LibraryId.HasValue ? IdCoder.Encode(job.LibraryId.Value) : null,
-            HasDownload = ExportArtifactRetention.HasDownload(job, now ?? TimeProvider.System.GetUtcNow()),
+            HasDownload = ExportArtifactRetention.HasDownload(job, now),
             CurrentItem = job.CurrentItem,
             Errors = job.Errors.Select(e => e.ToContract()).ToList(),
             HasErrors = job.HasErrors,

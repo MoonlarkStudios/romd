@@ -195,21 +195,22 @@ public sealed class S5cDownloadTicketHttpTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
-    public async Task ExportJob_FutureFileTimestamp_UsesCompletionAndConfiguredClock()
+    public async Task ExportJob_FutureFileTimestamp_KeepsCompletionValidatorAsClockAdvances()
     {
         string path = Path.Combine(Path.GetTempPath(), $"romd-future-timestamp-export-{Guid.NewGuid():N}.zip");
         var now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddDays(2).ToUnixTimeSeconds());
         var completedAt = now.AddMinutes(-2);
+        var clock = new AdvanceableClock(now);
         try
         {
             await File.WriteAllBytesAsync(path, [1, 2, 3]);
-            File.SetLastWriteTimeUtc(path, now.AddDays(1).UtcDateTime);
+            File.SetLastWriteTimeUtc(path, now.AddMinutes(1).UtcDateTime);
             var job = Completed(path, completedAt);
             await SeedAsync(ExportJobEntity.FromDomain(job));
             await using var host = fixture.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<TimeProvider>();
-                services.AddSingleton<TimeProvider>(new FixedClock(now));
+                services.AddSingleton<TimeProvider>(clock);
             }));
             using var admin = host.CreateClient().WithTestUser(Guid.NewGuid(), roles: [RomdRoleType.Admin]);
             using var anonymous = host.CreateClient();
@@ -226,6 +227,15 @@ public sealed class S5cDownloadTicketHttpTests(IntegrationTestFixture fixture)
             second.StatusCode.ShouldBe(HttpStatusCode.NotModified);
             second.Content.Headers.LastModified.ShouldBe(completedAt);
             second.Headers.ETag.ShouldBe(first.Headers.ETag);
+
+            clock.UtcNow = now.AddMinutes(2);
+            using var resume = new HttpRequestMessage(HttpMethod.Get, url);
+            resume.Headers.Range = new(1, 1);
+            resume.Headers.IfRange = new(first.Content.Headers.LastModified!.Value);
+            using var resumed = await anonymous.SendAsync(resume);
+            resumed.StatusCode.ShouldBe(HttpStatusCode.PartialContent);
+            resumed.Content.Headers.LastModified.ShouldBe(completedAt);
+            (await resumed.Content.ReadAsByteArrayAsync()).ShouldBe([2]);
         }
         finally { File.Delete(path); }
     }
@@ -300,8 +310,10 @@ public sealed class S5cDownloadTicketHttpTests(IntegrationTestFixture fixture)
         await db.SaveChangesAsync();
     }
 
-    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    private sealed class AdvanceableClock(DateTimeOffset now) : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => now;
+        public DateTimeOffset UtcNow { get; set; } = now;
+
+        public override DateTimeOffset GetUtcNow() => UtcNow;
     }
 }

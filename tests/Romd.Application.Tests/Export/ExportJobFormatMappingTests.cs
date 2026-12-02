@@ -16,7 +16,7 @@ public sealed class ExportJobFormatMappingTests
     public void ToContract_ExportFormat_UsesStableLowercaseId(RomDeliveryFormat format, string wire)
     {
         var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow, format: format);
-        job.ToContract(new SystemKeys(new Dictionary<int, string>())).Format.ShouldBe(wire);
+        job.ToContract(new SystemKeys(new Dictionary<int, string>()), DateTimeOffset.UnixEpoch).Format.ShouldBe(wire);
     }
 
     [Fact]
