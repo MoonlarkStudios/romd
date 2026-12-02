@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Romd.Consumer.Application;
 using Romd.Domain.Libraries;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
@@ -13,6 +14,55 @@ namespace Romd.Infrastructure.Tests.Persistence;
 
 public sealed partial class PlayActivityRepositoryTests
 {
+    [Fact]
+    public async Task Upsert_AssignmentChangesBeforeNewGrantIsPublished_RejectsReleaseFromPreviousLibrary()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var command = ActivityCommand();
+        await using var admin = _database.CreateContext();
+        await SeedGroupingCatalogAsync(admin, command.Request.StartedAt);
+        var nextLibrary = LibraryEntity.FromDomain(Library.CreateNew("New assignment", new(), now: DateTimeOffset.UnixEpoch));
+        admin.Libraries.Add(nextLibrary);
+        await admin.SaveChangesAsync(deadline.Token);
+        await admin.MaterializedLibraryReleases.Where(row => row.LibraryId == _libraryId && row.CatalogReleaseId == 201)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.IsExposed, false), deadline.Token);
+
+        var pause = new PauseBeforeReleaseProjection();
+        await using var consumer = new RomdDbContext(_database.CreateOptions(builder => builder.AddInterceptors(pause)));
+        var pending = RealActivityHandler(consumer).HandleAsync(command, deadline.Token);
+        Exception? primary = null;
+        try
+        {
+            await Task.WhenAny(pause.Entered.Task, pending).WaitAsync(deadline.Token);
+            pending.IsCompleted.ShouldBeFalse("The first assignment has been read and the release query is paused.");
+            (await admin.Users.Where(user => user.Id == UserId)
+                .ExecuteUpdateAsync(update => update.SetProperty(user => user.LibraryId, nextLibrary.Id), deadline.Token)).ShouldBe(1);
+
+            await using var publisher = _database.CreateContext();
+            await using var publication = await publisher.Database.BeginTransactionAsync(deadline.Token);
+            await StagePlayLibraryPublicationAsync(publisher, _libraryId, deadline.Token);
+            await publication.CommitAsync(deadline.Token);
+
+            pause.Resume.TrySetResult();
+            var result = await pending;
+            result.IsError.ShouldBeTrue();
+            result.FirstError.Code.ShouldBe(ConsumerErrors.TitleNotFound().Code);
+            (await admin.PlaySessions.AnyAsync(deadline.Token)).ShouldBeFalse();
+            (await admin.MaterializedLibraryReleases.SingleAsync(row => row.LibraryId == _libraryId && row.CatalogReleaseId == 201,
+                deadline.Token)).IsExposed.ShouldBeTrue();
+        }
+        catch (Exception error)
+        {
+            primary = error;
+            throw;
+        }
+        finally
+        {
+            pause.Resume.TrySetResult();
+            await PostgreSqlLockQueue.CancelAndJoinAsync(deadline, primary, pending);
+        }
+    }
+
     [Fact]
     public async Task Publication_HoldsSharedFence_PlayWriteCommitsAndTitleMergeWaits()
     {
@@ -168,6 +218,20 @@ public sealed partial class PlayActivityRepositoryTests
             if (command.CommandText.Contains("pg_advisory_xact_lock_shared", StringComparison.Ordinal))
                 CommandTimeout = command.CommandTimeout;
             return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    private sealed class PauseBeforeReleaseProjection : DbCommandInterceptor
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("\"MaterializedLibraryReleases\"", StringComparison.Ordinal) && Entered.TrySetResult())
+                await Resume.Task.WaitAsync(cancellationToken);
+            return result;
         }
     }
 }

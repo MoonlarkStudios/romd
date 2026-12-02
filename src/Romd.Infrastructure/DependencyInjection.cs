@@ -729,6 +729,7 @@ public static class DependencyInjection
         services.AddScoped<IMetadataRematerializationQueue, MetadataRematerializationQueue>();
         services.AddHostedService<MetadataRematerializationWorker>();
         services.AddScoped<IMaterializationDataProvider, MaterializationDataProvider>();
+        services.AddScoped<ILibraryPublicationTransactionFactory, EfUnitOfWork>();
         services.AddScoped<ILibraryMaterializationService, LibraryMaterializationService>();
 
         return services;
@@ -812,6 +813,7 @@ public static class DependencyInjection
         services.TryAddSingleton(typeof(IJobRetryBudgetPolicy<>), typeof(DefaultJobLifecyclePolicy<>));
         services.TryAddSingleton(typeof(IJobCancellationPolicy<>), typeof(DefaultJobLifecyclePolicy<>));
         services.TryAddSingleton<IJobCancellationPolicy<MetadataRematerializationJob>, MetadataRematerializationCancellationPolicy>();
+        services.TryAddSingleton<IJobCancellationPolicy<ProviderIdentityFingerprintRefreshJob>, ProviderIdentityFingerprintRefreshCancellationPolicy>();
         services.TryAddSingleton(typeof(IJobTerminationPolicy<>), typeof(DefaultJobLifecyclePolicy<>));
         services.TryAddScoped<IJobTerminationPolicy<MaterializationJob>, MaterializationTerminationPolicy>();
         services.TryAddScoped<IJobTerminationPolicy<UploadJob>, UploadTerminationPolicy>();

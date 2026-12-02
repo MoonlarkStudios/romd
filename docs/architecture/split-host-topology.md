@@ -330,8 +330,9 @@ retry/age-out policy; rejected originals remain intact.
 Materialization publishes titles, releases, and disc sets with the library
 generation, job outcome, and outbox in one transaction. The worker copies the
 projection before waiting for the shared catalog topology fence, with no
-worker-imposed deadline on that wait. It acquires the fence before locking the
-library row. Separate libraries can publish concurrently, and consumer play
+worker-imposed deadline on that wait. The worker locks and revalidates its
+execution lease after acquiring the fence and before locking the library row.
+Separate libraries can publish concurrently, and consumer play
 writes can proceed while they hold the shared fence. Catalog rebuilds and
 other exclusive topology writers still serialize with publication.
 
@@ -401,10 +402,12 @@ Do not add a second dispatcher to an API host.
 Once per minute the worker logs the provider-identity fingerprint backlog and
 records a refresh job and dispatch intent when work is pending. A partial index
 allows one active refresh job. The existing dispatcher and execution lease
-recover lost deliveries. While fingerprints remain stale, the worker also
-rearms a refresh dispatch after 15 minutes if the transport acknowledged it
-and no worker holds a claim. Redelivery uses the same job and requires the
-same execution lease. Each batch claims at most 64 cache rows and commits
+recover lost deliveries. The worker also rearms an unfinished refresh dispatch
+after 15 minutes if the transport acknowledged it and no worker holds a claim.
+This includes a final delivery that still needs to finish the job after its
+last batch drained the backlog. A redelivery uses the same job and must
+acquire its execution lease before it can refresh. Each batch claims at most
+64 cache rows and commits
 their live fingerprints and marker removal together under the exclusive
 fingerprint guard. A busy guard defers without spending a retry budget.
 After 64 batches a delivery yields so other default-queue work can run.
