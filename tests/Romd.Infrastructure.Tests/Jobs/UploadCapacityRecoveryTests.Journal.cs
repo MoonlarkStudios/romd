@@ -14,6 +14,7 @@ using Romd.Domain.Jobs;
 using Romd.Infrastructure.Import;
 using Romd.Infrastructure.Tests.Helpers;
 using Romd.Persistence;
+using Romd.Persistence.Entities;
 using Romd.Persistence.Repositories;
 using Shouldly;
 using Xunit;
