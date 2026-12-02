@@ -99,36 +99,29 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         if (db.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Archive member outcome evidence requires the caller's transaction.");
 
-        var measured = new Dictionary<ImportSourceArchiveOutcome, long>();
-        foreach (var batch in members.Distinct().Chunk(BatchSize))
+        var sizes = new ImportSourceArchiveOutcomeSizes(members);
+        foreach (var batch in sizes.Pairs.Chunk(BatchSize))
         {
-            var jobs = batch.Select(member => member.JobId).ToArray();
-            var roms = batch.Select(member => member.RomId).ToArray();
-            var paths = batch.Select(member => member.MemberPath).ToArray();
+            var jobs = batch.Select(pair => pair.JobId).ToArray();
+            var roms = batch.Select(pair => pair.RomId).ToArray();
 
-            // Historical extraction roots may differ with each import. The complete member
-            // suffix, including its separator, keys exact paths without using a wildcard pattern.
-            var rows = await db.Database.SqlQuery<ArchiveOutcomeSize>($"""
-                SELECT request.job_id AS "JobId", request.rom_id AS "RomId", request.member_path AS "MemberPath",
-                    min(item."SizeBytes") AS "SizeBytes"
-                FROM unnest({jobs}, {roms}, {paths}) AS request(job_id, rom_id, member_path)
+            // Request each prior job/ROM pair once. Joining on individual paths would
+            // multiply the history scan for an archive containing many copies of one ROM.
+            var rows = db.Database.SqlQuery<PriorArchiveOutcome>($"""
+                SELECT item."JobId", item."RomFileId" AS "RomId", item."FileName", item."SizeBytes"
+                FROM unnest({jobs}, {roms}) AS request(job_id, rom_id)
                 JOIN romd."JobItems" item ON item."JobId" = request.job_id AND item."RomFileId" = request.rom_id
                 WHERE item."Kind" = {(int)JobItemKind.Rom}
                     AND item."Outcome" IN ({(int)JobItemOutcome.Ingested}, {(int)JobItemOutcome.Deduplicated})
                     AND item."Reason" IS DISTINCT FROM {(int)JobItemReason.UnchangedSource}
-                    AND right(replace(item."FileName", {Path.DirectorySeparatorChar.ToString()}, '/'),
-                        length(request.member_path) + 1) COLLATE "C" = '/' || request.member_path
-                GROUP BY request.job_id, request.rom_id, request.member_path
-                HAVING min(item."SizeBytes") >= 0 AND min(item."SizeBytes") = max(item."SizeBytes")
-                """).ToArrayAsync(ct);
-
-            foreach (var row in rows)
-                measured.Add(new(row.JobId, row.RomId, row.MemberPath), row.SizeBytes);
+                """).AsAsyncEnumerable();
+            await foreach (var row in rows.WithCancellation(ct))
+                sizes.Observe(row.JobId, row.RomId, row.FileName, row.SizeBytes);
         }
-        return measured;
+        return sizes.Confirmed();
     }
 
-    private sealed record ArchiveOutcomeSize(Guid JobId, int RomId, string MemberPath, long SizeBytes);
+    private sealed record PriorArchiveOutcome(Guid JobId, int RomId, string FileName, long SizeBytes);
 
     private sealed record MemberRow(byte[] PathKey, int MemberCount, bool TrackingApplied, Guid JobId,
         int MemberIndex, string MemberPath, int RomId);

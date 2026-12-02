@@ -91,6 +91,40 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     }
 
     [Theory]
+    [InlineData(5_000)]
+    [InlineData(50_000)]
+    public async Task ReadArchiveOutcomeSizesStagedAsync_RepeatedRomPaths_ReadsThePriorPairOnlyOnce(int memberCount)
+    {
+        var commands = new CommandLog();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(commands)));
+        await SeedRomsAsync(db, 1);
+        var job = UploadJob.Create("repeated.zip", DateTimeOffset.UtcNow);
+        db.Add(UploadJobEntity.FromDomain(job));
+        await db.SaveChangesAsync();
+        string root = Path.Combine("original", "sub") + Path.DirectorySeparatorChar;
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO romd."JobItems"
+                ("Id", "JobId", "Kind", "FileName", "SizeBytes", "Outcome", "RomFileId", "MatchedTitleIdsJson", "CreatedAt")
+            SELECT gen_random_uuid(), {job.Id}, {(int)JobItemKind.Rom}, {root} || index || '.bin', index,
+                {(int)JobItemOutcome.Ingested}, 1, '[]', {DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}
+            FROM generate_series(1, {memberCount}) AS index
+            """);
+        var members = Enumerable.Range(1, memberCount).Select(index => new ImportSourceArchiveOutcome(job.Id, 1, $"sub/{index}.bin")).ToArray();
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+
+        var sizes = await new ImportSourceIndex(db).ReadArchiveOutcomeSizesStagedAsync(members, default);
+
+        output.WriteLine($"{memberCount} paths for one prior ROM: {timer.Elapsed.TotalMilliseconds:F1} ms");
+        sizes.Count.ShouldBe(memberCount);
+        for (int index = 0; index < members.Length; index++)
+            sizes[members[index]].ShouldBe(index + 1);
+        var query = commands.ArchiveReads.ShouldHaveSingleItem();
+        query.Parameters.Select(parameter => parameter.Value).OfType<Guid[]>().ShouldHaveSingleItem().ShouldBe([job.Id]);
+        query.Parameters.Select(parameter => parameter.Value).OfType<int[]>().ShouldHaveSingleItem().ShouldBe([1]);
+    }
+
+    [Theory]
     [InlineData("size")]
     [InlineData("mtime")]
     [InlineData("device")]
@@ -740,6 +774,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     private sealed class CommandLog : DbCommandInterceptor
     {
         public List<CapturedQuery> Lookups { get; } = [];
+        public List<CapturedQuery> ArchiveReads { get; } = [];
         public List<string> Writes { get; } = [];
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
@@ -747,6 +782,9 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         {
             if (command.CommandText.Contains("FROM romd.\"ImportSourceEntries\"", StringComparison.Ordinal))
                 Lookups.Add(new(command.CommandText, command.Parameters.Cast<NpgsqlParameter>()
+                    .Select(parameter => parameter.Clone()).ToArray()));
+            if (command.CommandText.Contains("JOIN romd.\"JobItems\" item", StringComparison.Ordinal))
+                ArchiveReads.Add(new(command.CommandText, command.Parameters.Cast<NpgsqlParameter>()
                     .Select(parameter => parameter.Clone()).ToArray()));
             if (command.CommandText.StartsWith("INSERT INTO romd.\"ImportSourceEntries\"", StringComparison.Ordinal))
                 Writes.Add(command.CommandText);

@@ -42,7 +42,7 @@ public sealed class JobCancellationStore(RomdDbContext context, IJobRepository j
             return null;
         // Per-file content commits take the same root lock. After acquiring it, the
         // journal contains every outcome that can survive this cancellation.
-        if (current is UploadJob { IsIngesting: true } upload)
+        if (current is UploadJob { CanReconcileRecordedOutcomes: true } upload)
         {
             var outcomes = await new JobItemRepository(context).GetOutcomesAsync(jobId, ct);
             _restoredUploadProgress = upload.TryRestoreRecordedIngestionProgress(outcomes);

@@ -83,7 +83,7 @@ public sealed class HangfireJobStateSyncFilter(
             if (job is UploadJobEntity uploadRow)
             {
                 var upload = uploadRow.ToDomain();
-                if (upload.IsIngesting)
+                if (upload.CanReconcileRecordedOutcomes)
                 {
                     var outcomes = dbContext.JobItems.Where(item => item.JobId == job.Id)
                         .OrderBy(item => item.CreatedAt).ThenBy(item => item.Id)
