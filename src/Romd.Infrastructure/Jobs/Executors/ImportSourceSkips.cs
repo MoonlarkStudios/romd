@@ -222,12 +222,6 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         if ((!allowUnidentified || !job.ArchiveOnly) && manifest.Entries.Any(entry =>
                 entry.Kind == ImportManifestEntryKind.Workspace || entry.Classification == FileType.Dat))
             return false;
-        foreach (var entry in manifest.UnchangedEntries())
-        {
-            ct.ThrowIfCancellationRequested();
-            if (entry.Identity is null || PathImportFiles.ReadCacheIdentity(manifest.SourcePathOf(entry), clock) != entry.Identity)
-                return false;
-        }
 
         var members = Members(manifest);
         if (members.Any(member => member.LooseBytes is null && member.ArchiveOutcome is null))
@@ -261,6 +255,15 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         await items.AddRangeStagedAsync(outcomes, ct);
         try
         {
+            await unitOfWork.FlushAsync(ct);
+            // The source can change while database work is in flight. A mismatch rolls back
+            // the staged receipts so copying can fall back to the current source bytes.
+            foreach (var entry in manifest.UnchangedEntries())
+            {
+                ct.ThrowIfCancellationRequested();
+                if (entry.Identity is null || PathImportFiles.ReadCacheIdentity(manifest.SourcePathOf(entry), clock) != entry.Identity)
+                    return false;
+            }
             await transaction.CommitAsync(ct);
         }
         catch (Exception error) when (error is not (OperationCanceledException or JobExecutionOwnershipLostException))
