@@ -463,19 +463,21 @@ public sealed partial class ProviderIdentityDatabaseTests
         SELECT romd.title_identity_try_lock_refresh() AS "Value"
         """).SingleAsync();
 
-    private static async Task RefreshStoredFingerprintsAsync(RomdDbContext db)
+    private static async Task RefreshStoredFingerprintsAsync(RomdDbContext db,
+        string policyVersion = ProviderIdentityPolicy.Version)
     {
         await using var transaction = await db.Database.BeginTransactionAsync();
         (await TryFingerprintRefreshAsync(db)).ShouldBeTrue();
-        await WriteStoredFingerprintsAsync(db);
+        await WriteStoredFingerprintsAsync(db, policyVersion);
         await transaction.CommitAsync();
     }
 
     // Recompute all rows in the fixture. The worker will claim and recompute bounded batches.
-    private static Task WriteStoredFingerprintsAsync(RomdDbContext db) => db.Database.ExecuteSqlAsync($"""
+    private static Task WriteStoredFingerprintsAsync(RomdDbContext db,
+        string policyVersion = ProviderIdentityPolicy.Version) => db.Database.ExecuteSqlAsync($"""
         UPDATE romd."TitleIdentityFingerprints" stored
-        SET "PolicyVersion" = {ProviderIdentityPolicy.Version}, "Fingerprint" = live."Fingerprint", "HasDatMatches" = live."HasDatMatches"
-        FROM romd.provider_identity_fingerprints_live(ARRAY(SELECT "Id" FROM romd."Titles"), {ProviderIdentityPolicy.Version}) live
+        SET "PolicyVersion" = {policyVersion}, "Fingerprint" = live."Fingerprint", "HasDatMatches" = live."HasDatMatches"
+        FROM romd.provider_identity_fingerprints_live(ARRAY(SELECT "Id" FROM romd."Titles"), {policyVersion}) live
         WHERE live."TitleId" = stored."TitleId";
         DELETE FROM romd."TitleIdentityFingerprintInvalidations"
         """);
