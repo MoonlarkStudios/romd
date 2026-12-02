@@ -430,7 +430,9 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             using var scope = _scopeFactory.CreateScope();
             var items = scope.ServiceProvider.GetRequiredService<IJobItemRepository>();
             var outcomes = await items.GetOutcomesAsync(job.Id, ct);
-            var records = ImportSourceIndexRecords.Create(job, manifest, outcomes, exactReads, freshArchiveRoots, ct);
+            var cdSources = roms.Where(rom => rom.CdSourceProof is not null).ToDictionary(
+                rom => ImportManifest.NormalizeRelativePath(rom.RelativePath), rom => rom.CdSourceProof!, StringComparer.Ordinal);
+            var records = ImportSourceIndexRecords.Create(job, manifest, outcomes, exactReads, freshArchiveRoots, ct, cdSources);
             if (records.Count > 0)
                 await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>().RecordAsync(job.Id, records, ct);
         }
@@ -568,15 +570,33 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             {
                 deferred = await _sourceSkips.RecordDeferredLooseOutcomesAsync(job, candidates, allowUnidentified, token);
             }, context.CheckpointAsync, ct);
-            if (deferred.Reused.Count > 0)
+        }
+        var cdCandidates = roms.Where(input => canReuseSources && input.DeferredCdSource is not null && !unsupportedArchives.Contains(input.Path))
+            .Select(input => new ImportSourceSkips.DeferredCd(
+                input.Path, input.RelativePath, input.Source!.Staged, input.DeferredCdSource!)).ToArray();
+        var deferredCds = new ImportSourceSkips.DeferredCdOutcomes([]);
+        if (cdCandidates.Length > 0)
+        {
+            await WithHeartbeatAsync(async token =>
             {
-                foreach (var outcome in deferred.Reused)
-                    job.RecordRomResult(RomIngestOutcome.Deduplicated, outcome.CreatedAt);
-                context.ReportUploadProgress();
-                var reusedPaths = deferred.Reused.Select(outcome => outcome.FileName).ToHashSet(StringComparer.Ordinal);
-                roms.RemoveAll(input => reusedPaths.Contains(input.RelativePath));
-                reuseDescriptors = true;
-            }
+                deferredCds = await _sourceSkips.RecordDeferredCdOutcomesAsync(job, cdCandidates, token);
+            }, context.CheckpointAsync, ct);
+        }
+        if (deferred.Reused.Count > 0 || deferredCds.Reused.Count > 0)
+        {
+            var reused = deferred.Reused.Concat(deferredCds.Reused);
+            foreach (var outcome in reused)
+                job.RecordRomResult(RomIngestOutcome.Deduplicated, outcome.CreatedAt);
+            context.ReportUploadProgress();
+            var reusedPaths = reused.Select(outcome => outcome.FileName).ToHashSet(StringComparer.Ordinal);
+            roms.RemoveAll(input => reusedPaths.Contains(input.RelativePath));
+            reuseDescriptors |= deferred.Reused.Count > 0;
+        }
+        if (deferredCds.Busy)
+        {
+            context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)),
+                "An unchanged CD source is waiting for its retained catalog or media evidence.");
+            return [];
         }
 
         using var semaphore = new SemaphoreSlim(maxParallelRoms);
@@ -611,6 +631,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                     Interlocked.CompareExchange(ref publicationRetry, reason, null);
                     return;
                 }
+                rom.CdSourceProof = result.CdSource;
 
                 await progressGate.WaitAsync(CancellationToken.None);
                 try
@@ -769,7 +790,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             yield return new IngestInput(manifest.SourcePathOf(entry),
                 entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar),
                 new SourceFileFence(root, identity) { StagedRoot = manifest.StagedRoot },
-                classification, entry.DeferredRomId, entry.DeferredPriorJobId);
+                classification, entry.DeferredRomId, entry.DeferredPriorJobId, entry.DeferredCdSource);
         }
     }
 
@@ -826,5 +847,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
     /// </summary>
     private sealed record IngestInput(
         string Path, string RelativePath, SourceFileFence? Source, FileType? StagedClassification = null,
-        int? DeferredRomId = null, Guid? DeferredPriorJobId = null);
+        int? DeferredRomId = null, Guid? DeferredPriorJobId = null, ImportSourceCd? DeferredCdSource = null)
+    {
+        public ImportSourceCd? CdSourceProof { get; set; }
+    }
 }

@@ -57,10 +57,11 @@ internal static class CatalogCdLayoutRead
     }
     internal static async Task LockScopeAsync(RomdDbContext db, int catalogFileId, CancellationToken ct)
     {
+        // Publication and withdrawal both hold the exclusive topology fence. The immutable binding
+        // row needs no additional lock, which would require UPDATE permission the worker lacks.
         await CatalogTopologyFence.AcquireAsync(db, ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             SELECT 1 FROM romd."CatalogReleases" WHERE "Id" IN (SELECT "CatalogReleaseId" FROM romd."CatalogCdLayoutBindings" WHERE "CatalogFileId"={catalogFileId}) FOR NO KEY UPDATE;
-            SELECT 1 FROM romd."CatalogCdLayoutBindings" WHERE "CatalogFileId"={catalogFileId} FOR NO KEY UPDATE;
             """, ct);
     }
     internal static Task<int[]> RomIdsAsync(RomdDbContext db, int catalogFileId, CancellationToken ct) => db.Database.SqlQuery<int>($"""

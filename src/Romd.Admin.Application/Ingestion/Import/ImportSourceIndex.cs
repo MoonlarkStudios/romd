@@ -82,6 +82,19 @@ public sealed record ImportSourceMember(string MemberPath, int RomId)
     public static ImportSourceMember LooseFile(int romId) => new(string.Empty, romId);
 }
 
+/// <summary>The exact retained CD CHD and the catalog requirement it satisfied at intake.</summary>
+public sealed record ImportSourceCdProof(int RepresentationId, int CatalogFileId, int TitleId, IReadOnlyList<string> PlatformKeys);
+
+/// <summary>A loose CD CHD produces one outcome and several logical BIN owners.</summary>
+public sealed record ImportSourceCd(ImportSourceCdProof Proof, IReadOnlyList<ImportSourceMember> Members);
+
+public enum ImportSourceCdReuse
+{
+    Missing,
+    Busy,
+    Reusable
+}
+
 /// <summary>
 ///     A source file whose every member in <paramref name="Members" /> is an ingested or deduplicated ROM.
 ///     <paramref name="RelativePath" /> is the path the import manifest stores, kept for operators reading
@@ -93,13 +106,23 @@ public sealed record ImportSourceRecord(
 {
     /// <summary>Confirmed title coverage from ordinary intake of the loose source.</summary>
     public IReadOnlyList<int>? TrackingTitleIds { get; init; }
+    public ImportSourceCdProof? CdProof { get; init; }
 }
 
 /// <summary>
 ///     What the index holds for an unchanged source file: its members in ordinal path order, and the import
 ///     that recorded them or proved tracking for an exact loose source.
 /// </summary>
-public sealed record ImportSourceMatch(IReadOnlyList<ImportSourceMember> Members, bool TrackingApplied, Guid JobId);
+public sealed record ImportSourceMatch(IReadOnlyList<ImportSourceMember> Members, bool TrackingApplied, Guid JobId)
+{
+    public ImportSourceCdProof? CdProof { get; init; }
+}
+
+/// <summary>Worker-only validation of a compound source inside the caller's outcome transaction.</summary>
+public interface IImportSourceCdReader
+{
+    Task<ImportSourceCdReuse> LockCurrentBindingStagedAsync(ImportSourceCd source, CancellationToken ct);
+}
 
 /// <summary>A previously ingested archive member, named relative to its original extraction root.</summary>
 public sealed record ImportSourceArchiveOutcome(Guid JobId, int RomId, string MemberPath);

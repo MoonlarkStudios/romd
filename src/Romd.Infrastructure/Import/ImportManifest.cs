@@ -58,6 +58,10 @@ public sealed record ImportManifestEntry(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? DeferredPriorJobId { get; init; }
 
+    /// <summary>A loose CD CHD to revalidate as one compound source after the DAT phase.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImportSourceCd? DeferredCdSource { get; init; }
+
     /// <summary>
     ///     Where ingestion reads this entry. A version 2 entry has no kind and deserializes as
     ///     <see cref="ImportManifestEntryKind.Workspace" />, the copy every version 2 import made.

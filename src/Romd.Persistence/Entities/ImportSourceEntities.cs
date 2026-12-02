@@ -32,6 +32,9 @@ internal sealed class ImportSourceEntryEntity
     /// <summary>Titles covered by ordinary intake of this exact loose source. Null means unproven.</summary>
     public int[]? TrackingTitleIds { get; set; }
 
+    /// <summary>Retained representation and catalog proof for a compound loose CD source.</summary>
+    public string? CdProof { get; set; }
+
     public Guid JobId { get; set; }
 
     internal static void Configure(EntityTypeBuilder<ImportSourceEntryEntity> builder)
@@ -40,12 +43,13 @@ internal sealed class ImportSourceEntryEntity
             table.HasCheckConstraint("CK_ImportSourceEntries_MemberCount", "\"MemberCount\" > 0"));
         builder.HasKey(row => row.PathKey);
         builder.Property(row => row.PathKey).ValueGeneratedNever();
+        builder.Property(row => row.CdProof).HasColumnType("jsonb");
     }
 }
 
 /// <summary>
 ///     The ROM one member of a source file produced. <see cref="MemberPath" /> is empty for a loose file and
-///     names the extracted file for an archive. <see cref="MemberIndex" /> is the member's position among the
+///     names the extracted file for an archive or a logical BIN for a loose CD CHD. <see cref="MemberIndex" /> is the member's position among the
 ///     source's members in ordinal path order; it keys the row because a member path can be longer than a
 ///     b-tree entry allows. The row has no reference to <c>Files</c>, so stored content is retained as before.
 /// </summary>

@@ -1,3 +1,4 @@
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Source.Rom;
 
 namespace Romd.Admin.Application.Source.Rom;
@@ -36,5 +37,6 @@ public abstract class RomIngestResult
         }
         public RomRepresentationFacts Archive { get; }
         public RomRepresentationFacts? OriginalCue { get; }
+        public ImportSourceCd? SourceProof { get; init; }
     }
 }

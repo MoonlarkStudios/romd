@@ -163,7 +163,7 @@ public sealed class PathImportStaging(
                 if (!matches.TryGetValue(file.AbsolutePath, out var match) || !job.ArchiveOnly && !match.TrackingApplied)
                     continue;
                 bool archive = PathImportFiles.CopiesIntoWorkspace(file, move: false, archives);
-                if (CanSkipMembers(match.Members, archive))
+                if (match.CdProof is not null ? !archive : CanSkipMembers(match.Members, archive))
                     cached.Add(file.AbsolutePath, new(identities[file.AbsolutePath], match));
             }
             return cached;

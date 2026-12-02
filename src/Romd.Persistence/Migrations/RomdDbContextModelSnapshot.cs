@@ -2238,6 +2238,9 @@ namespace Romd.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("bytea");
 
+                    b.Property<string>("CdProof")
+                        .HasColumnType("jsonb");
+
                     b.Property<long>("ChangeTimeNanoseconds")
                         .HasColumnType("bigint");
 

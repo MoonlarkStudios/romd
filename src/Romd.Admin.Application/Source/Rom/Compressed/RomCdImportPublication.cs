@@ -1,6 +1,7 @@
 using ErrorOr;
 using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Realtime;
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Source.Rom.Reconciliation;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Admin.Application.Titles;
@@ -91,7 +92,17 @@ public sealed class RomCdImportPublication(RomCdArchivePublisher publisher, IRom
         await outbox.EnqueueAsync(AdminRealtimeEventTypes.CoverageStatsChanged, ct);
         await outbox.EnqueueAsync(AdminRealtimeEventTypes.HealthStatsChanged, ct);
         var receipt = new RomIngestResult.CdArchive(retained.Archive, retained.OriginalCue)
-        { IsNew = scope.HasNewLogicalOwners, MatchedTitleIds = [plan.Binding.TitleId], PlatformId = plan.Binding.PlatformId };
+        {
+            IsNew = scope.HasNewLogicalOwners,
+            MatchedTitleIds = [plan.Binding.TitleId],
+            PlatformId = plan.Binding.PlatformId,
+            // The publication gate can also retain an equivalent CHD with different compressed bytes.
+            SourceProof = intent.UploadItem is not null && !intent.TrackedOnly
+                ? new ImportSourceCd(new(retained.Archive.Id, plan.Binding.Cue.CatalogFileId, plan.Binding.TitleId,
+                        recipes.PlatformsFor(plan.Source.Inspection.Boot)),
+                    scope.BinRomIds.Select(bin => new ImportSourceMember(bin.Key, bin.Value)).ToArray())
+                : null
+        };
         var outcome = intent.UploadItem is { } item ? JobItem.ForRom(item.JobId, item.RelativePath, plan.Source.Artifact.FileSize,
             receipt.IsNew ? RomIngestOutcome.Ingested : RomIngestOutcome.Deduplicated, romFileId: null, [plan.Binding.TitleId],
             plan.Binding.PlatformId, null, createdAt: clock.GetUtcNow(), archiveOnly) : null;

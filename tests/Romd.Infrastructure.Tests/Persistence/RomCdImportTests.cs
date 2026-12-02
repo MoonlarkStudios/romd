@@ -236,12 +236,19 @@ public sealed class RomCdImportTests : IAsyncLifetime
         var services = Services(db, Cas(), temp, false, new AdminRealtimeOutbox(db, TimeProvider.System), new RomCdCueGenerator(temp));
         var one = (await services.Ingestor.IngestAsync(first.Prepared, Intent(true, null), default)).Value;
         var binding = await BindingAsync(db);
-        var two = (await services.Ingestor.IngestAsync(incoming.Prepared, Intent(true, null), default)).Value;
+        var claim = await ClaimAsync(db);
+        using var fence = JobExecutionFenceScope.Enter(claim.Job.Id, claim.FenceToken, TimeProvider.System);
+        var two = (await services.Ingestor.IngestAsync(incoming.Prepared, Intent(true, new(claim.Job.Id, "disc.chd")), default)).Value;
 
         two.IsNew.ShouldBeFalse();
         two.Archive.Id.ShouldBe(one.Archive.Id);
         two.Archive.ArtifactSha256.ShouldBe(first.Prepared.Artifact.FileSha256);
         two.Archive.ArtifactSha256.ShouldNotBe(incoming.Prepared.Artifact.FileSha256);
+        var reuse = two.SourceProof.ShouldNotBeNull();
+        reuse.Proof.RepresentationId.ShouldBe(one.Archive.Id);
+        reuse.Proof.TitleId.ShouldBe(1);
+        var originalOwner = one.Archive.Outputs.ShouldHaveSingleItem().RomId.ShouldNotBeNull();
+        reuse.Members.ShouldHaveSingleItem().RomId.ShouldBe(originalOwner);
         two.Archive.Verifications.Select(proof => proof.Id).ShouldBe([first.Prepared.Inspection.Id]);
         (await BindingAsync(db)).ShouldBe(binding);
         (await db.Files.CountAsync()).ShouldBe(2);

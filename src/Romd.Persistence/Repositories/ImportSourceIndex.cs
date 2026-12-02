@@ -41,17 +41,17 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             // when several large archives from different prior jobs are submitted together.
             var rows = await db.Database.SqlQuery<MemberRow>($"""
                 WITH matched AS MATERIALIZED (
-                    SELECT entry."PathKey", entry."MemberCount", entry."TrackingApplied", entry."JobId"
+                    SELECT entry."PathKey", entry."MemberCount", entry."TrackingApplied", entry."JobId", entry."CdProof"
                     FROM unnest({keys}, {sizes}, {writes}, {devices}, {inodes}, {changes}) AS probe(path, size, mtime, device, inode, ctime)
                     CROSS JOIN LATERAL (
-                        SELECT e."PathKey", e."MemberCount", e."TrackingApplied", e."JobId"
+                        SELECT e."PathKey", e."MemberCount", e."TrackingApplied", e."JobId", e."CdProof"
                         FROM romd."ImportSourceEntries" AS e
                         WHERE e."PathKey" = probe.path AND e."SizeBytes" = probe.size AND e."LastWriteTicks" = probe.mtime
                             AND e."Device" = probe.device AND e."Inode" = probe.inode AND e."ChangeTimeNanoseconds" = probe.ctime
                         OFFSET 0
                     ) AS entry
                 )
-                SELECT entry."PathKey", entry."MemberCount", entry."TrackingApplied", entry."JobId",
+                SELECT entry."PathKey", entry."MemberCount", entry."TrackingApplied", entry."JobId", entry."CdProof"::text AS "CdProof",
                     member."MemberIndex", member."MemberPath", member."RomId"
                 FROM matched AS entry
                 CROSS JOIN LATERAL (
@@ -72,7 +72,10 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                 if (entries.TryGetValue(key, out var indexed)
                     // A deleted ROM takes its rows with it, so fewer rows than the count means a recorded ROM is gone.
                     && indexed.Members.Length == indexed.Entry.MemberCount)
-                    matches.Add(source.AbsolutePath, new(indexed.Members, indexed.Entry.TrackingApplied, indexed.Entry.JobId));
+                    matches.Add(source.AbsolutePath, new(indexed.Members, indexed.Entry.TrackingApplied, indexed.Entry.JobId)
+                    {
+                        CdProof = indexed.Entry.CdProof is { } proof ? JsonSerializer.Deserialize<ImportSourceCdProof>(proof) : null
+                    });
             }
         }
 
@@ -228,7 +231,7 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
     private sealed record TrackingCoverageRow(byte[] PathKey, int[] TitleIds);
 
     private sealed record MemberRow(byte[] PathKey, int MemberCount, bool TrackingApplied, Guid JobId,
-        int MemberIndex, string MemberPath, int RomId);
+        string? CdProof, int MemberIndex, string MemberPath, int RomId);
 
     private sealed record LockedRomRow(int Id, byte[] Sha1);
 
@@ -258,6 +261,7 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             var tracking = batch.Select(source => source.Source.TrackingApplied).ToArray();
             var coverage = batch.Select(source => source.Source.TrackingApplied &&
                     source.Members is [{ MemberPath.Length: 0 }] ? CoverageJson(source.Source.TrackingTitleIds) : null).ToArray();
+            var cdProofs = batch.Select(source => source.Source.CdProof is { } proof ? JsonSerializer.Serialize(proof) : null).ToArray();
             var memberKeys = members.Select(member => member.Key.ToArray()).ToArray();
             var memberIndexes = members.Select(member => member.Index).ToArray();
             var memberPaths = members.Select(member => member.Member.MemberPath).ToArray();
@@ -270,27 +274,29 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             // import's rows and replace them.
             var previous = await db.Database.SqlQuery<PreviousSource>($"""
                 INSERT INTO romd."ImportSourceEntries" ("PathKey", "RelativePath", "SizeBytes", "LastWriteTicks", "Device", "Inode",
-                    "ChangeTimeNanoseconds", "MemberCount", "TrackingApplied", "JobId", "TrackingTitleIds")
+                    "ChangeTimeNanoseconds", "MemberCount", "TrackingApplied", "JobId", "TrackingTitleIds", "CdProof")
                 SELECT path_key, relative_path, size_bytes, last_write_ticks, device, inode, change_time, member_count,
                     tracking_applied, {jobId},
                     CASE WHEN covered IS NOT NULL THEN
-                        ARRAY(SELECT value::integer FROM jsonb_array_elements_text(covered::jsonb) AS title(value)) END
+                        ARRAY(SELECT value::integer FROM jsonb_array_elements_text(covered::jsonb) AS title(value)) END,
+                    cd_proof::jsonb
                 FROM unnest({keys}, {relativePaths}, {sizes}, {lastWrites}, {devices}, {inodes}, {changeTimes},
-                    {memberCounts}, {tracking}, {coverage})
+                    {memberCounts}, {tracking}, {coverage}, {cdProofs})
                     AS source(path_key, relative_path, size_bytes, last_write_ticks, device, inode, change_time,
-                        member_count, tracking_applied, covered)
+                        member_count, tracking_applied, covered, cd_proof)
                 ORDER BY path_key
                 ON CONFLICT ("PathKey") DO UPDATE SET
                     "RelativePath" = EXCLUDED."RelativePath", "SizeBytes" = EXCLUDED."SizeBytes",
                     "LastWriteTicks" = EXCLUDED."LastWriteTicks", "Device" = EXCLUDED."Device", "Inode" = EXCLUDED."Inode",
                     "ChangeTimeNanoseconds" = EXCLUDED."ChangeTimeNanoseconds", "MemberCount" = EXCLUDED."MemberCount",
                     "TrackingApplied" = EXCLUDED."TrackingApplied", "JobId" = EXCLUDED."JobId",
-                    "TrackingTitleIds" = EXCLUDED."TrackingTitleIds"
+                    "TrackingTitleIds" = EXCLUDED."TrackingTitleIds", "CdProof" = EXCLUDED."CdProof"
                 RETURNING new."PathKey", COALESCE(old."MemberCount", 0) AS "MemberCount",
                     old."TrackingApplied" IS TRUE AND (NOT new."TrackingApplied" OR
                         new."TrackingTitleIds" IS NOT NULL OR old."TrackingTitleIds" IS NOT NULL)
                         AND (old."SizeBytes", old."LastWriteTicks", old."Device", old."Inode", old."ChangeTimeNanoseconds", old."MemberCount")
                           = (new."SizeBytes", new."LastWriteTicks", new."Device", new."Inode", new."ChangeTimeNanoseconds", new."MemberCount")
+                        AND old."CdProof" IS NOT DISTINCT FROM new."CdProof"
                         AS "CanCarryTracking", old."JobId" AS "PriorJobId", old."TrackingTitleIds" AS "PriorTrackingTitleIds"
                 """).ToArrayAsync(ct);
             if (batch.Length > 1 && previous.Sum(source => (long)source.MemberCount) + members.LongLength > MaxMembersPerBatch)
@@ -412,6 +418,10 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             throw new ArgumentException($"The import source '{source.RelativePath}' produced no ROM.", nameof(source));
         if (members.Zip(members.Skip(1)).Any(pair => pair.First.MemberPath == pair.Second.MemberPath))
             throw new ArgumentException($"The import source '{source.RelativePath}' names one member twice.", nameof(source));
+        if (source.CdProof is { } cd && (cd.RepresentationId <= 0 || cd.CatalogFileId <= 0 || cd.TitleId <= 0 ||
+            cd.PlatformKeys.Count is < 1 or > 32 || members.Length > 99 ||
+            members.Any(member => member.MemberPath.Length == 0 || member.RomId <= 0)))
+            throw new ArgumentException($"The import source '{source.RelativePath}' has invalid CD proof.", nameof(source));
         return members;
     }
 

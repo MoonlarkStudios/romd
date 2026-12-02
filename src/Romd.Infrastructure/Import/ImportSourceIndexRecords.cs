@@ -8,7 +8,7 @@ internal static class ImportSourceIndexRecords
 {
     internal static IReadOnlyList<ImportSourceRecord> Create(UploadJob job, ImportManifest manifest,
         IReadOnlyList<JobItem> outcomes, IReadOnlySet<string> exactReads, IReadOnlyDictionary<string, string>? freshArchiveRoots,
-        CancellationToken ct)
+        CancellationToken ct, IReadOnlyDictionary<string, ImportSourceCd>? cdSources = null)
     {
         if (!manifest.ShouldIndex(job))
             return [];
@@ -16,6 +16,9 @@ internal static class ImportSourceIndexRecords
         var successes = outcomes.Where(item => item is
         { Kind: JobItemKind.Rom, Outcome: JobItemOutcome.Ingested or JobItemOutcome.Deduplicated, RomFileId: > 0 })
             .ToDictionary(item => ImportManifest.NormalizeRelativePath(item.FileName), StringComparer.Ordinal);
+        var cdOutcomes = cdSources is { Count: > 0 } ? outcomes.Where(item => item is
+            { Kind: JobItemKind.Rom, Outcome: JobItemOutcome.Ingested or JobItemOutcome.Deduplicated, RomFileId: null, Reason: null })
+            .ToDictionary(item => ImportManifest.NormalizeRelativePath(item.FileName), StringComparer.Ordinal) : null;
         bool trackingApplied = !job.ArchiveOnly && !job.TrackedOnly;
         var records = new List<ImportSourceRecord>();
         foreach (var entry in manifest.Entries)
@@ -23,6 +26,17 @@ internal static class ImportSourceIndexRecords
             ct.ThrowIfCancellationRequested();
             if (entry.SourceFingerprint() is not { } fingerprint)
                 continue;
+            if (entry.Kind == ImportManifestEntryKind.Source && exactReads.Contains(entry.WorkspaceRelativePath) &&
+                cdSources?.GetValueOrDefault(entry.WorkspaceRelativePath) is { } cd &&
+                cdOutcomes?.GetValueOrDefault(entry.WorkspaceRelativePath) is { } outcome &&
+                outcome.SizeBytes == entry.SizeBytes && outcome.MatchedTitleIds is [int title] && title == cd.Proof.TitleId)
+            {
+                records.Add(new(manifest.SourcePathOf(entry), entry.SourceRelativePath, fingerprint, cd.Members, trackingApplied)
+                {
+                    CdProof = cd.Proof
+                });
+                continue;
+            }
             var members = entry.Kind switch
             {
                 ImportManifestEntryKind.Source => LooseMembers(entry.WorkspaceRelativePath, exactReads, successes),

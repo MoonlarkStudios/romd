@@ -31,7 +31,8 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
         Boundary(TransactionBoundaryKind.WorkerProtocol,
             "Copy-mode skipping journals retained ROM outcomes while holding their row locks and the upload execution fence in one transaction. Loose fallback outcomes use the same boundary after this job's DAT phase.",
             Site("src/Romd.Infrastructure/Jobs/Executors/ImportSourceSkips.cs", "ImportSourceSkips", "TryRecordUnchangedOutcomesAsync", "BeginTransactionAsync"),
-            Site("src/Romd.Infrastructure/Jobs/Executors/ImportSourceSkips.cs", "ImportSourceSkips", "RecordDeferredLooseOutcomesAsync", "BeginTransactionAsync"))
+            Site("src/Romd.Infrastructure/Jobs/Executors/ImportSourceSkips.cs", "ImportSourceSkips", "RecordDeferredLooseOutcomesAsync", "BeginTransactionAsync"),
+            Site("src/Romd.Infrastructure/Jobs/Executors/ImportSourceSkips.cs", "ImportSourceSkips", "RecordDeferredCdOutcomesAsync", "BeginTransactionAsync"))
     ];
 
     [Fact]

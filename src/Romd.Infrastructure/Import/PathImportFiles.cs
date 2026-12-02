@@ -242,7 +242,7 @@ internal static class PathImportFiles
             if (beforeCopy is not null)
                 await beforeCopy(file, ct);
             var unchanged = skipped?.GetValueOrDefault(file.AbsolutePath);
-            if (!deferLooseMatches && unchanged is not null &&
+            if (!deferLooseMatches && unchanged is { Match.CdProof: null } &&
                 ReadCacheIdentity(file.AbsolutePath, clock) == unchanged.Identity)
             {
                 if (copies.Find(workspacePath) is not null)
@@ -265,10 +265,14 @@ internal static class PathImportFiles
                 if (await ReadInPlaceAsync(plan, file, classifier, fileSystem, recordIssue, clock, beforeSourceOpen,
                         recordSourceIdentity, ct) is { } source)
                 {
-                    if (deferLooseMatches && source.Classification == FileType.Rom && source.StableSourceIdentity &&
-                        unchanged is not null && unchanged.Match.Members is [{ MemberPath.Length: 0, RomId: > 0 } member] &&
-                        source.Identity == unchanged.Identity)
-                        source = source with { DeferredRomId = member.RomId, DeferredPriorJobId = unchanged.Match.JobId };
+                    if (source.Classification == FileType.Rom && source.StableSourceIdentity &&
+                        unchanged is not null && source.Identity == unchanged.Identity)
+                    {
+                        if (unchanged.Match.CdProof is { } cdProof)
+                            source = source with { DeferredCdSource = new(cdProof, unchanged.Match.Members) };
+                        else if (deferLooseMatches && unchanged.Match.Members is [{ MemberPath.Length: 0, RomId: > 0 } member])
+                            source = source with { DeferredRomId = member.RomId, DeferredPriorJobId = unchanged.Match.JobId };
+                    }
                     copied.Add(source);
                 }
                 continue;
