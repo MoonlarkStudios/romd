@@ -89,24 +89,38 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
 
         long priorDemand = await ReadDemandAsync();
+        string unrelatedPath = Path.Combine(directory, "unrelated.sfc");
+        JobItemEntity? unrelatedAtDeferral = null;
         Guid rerunId;
         if (identity is not null)
         {
-            // A busy cache proof must defer without publishing tracking or an ordinary outcome.
+            // The busy CD leaves no outcome while another loose ROM can complete.
+            await File.WriteAllBytesAsync(unrelatedPath, new byte[] { 0x96, 0x52, 0x27, 0xfa });
             await using var blockingScope = fixture.Services.CreateAsyncScope();
             var blocker = blockingScope.ServiceProvider.GetRequiredService<RomdDbContext>();
             await using var transaction = await blocker.Database.BeginTransactionAsync();
             await CatalogTopologyFence.AcquireAsync(blocker, default);
-            rerunId = await AcceptAsync(rescan: false);
+            rerunId = await AcceptAsync(rescan: false, allowUnidentified: true);
             var retryAt = await ReadDeferralAsync(rerunId);
             (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
-            (await db.JobItems.AnyAsync(row => row.JobId == rerunId)).ShouldBeFalse();
+            unrelatedAtDeferral = (await db.JobItems.Where(row => row.JobId == rerunId).ToListAsync()).ShouldHaveSingleItem();
+            unrelatedAtDeferral.FileName.ShouldBe("unrelated.sfc");
+            unrelatedAtDeferral.Outcome.ShouldBe((int)JobItemOutcome.Ingested);
+            unrelatedAtDeferral.RomFileId.ShouldNotBeNull();
+            unrelatedAtDeferral.Reason.ShouldBe(JobItemReason.KeptWithoutMatch);
             await transaction.CommitAsync();
             fixture.AdvancePast(retryAt);
         }
         else
             rerunId = await AcceptAsync(rescan: false);
         var rerun = await ReadCompletedAsync(rerunId);
+        if (unrelatedAtDeferral is not null)
+        {
+            var unrelated = await db.JobItems.SingleAsync(row => row.JobId == rerunId && row.FileName == "unrelated.sfc");
+            unrelated.Id.ShouldBe(unrelatedAtDeferral.Id);
+            unrelated.Outcome.ShouldBe((int)JobItemOutcome.Ingested);
+            File.Delete(unrelatedPath);
+        }
         bool trackedAfterRerun = await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId);
         long rerunDemand = await ReadDemandAsync();
         var rescan = await ImportAsync(rescan: true);
@@ -154,13 +168,13 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         async Task<JobItemEntity> ImportAsync(bool rescan, bool archiveOnly = false, Guid? requestId = null)
             => await ReadCompletedAsync(await AcceptAsync(rescan, archiveOnly, requestId));
 
-        async Task<Guid> AcceptAsync(bool rescan, bool archiveOnly = false, Guid? requestId = null)
+        async Task<Guid> AcceptAsync(bool rescan, bool archiveOnly = false, Guid? requestId = null, bool allowUnidentified = false)
         {
             using var response = await client.PostAsJsonAsync("/api/upload/from-path", new
             {
                 path = directory,
                 systemKey = "psx",
-                allowUnidentified = false,
+                allowUnidentified,
                 rescan,
                 archiveOnly,
                 requestId
@@ -175,7 +189,7 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             await TestHelpers.WaitForJobCompletionAsync(client, jobId.ToString());
             var job = await db.Set<UploadJobEntity>().SingleAsync(row => row.Id == jobId);
             job.Phase.ShouldBe("Completed", string.Join(", ", job.GetErrors()));
-            return await db.JobItems.SingleAsync(row => row.JobId == jobId);
+            return await db.JobItems.SingleAsync(row => row.JobId == jobId && row.FileName == "disc.bin");
         }
     }
 }

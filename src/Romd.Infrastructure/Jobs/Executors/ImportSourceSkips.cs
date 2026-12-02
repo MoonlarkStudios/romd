@@ -29,7 +29,7 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         IReadOnlyList<JobItem> Reused, IReadOnlyDictionary<string, RetainedRomTrackingEvidence>? PriorTracking = null);
 
     internal sealed record DeferredCd(string SourcePath, string JournalPath, SourceFileIdentity Identity, ImportSourceCd Source);
-    internal sealed record DeferredCdOutcomes(IReadOnlyList<JobItem> Reused, bool Busy = false);
+    internal sealed record DeferredCdOutcomes(IReadOnlyList<JobItem> Reused, IReadOnlyList<string> BusyPaths);
 
     private sealed record DeferredAdmission(
         IEnumerable<DeferredMember> Reusable, IReadOnlyDictionary<string, RetainedRomTrackingEvidence>? PriorTracking = null);
@@ -128,6 +128,7 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
             throw new InvalidOperationException("Deferred CD source outcomes require the ROM ingestion phase.");
 
         var outcomes = new List<JobItem>();
+        var busyPaths = new List<string>();
         foreach (var candidate in candidates)
         {
             ct.ThrowIfCancellationRequested();
@@ -139,7 +140,10 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
             var index = scope.ServiceProvider.GetRequiredService<IImportSourceCdReader>();
             var reuse = await index.LockCurrentBindingStagedAsync(candidate.Source, ct);
             if (reuse == ImportSourceCdReuse.Busy)
-                return new(outcomes, Busy: true);
+            {
+                busyPaths.Add(candidate.JournalPath);
+                continue;
+            }
             if (reuse != ImportSourceCdReuse.Reusable)
                 continue;
             var outcome = JobItem.ForRom(job.Id, candidate.JournalPath, candidate.Identity.SizeBytes,
@@ -159,7 +163,7 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
             }
             outcomes.Add(outcome);
         }
-        return new(outcomes);
+        return new(outcomes, busyPaths);
 
         bool StillMatches(DeferredCd candidate) =>
             PathImportFiles.ReadCacheIdentity(candidate.SourcePath, clock) == candidate.Identity;

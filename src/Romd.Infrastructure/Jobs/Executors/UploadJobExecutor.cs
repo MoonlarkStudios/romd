@@ -603,7 +603,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         var cdCandidates = roms.Where(input => canReuseSources && input.DeferredCdSource is not null && !unsupportedArchives.Contains(input.Path))
             .Select(input => new ImportSourceSkips.DeferredCd(
                 input.Path, input.RelativePath, input.Source!.Staged, input.DeferredCdSource!)).ToArray();
-        var deferredCds = new ImportSourceSkips.DeferredCdOutcomes([]);
+        var deferredCds = new ImportSourceSkips.DeferredCdOutcomes([], []);
         if (cdCandidates.Length > 0)
         {
             await WithHeartbeatAsync(async token =>
@@ -611,21 +611,18 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 deferredCds = await _sourceSkips.RecordDeferredCdOutcomesAsync(job, cdCandidates, token);
             }, context.CheckpointAsync, ct);
         }
-        if (deferred.Reused.Count > 0 || deferredCds.Reused.Count > 0)
+        bool hasReusedOutcomes = deferred.Reused.Count > 0 || deferredCds.Reused.Count > 0;
+        if (hasReusedOutcomes || deferredCds.BusyPaths.Count > 0)
         {
             var reused = deferred.Reused.Concat(deferredCds.Reused);
             foreach (var outcome in reused)
                 job.RecordRomResult(RomIngestOutcome.Deduplicated, outcome.CreatedAt);
-            context.ReportUploadProgress();
-            var reusedPaths = reused.Select(outcome => outcome.FileName).ToHashSet(StringComparer.Ordinal);
-            roms.RemoveAll(input => reusedPaths.Contains(input.RelativePath));
+            if (hasReusedOutcomes)
+                context.ReportUploadProgress();
+            var excludedPaths = reused.Select(outcome => outcome.FileName).Concat(deferredCds.BusyPaths)
+                .ToHashSet(StringComparer.Ordinal);
+            roms.RemoveAll(input => excludedPaths.Contains(input.RelativePath));
             reuseDescriptors |= deferred.Reused.Count > 0;
-        }
-        if (deferredCds.Busy)
-        {
-            context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)),
-                "An unchanged CD source is waiting for its retained catalog or media evidence.");
-            return [];
         }
 
         using var semaphore = new SemaphoreSlim(maxParallelRoms);
@@ -713,6 +710,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         ct.ThrowIfCancellationRequested();
         if (retryFailure is not null)
             ExceptionDispatchInfo.Capture(retryFailure).Throw();
+        if (deferredCds.BusyPaths.Count > 0)
+            publicationRetry ??= "An unchanged CD source is waiting for its retained catalog or media evidence.";
         if (publicationRetry is not null)
             context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)), publicationRetry);
         return matchedPlatformIds;
