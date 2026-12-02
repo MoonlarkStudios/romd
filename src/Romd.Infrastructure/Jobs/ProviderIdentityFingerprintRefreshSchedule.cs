@@ -6,7 +6,7 @@ using Romd.Persistence.Repositories;
 
 namespace Romd.Infrastructure.Jobs;
 
-/// <summary>Records a durable refresh pass when the cache has work for the worker.</summary>
+/// <summary>Schedules work for stale fingerprints and rearms aged unclaimed deliveries.</summary>
 public sealed class ProviderIdentityFingerprintRefreshSchedule(
     IProviderIdentityFingerprintRefreshStore store,
     ProviderIdentityFingerprintRefreshJobRepository jobs,
@@ -22,7 +22,7 @@ public sealed class ProviderIdentityFingerprintRefreshSchedule(
         if (backlog.StaleTitles > 0 || backlog.HasOrphanedInvalidations)
         {
             var accepted = await unitOfWork.ExecuteInTransactionAsync<bool>(
-                async token => await jobs.StageIfIdleAsync(token), logger, ct);
+                async token => await jobs.StageOrRearmAsync(token), logger, ct);
             scheduled = accepted.Value;
         }
 
