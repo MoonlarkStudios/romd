@@ -107,6 +107,12 @@ public sealed class UploadJob : CancellableJob
 
     public bool IsIngesting => PhaseEnum is UploadPhase.IngestingDats or UploadPhase.IngestingRoms;
 
+    /// <summary>Whether closing this job needs to check for committed file outcomes.</summary>
+    public bool CanReconcileRecordedOutcomes => IsIngesting || CanHaveEarlySourceOutcomes;
+
+    private bool CanHaveEarlySourceOutcomes => ImportSourcePath is not null && !ImportMove && !TrackedOnly &&
+        PhaseEnum is UploadPhase.Copying or UploadPhase.Extracting or UploadPhase.Classifying;
+
     /// <summary>
     ///     Maximum number of ROMs to process in parallel.
     /// </summary>
@@ -328,9 +334,7 @@ public sealed class UploadJob : CancellableJob
     {
         if (!IsIngesting)
             throw new InvalidOperationException("Only ingestion phases can restore file outcomes.");
-        if (outcomes.Any(item => item.JobId != Id)
-            || outcomes.Select(item => (item.Kind, item.FileName)).Distinct().Count() != outcomes.Count)
-            throw new InvalidOperationException("Upload outcomes must belong to this job and have unique file keys.");
+        ValidateRecordedOutcomes(outcomes);
         if (PhaseEnum == UploadPhase.IngestingDats &&
             outcomes.Any(item => item.Kind == JobItemKind.Rom && item.Reason != JobItemReason.UnchangedSource))
             throw new InvalidOperationException("ROM outcomes cannot precede the ROM ingestion phase.");
@@ -379,8 +383,32 @@ public sealed class UploadJob : CancellableJob
         if (outcomes.Count == 0)
             return false;
 
-        RestoreIngestionProgress(outcomes);
+        if (CanHaveEarlySourceOutcomes)
+        {
+            // Copying can commit skips before classifying the remaining files. Set a known
+            // minimum discovered count, while preserving any earlier copy or extraction errors.
+            var skipped = outcomes.Where(item => item.Reason == JobItemReason.UnchangedSource).ToArray();
+            if (skipped.Length == 0)
+                return false;
+            ValidateRecordedOutcomes(skipped);
+            if (skipped.Any(item => item.Kind != JobItemKind.Rom || item.Outcome != JobItemOutcome.Deduplicated ||
+                    item.RomFileId is not > 0))
+                throw new InvalidOperationException("Early upload outcomes must be deduplicated ROMs from unchanged sources.");
+            RomsProcessed = RomsDeduplicated = skipped.Length;
+            RomsIngested = RomsRejected = 0;
+            RomsDiscovered = Math.Max(RomsDiscovered, skipped.Length);
+            CurrentItem = null;
+        }
+        else
+            RestoreIngestionProgress(outcomes);
         return true;
+    }
+
+    private void ValidateRecordedOutcomes(IReadOnlyList<JobItem> outcomes)
+    {
+        if (outcomes.Any(item => item.JobId != Id)
+            || outcomes.Select(item => (item.Kind, item.FileName)).Distinct().Count() != outcomes.Count)
+            throw new InvalidOperationException("Upload outcomes must belong to this job and have unique file keys.");
     }
 
     /// <inheritdoc />

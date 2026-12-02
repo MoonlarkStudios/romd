@@ -253,8 +253,10 @@ member keeps its physical byte count from the previous import's job history.
 Missing or conflicting byte counts trigger ordinary extraction, as do missing
 ROMs and unavailable admission proof. A redelivery before
 the Copying phase checkpoint verifies the outcomes against the existing
-manifest before reusing it. A skipped member still has a same-job journal
-key, so a CUE read during the same import can resolve a skipped BIN.
+manifest before reusing it. Cancellation or failure before ingestion preserves
+those committed skips in the upload's progress. A skipped member still has a
+same-job journal key, so a CUE read during the same import can resolve a skipped
+BIN.
 
 Drain in-flight path imports before downgrading to a worker that cannot read
 the `Unchanged` manifest entry.

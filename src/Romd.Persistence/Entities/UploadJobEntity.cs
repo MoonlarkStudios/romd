@@ -76,6 +76,7 @@ public sealed class UploadJobEntity : JobEntity
     {
         DatsProcessed = domain.DatsProcessed;
         DatsSucceeded = domain.DatsSucceeded;
+        RomsDiscovered = domain.RomsDiscovered;
         RomsProcessed = domain.RomsProcessed;
         RomsIngested = domain.RomsIngested;
         RomsDeduplicated = domain.RomsDeduplicated;
