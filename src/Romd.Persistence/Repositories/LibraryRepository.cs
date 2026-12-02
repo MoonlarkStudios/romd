@@ -259,7 +259,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             throw new InvalidOperationException("Library publication requires a caller-owned transaction.");
 
         await CopyPublicationToTemporaryTablesAsync(libraryId, projection, ct);
-        await CatalogTopologyFence.AcquireAsync(context, ct);
+        await CatalogTopologyFence.AcquireSharedForPublicationAsync(context, ct);
 
         var now = DateTimeOffset.UtcNow;
         var revision = Guid.NewGuid();

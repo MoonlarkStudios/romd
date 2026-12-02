@@ -122,9 +122,9 @@ still returns its job ID if transaction or lease cleanup subsequently fails.
 Materialization computes its candidate before opening the worker-owned publication
 transaction. `StageMaterializedProjectionsAndActivateAsync` copies candidate titles
 and releases into transaction-local PostgreSQL temporary tables before acquiring the
-topology fence. The worker runtime needs `TEMP` privilege on the database. Under
-the fence, the revision check locks and updates the library
-row before the projection writes. The method reports whether that check accepted
+shared topology fence. The worker runtime needs `TEMP` privilege on the database.
+Under the fence, the revision check locks and updates the library row before the
+projection writes. The method reports whether that check accepted
 the candidate. The caller commits publication, the job outcome, and the outbox
 event in one transaction. Invalidating a candidate likewise executes its SQL inside
 the caller's transaction.
