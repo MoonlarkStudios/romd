@@ -19,20 +19,13 @@ their account and a browser; Ottercade is an optional, experimental console app.
 
 ## Which release to install
 
-There is no stable release yet. The [releases page](https://github.com/MoonlarkStudios/romd/releases)
-lists qualified release candidates (`v0.1.0-rc.N`), marked as prereleases;
-install the newest one. Each is a complete, immutable release that passed
-packaged installation, browser playback, restart and backup/restore on
-**Linux amd64**, the only qualified platform. Its notes state what it supports
-and whether you can upgrade to it from an earlier candidate; until they say so,
-plan a fresh installation.
-
-`v0.1.0-rc.8` can fail its first start on slow storage, reporting that
-`romd-worker` is unhealthy. Run the same start command again and it completes.
-Later candidates fix this.
-
-Source builds and passing development checks do not qualify a downloaded
-release. Native console builds remain experimental.
+Install the latest full release from the
+[releases page](https://github.com/MoonlarkStudios/romd/releases). Each published
+bundle is immutable and passes packaged installation, browser playback, restart,
+and backup and restore on **Linux amd64**. The release notes name the starting
+version it supports for an in-place upgrade. If your installed version is outside
+that scope, keep it and its backups for recovery and install into new volumes.
+Native console builds remain experimental.
 
 ## Installation path
 

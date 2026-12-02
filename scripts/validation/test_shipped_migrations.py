@@ -66,15 +66,20 @@ class ShippedMigrationTests(unittest.TestCase):
     def write(self, migrations):
         (self.root / 'migrations.json').write_text(json.dumps(migrations))
 
-    def release(self, migrations=SHIPPED, tag='v1.0.0', marker=True):
+    def pin(self, tag, revision=None):
+        if revision is None:
+            revision = subprocess.check_output(['git', '-C', str(self.root), 'rev-parse', 'HEAD'], text=True).strip()
+        path = self.root / 'scripts/release/upgrade-baseline.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(releaseTag=tag, sourceCommit=revision)))
+
+    def release(self, migrations=SHIPPED, tag='v1.0.0', pin=True):
         self.write(migrations)
-        if marker:
-            path = self.root / gate.MARKER
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text('# marker\n')
         self.git('add', '.')
         self.git('commit', '-qm', tag)
         self.git('tag', tag)
+        if pin:
+            self.pin(tag)
 
     def run_gate(self, *arguments):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -84,7 +89,7 @@ class ShippedMigrationTests(unittest.TestCase):
 
     def test_segments_ignore_the_ef_preamble_product_version_and_line_endings(self):
         release = gate.segments(render(SHIPPED, '10.0.13'))
-        current = gate.segments(render(SHIPPED, '11.0.0').replace('\n', '\r\n'))
+        current = gate.segments(render(SHIPPED, '11.0.0').replace(')\nVALUES (', ') VALUES (').replace('\n', '\r\n'))
         self.assertEqual(release, current)
         self.assertEqual([migration for migration, _ in SHIPPED], list(release))
         self.assertNotIn('__EFMigrationsHistory', ''.join(release.values()))
@@ -133,29 +138,51 @@ class ShippedMigrationTests(unittest.TestCase):
         self.assertIn('20260115000000_Inserted: sorts before 20260201000000_Second, the last migration v1.0.0 '
                       'shipped, so an upgraded database would run it out of order.', message)
 
-    def test_the_most_recent_reachable_release_is_compared(self):
-        self.release(SHIPPED[:1], tag='v1.0.0')
-        self.release(SHIPPED, tag='v1.1.0')
+    def test_newer_tags_do_not_change_the_pinned_baseline(self):
+        self.release(SHIPPED, tag='v1.0.0')
+        draft = ('20260301000000_Draft', 'SELECT 3;')
+        self.release([*SHIPPED, draft], tag='v1.1.0', pin=False)
+        self.git('tag', 'v1.2.0-rc.1')
         self.write(SHIPPED)
         code, message = self.run_gate()
         self.assertEqual(0, code, message)
-        self.assertIn('2 migration(s) from release v1.1.0', message)
+        self.assertIn('2 migration(s) from release v1.0.0', message)
 
-    def test_release_without_the_upgrade_promise_is_not_compared(self):
-        self.release(marker=False)
-        self.write([('20260301000000_Only', 'SELECT 1;')])
+    def test_tag_at_a_different_commit_is_refused_before_building(self):
+        self.release()
+        self.pin('v1.0.0', 'a' * 40)
         code, message = self.run_gate()
-        self.assertEqual(0, code, message)
-        self.assertIn(f'release v1.0.0 predates the in-place upgrade promise (its source has no {gate.MARKER})',
-                      message)
+        self.assertEqual(2, code, message)
+        self.assertIn('expected pinned commit', message)
         self.assertEqual([], self.cli.prepared)
 
-    def test_explicit_tag_audits_a_release_without_the_upgrade_promise(self):
-        self.release(marker=False)
+    def test_explicit_tag_audits_a_release_outside_the_support_pin(self):
+        self.release()
+        self.release(SHIPPED, tag='v1.1.0-rc.1', pin=False)
         self.write([SHIPPED[0]])
-        code, message = self.run_gate('--tag', 'v1.0.0')
+        code, message = self.run_gate('--tag', 'v1.1.0-rc.1')
         self.assertEqual(1, code)
-        self.assertIn('20260201000000_Second: shipped in v1.0.0 but deleted or renamed.', message)
+        self.assertIn('20260201000000_Second: shipped in v1.1.0-rc.1 but deleted or renamed.', message)
+
+    def test_unrecognized_history_rows_fail_in_both_trees(self):
+        self.release()
+        script = self.cli.script
+
+        def unexpected_sql(tree, target):
+            sql = script(tree, target)
+            return sql.replace('"MigrationId",', 'migration_id,') if self.cli.prepared[-1][1] == release else sql
+
+        self.cli.script = unexpected_sql
+        for release in (True, False):
+            with self.subTest(release=release):
+                code, message = self.run_gate()
+                self.assertEqual(2, code, message)
+                source = 'release' if release else 'current'
+                self.assertIn(f'Could not account for every {source} migration', message)
+
+    def test_duplicate_history_rows_fail(self):
+        with self.assertRaisesRegex(ValueError, 'duplicate history rows'):
+            gate.segments(render([SHIPPED[0], SHIPPED[0]]))
 
     def test_release_built_with_a_different_sdk_pin_uses_the_current_pin(self):
         (self.root / 'global.json').write_text('{"sdk": {"version": "10.0.100"}}\n')
@@ -178,13 +205,12 @@ class ShippedMigrationTests(unittest.TestCase):
         self.assertEqual(0, code, message)
         self.assertIn('release v1.0.0 shipped no migrations', message)
 
-    def test_checkout_without_a_release_tag_is_refused(self):
-        self.write(SHIPPED)
-        self.git('add', '.')
-        self.git('commit', '-qm', 'untagged')
+    def test_checkout_without_the_pinned_release_tag_is_refused(self):
+        self.release()
+        self.pin('v1.1.0')
         code, message = self.run_gate()
         self.assertEqual(2, code)
-        self.assertIn('no release tag is reachable', message)
+        self.assertIn('release tag v1.1.0 does not exist', message)
 
     def test_unknown_explicit_tag_is_refused(self):
         self.release()

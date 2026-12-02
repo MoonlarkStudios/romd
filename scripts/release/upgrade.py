@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rehearse the documented in-place upgrade from the latest published release to the built images.
+"""Rehearse the documented in-place upgrade from the pinned stable release to the built images.
 
 The baseline is installed by its own quick start and seeded by its own browser qualification. Its
 own scripts take the backup and stop it. The candidate bundle then starts on the same project and
@@ -34,11 +34,11 @@ import qualify as qa
 from preflight import valid_tag
 from rehearsal import Commands, LoopbackRegistry, candidate_images, isolated_environment, native_engine
 from container_lifecycle import ContainerLifecycle
+from upgrade_baseline import read_baseline
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = 'MoonlarkStudios/romd'
 SIGNER = REPO + '/.github/workflows/release.yml'
-TOKENS = ('GH_TOKEN', 'GITHUB_TOKEN', 'ACTIONS_RUNTIME_TOKEN')
 CHECKS = ('worker-first-upgrade', 'authenticated-content-preservation', 'pre-upgrade-backup-restore-to-baseline')
 ERRORS = (ValueError, RuntimeError, OSError, KeyError, TypeError, IndexError, AttributeError,
           subprocess.SubprocessError, json.JSONDecodeError, tarfile.TarError)
@@ -53,16 +53,16 @@ def gh(*arguments, timeout=300):
     return result.stdout.strip()
 
 
-def published_baseline(requested=None):
-    """The release to upgrade from: the requested tag, or the repository's latest release."""
-    metadata = json.loads(gh('release', 'view', *([requested] if requested else []), '--repo', REPO,
-                             '--json', 'tagName,isDraft,isImmutable'))
-    if metadata['isDraft'] or not metadata['isImmutable'] or not valid_tag(metadata['tagName']):
-        raise ValueError(f'{metadata["tagName"]} must be an immutable published release')
-    return metadata['tagName']
+def require_published_baseline(tag, *, stable_only):
+    metadata = json.loads(gh('release', 'view', tag, '--repo', REPO,
+                             '--json', 'tagName,isDraft,isImmutable,isPrerelease'))
+    if metadata['tagName'] != tag or metadata['isDraft'] or not metadata['isImmutable']:
+        raise ValueError(f'{tag} must be an immutable published release')
+    if stable_only and metadata['isPrerelease']:
+        raise ValueError(f'{tag} must be a full stable release')
 
 
-def baseline_source(root, tag, destination):
+def baseline_source(root, tag, destination, expected_revision=None):
     """The release tag's scripts, which hold its qualification tools; returns the tag's commit."""
     def resolve():
         return subprocess.run(['git', 'rev-parse', '--verify', '--quiet', f'refs/tags/{tag}^{{commit}}'],
@@ -73,6 +73,8 @@ def baseline_source(root, tag, destination):
     revision = resolve().stdout.strip()
     if not re.fullmatch('[0-9a-f]{40}', revision):
         raise ValueError(f'release tag {tag} does not name a commit')
+    if expected_revision is not None and revision != expected_revision:
+        raise ValueError(f'release tag {tag} resolves to {revision}, expected pinned commit {expected_revision}')
     with subprocess.Popen(['git', 'archive', '--format=tar', revision, 'scripts'], cwd=root,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as archive:
         with tarfile.open(fileobj=archive.stdout, mode='r|') as source:
@@ -119,8 +121,8 @@ def install_browser(source, env, log):
             raise RuntimeError(f'{stage} failed')
 
 
-def download(old_qa, work, source, revision, tag):
-    """The attested baseline bundle, verified and extracted by the baseline's own qualifier."""
+def download(work, revision, tag):
+    """Verify and extract the baseline bundle using only the current checkout's qualifier."""
     directory = work / f'download-{tag}'
     directory.mkdir(mode=0o700)
     base = f'romd-{tag}-deployment.tar.gz'
@@ -129,17 +131,17 @@ def download(old_qa, work, source, revision, tag):
        '--pattern', base, '--pattern', base + '.sha256', '--pattern', attestation)
     bundle = directory / base
     gh('attestation', 'verify', bundle, '--repo', REPO, '--signer-workflow', SIGNER,
-       '--source-ref', f'refs/tags/{tag}', '--bundle', directory / attestation)
+       '--source-ref', f'refs/tags/{tag}', '--source-digest', revision, '--deny-self-hosted-runners',
+       '--bundle', directory / attestation)
     image_list = directory / 'attested-images.env'
     with tarfile.open(bundle, 'r:gz') as archive:
-        member = archive.getmember(f'{old_qa.bundle_root(tag)}/images.env')
+        member = archive.getmember(f'{qa.bundle_root(tag)}/images.env')
         if not member.isfile() or member.size > 16_384:
             raise ValueError(f'{tag} has an invalid image map')
         image_list.write_bytes(archive.extractfile(member).read())
     install = work / f'install-{tag}'
-    manifest = old_qa.verify_bundle(bundle, directory / (base + '.sha256'), image_list, install, revision, tag)
-    ingress = json.loads((source / 'scripts/deployment/base-images.json').read_text())['ingress']
-    return SimpleNamespace(qa=old_qa, root=install, manifest=manifest, ingress=ingress, tag=tag)
+    manifest = qa.verify_bundle(bundle, directory / (base + '.sha256'), image_list, install, revision, tag)
+    return install, manifest
 
 
 def stage_candidate(command, registry, work, revision, tag, pins):
@@ -246,19 +248,25 @@ def upgrade(output, revision, tag, requested=None):
         images = None
         try:
             native_engine(command.run, 'Upgrade rehearsal')
-            baseline_tag = published_baseline(requested)
+            baseline_tag, expected_revision = (requested, None) if requested else read_baseline(ROOT)
+            if not valid_tag(baseline_tag):
+                raise ValueError('Upgrade baseline requires a strict release tag')
+            require_published_baseline(baseline_tag, stable_only=requested is None)
             receipt['baselineTag'] = baseline_tag
             source = work / 'baseline-source'
-            baseline_revision = baseline_source(ROOT, baseline_tag, source)
-            install_browser(source, {key: value for key, value in command.env.items()
-                                     if key != 'REGISTRY_HTTP_SECRET'}, setup)
-            baseline = download(load_qualifier(source, 'romd_upgrade_baseline'), work, source,
-                                baseline_revision, baseline_tag)
-            # From here on, every process (and the baseline's scripts) sees only the isolated Docker
-            # configuration and no GitHub token.
-            for key in TOKENS:
-                os.environ.pop(key, None)
-            os.environ['DOCKER_CONFIG'] = command.env['DOCKER_CONFIG']
+            baseline_revision = baseline_source(ROOT, baseline_tag, source, expected_revision)
+            install, manifest = download(work, baseline_revision, baseline_tag)
+            # Use the same isolated Docker configuration for all runtime stages. Redirect gh away
+            # from persisted login state as well as dropping tokens from the process environment.
+            runtime_env = {key: value for key, value in command.env.items()
+                           if key not in ('REGISTRY_HTTP_SECRET', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN')}
+            runtime_env['GH_CONFIG_DIR'] = str(work / 'github')
+            os.environ.clear()
+            os.environ.update(runtime_env)
+            install_browser(source, runtime_env, setup)
+            old_qa = load_qualifier(source, 'romd_upgrade_baseline')
+            ingress = json.loads((source / 'scripts/deployment/base-images.json').read_text())['ingress']
+            baseline = SimpleNamespace(qa=old_qa, root=install, manifest=manifest, ingress=ingress, tag=baseline_tag)
             images, candidate = stage_candidate(command.run, registry, work, revision, tag, pins)
             receipt.update(imageIds=images, dependencies=pins)
             receipt.update(drill(work, output, baseline, candidate))
@@ -286,13 +294,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--revision', help='Candidate source commit (default: HEAD)')
     parser.add_argument('--tag', help='Candidate image version label (default: the CI rehearsal version)')
-    parser.add_argument('--baseline', help='Published release to upgrade from (default: the latest release)')
+    parser.add_argument('--baseline', help='Audit another immutable published release instead of the pinned stable baseline')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     revision = args.revision or subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     tag = args.tag or 'v0.0.0-rehearsal.r' + revision[:12]
     receipt = upgrade(args.output.resolve(), revision, tag, args.baseline)
-    print(f'Upgrade rehearsal from {receipt.get("baselineTag", "the latest release")}: {receipt["result"]}'
+    print(f'Upgrade rehearsal from {receipt.get("baselineTag", "the pinned release")}: {receipt["result"]}'
           + (f' ({receipt["failure"]})' if receipt.get('failure') else '') + f'; evidence: {args.output}')
     return 0 if receipt['result'] == 'passed' else 1
 

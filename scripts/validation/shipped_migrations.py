@@ -8,9 +8,9 @@ shipped one. This compares the generated scripts rather than the migration files
 migrations load from embedded resources or shared members is covered too
 (docs/development/dotnet-development.md, "PostgreSQL schema").
 
-Releases whose source contains this file promise in-place upgrades; older tags are not compared. Builds
-the worker host at the most recent release tag reachable from HEAD and in the working tree, then runs
-each tree's repository-pinned EF CLI. Requires the .NET SDK and a checkout with release tags.
+Builds the worker host at the supported stable release pinned in scripts/release/upgrade-baseline.json
+and in the working tree, then runs each tree's repository-pinned EF CLI. Requires the .NET SDK and a
+checkout with the baseline release tag.
 """
 import argparse
 import difflib
@@ -24,13 +24,14 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-# Keep this path stable: its presence in a release's source is what makes that release protected.
-MARKER = 'scripts/validation/shipped_migrations.py'
+sys.path.insert(0, str(ROOT / 'scripts/release'))
+from upgrade_baseline import read_baseline
+
 PROJECT = 'src/Romd.Persistence'
 STARTUP = 'src/Romd.Worker.Host'
 CONFIGURATION = 'Release'
 HISTORY_TABLE = re.compile(r'CREATE TABLE IF NOT EXISTS [^\n]*"__EFMigrationsHistory" \(.*?\n\);', re.DOTALL)
-HISTORY_ROW = re.compile(r'INSERT INTO [^\n]*"__EFMigrationsHistory" \("MigrationId", "ProductVersion"\)\n'
+HISTORY_ROW = re.compile(r'INSERT INTO [^\n]*"__EFMigrationsHistory" \("MigrationId", "ProductVersion"\)\s+'
                          r"VALUES \('([^']+)', '[^']*'\);")
 DIFF_LINES = 40
 REMEDIATION = ('Remediation: shipped migrations are immutable. Restore the SQL the release runs, and put the '
@@ -46,18 +47,15 @@ def git(root, *arguments, check=True):
 
 
 def release(root, explicit=None):
-    """The release tag to compare with, and whether its source promises in-place upgrades."""
-    if explicit:
-        if git(root, 'rev-parse', '--verify', '--quiet', f'refs/tags/{explicit}^{{commit}}', check=False).returncode:
-            raise ValueError(f'release tag {explicit} does not exist; fetch tags (git fetch --tags)')
-        tag = explicit
-    else:
-        found = git(root, 'describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*', 'HEAD', check=False)
-        if found.returncode:
-            raise ValueError('no release tag is reachable from HEAD; fetch tags and full history '
-                             '(git fetch --tags, and --unshallow for a shallow clone)')
-        tag = found.stdout.strip()
-    return tag, not git(root, 'cat-file', '-e', f'{tag}:{MARKER}', check=False).returncode
+    """Resolve the pinned baseline or the tag explicitly selected for an audit."""
+    tag, expected = (explicit, None) if explicit else read_baseline(root)
+    found = git(root, 'rev-parse', '--verify', '--quiet', f'refs/tags/{tag}^{{commit}}', check=False)
+    if found.returncode:
+        raise ValueError(f'release tag {tag} does not exist; fetch tags (git fetch --tags)')
+    revision = found.stdout.strip()
+    if expected is not None and revision != expected:
+        raise ValueError(f'release tag {tag} resolves to {revision}, expected pinned commit {expected}')
+    return tag, revision
 
 
 def extract(root, tag, destination):
@@ -83,7 +81,10 @@ def segments(script):
     start = preamble.end() if preamble else 0
     result = {}
     for row in HISTORY_ROW.finditer(script, start):
-        result[row.group(1)] = script[start:row.start()].strip()
+        migration = row.group(1)
+        if migration in result:
+            raise ValueError(f'Generated SQL contains duplicate history rows for {migration}')
+        result[migration] = script[start:row.start()].strip()
         start = row.end()
     return result
 
@@ -169,13 +170,18 @@ def generated(cli, tree, release_source, upto=None):
     included = [migration for migration in migrations if upto is None or migration <= upto]
     if not included:
         return migrations, {}
-    return migrations, segments(cli.script(tree, max(included)))
+    parsed = segments(cli.script(tree, max(included)))
+    if list(parsed) != included:
+        source = 'release' if release_source else 'current'
+        raise ValueError(f'Could not account for every {source} migration in generated SQL. '
+                         f'EF listed {included!r}; parsed history rows: {list(parsed)!r}')
+    return migrations, parsed
 
 
-def verify(root, tag, cli):
+def verify(root, tag, revision, cli):
     with tempfile.TemporaryDirectory(prefix='romd-shipped-migrations-') as temporary:
         tree = Path(temporary) / 'release'
-        extract(root, tag, tree)
+        extract(root, revision, tree)
         if (tree / 'global.json').read_bytes() != (root / 'global.json').read_bytes():
             # The installed SDK is the current pin; global.json disables roll-forward.
             (tree / 'global.json').write_bytes((root / 'global.json').read_bytes())
@@ -201,16 +207,11 @@ def verify(root, tag, cli):
 
 def main(root=ROOT, arguments=None, cli=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--tag', help='Compare with this release tag even if its source predates the '
-                                      'upgrade promise (an audit; the gate uses the most recent reachable tag).')
+    parser.add_argument('--tag', help='Audit this tag instead of the pinned stable upgrade baseline.')
     args = parser.parse_args(arguments)
     try:
-        tag, protected = release(root, args.tag)
-        if not protected and not args.tag:
-            print(f'Shipped migrations: release {tag} predates the in-place upgrade promise '
-                  f'(its source has no {MARKER}); nothing to compare.')
-            return 0
-        return verify(root, tag, cli or EfCli(root))
+        tag, revision = release(root, args.tag)
+        return verify(root, tag, revision, cli or EfCli(root))
     except (ValueError, OSError, tarfile.TarError) as error:
         print(f'Shipped migrations: {error}', file=sys.stderr)
         return 2

@@ -134,10 +134,13 @@ registry location and `images.env` may differ. Retained rehearsal artifacts have
 
 After the packaged rehearsal, the same runner rehearses the
 [documented upgrade](../self-hosting/production-deployment.md#upgrade) from the
-latest published release to the same candidate images. `scripts/release/upgrade.py`:
+pinned stable release to the same candidate images. The rehearsal, migration
+check and release notes share `scripts/release/upgrade-baseline.json`.
+`scripts/release/upgrade.py` performs these steps.
 
-1. Downloads the baseline bundle with the GitHub CLI. It verifies the bundle's
-   checksum and provenance attestation before running any of its scripts.
+1. Confirms the pinned tag names an immutable published stable release at the
+   pinned commit. It downloads the bundle and verifies its checksum and
+   provenance against that tag and commit before running any baseline code.
 2. Installs the baseline with its quick start. The browser qualification from the
    release tag's source seeds it, so each release drives its own UI.
 3. Validates the candidate bundle and pulls its images. It backs up and stops the
@@ -148,10 +151,11 @@ latest published release to the same candidate images. `scripts/release/upgrade.
 5. Restores the pre-upgrade backup into the baseline release in a fresh project,
    the documented way back.
 
-The GitHub token is removed before any baseline script or candidate container
-runs. The browser's `persistedState` digests are a cross-release contract: a
-release computes them as the release it upgrades from does. `--baseline <tag>`
-rehearses from another published release. `receipt.json` has
+The rehearsal removes GitHub tokens and isolates GitHub CLI and Docker
+configuration before importing the baseline qualifier or running baseline
+scripts and containers. The browser's `persistedState` digests are a
+cross-release contract. A release computes them as the release it upgrades from
+does. `--baseline <tag>` audits another immutable published release. `receipt.json` has
 `evidenceType: disposable-upgrade-rehearsal` and cannot unlock publication.
 Publication requires the successful `main` CI run, which includes this drill.
 To reproduce after the packaged rehearsal, with the GitHub CLI authenticated:

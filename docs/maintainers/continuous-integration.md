@@ -123,8 +123,9 @@ and an explicit `--results-directory`; use a new results directory for each run.
 `scripts/ci/change_scope.py` selects the two expensive production drills
 for a pull request from its changed-path inventory:
 
-- The **packaged rehearsal** runs when the pull request changes deployment,
-  release, backup, image security or container scripts, or `deploy/`. An
+- The **packaged and upgrade rehearsals** run when the pull request changes
+  PostgreSQL migrations, deployment, release, backup, image security or
+  container scripts, or `deploy/`. An
   explicit list excludes files used only by the separate source advisory gate.
   Shared security policy and image/SBOM tools still select the rehearsal.
 - The **CHD drill** runs when it changes a shipped ingress template, `native/`,
@@ -151,8 +152,8 @@ CHD recovery run on separate runners and verify the loaded image IDs against
 the producer's IDs before starting. Only the packaged drill installs its
 browser; after its rehearsal, that runner also runs the
 [upgrade rehearsal](packaged-release-qualification.md#upgrade-rehearsal) from
-the latest published release to the same images. The CHD runner checks available disk space and waits for the production
-execution lease, as in the source harness.
+the pinned stable release to the same images. The CHD runner checks available
+disk space and waits for the production execution lease, as in the source harness.
 Re-running a single drill job more than a day after its run started fails at
 the image download because the artifact has expired; re-run all jobs instead.
 

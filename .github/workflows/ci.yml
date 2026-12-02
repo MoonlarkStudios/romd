@@ -700,7 +700,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       # Reads the public baseline release and its attestation; no baseline script sees the token.
-      - name: Rehearse an in-place upgrade from the latest release
+      - name: Rehearse an in-place upgrade from the pinned stable release
         if: ${{ matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}

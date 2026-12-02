@@ -214,30 +214,34 @@ class IsolationTests(unittest.TestCase):
 
 
 class BaselineSelectionTests(unittest.TestCase):
-    def test_only_an_immutable_published_release_can_be_the_baseline(self):
-        for metadata, accepted in ((dict(isDraft=False, isImmutable=True), True),
-                                   (dict(isDraft=True, isImmutable=True), False),
-                                   (dict(isDraft=False, isImmutable=False), False)):
-            calls = []
-            def gh(*arguments, **kwargs):
-                calls.append(arguments)
-                return json.dumps(dict(metadata, tagName='v1.0.0'))
-            with self.subTest(metadata=metadata), patch.object(upgrade, 'gh', gh):
-                if accepted:
-                    self.assertEqual('v1.0.0', upgrade.published_baseline())
-                else:
-                    with self.assertRaisesRegex(ValueError, 'immutable published release'):
-                        upgrade.published_baseline()
-                self.assertEqual(('release', 'view', '--repo', upgrade.REPO), calls[0][:4])
+    def test_only_an_exact_immutable_published_release_can_be_the_baseline(self):
+        release = dict(isDraft=False, isImmutable=True, isPrerelease=False, tagName='v1.0.0')
+        with patch.object(upgrade, 'gh', return_value=json.dumps(release)) as gh:
+            upgrade.require_published_baseline('v1.0.0', stable_only=True)
+            self.assertEqual(('release', 'view', 'v1.0.0', '--repo', upgrade.REPO), gh.call_args.args[:5])
+        for override in (dict(isDraft=True), dict(isImmutable=False), dict(tagName='v2.0.0')):
+            with self.subTest(override=override), patch.object(upgrade, 'gh', return_value=json.dumps(release | override)):
+                with self.assertRaisesRegex(ValueError, 'immutable published release'):
+                    upgrade.require_published_baseline('v1.0.0', stable_only=True)
 
-    def test_a_requested_baseline_is_viewed_by_tag(self):
-        calls = []
-        def gh(*arguments, **kwargs):
-            calls.append(arguments)
-            return json.dumps(dict(tagName='v0.9.0-rc.1', isDraft=False, isImmutable=True))
-        with patch.object(upgrade, 'gh', gh):
-            self.assertEqual('v0.9.0-rc.1', upgrade.published_baseline('v0.9.0-rc.1'))
-        self.assertEqual(('release', 'view', 'v0.9.0-rc.1'), calls[0][:3])
+    def test_a_published_prerelease_is_allowed_for_an_explicit_audit(self):
+        metadata = dict(tagName='v0.9.0-rc.1', isDraft=False, isImmutable=True, isPrerelease=True)
+        with patch.object(upgrade, 'gh', return_value=json.dumps(metadata)):
+            with self.assertRaisesRegex(ValueError, 'full stable release'):
+                upgrade.require_published_baseline('v0.9.0-rc.1', stable_only=True)
+            upgrade.require_published_baseline('v0.9.0-rc.1', stable_only=False)
+
+    def test_bundle_attestation_checks_the_exact_source_before_reading_the_archive(self):
+        revision = 'b' * 40
+        with tempfile.TemporaryDirectory() as temporary, patch.object(upgrade, 'gh', side_effect=[
+                '', RuntimeError('unverified bundle')]) as gh:
+            with self.assertRaisesRegex(RuntimeError, 'unverified bundle'):
+                upgrade.download(Path(temporary), revision, 'v1.0.0')
+            arguments = gh.call_args.args
+            self.assertEqual(('attestation', 'verify'), arguments[:2])
+            self.assertEqual(revision, arguments[arguments.index('--source-digest') + 1])
+            self.assertEqual('refs/tags/v1.0.0', arguments[arguments.index('--source-ref') + 1])
+            self.assertIn('--deny-self-hosted-runners', arguments)
 
 
 class TokenIsolationTests(unittest.TestCase):
@@ -259,27 +263,64 @@ class TokenIsolationTests(unittest.TestCase):
         self.assertEqual(['native-docker'], stages)
         self.assertEqual('passed', receipt['registryCleanup'])
 
-    def test_tokens_are_gone_before_the_candidate_or_any_baseline_script_runs(self):
-        seen = {}
+    def test_verification_and_credential_removal_precede_baseline_code(self):
+        events = []
+
+        def source(root, tag, destination, expected_revision):
+            self.assertEqual(('v1.0.0', 'b' * 40), (tag, expected_revision))
+            pins = destination / 'scripts/deployment/base-images.json'
+            pins.parent.mkdir(parents=True)
+            pins.write_text('{"ingress":"baseline-ingress"}')
+            return expected_revision
+
+        def download(work, revision, tag):
+            self.assertEqual('private', os.environ['GH_TOKEN'])
+            events.append('verified')
+            return work / 'baseline', {}
+
+        def install(source, env, log):
+            self.assertNotIn('GH_TOKEN', env)
+            events.append('browser')
+
+        def load(source, name):
+            for key in ('GH_TOKEN', 'GITHUB_TOKEN', 'DOCKER_AUTH_CONFIG', 'DOCKER_CONTEXT'):
+                self.assertNotIn(key, os.environ)
+            self.assertEqual(source.parent / 'github', Path(os.environ['GH_CONFIG_DIR']))
+            self.assertEqual(source.parent / 'docker', Path(os.environ['DOCKER_CONFIG']))
+            events.append('imported')
+
         def stage(command, registry, work, revision, tag, pins):
-            seen.update(token=os.environ.get('GH_TOKEN'), github=os.environ.get('GITHUB_TOKEN'),
-                        docker=os.environ.get('DOCKER_CONFIG'), work=str(work))
+            self.assertNotIn('GH_TOKEN', os.environ)
+            events.append('candidate')
             raise RuntimeError('stop after staging')
+
         with tempfile.TemporaryDirectory() as temporary, \
-                patch.dict(os.environ, GH_TOKEN='private', GITHUB_TOKEN='private'), \
+                patch.dict(os.environ, GH_TOKEN='private', GITHUB_TOKEN='private', GH_CONFIG_DIR='/operator/gh',
+                           DOCKER_AUTH_CONFIG='private', DOCKER_CONTEXT='operator'), \
                 patch.object(upgrade, 'native_engine', lambda *arguments: {}), \
-                patch.object(upgrade, 'published_baseline', lambda requested: 'v1.0.0'), \
-                patch.object(upgrade, 'baseline_source', lambda *arguments: 'b' * 40), \
-                patch.object(upgrade, 'install_browser', lambda *arguments: None), \
-                patch.object(upgrade, 'load_qualifier', lambda *arguments: None), \
-                patch.object(upgrade, 'download', lambda *arguments: None), \
+                patch.object(upgrade, 'read_baseline', return_value=('v1.0.0', 'b' * 40)), \
+                patch.object(upgrade, 'require_published_baseline') as require_baseline, \
+                patch.object(upgrade, 'baseline_source', source), \
+                patch.object(upgrade, 'install_browser', install), \
+                patch.object(upgrade, 'load_qualifier', load), \
+                patch.object(upgrade, 'download', download), \
                 patch.object(upgrade, 'stage_candidate', stage):
             receipt = upgrade.upgrade(Path(temporary) / 'evidence', 'a' * 40, 'v0.0.0-rehearsal.raaaaaaaaaaaa')
+        require_baseline.assert_called_once_with('v1.0.0', stable_only=True)
         self.assertEqual('stop after staging', receipt['failure'])
         self.assertEqual('v1.0.0', receipt['baselineTag'])
-        self.assertIsNone(seen['token'])
-        self.assertIsNone(seen['github'])
-        self.assertEqual(str(Path(seen['work']) / 'docker'), seen['docker'])
+        self.assertEqual(['verified', 'browser', 'imported', 'candidate'], events)
+
+    def test_failed_verification_stops_before_any_baseline_code(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(upgrade, 'native_engine'), patch.object(upgrade, 'require_published_baseline'), \
+                patch.object(upgrade, 'baseline_source', return_value='b' * 40), \
+                patch.object(upgrade, 'download', side_effect=RuntimeError('unverified bundle')), \
+                patch.object(upgrade, 'load_qualifier') as load, patch.object(upgrade, 'install_browser') as browser:
+            receipt = upgrade.upgrade(Path(temporary) / 'evidence', 'a' * 40, 'v0.0.0-rehearsal.raaaaaaaaaaaa')
+        self.assertEqual('unverified bundle', receipt['failure'])
+        load.assert_not_called()
+        browser.assert_not_called()
 
 
 if __name__ == '__main__':
