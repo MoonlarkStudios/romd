@@ -70,17 +70,33 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             prior.JobId.ShouldBe(first.JobId);
             prior.TrackingApplied.ShouldBeFalse();
         }
-        fixture.AdvancePast(originalRetryAt);
-        var ordinary = await ReadCompletedAsync(ordinaryJobId);
-        ordinary.Outcome.ShouldBe((int)JobItemOutcome.Deduplicated);
-        ordinary.Reason.ShouldBeNull("an archive-only receipt cannot prove prior tracking");
-        (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeTrue();
+        JobItemEntity ordinary;
         if (identity is not null)
         {
+            // Redeliver the settled intake while the media worker blocks cache promotion.
+            await using var blockingScope = fixture.Services.CreateAsyncScope();
+            var blocker = blockingScope.ServiceProvider.GetRequiredService<RomdDbContext>();
+            await using var transaction = await blocker.Database.BeginTransactionAsync();
+            await LockCurrentGraphAsync(blocker);
+            fixture.AdvancePast(originalRetryAt);
+            ordinary = await ReadCompletedAsync(ordinaryJobId);
+
+            (await db.Database.SqlQueryRaw<Guid>("""
+                SELECT "JobId" AS "Value" FROM romd."ImportSourceEntries" WHERE "CdProof" IS NOT NULL
+                """).SingleAsync()).ShouldBe(first.JobId);
             var recovered = await ReadIndexAsync(path);
             recovered.JobId.ShouldBe(ordinaryJobId);
             recovered.TrackingApplied.ShouldBeTrue();
+            recovered.RecoveredCdReceipt.ShouldBeTrue();
         }
+        else
+        {
+            fixture.AdvancePast(originalRetryAt);
+            ordinary = await ReadCompletedAsync(ordinaryJobId);
+        }
+        ordinary.Outcome.ShouldBe((int)JobItemOutcome.Deduplicated);
+        ordinary.Reason.ShouldBeNull("an archive-only receipt cannot prove prior tracking");
+        (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeTrue();
         using var untrack = await client.PutAsJsonAsync($"/api/titles/{IdCoder.Encode(titleId)}/tracking", new { tracked = false });
         untrack.IsSuccessStatusCode.ShouldBeTrue(await untrack.Content.ReadAsStringAsync());
         (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
@@ -97,13 +113,10 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             await File.WriteAllBytesAsync(siblingPath, siblingBytes);
             await File.WriteAllBytesAsync(delayedPath, "Unidentified fixture ROM"u8.ToArray());
             await Task.Delay(SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromMilliseconds(100));
-            int representationId = await db.Database.SqlQueryRaw<int>("""
-                SELECT "RepresentationId" AS "Value" FROM romd."CurrentCatalogCdLayoutBindings"
-                """).SingleAsync();
             await using var blockingScope = fixture.Services.CreateAsyncScope();
             var blocker = blockingScope.ServiceProvider.GetRequiredService<RomdDbContext>();
             await using var transaction = await blocker.Database.BeginTransactionAsync();
-            await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(9415, {representationId})");
+            await LockCurrentGraphAsync(blocker);
             rerunId = Guid.NewGuid();
             fixture.LoseItemOutcomeRead(rerunId, delayedName);
             (await AcceptAsync(rescan: false, requestId: rerunId)).ShouldBe(rerunId);
@@ -159,11 +172,20 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
             rerun.Reason.ShouldBe(JobItemReason.UnchangedSource);
             trackedAfterRerun.ShouldBeFalse();
             rerunDemand.ShouldBe(priorDemand);
+            (await ReadIndexAsync(path)).RecoveredCdReceipt.ShouldBeFalse();
         }
         rescan.Outcome.ShouldBe((int)JobItemOutcome.Deduplicated);
         rescan.Reason.ShouldBeNull();
         trackedAfterRescan.ShouldBeTrue();
         (await ReadDemandAsync()).ShouldBe(rerunDemand + 1);
+
+        async Task LockCurrentGraphAsync(RomdDbContext blocker)
+        {
+            int representationId = await db.Database.SqlQueryRaw<int>("""
+                SELECT "RepresentationId" AS "Value" FROM romd."CurrentCatalogCdLayoutBindings"
+                """).SingleAsync();
+            await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(9415, {representationId})");
+        }
 
         Task<long> ReadDemandAsync() => db.Set<MediaReconciliationSubjectEntity>()
             .Where(row => row.SubjectKind == "CatalogCdLayout").Select(row => row.RequestedVersion).SingleAsync();

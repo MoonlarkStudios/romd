@@ -264,7 +264,10 @@ import should process unchanged sources again.
 The additive `20261202090000_ImportSourceCdProof` migration adds worker-owned CD
 receipts alongside ordinary import outcomes and stores the catalog and BIN proof
 for indexed loose CD CHDs.
-Current readiness is version 110.
+Migration `20261202170510_RecoverImportSourceCdReceipts` indexes exact source witnesses
+so later imports can recover an ordinary CD receipt even when cache promotion
+was busy. It clears the retry age for uploads still waiting only on that
+promotion. Current readiness is version 111.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

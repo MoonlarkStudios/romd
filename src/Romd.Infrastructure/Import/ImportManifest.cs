@@ -54,7 +54,7 @@ public sealed record ImportManifestEntry(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? DeferredRomId { get; init; }
 
-    /// <summary>The prior import that can prove which titles a deferred loose ROM already covered.</summary>
+    /// <summary>The prior import that proves a loose ROM's tracking coverage or supplies a recovered CD receipt.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? DeferredPriorJobId { get; init; }
 

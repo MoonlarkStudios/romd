@@ -2248,6 +2248,8 @@ namespace Romd.Persistence.Migrations
 
                     b.HasKey("JobItemId");
 
+                    b.HasIndex("SourceWitness");
+
                     b.ToTable("ImportSourceCdReceipts", "romd");
                 });
 

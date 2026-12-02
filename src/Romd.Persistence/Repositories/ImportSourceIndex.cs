@@ -78,10 +78,63 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                         CdProof = indexed.Entry.CdProof is { } proof ? JsonSerializer.Deserialize<ImportSourceCdProof>(proof) : null
                     });
             }
+
+            if (remainingMembers > 0)
+            {
+                var receiptProbes = batch.Select(probe => probe.Value)
+                    .Where(probe => !matches.TryGetValue(probe.AbsolutePath, out var match) || match.CdProof is not null)
+                    .ToArray();
+                remainingMembers -= await RecoverCdMatchesAsync(receiptProbes, matches, remainingMembers, ct);
+            }
         }
 
         return matches;
     }
+
+    private async Task<int> RecoverCdMatchesAsync(ImportSourceProbe[] probes, Dictionary<string, ImportSourceMatch> matches,
+        int remainingMembers, CancellationToken ct)
+    {
+        if (probes.Length == 0)
+            return 0;
+
+        var witnesses = probes.Select(probe => probe.Fingerprint.Witness(probe.AbsolutePath).ToArray()).ToArray();
+        var rows = await db.Database.SqlQuery<RecoverableCdRow>($"""
+            SELECT (probe.ordinal - 1)::integer AS "ProbeIndex", prior."JobId", prior."CdSource"::text AS "CdSource"
+            FROM unnest({witnesses}) WITH ORDINALITY AS probe(witness, ordinal)
+            CROSS JOIN LATERAL (
+                SELECT item."JobId", receipt."CdSource"
+                FROM romd."ImportSourceCdReceipts" receipt
+                JOIN romd."JobItems" item ON item."Id" = receipt."JobItemId"
+                JOIN romd."Jobs" job ON job."Id" = item."JobId"
+                WHERE receipt."SourceWitness" = probe.witness
+                    AND item."ArchiveOnly" IS FALSE AND job."CompletedAt" IS NOT NULL
+                ORDER BY item."CreatedAt" DESC, item."Id" DESC
+                LIMIT 1
+            ) AS prior
+            ORDER BY probe.ordinal
+            """).ToArrayAsync(ct);
+
+        int addedMembers = 0;
+        foreach (var row in rows)
+        {
+            var path = probes[row.ProbeIndex].AbsolutePath;
+            if (matches.TryGetValue(path, out var current) && current.TrackingApplied && current.JobId == row.JobId)
+                continue;
+            var cd = JsonSerializer.Deserialize<ImportSourceCd>(row.CdSource)
+                ?? throw new InvalidDataException("The committed CD source receipt has no proof.");
+            if (cd.Members.Count > remainingMembers - addedMembers)
+                continue;
+            matches[path] = new(cd.Members, TrackingApplied: true, row.JobId)
+            {
+                CdProof = cd.Proof,
+                RecoveredCdReceipt = true
+            };
+            addedMembers += cd.Members.Count;
+        }
+        return addedMembers;
+    }
+
+    private sealed record RecoverableCdRow(int ProbeIndex, Guid JobId, string CdSource);
 
     public Task<IReadOnlyList<ImportSourceRom>> LockLiveRomsStagedAsync(int[] romIds, CancellationToken ct) =>
         LockLiveRomsStagedAsync(db, romIds, ct);

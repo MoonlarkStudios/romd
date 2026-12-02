@@ -725,6 +725,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
             SELECT indexdef AS "Value" FROM pg_indexes WHERE schemaname = 'romd' AND tablename LIKE 'ImportSource%' ORDER BY indexname
             """).ToArrayAsync()).ShouldBe(
         [
+            """CREATE INDEX "IX_ImportSourceCdReceipts_SourceWitness" ON romd."ImportSourceCdReceipts" USING btree ("SourceWitness")""",
             """CREATE INDEX "IX_ImportSourceEntryRoms_RomId" ON romd."ImportSourceEntryRoms" USING btree ("RomId")""",
             """CREATE UNIQUE INDEX "PK_ImportSourceCdReceipts" ON romd."ImportSourceCdReceipts" USING btree ("JobItemId")""",
             """CREATE UNIQUE INDEX "PK_ImportSourceEntries" ON romd."ImportSourceEntries" USING btree ("PathKey")""",

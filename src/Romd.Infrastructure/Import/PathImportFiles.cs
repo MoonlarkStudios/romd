@@ -269,7 +269,11 @@ internal static class PathImportFiles
                         unchanged is not null && source.Identity == unchanged.Identity)
                     {
                         if (unchanged.Match.CdProof is { } cdProof)
-                            source = source with { DeferredCdSource = new(cdProof, unchanged.Match.Members) };
+                            source = source with
+                            {
+                                DeferredCdSource = new(cdProof, unchanged.Match.Members),
+                                DeferredPriorJobId = unchanged.Match.RecoveredCdReceipt ? unchanged.Match.JobId : null
+                            };
                         else if (deferLooseMatches && unchanged.Match.Members is [{ MemberPath.Length: 0, RomId: > 0 } member])
                             source = source with { DeferredRomId = member.RomId, DeferredPriorJobId = unchanged.Match.JobId };
                     }

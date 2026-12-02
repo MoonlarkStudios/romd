@@ -84,6 +84,7 @@ internal sealed class ImportSourceCdReceiptEntity
         builder.HasKey(row => row.JobItemId);
         builder.Property(row => row.JobItemId).ValueGeneratedNever();
         builder.Property(row => row.CdSource).HasColumnType("jsonb");
+        builder.HasIndex(row => row.SourceWitness);
         builder.HasOne<JobItemEntity>().WithOne().HasForeignKey<ImportSourceCdReceiptEntity>(row => row.JobItemId)
             .OnDelete(DeleteBehavior.Cascade);
     }

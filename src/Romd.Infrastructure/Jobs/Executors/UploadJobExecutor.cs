@@ -423,7 +423,10 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         // also prove an earlier delivery's exact source when its full identity still matches.
         var exactReads = roms.Where(rom => rom.Source?.ReadExactStagedIdentity == true)
             .Select(rom => ImportManifest.NormalizeRelativePath(rom.RelativePath)).ToHashSet(StringComparer.Ordinal);
-        if (exactReads.Count == 0 && freshArchiveRoots is not { Count: > 0 } && !priorOutcomes.Any(IsOrdinaryCompoundOutcome))
+        var recovered = manifest.SourceEntries()
+            .Where(entry => entry.DeferredCdSource is not null && entry.DeferredPriorJobId.HasValue).ToArray();
+        if (exactReads.Count == 0 && freshArchiveRoots is not { Count: > 0 } && recovered.Length == 0 &&
+            !priorOutcomes.Any(IsOrdinaryCompoundOutcome))
             return;
 
         try
@@ -434,12 +437,34 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             var outcomes = await items.GetOutcomesAsync(job.Id, ct);
             var cdSources = await ReadVerifiedCdSourcesAsync(scope.ServiceProvider, job.Id, manifest, outcomes, ct);
             var records = ImportSourceIndexRecords.Create(job, manifest, outcomes, exactReads, freshArchiveRoots, ct, cdSources);
+            if (records.Count == 0 && recovered.Length == 0)
+                return;
+            var index = scope.ServiceProvider.GetRequiredService<IImportSourceIndex>();
             if (records.Count > 0)
+                await index.RecordAsync(job.Id, records, ct);
+            if (recovered.Length == 0)
+                return;
+
+            // A reused receipt has passed the live binding and source checks. Promote it for reuse
+            // after the original job's journal is eventually removed, with its original tracking authority.
+            var reused = outcomes.Where(item => item.Reason == JobItemReason.UnchangedSource && item.RomFileId is null)
+                .Select(item => ImportManifest.NormalizeRelativePath(item.FileName)).ToHashSet(StringComparer.Ordinal);
+            foreach (var receipts in recovered.Where(entry => reused.Contains(entry.WorkspaceRelativePath))
+                         .GroupBy(entry => entry.DeferredPriorJobId!.Value))
             {
-                var recorded = await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>().RecordAsync(job.Id, records, ct);
-                if (recorded == ImportSourceRecordingResult.CdProofBusy && context.DeferredUntil is null)
-                    context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)),
-                        "The CD source proof is waiting for its current catalog binding.");
+                var promotions = new List<ImportSourceRecord>();
+                foreach (var entry in receipts)
+                {
+                    string path = manifest.SourcePathOf(entry);
+                    if (entry.SourceFingerprint() is { } fingerprint &&
+                        PathImportFiles.ReadCacheIdentity(path, _clock) == entry.Identity)
+                        promotions.Add(new(path, entry.SourceRelativePath, fingerprint, entry.DeferredCdSource!.Members, TrackingApplied: true)
+                        {
+                            CdProof = entry.DeferredCdSource.Proof
+                        });
+                }
+                if (promotions.Count > 0)
+                    await index.RecordAsync(receipts.Key, promotions, ct);
             }
         }
         catch (Exception error) when (error is not (OperationCanceledException or JobExecutionOwnershipLostException))
