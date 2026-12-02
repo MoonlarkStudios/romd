@@ -535,7 +535,7 @@ public sealed class AdminRealtimeOutboxTests : IDisposable
         var notifier = new OutboxJobNotifier(outbox, db, new AdminRealtimeOutboxNotifierCommitGate(),
             NullLogger<OutboxJobNotifier>.Instance, _timeProvider);
         var completedAt = _timeProvider.GetUtcNow();
-        var job = ExportJob.CreateAllCatalog(createdAt: completedAt.AddMinutes(-10));
+        var job = Romd.Domain.Jobs.ExportJob.CreateAllCatalog(createdAt: completedAt.AddMinutes(-10));
         job.Start("test-export", startedAt: completedAt.AddMinutes(-5));
         job.BeginPackaging();
         job.BeginStoring();
