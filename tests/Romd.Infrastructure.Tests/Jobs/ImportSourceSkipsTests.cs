@@ -25,12 +25,13 @@ public sealed class ImportSourceSkipsTests : IDisposable
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
     [Fact]
-    public async Task RecordDeferredLooseOutcomes_StoredCoverageAndOverflowingLatestAudit_PreserveBothCoveredTitles()
+    public async Task RecordDeferredLooseOutcomes_LaterSmallerImport_PreservesLargeTrackingHistory()
     {
         const int romId = 12;
-        const int storedTitle = 1;
-        const int latestTitle = 2;
-        const int newTitle = 5002;
+        const int firstTitle = 1;
+        const int returningTitle = 2;
+        const int latestTitle = 5002;
+        const int newTitle = 5003;
         string source = Path.Combine(_directory, "loose.rom");
         await File.WriteAllBytesAsync(source, [1]);
         var clock = new ManualTimeProvider(TimeProvider.System.GetUtcNow() +
@@ -53,27 +54,29 @@ public sealed class ImportSourceSkipsTests : IDisposable
             """);
         var sha1 = await db.RomFiles.Where(rom => rom.Id == romId).Select(rom => rom.Sha1).SingleAsync();
         var original = UploadJob.Create("Original", clock.GetUtcNow());
+        var large = UploadJob.Create("Large title set", clock.GetUtcNow());
         var latest = UploadJob.Create("Latest", clock.GetUtcNow());
-        var latestTitles = Enumerable.Range(latestTitle, 5000).ToArray();
-        db.Add(UploadJobEntity.FromDomain(latest));
-        db.JobItems.Add(JobItemEntity.FromDomain(JobItem.ForRom(latest.Id, "loose.rom", identity.SizeBytes,
-            RomIngestOutcome.Deduplicated, romId, latestTitles, null, null, clock.GetUtcNow()).WithUploadIdentity()));
+        var largeTitleSet = Enumerable.Range(returningTitle, 5000).ToArray();
+        int[] latestTitles = [firstTitle, latestTitle];
+        AddReceipt(large, largeTitleSet);
+        AddReceipt(latest, latestTitles);
         await db.SaveChangesAsync();
 
         var fingerprint = ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc, identity.Device, identity.Inode,
             identity.ChangeTimeNanoseconds, inodesAreStable: true).ShouldNotBeNull();
         var index = new ImportSourceIndex(db);
         var record = new ImportSourceRecord(source, "loose.rom", fingerprint, [ImportSourceMember.LooseFile(romId)], true);
-        await index.RecordAsync(original.Id, [record with { TrackingTitleIds = [storedTitle] }], default);
+        await index.RecordAsync(original.Id, [record with { TrackingTitleIds = [firstTitle] }], default);
+        await index.RecordAsync(large.Id, [record with { TrackingTitleIds = largeTitleSet }], default);
         await index.RecordAsync(latest.Id, [record with { TrackingTitleIds = latestTitles }], default);
         var probe = new ImportSourceProbe(source, fingerprint);
         var match = (await index.FindUnchangedAsync([probe], default))[source];
         match.JobId.ShouldBe(latest.Id);
-        IReadOnlyList<int> activeTitles = [storedTitle, latestTitle, newTitle];
+        IReadOnlyList<int> activeTitles = [firstTitle, returningTitle, latestTitle, newTitle];
         await using (var transaction = await db.Database.BeginTransactionAsync())
         {
             var stored = await index.ReadLooseTrackingCoverageStagedAsync([new(probe, romId, activeTitles)], default);
-            stored[source].ShouldBe([storedTitle]);
+            stored[source].Order().ShouldBe([firstTitle, returningTitle, latestTitle]);
         }
 
         var current = UploadJob.Create("Current", clock.GetUtcNow());
@@ -99,11 +102,18 @@ public sealed class ImportSourceSkipsTests : IDisposable
         var outcomes = await skips.RecordDeferredLooseOutcomesAsync(current, [new(source, "loose.rom", romId, identity, match.JobId)],
             allowUnidentified: false, default);
 
-        // The unmatched title still needs ordinary intake. Neither previously covered title should be tracked again.
+        // Ordinary intake can track the new title while honoring the prior coverage of the returning title.
         outcomes.Reused.ShouldBeEmpty();
         var prior = outcomes.PriorTracking.ShouldNotBeNull()["loose.rom"];
         prior.RomId.ShouldBe(romId);
-        prior.TitleIds.Order().ShouldBe([storedTitle, latestTitle]);
+        prior.TitleIds.Order().ShouldBe([firstTitle, returningTitle, latestTitle]);
+
+        void AddReceipt(UploadJob job, IReadOnlyList<int> titleIds)
+        {
+            db.Add(UploadJobEntity.FromDomain(job));
+            db.JobItems.Add(JobItemEntity.FromDomain(JobItem.ForRom(job.Id, "loose.rom", identity.SizeBytes,
+                RomIngestOutcome.Deduplicated, romId, titleIds, null, null, clock.GetUtcNow()).WithUploadIdentity()));
+        }
     }
 
     [Theory]

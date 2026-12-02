@@ -14,7 +14,6 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
     public const int BatchSize = 500;
 
     private const int MaxLookupMembers = 100_000;
-    private const int MaxLooseTrackingTitles = 4096;
 
     /// <summary>
     ///     Total old and new member rows per write. A source with more rows than this is written alone,
@@ -150,8 +149,9 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             var current = batch.Select(probe => JsonSerializer.Serialize(probe.Value.CurrentTitles)).ToArray();
             var rows = db.Database.SqlQuery<TrackingCoverageRow>($"""
                 SELECT entry."PathKey", ARRAY(
+                    SELECT title_id FROM unnest(entry."TrackingTitleIds") AS covered(title_id)
+                    INTERSECT
                     SELECT value::integer FROM jsonb_array_elements_text(probe.current_titles::jsonb) AS wanted(value)
-                    WHERE value::integer = ANY(entry."TrackingTitleIds")
                 ) AS "TitleIds"
                 FROM unnest({keys}, {sizes}, {writes}, {devices}, {inodes}, {changes}, {roms}, {current})
                     AS probe(path_key, size, mtime, device, inode, ctime, rom_id, current_titles)
@@ -353,7 +353,7 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                     )
                     UPDATE romd."ImportSourceEntries" AS entry SET "TrackingApplied" = TRUE,
                         "JobId" = CASE WHEN carried.loose AND NOT entry."TrackingApplied" THEN carried.job_id ELSE entry."JobId" END,
-                        "TrackingTitleIds" = CASE WHEN cardinality(carried.covered) <= {MaxLooseTrackingTitles} THEN carried.covered END
+                        "TrackingTitleIds" = carried.covered
                     FROM carried WHERE entry."PathKey" = carried."PathKey"
                     """, ct);
             }
@@ -388,11 +388,8 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             LegacyReceipt(source) is { } receipt && history.TryGetValue(receipt, out var audited) ? CoverageJson(audited) : null).ToArray();
     }
 
-    private static string? CoverageJson(IEnumerable<int>? titleIds)
-    {
-        var ids = titleIds?.Distinct().Take(MaxLooseTrackingTitles + 1).ToArray();
-        return ids is { Length: <= MaxLooseTrackingTitles } ? JsonSerializer.Serialize(ids) : null;
-    }
+    private static string? CoverageJson(IEnumerable<int>? titleIds) =>
+        titleIds is null ? null : JsonSerializer.Serialize(titleIds.Distinct());
 
     private sealed record PreviousSource(
         byte[] PathKey, int MemberCount, bool CanCarryTracking, Guid? PriorJobId, int[]? PriorTrackingTitleIds);
