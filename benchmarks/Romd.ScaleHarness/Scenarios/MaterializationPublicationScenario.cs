@@ -39,6 +39,7 @@ public sealed class MaterializationPublicationScenario : IScenario
         var churned = MaterializationDataset.Projection(scale, churn: true);
         int maximumSets = MaterializationDataset.DiscSets(scale);
         var cases = new List<CaseResult>();
+        PublicationSnapshot? previous = null;
 
         foreach (var (name, projection, selectedSets, prepare) in new[]
         {
@@ -58,16 +59,31 @@ public sealed class MaterializationPublicationScenario : IScenario
                 await db.Database.OpenConnectionAsync(cancellationToken);
                 await PublishAsync(scope.ServiceProvider, projection, cancellationToken);
                 await db.Database.ExecuteSqlRawAsync(FlushTableCounters, cancellationToken);
+                var prepared = await VerifyPublicationAsync(provider, projection, selectedSets, cancellationToken);
+                VerifyStableTitleAndReleaseIds(previous, prepared);
+                previous = prepared;
             }
 
             var result = await MeasureAsync(runner, timeline, projection, name, selectedSets, cancellationToken);
-            cases.Add(result);
             if (result.Materialization is null)
+            {
+                cases.Add(result);
                 break;
+            }
 
-            await VerifyPublicationAsync(provider, projection, selectedSets, cancellationToken);
+            var published = await VerifyPublicationAsync(provider, projection, selectedSets, cancellationToken);
+            VerifyStableTitleAndReleaseIds(previous, published);
+            int discSetRowIdChanges = previous?.DiscSetRowIds.Count(pair => published.DiscSetRowIds[pair.Key] != pair.Value) ?? 0;
+            if (discSetRowIdChanges != 0)
+                throw new InvalidOperationException($"Publication changed the row ID of {discSetRowIdChanges} retained disc sets.");
+            result = result with
+            {
+                Materialization = result.Materialization with { ChangedDiscSetRowIds = discSetRowIdChanges }
+            };
+            previous = published;
             if (selectedSets > 0 && selectedSets == maximumSets)
-                cases[^1] = result with { QueryPlans = await ExplainClaimsAsync(provider, runner, sql, scale, cancellationToken) };
+                result = result with { QueryPlans = await ExplainClaimsAsync(provider, runner, sql, scale, cancellationToken) };
+            cases.Add(result);
         }
 
         // Dead tuples left by this run must not generate WAL in a later benchmark.
@@ -105,7 +121,7 @@ public sealed class MaterializationPublicationScenario : IScenario
         }, ct, captureSql: false);
 
         if (result.SucceededIterations == 0)
-            return result;
+            return result with { MaxParametersPerCommand = timeline.MaxParametersPerCommand };
 
         var after = await ReadCountersAsync(runner, ct);
         var fence = events.Single(e => e.Kind == RebuildEventKind.Command && e.Phase == RebuildTimeline.Fence);
@@ -120,6 +136,7 @@ public sealed class MaterializationPublicationScenario : IScenario
             P95Ms = publicationMs,
             MeanMs = publicationMs,
             LatenciesMs = [publicationMs],
+            MaxParametersPerCommand = timeline.MaxParametersPerCommand,
             CommandCount = events.Count(e => e.Kind == RebuildEventKind.Command),
             Materialization = new MaterializationMeasurement(rows, after.WalBytes - before.WalBytes,
                 after.Checkpoints - before.Checkpoints,
@@ -161,35 +178,80 @@ public sealed class MaterializationPublicationScenario : IScenario
         await db.Database.ExecuteSqlRawAsync(FlushTableCounters, ct);
     }
 
-    private static async Task VerifyPublicationAsync(ServiceProvider provider, MaterializedLibraryProjection projection,
+    private static async Task<PublicationSnapshot> VerifyPublicationAsync(ServiceProvider provider, MaterializedLibraryProjection projection,
         int selectedSets, CancellationToken ct)
     {
         await using var scope = provider.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
         var library = await db.Libraries.SingleAsync(library => library.Id == MaterializationDataset.LibraryId, ct);
-        var titles = db.MaterializedLibraryTitles.Where(row => row.LibraryId == library.Id);
-        var releases = db.MaterializedLibraryReleases.Where(row => row.LibraryId == library.Id);
-        var sets = await db.MaterializedLibraryDiscSets.Where(row => row.LibraryId == library.Id).OrderBy(row => row.DiscSetId)
-            .ToListAsync(ct);
-        if (library.NeedsMaterialization || library.ItemCount != projection.Releases.Count ||
-            await titles.CountAsync(ct) != projection.Titles.Count ||
-            await releases.CountAsync(ct) != projection.Releases.Count ||
-            await titles.CountAsync(row => row.IsPlayable, ct) != projection.Titles.Count(row => row.IsPlayable) ||
-            await releases.CountAsync(row => row.IsPlayable, ct) != projection.Releases.Count(row => row.IsPlayable) ||
-            sets.Count != selectedSets)
-            throw new InvalidOperationException("Published rows differ from the expected publication populations.");
-        for (int i = 0; i < sets.Count; i++)
+        if (library.NeedsMaterialization || library.ItemCount != projection.Releases.Count)
+            throw new InvalidOperationException("The library header differs from the expected publication.");
+
+        var titleIds = new Dictionary<int, int>(projection.Titles.Count);
+        var expectedTitles = projection.Titles.ToDictionary(title => title.TitleId);
+        var titles = db.MaterializedLibraryTitles.Where(row => row.LibraryId == library.Id).AsAsyncEnumerable();
+        await foreach (var row in titles.WithCancellation(ct))
         {
-            int titleId = i + 1;
-            var set = sets[i];
-            var definition = JsonSerializer.Deserialize<PublishedDiscSetDefinition>(set.DefinitionJson);
-            if (set.DiscSetId != titleId || set.TitleId != titleId ||
-                definition is null || definition.Members.Count != 2 ||
-                definition.Members[0].ReleaseId != titleId || definition.Members[0].Ordinal != 1 ||
-                definition.Members[1].ReleaseId != projection.Titles.Count + titleId || definition.Members[1].Ordinal != 2)
-                throw new InvalidOperationException($"Published fixture disc set {titleId} has unexpected membership.");
+            if (!expectedTitles.TryGetValue(row.TitleId, out var title) ||
+                row.LibraryId != title.LibraryId || row.PlatformId != title.PlatformId || row.Genre != title.Genre ||
+                row.IsVisible != title.IsVisible || row.IsOwned != title.IsOwned || row.IsPlayable != title.IsPlayable ||
+                row.EligibleReleaseCount != title.EligibleReleaseCount || row.PlayableReleaseCount != title.PlayableReleaseCount ||
+                row.ExposedReleaseCount != title.ExposedReleaseCount || row.Availability != title.Availability.ToString())
+                throw new InvalidOperationException($"Published title {row.TitleId} differs from the fixture projection.");
+            titleIds.Add(row.TitleId, row.Id);
         }
+
+        var releaseIds = new Dictionary<int, int>(projection.Releases.Count);
+        var expectedReleases = projection.Releases.ToDictionary(release => release.DatGameId);
+        var releases = db.MaterializedLibraryReleases.Where(row => row.LibraryId == library.Id).AsAsyncEnumerable();
+        await foreach (var row in releases.WithCancellation(ct))
+        {
+            var release = new MaterializedLibraryRelease(row.LibraryId, row.TitleId, row.CatalogReleaseId, row.DatGameId,
+                row.DatFileId, row.PlatformId, row.IsEligible, row.IsComplete, row.IsOwned, row.IsPlayable,
+                row.IsBlocked, row.BlockReason, row.IsExposed, row.ExposureReason);
+            if (!expectedReleases.TryGetValue(row.DatGameId, out var expected) || release != expected)
+                throw new InvalidOperationException($"Published release for DAT game {row.DatGameId} differs from the fixture projection.");
+            releaseIds.Add(row.DatGameId, row.Id);
+        }
+
+        var discSetIds = new Dictionary<int, int>(selectedSets);
+        var revisions = await db.DiscSets.Where(row => row.Id <= selectedSets)
+            .ToDictionaryAsync(row => row.Id, row => row.Revision, ct);
+        var sets = db.MaterializedLibraryDiscSets.Where(row => row.LibraryId == library.Id).AsAsyncEnumerable();
+        await foreach (var row in sets.WithCancellation(ct))
+        {
+            int titleId = row.DiscSetId;
+            var expected = MaterializationDataset.DiscSet(titleId, projection.Titles.Count);
+            var expectedMembers = expected.Members.Select(member => new PublishedDiscSetMember(
+                member.Ordinal == 1 ? titleId : projection.Titles.Count + titleId, member.Fingerprint, member.Ordinal, member.TitleId));
+            var published = JsonSerializer.Deserialize<PublishedDiscSetDefinition>(row.DefinitionJson);
+            if (row.PlatformId != MaterializationDataset.DiscPlatform || row.TitleId != titleId ||
+                !revisions.TryGetValue(row.DiscSetId, out Guid revision) || row.Revision != revision ||
+                published?.Members is null || published.Name != expected.Name || published.ExpectedDiscCount != expected.ExpectedDiscCount ||
+                !published.Members.SequenceEqual(expectedMembers))
+                throw new InvalidOperationException($"Published disc set {row.DiscSetId} differs from the fixture projection.");
+            discSetIds.Add(row.DiscSetId, row.Id);
+        }
+        if (titleIds.Count != expectedTitles.Count || releaseIds.Count != expectedReleases.Count || discSetIds.Count != selectedSets)
+            throw new InvalidOperationException("Published rows differ from the expected publication populations.");
+
+        return new(titleIds, releaseIds, discSetIds);
     }
+
+    private static void VerifyStableTitleAndReleaseIds(PublicationSnapshot? previous, PublicationSnapshot current)
+    {
+        if (previous is null)
+            return;
+        foreach (var (titleId, rowId) in previous.TitleRowIds)
+            if (current.TitleRowIds[titleId] != rowId)
+                throw new InvalidOperationException($"Published title {titleId} changed row ID across publication.");
+        foreach (var (datGameId, rowId) in previous.ReleaseRowIds)
+            if (current.ReleaseRowIds[datGameId] != rowId)
+                throw new InvalidOperationException($"Published release for DAT game {datGameId} changed row ID across publication.");
+    }
+
+    private sealed record PublicationSnapshot(Dictionary<int, int> TitleRowIds, Dictionary<int, int> ReleaseRowIds,
+        Dictionary<int, int> DiscSetRowIds);
 
     private static async Task<IReadOnlyList<QueryPlan>> ExplainClaimsAsync(ServiceProvider provider, ScenarioRunner runner,
         SqlCaptureInterceptor capture, ScaleParameters scale, CancellationToken ct)
