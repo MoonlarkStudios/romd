@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Romd.Admin.Application.Ingestion.Import;
@@ -127,7 +128,62 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         return sizes.Confirmed();
     }
 
+    public async Task<IReadOnlyDictionary<ImportSourcePriorRom, IReadOnlySet<int>>> ReadPriorTrackedTitlesStagedAsync(
+        IReadOnlyCollection<ImportSourcePriorRom> roms, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Prior tracking evidence requires the caller's transaction.");
+
+        var covered = new Dictionary<ImportSourcePriorRom, IReadOnlySet<int>>();
+        if (roms.Count > MaxLookupMembers)
+            return covered;
+
+        // An older journal is read once, even if it recorded thousands of relevant ROMs.
+        foreach (var groupedJobs in roms.Distinct().GroupBy(pair => pair.JobId).Chunk(BatchSize))
+        {
+            var pairs = groupedJobs.SelectMany(job => job).ToArray();
+            var jobs = pairs.Select(pair => pair.JobId).ToArray();
+            var romIds = pairs.Select(pair => pair.RomId).ToArray();
+            var jobIds = groupedJobs.Select(job => job.Key).ToArray();
+            var rows = db.Database.SqlQuery<PriorTrackingOutcome>($"""
+                SELECT item."JobId", item."RomFileId" AS "RomId", item."MatchedTitleIdsJson"
+                FROM unnest({jobs}, {romIds}) AS request(job_id, rom_id)
+                JOIN romd."JobItems" item ON item."JobId" = request.job_id AND item."RomFileId" = request.rom_id
+                WHERE item."JobId" = ANY({jobIds})
+                    AND item."Kind" = {(int)JobItemKind.Rom}
+                    AND item."Outcome" IN ({(int)JobItemOutcome.Ingested}, {(int)JobItemOutcome.Deduplicated})
+                    AND item."ArchiveOnly" IS FALSE AND item."MatchedTitleIdsJson" <> '[]'
+                    AND item."Reason" IS DISTINCT FROM {(int)JobItemReason.UnchangedSource}
+                """).AsAsyncEnumerable();
+            var titlesByRom = new Dictionary<ImportSourcePriorRom, HashSet<int>>();
+            await foreach (var row in rows.WithCancellation(ct))
+            {
+                int[]? ids;
+                try
+                {
+                    ids = JsonSerializer.Deserialize<int[]>(row.MatchedTitleIdsJson);
+                }
+                catch (JsonException)
+                {
+                    // Invalid history cannot prove prior tracking.
+                    continue;
+                }
+                if (ids is not { Length: > 0 })
+                    continue;
+                var key = new ImportSourcePriorRom(row.JobId, row.RomId);
+                if (!titlesByRom.TryGetValue(key, out var titles))
+                    titlesByRom.Add(key, titles = []);
+                titles.UnionWith(ids);
+            }
+            foreach (var (key, titles) in titlesByRom)
+                covered.Add(key, titles);
+        }
+        return covered;
+    }
+
     private sealed record PriorArchiveOutcome(Guid JobId, int RomId, string FileName, long SizeBytes);
+
+    private sealed record PriorTrackingOutcome(Guid JobId, int RomId, string MatchedTitleIdsJson);
 
     private sealed record MemberRow(byte[] PathKey, int MemberCount, bool TrackingApplied, Guid JobId,
         int MemberIndex, string MemberPath, int RomId);

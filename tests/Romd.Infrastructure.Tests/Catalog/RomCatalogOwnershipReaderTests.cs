@@ -55,6 +55,21 @@ public sealed class RomCatalogOwnershipReaderTests : IDisposable
     }
 
     [Fact]
+    public async Task ReadCurrentMatchesAsync_MixedHashes_ReturnsTitleIdsAndBiosOnlyAuthority()
+    {
+        await using var db = CreateDb();
+        IImportSourceCatalogMatchReader reader = new RomCatalogOwnershipReader(db);
+        var matched = NewSha1(1);
+        var biosOnly = NewSha1(2);
+
+        var results = await reader.ReadCurrentMatchesAsync([matched, biosOnly, NewSha1(9), matched], default);
+
+        results.Keys.ShouldBe([matched, biosOnly], ignoreOrder: true);
+        results[matched].Order().ShouldBe([101, 102]);
+        results[biosOnly].ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task ReadTitlePlatformIdsAsync_StoredRom_ReturnsOnlyActuallyLinkedTitlePlatforms()
     {
         await using var db = CreateDb();

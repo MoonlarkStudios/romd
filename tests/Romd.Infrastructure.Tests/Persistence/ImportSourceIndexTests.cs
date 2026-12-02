@@ -123,12 +123,49 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         sizes.Count.ShouldBe(memberCount);
         for (int index = 0; index < members.Length; index++)
             sizes[members[index]].ShouldBe(index + 1);
-        var query = commands.ArchiveReads.ShouldHaveSingleItem();
+        var query = commands.HistoricalOutcomeReads.ShouldHaveSingleItem();
         var jobArrays = query.Parameters.Select(parameter => parameter.Value).OfType<Guid[]>().ToArray();
         jobArrays.Select(jobs => jobs.Length).Order().ShouldBe([1, romCount]);
         jobArrays.SelectMany(jobs => jobs).Distinct().ShouldBe([job.Id]);
         query.Parameters.Select(parameter => parameter.Value).OfType<int[]>().ShouldHaveSingleItem().Order()
             .ShouldBe(Enumerable.Range(1, romCount));
+    }
+
+    [Fact]
+    public async Task ReadPriorTrackedTitlesStagedAsync_OnlyOrdinarySuccessfulOutcomesProveTheCoveredTitles()
+    {
+        var commands = new CommandLog();
+        await using var db = new RomdDbContext(_database.CreateOptions(options => options.AddInterceptors(commands)));
+        await SeedRomsAsync(db, 2);
+        var job = UploadJob.Create("first import", DateTimeOffset.UtcNow);
+        db.Add(UploadJobEntity.FromDomain(job));
+        await db.SaveChangesAsync();
+
+        JobItemEntity Outcome(string path, int romId, int[] titles, RomIngestOutcome result = RomIngestOutcome.Deduplicated,
+            bool archiveOnly = false, JobItemReason? reason = null) =>
+            JobItemEntity.FromDomain(JobItem.ForRom(job.Id, path, 10, result, romId, titles, null, null,
+                DateTimeOffset.UtcNow, archiveOnly, reason).WithUploadIdentity());
+        var badJson = Outcome("bad-json.rom", 1, [99]);
+        badJson.MatchedTitleIdsJson = "{";
+        db.JobItems.AddRange(
+            Outcome("good.rom", 1, [4], RomIngestOutcome.Ingested),
+            Outcome("second-good.rom", 1, [4, 5]),
+            Outcome("unmatched.rom", 2, [], reason: JobItemReason.KeptWithoutMatch),
+            Outcome("archived.rom", 1, [6], archiveOnly: true),
+            Outcome("reused.rom", 1, [7], reason: JobItemReason.UnchangedSource),
+            Outcome("failed.rom", 1, [8], RomIngestOutcome.Failed),
+            badJson);
+        await db.SaveChangesAsync();
+
+        var proven = new ImportSourcePriorRom(job.Id, 1);
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var results = await new ImportSourceIndex(db).ReadPriorTrackedTitlesStagedAsync(
+            [proven, new(job.Id, 2), new(SecondJob, 1), proven], default);
+
+        results.Keys.ShouldBe([proven]);
+        results[proven].Order().ShouldBe([4, 5]);
+        var query = commands.HistoricalOutcomeReads.ShouldHaveSingleItem();
+        query.Parameters.Select(parameter => parameter.Value).OfType<int[]>().ShouldHaveSingleItem().Order().ShouldBe([1, 1, 2]);
     }
 
     [Theory]
@@ -781,7 +818,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
     private sealed class CommandLog : DbCommandInterceptor
     {
         public List<CapturedQuery> Lookups { get; } = [];
-        public List<CapturedQuery> ArchiveReads { get; } = [];
+        public List<CapturedQuery> HistoricalOutcomeReads { get; } = [];
         public List<string> Writes { get; } = [];
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
@@ -791,7 +828,7 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
                 Lookups.Add(new(command.CommandText, command.Parameters.Cast<NpgsqlParameter>()
                     .Select(parameter => parameter.Clone()).ToArray()));
             if (command.CommandText.Contains("JOIN romd.\"JobItems\" item", StringComparison.Ordinal))
-                ArchiveReads.Add(new(command.CommandText, command.Parameters.Cast<NpgsqlParameter>()
+                HistoricalOutcomeReads.Add(new(command.CommandText, command.Parameters.Cast<NpgsqlParameter>()
                     .Select(parameter => parameter.Clone()).ToArray()));
             if (command.CommandText.StartsWith("INSERT INTO romd.\"ImportSourceEntries\"", StringComparison.Ordinal))
                 Writes.Add(command.CommandText);

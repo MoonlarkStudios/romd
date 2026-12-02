@@ -13,7 +13,11 @@ namespace Romd.Infrastructure.Jobs.Executors;
 internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvider clock)
 {
     internal sealed record Member(string JournalPath, int RomId, long? LooseBytes, ImportSourceArchiveOutcome? ArchiveOutcome);
-    internal sealed record DeferredMember(string SourcePath, string JournalPath, int RomId, SourceFileIdentity Identity);
+    internal sealed record DeferredMember(
+        string SourcePath, string JournalPath, int RomId, SourceFileIdentity Identity, Guid? PriorJobId)
+    {
+        internal ImportSourcePriorRom? PriorRom => PriorJobId is { } id ? new(id, RomId) : null;
+    }
 
     internal static IReadOnlyList<Member> Members(ImportManifest? manifest)
     {
@@ -111,17 +115,13 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         await using var transaction = await unitOfWork.BeginTransactionAsync(ct);
         var ids = unchanged.Select(candidate => candidate.RomId).Distinct().ToArray();
-        var live = await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>().LockLiveRomsStagedAsync(ids, ct);
-        var admissible = live.Select(rom => rom.Id).ToHashSet();
-        if (!allowUnidentified)
-        {
-            var hashes = live.Select(rom => rom.Sha1).Distinct().ToArray();
-            var identified = await scope.ServiceProvider.GetRequiredService<IImportSourceCatalogMatchReader>().ReadIdentifiedAsync(hashes, ct);
-            admissible.IntersectWith(live.Where(rom => identified.Contains(rom.Sha1)).Select(rom => rom.Id));
-        }
+        var index = scope.ServiceProvider.GetRequiredService<IImportSourceIndex>();
+        var live = await index.LockLiveRomsStagedAsync(ids, ct);
+        var admissible = await AdmitDeferredMembersAsync(job, unchanged, live, allowUnidentified,
+            scope.ServiceProvider.GetRequiredService<IImportSourceCatalogMatchReader>(), index, ct);
 
         var now = clock.GetUtcNow();
-        var outcomes = unchanged.Where(candidate => admissible.Contains(candidate.RomId) && StillMatches(candidate))
+        var outcomes = admissible.Where(StillMatches)
             .Select(candidate => JobItem.ForRom(job.Id, candidate.JournalPath, candidate.Identity.SizeBytes,
                 RomIngestOutcome.Deduplicated, candidate.RomId, null, null, null, now, job.ArchiveOnly, JobItemReason.UnchangedSource)
                 .WithUploadIdentity()).ToArray();
@@ -146,11 +146,42 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         }
     }
 
+    private static async Task<IEnumerable<DeferredMember>> AdmitDeferredMembersAsync(
+        UploadJob job, IReadOnlyList<DeferredMember> candidates, IReadOnlyList<ImportSourceRom> live,
+        bool allowUnidentified, IImportSourceCatalogMatchReader matches, IImportSourceIndex index, CancellationToken ct)
+    {
+        var liveById = live.ToDictionary(rom => rom.Id, rom => rom.Sha1);
+        var present = candidates.Where(candidate => liveById.ContainsKey(candidate.RomId));
+        var hashes = liveById.Values.Distinct().ToArray();
+        if (job.ArchiveOnly || job.DatsSucceeded == 0)
+        {
+            if (allowUnidentified)
+                return present;
+            var identified = await matches.ReadIdentifiedAsync(hashes, ct);
+            return present.Where(candidate => identified.Contains(liveById[candidate.RomId]));
+        }
+
+        // A DAT processed in this job can create a match that the prior import did not track.
+        // The durable outcome must show that prior ordinary intake already covered every current title.
+        var current = await matches.ReadCurrentMatchesAsync(hashes, ct);
+        var needingProof = present.Where(candidate =>
+            current.TryGetValue(liveById[candidate.RomId], out var titles) && titles.Count > 0);
+        var priorRoms = needingProof.Select(candidate => candidate.PriorRom).OfType<ImportSourcePriorRom>().Distinct().ToArray();
+        var prior = await index.ReadPriorTrackedTitlesStagedAsync(priorRoms, ct);
+        return present.Where(candidate =>
+        {
+            if (!current.TryGetValue(liveById[candidate.RomId], out var titles))
+                return allowUnidentified;
+            return titles.Count == 0 || candidate.PriorRom is { } history && prior.TryGetValue(history, out var covered) &&
+                titles.All(covered.Contains);
+        });
+    }
+
     internal async Task<bool> TryRecordUnchangedOutcomesAsync(UploadJob job, ImportManifest manifest, bool allowUnidentified, CancellationToken ct)
     {
-        // For restricted imports, a DAT in this job could change the meaning of a ROM before its
-        // normal admission. A staged archive can contain such a DAT without having been extracted.
-        if (!allowUnidentified && manifest.Entries.Any(entry =>
+        // A DAT in this job can change ROM admission or add titles for tracking. A staged archive
+        // can contain such a DAT without having been extracted.
+        if ((!allowUnidentified || !job.ArchiveOnly) && manifest.Entries.Any(entry =>
                 entry.Kind == ImportManifestEntryKind.Workspace || entry.Classification == FileType.Dat))
             return false;
         foreach (var entry in manifest.UnchangedEntries())

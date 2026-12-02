@@ -251,11 +251,14 @@ same whether other archives are skipped or extracted. When archive names could
 compete for a directory, the worker uses normal extraction order. Each skipped
 member keeps its physical byte count from the previous import's job history.
 Missing or conflicting byte counts trigger ordinary extraction, as do missing
-ROMs and unavailable admission proof. When a restricted import has an archive
-that could introduce a DAT, or archive placement is uncertain, the worker
-extracts archives normally. It keeps unchanged loose files available for a
-separate check after the DAT phase. The worker skips one only if the source
-identity, live ROM and current admission all agree. A redelivery before
+ROMs and unavailable admission proof. When a restricted or tracking import
+could introduce a DAT, or archive placement is uncertain, the worker extracts
+archives normally. It keeps unchanged loose files available for a separate
+check after the DAT phase. The worker skips one only if the source identity,
+live ROM and current admission all agree. After a successful DAT import, a
+tracking job also checks prior durable ROM outcomes for all current matched
+titles. A title newly matched to an unchanged ROM goes through ordinary
+ingestion so the worker applies tracking. A redelivery before
 the Copying phase checkpoint verifies the outcomes against the existing
 manifest before reusing it. Cancellation or failure before ingestion preserves
 those committed skips in the upload's progress. A skipped member still has a

@@ -560,7 +560,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
 
         var candidates = roms.Where(input => canReuseSources && input.DeferredRomId.HasValue && !unsupportedArchives.Contains(input.Path))
             .Select(input => new ImportSourceSkips.DeferredMember(
-                input.Path, input.RelativePath, input.DeferredRomId!.Value, input.Source!.Staged)).ToArray();
+                input.Path, input.RelativePath, input.DeferredRomId!.Value, input.Source!.Staged, input.DeferredPriorJobId)).ToArray();
         if (candidates.Length > 0)
         {
             IReadOnlyList<JobItem> deferred = [];
@@ -767,7 +767,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 throw new JobPermanentFailureException("An import manifest source entry has no recorded identity or classification.");
             yield return new IngestInput(manifest.SourcePathOf(entry),
                 entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar),
-                new SourceFileFence(root, identity) { StagedRoot = manifest.StagedRoot }, classification, entry.DeferredRomId);
+                new SourceFileFence(root, identity) { StagedRoot = manifest.StagedRoot },
+                classification, entry.DeferredRomId, entry.DeferredPriorJobId);
         }
     }
 
@@ -823,5 +824,6 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
     ///     classification when read in place.
     /// </summary>
     private sealed record IngestInput(
-        string Path, string RelativePath, SourceFileFence? Source, FileType? StagedClassification = null, int? DeferredRomId = null);
+        string Path, string RelativePath, SourceFileFence? Source, FileType? StagedClassification = null,
+        int? DeferredRomId = null, Guid? DeferredPriorJobId = null);
 }
