@@ -154,16 +154,27 @@ public sealed class PathImportStaging(
                         identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true) is not { } fingerprint)
                     continue;
                 identities.Add(file.AbsolutePath, identity);
-                probes.Add(new(file.AbsolutePath, fingerprint));
+                probes.Add(new(file.AbsolutePath, fingerprint) { RequiresTracking = !job.ArchiveOnly });
             }
             var matches = await sourceIndex.FindUnchangedAsync(probes, ct);
             var cached = new Dictionary<string, UnchangedImportSource>(StringComparer.Ordinal);
             foreach (var file in plan.Files)
             {
-                if (!matches.TryGetValue(file.AbsolutePath, out var match) || !job.ArchiveOnly && !match.TrackingApplied)
+                if (!matches.TryGetValue(file.AbsolutePath, out var match))
                     continue;
+                if (!job.ArchiveOnly)
+                {
+                    if (match.CdRecovery is { TrackingApplied: false })
+                        match = match with { CdRecovery = null };
+                    if (!match.TrackingApplied)
+                    {
+                        if (match.CdRecovery is null)
+                            continue;
+                        match = match with { CdProof = null };
+                    }
+                }
                 bool archive = PathImportFiles.CopiesIntoWorkspace(file, move: false, archives);
-                if (match.CdProof is not null ? !archive : CanSkipMembers(match.Members, archive))
+                if (match.CdProof is not null || match.CdRecovery is not null ? !archive : CanSkipMembers(match.Members, archive))
                     cached.Add(file.AbsolutePath, new(identities[file.AbsolutePath], match));
             }
             return cached;

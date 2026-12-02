@@ -30,7 +30,7 @@ public sealed class ApplicationSchemaReadinessCheckTests
     [Fact]
     public async Task EvaluateAsync_WorkerPublishedFreshMediaBaseline_ReturnsHealthy()
     {
-        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(110);
+        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(111);
         var check = new ApplicationSchemaReadinessCheck(Probe(PostgreSqlConfiguration.ExpectedSchemaVersion));
 
         (await check.EvaluateAsync(CancellationToken.None)).ShouldBe(ReadinessCheckStatus.Healthy);

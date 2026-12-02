@@ -62,6 +62,10 @@ public sealed record ImportManifestEntry(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImportSourceCd? DeferredCdSource { get; init; }
 
+    /// <summary>An exact committed CD receipt to use when the indexed proof cannot be reused.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImportSourceCdRecovery? DeferredCdRecovery { get; init; }
+
     /// <summary>
     ///     Where ingestion reads this entry. A version 2 entry has no kind and deserializes as
     ///     <see cref="ImportManifestEntryKind.Workspace" />, the copy every version 2 import made.

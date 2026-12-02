@@ -189,9 +189,12 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/ServerImportStore.cs", "ServerImportStore", "FindUnsubmittedFilesAsync", "SqlQuery"),
         // The upsert reads the prior member counts under its entry locks before replacing members.
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "SqlQuery"),
-        // Parameterized set-based statements lock the batch's ROMs in ID order and replace its member rows.
-        Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "ExecuteSqlInterpolatedAsync", 4),
+        // Set-based statements lock ROMs in ID order, replace members, and consume only the promoted pending proof.
+        Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "ExecuteSqlInterpolatedAsync", 5),
+        // A single statement reads both sides of the index-versus-pending proof transition in one snapshot.
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "FindUnchangedAsync", "SqlQuery"),
+        // Atomic upsert retains the recoverable CD proof inside the content and job item transaction.
+        Sql(Persistence + "Repositories/JobItemRepository.cs", "JobItemRepository", "AddStagedAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "LockLiveRomsStagedAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/ImportSourceCdReader.cs", "ImportSourceCdReader", "LockCurrentBindingStagedAsync", "SqlQuery", 2),
         // Use prior physical outcomes for archive members without reading their payload or guessing from logical ROM size.

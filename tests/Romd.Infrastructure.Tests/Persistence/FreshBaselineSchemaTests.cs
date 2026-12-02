@@ -59,12 +59,13 @@ public sealed class FreshBaselineSchemaTests
             "20261202030000_LibraryMaterializationClaims",
             "20261202070000_ImportSourceLooseTrackingCoverage",
             "20261202080000_PathImportRescan",
-            "20261202090000_ImportSourceCdProof"
+            "20261202090000_ImportSourceCdProof",
+            "20261202170510_RecoverImportSourceCdReceipts"
         ]);
         (await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
         db.Database.HasPendingModelChanges().ShouldBeFalse();
-        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(110);
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(110);
+        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(111);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(111);
         (await new Romd.Persistence.Identity.SignInMessageReader(db).GetMessageAsync(default)).ShouldBeEmpty();
         (await db.Database.SqlQueryRaw<string>("""
             SELECT c.relname AS "Value" FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -109,7 +110,8 @@ public sealed class FreshBaselineSchemaTests
             "20261202030000_LibraryMaterializationClaims",
             "20261202070000_ImportSourceLooseTrackingCoverage",
             "20261202080000_PathImportRescan",
-            "20261202090000_ImportSourceCdProof"
+            "20261202090000_ImportSourceCdProof",
+            "20261202170510_RecoverImportSourceCdReceipts"
         ]);
 
         await database.ProvisionAsync();
@@ -125,7 +127,7 @@ public sealed class FreshBaselineSchemaTests
         system.ConsoleArtworkOverrideHash.ShouldBeNull();
         system.BaseControllerArtworkHash.ShouldBeNull();
         system.ControllerArtworkOverrideHash.ShouldBeNull();
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(110);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(111);
     }
 
     [Fact]
@@ -166,11 +168,11 @@ public sealed class FreshBaselineSchemaTests
         await db.Database.GetService<IMigrator>().MigrateAsync(previousMigration);
         if (previousMigration == "20261202030000_LibraryMaterializationClaims")
             (await db.Database.GetPendingMigrationsAsync()).ShouldBe([
-                "20261202070000_ImportSourceLooseTrackingCoverage", "20261202080000_PathImportRescan", "20261202090000_ImportSourceCdProof"]);
+                "20261202070000_ImportSourceLooseTrackingCoverage", "20261202080000_PathImportRescan", "20261202090000_ImportSourceCdProof", "20261202170510_RecoverImportSourceCdReceipts"]);
         if (previousMigration == "20261202070000_ImportSourceLooseTrackingCoverage")
-            (await db.Database.GetPendingMigrationsAsync()).ShouldBe(["20261202080000_PathImportRescan", "20261202090000_ImportSourceCdProof"]);
+            (await db.Database.GetPendingMigrationsAsync()).ShouldBe(["20261202080000_PathImportRescan", "20261202090000_ImportSourceCdProof", "20261202170510_RecoverImportSourceCdReceipts"]);
         if (previousMigration == "20261202080000_PathImportRescan")
-            (await db.Database.GetPendingMigrationsAsync()).ShouldBe(["20261202090000_ImportSourceCdProof"]);
+            (await db.Database.GetPendingMigrationsAsync()).ShouldBe(["20261202090000_ImportSourceCdProof", "20261202170510_RecoverImportSourceCdReceipts"]);
         var job = UploadJob.Create("queued.zip", DateTimeOffset.UnixEpoch);
         string source = Path.GetFullPath("queued-copy-import");
         // Write the historical upload shape before the new flag exists.
@@ -205,7 +207,56 @@ public sealed class FreshBaselineSchemaTests
         var upgraded = (await db.Set<UploadJobEntity>().SingleAsync(row => row.Id == job.Id)).ToDomain();
         upgraded.ImportSourcePath.ShouldBe(source);
         upgraded.ImportRescan.ShouldBeFalse();
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(110);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(111);
+    }
+
+    [Fact]
+    public async Task Provision_ExistingCdReceipts_BackfillsProofAndClearsOnlyPromotionRetryAge()
+    {
+        await using var database = PostgreSqlTestDatabase.CreateEmpty();
+        await using var db = database.CreateContext();
+        await db.Database.GetService<IMigrator>().MigrateAsync("20261202090000_ImportSourceCdProof");
+        const string proofBusy = "The CD source proof is waiting for its current catalog binding.";
+        var busy = SeedUpload(proofBusy);
+        var stillIngesting = SeedUpload("The upload outcome could not be read.");
+        var receipt = JobItem.ForRom(busy.Id, "disc.chd", 43, RomIngestOutcome.Ingested, null,
+            [1], null, null, DateTimeOffset.UnixEpoch, archiveOnly: false).WithUploadIdentity();
+        db.JobItems.Add(JobItemEntity.FromDomain(receipt));
+        var witness = Sha256.FromSpan(Convert.FromHexString(new string('1', 64)));
+        db.Set<ImportSourceCdReceiptEntity>().Add(new()
+        {
+            JobItemId = receipt.Id,
+            SourceWitness = witness,
+            CdSource = """{"proof": "legacy"}"""
+        });
+        await db.SaveChangesAsync();
+
+        await database.ProvisionAsync();
+
+        var upgraded = await db.Set<UploadJobEntity>().ToDictionaryAsync(row => row.Id);
+        upgraded[busy.Id].Phase.ShouldBe("IngestingRoms");
+        upgraded[busy.Id].FirstDeferralAt.ShouldBeNull();
+        upgraded[busy.Id].DeferralCount.ShouldBe(0);
+        upgraded[stillIngesting.Id].FirstDeferralAt.ShouldBe(DateTimeOffset.UnixEpoch);
+        upgraded[stillIngesting.Id].DeferralCount.ShouldBe(1);
+        var pending = await db.Set<ImportSourceCdRecoveryEntity>().SingleAsync();
+        pending.SourceWitness.ShouldBe(witness);
+        pending.JobId.ShouldBe(busy.Id);
+        pending.ArchiveOnly.ShouldBeFalse();
+        pending.CdSource.ShouldContain("legacy");
+
+        UploadJob SeedUpload(string reason)
+        {
+            var job = UploadJob.Create("disc.chd", DateTimeOffset.UnixEpoch);
+            job.Start("past-delivery", startedAt: DateTimeOffset.UnixEpoch);
+            job.BeginClassification();
+            job.SetDiscoveredFiles(dats: 0, roms: 1);
+            job.BeginDatIngestion();
+            job.BeginRomIngestion();
+            job.RecordDeferral(reason, DateTimeOffset.UnixEpoch);
+            db.Jobs.Add(UploadJobEntity.FromDomain(job));
+            return job;
+        }
     }
 
     [Fact]

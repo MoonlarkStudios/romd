@@ -320,6 +320,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
 
         // Per-file provenance buffer, flushed on the checkpoint cadence + once per phase.
         var sink = new JobItemSink(_scopeFactory, context.ReportUploadProgress);
+        var recoveredCdPaths = new HashSet<string>(StringComparer.Ordinal);
 
         // Phase 3: Process DATs sequentially
         Exception? workFailure = null;
@@ -339,7 +340,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 matchedPlatformIds.UnionWith(await ProcessRomsAsync(
                     job, roms, job.MaxParallelRoms, allowUnidentified, context, sink, unsupportedArchives,
                     canReuseSources, canReuseSources && (skipped.Count > 0 ||
-                        outcomes.Any(outcome => outcome.Reason == JobItemReason.UnchangedSource))));
+                        outcomes.Any(outcome => outcome.Reason == JobItemReason.UnchangedSource)), recoveredCdPaths));
             }
             catch (Exception ex) when (IngestionFailure.RequiresDeferral(ex))
             {
@@ -384,7 +385,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         // A pending retry cannot prove that the freshly extracted archives have settled.
         if (sourceManifest?.ShouldIndex(job) == true && sourceManifest.Entries.Any(entry => entry.StableSourceIdentity))
             await RecordImportSourcesAsync(job, context, sourceManifest, roms, outcomes,
-                context.DeferredUntil is null ? freshArchiveRoots : null, ct);
+                context.DeferredUntil is null ? freshArchiveRoots : null, recoveredCdPaths, ct);
         if (context.DeferredUntil is not null)
             return;
 
@@ -417,13 +418,18 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
     }
 
     private async Task RecordImportSourcesAsync(UploadJob job, JobContext context, ImportManifest manifest,
-        List<IngestInput> roms, IReadOnlyList<JobItem> priorOutcomes, IReadOnlyDictionary<string, string>? freshArchiveRoots, CancellationToken ct)
+        List<IngestInput> roms, IReadOnlyList<JobItem> priorOutcomes, IReadOnlyDictionary<string, string>? freshArchiveRoots,
+        IReadOnlySet<string> recoveredCdPaths, CancellationToken ct)
     {
         // Ordinary ROM and archive indexing needs a current-delivery read or extraction. CD receipts
         // also prove an earlier delivery's exact source when its full identity still matches.
         var exactReads = roms.Where(rom => rom.Source?.ReadExactStagedIdentity == true)
             .Select(rom => ImportManifest.NormalizeRelativePath(rom.RelativePath)).ToHashSet(StringComparer.Ordinal);
-        if (exactReads.Count == 0 && freshArchiveRoots is not { Count: > 0 } && !priorOutcomes.Any(IsOrdinaryCompoundOutcome))
+        var recovered = manifest.SourceEntries()
+            .Where(entry => entry.DeferredCdRecovery is not null &&
+                (entry.DeferredCdSource is null || recoveredCdPaths.Contains(entry.WorkspaceRelativePath))).ToArray();
+        if (exactReads.Count == 0 && freshArchiveRoots is not { Count: > 0 } && recovered.Length == 0 &&
+            !priorOutcomes.Any(IsOrdinaryCompoundOutcome))
             return;
 
         try
@@ -434,12 +440,35 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             var outcomes = await items.GetOutcomesAsync(job.Id, ct);
             var cdSources = await ReadVerifiedCdSourcesAsync(scope.ServiceProvider, job.Id, manifest, outcomes, ct);
             var records = ImportSourceIndexRecords.Create(job, manifest, outcomes, exactReads, freshArchiveRoots, ct, cdSources);
+            if (records.Count == 0 && recovered.Length == 0)
+                return;
+            var index = scope.ServiceProvider.GetRequiredService<IImportSourceIndex>();
             if (records.Count > 0)
+                await index.RecordAsync(job.Id, records, ct);
+            if (recovered.Length == 0)
+                return;
+
+            // A reused receipt has passed the live binding and source checks. Promote it for reuse
+            // after the original job's journal is eventually removed, with its original tracking authority.
+            var reused = outcomes.Where(item => item.Reason == JobItemReason.UnchangedSource && item.RomFileId is null)
+                .Select(item => ImportManifest.NormalizeRelativePath(item.FileName)).ToHashSet(StringComparer.Ordinal);
+            foreach (var receipts in recovered.Where(entry => reused.Contains(entry.WorkspaceRelativePath))
+                         .GroupBy(entry => entry.DeferredCdRecovery!.JobId))
             {
-                var recorded = await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>().RecordAsync(job.Id, records, ct);
-                if (recorded == ImportSourceRecordingResult.CdProofBusy && context.DeferredUntil is null)
-                    context.RequestDeferral(_clock.GetUtcNow().Add(JobContext.UploadRetryDelay(job.DeferralCount)),
-                        "The CD source proof is waiting for its current catalog binding.");
+                var promotions = new List<ImportSourceRecord>();
+                foreach (var entry in receipts)
+                {
+                    string path = manifest.SourcePathOf(entry);
+                    var recovery = entry.DeferredCdRecovery!;
+                    if (entry.SourceFingerprint() is { } fingerprint &&
+                        PathImportFiles.ReadCacheIdentity(path, _clock) == entry.Identity)
+                        promotions.Add(new(path, entry.SourceRelativePath, fingerprint, recovery.Source.Members, recovery.TrackingApplied)
+                        {
+                            CdProof = recovery.Source.Proof
+                        });
+                }
+                if (promotions.Count > 0)
+                    await index.RecordAsync(receipts.Key, promotions, ct);
             }
         }
         catch (Exception error) when (error is not (OperationCanceledException or JobExecutionOwnershipLostException))
@@ -587,7 +616,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         JobItemSink sink,
         HashSet<string> unsupportedArchives,
         bool canReuseSources,
-        bool reuseDescriptors)
+        bool reuseDescriptors,
+        HashSet<string> recoveredCdPaths)
     {
         var ct = context.CancellationToken;
         if (job.PhaseEnum == UploadPhase.IngestingDats)
@@ -607,16 +637,18 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                 deferred = await _sourceSkips.RecordDeferredLooseOutcomesAsync(job, candidates, allowUnidentified, token);
             }, context.CheckpointAsync, ct);
         }
-        var cdCandidates = roms.Where(input => canReuseSources && input.DeferredCdSource is not null && !unsupportedArchives.Contains(input.Path))
+        var cdCandidates = roms.Where(input => canReuseSources && !unsupportedArchives.Contains(input.Path) &&
+                input is { DeferredCdSource: not null } or { DeferredCdRecovery: not null })
             .Select(input => new ImportSourceSkips.DeferredCd(
-                input.Path, input.RelativePath, input.Source!.Staged, input.DeferredCdSource!)).ToArray();
-        var deferredCds = new ImportSourceSkips.DeferredCdOutcomes([], []);
+                input.Path, input.RelativePath, input.Source!.Staged, input.DeferredCdSource, input.DeferredCdRecovery?.Source)).ToArray();
+        var deferredCds = new ImportSourceSkips.DeferredCdOutcomes([], [], []);
         if (cdCandidates.Length > 0)
         {
             await WithHeartbeatAsync(async token =>
             {
                 deferredCds = await _sourceSkips.RecordDeferredCdOutcomesAsync(job, cdCandidates, token);
             }, context.CheckpointAsync, ct);
+            recoveredCdPaths.UnionWith(deferredCds.RecoveredPaths.Select(ImportManifest.NormalizeRelativePath));
         }
         bool hasReusedOutcomes = deferred.Reused.Count > 0 || deferredCds.Reused.Count > 0;
         if (hasReusedOutcomes || deferredCds.BusyPaths.Count > 0)
@@ -824,7 +856,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             yield return new IngestInput(manifest.SourcePathOf(entry),
                 entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar),
                 new SourceFileFence(root, identity) { StagedRoot = manifest.StagedRoot },
-                classification, entry.DeferredRomId, entry.DeferredPriorJobId, entry.DeferredCdSource);
+                classification, entry.DeferredRomId, entry.DeferredPriorJobId, entry.DeferredCdSource, entry.DeferredCdRecovery);
         }
     }
 
@@ -881,5 +913,5 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
     /// </summary>
     private sealed record IngestInput(
         string Path, string RelativePath, SourceFileFence? Source, FileType? StagedClassification = null,
-        int? DeferredRomId = null, Guid? DeferredPriorJobId = null, ImportSourceCd? DeferredCdSource = null);
+        int? DeferredRomId = null, Guid? DeferredPriorJobId = null, ImportSourceCd? DeferredCdSource = null, ImportSourceCdRecovery? DeferredCdRecovery = null);
 }
