@@ -137,6 +137,7 @@ public sealed class AssignPlatformCommandHandlerTests
     private void SetupHandlerDependencies(IReadOnlyList<DatGame> games)
     {
         var datFile = DatFile.CreateNew("PSX", "PSX DAT", DatType.NoIntro, "psx.dat", fileId: 1, now: DateTimeOffset.UnixEpoch);
+        _datRepository.TryAcquireSourceLockAsync(datFile.DatSourceId, Arg.Any<CancellationToken>()).Returns(true);
         _datRepository.GetByIdAsync(DatId, Arg.Any<CancellationToken>()).Returns(datFile);
         _datRepository.GetAllGamesByDatIdAsync(DatId, BiosFilter.Include, Arg.Any<CancellationToken>())
             .Returns(games);

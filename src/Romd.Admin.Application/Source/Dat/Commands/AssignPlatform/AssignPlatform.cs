@@ -1,6 +1,7 @@
 using ErrorOr;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Catalog;
+using Romd.Admin.Application.Catalog.Sources;
 using Romd.Application.Common.Cqrs;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Libraries;
@@ -120,6 +121,15 @@ public sealed class AssignPlatformCommandHandler : ICommandHandler<AssignPlatfor
 
             try
             {
+                if (!await _repository.TryAcquireSourceLockAsync(datFile.DatSourceId, ct))
+                    return DatSourceLifecycleIntent.ReplacementBusy();
+
+                var current = await _repository.GetByIdAsync(command.DatId, ct);
+                if (current is null || current.DatSourceId != datFile.DatSourceId)
+                    return CatalogErrors.DatNotFound();
+                if (current.PlatformId.HasValue)
+                    return CatalogErrors.DatAlreadyHasPlatform();
+
                 await _repository.UpdateDatFilePlatformAsync(command.DatId, command.PlatformId, ct);
 
                 // Get all games including BIOS for full count, but filter BIOS for title matching
@@ -143,7 +153,7 @@ public sealed class AssignPlatformCommandHandler : ICommandHandler<AssignPlatfor
                 // Routing derives titles through the catalog's single derivation door.
                 // Claims carry the platform (stamping entries routed-late) and the BIOS flag
                 // (BIOS claims get entry identity, never links). Existing links are preserved.
-                int catalogSourceId = await _repository.GetCatalogSourceIdAsync(datFile.DatSourceId, ct);
+                int catalogSourceId = await _repository.GetCatalogSourceIdAsync(current.DatSourceId, ct);
                 IReadOnlyList<int> formerlyLinkedTitleIds =
                     await _sourceLifecycle.GetLinkedTitleIdsAsync(catalogSourceId, ct);
 

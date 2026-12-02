@@ -294,6 +294,14 @@ public sealed class TitleDerivationService(
             }
         }
 
+        int[] existingTitleIds = context.Database.CurrentTransaction is null
+            ? []
+            : derivedByKey.Values.Where(match => !match.TitleWasCreated)
+                .Select(match => match.TitleId).Distinct().ToArray();
+        var targets = existingTitleIds.Length > 0
+            ? await TitleSourceLinkTargets.PinAsync(context, existingTitleIds, cancellationToken)
+            : null;
+
         var newLinksByEntryId = new Dictionary<int, TitleSourceLinkEntity>();
         foreach (var (key, derived) in derivedByKey)
         {
@@ -306,7 +314,7 @@ public sealed class TitleDerivationService(
             newLinksByEntryId[entryId] = new TitleSourceLinkEntity
             {
                 SourceEntryId = entryId,
-                TitleId = derived.TitleId
+                TitleId = targets?.GetValueOrDefault(derived.TitleId, derived.TitleId) ?? derived.TitleId
             };
         }
 

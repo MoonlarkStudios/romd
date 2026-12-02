@@ -489,6 +489,7 @@ public sealed class MaterializationInvalidationTests
                 null));
         platformRepository.GetByIdAsync(10, Arg.Any<CancellationToken>())
             .Returns(Platform.Rehydrate(10, "Super Nintendo", "snes", "Nintendo", DateTimeOffset.UtcNow));
+        datRepository.TryAcquireSourceLockAsync(5, Arg.Any<CancellationToken>()).Returns(true);
         datRepository.GetAllGamesByDatIdAsync(5, BiosFilter.Include, Arg.Any<CancellationToken>())
             .Returns([CreateGame(55, "Matched Game")]);
         unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(transaction);
@@ -529,8 +530,9 @@ public sealed class MaterializationInvalidationTests
         catalogProjection.RebuildPlatformAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
         var transaction = Substitute.For<ITransaction>();
 
+        titleSourceAssignments.TryLockDatSourceAsync(21, Arg.Any<CancellationToken>()).Returns(true);
         titleSourceAssignments.GetAssignmentContextAsync(55, Arg.Any<CancellationToken>())
-            .Returns(new TitleSourceAssignmentContext(55, 10, 123));
+            .Returns(new TitleSourceAssignmentContext(55, 10, 123, 21));
         unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(transaction);
         var titleLock = Substitute.For<ITitleRowLock>();
         titleLock.LockAsync(123, Arg.Any<CancellationToken>()).Returns(true);

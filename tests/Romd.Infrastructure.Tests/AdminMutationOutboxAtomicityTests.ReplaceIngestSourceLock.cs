@@ -6,11 +6,15 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Catalog.Commands.SetSourceStatus;
+using Romd.Admin.Application.Catalog.Sources;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Source.Dat;
 using Romd.Admin.Application.Source.Dat.Commands.ApplyDatSourceLifecycle;
+using Romd.Admin.Application.Source.Dat.Commands.AssignPlatform;
+using Romd.Admin.Application.Source.Dat.Commands.DeleteDat;
 using Romd.Admin.Application.Source.Dat.Commands.IngestDat;
 using Romd.Admin.Application.Titles;
+using Romd.Admin.Application.Titles.Commands.MoveGame;
 using Romd.Admin.Application.Titles.Matching;
 using Romd.Domain.Catalog;
 using Romd.Domain.Libraries;
@@ -20,6 +24,7 @@ using Romd.Infrastructure.Tests.Helpers;
 using Romd.Persistence;
 using Romd.Persistence.Catalog;
 using Romd.Persistence.Entities;
+using Romd.Persistence.ReferenceData;
 using Romd.Persistence.Repositories;
 using Romd.PostgreSql.TestSupport;
 using Shouldly;
@@ -136,6 +141,156 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         await using var read = database.CreateReadContext();
         (await read.DatFiles.SingleAsync()).Lifecycle.ShouldBe(nameof(DatFileLifecycle.Active));
         (await GetEventTypesAsync(read)).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("assign")]
+    [InlineData("move")]
+    public async Task ReplaceIngest_PausedInItsGameStream_SameSourceMutationsCanRetry(string operation)
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var context = database.Context;
+        bool routed = operation != "assign";
+        await SeedCatalogMutationGraphAsync(context, routed);
+        await SeedFileAsync(context, fileId: 51, createdAt: DateTimeOffset.UtcNow);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var ingestContext = database.CreateReadContext();
+        var ingest = await StartReplaceIngestPausedInItsGameStreamAsync(
+            ingestContext, release.Task, limit.Token, ["Source Game"]);
+        var dats = new DatRepository(context, TimeProvider.System);
+        var projection = new RebuildSuppressingCatalogProjection(RealProjection(database));
+        var libraries = new LibraryRepository(context);
+
+        try
+        {
+            using var atOnce = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+            atOnce.CancelAfter(TimeSpan.FromSeconds(5));
+            // Holding the topology fence independently proves that a busy source is refused
+            // before attempting to take the fence, including on single-version deletion.
+            await using var holder = database.CreateReadContext();
+            await using var transaction = await holder.Database.BeginTransactionAsync(atOnce.Token);
+            await CatalogTopologyFence.AcquireAsync(holder, atOnce.Token);
+
+            (await MutateAsync(atOnce.Token))?.Code.ShouldBe(DatSourceLifecycleIntent.BusyCode);
+            (await holder.DatFiles.SingleAsync(dat => dat.Id == 7, atOnce.Token)).PlatformId
+                .ShouldBe(routed ? 10 : null);
+            (await LinkedTitleIdAsync(holder, "Source Game")).ShouldBe(101);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await Task.WhenAny(ingest);
+        }
+
+        var pending = (await ingest).Value.DatFile;
+        pending.Lifecycle.ShouldBe(DatFileLifecycle.PendingActivation);
+        (await MutateAsync(limit.Token)).ShouldBeNull();
+        await using var read = database.CreateReadContext();
+        (await read.DatFiles.AnyAsync(dat => dat.Id == pending.Id)).ShouldBeTrue();
+        (await read.DatFiles.AnyAsync(dat => dat.Id == 7)).ShouldBe(operation != "delete");
+        if (operation == "assign")
+            (await read.DatFiles.SingleAsync(dat => dat.Id == 7)).PlatformId.ShouldBe(10);
+        if (operation == "move")
+            (await LinkedTitleIdAsync(read, "Source Game")).ShouldBe(202);
+
+        async Task<Error?> MutateAsync(CancellationToken ct)
+        {
+            switch (operation)
+            {
+                case "delete":
+                    var deleted = await NewDeleteDatHandler(database, database.UnitOfWork)
+                        .HandleAsync(DeleteDatCommand.Create(7).Value, ct);
+                    return deleted.IsError ? deleted.FirstError : null;
+                case "assign":
+                    var assigned = await new AssignPlatformCommandHandler(
+                            dats, new TitleDerivationService(context, new TitleMatcher(new TitleRepository(context),
+                                TimeProvider.System), database.UnitOfWork), new PlatformRepository(context),
+                            Substitute.For<IBiosGrouper>(), database.UnitOfWork, libraries, projection,
+                            NullLogger<AssignPlatformCommandHandler>.Instance, new SourceLifecycleStore(context))
+                        .HandleAsync(AssignPlatformCommand.Create(7, 10).Value, ct);
+                    return assigned.IsError ? assigned.FirstError : null;
+                case "move":
+                    var titleRepository = new TitleRepository(context);
+                    var moved = await new MoveGameCommandHandler(
+                            new ReferenceCatalogService(context, TestReferenceBlobs.For(context)), titleRepository,
+                            new TitleOrphanRepository(context), new TitleReadRepository(context), titleRepository, dats,
+                            database.UnitOfWork, libraries, projection, NullLogger<MoveGameCommandHandler>.Instance,
+                            TimeProvider.System)
+                        .HandleAsync(new MoveGameCommand(101, 40, 202, null), ct);
+                    return moved.IsError ? moved.FirstError : null;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(operation));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task IngestDat_TitleMergedAfterNameMatch_LinksTheSurvivor(bool replacement, bool retainAbsorbed)
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await SeedCatalogMutationGraphAsync(database.Context, routed: true);
+        var now = DateTimeOffset.UtcNow;
+        await SeedFileAsync(database.Context, fileId: 51, createdAt: now);
+        ITrackedTitleRepository? tracking = null;
+        if (retainAbsorbed)
+        {
+            // Exercise the real persistence branch for an absorbed title with remaining tracking.
+            // Keep that tracking row present when the merge attempts to delete the identity.
+            database.Context.TrackedTitles.Add(new TrackedTitleEntity { TitleId = 101, CreatedAt = now, UpdatedAt = now });
+            await database.Context.SaveChangesAsync();
+            tracking = Substitute.For<ITrackedTitleRepository>();
+        }
+
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = limit.Token;
+        await using var ingestContext = database.CreateReadContext();
+        var matcher = new TitleMatcher(new TitleRepository(ingestContext), TimeProvider.System);
+        var paused = Substitute.For<ITitleMatcher>();
+        var matchFound = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        paused.MatchOrStageBatchAsync(10, Arg.Any<IReadOnlyList<string>>(), ct).Returns(async call =>
+        {
+            var matches = await matcher.MatchOrStageBatchAsync(10, call.Arg<IReadOnlyList<string>>(), ct);
+            matches.ReadAfterFlush().ShouldHaveSingleItem().ShouldBe(new TitleMatch(101, false));
+            matchFound.SetResult();
+            await resume.Task.WaitAsync(ct);
+            return matches;
+        });
+        var handler = NewReplaceIngestHandler(ingestContext, new EfUnitOfWork(ingestContext), storedFileId: 51,
+            games: OneGame, matcher: paused);
+        var command = replacement ? ReplaceMutationDatCommand() :
+            IngestDatCommand.Create(new MemoryStream([1]), "fresh.dat", platformId: 10).Value;
+        var ingest = handler.HandleAsync(command, ct);
+        try
+        {
+            await Task.WhenAny(matchFound.Task, ingest).WaitAsync(ct);
+            matchFound.Task.IsCompletedSuccessfully.ShouldBeTrue();
+            var merge = NewMergeHandler(database, database.UnitOfWork, tracking: tracking);
+            (await merge.HandleAsync(await MergeCommandAsync(database.Context, 101, 202), ct)).IsError
+                .ShouldBeFalse();
+        }
+        finally
+        {
+            resume.TrySetResult();
+            await Task.WhenAny(ingest);
+        }
+
+        (await ingest).IsError.ShouldBeFalse();
+        await using var read = database.CreateReadContext();
+        (await read.Titles.AnyAsync(title => title.Id == 101, ct)).ShouldBe(retainAbsorbed);
+        (await LinkedTitleIdAsync(read, "Source Title")).ShouldBe(202);
+
+        static async IAsyncEnumerable<ErrorOr<DatGame>> OneGame(int datFileId)
+        {
+            await Task.CompletedTask;
+            yield return DatGame.CreateNew(datFileId, "Source Title");
+        }
     }
 
     [Fact]

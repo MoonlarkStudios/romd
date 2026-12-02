@@ -15,6 +15,7 @@ using Romd.Admin.Application.Source.Dat.Commands.IngestDat;
 using Romd.Admin.Application.Source.Platform;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Admin.Application.Taxonomy;
+using Romd.Admin.Application.Titles;
 using Romd.Admin.Application.Titles.Commands.MergeTitles;
 using Romd.Admin.Application.Titles.Commands.MoveGame;
 using Romd.Admin.Application.Titles.Enrichment;
@@ -261,7 +262,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     }
 
     [Fact]
-    public async Task MoveGame_TwoConcurrentMovesOfOneGame_OneMovesItAndTheOtherFindsItGone()
+    public async Task MoveGame_TwoConcurrentMovesOfOneGame_OnlyOneMovesIt()
     {
         await using var database = await TestDatabase.CreateAsync();
         await SeedCatalogMutationGraphAsync(database.Context, routed: true);
@@ -281,11 +282,15 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             return await handler.HandleAsync(new MoveGameCommand(101, 40, targetTitleId, newTitleName));
         }
 
-        // Both lock the game's title first, so the later one re-reads the game under the lock and finds it moved.
+        // The other request either sees the source in use or sees the committed reassignment.
         var results = await Task.WhenAll(MoveAsync(202, null), MoveAsync(null, "Split"));
 
         results.Count(result => !result.IsError).ShouldBe(1);
-        results.Single(result => result.IsError).FirstError.Type.ShouldBe(ErrorType.NotFound);
+        var failure = results.Single(result => result.IsError).FirstError;
+        if (failure.Code == "SourceLifecycle.Busy")
+            (await MoveAsync(202, null)).FirstError.Type.ShouldBe(ErrorType.NotFound);
+        else
+            failure.Type.ShouldBe(ErrorType.NotFound);
         await using var read = database.CreateReadContext();
         int movedTo = (await read.TitleSourceLinks.SingleAsync(row => row.SourceEntryId == 30)).TitleId;
         if (results[0].IsError)
@@ -466,14 +471,15 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     }
 
     private static MergeTitlesCommandHandler NewMergeHandler(
-        TestDatabase database, IUnitOfWork unitOfWork, ICatalogProjectionService? projection = null)
+        TestDatabase database, IUnitOfWork unitOfWork, ICatalogProjectionService? projection = null,
+        ITrackedTitleRepository? tracking = null)
     {
         var repository = new DatRepository(database.Context, TimeProvider.System);
         return new MergeTitlesCommandHandler(new Romd.Persistence.ReferenceData.ReferenceCatalogService(database.Context, Romd.PostgreSql.TestSupport.TestReferenceBlobs.For(database.Context)),
             new TitleRepository(database.Context),
             new TitleRepository(database.Context),
             new Romd.Persistence.Queries.TitleDetailReader(database.Context),
-            new TrackedTitleRepository(database.Context, TimeProvider.System),
+            tracking ?? new TrackedTitleRepository(database.Context, TimeProvider.System),
             repository,
             unitOfWork,
             Substitute.For<IRematerializationScheduler>(),
