@@ -8,9 +8,9 @@ namespace Romd.Persistence;
 ///     Transaction-scoped PostgreSQL advisory lock shared by the catalog-topology writers that delete or
 ///     regroup (DAT delete/activation, source status, lifecycle and subscription changes, title merges,
 ///     catalog rebuilds, and disc-set and layout decisions). Row locks cannot serialize writers that touch
-///     different tables; one advisory key can. Consumers that write against the current topology and workers
-///     publishing a library take it in shared mode. Ingest derivation and game moves do not take it, and a
-///     pending replacement ingest holds the <see cref="DatSourceLock" /> instead. The caller-owned transaction releases it.
+///     different tables. Play writes, library publication and import source reuse acquire it in shared mode.
+///     Ingest derivation and game moves proceed without it. Pending replacement ingest holds
+///     the <see cref="DatSourceLock" /> instead. The caller-owned transaction releases it.
 /// </summary>
 public static class CatalogTopologyFence
 {

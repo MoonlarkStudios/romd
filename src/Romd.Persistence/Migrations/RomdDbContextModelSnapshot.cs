@@ -5800,6 +5800,11 @@ namespace Romd.Persistence.Migrations
                     b.Property<bool>("ImportMove")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("ImportRescan")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("ImportSourcePath")
                         .HasColumnType("text");
 

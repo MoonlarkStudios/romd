@@ -144,6 +144,14 @@ public sealed class OriginalDiscDescriptorIntakeTests(IntegrationTestFixture fix
         (await DescriptorJobsAsync()).ShouldBe(initialDescriptorJobs + (supportsIndex ? 0 : 1));
         (await db.TrackedTitles.AnyAsync(x => x.TitleId == title)).ShouldBe(!supportsIndex);
 
+        var rescanned = await CompleteAsync(await client.PostAsJsonAsync("/api/upload/from-path",
+            new { path = root, allowUnidentified = false, archiveOnly = true, rescan = true }));
+        var rescannedItems = await db.JobItems.AsNoTracking().Where(x => x.JobId == rescanned).ToArrayAsync();
+        rescannedItems.Length.ShouldBe(2);
+        rescannedItems.ShouldAllBe(item => item.Reason != JobItemReason.UnchangedSource);
+        rescannedItems.Single(item => item.FileName == "game.cue").Outcome.ShouldBe((int)JobItemOutcome.Ingested);
+        (await db.OriginalDiscLayouts.AnyAsync(x => x.SourceJobId == rescanned)).ShouldBeTrue();
+
         const string UpdatedLayout = "REM revised descriptor\n" + Layout;
         await File.WriteAllTextAsync(cuePath, UpdatedLayout);
         var repeated = await CompleteAsync(await client.PostAsJsonAsync("/api/upload/from-path", body));

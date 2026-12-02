@@ -352,7 +352,7 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
             entity.HasIndex(j => j.CreatedByUserId);
         });
 
-        modelBuilder.Entity<UploadJobEntity>();
+        modelBuilder.Entity<UploadJobEntity>().Property(job => job.ImportRescan).HasDefaultValue(false);
         MediaReconciliationDefinitionEntity.Configure(modelBuilder);
         MediaReconciliationPinEntity.Configure(modelBuilder);
         MediaReconciliationRequestEntity.Configure(modelBuilder);

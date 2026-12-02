@@ -58,6 +58,12 @@ const OUTCOMES: Record<
   },
 };
 
+const OUTCOME_REASON_LABELS: Partial<Record<string, string>> = {
+  OutsideTrackedSelection: 'Skipped by policy',
+  KeptWithoutMatch: 'Kept without a match',
+  UnchangedSource: 'Unchanged source',
+};
+
 function NextStep({
   item,
   destination,
@@ -456,11 +462,7 @@ export function ProvenanceLedger({
                             },
                           }}
                         >
-                          {item.reason === 'OutsideTrackedSelection'
-                            ? 'Skipped by policy'
-                            : item.reason === 'KeptWithoutMatch'
-                              ? 'Kept without a match'
-                              : meta.label}
+                          {(item.reason && OUTCOME_REASON_LABELS[item.reason]) || meta.label}
                         </Badge>
                       </Table.Td>
                       <Table.Td>

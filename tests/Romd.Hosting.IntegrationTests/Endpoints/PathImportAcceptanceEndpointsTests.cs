@@ -91,6 +91,7 @@ public sealed class PathImportAcceptanceEndpointsTests(IntegrationTestFixture fi
         job.ArchiveOnly.ShouldBeFalse();
         job.TrackedOnly.ShouldBeFalse();
         job.ImportMove.ShouldBeFalse();
+        job.ImportRescan.ShouldBeFalse();
         (await db.JobDispatches.SingleAsync(row => row.JobId == reference.JobId)).JobType.ShouldBe("upload");
         File.Exists(ImportManifest.PathFor(host.DataDirectoryPath, reference.JobId)).ShouldBeFalse();
     }

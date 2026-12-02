@@ -19,6 +19,7 @@ public sealed class UploadJobEntity : JobEntity
     public bool TrackedOnly { get; set; }
     public string? ImportSourcePath { get; set; }
     public bool ImportMove { get; set; }
+    public bool ImportRescan { get; set; }
 
     public IReadOnlyList<JobError> GetErrors()
     {
@@ -67,7 +68,8 @@ public sealed class UploadJobEntity : JobEntity
             IsArchived,
             ArchivedAt,
             CreatedByUserId,
-            TrackedOnly));
+            TrackedOnly,
+            ImportRescan));
     }
 
     public void SetIngestionProgress(UploadJob domain)
@@ -101,6 +103,7 @@ public sealed class UploadJobEntity : JobEntity
             TrackedOnly = domain.TrackedOnly,
             ImportSourcePath = domain.ImportSourcePath,
             ImportMove = domain.ImportMove,
+            ImportRescan = domain.ImportRescan,
             DeferralCount = domain.DeferralCount,
             LastDeferralError = domain.LastDeferralError,
             LastDeferralAt = domain.LastDeferralAt,

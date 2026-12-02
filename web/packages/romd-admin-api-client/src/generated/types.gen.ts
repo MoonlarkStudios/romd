@@ -909,6 +909,7 @@ export type ImportFromPath = {
     archiveOnly?: null | boolean;
     trackedOnly?: null | boolean;
     move?: null | boolean;
+    rescan?: null | boolean;
     requestId?: null | string;
 };
 

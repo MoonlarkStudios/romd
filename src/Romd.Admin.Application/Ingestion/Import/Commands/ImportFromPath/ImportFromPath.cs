@@ -13,7 +13,8 @@ using Romd.Domain.Jobs;
 namespace Romd.Admin.Application.Ingestion.Import.Commands.ImportFromPath;
 
 public sealed record ImportFromPathCommand(string Path, string? SystemKey = null, int MaxParallelRoms = 4,
-    bool AllowUnidentified = false, bool ArchiveOnly = false, bool TrackedOnly = false, bool Move = false, Guid? RequestId = null) : ICommand<Guid>;
+    bool AllowUnidentified = false, bool ArchiveOnly = false, bool TrackedOnly = false, bool Move = false,
+    Guid? RequestId = null, bool Rescan = false) : ICommand<Guid>;
 
 public sealed class ImportFromPathCommandHandler(ITrackedTitleReader trackedTitles, IReferenceCatalogService referenceCatalog,
     ICurrentUser user, IPathImportPreparation preparation, IJobWorkspaceExclusion exclusion, IUploadJobAcceptance acceptance,
@@ -71,7 +72,7 @@ public sealed class ImportFromPathCommandHandler(ITrackedTitleReader trackedTitl
             job.SetAllowUnidentified(command.AllowUnidentified);
             job.SetArchiveOnly(command.ArchiveOnly);
             job.SetTrackedOnly(command.TrackedOnly);
-            job.SetImportSource(plan.Facts.SourceRoot, command.Move);
+            job.SetImportSource(plan.Facts.SourceRoot, command.Move, command.Rescan);
 
             lease ??= await exclusion.AcquireAsync(jobId, ct);
             prepared = await preparation.ReserveAsync(job.Id, lease, ct);
@@ -112,7 +113,7 @@ public sealed class ImportFromPathCommandHandler(ITrackedTitleReader trackedTitl
             existing.ImportSourcePath is not { } storedPath || !SameSource(storedPath, command.Path) ||
             existing.ImportMove != command.Move || existing.AllowUnidentified != command.AllowUnidentified ||
             existing.ArchiveOnly != command.ArchiveOnly || existing.TrackedOnly != command.TrackedOnly ||
-            existing.MaxParallelRoms != command.MaxParallelRoms)
+            existing.ImportRescan != command.Rescan || existing.MaxParallelRoms != command.MaxParallelRoms)
             return UploadErrors.RequestIdReused();
         if (command.SystemKey is null)
             return existing.PlatformId is null ? existing.Id : UploadErrors.RequestIdReused();

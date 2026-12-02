@@ -57,12 +57,13 @@ public sealed class FreshBaselineSchemaTests
             "20261202010000_ProviderIdentityFingerprintRefreshJobs",
             "20261202020000_UseFreshProviderIdentityFingerprints",
             "20261202030000_LibraryMaterializationClaims",
-            "20261202070000_ImportSourceLooseTrackingCoverage"
+            "20261202070000_ImportSourceLooseTrackingCoverage",
+            "20261202080000_PathImportRescan"
         ]);
         (await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
         db.Database.HasPendingModelChanges().ShouldBeFalse();
-        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(108);
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(108);
+        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(109);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(109);
         (await new Romd.Persistence.Identity.SignInMessageReader(db).GetMessageAsync(default)).ShouldBeEmpty();
         (await db.Database.SqlQueryRaw<string>("""
             SELECT c.relname AS "Value" FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -105,7 +106,8 @@ public sealed class FreshBaselineSchemaTests
             "20261202010000_ProviderIdentityFingerprintRefreshJobs",
             "20261202020000_UseFreshProviderIdentityFingerprints",
             "20261202030000_LibraryMaterializationClaims",
-            "20261202070000_ImportSourceLooseTrackingCoverage"
+            "20261202070000_ImportSourceLooseTrackingCoverage",
+            "20261202080000_PathImportRescan"
         ]);
 
         await database.ProvisionAsync();
@@ -121,7 +123,7 @@ public sealed class FreshBaselineSchemaTests
         system.ConsoleArtworkOverrideHash.ShouldBeNull();
         system.BaseControllerArtworkHash.ShouldBeNull();
         system.ControllerArtworkOverrideHash.ShouldBeNull();
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(108);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(109);
     }
 
     [Fact]
@@ -150,14 +152,39 @@ public sealed class FreshBaselineSchemaTests
         (await repository.GetByIdAsync(1))!.MaterializationRevision.ShouldNotBe(issuedRevision);
     }
 
-    [Fact]
-    public async Task Provision_ExistingDispatch_AppliesPartialLeaseIndexAndPreservesDueWork()
+    [Theory]
+    [InlineData("20261109000000_SaturnCdObservations")]
+    [InlineData("20261202030000_LibraryMaterializationClaims")]
+    [InlineData("20261202070000_ImportSourceLooseTrackingCoverage")]
+    public async Task Provision_ExistingDispatch_PreservesDueWorkAndDefaultsToRegularImport(string previousMigration)
     {
         await using var database = PostgreSqlTestDatabase.CreateEmpty();
         await using var db = database.CreateContext();
-        await db.Database.GetService<IMigrator>().MigrateAsync("20261109000000_SaturnCdObservations");
+        await db.Database.GetService<IMigrator>().MigrateAsync(previousMigration);
+        if (previousMigration == "20261202030000_LibraryMaterializationClaims")
+            (await db.Database.GetPendingMigrationsAsync()).ShouldBe([
+                "20261202070000_ImportSourceLooseTrackingCoverage", "20261202080000_PathImportRescan"]);
+        if (previousMigration == "20261202070000_ImportSourceLooseTrackingCoverage")
+            (await db.Database.GetPendingMigrationsAsync()).ShouldBe(["20261202080000_PathImportRescan"]);
         var job = UploadJob.Create("queued.zip", DateTimeOffset.UnixEpoch);
-        db.Add(UploadJobEntity.FromDomain(job));
+        string source = Path.GetFullPath("queued-copy-import");
+        // Write the historical upload shape before the new flag exists.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO romd."Jobs" ("Id", "CorrelationId", "JobType", "SourceFilename", "Phase", "ErrorsJson",
+                "LastAttemptErrorTruncated", "IsArchived", "UpdatedAt", "CreatedAt", "DeferralCount",
+                "DatsDiscovered", "DatsProcessed", "DatsSucceeded", "RomsDiscovered", "RomsProcessed",
+                "RomsIngested", "RomsDeduplicated", "RomsRejected", "MaxParallelRoms",
+                "AllowUnidentified", "ArchiveOnly", "TrackedOnly", "ImportMove", "ImportSourcePath")
+            VALUES ({job.Id}, {job.CorrelationId}, 'upload', {job.SourceFilename}, 'Pending', '[]',
+                FALSE, FALSE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, FALSE, FALSE, FALSE, FALSE, {source})
+            """);
+        db.JobDispatches.Add(new JobDispatchEntity
+        {
+            JobId = job.Id,
+            JobType = "upload",
+            CreatedAtUtc = job.CreatedAt,
+            AvailableAtUtc = job.CreatedAt,
+        });
         await db.SaveChangesAsync();
 
         await database.ProvisionAsync();
@@ -170,6 +197,10 @@ public sealed class FreshBaselineSchemaTests
         index.ShouldContain("\"CompletedAt\" IS NULL");
         index.ShouldContain("\"ExecutionFenceToken\" IS NOT NULL");
         (await new JobDispatchRepository(db, TimeProvider.System).GetAvailableAsync(25, default)).ShouldBe([job.Id]);
+        var upgraded = (await db.Set<UploadJobEntity>().SingleAsync(row => row.Id == job.Id)).ToDomain();
+        upgraded.ImportSourcePath.ShouldBe(source);
+        upgraded.ImportRescan.ShouldBeFalse();
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(109);
     }
 
     [Fact]

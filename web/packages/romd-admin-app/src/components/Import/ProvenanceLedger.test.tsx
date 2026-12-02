@@ -92,6 +92,26 @@ describe('ProvenanceLedger', () => {
     vi.resetAllMocks();
   });
 
+  it('labels a cached deduplication as an unchanged source', async () => {
+    mockGetJobItems.mockResolvedValue({
+      data: {
+        ...page,
+        items: [
+          {
+            ...page.items[0],
+            outcome: 'deduplicated',
+            reason: 'UnchangedSource',
+          },
+        ],
+      },
+      error: undefined,
+    });
+
+    render(<ProvenanceLedger jobId="job-1" />);
+
+    expect(await screen.findByText('Unchanged source')).toBeVisible();
+  });
+
   it('links managers to the exact matched title and preserves the receipt filters', async () => {
     render(
       <ProvenanceLedger

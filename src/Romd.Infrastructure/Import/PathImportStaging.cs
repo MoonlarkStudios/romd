@@ -87,7 +87,7 @@ public sealed class PathImportStaging(
         ImportManifest? manifest;
         try
         {
-            var cached = useSourceIndex && !job.ImportMove && !job.TrackedOnly && selection is null
+            var cached = useSourceIndex && !job.ImportMove && !job.TrackedOnly && !job.ImportRescan && selection is null
                 ? await FindUnchangedAsync(job, plan, deferLooseMatches, ct) : null;
             var staged = await PathImportFiles.PopulateAsync(plan, job.Id, job.ImportMove, archives, classifier, validator, fileSystem, clock,
                 copies, issue => issues.Add(new JobError(issue.Path, issue.Message, issue.OccurredAt)), MeasuredRoot,

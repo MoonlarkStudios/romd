@@ -174,7 +174,7 @@ public static class UploadEndpoints
     {
         var result = await handler.HandleAsync(new(request.Path, request.SystemKey, request.MaxParallelRoms ?? 4,
             request.AllowUnidentified ?? false, request.ArchiveOnly ?? false, request.TrackedOnly ?? false,
-            request.Move ?? false, request.RequestId), ct);
+            request.Move ?? false, request.RequestId, request.Rescan ?? false), ct);
 
         return result.ToAccepted();
     }

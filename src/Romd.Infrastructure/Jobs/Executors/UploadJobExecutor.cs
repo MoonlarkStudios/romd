@@ -538,7 +538,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         }, context.CheckpointAsync, context.CancellationToken);
     }
 
-    private static bool CanReuseImportSources(UploadJob job) => !job.ImportMove && !job.TrackedOnly;
+    private static bool CanReuseImportSources(UploadJob job) => !job.ImportMove && !job.TrackedOnly && !job.ImportRescan;
 
     private async Task<HashSet<int>> ProcessRomsAsync(
         UploadJob job,
