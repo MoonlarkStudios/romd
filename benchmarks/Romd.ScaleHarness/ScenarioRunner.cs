@@ -246,7 +246,8 @@ public sealed class ScenarioRunner
 
     public async Task<IReadOnlyList<QueryPlan>> ExplainAsync(
         IReadOnlyList<CapturedCommand> captured,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool analyzeReads = false)
     {
         const int maxPlans = 15;
         var plans = new List<QueryPlan>();
@@ -259,12 +260,13 @@ public sealed class ScenarioRunner
         {
             foreach (string text in Statements(command.Text))
             {
-                if (IsNonPlannable(text) || !seen.Add(text) || plans.Count >= maxPlans)
+                if (IsNonPlannable(text) || !seen.Add(text) || plans.Count >= maxPlans ||
+                    (analyzeReads && !text.StartsWith("SELECT ", StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }
 
-                plans.Add(await ExplainSingleAsync(connection, command with { Text = text }, cancellationToken));
+                plans.Add(await ExplainSingleAsync(connection, command with { Text = text }, analyzeReads, cancellationToken));
             }
         }
 
@@ -399,11 +401,13 @@ public sealed class ScenarioRunner
     private static async Task<QueryPlan> ExplainSingleAsync(
         NpgsqlConnection connection,
         CapturedCommand command,
+        bool analyzeRead,
         CancellationToken cancellationToken)
     {
         try
         {
-            await using var explain = new NpgsqlCommand("EXPLAIN " + command.Text, connection);
+            string prefix = analyzeRead ? "EXPLAIN (ANALYZE, BUFFERS) " : "EXPLAIN ";
+            await using var explain = new NpgsqlCommand(prefix + command.Text, connection);
             foreach (var parameter in command.Parameters)
             {
                 explain.Parameters.Add(parameter.Value is null
