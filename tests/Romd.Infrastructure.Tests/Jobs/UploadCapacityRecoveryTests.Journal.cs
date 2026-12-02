@@ -1,5 +1,6 @@
 using ErrorOr;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -160,6 +161,86 @@ public sealed partial class UploadCapacityRecoveryTests
     }
 
     [Fact]
+    public async Task DeferredLooseImport_SourceChangesDuringReceiptFlush_ReusesOnlyUnchangedSiblingOnRedelivery()
+    {
+        var job = await SeedAsync();
+        string root = Directory.CreateDirectory(Path.Combine(_root, "deferred-cache-race")).FullName;
+        string changed = Path.Combine(root, "a.rom");
+        File.Move(Path.Combine(Workspace(job), "a.rom"), changed);
+        string unchanged = Path.Combine(root, "b.rom");
+        await File.WriteAllBytesAsync(unchanged, [3]);
+        _clock.SetUtcNow(TimeProvider.System.GetUtcNow() + SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromSeconds(1));
+        var changedIdentity = PathImportFiles.ReadCacheIdentity(changed, _clock);
+        var unchangedIdentity = PathImportFiles.ReadCacheIdentity(unchanged, _clock);
+        if (new DriveInfo(root).DriveFormat is "apfs" or "ext4")
+        {
+            changedIdentity.ShouldNotBeNull();
+            unchangedIdentity.ShouldNotBeNull();
+        }
+        if (changedIdentity is null || unchangedIdentity is null)
+            return;
+
+        job.SetImportSource(root, move: false);
+        CompleteWorkerCopy(job);
+        job.BeginClassification();
+        job.SetDiscoveredFiles(dats: 0, roms: 3);
+        job.BeginDatIngestion();
+        job.BeginRomIngestion();
+        await using (var db = _database.CreateContext())
+            await new UploadJobRepository(db, _clock).CommitCheckpointAsync(db, job);
+        var manifest = new ImportManifest(ImportManifest.CurrentVersion, root, ".", false,
+            [Deferred("a.rom", changedIdentity, 12), Deferred("b.rom", unchangedIdentity, 13)]);
+        await ImportManifest.WriteCheckpointAsync(ImportManifest.PathFor(_root, job.Id), manifest, default);
+
+        var sha1 = Sha1.FromBytes(System.Security.Cryptography.SHA1.HashData([1]));
+        var index = Substitute.For<IImportSourceIndex>();
+        index.LockLiveRomsStagedAsync(Arg.Any<int[]>(), Arg.Any<CancellationToken>())
+            .Returns(call => (IReadOnlyList<ImportSourceRom>)call.Arg<int[]>().Select(id => new ImportSourceRom(id, sha1)).ToArray());
+        var admission = Substitute.For<IImportSourceCatalogMatchReader>();
+        admission.ReadIdentifiedAsync(Arg.Any<IReadOnlyCollection<Sha1>>(), Arg.Any<CancellationToken>())
+            .Returns((IReadOnlySet<Sha1>)new HashSet<Sha1> { sha1 });
+        void RegisterCache(IServiceCollection services) => services.AddSingleton(index).AddSingleton(admission);
+
+        var rewrite = new RewriteSourceAfterReceiptFlush(() =>
+        {
+            File.WriteAllBytes(changed, [4]);
+            File.SetLastWriteTimeUtc(changed, changedIdentity.LastWriteTimeUtc);
+        });
+        await using (var initial = Host(rewrite, RegisterCache))
+            await Runner(initial).RunAsync(job.Id, "deferred-source-changed", default);
+
+        rewrite.Changed.ShouldBeTrue();
+        await using (var db = _database.CreateContext())
+        {
+            (await db.JobItems.CountAsync()).ShouldBe(0);
+            var row = await db.Set<UploadJobEntity>().SingleAsync();
+            row.Phase.ShouldBe("IngestingRoms");
+            _clock.SetUtcNow(row.NextAttemptAtUtc.ShouldNotBeNull());
+        }
+        await using (var restart = Host(configure: RegisterCache))
+            await Runner(restart).RunAsync(job.Id, "deferred-source-redelivered", default);
+
+        _attempts.ShouldBe(["z.rom"]);
+        await using var verified = _database.CreateContext();
+        var outcomes = await verified.JobItems.ToDictionaryAsync(item => item.FileName);
+        outcomes["a.rom"].Outcome.ShouldBe((int)JobItemOutcome.Failed);
+        outcomes["a.rom"].RomFileId.ShouldBeNull();
+        outcomes["b.rom"].Reason.ShouldBe(JobItemReason.UnchangedSource);
+        outcomes["b.rom"].RomFileId.ShouldBe(13);
+        (await verified.Set<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("CompletedWithErrors");
+
+        static ImportManifestEntry Deferred(string file, SourceFileIdentity identity, int romId) =>
+            new(file, file, identity.SizeBytes, identity.LastWriteTimeUtc)
+            {
+                Kind = ImportManifestEntryKind.Source,
+                Identity = identity,
+                StableSourceIdentity = true,
+                Classification = FileType.Rom,
+                DeferredRomId = romId
+            };
+    }
+
+    [Fact]
     public async Task DeferredLooseImport_LostBatchAcknowledgement_ReusesExactOutcomesOnRedelivery()
     {
         var job = await SeedAsync();
@@ -247,6 +328,23 @@ public sealed partial class UploadCapacityRecoveryTests
         outcomes.Count.ShouldBe(2);
         outcomes[0].Id.ShouldBe(JobItem.UploadIdentity(job.Id, JobItemKind.Rom, "a.rom"));
         outcomes[0].Reason.ShouldBe(JobItemReason.UnchangedSource);
+    }
+
+    private sealed class RewriteSourceAfterReceiptFlush(Action rewrite) : SaveChangesInterceptor
+    {
+        internal bool Changed { get; private set; }
+
+        public override ValueTask<int> SavedChangesAsync(
+            SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
+        {
+            if (!Changed && eventData.Context is { } db && db.ChangeTracker.Entries<JobItemEntity>().Any(entry =>
+                    entry.Entity.FileName == "a.rom" && entry.Entity.Reason == JobItemReason.UnchangedSource))
+            {
+                rewrite();
+                Changed = true;
+            }
+            return ValueTask.FromResult(result);
+        }
     }
 
     private sealed class JournalBoundaryProbe(IUnitOfWork inner, Func<Task>? afterFlush = null, Func<Task>? afterCommit = null) : IUnitOfWork

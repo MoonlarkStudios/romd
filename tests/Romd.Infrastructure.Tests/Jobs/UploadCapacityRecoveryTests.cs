@@ -1111,7 +1111,8 @@ public sealed partial class UploadCapacityRecoveryTests : IDisposable
         var resilience = host.GetRequiredService<ResiliencePipelineProvider<string>>();
         var scopes = host.GetRequiredService<IServiceScopeFactory>();
         var staging = new PathImportStaging(_options, new PathValidator(_options), sourceFiles ?? new FileSystem(),
-            _clock, NullLogger<PathImportStaging>.Instance, Substitute.For<IServerImportStore>(), resolver, classifier)
+            _clock, NullLogger<PathImportStaging>.Instance, Substitute.For<IServerImportStore>(), resolver, classifier,
+            host.GetService<IImportSourceIndex>())
         {
             BeforeSourceOpen = beforeSourceOpen,
             MeasuredRoot = measuredRoot ?? (static root => root)

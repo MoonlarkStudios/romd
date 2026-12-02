@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Romd.Admin.Application.Ingestion.Classification;
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Import.Commands.ImportFromPath;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Source.Dat;
@@ -17,6 +18,7 @@ using Romd.Admin.Application.Source.Rom.Commands.IngestRom;
 using Romd.Admin.Application.Titles;
 using Romd.Application.Common.ReferenceCatalog;
 using Romd.Application.Common.Security;
+using Romd.Domain.Hashing;
 using Romd.Domain.Jobs;
 using Romd.Domain.Source.Dat;
 using Romd.Infrastructure.Import;
@@ -39,6 +41,81 @@ public sealed partial class UploadCapacityRecoveryTests
 {
     private static readonly byte[] OriginalRom = [1, 2, 3, 4, 5, 6, 7, 8];
     private static readonly DateTime PreservedMtime = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+    [Fact]
+    public async Task PathImport_CopyMode_SourceChangesDuringCacheProof_IngestsReplacementOnRedelivery()
+    {
+        string source = Directory.CreateDirectory(Path.Combine(_root, "cache-race")).FullName;
+        _options.AllowedImportPaths.Returns([source]);
+        string file = Path.Combine(source, "game.rom");
+        await File.WriteAllBytesAsync(file, OriginalRom);
+        File.SetLastWriteTimeUtc(file, PreservedMtime);
+        _clock.SetUtcNow(TimeProvider.System.GetUtcNow() + SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromSeconds(1));
+        var original = PathImportFiles.ReadCacheIdentity(file, _clock);
+        if (new DriveInfo(source).DriveFormat is "apfs" or "ext4")
+            original.ShouldNotBeNull();
+        if (original is null)
+            return;
+        var fingerprint = ImportSourceFingerprint.From(original.SizeBytes, original.LastWriteTimeUtc, original.Device,
+            original.Inode, original.ChangeTimeNanoseconds, inodesAreStable: true).ShouldNotBeNull();
+        var hash = Sha1.FromBytes(System.Security.Cryptography.SHA1.HashData(OriginalRom));
+        byte[] replacement = [8, 7, 6, 5, 4, 3, 2, 1];
+
+        var index = Substitute.For<IImportSourceIndex>();
+        index.FindUnchangedAsync(Arg.Any<IReadOnlyCollection<ImportSourceProbe>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<IReadOnlyCollection<ImportSourceProbe>>().Contains(new(file, fingerprint))
+                ? new Dictionary<string, ImportSourceMatch> { [file] = new([ImportSourceMember.LooseFile(12)], true, Guid.NewGuid()) }
+                : new Dictionary<string, ImportSourceMatch>());
+        index.LockLiveRomsStagedAsync(Arg.Any<int[]>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            call.Arg<int[]>().ShouldBe([12]);
+            await File.WriteAllBytesAsync(file, replacement, call.Arg<CancellationToken>());
+            File.SetLastWriteTimeUtc(file, original.LastWriteTimeUtc);
+            _clock.SetUtcNow(TimeProvider.System.GetUtcNow() + SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromSeconds(1));
+            return (IReadOnlyList<ImportSourceRom>)[new(12, hash)];
+        });
+        index.ReadArchiveOutcomeSizesStagedAsync(Arg.Any<IReadOnlyCollection<ImportSourceArchiveOutcome>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<ImportSourceArchiveOutcome, long>());
+        var catalog = Substitute.For<IImportSourceCatalogMatchReader>();
+        catalog.ReadIdentifiedAsync(Arg.Any<IReadOnlyCollection<Sha1>>(), Arg.Any<CancellationToken>())
+            .Returns((IReadOnlySet<Sha1>)new HashSet<Sha1> { hash });
+        void RegisterCache(IServiceCollection services) => services.AddSingleton(index).AddSingleton(catalog);
+
+        int attempts = 0;
+        _handler.HandleAsync(Arg.Any<IngestRomCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            using var bytes = new MemoryStream();
+            await call.Arg<IngestRomCommand>().FileStream.CopyToAsync(bytes, call.Arg<CancellationToken>());
+            bytes.ToArray().ShouldBe(replacement);
+            ErrorOr<RomIngestResult> result = attempts++ == 0 ? RomPublicationErrors.RetryRequired()
+                : Error.Validation("Library.UnidentifiedRom", "No match");
+            return result;
+        });
+
+        var resolver = new ArchiveExtractorResolver([]);
+        Guid id = await AcceptPathImportAsync(source, move: false, resolver);
+        await using (var first = Host(configure: RegisterCache))
+            await Runner(first, resolver).RunAsync(id, "cache-source-changed", default);
+
+        await index.Received(1).LockLiveRomsStagedAsync(Arg.Any<int[]>(), Arg.Any<CancellationToken>());
+        attempts.ShouldBe(1);
+        await using (var observed = _database.CreateContext())
+        {
+            (await observed.JobItems.CountAsync()).ShouldBe(0);
+            var job = await observed.Set<UploadJobEntity>().SingleAsync();
+            job.Phase.ShouldBe("IngestingRoms");
+            _clock.SetUtcNow(job.NextAttemptAtUtc.ShouldNotBeNull());
+        }
+        await using (var restart = Host(configure: RegisterCache))
+            await Runner(restart, resolver).RunAsync(id, "cache-source-redelivered", default);
+
+        attempts.ShouldBe(2);
+        await using var verified = _database.CreateContext();
+        var outcome = await verified.JobItems.SingleAsync();
+        outcome.RomFileId.ShouldBeNull();
+        outcome.Reason.ShouldNotBe(JobItemReason.UnchangedSource);
+        (await verified.Set<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+    }
 
     [Fact]
     public async Task PathImport_CopyMode_WorkspaceHoldsOnlyArchivesAndOriginalsAreReadInPlace()
