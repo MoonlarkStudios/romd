@@ -5,6 +5,7 @@ using Npgsql;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Hashing;
 using Romd.Domain.Jobs;
+using Romd.Persistence.Catalog;
 
 namespace Romd.Persistence.Repositories;
 
@@ -308,6 +309,13 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                 batches.Push(batch[..middle]);
                 continue;
             }
+            // The tentative upsert serializes promotions for this path. Keep the nonwaiting
+            // catalog and graph locks through commit, or roll back if this receipt lost authority.
+            if (batch is [{ Source.CdProof: { } proof, Members: var cdMembers }] &&
+                await new ImportSourceCdReader(db, new RomCdImportCatalogReader(db))
+                    .LockCurrentBindingStagedAsync(new(proof, cdMembers), ct) != ImportSourceCdReuse.Reusable)
+                continue;
+
             // Protect both old and new members before touching their rows, since a delete can cascade.
             // A bulk delete can lock ROMs in a different order. If a required lock is busy, dispose the
             // transaction to roll back this cache batch and release any locks taken before the conflict.
@@ -431,7 +439,7 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
     {
         var batch = new List<(Sha256 Key, ImportSourceRecord Source, ImportSourceMember[] Members)>(BatchSize);
         int members = 0;
-        foreach (var source in sources)
+        foreach (var source in sources.Where(source => source.Source.CdProof is null))
         {
             if (batch.Count == BatchSize || (batch.Count > 0 && members + source.Members.Length > MaxMembersPerBatch))
             {
@@ -446,6 +454,10 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
 
         if (batch.Count > 0)
             yield return batch.ToArray();
+
+        // A CD proof can be busy or stale independently of other sources in the same delivery.
+        foreach (var source in sources.Where(source => source.Source.CdProof is not null))
+            yield return [source];
     }
 
     // PostgreSQL bigint stores the unsigned device and inode numbers' bits as signed integers.
