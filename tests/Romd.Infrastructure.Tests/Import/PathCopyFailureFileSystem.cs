@@ -18,6 +18,7 @@ internal sealed class PathCopyFailureFileSystem
     internal Exception? DeleteFailure { get; set; }
     internal bool IgnoreDelete { get; set; }
     internal Action? BeforeCopyFailure { get; set; }
+    internal Action? BeforeTargetOpen { get; set; }
     internal Action<string>? BeforeDelete { get; set; }
     internal long AvailableFreeSpace { get; set; } = long.MaxValue;
 
@@ -77,6 +78,7 @@ internal sealed class PathCopyFailureFileSystem
 
     private ObservedFileStream OpenTarget(string path)
     {
+        BeforeTargetOpen?.Invoke();
         // Staging writes each copy under a partial name first; faults still find it by its source's name.
         string name = copyingName ?? Path.GetFileName(path);
         TargetDisposalFailures.TryGetValue(name, out var failure);

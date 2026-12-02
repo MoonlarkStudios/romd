@@ -82,7 +82,8 @@ public sealed class PathImportStaging(
         try
         {
             var staged = await PathImportFiles.PopulateAsync(plan, job.Id, job.ImportMove, archives, classifier, validator, fileSystem, clock,
-                copies, issue => issues.Add(new JobError(issue.Path, issue.Message, issue.OccurredAt)), MeasuredRoot, ct,
+                copies, issue => issues.Add(new JobError(issue.Path, issue.Message, issue.OccurredAt)), MeasuredRoot,
+                recordSourceIdentity: selection is null && !job.ImportMove, ct,
                 (file, token) => onFile(file.RelativePath, token), BeforeSourceOpen, BeforeCopyRecorded);
             bool incomplete = staged.Entries.Count < plan.Files.Length;
             var sourceRoot = staged.Entries.Any(entry => entry.Kind == ImportManifestEntryKind.Source) ? staged.Root : null;

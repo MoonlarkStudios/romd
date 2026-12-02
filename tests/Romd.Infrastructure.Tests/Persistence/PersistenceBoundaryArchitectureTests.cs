@@ -172,7 +172,9 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/JobCancellationStore.cs", "JobCancellationStore", "LockVisibleForCancellationStagedAsync", "SqlQuery"),
         // Set-based matching against the existing per-job selections avoids a second folder history.
         Sql(Persistence + "Repositories/ServerImportStore.cs", "ServerImportStore", "FindUnsubmittedFilesAsync", "SqlQuery"),
-        // Parameterized set-based statements upsert a batch of source entries, lock its ROMs in ID order and replace its member rows.
+        // The upsert reads the prior member counts under its entry locks before replacing members.
+        Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "SqlQuery"),
+        // Parameterized set-based statements lock the batch's ROMs in ID order and replace its member rows.
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "ExecuteSqlInterpolatedAsync", 4),
         // Parameterized key-share lock retains selected cover media through the caller-owned collection transaction.
         Sql(Persistence + "Queries/CollectionCoverMediaReader.cs", "CollectionCoverMediaReader", "LockStagedAsync", "SqlQuery"),

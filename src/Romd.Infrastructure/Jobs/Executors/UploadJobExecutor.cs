@@ -69,6 +69,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         var ct = context.CancellationToken;
         var workDirectory = context.WorkspacePath
             ?? throw new InvalidOperationException("Upload job requires a workspace");
+        IReadOnlyDictionary<string, string>? freshArchiveRoots = null;
 
         if (job.TrackedOnly)
         {
@@ -147,6 +148,21 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                     string manifestPath = ImportManifest.PathForWorkspace(workDirectory);
                     var manifest = await ImportManifest.ReadAsync(manifestPath, token);
                     bool serverMove = job.ImportMove && manifest is { IsSupportedVersion: true, ServerFolder: true };
+                    bool cacheArchives = manifest?.ShouldIndex(job) == true && manifest.Entries.Any(entry =>
+                        entry.Kind == ImportManifestEntryKind.Workspace && entry.StableSourceIdentity);
+                    IReadOnlyDictionary<string, SourceFileIdentity>? copyArchiveIdentities = null;
+                    if (cacheArchives)
+                    {
+                        try
+                        {
+                            copyArchiveIdentities = await manifest!.ReadCopyArchiveIdentitiesAsync(workDirectory, token);
+                        }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            _logger.LogWarning(error, "Job {Id} could not read the staged archive identities for its source import index", job.Id);
+                        }
+                    }
                     int archivesStarted = 0;
                     var sinceSave = Stopwatch.StartNew();
                     var archiveRoots = await _extraction.ExtractRecursivelyAsync(workDirectory, token, async (path, updateToken) =>
@@ -162,9 +178,22 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                             }
                         }
                         finally { extractionGate.Release(); }
-                    }, recordArchiveRoots: serverMove, sourcePaths: manifest?.SourceEntries().Select(entry => entry.WorkspaceRelativePath));
-                    if (serverMove)
-                        await manifest!.RecordArchiveMembersAsync(manifestPath, workDirectory, archiveRoots, token);
+                    }, recordArchiveRoots: serverMove, sourcePaths: manifest?.SourceEntries().Select(entry => entry.WorkspaceRelativePath),
+                        copyArchiveIdentities: copyArchiveIdentities);
+                    if (serverMove || cacheArchives)
+                    {
+                        try
+                        {
+                            await manifest!.RecordArchiveMembersAsync(manifestPath, workDirectory, archiveRoots, token);
+                            if (cacheArchives)
+                                freshArchiveRoots = archiveRoots;
+                        }
+                        catch (Exception error) when (!serverMove && error is (IOException or UnauthorizedAccessException))
+                        {
+                            token.ThrowIfCancellationRequested();
+                            _logger.LogWarning(error, "Job {Id} could not record archive members for its source import index", job.Id);
+                        }
+                    }
                 }, async token =>
                 {
                     await extractionGate.WaitAsync(token);
@@ -312,6 +341,9 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
 
         if (context.DeferredUntil is not null)
             return;
+        if (sourceManifest?.ShouldIndex(job) == true && sourceManifest.Entries.Any(entry => entry.StableSourceIdentity))
+            await RecordImportSourcesAsync(job, context, sourceManifest, roms, freshArchiveRoots, ct);
+
         // All sibling outcomes committed. Association candidates no longer depend on enumeration order.
         using (var descriptorScope = _scopeFactory.CreateScope())
         {
@@ -338,6 +370,33 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             await TryEnqueueAutoEnrichmentAsync(platformId, job.CreatedByUserId);
         }
 
+    }
+
+    private async Task RecordImportSourcesAsync(UploadJob job, JobContext context, ImportManifest manifest,
+        List<IngestInput> roms, IReadOnlyDictionary<string, string>? freshArchiveRoots, CancellationToken ct)
+    {
+        // Only the current delivery can attest exact loose reads and freshly extracted archive
+        // membership. Recovered upload outcomes still count toward normal import progress.
+        var exactReads = roms.Where(rom => rom.Source?.ReadExactStagedIdentity == true)
+            .Select(rom => ImportManifest.NormalizeRelativePath(rom.RelativePath)).ToHashSet(StringComparer.Ordinal);
+        if (exactReads.Count == 0 && freshArchiveRoots is not { Count: > 0 })
+            return;
+
+        try
+        {
+            await context.EnsureExecutionOwnershipAsync(ct);
+            using var scope = _scopeFactory.CreateScope();
+            var items = scope.ServiceProvider.GetRequiredService<IJobItemRepository>();
+            var outcomes = await items.GetOutcomesAsync(job.Id, ct);
+            var records = ImportSourceIndexRecords.Create(job, manifest, outcomes, exactReads, freshArchiveRoots, ct);
+            if (records.Count > 0)
+                await scope.ServiceProvider.GetRequiredService<IImportSourceIndex>().RecordAsync(job.Id, records, ct);
+        }
+        catch (Exception error) when (error is not (OperationCanceledException or JobExecutionOwnershipLostException))
+        {
+            // Import outcomes are durable already. An unavailable cache only costs work on the next import.
+            _logger.LogWarning(error, "Job {Id} could not record its source import index", job.Id);
+        }
     }
 
     private async Task TryEnqueueAutoEnrichmentAsync(int platformId, Guid? createdByUserId)

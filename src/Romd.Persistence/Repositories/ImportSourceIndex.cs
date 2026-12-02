@@ -13,8 +13,8 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
     public const int BatchSize = 500;
 
     /// <summary>
-    ///     Member rows per write. A batch closes before it would hold more; a source with more members than
-    ///     this is written alone, because its rows change together.
+    ///     Total old and new member rows per write. A source with more rows than this is written alone,
+    ///     because its rows change together.
     /// </summary>
     public const int MaxMembersPerBatch = 5000;
 
@@ -82,7 +82,8 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         var recorded = Keyed(sources, source => source.AbsolutePath)
             .Select(source => (source.Key, Source: source.Value, Members: OrderedMembers(source.Value)))
             .ToArray();
-        foreach (var batch in WriteBatches(recorded))
+        var batches = new Stack<(Sha256 Key, ImportSourceRecord Source, ImportSourceMember[] Members)[]>(WriteBatches(recorded).Reverse());
+        while (batches.TryPop(out var batch))
         {
             var members = batch.SelectMany(source => source.Members.Select((member, index) => (source.Key, Index: index, Member: member)))
                 .ToArray();
@@ -105,7 +106,7 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             // Locks follow one order: entries by key, then ROMs by ID, then member rows. The entry lock makes
             // imports that record one source take turns, so the statements after it see the earlier
             // import's rows and replace them.
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
+            var previous = await db.Database.SqlQuery<PreviousSource>($"""
                 INSERT INTO romd."ImportSourceEntries" ("PathKey", "RelativePath", "SizeBytes", "LastWriteTicks", "Device", "Inode",
                     "ChangeTimeNanoseconds", "MemberCount", "TrackingApplied", "JobId")
                 SELECT path_key, relative_path, size_bytes, last_write_ticks, device, inode, change_time, member_count,
@@ -118,7 +119,21 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                     "LastWriteTicks" = EXCLUDED."LastWriteTicks", "Device" = EXCLUDED."Device", "Inode" = EXCLUDED."Inode",
                     "ChangeTimeNanoseconds" = EXCLUDED."ChangeTimeNanoseconds", "MemberCount" = EXCLUDED."MemberCount",
                     "TrackingApplied" = EXCLUDED."TrackingApplied", "JobId" = EXCLUDED."JobId"
-                """, ct);
+                RETURNING new."PathKey", COALESCE(old."MemberCount", 0) AS "MemberCount",
+                    old."TrackingApplied" IS TRUE AND NOT new."TrackingApplied"
+                        AND (old."SizeBytes", old."LastWriteTicks", old."Device", old."Inode", old."ChangeTimeNanoseconds", old."MemberCount")
+                          = (new."SizeBytes", new."LastWriteTicks", new."Device", new."Inode", new."ChangeTimeNanoseconds", new."MemberCount")
+                        AS "CanCarryTracking"
+                """).ToArrayAsync(ct);
+            if (batch.Length > 1 && previous.Sum(source => (long)source.MemberCount) + members.LongLength > MaxMembersPerBatch)
+            {
+                // The locked upsert sees any concurrent writer's latest count. Roll it back before
+                // retrying smaller batches, without locking or expanding any old member rows.
+                int middle = batch.Length / 2;
+                batches.Push(batch[middle..]);
+                batches.Push(batch[..middle]);
+                continue;
+            }
             // Protect both old and new members before touching their rows, since a delete can cascade.
             // A bulk delete can lock ROMs in a different order. If a required lock is busy, dispose the
             // transaction to roll back this cache batch and release any locks taken before the conflict.
@@ -135,6 +150,29 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
                 ct.ThrowIfCancellationRequested();
                 continue;
             }
+            var trackingCandidates = previous.Where(source => source.CanCarryTracking).Select(source => source.PathKey).ToArray();
+            if (trackingCandidates.Length > 0)
+            {
+                // Both archive maps count and compare their exact indexed paths and live ROM IDs under
+                // the same locks that protect replacement. A restrictive replay retains this evidence.
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    WITH matching AS (
+                        SELECT incoming.path_key
+                        FROM unnest({memberKeys}, {memberIndexes}, {memberPaths}, {memberRomIds})
+                            AS incoming(path_key, member_index, member_path, rom_id)
+                        LEFT JOIN romd."ImportSourceEntryRoms" AS existing
+                            ON existing."PathKey" = incoming.path_key AND existing."MemberIndex" = incoming.member_index
+                        WHERE incoming.path_key = ANY({trackingCandidates})
+                        GROUP BY incoming.path_key
+                        HAVING bool_and(existing."MemberPath" COLLATE "C" IS NOT DISTINCT FROM incoming.member_path
+                            AND existing."RomId" IS NOT DISTINCT FROM incoming.rom_id)
+                    )
+                    UPDATE romd."ImportSourceEntries" AS entry SET "TrackingApplied" = TRUE
+                    FROM matching WHERE entry."PathKey" = matching.path_key
+                        AND entry."MemberCount" = (SELECT count(*) FROM romd."ImportSourceEntryRoms" AS member
+                            WHERE member."PathKey" = matching.path_key)
+                    """, ct);
+            }
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 DELETE FROM romd."ImportSourceEntryRoms" WHERE "PathKey" = ANY({keys})
                 """, ct);
@@ -149,6 +187,8 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
             await transaction.CommitAsync(ct);
         }
     }
+
+    private sealed record PreviousSource(byte[] PathKey, int MemberCount, bool CanCarryTracking);
 
     // A path has one key, so a repeated source is a caller error: a lookup could not say which probe
     // matched, and an upsert cannot write one row twice in a statement.

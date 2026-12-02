@@ -63,13 +63,15 @@ public sealed class ArchiveExtractionStep
     /// </param>
     public async Task<IReadOnlyDictionary<string, string>> ExtractRecursivelyAsync(string directory, CancellationToken ct,
         Func<string, CancellationToken, Task>? onArchive = null, bool recordArchiveRoots = false,
-        IEnumerable<string>? sourcePaths = null)
+        IEnumerable<string>? sourcePaths = null, IReadOnlyDictionary<string, SourceFileIdentity>? copyArchiveIdentities = null)
     {
         directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         var reserved = ReserveSourcePaths(sourcePaths ?? []);
+        bool recordCopyArchiveRoots = copyArchiveIdentities is { Count: > 0 };
         long availableBytes = _fileSystem.DriveInfo.New(directory).AvailableFreeSpace;
-        using var journal = await ArchiveExtractionJournal.OpenAsync(directory, _limits, _maxJournalBytes, ct)
-            ?? await CreateJournalAsync(directory, availableBytes, recordArchiveRoots, ct);
+        var recovered = await ArchiveExtractionJournal.OpenAsync(directory, _limits, _maxJournalBytes, ct);
+        using var journal = recovered
+            ?? await CreateJournalAsync(directory, availableBytes, recordArchiveRoots, recordCopyArchiveRoots, ct);
 
         // Publication was recorded before unlinking the source. Finish an interrupted unlink
         // before touching nested archives or admitting the workspace to classification.
@@ -97,36 +99,48 @@ public sealed class ArchiveExtractionStep
             if (File.Exists(target))
                 throw new JobPermanentFailureException("The extraction output path was replaced by a file.");
 
-            await ExtractArchiveAsync(source, directory, target, budget, recordArchiveRoots, ct);
+            bool needsCopyProof = recordCopyArchiveRoots && archive.Depth == 1;
+            SourceFileIdentity? expectedCopy = recovered is null && journal.RecordsCopyArchiveRoots && needsCopyProof
+                ? copyArchiveIdentities!.GetValueOrDefault(archive.Source)
+                : null;
+            var (complete, copyVerified) = await ExtractArchiveAsync(source, directory, target, budget, recordArchiveRoots,
+                expectedCopy, ct);
             foreach (string output in Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories))
                 if (Path.GetRelativePath(directory, output).Length > Romd.Domain.Jobs.JobItem.MaxFileNameLength)
                     throw new JobPermanentFailureException("An extracted upload path exceeds the 1000-character journal limit.");
             var nested = FindArchives(target).Select(path => ArchiveExtractionWork.Create(directory, path, archive.Depth + 1)).ToList();
-            await journal.RecordCompletionAsync(budget.RemainingEntries, budget.RemainingBytes, nested, ct);
+            await journal.RecordCompletionAsync(budget.RemainingEntries, budget.RemainingBytes, nested, ct,
+                complete && (!needsCopyProof || copyVerified));
             journal.FinishSourceCleanup();
         }
         // A drained queue is also a checkpoint: a crash before the DB phase transition must not
         // rescan extracted archives as new inputs or reset cumulative quotas/depth.
         journal.Sync();
+        // A previous extraction attempt can recover its workspace, but the checkpoint does
+        // not identify each original output leaf. Its root map alone cannot certify cache membership.
+        if (journal.RecordsCopyArchiveRoots && recovered is not null ||
+            recordCopyArchiveRoots && !journal.RecordsCopyArchiveRoots)
+            return new Dictionary<string, string>();
         return journal.PublishedRoots ?? new Dictionary<string, string>();
     }
 
     private async Task<ArchiveExtractionJournal> CreateJournalAsync(
-        string directory, long availableBytes, bool recordArchiveRoots, CancellationToken ct)
+        string directory, long availableBytes, bool recordArchiveRoots, bool recordCopyArchiveRoots, CancellationToken ct)
     {
         (long stagedEntryCount, List<string> archives) = ScanStagedWorkspace(directory);
         await ValidateWorkspaceFitsEntryBudgetAsync(stagedEntryCount, archives, ct);
         var initialBudget = new ExtractionBudget(_limits, availableBytes, stagedEntryCount);
         return await ArchiveExtractionJournal.CreateAsync(
-            directory, _limits, initialBudget, archives, recordArchiveRoots, _maxJournalBytes, ct);
+            directory, _limits, initialBudget, archives, recordArchiveRoots, _maxJournalBytes, ct, recordCopyArchiveRoots);
     }
 
-    private async Task ExtractArchiveAsync(
+    private async Task<(bool Complete, bool CopyVerified)> ExtractArchiveAsync(
         string file,
         string workspaceDirectory,
         string targetDir,
         ExtractionBudget budget,
         bool requireCompleteExtraction,
+        SourceFileIdentity? expectedCopy,
         CancellationToken ct)
     {
         string archiveName = Path.GetFileName(file);
@@ -161,11 +175,13 @@ public sealed class ArchiveExtractionStep
 
             await using (var stream = File.OpenRead(file))
             {
+                bool isStagedCopy = expectedCopy is not null && MatchesCopy(stream, expectedCopy);
                 var extracted = await extractor.ExtractAllAsync(stream, targetDir, budget, ct);
-                if (requireCompleteExtraction && extracted.Count != declared.EntryCount)
+                bool complete = extracted.Count == declared.EntryCount;
+                if (requireCompleteExtraction && !complete)
                     throw new InvalidDataException($"'{archiveName}' contains entries that could not be safely extracted.");
+                return (complete, isStagedCopy && MatchesCopy(stream, expectedCopy!));
             }
-
         }
         catch (ExtractionQuotaExceededException)
         {
@@ -176,6 +192,18 @@ public sealed class ArchiveExtractionStep
         {
             throw new InvalidOperationException(
                 ImportErrors.ArchiveEntryCollision(archiveName, ex.EntryPath).Description);
+        }
+    }
+
+    private static bool MatchesCopy(FileStream stream, SourceFileIdentity expected)
+    {
+        try
+        {
+            return SourceFileIdentity.Of(stream.SafeFileHandle) == expected;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            return false;
         }
     }
 

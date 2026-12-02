@@ -33,7 +33,8 @@ internal sealed class ArchiveExtractionJournal : IDisposable
     private readonly long _maxBytes;
     private readonly Queue<ArchiveExtractionWork> _pending = new();
     private readonly HashSet<string> _pendingSources = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string>? _publishedRoots;
+    private Dictionary<string, string>? _publishedRoots;
+    private Dictionary<string, string>? _publishedSourcesByTarget;
     private string? _nextTarget;
     private FileStream? _log;
     private long _lastSync;
@@ -45,10 +46,19 @@ internal sealed class ArchiveExtractionJournal : IDisposable
         _maxBytes = maxBytes;
         RemainingEntries = header.RemainingEntries;
         RemainingBytes = header.RemainingBytes;
+        RecordsCopyArchiveRoots = header.RecordsCopyArchiveRoots == true;
         if (header.PublishedRoots is { } roots)
         {
             ValidatePublishedRoots(Workspace, roots, limits);
             _publishedRoots = new Dictionary<string, string>(roots, StringComparer.Ordinal);
+        }
+        if (RecordsCopyArchiveRoots)
+        {
+            _publishedSourcesByTarget = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (source, output) in _publishedRoots ?? throw new JobPermanentFailureException(
+                         "The extraction checkpoint has no published archive map."))
+                if (!_publishedSourcesByTarget.TryAdd(output, source))
+                    throw new JobPermanentFailureException("The extraction checkpoint repeats a published archive output.");
         }
         // A header converted from version 1 or compacted may carry nested work, the head's chosen
         // output path and an unfinished source cleanup.
@@ -77,18 +87,20 @@ internal sealed class ArchiveExtractionJournal : IDisposable
     public ArchiveExtractionWork? Cleanup { get; private set; }
 
     public IReadOnlyDictionary<string, string>? PublishedRoots => _publishedRoots;
+    public bool RecordsCopyArchiveRoots { get; private set; }
 
     internal static string PathFor(string workspace) =>
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace)) + ".extraction.json";
 
     internal static async Task<ArchiveExtractionJournal> CreateAsync(
         string workspace, ArchiveExtractionLimits limits, ExtractionBudget budget, IEnumerable<string> archives,
-        bool recordArchiveRoots, long maxBytes, CancellationToken ct)
+        bool recordArchiveRoots, long maxBytes, CancellationToken ct, bool recordCopyArchiveRoots = false)
     {
         var header = new Header(CurrentVersion, Path.GetFullPath(workspace), limits,
             budget.RemainingEntries, budget.RemainingBytes,
-            recordArchiveRoots ? new Dictionary<string, string>(StringComparer.Ordinal) : null,
-            archives.Select(path => ArchiveExtractionWork.Create(workspace, path, 1)).ToList());
+            recordArchiveRoots || recordCopyArchiveRoots ? new Dictionary<string, string>(StringComparer.Ordinal) : null,
+            archives.Select(path => ArchiveExtractionWork.Create(workspace, path, 1)).ToList(),
+            RecordsCopyArchiveRoots: recordCopyArchiveRoots ? true : null);
         await PublishHeaderAsync(PathFor(workspace), header, maxBytes, ct);
         return await OpenAsync(workspace, limits, maxBytes, ct)
             ?? throw new IOException("The extraction checkpoint disappeared after it was created.");
@@ -143,9 +155,9 @@ internal sealed class ArchiveExtractionJournal : IDisposable
 
     /// <summary>Publishes the head's output, remaining budget and nested archives before its source is unlinked.</summary>
     internal async Task RecordCompletionAsync(
-        long remainingEntries, long remainingBytes, List<ArchiveExtractionWork> nested, CancellationToken ct)
+        long remainingEntries, long remainingBytes, List<ArchiveExtractionWork> nested, CancellationToken ct, bool complete = true)
     {
-        var transition = new Completed(remainingEntries, remainingBytes, nested);
+        var transition = new Completed(remainingEntries, remainingBytes, nested, RecordsCopyArchiveRoots ? complete : null);
         Apply(transition);
         await AppendAsync(transition, ct);
     }
@@ -225,8 +237,7 @@ internal sealed class ArchiveExtractionJournal : IDisposable
             case Completed { Nested: not null } completed when _nextTarget is not null:
                 ValidateBudget(completed.RemainingEntries, completed.RemainingBytes, _limits);
                 var published = head with { Target = _nextTarget };
-                if (published.Depth == 1 && _publishedRoots?.TryAdd(published.Source, _nextTarget) == false)
-                    throw new JobPermanentFailureException("The extraction checkpoint has an invalid published archive.");
+                PublishArchiveRoot(published, _nextTarget, completed.Complete);
                 _pending.Dequeue();
                 _pendingSources.Remove(published.Source);
                 _nextTarget = null;
@@ -237,6 +248,34 @@ internal sealed class ArchiveExtractionJournal : IDisposable
                 break;
             default:
                 throw new JobPermanentFailureException("The extraction checkpoint has an invalid publication state.");
+        }
+    }
+
+    private void PublishArchiveRoot(ArchiveExtractionWork archive, string output, bool? complete)
+    {
+        if (_publishedRoots is null)
+            return;
+
+        if (archive.Depth == 1)
+        {
+            // Older transfer checkpoints used strict extraction. A copy checkpoint needs positive proof.
+            if (RecordsCopyArchiveRoots && complete != true)
+                return;
+            if (!_publishedRoots.TryAdd(archive.Source, output) || _publishedSourcesByTarget?.TryAdd(output, archive.Source) == false)
+                throw new JobPermanentFailureException("The extraction checkpoint has an invalid published archive.");
+            return;
+        }
+
+        if (_publishedSourcesByTarget is null || complete == true)
+            return;
+
+        // A partial nested archive makes its top-level source incomplete as well.
+        for (string? ancestor = Path.GetDirectoryName(archive.Source); !string.IsNullOrEmpty(ancestor); ancestor = Path.GetDirectoryName(ancestor))
+        {
+            if (!_publishedSourcesByTarget.Remove(ancestor, out string? source))
+                continue;
+            _publishedRoots.Remove(source);
+            break;
         }
     }
 
@@ -258,10 +297,16 @@ internal sealed class ArchiveExtractionJournal : IDisposable
     private static FileStream OpenLog(string path) =>
         new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, bufferSize: 0);
 
-    private static async Task PublishHeaderAsync(string path, Header header, long maxBytes, CancellationToken ct)
+    private static async Task<Header> PublishHeaderAsync(string path, Header header, long maxBytes, CancellationToken ct)
     {
         byte[] line = SerializeLine(header);
         // Half the cap, so every compaction leaves room for at least as many appended bytes as it rewrote.
+        if (line.Length > maxBytes / 2 && header.RecordsCopyArchiveRoots == true)
+        {
+            // Optional cache evidence cannot prevent an otherwise valid import from making progress.
+            header = header with { PublishedRoots = null, RecordsCopyArchiveRoots = null };
+            line = SerializeLine(header);
+        }
         if (line.Length > maxBytes / 2)
             throw new JobPermanentFailureException("The extraction checkpoint exceeds its size limit.");
         string temporary = path + ".pending";
@@ -272,6 +317,7 @@ internal sealed class ArchiveExtractionJournal : IDisposable
         }
         ct.ThrowIfCancellationRequested();
         File.Move(temporary, path, overwrite: true);
+        return header;
     }
 
     private async Task AppendAsync(Transition transition, CancellationToken ct)
@@ -295,10 +341,16 @@ internal sealed class ArchiveExtractionJournal : IDisposable
     private async Task CompactAsync(CancellationToken ct)
     {
         var header = new Header(CurrentVersion, Workspace, _limits, RemainingEntries, RemainingBytes, _publishedRoots,
-            [.. _pending], _nextTarget, Cleanup);
+            [.. _pending], _nextTarget, Cleanup, RecordsCopyArchiveRoots ? true : null);
         string path = PathFor(Workspace);
         await _log!.DisposeAsync();
-        await PublishHeaderAsync(path, header, _maxBytes, ct);
+        header = await PublishHeaderAsync(path, header, _maxBytes, ct);
+        if (RecordsCopyArchiveRoots && header.RecordsCopyArchiveRoots != true)
+        {
+            RecordsCopyArchiveRoots = false;
+            _publishedRoots = null;
+            _publishedSourcesByTarget = null;
+        }
         _log = OpenLog(path);
         _log.Seek(0, SeekOrigin.End);
         _lastSync = Stopwatch.GetTimestamp();
@@ -351,7 +403,8 @@ internal sealed class ArchiveExtractionJournal : IDisposable
         Dictionary<string, string>? PublishedRoots,
         List<ArchiveExtractionWork> Archives,
         string? Target = null,
-        ArchiveExtractionWork? Cleanup = null);
+        ArchiveExtractionWork? Cleanup = null,
+        bool? RecordsCopyArchiveRoots = null);
 
     /// <summary>The version 1 checkpoint, read only to convert a workspace checkpointed by an older worker.</summary>
     private sealed record VersionOneCheckpoint(
@@ -408,7 +461,8 @@ internal sealed class ArchiveExtractionJournal : IDisposable
 
     private sealed record TargetChosen(string Target) : Transition;
 
-    private sealed record Completed(long RemainingEntries, long RemainingBytes, List<ArchiveExtractionWork> Nested) : Transition;
+    private sealed record Completed(long RemainingEntries, long RemainingBytes, List<ArchiveExtractionWork> Nested, bool? Complete = null)
+        : Transition;
 }
 
 internal sealed record ArchiveExtractionWork(string Source, int Depth, long Size, DateTime LastWriteTimeUtc, string? Target = null)
