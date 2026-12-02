@@ -240,6 +240,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "CopyMaterializedReleasesAsync", "BeginBinaryImportAsync"),
         Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "MergeMaterializedTitlesAsync", "ExecuteSqlInterpolatedAsync", 2),
         Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "MergeMaterializedReleasesAsync", "ExecuteSqlInterpolatedAsync", 2),
+        // Take transaction-scoped platform advisory locks before reading eligible library rows.
+        Sql(Persistence + "Repositories/TrackedTitleRepository.cs", "TrackedTitleRepository", "StageRomIngestAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/TrackingLibraryInvalidation.cs", "TrackingLibraryInvalidation", "ApplyAsync", "SqlQueryRaw"),
         // Parameterized conditional insert locks a reusable pending signal with SKIP LOCKED until the caller commits.
         Sql(Persistence + "Realtime/AdminRealtimeSignalCoalescing.cs", "AdminRealtimeSignalCoalescing", "StageAsync", "ExecuteSqlInterpolatedAsync"),
