@@ -1,6 +1,13 @@
 import { MantineProvider } from '@mantine/core';
 import type { ConsumerReleaseManifest } from '@romd/consumer-api-client';
-import { act, fireEvent, render as renderBase, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render as renderBase,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import {
   createMemoryRouter,
   Route,
@@ -121,6 +128,117 @@ describe('BrowserPlayer', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('resizes the live player using fullscreen or the viewport fallback', async () => {
+    let fullscreenElement: HTMLElement | null = null;
+    const requestFullscreen = vi.fn(async function (this: HTMLElement) {
+      fullscreenElement = this;
+      this.dispatchEvent(
+        new Event('fullscreenchange', {
+          bubbles: true,
+        }),
+      );
+    });
+    const exitFullscreen = vi.fn(async () => {
+      const target = fullscreenElement;
+      fullscreenElement = null;
+      target?.dispatchEvent(
+        new Event('fullscreenchange', {
+          bubbles: true,
+        }),
+      );
+    });
+    Object.defineProperties(document, {
+      fullscreenEnabled: {
+        configurable: true,
+        value: true,
+      },
+      fullscreenElement: {
+        configurable: true,
+        get: () => fullscreenElement,
+      },
+      exitFullscreen: {
+        configurable: true,
+        value: exitFullscreen,
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', {
+      configurable: true,
+      value: requestFullscreen,
+    });
+    try {
+      preparePlayable();
+      renderPlayer();
+      const frame = await screen.findByTitle(/browser player/i);
+      await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledTimes(1));
+      const onEvent = bridgeHarness.create.mock.calls[0][3];
+      act(() =>
+        onEvent({
+          event: 'game-started',
+        }),
+      );
+      const player = frame.closest('#romd-browser-player');
+
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Fullscreen',
+        }),
+      );
+      const exit = await screen.findByRole('button', {
+        name: 'Exit fullscreen',
+      });
+      expect(document.fullscreenElement).toBe(player);
+      expect(player).toHaveAttribute('data-expanded', 'true');
+
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Quit',
+        }),
+      );
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Leave this game?',
+      });
+      expect(player).toContainElement(dialog);
+      fireEvent.click(
+        within(dialog).getByRole('button', {
+          name: 'Keep playing',
+        }),
+      );
+      await waitFor(() => expect(dialog).not.toBeInTheDocument());
+      expect(document.fullscreenElement).toBe(player);
+
+      fireEvent.click(exit);
+      await waitFor(() => expect(player).not.toHaveAttribute('data-expanded'));
+      expect(exitFullscreen).toHaveBeenCalledOnce();
+
+      requestFullscreen.mockRejectedValueOnce(new Error('Fullscreen is unavailable'));
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Fullscreen',
+        }),
+      );
+      const restore = await screen.findByRole('button', {
+        name: 'Restore player size',
+      });
+      expect(player).toHaveAttribute('data-expanded', 'true');
+      expect(document.fullscreenElement).toBeNull();
+      fireEvent.click(restore);
+      expect(
+        screen.getByRole('button', {
+          name: 'Expand player',
+        }),
+      ).toBeInTheDocument();
+      expect(player).not.toHaveAttribute('data-expanded');
+      expect(screen.getByTitle(/browser player/i)).toBe(frame);
+      expect(bridgeHarness.create).toHaveBeenCalledOnce();
+      expect(bridgeHarness.shutdown).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen');
+      Reflect.deleteProperty(document, 'fullscreenEnabled');
+      Reflect.deleteProperty(document, 'fullscreenElement');
+      Reflect.deleteProperty(document, 'exitFullscreen');
+    }
   });
 
   it('auto-starts a playable Release and presents save-storage warnings before play', async () => {

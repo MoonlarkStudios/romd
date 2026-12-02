@@ -10,9 +10,12 @@ import {
   Text,
   Tooltip,
 } from '@mantine/core';
+import { useFullscreenElement } from '@mantine/hooks';
 import {
   IconArrowLeft,
   IconDeviceGamepad2,
+  IconMaximize,
+  IconMinimize,
   IconPlayerPause,
   IconPlayerPlayFilled,
   IconPower,
@@ -46,6 +49,11 @@ import {
   type PlayerCapability,
 } from '../services/playerBridge';
 import classes from './BrowserPlayer.module.css';
+
+const playerOverlaysId = 'romd-browser-player-overlays';
+const playerPortalProps = {
+  target: `#${playerOverlaysId}`,
+};
 
 type PlayerStatus =
   | {
@@ -154,6 +162,29 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
   const [showLeaveDialog, setShowLeaveDialog] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
   const [playerSession, setPlayerSession] = useState<PlayerSession | null>(null);
+
+  const {
+    ref: fullscreenRef,
+    toggle: toggleFullscreen,
+    fullscreen,
+  } = useFullscreenElement<HTMLDivElement>();
+  const [viewportOnly, setViewportOnly] = useState(() => !document.fullscreenEnabled);
+  const [expanded, setExpanded] = useState(false);
+
+  async function togglePlayerSize() {
+    if (viewportOnly) {
+      setExpanded((value) => !value);
+    } else {
+      try {
+        await toggleFullscreen();
+      } catch {
+        if (fullscreen) return;
+        setViewportOnly(true);
+        setExpanded(true);
+      }
+    }
+    playerFrameRef.current?.focus();
+  }
 
   const clearVerifiedFile = useCallback(() => {
     if (verifiedFileRef.current) {
@@ -678,10 +709,25 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
     'loading-emulator',
   ].includes(playerStatus.status);
 
+  const sizeAction = viewportOnly
+    ? expanded
+      ? 'Restore player size'
+      : 'Expand player'
+    : fullscreen
+      ? 'Exit fullscreen'
+      : 'Fullscreen';
+  const SizeIcon = fullscreen || expanded ? IconMinimize : IconMaximize;
+
   return (
-    <Box className={classes.page}>
+    <Box
+      id="romd-browser-player"
+      ref={fullscreenRef}
+      className={classes.page}
+      data-expanded={fullscreen || expanded || undefined}
+    >
       <Modal
         opened={showLeaveDialog}
+        portalProps={playerPortalProps}
         onClose={keepPlaying}
         returnFocus={false}
         onExitTransitionEnd={() => {
@@ -797,6 +843,24 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
                         ? 'Unavailable'
                         : 'Preparing'}
               </Badge>
+              {(isReady || isPlaying || expanded || fullscreen) && (
+                <Tooltip
+                  label={sizeAction}
+                  position="bottom"
+                  portalProps={playerPortalProps}
+                >
+                  <ActionIcon
+                    aria-label={sizeAction}
+                    color="gray"
+                    variant="subtle"
+                    size="lg"
+                    disabled={isLeaving}
+                    onClick={() => void togglePlayerSize()}
+                  >
+                    <SizeIcon size={18} />
+                  </ActionIcon>
+                </Tooltip>
+              )}
               {isPlaying && (
                 <>
                   {controlsAvailable && (
@@ -833,6 +897,7 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
                     <Popover
                       width={300}
                       position="bottom-end"
+                      portalProps={playerPortalProps}
                       withArrow
                       trapFocus
                       returnFocus
@@ -1001,6 +1066,10 @@ function AccountBrowserPlayer({ userId }: { userId: string }) {
           )}
         </div>
       </section>
+      <div
+        id={playerOverlaysId}
+        className={classes.overlays}
+      />
     </Box>
   );
 }
