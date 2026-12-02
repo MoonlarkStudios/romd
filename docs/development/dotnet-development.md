@@ -254,6 +254,8 @@ enforces a single active worker-internal refresh job. The function-only
 fingerprint evidence into assessment and provisional presentation queries.
 The additive `20261202030000_LibraryMaterializationClaims` migration stores
 the pending library update flag and adds the claim and invalidation functions.
+Worker provisioning reapplies their Admin and Worker execution grants after a
+restore that recreated the functions with default privileges.
 Current readiness is version 107.
 
 Fingerprint input writes use read committed transactions. Their triggers take

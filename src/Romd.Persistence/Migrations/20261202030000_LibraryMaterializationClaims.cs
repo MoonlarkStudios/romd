@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore.Migrations;
+using Romd.Persistence.Libraries;
 
 namespace Romd.Persistence.Migrations;
 
@@ -93,22 +94,9 @@ public partial class LibraryMaterializationClaims : Migration
                 RETURN QUERY SELECT revision, false;
             END
             $function$;
-
-            REVOKE ALL ON FUNCTION romd.mark_platform_library_materialization_changed(integer, boolean, bigint),
-                romd.claim_library_materialization_revision(integer) FROM PUBLIC;
-            DO $grants$
-            DECLARE runtime text;
-            BEGIN
-                FOREACH runtime IN ARRAY ARRAY['romd_admin', 'romd_worker'] LOOP
-                    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = runtime) THEN
-                        EXECUTE format('GRANT EXECUTE ON FUNCTION
-                            romd.mark_platform_library_materialization_changed(integer, boolean, bigint),
-                            romd.claim_library_materialization_revision(integer) TO %I', runtime);
-                    END IF;
-                END LOOP;
-            END
-            $grants$;
             """);
+
+        migrationBuilder.Sql(LibraryMaterializationPrivileges.ApplySql);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)

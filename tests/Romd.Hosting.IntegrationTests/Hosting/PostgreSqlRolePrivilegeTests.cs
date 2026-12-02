@@ -73,6 +73,38 @@ public sealed class PostgreSqlRolePrivilegeTests
         await AssertLibraryClaimsAreManagementOnlyAsync(postgres);
     }
 
+    [Fact]
+    public async Task LibraryClaims_ProvisioningCurrentRestore_ReappliesManagementPrivileges()
+    {
+        await using var postgres = await RomdPostgreSqlContainer.StartWithRomdRolesAsync();
+        await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
+        await using var schema = RuntimeContext(postgres.ProvisionerConnectionString);
+        var history = (await schema.Database.GetAppliedMigrationsAsync()).ToArray();
+        (await schema.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
+
+        // A supported restore skips object ACLs, so functions get PostgreSQL's default PUBLIC EXECUTE.
+        const string functions = """
+            romd.mark_platform_library_materialization_changed(integer, boolean, bigint),
+            romd.claim_library_materialization_revision(integer)
+            """;
+        await ExecuteAsync(postgres.ProvisionerConnectionString, $"""
+            REVOKE ALL ON FUNCTION {functions} FROM romd_admin, romd_worker;
+            GRANT EXECUTE ON FUNCTION {functions} TO PUBLIC;
+            """);
+        const string consumerGrants = """
+            SELECT has_function_privilege('romd.mark_platform_library_materialization_changed(integer, boolean, bigint)', 'EXECUTE')
+              OR has_function_privilege('romd.claim_library_materialization_revision(integer)', 'EXECUTE')
+            """;
+        Convert.ToBoolean(await ScalarAsync(postgres.ConsumerConnectionString, consumerGrants)).ShouldBeTrue();
+
+        await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
+
+        (await schema.Database.GetAppliedMigrationsAsync()).ShouldBe(history);
+        await AssertApplicationSchemaVersionReadableByEveryRuntimeRoleAsync(postgres);
+        Convert.ToBoolean(await ScalarAsync(postgres.ConsumerConnectionString, consumerGrants)).ShouldBeFalse();
+        await AssertLibraryClaimsAreManagementOnlyAsync(postgres);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
