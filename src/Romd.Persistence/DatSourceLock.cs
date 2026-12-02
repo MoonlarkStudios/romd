@@ -4,8 +4,9 @@ namespace Romd.Persistence;
 
 /// <summary>
 ///     Transaction-scoped PostgreSQL advisory lock keyed by DAT source ID. Subscription checks and applies, source
-///     lifecycle actions and source status changes try it and report busy instead of waiting. Lock order: catalog
-///     (family 146), then source, then the <see cref="CatalogTopologyFence" />, then rows. The caller-owned
+///     lifecycle actions, source status changes and pending replacement ingests try it and report busy instead of
+///     waiting. A replacement ingest holds it, not the fence, from its baseline check to its commit. Lock order:
+///     catalog (family 146), then source, then the <see cref="CatalogTopologyFence" />, then rows. The caller-owned
 ///     transaction releases it.
 /// </summary>
 public static class DatSourceLock

@@ -1,4 +1,5 @@
 using ErrorOr;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -171,7 +172,7 @@ public sealed class SetSourceStatusCommandHandlerTests
     }
 
     [Fact]
-    public async Task HandleAsync_StatusChanged_TakesTheSourceLockBeforeTheFence()
+    public async Task HandleAsync_StatusChanged_LocksSourceFenceAndAffectedTitlesBeforeRefreshingPayload()
     {
         SetupExistingDat(currentStatus: CatalogSourceStatus.Active);
 
@@ -181,7 +182,27 @@ public sealed class SetSourceStatusCommandHandlerTests
         {
             _ = _sourceLocks.TryLockSourceAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
             _ = _datRepository.AcquireMutationWriteLockAsync(DatId, Arg.Any<CancellationToken>());
+            _ = _sourceLocks.LockAffectedTitlesAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+            _ = _catalogProjection.RefreshCatalogSourcePayloadAsync(CatalogSourceId, Arg.Any<CancellationToken>());
         });
+    }
+
+    [Fact]
+    public async Task HandleAsync_LinkedTitleDataContended_ReturnsBusyBeforeWrites()
+    {
+        SetupExistingDat(currentStatus: CatalogSourceStatus.Disabled);
+        var contention = new TimeoutException("linked row is held");
+        _sourceLocks.LockAffectedTitlesAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).ThrowsAsync(contention);
+        _unitOfWork.ConflictOf(contention).Returns(TransactionConflict.LockTimeout);
+
+        var result = await CreateHandler().HandleAsync(Command(CatalogSourceStatus.Active));
+
+        result.FirstError.Code.ShouldBe("SourceLifecycle.Busy");
+        result.FirstError.Description.ShouldContain("catalog data");
+        await _catalogProjection.DidNotReceiveWithAnyArgs().RefreshCatalogSourcePayloadAsync(default);
+        await _sourceLifecycle.DidNotReceiveWithAnyArgs().SetStatusAsync(default, default);
+        await _outbox.DidNotReceive().EnqueueAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _transaction.DidNotReceive().CommitAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -202,6 +223,51 @@ public sealed class SetSourceStatusCommandHandlerTests
     }
 
     [Fact]
+    public async Task HandleAsync_SourceRemovedBeforeTheLocks_ReturnsSourceNotFoundWithoutAStatusWrite()
+    {
+        SetupExistingDat(currentStatus: CatalogSourceStatus.Active);
+        _sourceLifecycle.GetStatusAsync(CatalogSourceId, Arg.Any<CancellationToken>())
+            .Returns(CatalogSourceStatus.Active, (CatalogSourceStatus?)null);
+
+        var result = await CreateHandler().HandleAsync(Command(CatalogSourceStatus.Disabled));
+
+        result.IsError.ShouldBeTrue();
+        result.FirstError.Code.ShouldBe("Catalog.SourceNotFound");
+        await _sourceLifecycle.DidNotReceiveWithAnyArgs().SetStatusAsync(default, default);
+        await _outbox.DidNotReceive().EnqueueAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _transaction.DidNotReceive().CommitAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task HandleAsync_StatusAppliedBeforeTheLocks_ReportsUnchangedWithoutAStatusWrite()
+    {
+        SetupExistingDat(currentStatus: CatalogSourceStatus.Active);
+        _sourceLifecycle.GetStatusAsync(CatalogSourceId, Arg.Any<CancellationToken>())
+            .Returns(CatalogSourceStatus.Active, CatalogSourceStatus.Disabled);
+
+        var result = await CreateHandler().HandleAsync(Command(CatalogSourceStatus.Disabled));
+
+        result.IsError.ShouldBeFalse();
+        result.Value.Changed.ShouldBeFalse();
+        await _sourceLifecycle.DidNotReceiveWithAnyArgs().SetStatusAsync(default, default);
+        await _outbox.DidNotReceive().EnqueueAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task HandleAsync_StatusChangedBeforeTheLocks_LogsTheStatusReadUnderThem()
+    {
+        SetupExistingDat(currentStatus: CatalogSourceStatus.Active);
+        _sourceLifecycle.GetStatusAsync(CatalogSourceId, Arg.Any<CancellationToken>())
+            .Returns(CatalogSourceStatus.Active, CatalogSourceStatus.Discontinued);
+        var logger = new RecordingLogger();
+
+        var result = await CreateHandler(logger).HandleAsync(Command(CatalogSourceStatus.Disabled));
+
+        result.Value.Changed.ShouldBeTrue();
+        logger.Messages.ShouldContain(message => message.Contains("status Discontinued -> Disabled"));
+    }
+
+    [Fact]
     public async Task HandleAsync_StatusWriteThrows_ReturnsDatabaseFailedWithoutCommit()
     {
         SetupExistingDat(currentStatus: CatalogSourceStatus.Active);
@@ -216,6 +282,19 @@ public sealed class SetSourceStatusCommandHandlerTests
         await _transaction.DidNotReceive().CommitAsync(Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task HandleAsync_SourceDeletedAfterDatRead_ReportsMissingBeforeOpeningTransaction()
+    {
+        SetupExistingDat(currentStatus: CatalogSourceStatus.Active);
+        _datRepository.FindCatalogSourceIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns((int?)null);
+
+        var result = await CreateHandler().HandleAsync(Command(CatalogSourceStatus.Disabled));
+
+        result.FirstError.Type.ShouldBe(ErrorType.NotFound);
+        await _sourceLifecycle.DidNotReceiveWithAnyArgs().GetStatusAsync(default, default);
+        await _unitOfWork.DidNotReceiveWithAnyArgs().BeginTransactionAsync(default);
+    }
+
     private static SetSourceStatusCommand Command(CatalogSourceStatus status) =>
         SetSourceStatusCommand.Create(DatId, status.ToString()).Value;
 
@@ -223,7 +302,7 @@ public sealed class SetSourceStatusCommandHandlerTests
     {
         var datFile = DatFile.CreateNew("PSX", "PSX DAT", DatType.NoIntro, "psx.dat", fileId: 1, now: DateTimeOffset.UnixEpoch);
         _datRepository.GetByIdAsync(DatId, Arg.Any<CancellationToken>()).Returns(datFile);
-        _datRepository.GetCatalogSourceIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+        _datRepository.FindCatalogSourceIdAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(CatalogSourceId);
         _sourceLifecycle.GetStatusAsync(CatalogSourceId, Arg.Any<CancellationToken>())
             .Returns(currentStatus);
@@ -231,7 +310,7 @@ public sealed class SetSourceStatusCommandHandlerTests
         _sourceLocks.TryLockSourceAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
     }
 
-    private SetSourceStatusCommandHandler CreateHandler() =>
+    private SetSourceStatusCommandHandler CreateHandler(ILogger<SetSourceStatusCommandHandler>? logger = null) =>
         new(
             _datRepository,
             _sourceLifecycle,
@@ -240,5 +319,17 @@ public sealed class SetSourceStatusCommandHandlerTests
             _libraryRepository,
             _outbox,
             _unitOfWork,
-            NullLogger<SetSourceStatusCommandHandler>.Instance);
+            logger ?? NullLogger<SetSourceStatusCommandHandler>.Instance);
+
+    private sealed class RecordingLogger : ILogger<SetSourceStatusCommandHandler>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
+    }
 }

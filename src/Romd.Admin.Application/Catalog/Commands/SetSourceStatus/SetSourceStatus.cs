@@ -103,7 +103,10 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
                 return CatalogErrors.DatNotFound();
             }
 
-            int catalogSourceId = await _datRepository.GetCatalogSourceIdAsync(existing.DatSourceId, ct);
+            if (await _datRepository.FindCatalogSourceIdAsync(existing.DatSourceId, ct) is not int catalogSourceId)
+            {
+                return CatalogErrors.SourceNotFound();
+            }
 
             var current = await _sourceLifecycle.GetStatusAsync(catalogSourceId, ct);
             if (current is null)
@@ -122,10 +125,25 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
                 // A check, import or lifecycle action owns the source: refuse instead of queueing on the fence.
                 if (!await _sourceLocks.TryLockSourceAsync(existing.DatSourceId, token))
                 {
-                    return DatSourceLifecycleIntent.Busy();
+                    return DatSourceLifecycleIntent.StatusChangeBusy();
                 }
 
                 await _datRepository.AcquireMutationWriteLockAsync(command.DatId, token);
+                // A delete or status change that committed since the reads above is visible now.
+                var locked = await _sourceLifecycle.GetStatusAsync(catalogSourceId, token);
+                if (locked is null)
+                {
+                    return CatalogErrors.SourceNotFound();
+                }
+
+                if (locked == command.Status)
+                {
+                    return new SourceStatusResult(command.Status, Changed: false);
+                }
+
+                // Other sources linked to these titles also contribute to the payload rollup.
+                await _sourceLocks.LockAffectedTitlesAsync(existing.DatSourceId, token);
+                current = locked;
                 await _catalogProjection.RefreshCatalogSourcePayloadAsync(catalogSourceId, token);
                 await _sourceLifecycle.PreserveOwnedTitleIdentitiesAsync(catalogSourceId, token);
                 await _sourceLifecycle.SetStatusAsync(catalogSourceId, command.Status, token);
@@ -143,7 +161,7 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
 
                 return new SourceStatusResult(command.Status, Changed: true);
             }, _logger, ct);
-            if (result.IsError)
+            if (result.IsError || !result.Value.Changed)
             {
                 return result;
             }
@@ -153,6 +171,10 @@ public sealed class SetSourceStatusCommandHandler : ICommandHandler<SetSourceSta
                 catalogSourceId, current, command.Status, platformCount);
 
             return result;
+        }
+        catch (Exception error) when (_unitOfWork.ConflictOf(error) is TransactionConflict.LockTimeout)
+        {
+            return DatSourceLifecycleIntent.StatusChangeBusy();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

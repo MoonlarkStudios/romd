@@ -36,7 +36,7 @@ public sealed partial class MergeTitlesCommandHandlerTests
         using var request = new CancellationTokenSource();
         var target = NewTitle(202, 7, "Target");
         var (handler, merge, titles) = CreateHandler(NewTitle(101, 7, "Source"), target);
-        merge.ApplyMergeStagedAsync(target, Arg.Any<Title>(), request.Token).Returns(Task.FromException(ReadConflict()));
+        merge.TryApplyMergeStagedAsync(target, Arg.Any<Title>(), null, request.Token).Returns(Task.FromException<bool>(ReadConflict()));
         int reads = 0;
         titles.GetAggregateAsync(202, request.Token).Returns(_ =>
         {

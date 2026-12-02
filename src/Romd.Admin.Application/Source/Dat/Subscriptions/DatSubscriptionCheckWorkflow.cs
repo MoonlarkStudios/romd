@@ -147,10 +147,13 @@ internal sealed class DatSubscriptionCheckWorkflow(IDatSubscriptionCheckReader r
         }
         if (active is not null)
         {
-            if (active.PlatformId != platform.Id || active.Name != catalog.Name || !await reader.IsSourceEnabledAsync(active.DatSourceId, ct))
+            if (active.PlatformId != platform.Id || active.Name != catalog.Name)
                 return DatSubscriptionCheckOutcome.Reject(DatEnrollmentErrors.Unavailable());
             if (!await store.TryLockSourceStagedAsync(active.DatSourceId, ct))
                 return DatSubscriptionCheckOutcome.Reject(DatEnrollmentErrors.Busy());
+            // A status change holds the source lock to its commit, so read the status under it.
+            if (!await reader.IsSourceEnabledAsync(active.DatSourceId, ct))
+                return DatSubscriptionCheckOutcome.Reject(DatEnrollmentErrors.Unavailable());
             var bound = await reader.ReadBySourceAsync(active.DatSourceId, ct);
             if (bound is not null)
             {

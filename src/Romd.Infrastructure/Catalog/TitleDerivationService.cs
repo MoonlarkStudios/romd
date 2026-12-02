@@ -5,6 +5,7 @@ using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Titles.Matching;
 using Romd.Persistence;
+using Romd.Persistence.Catalog;
 using Romd.Persistence.Entities;
 
 namespace Romd.Infrastructure.Catalog;
@@ -245,13 +246,12 @@ public sealed class TitleDerivationService(
                           && !conflictedKeys.Contains(key))
             .Select(key => entryIdByKey[key])
             .Where(linkedTitleByEntryId.ContainsKey)
-            .ToList();
+            .ToArray();
 
-        if (biosLinkedEntryIds.Count > 0)
+        Dictionary<int, int>? unlinkedTitlesByEntryId = null;
+        if (biosLinkedEntryIds.Length > 0)
         {
-            await context.TitleSourceLinks
-                .Where(l => biosLinkedEntryIds.Contains(l.SourceEntryId))
-                .ExecuteDeleteAsync(cancellationToken);
+            unlinkedTitlesByEntryId = await TitleSourceUnlink.ForBiosAsync(context, biosLinkedEntryIds, cancellationToken);
 
             foreach (int entryId in biosLinkedEntryIds)
             {
@@ -359,7 +359,14 @@ public sealed class TitleDerivationService(
                            && derived.TitleWasCreated
                            && firstIndexByKey[claim.EntryKey] == i;
 
-            assignments.Add(new ClaimAssignment(claim.EntryKey, entryId, titleId, created));
+            int? unlinkedTitleId = unlinkedTitlesByEntryId is not null && firstIndexByKey[claim.EntryKey] == i &&
+                unlinkedTitlesByEntryId.TryGetValue(entryId, out int removedTitleId)
+                ? removedTitleId
+                : null;
+            assignments.Add(new ClaimAssignment(claim.EntryKey, entryId, titleId, created)
+            {
+                UnlinkedTitleId = unlinkedTitleId
+            });
         }
 
         return assignments;

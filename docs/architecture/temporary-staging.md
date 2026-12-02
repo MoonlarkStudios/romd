@@ -246,8 +246,12 @@ source has the same size, modification time, device, inode and change time.
 The worker writes a durable `Unchanged` manifest
 entry, reserves its paths against extraction, then journals its deduplicated
 outcomes under the upload execution fence while holding key-share locks on
-the referenced ROMs. It restages from the originals if any required ROM or
-admission proof is unavailable before the outcome commit. A redelivery before
+the referenced ROMs. Archive reuse requires extraction targets that stay the
+same whether other archives are skipped or extracted. When archive names could
+compete for a directory, the worker uses normal extraction order. Each skipped
+member keeps its physical byte count from the previous import's job history.
+Missing or conflicting byte counts trigger ordinary extraction, as do missing
+ROMs and unavailable admission proof. A redelivery before
 the Copying phase checkpoint verifies the outcomes against the existing
 manifest before reusing it. A skipped member still has a same-job journal
 key, so a CUE read during the same import can resolve a skipped BIN.

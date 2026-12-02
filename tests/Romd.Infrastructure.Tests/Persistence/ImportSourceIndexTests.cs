@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql;
 using Romd.Admin.Application.Ingestion.Import;
+using Romd.Domain.Jobs;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Repositories;
@@ -55,6 +56,38 @@ public sealed class ImportSourceIndexTests(ITestOutputHelper output) : IAsyncLif
         var pack = await db.Set<ImportSourceEntryEntity>().SingleAsync(entry => entry.RelativePath == "imports/pack.zip");
         pack.MemberCount.ShouldBe(3);
         pack.PathKey.ShouldBe(ImportSourcePathKey.Of("/imports/pack.zip").Value);
+    }
+
+    [Fact]
+    public async Task ReadArchiveOutcomeSizesStagedAsync_UsesUnambiguousPhysicalEvidenceAndLiteralMemberSuffixes()
+    {
+        await using var db = _database.CreateContext();
+        await SeedRomsAsync(db, 1);
+        var job = UploadJob.Create("sizes.zip", DateTimeOffset.UtcNow);
+        db.Add(UploadJobEntity.FromDomain(job));
+        await db.SaveChangesAsync();
+
+        JobItemEntity Outcome(string root, string member, int size, JobItemReason? reason = null) =>
+            JobItemEntity.FromDomain(JobItem.ForRom(job.Id, Path.Combine(root, member.Replace('/', Path.DirectorySeparatorChar)),
+                size, RomIngestOutcome.Deduplicated, 1, [], null, null, DateTimeOffset.UtcNow, reason: reason).WithUploadIdentity());
+        db.JobItems.AddRange(
+            Outcome("first", "sub/a%_.bin", 42),
+            Outcome("second", "sub/a%_.bin", 42),
+            Outcome("third", "sub/aZZ.bin", 77),
+            Outcome("fourth", "notsub/a%_.bin", 88),
+            Outcome("first", "ambiguous.bin", 42),
+            Outcome("second", "ambiguous.bin", 43),
+            Outcome("first", "cache-only.bin", 43, JobItemReason.UnchangedSource));
+        await db.SaveChangesAsync();
+
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var expected = new ImportSourceArchiveOutcome(job.Id, 1, "sub/a%_.bin");
+        var results = await new ImportSourceIndex(db).ReadArchiveOutcomeSizesStagedAsync(
+            [expected, new(job.Id, 1, "ambiguous.bin"), new(job.Id, 1, "cache-only.bin"),
+            new(job.Id, 1, "missing.bin"), new(SecondJob, 1, expected.MemberPath)], default);
+
+        results.ShouldHaveSingleItem().ShouldBe(new KeyValuePair<ImportSourceArchiveOutcome, long>(expected, 42L));
+        (await db.RomFiles.SingleAsync(rom => rom.Id == 1)).ContentSize.ShouldBe(1);
     }
 
     [Theory]

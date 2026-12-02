@@ -429,7 +429,8 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             new SourceLifecycleStore(database.Context), clock: TimeProvider.System);
     }
 
-    private static MergeTitlesCommandHandler NewMergeHandler(TestDatabase database, IUnitOfWork unitOfWork)
+    private static MergeTitlesCommandHandler NewMergeHandler(
+        TestDatabase database, IUnitOfWork unitOfWork, ICatalogProjectionService? projection = null)
     {
         var repository = new DatRepository(database.Context, TimeProvider.System);
         return new MergeTitlesCommandHandler(new Romd.Persistence.ReferenceData.ReferenceCatalogService(database.Context, Romd.PostgreSql.TestSupport.TestReferenceBlobs.For(database.Context)),
@@ -441,7 +442,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             unitOfWork,
             Substitute.For<IRematerializationScheduler>(),
             new LibraryRepository(database.Context),
-            new RebuildSuppressingCatalogProjection(RealProjection(database)),
+            projection ?? new RebuildSuppressingCatalogProjection(RealProjection(database)),
             Options.Create(new EnrichmentOptions()),
             NullLogger<MergeTitlesCommandHandler>.Instance, clock: TimeProvider.System);
     }

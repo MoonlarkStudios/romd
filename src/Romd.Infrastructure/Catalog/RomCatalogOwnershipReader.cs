@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Romd.Admin.Application.Catalog;
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Hashing;
 using Romd.Persistence.Queries;
 using Romd.Persistence;
@@ -9,6 +10,7 @@ namespace Romd.Infrastructure.Catalog;
 
 public sealed class RomCatalogOwnershipReader(RomdDbContext context) :
     IRomCatalogMatchReader,
+    IImportSourceCatalogMatchReader,
     IRomOwnershipImpactReader,
     IRomPayloadAssertionImpactReader
 {
@@ -25,7 +27,8 @@ public sealed class RomCatalogOwnershipReader(RomdDbContext context) :
         return new RomCatalogMatch(titleIds, titlePlatformIds, biosPlatformIds);
     }
 
-    public async Task<IReadOnlySet<Sha1>> ReadIdentifiedAsync(IReadOnlyCollection<Sha1> hashes, CancellationToken ct)
+    async Task<IReadOnlySet<Sha1>> IImportSourceCatalogMatchReader.ReadIdentifiedAsync(
+        IReadOnlyCollection<Sha1> hashes, CancellationToken ct)
     {
         var identified = new HashSet<Sha1>();
         foreach (var batch in hashes.Distinct().Select(hash => (Sha1?)hash).Chunk(500))

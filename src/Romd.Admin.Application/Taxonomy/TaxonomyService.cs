@@ -41,10 +41,8 @@ public sealed class TaxonomyService<TEntity> where TEntity : class, ITaxonomyEnt
             return identities.Errors;
         var (sourceId, targetId) = identities.Value;
 
-        // A catalog rebuild deletes a platform's release links, then links its releases again, so a merge can wait for
-        // a deleted link while the rebuild's new link waits for the merge's source. The merge runs again when it is
-        // the deadlock's victim; the retry waits for the rebuild instead. A lock wait that timed out is not retried: the
-        // transaction it waited for still runs.
+        // Retry a deadlock only after PostgreSQL rolls back the victim's transaction. A lock wait that timed out
+        // leaves the blocking transaction running, so return a conflict to the caller.
         for (int attempt = 1; ; attempt++)
         {
             try
@@ -66,6 +64,7 @@ public sealed class TaxonomyService<TEntity> where TEntity : class, ITaxonomyEnt
     {
         return await _unitOfWork.ExecuteInTransactionAsync<Deleted>(async token =>
         {
+            await _repository.AcquireMergeFenceAsync(token);
             await _repository.LimitLockWaitsAsync(LockTimeout, token);
             // Lock both rows, then re-check them: a concurrent merge may have removed either since they were resolved. The
             // source is deleted, so it waits for every transaction referencing it; the target must stay, and merges into

@@ -93,8 +93,9 @@ public sealed class DeleteDatCommandHandler : ICommandHandler<DeleteDatCommand, 
             await _unitOfWork.ExecuteInTransactionAsync<Deleted>(async token =>
             {
                 // Acquire the catalog-topology fence before reading the source's affected title
-                // set. A concurrent derivation/move cannot add a link between this snapshot and the
-                // cascade that consumes it.
+                // set. A concurrent merge, activation or rebuild cannot change it between this
+                // snapshot and the cascade that consumes it. Ingest derivation and game moves do
+                // not take the fence.
                 await _repository.AcquireMutationWriteLockAsync(command.DatId, token);
                 // Titles backed through this source immediately before deletion are the exact
                 // orphan/rollup candidates. Cascade deletes rows, not policy, so the same set must

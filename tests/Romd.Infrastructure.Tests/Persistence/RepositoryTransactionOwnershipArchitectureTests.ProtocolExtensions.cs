@@ -30,7 +30,7 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
             Site("src/Romd.Persistence/Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "BeginTransactionAsync")),
         Boundary(TransactionBoundaryKind.WorkerProtocol,
             "Copy-mode skipping journals retained ROM outcomes while holding their row locks and the upload execution fence in one transaction.",
-            Site("src/Romd.Infrastructure/Jobs/Executors/ImportSourceSkips.cs", "ImportSourceSkips", "TryCommitAsync", "BeginTransactionAsync"))
+            Site("src/Romd.Infrastructure/Jobs/Executors/ImportSourceSkips.cs", "ImportSourceSkips", "TryRecordUnchangedOutcomesAsync", "BeginTransactionAsync"))
     ];
 
     [Fact]

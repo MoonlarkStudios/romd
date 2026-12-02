@@ -779,6 +779,7 @@ public static class DependencyInjection
     public static IServiceCollection AddRomdJobExecution(this IServiceCollection services)
     {
         services.AddScoped<IImportSourceIndex, ImportSourceIndex>();
+        services.AddScoped<IImportSourceCatalogMatchReader>(sp => sp.GetRequiredService<RomCatalogOwnershipReader>());
         services.AddScoped<Source.OriginalDiscDescriptorReuse>();
         services.AddScoped<Import.ImportSourceCleanup>();
         services.AddScoped<Import.PathImportStaging>();

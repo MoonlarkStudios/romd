@@ -16,14 +16,16 @@ public sealed class ImportSourceSkipsTests : IDisposable
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TryRecoverAsync_CopyingWithAStagedCachePlan_ReusesItOnlyAfterOutcomesCommit(bool committed)
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task TryRecoverAsync_CopyingWithAStagedCachePlan_ReusesItOnlyAfterOutcomesCommit(bool committed, bool hasArchiveProof)
     {
         string source = Path.Combine(_directory, "originals");
         string workspace = Path.Combine(_directory, "workspace");
         var job = UploadJob.Create("source/", DateTimeOffset.UnixEpoch);
         job.SetImportSource(source, move: false);
+        var previous = hasArchiveProof ? Guid.NewGuid() : (Guid?)null;
         var issue = new JobError("missing.rom", "A source could not be read.", DateTimeOffset.UnixEpoch);
         var manifest = new ImportManifest(ImportManifest.CurrentVersion, _directory, "originals", false,
         [
@@ -31,7 +33,8 @@ public sealed class ImportSourceSkipsTests : IDisposable
             {
                 Kind = ImportManifestEntryKind.Unchanged,
                 ArchiveRoot = "game.extracted",
-                UnchangedMembers = [new("game.rom", 12)]
+                UnchangedMembers = [new("game.rom", 12)],
+                UnchangedArchiveJobId = previous
             }
         ])
         {
@@ -52,7 +55,9 @@ public sealed class ImportSourceSkipsTests : IDisposable
         if (committed)
         {
             recovered.ShouldNotBeNull().Issues.ShouldBe([issue]);
-            ImportSourceSkips.Members(recovered.Manifest).ShouldHaveSingleItem().RomId.ShouldBe(12);
+            var member = ImportSourceSkips.Members(recovered.Manifest).ShouldHaveSingleItem();
+            member.RomId.ShouldBe(12);
+            (member.ArchiveOutcome?.JobId).ShouldBe(previous);
         }
         else
             recovered.ShouldBeNull();

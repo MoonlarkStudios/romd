@@ -46,6 +46,10 @@ public sealed record ImportManifestEntry(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ImportSourceMember>? UnchangedMembers { get; init; }
 
+    /// <summary>The prior import whose outcomes measured these skipped archive members.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? UnchangedArchiveJobId { get; init; }
+
     /// <summary>
     ///     Where ingestion reads this entry. A version 2 entry has no kind and deserializes as
     ///     <see cref="ImportManifestEntryKind.Workspace" />, the copy every version 2 import made.

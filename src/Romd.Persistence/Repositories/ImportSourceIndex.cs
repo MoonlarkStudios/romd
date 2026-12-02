@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Hashing;
+using Romd.Domain.Jobs;
 
 namespace Romd.Persistence.Repositories;
 
@@ -85,17 +86,54 @@ public sealed class ImportSourceIndex(RomdDbContext db) : IImportSourceIndex
         if (db.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Import outcome ROMs require the caller's transaction.");
         var rows = await db.Database.SqlQuery<LockedRomRow>($"""
-            SELECT "Id", "Sha1", "ContentSize" FROM romd."Roms"
+            SELECT "Id", "Sha1" FROM romd."Roms"
             WHERE "Id" = ANY({romIds})
             ORDER BY "Id" FOR KEY SHARE SKIP LOCKED
             """).ToListAsync(ct);
-        return rows.Select(row => new ImportSourceRom(row.Id, Sha1.FromBytes(row.Sha1), row.ContentSize)).ToArray();
+        return rows.Select(row => new ImportSourceRom(row.Id, Sha1.FromBytes(row.Sha1))).ToArray();
     }
+
+    public async Task<IReadOnlyDictionary<ImportSourceArchiveOutcome, long>> ReadArchiveOutcomeSizesStagedAsync(
+        IReadOnlyCollection<ImportSourceArchiveOutcome> members, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Archive member outcome evidence requires the caller's transaction.");
+
+        var measured = new Dictionary<ImportSourceArchiveOutcome, long>();
+        foreach (var batch in members.Distinct().Chunk(BatchSize))
+        {
+            var jobs = batch.Select(member => member.JobId).ToArray();
+            var roms = batch.Select(member => member.RomId).ToArray();
+            var paths = batch.Select(member => member.MemberPath).ToArray();
+
+            // Historical extraction roots may differ with each import. The complete member
+            // suffix, including its separator, keys exact paths without using a wildcard pattern.
+            var rows = await db.Database.SqlQuery<ArchiveOutcomeSize>($"""
+                SELECT request.job_id AS "JobId", request.rom_id AS "RomId", request.member_path AS "MemberPath",
+                    min(item."SizeBytes") AS "SizeBytes"
+                FROM unnest({jobs}, {roms}, {paths}) AS request(job_id, rom_id, member_path)
+                JOIN romd."JobItems" item ON item."JobId" = request.job_id AND item."RomFileId" = request.rom_id
+                WHERE item."Kind" = {(int)JobItemKind.Rom}
+                    AND item."Outcome" IN ({(int)JobItemOutcome.Ingested}, {(int)JobItemOutcome.Deduplicated})
+                    AND item."Reason" IS DISTINCT FROM {(int)JobItemReason.UnchangedSource}
+                    AND right(replace(item."FileName", {Path.DirectorySeparatorChar.ToString()}, '/'),
+                        length(request.member_path) + 1) COLLATE "C" = '/' || request.member_path
+                GROUP BY request.job_id, request.rom_id, request.member_path
+                HAVING min(item."SizeBytes") >= 0 AND min(item."SizeBytes") = max(item."SizeBytes")
+                """).ToArrayAsync(ct);
+
+            foreach (var row in rows)
+                measured.Add(new(row.JobId, row.RomId, row.MemberPath), row.SizeBytes);
+        }
+        return measured;
+    }
+
+    private sealed record ArchiveOutcomeSize(Guid JobId, int RomId, string MemberPath, long SizeBytes);
 
     private sealed record MemberRow(byte[] PathKey, int MemberCount, bool TrackingApplied, Guid JobId,
         int MemberIndex, string MemberPath, int RomId);
 
-    private sealed record LockedRomRow(int Id, byte[] Sha1, long ContentSize);
+    private sealed record LockedRomRow(int Id, byte[] Sha1);
 
     public async Task RecordAsync(Guid jobId, IReadOnlyCollection<ImportSourceRecord> sources, CancellationToken ct)
     {
