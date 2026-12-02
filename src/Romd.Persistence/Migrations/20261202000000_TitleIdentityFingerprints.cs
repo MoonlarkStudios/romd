@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Romd.Persistence.MetadataProviders;
 
 namespace Romd.Persistence.Migrations;
 
@@ -399,40 +400,7 @@ public sealed class TitleIdentityFingerprints : Migration
 
         migrationBuilder.Sql(string.Join('\n', Triggers.Select(trigger => trigger.Create)));
 
-        migrationBuilder.Sql("""
-            REVOKE ALL ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
-                romd."FreshTitleIdentityFingerprints" FROM PUBLIC;
-            REVOKE EXECUTE ON FUNCTION romd.title_identity_try_lock_refresh() FROM PUBLIC;
-
-            DO $grants$
-            BEGIN
-              IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_admin') THEN
-                REVOKE ALL ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
-                  romd."FreshTitleIdentityFingerprints" FROM romd_admin;
-                GRANT SELECT ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
-                  romd."FreshTitleIdentityFingerprints" TO romd_admin;
-                GRANT INSERT ("TitleId") ON romd."TitleIdentityFingerprints" TO romd_admin;
-                GRANT INSERT ON romd."TitleIdentityFingerprintInvalidations" TO romd_admin;
-              END IF;
-              IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_consumer') THEN
-                REVOKE ALL ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
-                  romd."FreshTitleIdentityFingerprints" FROM romd_consumer;
-                GRANT SELECT ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
-                  romd."FreshTitleIdentityFingerprints" TO romd_consumer;
-              END IF;
-              IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_worker') THEN
-                REVOKE ALL ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
-                  romd."FreshTitleIdentityFingerprints" FROM romd_worker;
-                GRANT SELECT ON romd."TitleIdentityFingerprints", romd."TitleIdentityFingerprintInvalidations",
-                  romd."FreshTitleIdentityFingerprints" TO romd_worker;
-                GRANT INSERT ("TitleId"), UPDATE ("PolicyVersion", "Fingerprint", "HasDatMatches")
-                  ON romd."TitleIdentityFingerprints" TO romd_worker;
-                GRANT INSERT, DELETE ON romd."TitleIdentityFingerprintInvalidations" TO romd_worker;
-                GRANT EXECUTE ON FUNCTION romd.title_identity_try_lock_refresh() TO romd_worker;
-              END IF;
-            END
-            $grants$;
-            """);
+        migrationBuilder.Sql(TitleIdentityFingerprintPrivileges.ApplySql);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)

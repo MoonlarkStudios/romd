@@ -266,6 +266,8 @@ fingerprint row cascades. Invalidation rows left by deleted titles can be
 removed under the exclusive guard.
 Admin input triggers can create the empty cache rows and append invalidations.
 Only the worker runtime can populate the fingerprints and remove invalidations.
+Worker provisioning reapplies these grants before publishing readiness, including
+after a restore that recreated the objects with default privileges.
 The SQL resources executed by the baseline are immutable and SHA-256 pinned by
 `FreshMediaBaselineResourceTests`;
 subsequent schema changes require a new migration. `RuntimeFactGrants.sql` is
