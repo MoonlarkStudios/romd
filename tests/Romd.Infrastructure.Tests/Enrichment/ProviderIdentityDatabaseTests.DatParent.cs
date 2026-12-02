@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.MetadataProviders;
 using Romd.Domain.Catalog;
 using Romd.Domain.Hashing;
@@ -26,13 +27,54 @@ public sealed partial class ProviderIdentityDatabaseTests
         var review = (await reader.ReadAsync(1, default)).ShouldNotBeNull().Suggestion.ShouldNotBeNull();
         review.ParentTitleId.ShouldBe(2);
         review.ReleaseNames.ShouldBe(["Streets of Rage II (Japan, Europe)", "Streets of Rage 2 (USA)"]);
-        var repository = new TitleRepository(db);
-
-        await using var transaction = await db.Database.BeginTransactionAsync();
-        (await repository.ValidateDatGroupingAsync(2, 1, review.Fingerprint, default)).ShouldBeTrue();
-        (await repository.ValidateDatGroupingAsync(1, 2, review.Fingerprint, default)).ShouldBeTrue();
+        (await TryStageMergeAsync(sourceId: 2, targetId: 1)).ShouldBeTrue();
+        (await TryStageMergeAsync(sourceId: 1, targetId: 2)).ShouldBeTrue();
         await db.CatalogSources.ExecuteUpdateAsync(set => set.SetProperty(source => source.Status, "Disabled"));
-        (await repository.ValidateDatGroupingAsync(2, 1, review.Fingerprint, default)).ShouldBeFalse();
+        (await TryStageMergeAsync(sourceId: 2, targetId: 1)).ShouldBeFalse();
+
+        async Task<bool> TryStageMergeAsync(int sourceId, int targetId)
+        {
+            await using var context = _database.CreateContext();
+            var store = new TitleRepository(context);
+            var source = (await store.GetAggregateAsync(sourceId)).ShouldNotBeNull();
+            var target = (await store.GetAggregateAsync(targetId)).ShouldNotBeNull();
+            await using var transaction = await context.Database.BeginTransactionAsync();
+            var accepted = await store.TryApplyMergeStagedAsync(target, source, review.Fingerprint, default);
+            context.ChangeTracker.HasChanges().ShouldBe(accepted);
+            return accepted;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TryApplyMergeStagedAsync_DatEvidenceAndOpenTargetLinkChange_RequiresTheWriterToFinish(bool unlink)
+    {
+        await using var db = _database.CreateContext();
+        await SeedParentFamilyAsync(db, "Streets of Rage 2", "Streets of Rage II (Japan, Europe)");
+        var review = (await new DatTitleGroupingReader(db).ReadAsync(1, default)).ShouldNotBeNull().Suggestion.ShouldNotBeNull();
+        await using var writer = _database.CreateContext();
+        await using var change = await writer.Database.BeginTransactionAsync();
+        if (unlink)
+            (await writer.TitleSourceLinks.Where(link => link.SourceEntryId == 3).ExecuteDeleteAsync()).ShouldBe(1);
+        else
+        {
+            writer.SourceEntries.Add(new SourceEntryEntity { Id = 54, CatalogSourceId = 1, EntryKey = "Additional Game", Name = "Additional Game", PlatformId = 1 });
+            writer.TitleSourceLinks.Add(new TitleSourceLinkEntity { SourceEntryId = 54, TitleId = 2 });
+            await writer.SaveChangesAsync();
+        }
+
+        var repository = new TitleRepository(db);
+        var source = (await repository.GetAggregateAsync(1)).ShouldNotBeNull();
+        var target = (await repository.GetAggregateAsync(2)).ShouldNotBeNull();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var merge = await db.Database.BeginTransactionAsync(limit.Token);
+
+        var error = await Should.ThrowAsync<Exception>(() =>
+            repository.TryApplyMergeStagedAsync(target, source, review.Fingerprint, limit.Token));
+
+        PostgreSqlTransactionConflicts.Classify(error).ShouldBe(TransactionConflict.LockTimeout, error.ToString());
+        db.ChangeTracker.HasChanges().ShouldBeFalse();
     }
 
     [Theory]

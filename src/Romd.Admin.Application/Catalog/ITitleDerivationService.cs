@@ -76,4 +76,8 @@ public sealed record ClaimAssignment(
     string EntryKey,
     int SourceEntryId,
     int? TitleId,
-    bool TitleWasCreated);
+    bool TitleWasCreated)
+{
+    /// <summary>The title whose link this claim removed when it reclassified the entry as BIOS.</summary>
+    public int? UnlinkedTitleId { get; init; }
+}
