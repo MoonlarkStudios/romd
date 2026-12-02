@@ -193,6 +193,7 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "ExecuteSqlInterpolatedAsync", 4),
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "FindUnchangedAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "LockLiveRomsStagedAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/ImportSourceCdReader.cs", "ImportSourceCdReader", "LockCurrentBindingStagedAsync", "SqlQuery", 2),
         // Use prior physical outcomes for archive members without reading their payload or guessing from logical ROM size.
         Sql(Persistence + "Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "ReadArchiveOutcomeSizesStagedAsync", "SqlQuery"),
         // Read successful prior tracking outcomes in one set-based statement for a batch of historical jobs.

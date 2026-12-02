@@ -11,6 +11,25 @@ public sealed class RomCdObservationFactsTests
     private static Sha1 Short(char value) => Sha1.Parse(new string(value, 40));
     private static RomCdFileIdentity Identity(long bytes, char value) => new(bytes, Hash(value), Short(value), Md5.Parse(new string(value, 32)), Crc32.FromUInt32(0));
     private static RomPs1CdBoot Boot() => new(RomPs1CdBoot.CurrentProfile, 0, 64, 24, 864, "SLUS_123.45", 26, 4096, 0x80010000, 0x80010000, 2048);
+
+    [Theory]
+    [InlineData(RomCdTrackKind.Mode1Raw, 'c')]
+    [InlineData(RomCdTrackKind.Mode2Raw, 'd')]
+    public void LayoutFingerprint_SameBinWithDifferentCueOrTrackLayout_DoesNotReuse(RomCdTrackKind kind, char cueHash)
+    {
+        var bin = Identity(4 * 2352, 'a');
+        var member = new RomCdBinMember("disc.bin", bin, bin, [1]);
+        var original = Layout(RomCdTrackKind.Mode2Raw, 'c');
+        var changed = Layout(kind, cueHash);
+
+        Layout(RomCdTrackKind.Mode2Raw, 'c').LayoutFingerprint().ShouldBe(original.LayoutFingerprint());
+        changed.Members[0].ShouldBe(original.Members[0]);
+        changed.LayoutFingerprint().ShouldNotBe(original.LayoutFingerprint());
+
+        RomReconstructionManifest.CdTracks Layout(RomCdTrackKind trackKind, char hash) =>
+            new(4, [new(1, 0, 4, trackKind)], [member, new RomCdStoredMember("disc.cue", Identity(10, hash), RomCdStoredRole.Cue)]);
+    }
+
     private static RomRepresentationFacts Facts(string? mutation = null)
     {
         var logical = Identity(240 * 2352, 'a');

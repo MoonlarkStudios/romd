@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Ingestion.Classification;
 using Romd.Admin.Application.Ingestion.Import;
@@ -328,6 +329,98 @@ public sealed partial class UploadCapacityRecoveryTests
         outcomes.Count.ShouldBe(2);
         outcomes[0].Id.ShouldBe(JobItem.UploadIdentity(job.Id, JobItemKind.Rom, "a.rom"));
         outcomes[0].Reason.ShouldBe(JobItemReason.UnchangedSource);
+    }
+
+    [Fact]
+    public async Task BusyCdSourceProof_DefersCompletionAndReplaysItsDurableReceiptWithoutIngest()
+    {
+        var job = await SeedAsync();
+        const string name = "disc.chd";
+        string root = Directory.CreateDirectory(Path.Combine(_root, "originals")).FullName;
+        string source = Path.Combine(root, name);
+        File.Move(Path.Combine(Workspace(job), "a.rom"), source);
+        File.Delete(Path.Combine(Workspace(job), "z.rom"));
+        _clock.SetUtcNow(TimeProvider.System.GetUtcNow() + SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromSeconds(1));
+        var identity = PathImportFiles.ReadCacheIdentity(source, _clock);
+        if (new DriveInfo(root).DriveFormat is "apfs" or "ext4")
+            identity.ShouldNotBeNull();
+        if (identity is null)
+            return;
+
+        var entry = new ImportManifestEntry(name, name, identity.SizeBytes, identity.LastWriteTimeUtc)
+        {
+            Kind = ImportManifestEntryKind.Source,
+            Identity = identity,
+            StableSourceIdentity = true,
+            Classification = FileType.Rom
+        };
+        var manifest = new ImportManifest(ImportManifest.CurrentVersion, root, ".", false, [entry]);
+        await ImportManifest.WriteCheckpointAsync(ImportManifest.PathFor(_root, job.Id), manifest, default);
+        job.SetImportSource(root, move: false);
+        CompleteWorkerCopy(job);
+        job.BeginClassification();
+        job.SetDiscoveredFiles(dats: 0, roms: 1);
+        job.BeginDatIngestion();
+        job.BeginRomIngestion();
+        var item = JobItem.ForRom(job.Id, name, identity.SizeBytes, RomIngestOutcome.Ingested,
+            null, [1], null, null, _clock.GetUtcNow()).WithUploadIdentity();
+        await using (var db = _database.CreateContext())
+        {
+            await new UploadJobRepository(db, _clock).CommitCheckpointAsync(db, job);
+            db.JobItems.Add(JobItemEntity.FromDomain(item));
+            await db.SaveChangesAsync();
+        }
+
+        var proof = new ImportSourceCdProof(new(1, 1, "release", "cue", "disc.cue", 1, "sha1", "md5", "crc32"),
+            1, ["fixture"], ["track.bin"], "layout");
+        var fingerprint = entry.SourceFingerprint().ShouldNotBeNull();
+        var receipts = Substitute.For<IImportSourceCdReader>();
+        receipts.ReadReceiptsAsync(job.Id, Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyDictionary<Guid, ImportSourceCdReceipt>)new Dictionary<Guid, ImportSourceCdReceipt>
+            {
+                [item.Id] = new(fingerprint.Witness(source), new(proof, [new("track.bin", 12)]))
+            });
+        var index = Substitute.For<IImportSourceIndex>();
+        var recorded = new List<ImportSourceRecord>();
+        index.RecordAsync(job.Id, Arg.Any<IReadOnlyCollection<ImportSourceRecord>>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            recorded.Add(call.Arg<IReadOnlyCollection<ImportSourceRecord>>().ShouldHaveSingleItem());
+            return recorded.Count == 1 ? ImportSourceRecordingResult.CdProofBusy : ImportSourceRecordingResult.Finished;
+        });
+        var descriptorIntake = Substitute.For<IOriginalDiscDescriptorIntake>();
+        void RegisterProof(IServiceCollection services) => services.AddSingleton(index).AddSingleton(receipts).AddSingleton(descriptorIntake);
+
+        await using (var initial = Host(configure: RegisterProof))
+            await Runner(initial).RunAsync(job.Id, "cd-proof-busy", default);
+
+        recorded.Count.ShouldBe(1);
+        await descriptorIntake.DidNotReceive().ReconcileAsync(job.Id, Arg.Any<CancellationToken>());
+        File.Exists(ImportManifest.PathFor(_root, job.Id)).ShouldBeTrue();
+        await using (var deferred = _database.CreateContext())
+        {
+            var row = await deferred.Set<UploadJobEntity>().SingleAsync();
+            row.Phase.ShouldBe("IngestingRoms");
+            row.RomsProcessed.ShouldBe(1);
+            row.LastDeferralError.ShouldBe("The CD source proof is waiting for its current catalog binding.");
+            _clock.SetUtcNow(row.NextAttemptAtUtc.ShouldNotBeNull());
+        }
+
+        await using (var retry = Host(configure: RegisterProof))
+            await Runner(retry).RunAsync(job.Id, "cd-proof-redelivery", default);
+
+        recorded.Count.ShouldBe(2);
+        foreach (var record in recorded)
+        {
+            record.AbsolutePath.ShouldBe(source);
+            record.Fingerprint.ShouldBe(fingerprint);
+            record.CdProof.ShouldBe(proof);
+            record.Members.ShouldBe([new ImportSourceMember("track.bin", 12)]);
+        }
+        await descriptorIntake.Received(1).ReconcileAsync(job.Id, Arg.Any<CancellationToken>());
+        _handler.ReceivedCalls().ShouldBeEmpty();
+        await using var final = _database.CreateContext();
+        (await final.Set<UploadJobEntity>().SingleAsync()).Phase.ShouldBe("Completed");
+        (await final.JobItems.SingleAsync()).Id.ShouldBe(item.Id);
     }
 
     private sealed class RewriteSourceAfterReceiptFlush(Action rewrite) : SaveChangesInterceptor

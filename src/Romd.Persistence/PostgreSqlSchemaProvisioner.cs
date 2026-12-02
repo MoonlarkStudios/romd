@@ -177,11 +177,11 @@ public sealed class PostgreSqlSchemaProvisioner(
         BEGIN
             IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_admin') THEN
                 REVOKE ALL PRIVILEGES ON {{PostgreSqlConfiguration.SchemaName}}."ImportSourceEntries",
-                    {{PostgreSqlConfiguration.SchemaName}}."ImportSourceEntryRoms" FROM romd_admin;
+                    {{PostgreSqlConfiguration.SchemaName}}."ImportSourceEntryRoms", {{PostgreSqlConfiguration.SchemaName}}."ImportSourceCdReceipts" FROM romd_admin;
             END IF;
             IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_consumer') THEN
                 REVOKE ALL PRIVILEGES ON {{PostgreSqlConfiguration.SchemaName}}."ImportSourceEntries",
-                    {{PostgreSqlConfiguration.SchemaName}}."ImportSourceEntryRoms" FROM romd_consumer;
+                    {{PostgreSqlConfiguration.SchemaName}}."ImportSourceEntryRoms", {{PostgreSqlConfiguration.SchemaName}}."ImportSourceCdReceipts" FROM romd_consumer;
             END IF;
         END
         $import_source_index$;

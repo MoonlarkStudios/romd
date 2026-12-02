@@ -1,3 +1,7 @@
+using Romd.Admin.Application.Ingestion.Import;
+using Romd.Admin.Application.Ingestion.Jobs;
+using Romd.Domain.Hashing;
+
 namespace Romd.Infrastructure.Import;
 
 /// <summary>
@@ -5,8 +9,9 @@ namespace Romd.Infrastructure.Import;
 ///     entry) against the identity staging recorded for it. A mismatch throws
 ///     <see cref="InvalidDataException" /> so the item fails before any bytes are published.
 /// </summary>
-public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Staged)
+public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Staged) : IVerifiedUploadSource
 {
+    private string? _sourcePath;
     /// <summary>
     ///     The import root's device and inode at staging. A network share can come back on another
     ///     device after a remount; then the file's size, mtime, inode and change time must still
@@ -63,6 +68,7 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
             var (current, staged) = (Comparable(opened), Comparable(Staged));
             if (current != staged && !(current with { Device = staged.Device } == staged && RootRemounted()))
                 throw new InvalidDataException("The source file changed after it was staged.");
+            _sourcePath = path;
             return new FencedStream(this, stream, path, opened);
         }
         catch
@@ -71,6 +77,12 @@ public sealed record SourceFileFence(string ImportRoot, SourceFileIdentity Stage
             throw;
         }
     }
+
+    Sha256? IVerifiedUploadSource.ReadWitness() =>
+        ReadExactStagedIdentity && StagedRoot is { KeepsInodes: true } && _sourcePath is { } path
+            ? ImportSourceFingerprint.From(Staged.SizeBytes, Staged.LastWriteTimeUtc, Staged.Device, Staged.Inode,
+                Staged.ChangeTimeNanoseconds, inodesAreStable: true)?.Witness(path)
+            : null;
 
     /// <summary>
     ///     Whether the import root looks unmounted: it is gone, or it left the device staging recorded

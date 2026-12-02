@@ -28,6 +28,9 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
     internal sealed record DeferredOutcomes(
         IReadOnlyList<JobItem> Reused, IReadOnlyDictionary<string, RetainedRomTrackingEvidence>? PriorTracking = null);
 
+    internal sealed record DeferredCd(string SourcePath, string JournalPath, SourceFileIdentity Identity, ImportSourceCd Source);
+    internal sealed record DeferredCdOutcomes(IReadOnlyList<JobItem> Reused, IReadOnlyList<string> BusyPaths);
+
     private sealed record DeferredAdmission(
         IEnumerable<DeferredMember> Reusable, IReadOnlyDictionary<string, RetainedRomTrackingEvidence>? PriorTracking = null);
 
@@ -101,17 +104,69 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
             foreach (var entry in deferredManifest.SourceEntries())
             {
                 string path = entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar);
-                if (entry.DeferredRomId is > 0 and { } romId && entry.Classification == FileType.Rom &&
-                    cached.Remove(path, out var outcome) && (!Matches(outcome, romId) || outcome.SizeBytes != entry.SizeBytes))
-                    throw Disagreement();
+                if (entry.Classification == FileType.Rom && (entry.DeferredRomId is > 0 || entry.DeferredCdSource is not null) &&
+                    cached.Remove(path, out var outcome))
+                {
+                    int? romId = entry.DeferredCdSource is null ? entry.DeferredRomId : null;
+                    if (!Matches(outcome, romId) || outcome.SizeBytes != entry.SizeBytes)
+                        throw Disagreement();
+                }
             }
         if (cached.Count > 0)
             throw Disagreement();
 
-        static bool Matches(JobItem outcome, int romId) =>
+        static bool Matches(JobItem outcome, int? romId) =>
             outcome.Kind == JobItemKind.Rom && outcome.Outcome == JobItemOutcome.Deduplicated && outcome.RomFileId == romId;
         static JobPermanentFailureException Disagreement() =>
             new("The unchanged import source checkpoint disagrees with its durable outcomes.");
+    }
+
+    internal async Task<DeferredCdOutcomes> RecordDeferredCdOutcomesAsync(
+        UploadJob job, IReadOnlyList<DeferredCd> candidates, CancellationToken ct)
+    {
+        if (job.PhaseEnum != UploadPhase.IngestingRoms)
+            throw new InvalidOperationException("Deferred CD source outcomes require the ROM ingestion phase.");
+
+        var outcomes = new List<JobItem>();
+        var busyPaths = new List<string>();
+        foreach (var candidate in candidates)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!StillMatches(candidate))
+                continue;
+            using var scope = scopes.CreateScope();
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await using var transaction = await unitOfWork.BeginTransactionAsync(ct);
+            var index = scope.ServiceProvider.GetRequiredService<IImportSourceCdReader>();
+            var reuse = await index.LockCurrentBindingStagedAsync(candidate.Source, ct);
+            if (reuse == ImportSourceCdReuse.Busy)
+            {
+                busyPaths.Add(candidate.JournalPath);
+                continue;
+            }
+            if (reuse != ImportSourceCdReuse.Reusable)
+                continue;
+            var outcome = JobItem.ForRom(job.Id, candidate.JournalPath, candidate.Identity.SizeBytes,
+                RomIngestOutcome.Deduplicated, null, null, null, null, clock.GetUtcNow(), job.ArchiveOnly, JobItemReason.UnchangedSource)
+                .WithUploadIdentity();
+            await scope.ServiceProvider.GetRequiredService<IJobItemRepository>().AddRangeStagedAsync([outcome], ct);
+            await unitOfWork.FlushAsync(ct);
+            if (!StillMatches(candidate))
+                continue;
+            try
+            {
+                await transaction.CommitAsync(ct);
+            }
+            catch (Exception error) when (error is not (OperationCanceledException or JobExecutionOwnershipLostException))
+            {
+                throw new UploadOutcomeUncertainException("The deferred unchanged CD source outcome was not acknowledged.", error);
+            }
+            outcomes.Add(outcome);
+        }
+        return new(outcomes, busyPaths);
+
+        bool StillMatches(DeferredCd candidate) =>
+            PathImportFiles.ReadCacheIdentity(candidate.SourcePath, clock) == candidate.Identity;
     }
 
     internal async Task<DeferredOutcomes> RecordDeferredLooseOutcomesAsync(

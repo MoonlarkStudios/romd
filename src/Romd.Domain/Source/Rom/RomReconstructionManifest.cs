@@ -1,3 +1,7 @@
+using System.Security.Cryptography;
+using System.Text;
+using Romd.Domain.Hashing;
+
 namespace Romd.Domain.Source.Rom;
 
 /// <summary>Immutable layout facts, independent of the artifact's decoder measurements.</summary>
@@ -59,6 +63,52 @@ public abstract class RomReconstructionManifest
         public long LogicalFrames { get; }
         public IReadOnlyList<RomCdTrack> Tracks { get; }
         public IReadOnlyList<RomCdFileMember> Members { get; }
+
+        /// <summary>Exact ordered reconstruction facts, independent of physical encoding and database identities.</summary>
+        public Sha256 LayoutFingerprint()
+        {
+            using var bytes = new MemoryStream();
+            using (var writer = new BinaryWriter(bytes, Encoding.UTF8, leaveOpen: true))
+            {
+                writer.Write("romd-cd-layout/v1");
+                writer.Write(LogicalFrames);
+                writer.Write(Tracks.Count);
+                foreach (var track in Tracks)
+                {
+                    writer.Write(track.Number);
+                    writer.Write(track.FirstFrame);
+                    writer.Write(track.Frames);
+                    writer.Write((int)track.Kind);
+                }
+                writer.Write(Members.Count);
+                foreach (var member in Members)
+                {
+                    // Preserve ordinal UTF-16 names without normalizing or replacing code units.
+                    writer.Write(member.Path.Length);
+                    foreach (char unit in member.Path)
+                        writer.Write((ushort)unit);
+                    writer.Write(member.Identity.Size);
+                    writer.Write(member.Identity.Sha256.AsSpan());
+                    writer.Write(member.Identity.Sha1.AsSpan());
+                    writer.Write(member.Identity.Md5.AsSpan());
+                    writer.Write(member.Identity.Crc32.AsSpan());
+                    if (member is RomCdBinMember bin)
+                    {
+                        writer.Write((byte)0);
+                        writer.Write(bin.Tracks.Count);
+                        foreach (int track in bin.Tracks)
+                            writer.Write(track);
+                    }
+                    else
+                    {
+                        writer.Write((byte)1);
+                        writer.Write((int)((RomCdStoredMember)member).Role);
+                    }
+                }
+            }
+            return Sha256.FromSpan(SHA256.HashData(bytes.GetBuffer().AsSpan(0, checked((int)bytes.Length))));
+        }
+
         public override bool ContainsOutput(RomOutputSelector selector) => selector is RomOutputSelector.Member member &&
             member.Ordinal < Members.Count && Members[member.Ordinal] is RomCdBinMember;
     }

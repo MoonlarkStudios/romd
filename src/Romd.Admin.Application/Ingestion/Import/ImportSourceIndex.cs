@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using Romd.Admin.Application.Source.Rom;
 using Romd.Domain.Hashing;
 
 namespace Romd.Admin.Application.Ingestion.Import;
@@ -52,6 +54,19 @@ public sealed record ImportSourceFingerprint
     public ulong Inode { get; }
     public long ChangeTimeNanoseconds { get; }
 
+    /// <summary>Path and complete file identity proved by a particular source read.</summary>
+    public Sha256 Witness(string absolutePath)
+    {
+        Span<byte> fields = stackalloc byte[72];
+        ImportSourcePathKey.Of(absolutePath).Value.AsSpan().CopyTo(fields);
+        BinaryPrimitives.WriteInt64BigEndian(fields[32..], SizeBytes);
+        BinaryPrimitives.WriteInt64BigEndian(fields[40..], LastWriteTimeUtc.Ticks);
+        BinaryPrimitives.WriteUInt64BigEndian(fields[48..], Device);
+        BinaryPrimitives.WriteUInt64BigEndian(fields[56..], Inode);
+        BinaryPrimitives.WriteInt64BigEndian(fields[64..], ChangeTimeNanoseconds);
+        return Sha256.FromSpan(SHA256.HashData(fields));
+    }
+
     /// <summary>
     ///     The fingerprint of a measured file, or null when the platform reported no device, inode or change
     ///     time, or when <paramref name="inodesAreStable" /> is false. Pass true only when the import folder was
@@ -82,6 +97,38 @@ public sealed record ImportSourceMember(string MemberPath, int RomId)
     public static ImportSourceMember LooseFile(int romId) => new(string.Empty, romId);
 }
 
+/// <summary>The exact catalog CUE requirement proved by successful compound intake.</summary>
+public sealed record ImportSourceCdBinding(int FileId, int ReleaseId, string ReleaseFingerprint, string FileFingerprint,
+    string Path, long Size, string Sha1, string Md5, string Crc32)
+{
+    public static ImportSourceCdBinding From(CatalogDescriptorRequirement cue) =>
+        new(cue.CatalogFileId, cue.ReleaseId, cue.ReleaseFingerprint, cue.FileFingerprint, cue.Path, cue.Size,
+            cue.Sha1.ToString(), cue.Md5.ToString(), cue.Crc32.ToString());
+}
+
+/// <summary>Exact title, CUE requirement and ordered logical tracks. Encoding changes can preserve this proof.</summary>
+public sealed record ImportSourceCdProof(ImportSourceCdBinding Binding, int TitleId, IReadOnlyList<string> PlatformKeys,
+    IReadOnlyList<string> TrackPaths, string LayoutFingerprint);
+
+/// <summary>A loose CD CHD produces one outcome and several logical BIN owners.</summary>
+public sealed record ImportSourceCd(ImportSourceCdProof Proof, IReadOnlyList<ImportSourceMember> Members);
+
+/// <summary>Successful compound outcome evidence tied to the exact source read.</summary>
+public sealed record ImportSourceCdReceipt(Sha256 SourceWitness, ImportSourceCd Source);
+
+public enum ImportSourceCdReuse
+{
+    Missing,
+    Busy,
+    Reusable
+}
+
+public enum ImportSourceRecordingResult
+{
+    Finished,
+    CdProofBusy
+}
+
 /// <summary>
 ///     A source file whose every member in <paramref name="Members" /> is an ingested or deduplicated ROM.
 ///     <paramref name="RelativePath" /> is the path the import manifest stores, kept for operators reading
@@ -93,13 +140,24 @@ public sealed record ImportSourceRecord(
 {
     /// <summary>Confirmed title coverage from ordinary intake of the loose source.</summary>
     public IReadOnlyList<int>? TrackingTitleIds { get; init; }
+    public ImportSourceCdProof? CdProof { get; init; }
 }
 
 /// <summary>
 ///     What the index holds for an unchanged source file: its members in ordinal path order, and the import
 ///     that recorded them or proved tracking for an exact loose source.
 /// </summary>
-public sealed record ImportSourceMatch(IReadOnlyList<ImportSourceMember> Members, bool TrackingApplied, Guid JobId);
+public sealed record ImportSourceMatch(IReadOnlyList<ImportSourceMember> Members, bool TrackingApplied, Guid JobId)
+{
+    public ImportSourceCdProof? CdProof { get; init; }
+}
+
+/// <summary>Worker-only validation of a compound source inside the caller's outcome transaction.</summary>
+public interface IImportSourceCdReader
+{
+    Task<ImportSourceCdReuse> LockCurrentBindingStagedAsync(ImportSourceCd source, CancellationToken ct);
+    Task<IReadOnlyDictionary<Guid, ImportSourceCdReceipt>> ReadReceiptsAsync(Guid jobId, CancellationToken ct);
+}
 
 /// <summary>A previously ingested archive member, named relative to its original extraction root.</summary>
 public sealed record ImportSourceArchiveOutcome(Guid JobId, int RomId, string MemberPath);
@@ -151,7 +209,8 @@ public interface IImportSourceIndex
     ///     Records each batch independently. A member whose ROM no longer exists is left out, which keeps
     ///     its source from matching. If a batch cannot immediately lock a ROM it needs, the batch leaves
     ///     its previous cache entries in place and recording continues with the next batch. Imports that
-    ///     record the same source at once take turns, and the last successful recording stands.
+    ///     record the same source at once take turns, and the last successful recording stands. A busy
+    ///     CD proof is returned to the caller for retry after the other batches have settled.
     /// </summary>
-    Task RecordAsync(Guid jobId, IReadOnlyCollection<ImportSourceRecord> sources, CancellationToken ct);
+    Task<ImportSourceRecordingResult> RecordAsync(Guid jobId, IReadOnlyCollection<ImportSourceRecord> sources, CancellationToken ct);
 }

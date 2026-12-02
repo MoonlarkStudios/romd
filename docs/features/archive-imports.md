@@ -130,6 +130,13 @@ identity cannot be verified use the ordinary import path. Tracked-only imports
 always check the current tracked selection. Move and server-folder imports
 continue to process their source files.
 
+A loose CD CHD appears as one deduplicated source when its retained representation,
+all BIN owners, and exact catalog binding are still current. The worker checks
+that binding after processing DATs. An ambiguous match goes through ordinary
+intake to determine the outcome with the current catalog. A busy proof defers
+the import until the worker can check the binding. Earlier CD CHD imports
+need a successful import with this worker to establish that proof.
+
 A mixed import can re-extract an unchanged archive when another input can change
 catalog admission or its extraction path. Ordinary intake applies the job's
 tracking mode.

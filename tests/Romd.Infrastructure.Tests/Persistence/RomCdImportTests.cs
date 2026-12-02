@@ -23,6 +23,7 @@ using Romd.Infrastructure.Storage;
 using Romd.Infrastructure.Tests.Helpers;
 using Romd.Infrastructure.Tests.Storage;
 using Romd.Persistence;
+using Romd.Persistence.Catalog;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Identity;
 using Romd.Persistence.MediaFacts;
@@ -236,12 +237,24 @@ public sealed class RomCdImportTests : IAsyncLifetime
         var services = Services(db, Cas(), temp, false, new AdminRealtimeOutbox(db, TimeProvider.System), new RomCdCueGenerator(temp));
         var one = (await services.Ingestor.IngestAsync(first.Prepared, Intent(true, null), default)).Value;
         var binding = await BindingAsync(db);
-        var two = (await services.Ingestor.IngestAsync(incoming.Prepared, Intent(true, null), default)).Value;
+        var claim = await ClaimAsync(db);
+        using var fence = JobExecutionFenceScope.Enter(claim.Job.Id, claim.FenceToken, TimeProvider.System);
+        var witness = Sha256.Parse(new string('c', 64));
+        var source = Substitute.For<IVerifiedUploadSource>();
+        source.ReadWitness().Returns(witness);
+        var item = new UploadItemContext(claim.Job.Id, "disc.chd") { Source = source };
+        var two = (await services.Ingestor.IngestAsync(incoming.Prepared, Intent(true, item), default)).Value;
 
         two.IsNew.ShouldBeFalse();
         two.Archive.Id.ShouldBe(one.Archive.Id);
         two.Archive.ArtifactSha256.ShouldBe(first.Prepared.Artifact.FileSha256);
         two.Archive.ArtifactSha256.ShouldNotBe(incoming.Prepared.Artifact.FileSha256);
+        var reuse = (await new ImportSourceCdReader(db, new RomCdImportCatalogReader(db))
+            .ReadReceiptsAsync(claim.Job.Id, default)).Values.ShouldHaveSingleItem();
+        reuse.SourceWitness.ShouldBe(witness);
+        reuse.Source.Proof.TitleId.ShouldBe(1);
+        var originalOwner = one.Archive.Outputs.ShouldHaveSingleItem().RomId.ShouldNotBeNull();
+        reuse.Source.Members.ShouldHaveSingleItem().RomId.ShouldBe(originalOwner);
         two.Archive.Verifications.Select(proof => proof.Id).ShouldBe([first.Prepared.Inspection.Id]);
         (await BindingAsync(db)).ShouldBe(binding);
         (await db.Files.CountAsync()).ShouldBe(2);

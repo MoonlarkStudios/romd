@@ -7,22 +7,32 @@ using Hangfire.PostgreSql;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using Npgsql;
 using OpenIddict.EntityFrameworkCore;
 using Romd.Admin.Application.Enrichment;
 using Romd.Admin.Application.Ingestion.Import;
+using Romd.Admin.Application.Ingestion.Jobs;
+using Romd.Admin.Application.Hashing;
+using Romd.Admin.Application.Source.Rom.Compressed;
+using Romd.Admin.Application.Source.Rom.Reconciliation;
+using Romd.Admin.Application.Storage.Files;
 using Romd.Domain.Catalog;
 using Romd.Domain.Hashing;
+using Romd.Domain.Jobs;
 using Romd.Domain.Libraries;
 using Romd.Domain.Source.Rom;
 using Romd.Infrastructure.Jobs;
 using Romd.Infrastructure.Readiness;
+using Romd.Infrastructure.Storage;
 using Romd.Persistence;
+using Romd.Persistence.Catalog;
 using Romd.Persistence.Enrichment;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Identity;
 using Romd.Persistence.MetadataProviders;
 using Romd.Persistence.Repositories;
+using Romd.Persistence.Repositories.Reconciliation;
 using Shouldly;
 using Xunit;
 using static Romd.Hosting.IntegrationTests.Hosting.HangfirePostgreSqlTestSupport;
@@ -466,14 +476,14 @@ public sealed class PostgreSqlRolePrivilegeTests
         {
             // Prove startup removes privileges that have changed since the migration.
             await ExecuteAsync(postgres.BootstrapConnectionString, """
-                GRANT SELECT ON romd."ImportSourceEntries", romd."ImportSourceEntryRoms" TO romd_admin, romd_consumer;
+                GRANT SELECT ON romd."ImportSourceEntries", romd."ImportSourceEntryRoms", romd."ImportSourceCdReceipts" TO romd_admin, romd_consumer;
                 """);
             Convert.ToInt32(await ScalarAsync(postgres.AdminConnectionString, """SELECT count(*) FROM romd."ImportSourceEntries" """))
                 .ShouldBe(0);
             await ProvisionApplicationSchemaAsync(postgres.ProvisionerConnectionString);
         }
         string[] privileges = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"];
-        foreach (string name in new[] { "ImportSourceEntries", "ImportSourceEntryRoms" })
+        foreach (string name in new[] { "ImportSourceEntries", "ImportSourceEntryRoms", "ImportSourceCdReceipts" })
         {
             string table = $"romd.\"{name}\"";
             foreach ((string connection, string role) in new[]
@@ -540,6 +550,8 @@ public sealed class PostgreSqlRolePrivilegeTests
             foreach (string privilege in new[] { "SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER" })
                 Convert.ToBoolean(await ScalarAsync(connection, $"SELECT has_table_privilege(current_user, '{table}', '{privilege}')"))
                     .ShouldBe(privilege == "SELECT" || role == "romd_worker" && privilege is "INSERT" or "DELETE", $"{role} {privilege}");
+            Convert.ToBoolean(await ScalarAsync(connection, $"SELECT has_column_privilege(current_user, '{table}', 'Id', 'UPDATE')"))
+                .ShouldBe(role == "romd_worker", $"{role} binding row lock");
             foreach (string privilege in new[] { "SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER" })
                 Convert.ToBoolean(await ScalarAsync(connection, $"""SELECT has_table_privilege(current_user,'romd."CurrentCatalogCdLayoutBindings"','{privilege}')"""))
                     .ShouldBe(privilege == "SELECT", $"{role} current-layout view {privilege}");
@@ -549,6 +561,7 @@ public sealed class PostgreSqlRolePrivilegeTests
             await AssertDeniedAsync(connection, $"DROP TABLE {table}");
             if (role != "romd_worker")
             {
+                await AssertDeniedAsync(connection, $"SELECT 1 FROM {table} FOR NO KEY UPDATE");
                 await AssertDeniedAsync(connection, $"INSERT INTO {table} (\"Id\") SELECT 0 WHERE false");
                 await AssertDeniedAsync(connection, $"DELETE FROM {table} WHERE false");
             }
@@ -565,6 +578,7 @@ public sealed class PostgreSqlRolePrivilegeTests
         var cue = MediaFactFixtures.Identity("generated descriptor"u8);
         var expected = MediaFactFixtures.Identity("original descriptor bytes"u8);
         var artifactHash = Sha256.Parse(new string('b', 64));
+        var replacementHash = Sha256.Parse(new string('c', 64));
         var observed = DateTimeOffset.UnixEpoch.AddDays(1);
         await using (var bootstrap = RuntimeContext(postgres.BootstrapConnectionString))
         {
@@ -585,33 +599,107 @@ public sealed class PostgreSqlRolePrivilegeTests
                 new() { Id = 1, CatalogReleaseId = 1, FileFingerprint = "bin", Name = "track.bin", Size = bin.Size, Sha1 = bin.Sha1, Md5 = bin.Md5, Crc = bin.Crc32 },
                 new() { Id = 2, CatalogReleaseId = 1, FileFingerprint = "cue", Name = "disc.cue", Size = expected.Size, Sha1 = expected.Sha1, Md5 = expected.Md5, Crc = expected.Crc32 });
             bootstrap.Files.AddRange(new() { Id = 1, Sha256 = artifactHash, Size = 512, SizeOnDisk = 512 },
-                new() { Id = 2, Sha256 = cue.Sha256, Size = cue.Size, SizeOnDisk = cue.Size });
+                new() { Id = 2, Sha256 = cue.Sha256, Size = cue.Size, SizeOnDisk = cue.Size },
+                new() { Id = 3, Sha256 = replacementHash, Size = 513, SizeOnDisk = 513 });
             await bootstrap.SaveChangesAsync();
         }
         int representationId;
+        int binRomId;
+        int bindingId;
+        var bindingRevision = Guid.NewGuid();
+        var requirement = new CatalogDescriptorRequirement(2, 1, "sha1:fixture", "cue", "disc.cue", expected.Size, expected.Sha1, expected.Md5, expected.Crc32);
+        var placement = new RomCdTrack(1, 0, 4, RomCdTrackKind.Mode2Raw);
+        var container = MediaFactFixtures.Chd(4 * 2448, 4 * 2448, 2448, [0, 0, 0, 0], Sha1.Parse(new string('c', 40)),
+            Sha1.Parse(new string('d', 40)), [new(0x43485432, 1, "TRACK:1 TYPE:MODE2_RAW"u8)]);
+        var decoder = new RomChdDecoderBuild("linux-x64", Sha1.Parse(new string('a', 40)), 2);
+        RomCdFileIdentity Cd(RomLogicalIdentity identity) => new(identity.Size, identity.Sha256, identity.Sha1, identity.Md5, identity.Crc32);
+        var manifest = new RomReconstructionManifest.CdTracks(4, [placement],
+            [new RomCdBinMember("track.bin", Cd(bin), Cd(bin), [1]), new RomCdStoredMember("disc.cue", Cd(cue), RomCdStoredRole.Cue)]);
         await using (var worker = RuntimeContext(postgres.WorkerConnectionString))
         await using (var transaction = await worker.Database.BeginTransactionAsync())
         {
             var store = new CatalogCdLayoutStore(worker);
-            var requirement = new CatalogDescriptorRequirement(2, 1, "sha1:fixture", "cue", "disc.cue", expected.Size, expected.Sha1, expected.Md5, expected.Crc32);
             (await store.LockScopeAsync(requirement, CancellationToken.None)).ShouldBeTrue();
             var publisher = new MediaFactPublisher(worker);
-            int rom = await publisher.CreateLogicalAsync("track.bin", bin, Guid.Empty, observed);
-            var container = MediaFactFixtures.Chd(4 * 2448, 4 * 2448, 2448, [0, 0, 0, 0], Sha1.Parse(new string('c', 40)),
-                Sha1.Parse(new string('d', 40)), [new(0x43485432, 1, "TRACK:1 TYPE:MODE2_RAW"u8)]);
-            RomCdFileIdentity Cd(RomLogicalIdentity identity) => new(identity.Size, identity.Sha256, identity.Sha1, identity.Md5, identity.Crc32);
-            var manifest = new RomReconstructionManifest.CdTracks(4, [new(1, 0, 4, RomCdTrackKind.Mode2Raw)],
-                [new RomCdBinMember("track.bin", Cd(bin), Cd(bin), [1]), new RomCdStoredMember("disc.cue", Cd(cue), RomCdStoredRole.Cue)]);
-            var decoder = new RomChdDecoderBuild("linux-x64", Sha1.Parse(new string('a', 40)), 2);
+            binRomId = await publisher.CreateLogicalAsync("track.bin", bin, Guid.Empty, observed);
             var proof = new RomRepresentationVerification(Guid.NewGuid(), artifactHash, 512, new RomDecoderIdentity.Native(decoder),
                 "fixture-inspection", "fixture-verifier", observed, [new(new RomOutputSelector.Member(0), bin)], container,
                 container.StoredRawSha1, container.StoredOverallSha1);
-            var graph = await publisher.PublishAsync(1, container, manifest, proof, [new(new RomOutputSelector.Member(0), rom, true)], [new(1, 2, cue.Sha256, cue.Size)]);
+            var graph = await publisher.PublishAsync(1, container, manifest, proof, [new(new RomOutputSelector.Member(0), binRomId, true)], [new(1, 2, cue.Sha256, cue.Size)]);
             representationId = graph.Id;
-            var binding = await store.PublishAsync(new(Guid.NewGuid(), requirement, graph.Id, 1, "fixture-generator/v1", observed), CancellationToken.None);
+            var binding = await store.PublishAsync(new(bindingRevision, requirement, graph.Id, 1, "fixture-generator/v1", observed), CancellationToken.None);
             binding.IsError.ShouldBeFalse();
+            bindingId = binding.Value;
             await transaction.CommitAsync();
         }
+        var cachedSource = new ImportSourceCd(new(ImportSourceCdBinding.From(requirement), 1, ["fixture"], ["track.bin"],
+            manifest.LayoutFingerprint().ToString()), [new("track.bin", binRomId)]);
+        (await ReadReuseAsync()).ShouldBe(ImportSourceCdReuse.Reusable);
+        await using (var worker = RuntimeContext(postgres.WorkerConnectionString))
+        await using (var transaction = await worker.Database.BeginTransactionAsync())
+        {
+            await worker.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(9415, {representationId})");
+            (await ReadReuseAsync()).ShouldBe(ImportSourceCdReuse.Busy, "a live locked representation is not a cache miss");
+        }
+        await AssertCatalogReconciliationCaptureAsync(postgres.WorkerConnectionString, requirement.CatalogFileId, decoder, artifactHash);
+        var immutable = await Should.ThrowAsync<PostgresException>(() => ExecuteAsync(postgres.WorkerConnectionString,
+            """UPDATE romd."CatalogCdLayoutBindings" SET "Id" = "Id" WHERE "CatalogFileId" = 2"""));
+        immutable.SqlState.ShouldBe(PostgresErrorCodes.CheckViolation);
+        immutable.MessageText.ShouldContain("provenance is immutable");
+        await using (var worker = RuntimeContext(postgres.WorkerConnectionString))
+        await using (var transaction = await worker.Database.BeginTransactionAsync())
+        {
+            var archive = Substitute.For<ITempFile>();
+            var artifact = new RomLogicalIdentity(512, artifactHash, bin.Sha1, bin.Md5, bin.Crc32);
+            archive.FileSize.Returns(artifact.Size);
+            archive.FileSha256.Returns(artifact.Sha256);
+            archive.DatHashes.Returns(new DatHashResult(artifact.Sha1, artifact.Md5, artifact.Crc32, artifact.Size));
+            var descriptor = Substitute.For<ITempFile>();
+            descriptor.FileSize.Returns(cue.Size);
+            descriptor.FileSha256.Returns(cue.Sha256);
+            var inspected = new RomCdInspection(Guid.NewGuid(), artifact, container, decoder, "fixture-inspection",
+                "fixture-projection", "fixture-verifier", observed, container.StoredRawSha1, container.StoredOverallSha1,
+                [new(placement, 0, 0, false, 0, bin)], null);
+            var selected = new RomCdImportBinding(1, 1, requirement,
+                [new(new(1, "bin", "track.bin", bin.Size, bin.Sha1, bin.Md5, bin.Crc32, false), new(1, bin))], "fixture");
+            var prepared = new RomCdImportPlan(new PreparedRom.Cd(archive, inspected), selected,
+                new GeneratedCdCue(descriptor, cue, "fixture-generator/v1"), originalCue: null);
+            var publisher = new RomCdImportStore(worker, new MediaFactPublisher(worker), new CatalogCdLayoutStore(worker), new FileMutationLock(worker));
+            var locked = await publisher.LockAsync(prepared, ["fixture"], Guid.Empty, observed, default);
+            locked.IsError.ShouldBeFalse(locked.IsError ? locked.FirstError.Description : null);
+            locked.Value.CurrentArchive?.Id.ShouldBe(representationId);
+        }
+        // Reconciliation can retain the exact requirement and BIN owners while replacing the physical graph.
+        await using (var worker = RuntimeContext(postgres.WorkerConnectionString))
+        await using (var transaction = await worker.Database.BeginTransactionAsync())
+        {
+            var store = new CatalogCdLayoutStore(worker);
+            (await store.LockScopeAsync(requirement, default)).ShouldBeTrue();
+            var proof = new RomRepresentationVerification(Guid.NewGuid(), replacementHash, 513, new RomDecoderIdentity.Native(decoder),
+                "fixture-inspection", "fixture-verifier", observed, [new(new RomOutputSelector.Member(0), bin)], container,
+                container.StoredRawSha1, container.StoredOverallSha1);
+            var graph = await new MediaFactPublisher(worker).PublishAsync(3, container, manifest, proof,
+                [new(new RomOutputSelector.Member(0), binRomId, false)], [new(1, 2, cue.Sha256, cue.Size)]);
+            graph.Id.ShouldNotBe(representationId);
+            (await store.WithdrawAsync(bindingId, bindingRevision, default)).ShouldBeTrue();
+            (await store.PublishAsync(new(Guid.NewGuid(), requirement, graph.Id, 1, "fixture-generator/v1", observed), default)).IsError.ShouldBeFalse();
+            representationId = graph.Id;
+            await transaction.CommitAsync();
+        }
+        (await ReadReuseAsync()).ShouldBe(ImportSourceCdReuse.Reusable);
+        await using (var worker = RuntimeContext(postgres.WorkerConnectionString))
+        await using (var transaction = await worker.Database.BeginTransactionAsync())
+        {
+            await CatalogTopologyFence.AcquireAsync(worker, default);
+            (await ReadReuseAsync()).ShouldBe(ImportSourceCdReuse.Busy, "cache probes do not wait on the topology fence");
+            worker.CatalogReleases.Add(new() { Id = 2, PlatformId = 1, CatalogTitleId = 1, Fingerprint = "sha1:competing", Name = "Competing release" });
+            worker.CatalogReleaseFiles.AddRange(
+                new() { Id = 3, CatalogReleaseId = 2, FileFingerprint = "second-bin", Name = "other.bin", Size = bin.Size, Sha1 = bin.Sha1, Md5 = bin.Md5, Crc = bin.Crc32 },
+                new() { Id = 4, CatalogReleaseId = 2, FileFingerprint = "second-cue", Name = "other.cue", Size = expected.Size, Sha1 = expected.Sha1, Md5 = expected.Md5, Crc = expected.Crc32 });
+            await worker.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        (await ReadReuseAsync()).ShouldBe(ImportSourceCdReuse.Missing, "a new complete catalog match invalidates the cached selection even while the original binding survives");
         await using (var consumer = RuntimeContext(postgres.ConsumerConnectionString))
         await using (var transaction = await consumer.Database.BeginTransactionAsync())
         {
@@ -628,8 +716,68 @@ public sealed class PostgreSqlRolePrivilegeTests
             await transaction.CommitAsync();
         }
         Convert.ToInt32(await ScalarAsync(postgres.WorkerConnectionString, """SELECT count(*) FROM romd."CatalogCdLayoutBindings" """)).ShouldBe(0);
+        (await ReadReuseAsync()).ShouldBe(ImportSourceCdReuse.Missing);
         Convert.ToInt32(await ScalarAsync(postgres.WorkerConnectionString, """SELECT count(*) FROM romd."Roms" """)).ShouldBe(1);
-        Convert.ToInt32(await ScalarAsync(postgres.WorkerConnectionString, """SELECT count(*) FROM romd."Verifications" """)).ShouldBe(1);
+        Convert.ToInt32(await ScalarAsync(postgres.WorkerConnectionString, """SELECT count(*) FROM romd."Verifications" """)).ShouldBe(2);
+
+        async Task<ImportSourceCdReuse> ReadReuseAsync()
+        {
+            await using var worker = RuntimeContext(postgres.WorkerConnectionString);
+            await using var transaction = await worker.Database.BeginTransactionAsync();
+            var reader = new ImportSourceCdReader(worker, new RomCdImportCatalogReader(worker));
+            return await reader.LockCurrentBindingStagedAsync(cachedSource, default);
+        }
+    }
+
+    private static async Task AssertCatalogReconciliationCaptureAsync(
+        string workerConnectionString, int catalogFileId, RomChdDecoderBuild decoder, Sha256 limitsFingerprint)
+    {
+        var builder = new DbContextOptionsBuilder<RomdDbContext>();
+        PostgreSqlConfiguration.Configure(builder, workerConnectionString);
+        await using var db = new RomdDbContext(builder.Options);
+        var clock = TimeProvider.System;
+        var subject = new MediaReconciliationSubject.CatalogCdLayout(catalogFileId);
+        Guid jobId;
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            var requested = await new MediaReconciliationRequests(db, clock).StageSubjectAsync(
+                new(Guid.NewGuid(), subject, false, MediaReconciliationCause.Import, null, null));
+            requested.IsError.ShouldBeFalse();
+            jobId = requested.Value.Job.Id;
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+
+        var claim = (await new ClaimedJobRepository<MediaReconciliationJob, MediaReconciliationJobRepository>(
+            new(db, clock), db, clock, new()).TryClaimExecutionAsync(jobId, "catalog-cd-runtime-role")).ShouldNotBeNull();
+        using var fence = JobExecutionFenceScope.Enter(jobId, claim.FenceToken, clock);
+        var composition = RomMediaPolicyComposition.Create(RomMediaPolicyComposition.Registrations.Select(row =>
+            row.Kind == "ps1-cd-set" ? row with { PlatformKeys = ["fixture"] } : row).ToArray());
+        var capabilities = Substitute.For<IMediaHostCapabilities>();
+        capabilities.CanDecode(Arg.Any<string>()).Returns(true);
+        capabilities.CanEncode(Arg.Any<string>()).Returns(true);
+        capabilities.Qualifies(Arg.Any<string>(), Arg.Any<string>()).Returns(true);
+        capabilities.QualifiedRuntime(Arg.Any<string>()).Returns(decoder.Rid);
+        capabilities.Decoder(RomRepresentationEncoding.Chd).Returns(decoder);
+        var profile = Substitute.For<IMediaReconciliationMediaProfile>();
+        profile.LimitsFingerprint.Returns(limitsFingerprint);
+        profile.Encoder(Arg.Any<string>()).Returns(new MediaReconciliationEncoder("fixture-encoder", null));
+        var decision = new MediaReconciliationDecision(composition.Kinds, composition.Reconciliation, capabilities, profile);
+        var custody = Substitute.For<IMediaRunCustody>();
+        custody.EnsureJobStoppedAsync(jobId, Arg.Any<CancellationToken>()).Returns(ErrorOr.Result.Success);
+        var execution = new MediaReconciliationExecution(db, builder.Options, new EfUnitOfWork(db), custody, clock, composition.Kinds, decision);
+        var demand = (await execution.ReadDemandAsync(jobId)).ShouldNotBeNull();
+        var facts = await new MediaReconciliationSnapshotReader(builder.Options, composition.Kinds, Substitute.For<IRomCdDescriptorIdentityReader>())
+            .ReadAsync(subject);
+        facts.IsError.ShouldBeFalse();
+        var selected = decision.Decide(jobId, demand, facts.Value);
+        selected.IsError.ShouldBeFalse();
+
+        var attempt = await execution.CaptureAsync(selected.Value.ShouldBeOfType<MediaReconciliationDirective.Encode>().Capture);
+
+        attempt.IsError.ShouldBeFalse();
+        attempt.Value.Number.ShouldBe(1);
+        (await db.Set<MediaReconciliationPinEntity>().CountAsync(row => row.JobId == jobId)).ShouldBe(2);
     }
 
     private static async Task ProvisionApplicationSchemaAsync(string provisionerConnectionString)

@@ -41,16 +41,6 @@ public sealed class ReadinessEndpointTests
     private const string TestJwtSecret = "readiness-endpoint-test-secret-at-least-32-characters";
     private const string UnreachableConnectionString = "Host=127.0.0.1;Port=1;Database=romd;Username=romd;Timeout=1";
 
-    // libchdr stays resident once loaded and refuses a second path, so every in-process host in this assembly verifies
-    // this one copy. A test may change only its build record, and restores it.
-    private static readonly Lazy<string> ResidentLibchdr = new(() =>
-    {
-        string directory = Path.Combine(AppContext.BaseDirectory, "chd-resident-libchdr");
-        if (Directory.Exists(directory))
-            Directory.Delete(directory, recursive: true);
-        return NativeTestBuilds.CopyBuild(NativeTestBuilds.LibchdrDirectory, directory);
-    });
-
     [Fact]
     public async Task AdminHost_HealthyDependencies_ReportsReadyAndLivenessStaysOk()
     {
@@ -293,7 +283,7 @@ public sealed class ReadinessEndpointTests
     {
         string dataDirectory = CreateDataDirectory();
         using var database = PostgreSqlTestDatabase.Create();
-        string libchdr = ResidentLibchdr.Value;
+        string libchdr = NativeHostTestBuilds.LibchdrDirectory;
         string record = Path.Combine(libchdr, ChdNativeCandidate.RecordFileName);
         byte[] verifiedRecord = await File.ReadAllBytesAsync(record);
         try

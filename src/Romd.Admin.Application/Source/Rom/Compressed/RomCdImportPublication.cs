@@ -1,6 +1,7 @@
 using ErrorOr;
 using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Common.Realtime;
+using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Source.Rom.Reconciliation;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Admin.Application.Titles;
@@ -63,7 +64,7 @@ public sealed class RomCdImportPublication(RomCdArchivePublisher publisher, IRom
         return (scope, new RomCdArchivePublicationAuthority.Publish(scope.BinRomIds, retained: null));
     }
 
-    private async Task<(RomIngestResult.CdArchive Receipt, JobItem? Outcome)> CompleteAsync(RomCdImportPlan plan,
+    private async Task<(RomIngestResult.CdArchive Receipt, JobItem? Outcome, ImportSourceCdReceipt? SourceReceipt)> CompleteAsync(RomCdImportPlan plan,
         RomCdIngestIntent intent, IRomCdImportScope scope, RomRepresentationFacts target, CancellationToken ct)
     {
         var completed = await scope.CompleteAsync(target, ct);
@@ -91,17 +92,28 @@ public sealed class RomCdImportPublication(RomCdArchivePublisher publisher, IRom
         await outbox.EnqueueAsync(AdminRealtimeEventTypes.CoverageStatsChanged, ct);
         await outbox.EnqueueAsync(AdminRealtimeEventTypes.HealthStatsChanged, ct);
         var receipt = new RomIngestResult.CdArchive(retained.Archive, retained.OriginalCue)
-        { IsNew = scope.HasNewLogicalOwners, MatchedTitleIds = [plan.Binding.TitleId], PlatformId = plan.Binding.PlatformId };
+        {
+            IsNew = scope.HasNewLogicalOwners,
+            MatchedTitleIds = [plan.Binding.TitleId],
+            PlatformId = plan.Binding.PlatformId
+        };
         var outcome = intent.UploadItem is { } item ? JobItem.ForRom(item.JobId, item.RelativePath, plan.Source.Artifact.FileSize,
             receipt.IsNew ? RomIngestOutcome.Ingested : RomIngestOutcome.Deduplicated, romFileId: null, [plan.Binding.TitleId],
             plan.Binding.PlatformId, null, createdAt: clock.GetUtcNow(), archiveOnly) : null;
-        return (receipt, outcome);
+        ImportSourceCdReceipt? sourceReceipt = !intent.TrackedOnly && intent.UploadItem?.Source?.ReadWitness() is { } witness
+            ? new(witness, new(new(ImportSourceCdBinding.From(plan.Binding.Cue), plan.Binding.TitleId,
+                    recipes.PlatformsFor(plan.Source.Inspection.Boot), plan.Binding.Bins.Select(bin => bin.Requirement.Name).ToArray(),
+                    ((RomReconstructionManifest.CdTracks)retained.Archive.Manifest).LayoutFingerprint().ToString()),
+                scope.BinRomIds.Select(bin => new ImportSourceMember(bin.Key, bin.Value)).ToArray()))
+            : null;
+        return (receipt, outcome, sourceReceipt);
     }
 
     private sealed class Gate(RomCdImportPublication owner, RomCdImportPlan plan, RomCdIngestIntent intent) : IRomCdArchivePublicationGate
     {
         private IRomCdImportScope? _scope;
         public RomIngestResult.CdArchive? Receipt { get; private set; }
+        public ImportSourceCdReceipt? SourceReceipt { get; private set; }
         public async Task<RomCdArchivePublicationAuthority> PrepareAsync(RomMeasuredRepresentation representation, CancellationToken ct)
         {
             if (!ReferenceEquals(representation, plan.Measured) || _scope is not null)
@@ -116,6 +128,7 @@ public sealed class RomCdImportPublication(RomCdArchivePublisher publisher, IRom
                 throw new InvalidOperationException("CD completion requires its single prepared transaction scope.");
             var completed = await owner.CompleteAsync(plan, intent, _scope, retained, ct);
             Receipt = completed.Receipt;
+            SourceReceipt = completed.SourceReceipt;
             return completed.Outcome;
         }
     }

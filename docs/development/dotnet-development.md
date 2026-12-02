@@ -261,7 +261,10 @@ The additive `20261202070000_ImportSourceLooseTrackingCoverage` migration stores
 prior title coverage for exact loose import sources.
 The additive `20261202080000_PathImportRescan` migration records whether a path
 import should process unchanged sources again.
-Current readiness is version 109.
+The additive `20261202090000_ImportSourceCdProof` migration adds worker-owned CD
+receipts alongside ordinary import outcomes and stores the catalog and BIN proof
+for indexed loose CD CHDs.
+Current readiness is version 110.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after
