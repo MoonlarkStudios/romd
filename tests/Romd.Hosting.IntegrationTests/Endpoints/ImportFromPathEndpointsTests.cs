@@ -168,6 +168,8 @@ public sealed class ImportFromPathEndpointsTests(IntegrationTestFixture fixture)
                 identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true);
             return fingerprint is null ? null : new ImportSourceProbe(path, fingerprint);
         }).OfType<ImportSourceProbe>().ToArray();
+        if (!move && new DriveInfo(sourceRoot).DriveFormat is "apfs" or "ext4")
+            probes.Length.ShouldBe(2);
 
         using var client = fixture.CreateAuthenticatedClient();
         using var response = await client.PostAsJsonAsync(
