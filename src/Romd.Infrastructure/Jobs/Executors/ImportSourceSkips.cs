@@ -133,7 +133,8 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
             scope.ServiceProvider.GetRequiredService<IImportSourceCatalogMatchReader>(), index, ct);
 
         var now = clock.GetUtcNow();
-        var outcomes = admitted.Reusable.Where(StillMatches)
+        var reusable = admitted.Reusable.Where(StillMatches).ToArray();
+        var outcomes = reusable
             .Select(candidate => JobItem.ForRom(job.Id, candidate.JournalPath, candidate.Identity.SizeBytes,
                 RomIngestOutcome.Deduplicated, candidate.RomId, null, null, null, now, job.ArchiveOnly, JobItemReason.UnchangedSource)
                 .WithUploadIdentity()).ToArray();
@@ -143,13 +144,20 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
         await scope.ServiceProvider.GetRequiredService<IJobItemRepository>().AddRangeStagedAsync(outcomes, ct);
         try
         {
-            await transaction.CommitAsync(ct);
+            await unitOfWork.FlushAsync(ct);
+            if (reusable.All(StillMatches))
+            {
+                await transaction.CommitAsync(ct);
+                return new(outcomes, admitted.PriorTracking);
+            }
         }
         catch (Exception error) when (error is not (OperationCanceledException or JobExecutionOwnershipLostException))
         {
             throw new UploadOutcomeUncertainException("The deferred unchanged source outcomes were not acknowledged.", error);
         }
-        return new(outcomes, admitted.PriorTracking);
+
+        // Roll back the batch. Redelivery can still reuse the unchanged siblings under the original manifest.
+        throw new IOException("An import source changed while recording its deferred unchanged outcome.");
 
         bool StillMatches(DeferredMember candidate)
         {
