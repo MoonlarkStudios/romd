@@ -168,24 +168,8 @@ public sealed partial class ProviderIdentityDatabaseTests
         (await dispatches.GetAvailableAsync(10, default)).ShouldBe([dispatch.JobId]);
         var recovered = (await dispatches.TryClaimAsync(dispatch.JobId, default)).ShouldNotBeNull();
         await dispatches.AcknowledgeAsync(recovered, "redelivery", default);
-        var options = Substitute.For<IRomdOptions>();
-        options.DataDirectory.Returns(Path.GetTempPath());
-        var services = new ServiceCollection();
-        services.AddSingleton<TimeProvider>(clock);
-        services.AddSingleton(claimOptions);
-        services.AddSingleton(options);
-        services.AddScoped(_ => _database.CreateContext());
-        services.AddScoped<IUnitOfWork, EfUnitOfWork>();
-        services.AddScoped<IAuditContext, JobAuditContext>();
-        services.AddScoped<IJobExecutionMutationGuard, JobExecutionMutationGuard>();
-        services.AddSingleton(Substitute.For<IJobNotifier>());
-        services.AddLogging();
-        services.AddRomdJobExecution();
-        services.AddScoped<JobRunner<ProviderIdentityFingerprintRefreshJob>>();
-        await using var provider = services.BuildServiceProvider();
-        await using (var scope = provider.CreateAsyncScope())
-            await scope.ServiceProvider.GetRequiredService<JobRunner<ProviderIdentityFingerprintRefreshJob>>()
-                .RunAsync(dispatch.JobId, "redelivery", default);
+        await using var provider = CreateFingerprintRunnerProvider(clock, claimOptions);
+        await RunFingerprintRefreshAsync(provider, dispatch.JobId, "redelivery");
 
         var completed = await seed.Jobs.OfType<ProviderIdentityFingerprintRefreshJobEntity>().SingleAsync();
         completed.Id.ShouldBe(dispatch.JobId);
@@ -195,6 +179,51 @@ public sealed partial class ProviderIdentityDatabaseTests
         await ScheduleAsync();
         (await seed.JobDispatches.CountAsync()).ShouldBe(1);
     }
+
+    [Fact]
+    public async Task RefreshFingerprintJob_UnattributedCancellation_PreservesClaimAndRethrowsOriginal()
+    {
+        await using var db = _database.CreateContext();
+        await Seed(db);
+        var clock = new ManualTimeProvider(new DateTimeOffset(2030, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        var claims = new JobExecutionClaimOptions();
+        await ScheduleFingerprintRefreshAsync(db, clock);
+        var jobId = (await db.Jobs.OfType<ProviderIdentityFingerprintRefreshJobEntity>().SingleAsync()).Id;
+        var dispatches = new JobDispatchRepository(db, clock);
+        var delivery = (await dispatches.TryClaimAsync(jobId, default)).ShouldNotBeNull();
+        await dispatches.AcknowledgeAsync(delivery, "interrupted", default);
+
+        using var unrelated = new CancellationTokenSource();
+        unrelated.Cancel();
+        var original = new OperationCanceledException("Fingerprint publication was interrupted.", unrelated.Token);
+        await using var provider = CreateFingerprintRunnerProvider(clock, claims, new InterruptFingerprintPublication(original));
+        var thrown = await Record.ExceptionAsync(() => RunFingerprintRefreshAsync(provider, jobId, "interrupted"));
+
+        thrown.ShouldBeSameAs(original);
+        var unfinished = await db.Jobs.OfType<ProviderIdentityFingerprintRefreshJobEntity>().SingleAsync();
+        unfinished.Phase.ShouldBe("Refreshing");
+        unfinished.CompletedAt.ShouldBeNull();
+        unfinished.ExecutionFenceToken.ShouldNotBeNull();
+        unfinished.ExecutionLeaseExpiresAtUtc.ShouldBe(clock.GetUtcNow() + claims.LeaseDuration);
+        unfinished.HangfireJobId.ShouldBe("interrupted");
+        unfinished.ToDomain().Errors.ShouldBeEmpty();
+        (await db.JobDispatches.SingleAsync()).DeliveredAtUtc.ShouldNotBeNull();
+        (await dispatches.GetAvailableAsync(10, default)).ShouldBeEmpty();
+        (await ReadStoredAsync(db)).ShouldHaveSingleItem().Fingerprint.ShouldBeNull();
+
+        clock.Advance(claims.LeaseDuration);
+        (await dispatches.GetAvailableAsync(10, default)).ShouldBe([jobId]);
+        var replacement = (await dispatches.TryClaimAsync(jobId, default)).ShouldNotBeNull();
+        await dispatches.AcknowledgeAsync(replacement, "redelivery", default);
+        await RunFingerprintRefreshAsync(provider, jobId, "redelivery");
+
+        var completed = await db.Jobs.OfType<ProviderIdentityFingerprintRefreshJobEntity>().SingleAsync();
+        completed.Id.ShouldBe(jobId);
+        completed.Phase.ShouldBe("Completed");
+        completed.ExecutionFenceToken.ShouldBeNull();
+        (await ReadStoredAsync(db)).ShouldBe(await ReadLiveAsync(db));
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -400,6 +429,50 @@ public sealed partial class ProviderIdentityDatabaseTests
         next.ClaimToken.ShouldNotBeNull();
         await dispatches.AcknowledgeAsync(next, "due", default);
         (await db.JobDispatches.SingleAsync()).HangfireJobId.ShouldBe("due");
+    }
+
+    private ServiceProvider CreateFingerprintRunnerProvider(TimeProvider clock, JobExecutionClaimOptions claimOptions,
+        params IInterceptor[] interceptors)
+    {
+        var options = Substitute.For<IRomdOptions>();
+        options.DataDirectory.Returns(Path.GetTempPath());
+        var services = new ServiceCollection();
+        services.AddSingleton(clock);
+        services.AddSingleton(claimOptions);
+        services.AddSingleton(options);
+        services.AddScoped(_ => new RomdDbContext(_database.CreateOptions(builder => builder.AddInterceptors(interceptors))));
+        services.AddScoped<IUnitOfWork, EfUnitOfWork>();
+        services.AddScoped<IAuditContext, JobAuditContext>();
+        services.AddScoped<IJobExecutionMutationGuard, JobExecutionMutationGuard>();
+        services.AddSingleton(Substitute.For<IJobNotifier>());
+        services.AddLogging();
+        services.AddRomdJobExecution();
+        services.AddScoped<JobRunner<ProviderIdentityFingerprintRefreshJob>>();
+        return services.BuildServiceProvider();
+    }
+
+    private static async Task RunFingerprintRefreshAsync(ServiceProvider provider, Guid jobId, string delivery)
+    {
+        await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<JobRunner<ProviderIdentityFingerprintRefreshJob>>()
+            .RunAsync(jobId, delivery, CancellationToken.None);
+    }
+
+    private sealed class InterruptFingerprintPublication(OperationCanceledException failure) : DbCommandInterceptor
+    {
+        private bool _interrupted;
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (!_interrupted && command.CommandText.StartsWith("UPDATE romd.\"TitleIdentityFingerprints\" stored", StringComparison.Ordinal))
+            {
+                _interrupted = true;
+                throw failure;
+            }
+
+            return new(result);
+        }
     }
 
     private static Task ScheduleFingerprintRefreshAsync(RomdDbContext db, TimeProvider clock) =>
