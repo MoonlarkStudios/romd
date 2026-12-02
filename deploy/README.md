@@ -1,9 +1,15 @@
 # ROMD deployment
 
 ROMD's Docker Compose bundle runs PostgreSQL 18, the worker, both portals,
-and the browser player on one server. Start with the
-[quick start](../docs/self-hosting/production-deployment.md#quick-start)
-to configure `.env`, start the stack, and trust the HTTPS certificate. For a
+and the browser player on one server. Configure `.env` as shown in the
+[quick start](../docs/self-hosting/production-deployment.md#quick-start), then
+run this from the extracted release directory.
+
+```bash
+docker compose up -d --wait --wait-timeout 240
+```
+
+Return to the quick start to export and trust the HTTPS certificate. For a
 running installation, see [upgrade](../docs/self-hosting/production-deployment.md#upgrade)
 or [backup and restore](../docs/self-hosting/production-deployment.md#backup-and-restore).
 
