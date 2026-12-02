@@ -96,10 +96,13 @@ public sealed class LooseCdChdImportTests(LooseCdChdImportFixture fixture, ITest
         {
             // The busy CD leaves no outcome while another loose ROM can complete.
             await File.WriteAllBytesAsync(unrelatedPath, new byte[] { 0x96, 0x52, 0x27, 0xfa });
+            int representationId = await db.Database.SqlQueryRaw<int>("""
+                SELECT "RepresentationId" AS "Value" FROM romd."CurrentCatalogCdLayoutBindings"
+                """).SingleAsync();
             await using var blockingScope = fixture.Services.CreateAsyncScope();
             var blocker = blockingScope.ServiceProvider.GetRequiredService<RomdDbContext>();
             await using var transaction = await blocker.Database.BeginTransactionAsync();
-            await CatalogTopologyFence.AcquireAsync(blocker, default);
+            await blocker.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(9415, {representationId})");
             rerunId = await AcceptAsync(rescan: false, allowUnidentified: true);
             var retryAt = await ReadDeferralAsync(rerunId);
             (await db.TrackedTitles.AnyAsync(row => row.TitleId == titleId)).ShouldBeFalse();
