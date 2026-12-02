@@ -101,7 +101,7 @@ public sealed record SourceFileIdentity(
     ///     Whether this open file is on a filesystem known to provide the identity the cross-run index needs.
     ///     Check the handle because the import can cross a mount below its root, or even mount one file.
     /// </summary>
-    internal static bool SupportsImportIndex(SafeFileHandle handle)
+    internal static bool SupportsImportIndex(SafeFileHandle handle, SourceFileIdentity identity)
     {
         if (!NativeStat)
             return false;
@@ -115,8 +115,8 @@ public sealed record SourceFileIdentity(
             if ((DarwinX64 ? FstatFsDarwin64(descriptor, statfs) : FstatFs(descriptor, statfs)) != 0)
                 return false;
             return OperatingSystem.IsMacOS()
-                ? DarwinFilesystemName(statfs) is "apfs" or "hfs" or "ufs" or "zfs"
-                : LinuxFilesystemSupportsImportIndex((uint)BitConverter.ToUInt64(statfs, 0));
+                ? DarwinFilesystemSupportsImportIndex(DarwinFilesystemName(statfs), identity.ChangeTimeNanoseconds)
+                : LinuxFilesystemSupportsImportIndex((uint)BitConverter.ToUInt64(statfs, 0), identity.ChangeTimeNanoseconds);
         }
         catch (EntryPointNotFoundException)
         {
@@ -130,13 +130,21 @@ public sealed record SourceFileIdentity(
         }
     }
 
-    internal static bool LinuxFilesystemSupportsImportIndex(uint type) => type is
+    // ext-family magic also covers seconds-only inodes, and overlay can expose the lower
+    // filesystem's clock. Accept whole seconds only as ordinary import inputs.
+    private static bool HasSubsecondChangeTime(long? changeTime) =>
+        changeTime is { } nanoseconds && nanoseconds % 1_000_000_000 != 0;
+
+    internal static bool LinuxFilesystemSupportsImportIndex(uint type, long? changeTime) => HasSubsecondChangeTime(changeTime) && type is
         0x0000EF53 or // ext2, ext3, ext4
         0x58465342 or // XFS
         0x9123683e or // Btrfs
         0x2fc12fc1 or // ZFS
         0x01021994 or // tmpfs
         0x794c7630; // overlayfs
+
+    internal static bool DarwinFilesystemSupportsImportIndex(string type, long? changeTime) =>
+        HasSubsecondChangeTime(changeTime) && type is "apfs" or "zfs";
 
     private static string DarwinFilesystemName(byte[] statfs)
     {

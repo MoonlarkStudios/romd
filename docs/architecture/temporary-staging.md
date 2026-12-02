@@ -229,9 +229,14 @@ ZIP/7z support, decoder memory limits and move-source retention are described in
 [archive uploads and path imports](../features/archive-imports.md).
 No atomic provenance is invented for imports completed by older binaries.
 
+The path-import source index requires a supported filesystem and an observed
+subsecond change time. A copy-mode archive enters the index when the same
+worker delivery extracts it and records successful outcomes for every member.
+The extraction checkpoint saves archive roots for resuming ordinary ingestion.
+
 Copy-mode path imports can reuse complete prior ROM outcomes when an opened
-source has the same size, modification time, device, inode and change time on
-a supported filesystem. The worker writes a durable `Unchanged` manifest
+source has the same size, modification time, device, inode and change time.
+The worker writes a durable `Unchanged` manifest
 entry, reserves its paths against extraction, then journals its deduplicated
 outcomes under the upload execution fence while holding key-share locks on
 the referenced ROMs. It restages from the originals if any required ROM or

@@ -7,7 +7,8 @@ namespace Romd.Infrastructure.Import;
 internal static class ImportSourceIndexRecords
 {
     internal static IReadOnlyList<ImportSourceRecord> Create(UploadJob job, ImportManifest manifest,
-        IReadOnlyList<JobItem> outcomes, IReadOnlySet<string> exactReads, CancellationToken ct)
+        IReadOnlyList<JobItem> outcomes, IReadOnlySet<string> exactReads, IReadOnlyDictionary<string, string>? freshArchiveRoots,
+        CancellationToken ct)
     {
         if (!manifest.ShouldIndex(job))
             return [];
@@ -22,9 +23,12 @@ internal static class ImportSourceIndexRecords
             ct.ThrowIfCancellationRequested();
             if (entry.SourceFingerprint() is not { } fingerprint)
                 continue;
-            var members = entry.Kind == ImportManifestEntryKind.Source
-                ? LooseMembers(entry.WorkspaceRelativePath, exactReads, successes)
-                : ArchiveMembers(entry, successes);
+            var members = entry.Kind switch
+            {
+                ImportManifestEntryKind.Source => LooseMembers(entry.WorkspaceRelativePath, exactReads, successes),
+                ImportManifestEntryKind.Workspace => ArchiveMembers(entry, freshArchiveRoots, successes),
+                _ => null
+            };
             if (members is not null)
                 records.Add(new(manifest.SourcePathOf(entry), entry.SourceRelativePath, fingerprint, members, trackingApplied));
         }
@@ -37,9 +41,13 @@ internal static class ImportSourceIndexRecords
             ? [ImportSourceMember.LooseFile(rom)]
             : null;
 
-    private static ImportSourceMember[]? ArchiveMembers(ImportManifestEntry entry, IReadOnlyDictionary<string, int> successes)
+    private static ImportSourceMember[]? ArchiveMembers(ImportManifestEntry entry,
+        IReadOnlyDictionary<string, string>? freshArchiveRoots, IReadOnlyDictionary<string, int> successes)
     {
-        if (entry.ArchiveRoot is not { Length: > 0 } root || entry.ArchiveMembers is not { Count: > 0 } leaves)
+        if (entry.ArchiveRoot is not { Length: > 0 } root || entry.ArchiveMembers is not { Count: > 0 } leaves ||
+            freshArchiveRoots is null ||
+            !freshArchiveRoots.TryGetValue(entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar), out string? proofRoot) ||
+            ImportManifest.NormalizeRelativePath(proofRoot) != root)
             return null;
 
         var members = new ImportSourceMember[leaves.Count];

@@ -172,13 +172,26 @@ public sealed class SourceFileFenceTests : IDisposable
         SourceFileIdentity.LinuxFilesystemKeepsInodes(type).ShouldBe(keeps);
 
     [Theory]
-    [InlineData(0xEF53u, true)] // ext4
-    [InlineData(0x01021994u, true)] // tmpfs
-    [InlineData(0x6969u, false)] // NFS
-    [InlineData(0x65735546u, false)] // FUSE
-    [InlineData(0u, false)] // unknown filesystem
-    public void LinuxFilesystemSupportsImportIndex_RequiresKnownStableFilesystem(uint type, bool supported) =>
-        SourceFileIdentity.LinuxFilesystemSupportsImportIndex(type).ShouldBe(supported);
+    [InlineData(0xEF53u, 1_000_000_007L, true)] // ext4 with subsecond inode timestamps
+    [InlineData(0xEF53u, 1_000_000_000L, false)] // ext-family seconds-only timestamps
+    [InlineData(0x794C7630u, 1_000_000_000L, false)] // overlay with uncertain lower clock
+    [InlineData(0x01021994u, 1_000_000_007L, true)] // tmpfs
+    [InlineData(0x01021994u, null, false)]
+    [InlineData(0x6969u, 1_000_000_007L, false)] // NFS
+    [InlineData(0x65735546u, 1_000_000_007L, false)] // FUSE
+    [InlineData(0u, 1_000_000_007L, false)] // unknown filesystem
+    public void LinuxFilesystemSupportsImportIndex_RequiresKnownStableFilesystemAndSubsecondChangeTime(uint type, long? changeTime,
+        bool supported) => SourceFileIdentity.LinuxFilesystemSupportsImportIndex(type, changeTime).ShouldBe(supported);
+
+    [Theory]
+    [InlineData("apfs", 1_000_000_007L, true)]
+    [InlineData("apfs", 1_000_000_000L, false)]
+    [InlineData("hfs", 1_000_000_000L, false)]
+    [InlineData("hfs", 1_000_000_007L, false)]
+    [InlineData("ufs", 1_000_000_007L, false)]
+    [InlineData("nfs", 1_000_000_007L, false)]
+    public void DarwinFilesystemSupportsImportIndex_RequiresKnownStableFilesystemAndSubsecondChangeTime(string type, long changeTime,
+        bool supported) => SourceFileIdentity.DarwinFilesystemSupportsImportIndex(type, changeTime).ShouldBe(supported);
 
     [Theory]
     [InlineData("smbfs", false)]

@@ -68,7 +68,8 @@ public sealed class ArchiveExtractionStep
         directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         var reserved = ReserveSourcePaths(sourcePaths ?? []);
         long availableBytes = _fileSystem.DriveInfo.New(directory).AvailableFreeSpace;
-        using var journal = await ArchiveExtractionJournal.OpenAsync(directory, _limits, _maxJournalBytes, ct)
+        var recovered = await ArchiveExtractionJournal.OpenAsync(directory, _limits, _maxJournalBytes, ct);
+        using var journal = recovered
             ?? await CreateJournalAsync(directory, availableBytes, recordArchiveRoots, recordCopyArchiveRoots, ct);
 
         // Publication was recorded before unlinking the source. Finish an interrupted unlink
@@ -108,7 +109,9 @@ public sealed class ArchiveExtractionStep
         // A drained queue is also a checkpoint: a crash before the DB phase transition must not
         // rescan extracted archives as new inputs or reset cumulative quotas/depth.
         journal.Sync();
-        if (recordCopyArchiveRoots && !journal.RecordsCopyArchiveRoots)
+        // A previous extraction attempt can recover its workspace, but the checkpoint does
+        // not identify each original output leaf. Its root map alone cannot certify cache membership.
+        if (recordCopyArchiveRoots && (recovered is not null || !journal.RecordsCopyArchiveRoots))
             return new Dictionary<string, string>();
         return journal.PublishedRoots ?? new Dictionary<string, string>();
     }
