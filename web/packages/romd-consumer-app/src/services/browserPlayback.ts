@@ -5,7 +5,7 @@ import type {
   ConsumerTitleDetail,
 } from '@romd/consumer-api-client';
 import { systemKeys } from '@romd/foundation/catalog';
-import { PLAYER_PROTOCOL_LIMITS } from '@romd/player-protocol';
+import { PLAYER_PROTOCOL_LIMITS, type SHIPWEB_RUNTIME } from '@romd/player-protocol';
 import { getDownloadFileName, type VerifiedDownload } from './downloadVerification';
 
 // Cores ROMD knows how to map to a platform. The dedicated player may advertise
@@ -18,6 +18,8 @@ export type EmulatorJsCore =
   | 'genesis_plus_gx'
   | 'smsplus'
   | 'mupen64plus_next';
+
+export type BrowserPlaybackRuntime = EmulatorJsCore | typeof SHIPWEB_RUNTIME;
 
 export const browserPlaybackMaxBytes = PLAYER_PROTOCOL_LIMITS.romBytes;
 
@@ -34,7 +36,7 @@ export type BrowserPlaybackPreflight =
 
 export interface BrowserPlaybackCandidate {
   item: ConsumerReleaseManifestItem;
-  core: EmulatorJsCore;
+  core: BrowserPlaybackRuntime;
   systemName: string;
   sizeBytes: number;
 }

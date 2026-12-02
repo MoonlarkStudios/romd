@@ -32,6 +32,8 @@ out/
 web/node_modules/
 web/**/node_modules/
 web/**/dist/
+web/packages/romd-player-app/public/shipweb/
+web/packages/romd-player-app/public/.shipweb-*/
 web/.pnpm-store/
 src/Romd.Admin.Host/openapi/
 src/Romd.Admin.Host/wwwroot/

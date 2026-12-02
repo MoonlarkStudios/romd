@@ -11,6 +11,7 @@ interface PlayerDevelopmentConfig {
   };
   cores: string[];
   allowedParents: string[];
+  shipWeb?: boolean;
 }
 
 type PlayerDevelopmentEnv = Record<string, string | undefined>;

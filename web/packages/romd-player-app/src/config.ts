@@ -25,6 +25,7 @@ export interface PlayerRuntimeConfig {
   };
   cores: string[];
   allowedParents: string[];
+  shipWeb?: boolean;
 }
 
 export class PlayerConfigError extends Error {
@@ -127,6 +128,9 @@ export function parsePlayerRuntimeConfig(
     },
     cores,
     allowedParents,
+    ...(value.shipWeb === true && {
+      shipWeb: true,
+    }),
   };
 }
 
