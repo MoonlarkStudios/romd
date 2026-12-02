@@ -117,8 +117,8 @@ fetch a JavaScript Blob, and the app reports only download handoff, not completi
 The browser handles progress, disk storage, and errors after handoff. An expired
 or failed capability can be retried by requesting a fresh ticket.
 
-Admin tickets are opaque random 256-bit capabilities held in a bounded in-memory
-cache in the Admin host. They contain an immutable, authorized file snapshot.
+Admin tickets are opaque random 256-bit capabilities held in bounded in-memory
+stores in the Admin host. They contain an immutable, authorized file snapshot.
 Title, release and file tickets expire after two minutes. All tickets can be used
 more than once until they expire so browser retries work.
 Restart or eviction invalidates them. Authorization changes do not revoke an
@@ -139,12 +139,18 @@ canonical, nonempty job GUID as `id`. The ticket redeems at
 `/api/download-tickets/{token}`. Issuance checks the existing creator,
 library and materialization-generation authorization, then binds the completed
 ZIP path. Omit `format` or send null: any nonnull override is invalid because the archive
-already contains the format chosen when its job was created. The ticket expires
-24 hours after the job completed, at the artifact's cleanup cutoff. A missing
-artifact or a request for a ticket past that cutoff returns `404`. The finished
-ZIP supports byte ranges. It has a strong `ETag` tied to the export attempt and a
-`Last-Modified` timestamp from the file. A matching `If-Range` lets the browser
-resume, while an outdated validator returns the whole archive.
+already contains the format chosen when its job was created. The job shows a
+download and its ticket remains valid until 24 hours after completion. A missing
+archive or a request at or after that cutoff returns `404`, even before physical
+cleanup. Authorized repeat requests reuse the same ticket for the archive. The
+completed-export store has a separate capacity of 4,096 archives. Issuing a
+ticket for a new archive at capacity returns `503`.
+
+The finished ZIP has a strong `ETag` tied to the export attempt and a
+`Last-Modified` timestamp from the file. A single byte range returns `206`.
+When a request includes `If-Range`, the strong tag or HTTP date must match
+exactly to resume. A mismatch returns the whole archive. Other conditional
+requests can return `304` or `412`, and an unsatisfiable range returns `416`.
 
 Consumer saving uses signed content grants for the chosen manifest-item format.
 The signed payload binds its filename, SHA-256 and length. Older grants without
@@ -186,8 +192,8 @@ are recorded and skipped, without changing their selected format. The job's
 format and progress are returned with its status. The library workspace offers
 all three choices and links the queued job.
 
-Collection scope, advanced export settings, resumable/range delivery and durable
-multi-host ticket storage are separate changes.
+Collection scope, advanced export settings and durable multi-host ticket
+storage are separate changes.
 
 Logical ROM downloads and single-file ticket redemptions are bulk transfers. They
 join the host's bounded bulk decoder queue when every slot outside the

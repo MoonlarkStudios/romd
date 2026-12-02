@@ -40,6 +40,9 @@ public static class ExportErrors
     public static Error NotFound() =>
         Error.NotFound("Export.NotFound", "Export not found.");
 
+    public static Error TicketCapacity() =>
+        Error.Custom(503, "Export.TicketCapacity", "Completed export tickets are temporarily unavailable.");
+
     public static Error FileNotFound() =>
         Error.NotFound("Export.FileNotFound", "The file was not found or is no longer stored.");
 }

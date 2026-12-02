@@ -1063,7 +1063,7 @@ public sealed class MediaDeliveryCharacterizationTests(MediaDeliveryCharacteriza
             return new("/api/download-tickets/characterization", DateTimeOffset.UtcNow.AddMinutes(1));
         }
 
-        public AdminDownloadTicket? TryIssueCompletedExport(CompletedExportArtifact artifact) =>
+        public ErrorOr<AdminDownloadTicket> IssueCompletedExport(CompletedExportArtifact artifact) =>
             throw new NotSupportedException();
 
         public AdminDownloadPlan? Resolve(string token) => null;

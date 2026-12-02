@@ -1,3 +1,5 @@
+using ErrorOr;
+
 namespace Romd.Admin.Application.Export;
 
 public sealed record AdminDownloadPlan(string Filename, IReadOnlyList<ExportArchiveEntry> Entries, bool IsArchive,
@@ -8,6 +10,6 @@ public sealed record AdminDownloadTicket(string DownloadUrl, DateTimeOffset Expi
 public interface IAdminDownloadTickets
 {
     AdminDownloadTicket Issue(AdminDownloadPlan plan);
-    AdminDownloadTicket? TryIssueCompletedExport(CompletedExportArtifact artifact);
+    ErrorOr<AdminDownloadTicket> IssueCompletedExport(CompletedExportArtifact artifact);
     AdminDownloadPlan? Resolve(string token);
 }

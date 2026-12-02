@@ -3,6 +3,7 @@ using System.Text;
 using ErrorOr;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
+using Microsoft.OpenApi;
 using Romd.Admin.Application.Export;
 using Romd.Admin.Application.Export.Commands.QueueLibraryExport;
 using Romd.Admin.Application.Export.Queries.AuthorizeExportDownload;
@@ -41,15 +42,32 @@ public static class ExportEndpoints
             .WithDescription("Issue a ticket that downloads one title or release as a zip archive, one complete file, or a completed export archive")
             .ProducesCreated<AdminDownloadTicket>()
             .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status403Forbidden,
-                StatusCodes.Status404NotFound, StatusCodes.Status409Conflict)
+                StatusCodes.Status404NotFound, StatusCodes.Status409Conflict, StatusCodes.Status503ServiceUnavailable)
             .RequireAuthorization(AuthorizationPolicies.RequireUser);
 
         tickets.MapGet("{token}", RedeemDownload)
             .WithName("RedeemAdminDownload")
+            .WithDescription("Download a ticket's artifact. Completed export archives support conditional requests and single byte ranges.")
             .Produces(StatusCodes.Status200OK, contentType: "application/zip")
             .Produces(StatusCodes.Status206PartialContent, contentType: "application/zip")
+            .ConditionalRead()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .ProducesProblem(StatusCodes.Status416RangeNotSatisfiable)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+            .AddOpenApiOperationTransformer((operation, _, _) =>
+            {
+                operation.Parameters ??= [];
+                operation.Parameters.Add(new OpenApiParameter
+                {
+                    Name = HeaderNames.IfMatch,
+                    In = ParameterLocation.Header,
+                    Description = "Optional strong validator for a completed export archive. A failed precondition returns 412.",
+                    Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+                });
+                return Task.CompletedTask;
+            })
             .AllowAnonymous();
 
         group.MapPost("library", ExportLibrary)
@@ -210,8 +228,8 @@ public static class ExportEndpoints
             {
                 // The worker writes each attempt to its own path and never replaces a published archive.
                 string attemptHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(completed.Path)));
-                return Results.File(artifact, "application/zip", plan.Filename, enableRangeProcessing: true,
-                    lastModified: File.GetLastWriteTimeUtc(artifact.SafeFileHandle), entityTag: new EntityTagHeaderValue($"\"{attemptHash}\""));
+                return new CompletedExportDownloadResult(artifact, plan.Filename,
+                    File.GetLastWriteTimeUtc(artifact.SafeFileHandle), new EntityTagHeaderValue($"\"{attemptHash}\""));
             }
             catch
             {
@@ -278,7 +296,7 @@ public static class ExportEndpoints
             return result.Errors.ToProblem();
         if (result.Value.ExportPath is not { } path || result.Value.CompletedAt is not { } completedAt || !File.Exists(path))
             return new[] { ExportErrors.NotFound() }.ToProblem();
-        var ticket = tickets.TryIssueCompletedExport(new(Path.GetFullPath(path), completedAt));
-        return ticket is null ? new[] { ExportErrors.NotFound() }.ToProblem() : TicketCreated(context, ticket);
+        var ticket = tickets.IssueCompletedExport(new(Path.GetFullPath(path), completedAt));
+        return ticket.Match(success => TicketCreated(context, success), errors => errors.ToProblem());
     }
 }

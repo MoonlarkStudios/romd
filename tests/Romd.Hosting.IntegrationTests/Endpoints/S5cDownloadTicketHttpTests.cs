@@ -52,6 +52,7 @@ public sealed class S5cDownloadTicketHttpTests(IntegrationTestFixture fixture)
             await SeedAsync(ExportJobEntity.FromDomain(job));
             using var client = fixture.CreateAuthenticatedClient();
             using var anonymous = fixture.CreateClient();
+            string? issuedUrl = null;
             foreach (bool explicitNull in new[] { false, true })
             {
                 var body = new Dictionary<string, object?> { ["target"] = "ExportJob", ["id"] = job.Id.ToString("D") };
@@ -65,6 +66,9 @@ public sealed class S5cDownloadTicketHttpTests(IntegrationTestFixture fixture)
                 using var ticket = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
                 string url = ticket.RootElement.GetProperty("downloadUrl").GetString()!;
                 (response.Headers.Location.OriginalString == url).ShouldBeTrue();
+                if (issuedUrl is not null)
+                    url.ShouldBe(issuedUrl);
+                issuedUrl = url;
                 (await anonymous.GetByteArrayAsync(url)).ShouldBe(new byte[] { 1, 2, 3 });
             }
         }
@@ -110,6 +114,68 @@ public sealed class S5cDownloadTicketHttpTests(IntegrationTestFixture fixture)
             full.StatusCode.ShouldBe(HttpStatusCode.OK);
             full.Content.Headers.ContentRange.ShouldBeNull();
             (await full.Content.ReadAsByteArrayAsync()).ShouldBe(bytes);
+
+            foreach (int delta in new[] { -1, 0, 1 })
+            {
+                using var date = new HttpRequestMessage(HttpMethod.Get, url);
+                date.Headers.Range = new RangeHeaderValue(2, null);
+                date.Headers.IfRange = new RangeConditionHeaderValue(lastModified.AddSeconds(delta));
+                using var dated = await anonymous.SendAsync(date);
+                dated.StatusCode.ShouldBe(delta == 0 ? HttpStatusCode.PartialContent : HttpStatusCode.OK);
+                dated.Headers.AcceptRanges.ShouldBe(["bytes"]);
+                (await dated.Content.ReadAsByteArrayAsync()).ShouldBe(delta == 0 ? bytes[2..] : bytes);
+            }
+
+            using var suffix = new HttpRequestMessage(HttpMethod.Get, url);
+            suffix.Headers.Range = new RangeHeaderValue(null, 2);
+            using var suffixResponse = await anonymous.SendAsync(suffix);
+            suffixResponse.StatusCode.ShouldBe(HttpStatusCode.PartialContent);
+            (await suffixResponse.Content.ReadAsByteArrayAsync()).ShouldBe(bytes[^2..]);
+
+            using var cached = new HttpRequestMessage(HttpMethod.Get, url);
+            cached.Headers.IfNoneMatch.Add(etag);
+            using var notModified = await anonymous.SendAsync(cached);
+            notModified.StatusCode.ShouldBe(HttpStatusCode.NotModified);
+            (await notModified.Content.ReadAsByteArrayAsync()).ShouldBeEmpty();
+
+            using var needsMatch = new HttpRequestMessage(HttpMethod.Get, url);
+            needsMatch.Headers.IfMatch.Add(new EntityTagHeaderValue("\"old-attempt\""));
+            using var mismatch = await anonymous.SendAsync(needsMatch);
+            using var mismatchProblem = await ProblemEnvelope.ReadAsync(mismatch, 412, "Export.DownloadPreconditionFailed");
+
+            using var malformed = new HttpRequestMessage(HttpMethod.Get, url);
+            malformed.Headers.TryAddWithoutValidation("If-Match", "unquoted");
+            using var badHeader = await anonymous.SendAsync(malformed);
+            using var headerProblem = await ProblemEnvelope.ReadAsync(badHeader, 400, "Request.InvalidParameter");
+            headerProblem.RootElement.GetProperty("errors").TryGetProperty("If-Match", out _).ShouldBeTrue();
+
+            using var pastEof = new HttpRequestMessage(HttpMethod.Get, url);
+            pastEof.Headers.Range = new RangeHeaderValue(bytes.Length, null);
+            using var beyond = await anonymous.SendAsync(pastEof);
+            beyond.Content.Headers.ContentRange!.ToString().ShouldBe("bytes */5");
+            using var rangeProblem = await ProblemEnvelope.ReadAsync(beyond, 416, "Export.DownloadRangeNotSatisfiable");
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task ExportJob_RetainedFilePastCutoff_StatusAndIssuanceBothRejectDownload()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"romd-expired-export-{Guid.NewGuid():N}.zip");
+        try
+        {
+            await File.WriteAllBytesAsync(path, [1, 2, 3]);
+            var job = Completed(path, DateTimeOffset.UtcNow.AddHours(-24));
+            await SeedAsync(ExportJobEntity.FromDomain(job));
+            using var admin = fixture.CreateAuthenticatedClient();
+
+            using var status = await admin.GetAsync($"/api/jobs/{job.Id:D}");
+            status.StatusCode.ShouldBe(HttpStatusCode.OK);
+            using var payload = JsonDocument.Parse(await status.Content.ReadAsStringAsync());
+            payload.RootElement.GetProperty("hasDownload").GetBoolean().ShouldBeFalse();
+            using var issue = await admin.PostAsJsonAsync("/api/download-tickets", new { target = "ExportJob", id = job.Id.ToString("D") });
+            using var problem = await ProblemEnvelope.ReadAsync(issue, 404, "Export.NotFound");
+            File.Exists(path).ShouldBeTrue();
         }
         finally { File.Delete(path); }
     }
@@ -143,14 +209,15 @@ public sealed class S5cDownloadTicketHttpTests(IntegrationTestFixture fixture)
         using var response = await client.PostAsJsonAsync("/api/download-tickets", new { target = "ExportJob", id = id.ToString("D") });
         using var problem = await ProblemEnvelope.ReadAsync(response, 404, "Export.NotFound");
     }
-    private static ExportJob Completed(string path)
+    private static ExportJob Completed(string path, DateTimeOffset? completedAt = null)
     {
-        var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow);
-        job.Start("ticket-test", startedAt: DateTimeOffset.UtcNow);
+        var finished = completedAt ?? DateTimeOffset.UtcNow;
+        var job = ExportJob.CreateAllCatalog(createdAt: finished.AddMinutes(-2));
+        job.Start("ticket-test", startedAt: finished.AddMinutes(-1));
         job.BeginPackaging();
         job.BeginStoring();
         job.SetExportPath(path);
-        job.Complete(completedAt: DateTimeOffset.UtcNow);
+        job.Complete(completedAt: finished);
         return job;
     }
     private async Task SeedAsync(JobEntity row)

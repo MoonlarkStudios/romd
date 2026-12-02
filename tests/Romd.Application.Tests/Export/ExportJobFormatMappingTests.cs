@@ -18,4 +18,22 @@ public sealed class ExportJobFormatMappingTests
         var job = ExportJob.CreateAllCatalog(createdAt: DateTimeOffset.UtcNow, format: format);
         job.ToContract(new SystemKeys(new Dictionary<int, string>())).Format.ShouldBe(wire);
     }
+
+    [Fact]
+    public void ToContract_CompletedArchive_StopsAdvertisingDownloadAtCutoff()
+    {
+        var completedAt = DateTimeOffset.UnixEpoch.AddHours(1);
+        var job = ExportJob.CreateAllCatalog(createdAt: completedAt.AddMinutes(-10));
+        job.Start("export-test", startedAt: completedAt.AddMinutes(-5));
+        job.BeginPackaging();
+        job.BeginStoring();
+        job.SetExportPath(Path.GetFullPath("completed.zip"));
+        job.Complete(completedAt: completedAt);
+        var keys = new SystemKeys(new Dictionary<int, string>());
+        var cutoff = completedAt.AddHours(24);
+
+        job.ToContract(keys, cutoff.AddTicks(-1)).HasDownload.ShouldBeTrue();
+        job.ToContract(keys, cutoff).HasDownload.ShouldBeFalse();
+        job.ToContract(keys, cutoff.AddTicks(1)).HasDownload.ShouldBeFalse();
+    }
 }

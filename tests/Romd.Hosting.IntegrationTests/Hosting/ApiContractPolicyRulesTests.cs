@@ -44,6 +44,32 @@ public sealed class ApiContractPolicyRulesTests
             .ShouldBe(declaresMalformedHeader ? [] : ["admin PATCH /api/things/{thingId}"]);
     }
 
+    [Theory]
+    [InlineData(false, false, false, true)]
+    [InlineData(false, true, false, false)]
+    [InlineData(true, true, false, true)]
+    [InlineData(false, true, true, true)]
+    public void R7_ConditionalRead_AllowsOnlyOptionalIfMatchWithItsErrors(
+        bool required, bool declaresMalformedHeader, bool declaresMissingHeader, bool violation)
+    {
+        var definition = JsonNode.Parse("""
+            {"paths":{"/api/downloads/{id}":{"get":{
+              "parameters":[{"name":"If-Match","in":"header","schema":{"type":"string"}}],
+              "responses":{"200":{},"412":{}}
+            }}}}
+            """).ShouldNotBeNull();
+        var operation = definition["paths"]!["/api/downloads/{id}"]!["get"]!;
+        operation["parameters"]![0]!["required"] = required;
+        if (declaresMalformedHeader)
+            operation["responses"]!["400"] = new JsonObject();
+        if (declaresMissingHeader)
+            operation["responses"]!["428"] = new JsonObject();
+        using var document = JsonDocument.Parse(definition.ToJsonString());
+
+        Rule("R7").FindViolations(ApiOperation.FromDocument("admin", document))
+            .ShouldBe(violation ? ["admin GET /api/downloads/{id}"] : []);
+    }
+
     private const string SyntheticDocument =
         """
         {

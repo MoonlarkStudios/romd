@@ -277,7 +277,7 @@ public sealed class ArchiveDeliveryEndpointsTests
                 clock.Advance(TimeSpan.FromMinutes(3));
                 tickets.Resolve(token).ShouldNotBeNull();
                 clock.Advance(ticket.ExpiresAt - clock.GetUtcNow());
-                tickets.TryIssueCompletedExport(new(path, job.CompletedAt!.Value)).ShouldBeNull();
+                tickets.IssueCompletedExport(new(path, job.CompletedAt!.Value)).FirstError.ShouldBe(ExportErrors.NotFound());
             }
             if (change == "missing")
                 File.Delete(path);

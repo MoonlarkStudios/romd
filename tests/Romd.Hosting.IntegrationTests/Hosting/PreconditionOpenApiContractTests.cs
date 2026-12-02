@@ -20,6 +20,25 @@ public sealed class PreconditionOpenApiContractTests(ApiContractPolicyGuardrailT
 {
     private const string ProblemDetailsReference = "#/components/schemas/ProblemDetails";
 
+    [Fact]
+    public void CompletedExportDownload_DeclaresRangesValidatorsAndReadPreconditionProblems()
+    {
+        var operation = Operation("admin", "/api/download-tickets/{token}", "get");
+        var ifMatch = operation.GetProperty("parameters").EnumerateArray()
+            .Where(parameter => parameter.GetProperty("name").GetString() == "If-Match").ShouldHaveSingleItem();
+        ifMatch.GetProperty("in").GetString().ShouldBe("header");
+        (!ifMatch.TryGetProperty("required", out var required) || !required.GetBoolean()).ShouldBeTrue();
+        var responses = operation.GetProperty("responses");
+        HasETag(responses.GetProperty("200")).ShouldBeTrue();
+        HasETag(responses.GetProperty("206")).ShouldBeTrue();
+        responses.GetProperty("304").TryGetProperty("content", out _).ShouldBeFalse();
+        foreach (string status in new[] { "412", "416" })
+        {
+            responses.GetProperty(status).GetProperty("content").GetProperty("application/problem+json")
+                .GetProperty("schema").GetProperty("$ref").GetString().ShouldBe(ProblemDetailsReference);
+        }
+    }
+
     [Theory]
     [InlineData("admin", "/api/systems/{systemKey}", "patch", true)]
     [InlineData("admin", "/api/systems/{systemKey}/enrichment/defaults", "patch", true)]

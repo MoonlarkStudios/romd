@@ -8875,6 +8875,10 @@ export type CreateDownloadTicketErrors = {
      * Conflict
      */
     409: ProblemDetails;
+    /**
+     * Service Unavailable
+     */
+    503: ProblemDetails;
 };
 
 export type CreateDownloadTicketError = CreateDownloadTicketErrors[keyof CreateDownloadTicketErrors];
@@ -8890,6 +8894,12 @@ export type CreateDownloadTicketResponse = CreateDownloadTicketResponses[keyof C
 
 export type RedeemAdminDownloadData = {
     body?: never;
+    headers?: {
+        /**
+         * Optional strong validator for a completed export archive. A failed precondition returns 412.
+         */
+        'If-Match'?: string;
+    };
     path: {
         token: string;
     };
@@ -8906,6 +8916,14 @@ export type RedeemAdminDownloadErrors = {
      * Not Found
      */
     404: ProblemDetails;
+    /**
+     * Precondition Failed
+     */
+    412: ProblemDetails;
+    /**
+     * Range Not Satisfiable
+     */
+    416: ProblemDetails;
     /**
      * Service Unavailable
      */
