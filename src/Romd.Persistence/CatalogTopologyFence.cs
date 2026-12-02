@@ -8,7 +8,8 @@ namespace Romd.Persistence;
 ///     Transaction-scoped PostgreSQL advisory lock shared by every catalog-topology writer
 ///     (DAT delete/replace, title moves, derivation, and source-link writers). Row locks cannot
 ///     serialize writers that touch different tables; one advisory key can. Consumers that write
-///     against the current topology take it in shared mode. The caller-owned transaction releases it.
+///     against the current topology and workers publishing a library take it in shared mode.
+///     The caller-owned transaction releases it.
 /// </summary>
 public static class CatalogTopologyFence
 {
@@ -42,9 +43,28 @@ public static class CatalogTopologyFence
     ///     <see cref="CatalogTopologyBusyException" /> and leaves the transaction aborted.
     /// </summary>
     public static Task AcquireSharedAsync(DbContext context, TimeSpan waitLimit, CancellationToken cancellationToken) =>
-        AcquireWithinAsync(context, waitLimit, () => context.Database.ExecuteSqlAsync(
+        AcquireWithinAsync(context, waitLimit, () => AcquireSharedCoreAsync(context, cancellationToken), cancellationToken);
+
+    /// <summary>Worker publication queues for the shared fence without a client command deadline.</summary>
+    internal static async Task AcquireSharedForPublicationAsync(DbContext context, CancellationToken cancellationToken)
+    {
+        RequireTransaction(context);
+        int? originalTimeout = context.Database.GetCommandTimeout();
+        context.Database.SetCommandTimeout(0);
+        try
+        {
+            await AcquireSharedCoreAsync(context, cancellationToken);
+        }
+        finally
+        {
+            context.Database.SetCommandTimeout(originalTimeout);
+        }
+    }
+
+    private static Task AcquireSharedCoreAsync(DbContext context, CancellationToken cancellationToken) =>
+        context.Database.ExecuteSqlAsync(
             $"SELECT pg_advisory_xact_lock_shared(hashtext({LockName}))",
-            cancellationToken), cancellationToken);
+            cancellationToken);
 
     private static async Task AcquireWithinAsync(DbContext context, TimeSpan waitLimit, Func<Task> acquire,
         CancellationToken cancellationToken)

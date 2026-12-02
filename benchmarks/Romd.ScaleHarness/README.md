@@ -23,6 +23,44 @@ for the measured envelope, exact exclusions, safe setup and interpretation.
 The representative workload is opt-in; default infrastructure tests use only a
 60-title synthetic regression fixture. `all` retains its existing scenario set.
 
+## Library publication
+
+`--scenario materialization` measures the production library publication store
+with a prepared candidate snapshot, from reading the library revision through
+flush and commit. It records the first publish, a refresh changing the payload
+state of 1% of ordinary titles and releases, and unchanged refreshes with 0, 50,
+and 500 selected disc sets. Each accepted set has two distinct releases of one
+title. The sets share one active DAT on a second platform, so the existing
+per-set claims query sees 1,000 claims at the full scale. Other titles have one
+release each. The 100k fixture therefore has 100,000 titles and 100,500 releases.
+
+```bash
+mise exec -- dotnet run -c Release --project benchmarks/Romd.ScaleHarness -- \
+  --scale 100k --scenario materialization --connection-string "$publicationConnection" \
+  --data-dir "$publicationData" --results-dir "$publicationResults"
+```
+
+Use a quiet, task-owned PostgreSQL 18 server. The harness recreates
+`romd_scale_<scale>_publication` on every invocation and needs database
+creation, vacuum, and checkpoint permissions. Use `--scale 30k` for the
+smaller fixture and repeat each scale in a fresh process. This opt-in route
+avoids the older admin dataset used by `--scenario all`.
+
+Each case records publication wall time, fence wait, and fence hold from the
+acquire returning to the commit returning. The hold excludes acquisition wait.
+It counts top-level EF SQL statements under the fence, excluding the acquire
+and commit, and reports row deltas from `pg_stat_user_tables` after flushing
+the writer's counters. The WAL figure is the server-wide insertion LSN delta
+after a pre-case vacuum and checkpoint, including WAL still buffered on the
+server. Keep other writes and checkpoints out of the measured interval. A
+representative `EXPLAIN (ANALYZE, BUFFERS)` for the
+production disc-claim query is collected after the largest case. The fixture
+checks persisted population, payload state and ordered set membership.
+
+Projection building, media ingest, job/outbox settlement and overlapping
+consumer or ingest writes are outside this isolated baseline. The published
+projection contains synthetic payload states and no ROM bytes.
+
 ## Catalog rebuild
 
 `--scenario catalog-rebuild` runs the production

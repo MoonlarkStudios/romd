@@ -48,10 +48,10 @@ public interface ILibraryRepository
     Task FlagAllForRematerializationAsync(CancellationToken ct = default);
     Task FlagForRematerializationByPlatformAsync(int platformId, CancellationToken ct = default);
     /// <summary>
-    ///     Stages projection publication inside the caller's active transaction. Keep the returned
-    ///     receipt alive through the caller's flush and commit or rollback, then dispose it.
+    ///     Applies projection publication inside the caller's active transaction and returns whether
+    ///     the materialization token was accepted. The caller owns the job outcome, outbox and commit.
     /// </summary>
-    Task<IStagedLibraryPublication> StageMaterializedProjectionsAndActivateAsync(
+    Task<bool> StageMaterializedProjectionsAndActivateAsync(
         int libraryId,
         MaterializedLibraryProjection projection,
         int itemCount,
@@ -75,15 +75,6 @@ public interface ILibraryRepository
         int libraryId,
         int titleId,
         CancellationToken ct = default);
-}
-
-/// <summary>
-///     A publication's staged state. Disposal releases only publication-owned tracking; it never
-///     flushes or commits. Dispose after the owning transaction has committed or rolled back.
-/// </summary>
-public interface IStagedLibraryPublication : IDisposable
-{
-    bool Applied { get; }
 }
 
 public sealed record LibraryContentCounts(int OwnedTitleCount, int AvailableTitleCount, int CollectionCount);

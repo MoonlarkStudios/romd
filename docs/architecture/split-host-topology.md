@@ -327,11 +327,18 @@ cleanup remain job-scoped when imports share original files. An already-removed
 source retains the second successful import's manifest for the existing bounded
 retry/age-out policy; rejected originals remain intact.
 
-Materialization publishes `MaterializedLibraryTitles` and
-`MaterializedLibraryReleases` with the library generation and outbox in one
-transaction. It does not replace a shared manifest/CAS artifact. Keep the
-active-library index, execution fence and configuration/reflag compare token;
-raising the worker count does not replace any of those protections.
+Materialization publishes titles, releases, and disc sets with the library
+generation, job outcome, and outbox in one transaction. The worker copies the
+projection before waiting for the shared catalog topology fence, with no
+worker-imposed deadline on that wait. It acquires the fence before locking the
+library row. Separate libraries can publish concurrently, and consumer play
+writes can proceed while they hold the shared fence. Catalog rebuilds and
+other exclusive topology writers still serialize with publication.
+
+The active-library index and job execution fence protect same-library job
+races. An ingest can commit without acquiring the topology fence. Its
+invalidation rotates the library's compare token so an older candidate cannot
+activate.
 
 The 2026-09-05 local comparison used PostgreSQL 18 in Docker, eight libraries
 sharing 1,000 titles/releases, and the real candidate reader, projection builder,

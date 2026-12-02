@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
+using Npgsql;
 using OpenIddict.EntityFrameworkCore;
 using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Catalog;
@@ -48,9 +49,8 @@ public sealed class LibraryRepositoryTests
                 await repository.StageMaterializedProjectionsAndMarkConfigurationInvalidAsync(
                     seed.LibraryId, "invalid", before.MaterializationRevision);
             else
-                using (await repository.StageMaterializedProjectionsAndActivateAsync(
-                    seed.LibraryId, ReplacementProjection(seed.LibraryId), 1, before.MaterializationRevision))
-                { }
+                await repository.StageMaterializedProjectionsAndActivateAsync(
+                    seed.LibraryId, ReplacementProjection(seed.LibraryId), 1, before.MaterializationRevision);
         });
 
         var after = (await repository.GetByIdAsync(seed.LibraryId))!;
@@ -64,7 +64,7 @@ public sealed class LibraryRepositoryTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Publication_StagingThrows_ReleasesOnlyOwnedTrackingAndLeavesRollbackToCaller(bool autoDetectChangesEnabled)
+    public async Task Publication_DuplicateProjectionKey_RejectsAndLeavesRollbackToCaller(bool autoDetectChangesEnabled)
     {
         await using var database = await CreateDatabaseAsync();
         var context = database.Context;
@@ -78,21 +78,22 @@ public sealed class LibraryRepositoryTests
         var invalidProjection = projection with { Titles = [projection.Titles[0], projection.Titles[0]] };
         await using var transaction = await context.Database.BeginTransactionAsync();
 
-        await Should.ThrowAsync<ArgumentException>(() => repository.StageMaterializedProjectionsAndActivateAsync(
+        var error = await Should.ThrowAsync<PostgresException>(() => repository.StageMaterializedProjectionsAndActivateAsync(
             seed.LibraryId, invalidProjection, 1, before.MaterializationRevision));
+        error.SqlState.ShouldBe(PostgresErrorCodes.UniqueViolation);
 
         context.ChangeTracker.Entries<MaterializedLibraryTitleEntity>().ShouldBeEmpty();
         context.ChangeTracker.Entries<MaterializedLibraryReleaseEntity>().ShouldBeEmpty();
         context.ChangeTracker.Entries<PlatformEntity>().Single().Entity.ShouldBeSameAs(preexisting);
         context.ChangeTracker.AutoDetectChangesEnabled.ShouldBe(autoDetectChangesEnabled);
-        (await repository.GetByIdAsync(seed.LibraryId))!.MaterializationRevision.ShouldNotBe(before.MaterializationRevision);
+        context.Database.CurrentTransaction.ShouldBeSameAs(transaction);
         await transaction.RollbackAsync();
         (await repository.GetByIdAsync(seed.LibraryId))!.MaterializationRevision.ShouldBe(before.MaterializationRevision);
         (await context.MaterializedLibraryTitles.Select(row => row.TitleId).ToListAsync()).ShouldBe([1]);
     }
 
     [Fact]
-    public async Task Publication_CallerFlushAndCommit_PersistsChildrenBeforeReleasingOnlyOwnedTracking()
+    public async Task Publication_CallerFlushAndCommit_PublishesWithOtherStagedWritesAndLeavesTrackingAlone()
     {
         await using var database = await CreateDatabaseAsync();
         var context = database.Context;
@@ -105,35 +106,21 @@ public sealed class LibraryRepositoryTests
         context.Collections.Add(unrelated);
         var unitOfWork = new EfUnitOfWork(context);
         await using var transaction = await unitOfWork.BeginTransactionAsync();
-        var publication = await repository.StageMaterializedProjectionsAndActivateAsync(
+        bool applied = await repository.StageMaterializedProjectionsAndActivateAsync(
             seed.LibraryId, ReplacementProjection(seed.LibraryId), 1, before.MaterializationRevision);
-        try
-        {
-            publication.Applied.ShouldBeTrue();
-            context.ChangeTracker.Entries<MaterializedLibraryTitleEntity>().ShouldContain(entry => entry.State == EntityState.Added);
-            (await context.MaterializedLibraryTitles.Select(row => row.TitleId).ToListAsync()).ShouldBe([1]);
-            context.Entry(unrelated).State.ShouldBe(EntityState.Added);
+        applied.ShouldBeTrue();
+        context.Entry(unrelated).State.ShouldBe(EntityState.Added);
+        (await context.MaterializedLibraryTitles.Select(row => row.TitleId).ToListAsync()).ShouldBe([2]);
+        (await context.MaterializedLibraryReleases.Select(row => row.DatGameId).ToListAsync()).ShouldBe([2]);
 
-            await unitOfWork.FlushAsync();
-            (await context.MaterializedLibraryTitles.Select(row => row.TitleId).ToListAsync()).ShouldBe([2]);
-            (await context.MaterializedLibraryReleases.Select(row => row.DatGameId).ToListAsync()).ShouldBe([2]);
-            await using (var read = database.CreateReadContext())
-            {
-                (await read.MaterializedLibraryTitles.Select(row => row.TitleId).ToListAsync()).ShouldBe([1]);
-                (await read.Collections.AnyAsync(row => row.Id == 99)).ShouldBeFalse();
-            }
-            await transaction.CommitAsync();
-        }
-        catch
+        await unitOfWork.FlushAsync();
+        await using (var read = database.CreateReadContext())
         {
-            await transaction.RollbackAsync();
-            throw;
+            (await read.MaterializedLibraryTitles.Select(row => row.TitleId).ToListAsync()).ShouldBe([1]);
+            (await read.MaterializedLibraryReleases.Select(row => row.DatGameId).ToListAsync()).ShouldBe([1]);
+            (await read.Collections.AnyAsync(row => row.Id == 99)).ShouldBeFalse();
         }
-        finally
-        {
-            publication.Dispose();
-            publication.Dispose();
-        }
+        await transaction.CommitAsync();
 
         context.ChangeTracker.Entries<MaterializedLibraryTitleEntity>().ShouldBeEmpty();
         context.ChangeTracker.Entries<MaterializedLibraryReleaseEntity>().ShouldBeEmpty();
@@ -588,7 +575,7 @@ public sealed class LibraryRepositoryTests
             .SingleAsync();
 
         bool activated = await repository.PublishProjectionAsync(database.Context,
-            1, new MaterializedLibraryProjection([], []), 12, token);
+            1, ReplacementProjection(1), 12, token);
 
         activated.ShouldBeFalse();
         var entity = await database.Context.Libraries.SingleAsync(library => library.Id == 1);
@@ -597,6 +584,8 @@ public sealed class LibraryRepositoryTests
         entity.LastMaterializedAt.ShouldBeNull();
         entity.UpdatedAt.ShouldBe(persistedUpdatedAt);
         entity.MaterializationGeneration.ShouldBe(0);
+        (await database.Context.MaterializedLibraryTitles.AnyAsync()).ShouldBeFalse();
+        (await database.Context.MaterializedLibraryReleases.AnyAsync()).ShouldBeFalse();
     }
 
     [Theory]

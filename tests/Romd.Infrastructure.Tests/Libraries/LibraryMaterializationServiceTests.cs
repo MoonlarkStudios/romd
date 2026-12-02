@@ -83,15 +83,13 @@ public sealed partial class LibraryMaterializationServiceTests
             .Returns((ErrorOr.ErrorOr<Guid>)materializationToken);
         libraryRepo.GetByIdAsync(7, Arg.Any<CancellationToken>())
             .Returns(library, updatedLibrary);
-        var publication = Substitute.For<IStagedLibraryPublication>();
-        publication.Applied.Returns(activated);
         libraryRepo.StageMaterializedProjectionsAndActivateAsync(
                 library.Id,
                 Arg.Any<MaterializedLibraryProjection>(),
                 1,
                 materializationToken,
                 Arg.Any<CancellationToken>())
-            .Returns(publication);
+            .Returns(activated);
         dataProvider.GetCandidatesAsync(library.Configuration, Arg.Any<CancellationToken>())
             .Returns(candidates);
 
@@ -121,7 +119,7 @@ public sealed partial class LibraryMaterializationServiceTests
         {
             unitOfWork.FlushAsync(Arg.Any<CancellationToken>());
             transaction.CommitAsync(Arg.Any<CancellationToken>());
-            publication.Dispose();
+            transaction.DisposeAsync();
         });
     }
 
@@ -130,23 +128,21 @@ public sealed partial class LibraryMaterializationServiceTests
     [InlineData("commit")]
     [InlineData("rollback")]
     [InlineData("cleanup-only")]
-    public async Task MaterializeAsync_PublicationCleanupThrows_PreservesPrimaryFailureOrCommittedResult(string failure)
+    public async Task MaterializeAsync_TransactionCleanupThrows_PreservesPrimaryFailureOrCommittedResult(string failure)
     {
         var repository = Substitute.For<ILibraryRepository>();
         var provider = Substitute.For<IMaterializationDataProvider>();
         var outbox = Substitute.For<IAdminEventOutbox>();
         var unitOfWork = Substitute.For<IUnitOfWork>();
         var transaction = Substitute.For<ITransaction>();
-        var publication = Substitute.For<IStagedLibraryPublication>();
         var primary = new InvalidOperationException("Publication primary failure.");
         var library = NewLibrary(7, "Cleanup", needsMaterialization: true);
         repository.ClaimMaterializationRevisionAsync(7, Arg.Any<CancellationToken>())
             .Returns((ErrorOr.ErrorOr<Guid>)library.MaterializationRevision);
         repository.GetByIdAsync(7, Arg.Any<CancellationToken>()).Returns(library);
         repository.StageMaterializedProjectionsAndActivateAsync(7, Arg.Any<MaterializedLibraryProjection>(),
-            0, library.MaterializationRevision, Arg.Any<CancellationToken>()).Returns(publication);
-        publication.Applied.Returns(true);
-        publication.When(receipt => receipt.Dispose()).Do(_ => throw new InvalidOperationException("Cleanup failure."));
+            0, library.MaterializationRevision, Arg.Any<CancellationToken>()).Returns(true);
+        transaction.DisposeAsync().Returns(_ => new ValueTask(Task.FromException(new InvalidOperationException("Cleanup failure."))));
         unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(transaction);
         provider.GetCandidatesAsync(Arg.Any<LibraryConfiguration>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<TitleCandidates>());
         if (failure is "outbox" or "rollback")
@@ -170,7 +166,7 @@ public sealed partial class LibraryMaterializationServiceTests
             (await Should.ThrowAsync<InvalidOperationException>(() => service.MaterializeAsync(7))).ShouldBeSameAs(primary);
             await transaction.Received(1).RollbackAsync(CancellationToken.None);
         }
-        publication.Received(1).Dispose();
+        await transaction.Received(1).DisposeAsync();
     }
 
     [Fact]

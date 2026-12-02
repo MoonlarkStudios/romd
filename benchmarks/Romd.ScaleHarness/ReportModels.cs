@@ -37,7 +37,18 @@ public sealed record CaseResult(
     public IReadOnlyList<long>? ManagedHeapBaselineBytes { get; init; }
     public IReadOnlyList<long>? RetainedManagedDeltasBytes { get; init; }
     public CatalogRebuildMeasurement? CatalogRebuild { get; init; }
+    public MaterializationMeasurement? Materialization { get; init; }
 }
+
+/// <summary>Publication counters from a disposable instance. Fence timing excludes the wait to acquire it.</summary>
+public sealed record MaterializationMeasurement(
+    IReadOnlyList<TableRowDelta> Rows,
+    long WalBytes,
+    long CheckpointsStarted,
+    int StatementsUnderFence,
+    double FenceWaitMs,
+    double FenceHoldMs,
+    int DiscSets);
 
 /// <summary>Tuples written to one table during a case, from <c>pg_stat_user_tables</c>.</summary>
 public sealed record TableRowDelta(string Table, long Inserted, long Updated, long Deleted);
