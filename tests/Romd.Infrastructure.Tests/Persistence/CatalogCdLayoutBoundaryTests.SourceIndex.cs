@@ -1,5 +1,7 @@
+using System.Data.Common;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Domain.Jobs;
 using Romd.Domain.Source.Rom;
@@ -50,6 +52,65 @@ public sealed partial class CatalogCdLayoutBoundaryTests
         match.CdProof.ShouldNotBeNull().Binding.ShouldBe(cd.CdProof.Binding);
         match.Members.ShouldBe(cd.Members);
         match.TrackingApplied.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task FindUnchangedAsync_ConcurrentPromotion_SeesIndexedOrPendingProof()
+    {
+        var (graph, _, revision) = await RetainAsync(preferred: true, ObservedContainer(canonical: false));
+        var layout = graph.Manifest.ShouldBeOfType<RomReconstructionManifest.CdTracks>();
+        var fingerprint = ImportSourceFingerprint.From(graph.ArtifactSize, Observed.UtcDateTime, 1, 2, 3, true).ShouldNotBeNull();
+        const string path = "/imports/disc.chd";
+        var members = new[] { new ImportSourceMember("track.bin", graph.Outputs.Single().RomId!.Value) };
+        var proof = new ImportSourceCdProof(ImportSourceCdBinding.From(Publication(graph.Id, revision).Requirement),
+            1, ["fixture"], ["track.bin"], layout.LayoutFingerprint().ToString());
+        var archived = new ImportSourceRecord(path, "disc.chd", fingerprint, members, TrackingApplied: false) { CdProof = proof };
+        var archivedJob = Guid.NewGuid();
+        var ordinaryJob = Guid.NewGuid();
+        var probe = new ImportSourceProbe(path, fingerprint) { RequiresTracking = true };
+
+        await using var writer = database.CreateContext();
+        var writerIndex = new ImportSourceIndex(writer);
+        await writerIndex.RecordAsync(archivedJob, [archived], default);
+        writer.Set<ImportSourceCdRecoveryEntity>().Add(new()
+        {
+            SourceWitness = fingerprint.Witness(path),
+            JobId = ordinaryJob,
+            CreatedAt = Observed,
+            CdSource = JsonSerializer.Serialize(new ImportSourceCd(proof, members))
+        });
+        await writer.SaveChangesAsync();
+
+        var promote = new AfterSourceLookup(async ct =>
+            (await writerIndex.RecordAsync(ordinaryJob, [archived with { TrackingApplied = true }], ct))
+                .ShouldBe(ImportSourceRecordingResult.Finished));
+        await using var reader = new Romd.Persistence.RomdDbContext(database.CreateOptions(options => options.AddInterceptors(promote)));
+        var before = (await new ImportSourceIndex(reader).FindUnchangedAsync([probe], default))[path];
+        promote.Promoted.ShouldBeTrue();
+        before.JobId.ShouldBe(archivedJob);
+        before.TrackingApplied.ShouldBeFalse();
+        before.CdRecovery.ShouldNotBeNull().JobId.ShouldBe(ordinaryJob);
+
+        var after = (await writerIndex.FindUnchangedAsync([probe], default))[path];
+        after.JobId.ShouldBe(ordinaryJob);
+        after.TrackingApplied.ShouldBeTrue();
+        after.CdRecovery.ShouldBeNull();
+    }
+
+    private sealed class AfterSourceLookup(Func<CancellationToken, Task> promote) : DbCommandInterceptor
+    {
+        internal bool Promoted { get; private set; }
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
+            DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            if (!Promoted && command.CommandText.Contains("FROM romd.\"ImportSourceEntries\"", StringComparison.Ordinal))
+            {
+                Promoted = true;
+                await promote(cancellationToken);
+            }
+            return result;
+        }
     }
 
     [Theory]
