@@ -579,9 +579,11 @@ configured drop-folder imports preflight their full copy plans.
 
 When a mixed import must process additional files, it checkpoints eligible
 unchanged archives separately. After fresh extraction and DAT publication, each
-archive checks current catalog matches and durable member outcomes. When that
-check requires ordinary ingestion, staging revalidates the original, checks disk
-space and records the additional staged entries in the extraction journal. The
+archive checks current catalog matches and durable member outcomes. The worker
+pins the retained ROM rows and commits all reused members of one archive in a
+single transaction. When the check requires ordinary ingestion, staging
+revalidates the original, checks disk space and records the additional staged
+entries in the extraction journal. The
 manifest retains each completed extraction before the next deferred archive can
 stage, so replay finishes the same extraction without copying completed siblings
 again.
