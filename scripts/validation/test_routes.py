@@ -64,6 +64,25 @@ class RouteTests(unittest.TestCase):
         next(c for c in self.registry['checks'] if c['id'] == 'media.recipe-reports')['groups'] = []
         self.assertTrue(any('media.recipe-reports' in e for e in self.errors()))
 
+    def test_integration_excludes_development_connections_from_the_test_process(self):
+        integration = next(check for check in self.registry['checks'] if check['id'] == 'backend.integration')
+        names = {
+            'ConnectionStrings__Romd', 'ConnectionStrings__RomdProvisioning',
+            'ConnectionStrings__Hangfire', 'ConnectionStrings__HangfireProvisioning',
+        }
+        self.assertEqual(names, set(integration['unset_environment']))
+        script = 'import os, sys; print(sum(name in os.environ for name in sys.argv[1:]))'
+        probe = integration | {
+            'container_environment': False,
+            'local': [sys.executable, '-c', script, *sorted(names)],
+        }
+        control = probe | {'id': 'ambient-control', 'unset_environment': []}
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, dict.fromkeys(names, 'fixture')):
+            evidence = Path(temporary)
+            self.assertEqual(0, execute([probe, control], ROOT, evidence))
+            self.assertEqual('0', (evidence / 'backend.integration.log').read_text().strip())
+            self.assertEqual('4', (evidence / 'ambient-control.log').read_text().strip())
+
     def test_recipe_is_required_in_ci_and_has_real_commands(self):
         for field, value in [('required_ci', False), ('ci', ['echo', 'passed']),
                              ('ci', ['echo', 'scripts/ci/recipe_reports.py']), ('local', [])]:

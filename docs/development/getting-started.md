@@ -336,6 +336,9 @@ Use the normal validation commands in [contributing](../../CONTRIBUTING.md).
 Local PostgreSQL-backed checks launched by `mise run test` and
 `mise run test:integration` receive the selected runtime's Testcontainers
 endpoint. Ryuk cleanup stays enabled. CI retains its Docker selection.
+The registered host integration check clears the four development PostgreSQL
+and Hangfire connection strings from the test process. Fixtures that use a
+database supply their own connection strings.
 
 Mise test tasks call `scripts/validation/run.py` with a group from
 `scripts/validation/checks.json`. To see or rerun part of a group, prefer a
