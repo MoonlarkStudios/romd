@@ -169,8 +169,12 @@ def browse(runner, stage, tag):
         runner.browser(stage, 'none')
 
 
-def drill(work, evidence, baseline, candidate, lifecycle=ContainerLifecycle):
+def drill(work, evidence, baseline, candidate, receipt, lifecycle=ContainerLifecycle):
     """Upgrade an installation of `baseline` to `candidate`, then restore the pre-upgrade backup."""
+    fields = ('sha256', 'sourceCommit', 'releaseTag', 'images')
+    receipt.update(baseline={key: baseline.manifest[key] for key in fields},
+                   candidate={key: candidate.manifest[key] for key in fields},
+                   commands=[])
     old_qa, new_qa = baseline.qa, candidate.qa
     env = old_qa.deployment_environment(work, baseline.root, baseline.ingress)
     project = env['COMPOSE_PROJECT_NAME']
@@ -186,6 +190,7 @@ def drill(work, evidence, baseline, candidate, lifecycle=ContainerLifecycle):
                  lambda current=runner: current.compose('down', '--volumes', '--remove-orphans', stage='cleanup-project'))
                 for runner in (rolled_back, upgraded)]
     for runner in (old, upgraded, rolled_back):
+        runner.commands = receipt['commands']
         runner.control_authority()
     with gate.monitor(cleanups):
         source = old_qa.RecoverySequence(old.run, baseline.root / 'scripts/deployment/compose.sh', gate, env,
@@ -221,12 +226,9 @@ def drill(work, evidence, baseline, candidate, lifecycle=ContainerLifecycle):
         rolled_back.trust('rollback', authority)
         rolled_back.persisted_state = old.persisted_state
         browse(rolled_back, 'browser-after-rollback', baseline.tag)
-    fields = ('sha256', 'sourceCommit', 'releaseTag', 'images')
-    return dict(baseline={key: baseline.manifest[key] for key in fields},
-                candidate={key: candidate.manifest[key] for key in fields},
-                persistedState=old.persisted_state,
-                certificateAuthoritySha256=hashlib.sha256(authority.encode()).hexdigest(),
-                checks=list(CHECKS), commands=old.commands + upgraded.commands + rolled_back.commands)
+    receipt.update(persistedState=old.persisted_state,
+                   certificateAuthoritySha256=hashlib.sha256(authority.encode()).hexdigest(),
+                   checks=list(CHECKS))
 
 
 def upgrade(output, revision, tag, requested=None):
@@ -269,7 +271,7 @@ def upgrade(output, revision, tag, requested=None):
             baseline = SimpleNamespace(qa=old_qa, root=install, manifest=manifest, ingress=ingress, tag=baseline_tag)
             images, candidate = stage_candidate(command.run, registry, work, revision, tag, pins)
             receipt.update(imageIds=images, dependencies=pins)
-            receipt.update(drill(work, output, baseline, candidate))
+            drill(work, output, baseline, candidate, receipt)
             receipt['result'] = 'passed'
         except ERRORS as error:
             receipt['failure'] = str(error) if type(error) in (ValueError, RuntimeError) else type(error).__name__
