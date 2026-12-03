@@ -701,6 +701,38 @@ public sealed class ArchiveExtractionStepTests : IDisposable
     }
 
     [Fact]
+    public async Task Journal_CompactionDropsOptionalRootsAndRetainsDeferredArchive()
+    {
+        const long maxBytes = 2304;
+        string prefix = new('p', 100);
+        var time = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        (ArchiveExtractionJournal.DeferredArchivePath Archive, long Entries, long Bytes) expected;
+        using (var journal = await ArchiveExtractionJournal.CreateAsync(_workspace, _defaultLimits,
+                   new ExtractionBudget(_defaultLimits, long.MaxValue, 0), [], recordArchiveRoots: false,
+                   maxBytes, default, recordCopyArchiveRoots: true))
+        {
+            for (int index = 0; index < 12 && journal.RecordsCopyArchiveRoots; index++)
+            {
+                string target = $"{prefix}{index}";
+                Directory.CreateDirectory(Path.Combine(_workspace, target));
+                await journal.EnqueueDeferredAsync(new(target + ".zip", 1, 100, time), target, 1, default);
+                await journal.RecordCompletionAsync(journal.RemainingEntries - 1, journal.RemainingBytes - 10, [], default);
+                journal.FinishSourceCleanup();
+            }
+
+            journal.RecordsCopyArchiveRoots.ShouldBeFalse();
+            journal.PublishedRoots.ShouldBeNull();
+            expected = (journal.DeferredArchive.ShouldNotBeNull(), journal.RemainingEntries, journal.RemainingBytes);
+        }
+        File.ReadLines(JournalPath).First().ShouldContain("DeferredArchive");
+        using var reopened = (await OpenJournalAsync(maxBytes)).ShouldNotBeNull();
+        reopened.DeferredArchive.ShouldBe(expected.Archive);
+        reopened.Next.ShouldBeNull();
+        reopened.RemainingEntries.ShouldBe(expected.Entries);
+        reopened.RemainingBytes.ShouldBe(expected.Bytes);
+    }
+
+    [Fact]
     public async Task Extract_StateLargerThanHalfTheJournalCap_FailsClosedBeforeExtraction()
     {
         var archives = WriteNestedArchives();

@@ -12,6 +12,7 @@ using Romd.Admin.Application.Ingestion.Classification;
 using Romd.Admin.Application.Ingestion.Extraction;
 using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Jobs;
+using Romd.Admin.Application.Source.Rom.Commands.IngestRom;
 using Romd.Admin.Application.Titles.Enrichment;
 using Romd.Admin.Application.Titles;
 using Romd.Domain.Identity;
@@ -22,7 +23,7 @@ using Romd.Persistence.Identity;
 
 namespace Romd.Infrastructure.Jobs.Executors;
 
-public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
+public sealed partial class UploadJobExecutor : IJobExecutor<UploadJob>
 {
     private const int _progressSaveInterval = 50;
 
@@ -110,6 +111,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                     staged = await _staging.StageAsync(job, workDirectory, OnFileAsync, token, useSourceIndex);
                     if (staged.IsError)
                         return;
+                    var uncachedArchivePaths = staged.Value.UncachedArchivePaths;
                     bool retryWithoutCache = staged.Value.NeedsUncachedRetry;
                     if (staged.Value.Manifest is { } manifest && manifest.UnchangedEntries().Any())
                     {
@@ -117,8 +119,14 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                         retryWithoutCache = !await _sourceSkips.TryRecordUnchangedOutcomesAsync(job, manifest, allowCachedUnidentified, token);
                     }
                     if (retryWithoutCache)
+                    {
                         staged = await _staging.StageAsync(job, workDirectory, OnFileAsync, token,
-                            useSourceIndex, deferLooseMatches: true);
+                            useSourceIndex, deferLooseMatches: true, deferArchiveMatches: true,
+                            uncachedArchivePaths: uncachedArchivePaths);
+                        if (!staged.IsError && staged.Value.NeedsUncachedRetry)
+                            staged = await _staging.StageAsync(job, workDirectory, OnFileAsync, token,
+                                useSourceIndex, deferLooseMatches: true);
+                    }
                 }, async token =>
                 {
                     await copyGate.WaitAsync(token);
@@ -253,14 +261,18 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         // Copy-mode path imports read non-archive files in place; the manifest names and classifies them.
         var sourceManifest = await ImportManifest.ReadAsync(ImportManifest.PathForWorkspace(workDirectory), ct);
         var skipped = ImportSourceSkips.Members(sourceManifest);
+        var deferredArchives = ImportSourceSkips.DeferredMembers(sourceManifest);
+        int archivedRomCount = skipped.Count + deferredArchives.Count;
         bool canReuseSources = CanReuseImportSources(job) && sourceManifest?.ShouldIndex(job) == true;
-        var (dats, roms, unsupportedArchives) = await ClassifyFilesAsync(workDirectory, sourceManifest, job, context, skipped.Count, ct);
+        if (deferredArchives.Count > 0 && !canReuseSources)
+            throw new JobPermanentFailureException("Deferred archive reuse does not match this import's source or mode.");
+        var (dats, roms, unsupportedArchives) = await ClassifyFilesAsync(workDirectory, sourceManifest, job, context, archivedRomCount, ct);
         if (job.PhaseEnum == UploadPhase.Classifying)
         {
-            job.SetDiscoveredFiles(dats.Count, roms.Count + skipped.Count);
+            job.SetDiscoveredFiles(dats.Count, roms.Count + archivedRomCount);
             await context.CheckpointAsync(ct);
         }
-        else if (job.DatsDiscovered != dats.Count || job.RomsDiscovered != roms.Count + skipped.Count)
+        else if (job.DatsDiscovered != dats.Count || job.RomsDiscovered != roms.Count + archivedRomCount)
         {
             throw new JobPermanentFailureException("The upload workspace changed after classification; ingestion cannot safely resume.");
         }
@@ -284,14 +296,14 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             context.ReportUploadProgress(); // Recover a committed outcome whose aggregate checkpoint was lost.
         ImportSourceSkips.AssertOutcomes(skipped, outcomes,
             canReuseSources && job.PhaseEnum == UploadPhase.IngestingRoms ? sourceManifest : null);
-        if (job.PhaseEnum == UploadPhase.Classifying && skipped.Count > 0)
+        if (job.PhaseEnum == UploadPhase.Classifying && archivedRomCount > 0)
             job.BeginDatIngestion();
         if (job.PhaseEnum is UploadPhase.IngestingDats or UploadPhase.IngestingRoms)
             job.RestoreIngestionProgress(outcomes);
         var completed = outcomes.Select(item => (item.Kind, item.FileName)).ToHashSet();
         var discovered = dats.Select(input => (JobItemKind.Dat, input.RelativePath))
             .Concat(roms.Select(input => (JobItemKind.Rom, input.RelativePath)))
-            .Concat(skipped.Select(member => (JobItemKind.Rom, member.JournalPath))).ToHashSet();
+            .Concat(skipped.Concat(deferredArchives).Select(member => (JobItemKind.Rom, member.JournalPath))).ToHashSet();
         if (!completed.IsSubsetOf(discovered))
             throw new JobPermanentFailureException("The upload workspace no longer contains a recorded file.");
         dats.RemoveAll(input => completed.Contains((JobItemKind.Dat, input.RelativePath)));
@@ -337,10 +349,30 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                         .Select(item => item.PlatformId!.Value));
                     await RebuildRoutedCatalogsAsync(routedPlatformIds, context);
                 }
+                if (job.PhaseEnum == UploadPhase.IngestingDats)
+                {
+                    job.BeginRomIngestion();
+                    await context.CheckpointAsync(ct);
+                }
+                var archiveTracking = new Dictionary<string, RetainedRomTrackingEvidence>(StringComparer.Ordinal);
+                if (deferredArchives.Count > 0 && canReuseSources)
+                {
+                    IReadOnlyList<JobItem> reusedArchives = [];
+                    await WithHeartbeatAsync(async token =>
+                    {
+                        (sourceManifest, reusedArchives) = await ResolveDeferredArchivesAsync(job, workDirectory,
+                            sourceManifest!, completed, roms, allowUnidentified, archiveTracking, token);
+                    }, context.CheckpointAsync, ct);
+                    foreach (var outcome in reusedArchives)
+                        job.RecordRomResult(RomIngestOutcome.Deduplicated, outcome.CreatedAt);
+                    if (reusedArchives.Count > 0)
+                        context.ReportUploadProgress();
+                }
                 matchedPlatformIds.UnionWith(await ProcessRomsAsync(
                     job, roms, job.MaxParallelRoms, allowUnidentified, context, sink, unsupportedArchives,
-                    canReuseSources, canReuseSources && (skipped.Count > 0 ||
-                        outcomes.Any(outcome => outcome.Reason == JobItemReason.UnchangedSource)), recoveredCdPaths));
+                    canReuseSources, canReuseSources && (archivedRomCount > 0 ||
+                        outcomes.Any(outcome => outcome.Reason == JobItemReason.UnchangedSource)), recoveredCdPaths,
+                    archiveTracking));
             }
             catch (Exception ex) when (IngestionFailure.RequiresDeferral(ex))
             {
@@ -428,7 +460,8 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         var recovered = manifest.SourceEntries()
             .Where(entry => entry.DeferredCdRecovery is not null &&
                 (entry.DeferredCdSource is null || recoveredCdPaths.Contains(entry.WorkspaceRelativePath))).ToArray();
-        if (exactReads.Count == 0 && freshArchiveRoots is not { Count: > 0 } && recovered.Length == 0 &&
+        bool hasDeferredArchives = manifest.DeferredArchives().Any();
+        if (exactReads.Count == 0 && freshArchiveRoots is not { Count: > 0 } && recovered.Length == 0 && !hasDeferredArchives &&
             !priorOutcomes.Any(IsOrdinaryCompoundOutcome))
             return;
 
@@ -438,6 +471,9 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
             using var scope = _scopeFactory.CreateScope();
             var items = scope.ServiceProvider.GetRequiredService<IJobItemRepository>();
             var outcomes = await items.GetOutcomesAsync(job.Id, ct);
+            if (hasDeferredArchives)
+                manifest = await ImportManifest.ReadAsync(ImportManifest.PathForWorkspace(context.WorkspacePath!), ct)
+                    ?? throw new IOException("The deferred archive manifest was missing after ingestion.");
             var cdSources = await ReadVerifiedCdSourcesAsync(scope.ServiceProvider, job.Id, manifest, outcomes, ct);
             var records = ImportSourceIndexRecords.Create(job, manifest, outcomes, exactReads, freshArchiveRoots, ct, cdSources);
             if (records.Count == 0 && recovered.Length == 0)
@@ -617,15 +653,9 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         HashSet<string> unsupportedArchives,
         bool canReuseSources,
         bool reuseDescriptors,
-        HashSet<string> recoveredCdPaths)
+        HashSet<string> recoveredCdPaths, IReadOnlyDictionary<string, RetainedRomTrackingEvidence> archiveTracking)
     {
         var ct = context.CancellationToken;
-        if (job.PhaseEnum == UploadPhase.IngestingDats)
-        {
-            job.BeginRomIngestion();
-            await context.CheckpointAsync(ct);
-        }
-
         var candidates = roms.Where(input => canReuseSources && input.DeferredRomId.HasValue && !unsupportedArchives.Contains(input.Path))
             .Select(input => new ImportSourceSkips.DeferredMember(
                 input.Path, input.RelativePath, input.DeferredRomId!.Value, input.Source!.Staged, input.DeferredPriorJobId)).ToArray();
@@ -689,7 +719,7 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
                     : await _romProcessor.ProcessAsync(
                     rom.Path, allowUnidentified, job.ArchiveOnly, innerCt, job.TrackedOnly,
                     new UploadItemContext(job.Id, rom.RelativePath) { Source = rom.Source }, rom.Source, reuseDescriptors,
-                    deferred.PriorTracking?.GetValueOrDefault(rom.RelativePath));
+                    deferred.PriorTracking?.GetValueOrDefault(rom.RelativePath) ?? archiveTracking.GetValueOrDefault(rom.RelativePath));
 
                 if (result.RetryReason is { } reason)
                 {
@@ -804,8 +834,10 @@ public sealed class UploadJobExecutor : IJobExecutor<UploadJob>
         var roms = new List<IngestInput>();
         var unsupportedArchives = new HashSet<string>(StringComparer.Ordinal);
         var sinceSave = Stopwatch.StartNew();
+        var archivePaths = DeferredWorkspacePaths(manifest);
         var inputs = Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
             .Select(file => new IngestInput(file, Path.GetRelativePath(directory, file), null))
+            .Where(input => !IsDeferredWorkspacePath(input.RelativePath, archivePaths))
             .Concat(SourceInputs(manifest));
 
         foreach (var input in inputs)

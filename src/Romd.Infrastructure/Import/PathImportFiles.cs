@@ -214,7 +214,7 @@ internal static class PathImportFiles
     /// <summary>
     ///     Copies or records each file. Staging that reads any file in place measures the source
     ///     folder before it copies or records anything, so it can detect a replacement even before
-    ///     the first original is opened. Staging that only copies never measures the folder. A copy
+    ///     the first original is opened. Deferred archives also need the root identity for replay. A copy
     ///     the journal kept is reused without reading its source again once, after progress for that
     ///     file, the source's full identity is checked again; one whose source changed is copied anew.
     /// </summary>
@@ -225,7 +225,7 @@ internal static class PathImportFiles
         Func<ImportFile, CancellationToken, Task>? beforeCopy = null, Action<string>? beforeSourceOpen = null,
         Action<string>? beforeCopyRecorded = null,
         IReadOnlyDictionary<string, UnchangedImportSource>? skipped = null, bool deferLooseMatches = false,
-        bool checkArchiveCopyCapacity = false)
+        bool checkArchiveCopyCapacity = false, bool deferArchiveMatches = false)
     {
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
         Directory.CreateDirectory(workDirectory);
@@ -233,8 +233,8 @@ internal static class PathImportFiles
         var copied = new List<ImportManifestEntry>(plan.Files.Length);
         // Retained copies occupy space even when they come later in the source order.
         long stagedArchiveBytes = copies.CompletedBytes;
-        bool readsInPlace = plan.Files.Any(file => !CopiesIntoWorkspace(file, move, archives));
-        SourceRootIdentity? root = readsInPlace ? MeasureRoot(plan, measuredRoot) : null;
+        bool needsSourceRoot = deferArchiveMatches || plan.Files.Any(file => !CopiesIntoWorkspace(file, move, archives));
+        SourceRootIdentity? root = needsSourceRoot ? MeasureRoot(plan, measuredRoot) : null;
         foreach (var file in plan.Files)
         {
             ct.ThrowIfCancellationRequested();
@@ -251,7 +251,9 @@ internal static class PathImportFiles
             if (beforeCopy is not null)
                 await beforeCopy(file, ct);
             var unchanged = skipped?.GetValueOrDefault(file.AbsolutePath);
-            if (!deferLooseMatches && unchanged is { Match: { CdProof: null, CdRecovery: null } } &&
+            bool deferredArchive = deferArchiveMatches &&
+                unchanged?.Match.Members is [{ MemberPath.Length: > 0 }, ..];
+            if ((!deferLooseMatches || deferredArchive) && unchanged is { Match: { CdProof: null, CdRecovery: null } } &&
                 ReadCacheIdentity(file.AbsolutePath, clock) == unchanged.Identity)
             {
                 DiscardKeptCopy(targetPath, kept);
@@ -262,6 +264,7 @@ internal static class PathImportFiles
                     Kind = ImportManifestEntryKind.Unchanged,
                     Identity = unchanged.Identity,
                     StableSourceIdentity = true,
+                    DeferredArchive = deferredArchive,
                     UnchangedMembers = unchanged.Match.Members,
                     UnchangedArchiveJobId = unchanged.Match.Members is [{ MemberPath.Length: > 0 }, ..]
                         ? unchanged.Match.JobId : null

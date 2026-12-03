@@ -36,12 +36,18 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
     private sealed record DeferredAdmission(
         IEnumerable<DeferredMember> Reusable, IReadOnlyDictionary<string, RetainedRomTrackingEvidence>? PriorTracking = null);
 
-    internal static IReadOnlyList<Member> Members(ImportManifest? manifest)
+    internal static IReadOnlyList<Member> Members(ImportManifest? manifest) =>
+        Members(manifest?.UnchangedEntries() ?? []);
+
+    internal static IReadOnlyList<Member> DeferredMembers(ImportManifest? manifest) =>
+        Members(manifest?.DeferredArchives() ?? []);
+
+    internal static IReadOnlyList<Member> ArchiveMembers(ImportManifestEntry entry) => Members([entry]);
+
+    private static IReadOnlyList<Member> Members(IEnumerable<ImportManifestEntry> entries)
     {
-        if (manifest is null)
-            return [];
         var members = new List<Member>();
-        foreach (var entry in manifest.UnchangedEntries())
+        foreach (var entry in entries)
         {
             if (entry.UnchangedMembers is not { Count: > 0 } cached)
                 throw new JobPermanentFailureException("An unchanged import source has no recorded ROM members.");
@@ -115,6 +121,10 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
                         throw Disagreement();
                 }
             }
+        if (cached.Count > 0 && deferredManifest is not null)
+            foreach (var member in DeferredMembers(deferredManifest))
+                if (cached.Remove(member.JournalPath, out var outcome) && !Matches(outcome, member.RomId))
+                    throw Disagreement();
         if (cached.Count > 0)
             throw Disagreement();
 
@@ -122,6 +132,82 @@ internal sealed class ImportSourceSkips(IServiceScopeFactory scopes, TimeProvide
             outcome.Kind == JobItemKind.Rom && outcome.Outcome == JobItemOutcome.Deduplicated && outcome.RomFileId == romId;
         static JobPermanentFailureException Disagreement() =>
             new("The unchanged import source checkpoint disagrees with its durable outcomes.");
+    }
+
+    internal async Task<DeferredOutcomes> RecordDeferredArchiveAsync(UploadJob job, ImportManifest manifest,
+        ImportManifestEntry entry, bool allowUnidentified, CancellationToken ct)
+    {
+        if (job.PhaseEnum != UploadPhase.IngestingRoms)
+            throw new InvalidOperationException("Deferred archive outcomes require the ROM ingestion phase.");
+
+        var members = Members([entry]);
+        var archived = members.Select(member => member.ArchiveOutcome).OfType<ImportSourceArchiveOutcome>().Distinct().ToArray();
+        if (archived.Length == 0)
+            return new([]);
+
+        using var scope = scopes.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await using var transaction = await work.BeginTransactionAsync(ct);
+        var index = scope.ServiceProvider.GetRequiredService<IImportSourceIndex>();
+        var matches = scope.ServiceProvider.GetRequiredService<IImportSourceCatalogMatchReader>();
+        var ids = members.Select(member => member.RomId).Distinct().ToArray();
+        var live = (await index.LockLiveRomsStagedAsync(ids, ct)).ToDictionary(rom => rom.Id, rom => rom.Sha1);
+        var hashes = live.Values.Distinct().ToArray();
+        bool admitted = ids.Length == live.Count && !entry.DeferredArchiveFallback && entry.Identity is not null &&
+            PathImportFiles.ReadCacheIdentity(manifest.SourcePathOf(entry), clock) == entry.Identity;
+        var priorTracking = new Dictionary<string, RetainedRomTrackingEvidence>(StringComparer.Ordinal);
+        if (!job.ArchiveOnly && job.DatsSucceeded > 0)
+        {
+            var current = await matches.ReadCurrentMatchesAsync(hashes, ct);
+            var prior = await index.ReadPriorTrackedTitlesStagedAsync(archived
+                .Select(member => new ImportSourcePriorRom(member.JobId, member.RomId)).Distinct().ToArray(), ct);
+            foreach (var member in members)
+            {
+                if (!live.TryGetValue(member.RomId, out var hash) || !current.TryGetValue(hash, out var titles))
+                {
+                    admitted &= allowUnidentified;
+                    continue;
+                }
+                if (titles.Count == 0)
+                    continue;
+                if (member.ArchiveOutcome is { } history && prior.TryGetValue(new(history.JobId, history.RomId), out var covered))
+                {
+                    priorTracking.Add(member.JournalPath, new(member.RomId, covered));
+                    admitted &= titles.All(covered.Contains);
+                }
+                else
+                    admitted = false;
+            }
+        }
+        else if (!allowUnidentified)
+        {
+            var identified = await matches.ReadIdentifiedAsync(hashes, ct);
+            admitted &= hashes.All(identified.Contains);
+        }
+
+        if (!admitted)
+            return new([], priorTracking);
+        var sizes = await index.ReadArchiveOutcomeSizesStagedAsync(archived, ct);
+        if (sizes.Count != archived.Length || members.Any(member => member.ArchiveOutcome is null))
+            return new([], priorTracking);
+
+        var now = clock.GetUtcNow();
+        var outcomes = members.Select(member => JobItem.ForRom(job.Id, member.JournalPath, sizes[member.ArchiveOutcome!],
+            RomIngestOutcome.Deduplicated, member.RomId, null, null, null, now, job.ArchiveOnly,
+            JobItemReason.UnchangedSource).WithUploadIdentity()).ToArray();
+        await scope.ServiceProvider.GetRequiredService<IJobItemRepository>().AddRangeStagedAsync(outcomes, ct);
+        try
+        {
+            await work.FlushAsync(ct);
+            if (entry.Identity is null || PathImportFiles.ReadCacheIdentity(manifest.SourcePathOf(entry), clock) != entry.Identity)
+                throw new IOException("The archive changed while its unchanged member outcomes were recorded.");
+            await transaction.CommitAsync(ct);
+        }
+        catch (Exception error) when (error is not (OperationCanceledException or JobExecutionOwnershipLostException))
+        {
+            throw new UploadOutcomeUncertainException("The deferred archive outcomes were not acknowledged.", error);
+        }
+        return new(outcomes);
     }
 
     internal async Task<DeferredCdOutcomes> RecordDeferredCdOutcomesAsync(

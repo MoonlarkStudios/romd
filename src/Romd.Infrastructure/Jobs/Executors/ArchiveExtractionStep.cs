@@ -73,6 +73,63 @@ public sealed class ArchiveExtractionStep
         using var journal = recovered
             ?? await CreateJournalAsync(directory, availableBytes, recordArchiveRoots, recordCopyArchiveRoots, ct);
 
+        await DrainAsync(journal, reserved, availableBytes, recordArchiveRoots, recordCopyArchiveRoots,
+            recovered is null ? copyArchiveIdentities : null, onArchive, ct);
+        // A previous extraction attempt can recover its workspace, but the checkpoint does
+        // not identify each original output leaf. Its root map alone cannot certify cache membership.
+        if (journal.RecordsCopyArchiveRoots && recovered is not null ||
+            recordCopyArchiveRoots && !journal.RecordsCopyArchiveRoots)
+            return new Dictionary<string, string>();
+        return journal.PublishedRoots ?? new Dictionary<string, string>();
+    }
+
+    internal async Task ExtractDeferredAsync(string directory, string source, string target, SourceFileIdentity identity,
+        Func<CancellationToken, Task> stage, CancellationToken ct)
+    {
+        using var journal = await ArchiveExtractionJournal.OpenAsync(directory, _limits, _maxJournalBytes, ct)
+            ?? throw new JobPermanentFailureException("A deferred archive is missing its extraction checkpoint.");
+        journal.FinishSourceCleanup();
+        var next = journal.Next;
+        var recorded = journal.DeferredArchive;
+        if (recorded?.Source == source)
+        {
+            if (recorded.Target != target)
+                throw new JobPermanentFailureException("A deferred archive's extraction path changed.");
+            if (next is null)
+                return;
+        }
+
+        string stagedPath = ArchiveExtractionJournal.Resolve(directory, source);
+        if (next is null)
+        {
+            int stagedEntries = 1;
+            for (string? parent = Path.GetDirectoryName(stagedPath); parent is not null && !Directory.Exists(parent);
+                 parent = Path.GetDirectoryName(parent))
+                stagedEntries++;
+            if (stagedEntries > journal.RemainingEntries)
+                throw new JobPermanentFailureException("A deferred archive cannot fit the remaining extraction entry budget.");
+            await journal.EnqueueDeferredAsync(new ArchiveExtractionWork(source, 1, identity.SizeBytes, identity.LastWriteTimeUtc),
+                target, stagedEntries, ct);
+        }
+        else if (recorded?.Source != source || (next.Source != source &&
+                 !next.Source.StartsWith(target + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
+            throw new JobPermanentFailureException("A different deferred archive owns the remaining extraction work.");
+
+        // The journal charges the source and its directories before the copy may create them.
+        // A delivery interrupted before the rename can restage the same exact version.
+        if (journal.Next is { Depth: 1, Source: var pending } && pending == source && !File.Exists(stagedPath))
+            await stage(ct);
+
+        await DrainAsync(journal, [], _fileSystem.DriveInfo.New(directory).AvailableFreeSpace,
+            requireCompleteExtraction: true, recordCopyArchiveRoots: false, null, null, ct);
+    }
+
+    private async Task DrainAsync(ArchiveExtractionJournal journal, HashSet<string> reserved, long availableBytes,
+        bool requireCompleteExtraction, bool recordCopyArchiveRoots,
+        IReadOnlyDictionary<string, SourceFileIdentity>? copyArchiveIdentities,
+        Func<string, CancellationToken, Task>? onArchive, CancellationToken ct)
+    {
+        string directory = journal.Workspace;
         // Publication was recorded before unlinking the source. Finish an interrupted unlink
         // before touching nested archives or admitting the workspace to classification.
         journal.FinishSourceCleanup();
@@ -100,10 +157,10 @@ public sealed class ArchiveExtractionStep
                 throw new JobPermanentFailureException("The extraction output path was replaced by a file.");
 
             bool needsCopyProof = recordCopyArchiveRoots && archive.Depth == 1;
-            SourceFileIdentity? expectedCopy = recovered is null && journal.RecordsCopyArchiveRoots && needsCopyProof
-                ? copyArchiveIdentities!.GetValueOrDefault(archive.Source)
+            SourceFileIdentity? expectedCopy = journal.RecordsCopyArchiveRoots && needsCopyProof
+                ? copyArchiveIdentities?.GetValueOrDefault(archive.Source)
                 : null;
-            var (complete, copyVerified) = await ExtractArchiveAsync(source, directory, target, budget, recordArchiveRoots,
+            var (complete, copyVerified) = await ExtractArchiveAsync(source, directory, target, budget, requireCompleteExtraction,
                 expectedCopy, ct);
             foreach (string output in Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories))
                 if (Path.GetRelativePath(directory, output).Length > Romd.Domain.Jobs.JobItem.MaxFileNameLength)
@@ -116,12 +173,6 @@ public sealed class ArchiveExtractionStep
         // A drained queue is also a checkpoint: a crash before the DB phase transition must not
         // rescan extracted archives as new inputs or reset cumulative quotas/depth.
         journal.Sync();
-        // A previous extraction attempt can recover its workspace, but the checkpoint does
-        // not identify each original output leaf. Its root map alone cannot certify cache membership.
-        if (journal.RecordsCopyArchiveRoots && recovered is not null ||
-            recordCopyArchiveRoots && !journal.RecordsCopyArchiveRoots)
-            return new Dictionary<string, string>();
-        return journal.PublishedRoots ?? new Dictionary<string, string>();
     }
 
     private async Task<ArchiveExtractionJournal> CreateJournalAsync(
