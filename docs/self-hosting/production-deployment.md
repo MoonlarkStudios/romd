@@ -528,8 +528,10 @@ startup (`native-media` readiness check). There is no opt-out on server images.
 
   ```bash
   version="$(git describe --tags --exact-match)"
+  revision="$(git rev-parse HEAD)"
   for service in admin consumer worker player; do
     docker build --platform linux/arm64 --target "romd-$service" \
+      --build-arg "ROMD_RELEASE_TAG=$version" --build-arg "ROMD_SOURCE_REVISION=$revision" \
       --tag "romd-$service:$version" .
   done
   ```
