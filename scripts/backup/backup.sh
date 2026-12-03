@@ -16,7 +16,10 @@ romd_backup_require_mode
 
 backup_set_id="$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 set_dir="$1/${backup_set_id}"
-mkdir -p "${set_dir}"
+# Outer archive files contain database records, signing keys and the TLS CA key.
+umask 077
+mkdir -p -m 700 -- "$1"
+mkdir -m 700 -- "${set_dir}"
 
 romd_backup_stop_hosts
 restart_hosts() { romd_backup_start_hosts; }

@@ -478,7 +478,8 @@ scripts/backup/backup.sh /absolute/backup/destination
 `backup.sh` briefly stops the three ROMD hosts (keeping PostgreSQL running),
 captures the set with root-owned one-shot helpers to preserve file ownership,
 writes `manifest.json` with SHA-256 digests and schema versions, and restarts
-the hosts.
+the hosts. Each new backup set is created in a private directory owned by the
+account that ran the backup.
 
 ### Restore into an empty project
 
@@ -532,6 +533,13 @@ startup (`native-media` readiness check). There is no opt-out on server images.
       --tag "romd-$service:$version" .
   done
   ```
+
+  After editing `images.env` in the extracted bundle, run Compose through
+  `scripts/deployment/compose.sh` so it uses the locally built images.
+  To pre-pull dependencies before a fresh install or upgrade, run
+  `scripts/deployment/compose.sh pull postgres`. For a fresh install, use
+  `scripts/deployment/compose.sh up -d --wait --wait-timeout 240` as the
+  Quick Start command. For an upgrade, follow the [worker-first procedure](#upgrade).
 
 - **CHD encode timeouts:** Default to `1200` s CPU/wall (`600` s for RVZ and
   inspection). Keep `Romd:Media:ChdEncodeCpuTimeoutSeconds` and

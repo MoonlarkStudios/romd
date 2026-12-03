@@ -23,14 +23,16 @@ def fake_release(name, log, *, tagged_browser):
     class Runner:
         def __init__(self, work, evidence, bundle, env):
             self.bundle, self.env = bundle, env
-            self.commands = [dict(stage=name)]
+            self.commands = []
             self.persisted_state = None
 
         def run(self, command, stage, **kwargs):
+            self.commands.append(dict(stage=stage, exitCode=0))
             log.append((name, 'run', stage, self.env['COMPOSE_PROJECT_NAME']))
             return ''
 
         def compose(self, *arguments, stage, env=None):
+            self.commands.append(dict(stage=stage, exitCode=0))
             selected = env or self.env
             log.append((name, 'compose', stage, selected['COMPOSE_PROJECT_NAME'], selected['COMPOSE_FILE'],
                         selected['ROMD_NGINX_IMAGE']))
@@ -113,10 +115,12 @@ class DrillTests(unittest.TestCase):
         self.baseline = release(fake_release('old', self.log, tagged_browser=False), '/old', 'v1.0.0', 'nginx-old')
         self.candidate = release(fake_release('new', self.log, tagged_browser=True), '/new', 'v1.1.0', 'nginx-new')
 
-    def run_drill(self):
+    def run_drill(self, receipt=None):
+        receipt = {} if receipt is None else receipt
         with tempfile.TemporaryDirectory() as temporary:
-            return upgrade.drill(Path(temporary), Path(temporary) / 'evidence', self.baseline, self.candidate,
-                                 lifecycle=self.gate)
+            upgrade.drill(Path(temporary), Path(temporary) / 'evidence', self.baseline, self.candidate, receipt,
+                          lifecycle=self.gate)
+        return receipt
 
     def index(self, *event):
         matches = [number for number, entry in enumerate(self.log) if entry[:len(event)] == event]
@@ -160,7 +164,29 @@ class DrillTests(unittest.TestCase):
         self.assertEqual((None, STATE), browsers['browser-after-rollback'])
         self.assertEqual({AUTHORITY}, {entry[3] for entry in self.log if entry[1] == 'trust'})
         self.assertEqual(STATE, result['persistedState'])
-        self.assertEqual([{'stage': 'old'}, {'stage': 'new'}, {'stage': 'old'}], result['commands'])
+        self.assertEqual(['pull-baseline-images', 'candidate-bundle-validation', 'pull-candidate-images',
+                          'upgraded-http-verification', 'remove-upgraded-stack-before-rollback',
+                          'rollback-http-verification'], [command['stage'] for command in result['commands']])
+
+    def test_failed_rehearsal_retains_bundle_identities_and_commands_in_order(self):
+        receipt = {}
+        run = self.candidate.qa.Runner.run
+
+        def fail_verification(runner, command, stage, **kwargs):
+            if stage == 'upgraded-http-verification':
+                runner.commands.append(dict(stage=stage, exitCode=1))
+                raise RuntimeError('upgraded-http-verification failed')
+            return run(runner, command, stage, **kwargs)
+
+        with patch.object(self.candidate.qa.Runner, 'run', fail_verification):
+            with self.assertRaisesRegex(RuntimeError, 'upgraded-http-verification failed'):
+                self.run_drill(receipt)
+
+        self.assertEqual(['v1.0.0', 'v1.1.0'], [receipt[key]['releaseTag'] for key in ('baseline', 'candidate')])
+        self.assertEqual([('pull-baseline-images', 0), ('candidate-bundle-validation', 0), ('pull-candidate-images', 0),
+                          ('upgraded-http-verification', 1)],
+                         [(command['stage'], command['exitCode']) for command in receipt['commands']])
+        self.assertNotIn('checks', receipt)
 
 
 QUALIFY = '''
