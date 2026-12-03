@@ -69,11 +69,13 @@ romd_backup_data_is_empty \
 # registered, so the dump's SCHEMA entries are filtered out of the TOC instead
 # of dropped and recreated. Objects are created as romd_owner; explicit ACLs
 # are skipped because the worker's provisioner re-applies them.
+# Hangfire lock records belong to running processes. Keep the lock table empty
+# in the destination so the restored worker can acquire its own locks.
 romd_backup_pg sh -c '
   set -e
   dump="$(mktemp)"; toc="$(mktemp)"
   cat >"$dump"
-  pg_restore -l "$dump" | grep -vE "^[0-9]+; [0-9]+ [0-9]+ SCHEMA " >"$toc"
+  pg_restore -l "$dump" | grep -vE "^[0-9]+; [0-9]+ [0-9]+ (SCHEMA |TABLE DATA hangfire lock )" >"$toc"
   pg_restore -U "$1" -d "$2" --role=romd_owner --no-owner --no-privileges \
     --exit-on-error --single-transaction -L "$toc" "$dump"
   rm -f "$dump" "$toc"
