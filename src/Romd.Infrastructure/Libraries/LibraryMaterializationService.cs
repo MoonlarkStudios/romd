@@ -25,10 +25,8 @@ public sealed class LibraryMaterializationService(
     public Task<MaterializationResult> MaterializeAsync(int libraryId, CancellationToken ct = default) =>
         MaterializeAsync(libraryId, null, ct);
 
-    public async Task PublishForJobAsync(MaterializationJob job, CancellationToken ct = default)
-    {
-        await MaterializeAsync(job.LibraryId, job, ct);
-    }
+    public Task<MaterializationResult> PublishForJobAsync(MaterializationJob job, CancellationToken ct = default) =>
+        MaterializeAsync(job.LibraryId, job, ct);
 
     private async Task<MaterializationResult> MaterializeAsync(int libraryId, MaterializationJob? job, CancellationToken ct)
     {
@@ -44,8 +42,20 @@ public sealed class LibraryMaterializationService(
 
         logger.LogInformation("Materializing library '{Name}' (ID: {Id})", library.Name, library.Id);
 
-        if (claim.IsError || library.MaterializationRevision != claim.Value ||
-            (job?.ReviewedRevision is { } reviewed && library.MaterializationRevision != reviewed))
+        // A rotated revision never returns, so a stale review settles even when the claim timed out.
+        if (job?.ReviewedRevision is { } reviewed && library.MaterializationRevision != reviewed)
+            return await SettleAsync(library, job, PublicationOutcome.InputsChanged, null, MaterializationResult.Deferred(), ct);
+        if (claim.IsError)
+        {
+            // The library exists, so the claim timed out behind input writers. That is contention, not a
+            // revision change: leave any accepted job unsettled for the runner to retry.
+            logger.LogInformation(
+                "Library '{Name}' (ID: {Id}) inputs are still being written; leaving materialization to retry",
+                library.Name,
+                library.Id);
+            return MaterializationResult.Busy();
+        }
+        if (library.MaterializationRevision != claim.Value)
             return await SettleAsync(library, job, PublicationOutcome.InputsChanged, null, MaterializationResult.Deferred(), ct);
         if (job is not null && !library.NeedsRefresh && library.HasValidConfiguration)
             return await SettleAsync(library, job, PublicationOutcome.AlreadyPublished, null, MaterializationResult.Deferred(), ct);
