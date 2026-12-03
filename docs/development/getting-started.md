@@ -200,7 +200,11 @@ Choose the gate for the surface you changed. See
 | Development runner or container tooling | `mise run dev:check`, `mise run agents:check`, and `mise run containers:smoke` for each available engine |
 
 The backend tasks configure Testcontainers for the selected engine, with Ryuk
-enabled. For a focused check during development, use the validation registry.
+enabled. The registered host integration check clears the four development
+PostgreSQL and Hangfire connection strings from the test process. Fixtures
+that use a database supply their own connection strings.
+
+For a focused check during development, use the validation registry.
 
 ```sh
 mise exec -- python3 scripts/validation/run.py --list --group backend

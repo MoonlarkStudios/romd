@@ -699,3 +699,55 @@ locks. The unfiltered restore failed the regression.
 Agent guidance: Inspect the worker output before attributing another failure
 to schema changes. Verify that the destination was empty and all writers were
 stopped before restore. Leave locks held by running workers in place.
+
+## Root `mise run test:integration` passed with connection strings CI never has
+
+Status: FIXED
+
+Command: `dotnet test tests/Romd.Hosting.IntegrationTests/Romd.Hosting.IntegrationTests.csproj`
+run outside a mise-activated shell (as CI does), after the PostgreSQL
+cutover.
+
+Root cause: `.mise.toml` sources `scripts/db/env.sh`, which exports
+`ConnectionStrings__Romd`, `ConnectionStrings__RomdProvisioning`, and the
+Hangfire pair for the dev database. `mise run test`, `mise run test:integration`,
+and any mise-activated terminal therefore hand every in-process host a valid
+application connection string. Fixtures that never configured
+`ConnectionStrings:Romd` (host smoke tests, tracked-collection endpoint tests)
+passed locally by reading the developer's dev database and failed in CI with
+`ConnectionStrings:Romd must be configured`. Two real-process tests also used a
+2-second `HttpClient` timeout against a readiness endpoint whose own evaluation
+budget is 5 seconds, which surfaced as `TaskCanceledException` on the slower
+runner.
+
+Change: every fixture now sets the connection string explicitly, using a
+`PostgreSqlTestDatabase` when the test reads data and a placeholder when the
+host is only inspected. `WaitForStatusAsync` and `WaitForReadinessCheckAsync`
+treat a per-request timeout as "not ready yet" until their own deadline, and the
+process tests use a 10-second client timeout.
+
+Update 2026-10-28: recurred during the October 2026 Actions billing outage.
+Fourteen `RomdHostTestFactory` integration tests added or changed while no
+hosted job ran passed locally by reading the dev database and returned 500 in a
+CI-like environment. The factory now sets an unreachable `ConnectionStrings:Romd`
+default, which a test's own `settings` override. It does not pin the Hangfire
+pair: `AddRomdHangfireClient` skips Hangfire only in the `Testing` environment,
+so a factory host booted as `Development` can still read the mise-exported
+`ConnectionStrings__Hangfire` locally while CI has none.
+
+Agent guidance: before pushing a change that touches host fixtures, run the
+suite once without the mise exports, for example
+`env -u ConnectionStrings__Romd -u ConnectionStrings__RomdProvisioning -u ConnectionStrings__Hangfire -u ConnectionStrings__HangfireProvisioning dotnet test ...`,
+or from a shell that never activated mise. A fixture that needs data must own a
+`PostgreSqlTestDatabase`; a green run under `mise run` alone does not prove that.
+
+Under mise the unset must happen inside `mise exec`, because mise re-injects
+the exports for every `mise exec` or `mise run` child: use
+`mise exec -- env -u ConnectionStrings__Romd -u ConnectionStrings__RomdProvisioning -u ConnectionStrings__Hangfire -u ConnectionStrings__HangfireProvisioning dotnet test ...`.
+Unsetting the variables before `mise exec` or `mise run` has no effect.
+
+Fix: The registered integration check clears all four development database
+variables from the test process. The host test factory supplies unreachable
+defaults for both application and Hangfire, including provisioning, and lets
+fixture settings override each one. The runner regression verifies the unset
+scope and the Development-host tests verify the defaults and overrides.

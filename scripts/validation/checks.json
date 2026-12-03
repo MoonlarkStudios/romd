@@ -572,6 +572,12 @@
       "prerequisites": [
         "Container runtime"
       ],
+      "unset_environment": [
+        "ConnectionStrings__Romd",
+        "ConnectionStrings__RomdProvisioning",
+        "ConnectionStrings__Hangfire",
+        "ConnectionStrings__HangfireProvisioning"
+      ],
       "local": [
         "dotnet",
         "test",

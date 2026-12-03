@@ -176,6 +176,8 @@ def execute(checks, root, evidence, ci=False, filter_value=None, keep_going=Fals
                                 log.write(message)
                                 entry.update(status='setup-failed', exit_code=1)
                     if entry['status'] == 'running':
+                        for name in check.get('unset_environment', ()):
+                            environment.pop(name, None)
                         process = subprocess.Popen(command, cwd=cwd, env=environment, stdout=subprocess.PIPE,
                                                    stderr=subprocess.STDOUT, text=True, errors='replace')
                         # Not `with process:` -- its exit waits indefinitely for the child before
