@@ -1,26 +1,19 @@
 # ROMD deployment
 
-ROMD supports a single-server Docker Compose installation with PostgreSQL 18,
-one worker, the admin and consumer portals, and a separate browser player.
-Production uses published images; it does not need an application checkout or SDK.
-
-To install from this release directory, create `.env` and start the stack:
+ROMD's Docker Compose bundle runs PostgreSQL 18, the worker, both portals,
+and the browser player on one server. Configure `.env` as shown in the
+[quick start](../docs/self-hosting/production-deployment.md#quick-start), then
+run this from the extracted release directory.
 
 ```bash
-cat > .env <<'EOF'
-ROMD_HOST=nas.local
-ROMD_DEFAULT_ADMIN_EMAIL=you@example.com
-ROMD_DEFAULT_ADMIN_PASSWORD=choose-a-strong-password
-EOF
-chmod 600 .env
 docker compose up -d --wait --wait-timeout 240
 ```
 
-ROMD generates its own database passwords, signing secrets and HTTPS
-certificate. Follow the [quick start](../docs/self-hosting/production-deployment.md#quick-start)
-to trust that certificate and sign in, or
-[the production runbook](../docs/self-hosting/production-deployment.md) for
-every option. The release contains `images.env` with the exact image digests,
+Return to the quick start to export and trust the HTTPS certificate. For a
+running installation, see [upgrade](../docs/self-hosting/production-deployment.md#upgrade)
+or [backup and restore](../docs/self-hosting/production-deployment.md#backup-and-restore).
+
+The release contains `images.env` with the exact image digests,
 `compose.yaml`, database initialization assets, the built-in ingress
 configuration, optional ingress and library overlays, and backup and
 verification tools.

@@ -481,6 +481,10 @@ policies. It confirms the revision used to choose that scope and clears the
 flag when it is set. A claim tries its advisory and row locks without joining
 a wait queue and finishes outside the caller's snapshot or topology fence.
 Activation and review acceptance require the claimed revision to still match.
+A claim retries busy locks for up to 10 seconds. If writers still hold them,
+a request returns `Libraries.MaterializationInputsChanging`. A publication job
+stays unsettled and retries through a capacity deferral, which spends no retry
+budget. It settles `InputsChanged` only when the revision has changed.
 
 Plain ROM and CD ingest lock the union of linked-platform and tracking
 effects in library ID order. They rotate a library revision once when both

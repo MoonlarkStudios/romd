@@ -21,6 +21,7 @@ CONSOLE = {
 DEPENDENCIES = ['.artifacts/ci-python/bin/python', 'scripts/security/source_advisories.py',
                 '--output', '{evidence}/dependencies.json']
 REHEARSAL = ['python3', 'scripts/release/rehearsal.py', '--output', '{evidence}/rehearsal']
+UPGRADE = ['python3', 'scripts/release/upgrade.py', '--output', '{evidence}/upgrade']
 
 
 # CI -> registry parity: every `run:` step in ci.yml must execute registered checks through
@@ -206,6 +207,7 @@ def execution_route(command, check):
 # scripts/ci/change_scope.py computes; main and reusable runs always execute them.
 SCOPED_ROUTES = {
     'deployment.packaged-rehearsal': "${{ matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}",
+    'deployment.upgrade-rehearsal': "${{ matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}",
 }
 # The same, for every required check routed to a job that only its own area's changes select.
 SCOPED_JOBS = {
@@ -291,6 +293,11 @@ def check_registry(root, files, mise, errors, registry=None, workflow_text=None,
             or 'release-runtime' not in rehearsal.get('groups', [])
             or any(rehearsal.get(mode) != REHEARSAL for mode in ('local', 'ci'))):
         errors.append('deployment.packaged-rehearsal: complete packaged runtime rehearsal must remain required')
+    upgrade = by_id.get('deployment.upgrade-rehearsal', {})
+    if (not upgrade.get('required_ci') or upgrade.get('ci_job') != 'production-drills'
+            or 'release-runtime' not in upgrade.get('groups', [])
+            or any(upgrade.get(mode) != UPGRADE for mode in ('local', 'ci'))):
+        errors.append('deployment.upgrade-rehearsal: the in-place upgrade rehearsal must remain required')
     tasks = mise.get('tasks', {})
     group_tasks = {'backend': 'test', 'integration': 'test:integration', 'mount-dev': 'test:mount-dev',
                    'dependencies': 'dependencies:check'}

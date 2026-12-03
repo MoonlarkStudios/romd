@@ -59,7 +59,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             new LibraryRepository(db), new MaterializationDataProvider(db), CatalogProjectionTestFactory.Create(db),
             new AdminRealtimeOutbox(db, TimeProvider.System), fault, NullLogger<LibraryMaterializationService>.Instance,
             new MaterializationJobRepository(db, TimeProvider.System), publications: fault),
-            new LibraryRepository(db), NullLogger<MaterializationJobExecutor>.Instance);
+            new LibraryRepository(db), TimeProvider.System, NullLogger<MaterializationJobExecutor>.Instance);
         var services = new ServiceCollection();
         services.AddScoped(_ => database.CreateReadContext());
         services.AddSingleton(TimeProvider.System);
@@ -336,7 +336,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
                 CatalogProjectionTestFactory.Create(db), new AdminRealtimeOutbox(db, TimeProvider.System),
                 new EfUnitOfWork(db), NullLogger<LibraryMaterializationService>.Instance,
                 new MaterializationJobRepository(db, TimeProvider.System), publications: new EfUnitOfWork(db)),
-            new LibraryRepository(db), NullLogger<MaterializationJobExecutor>.Instance));
+            new LibraryRepository(db), TimeProvider.System, NullLogger<MaterializationJobExecutor>.Instance));
 
     private static async Task AssertQueueProjectionsAsync(TestDatabase database, int libraryCount, int titleCount, int generation,
         int? secondLibraryTitleCount = null)
