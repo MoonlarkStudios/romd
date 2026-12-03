@@ -334,8 +334,8 @@ public sealed class PathImportAcceptanceOwnershipTests : IDisposable
 
     private sealed class ObservedPreparation(IPathImportPreparation inner, ObservedWork work) : IPathImportPreparation
     {
-        public Task<ErrorOr<IPathImportPlan>> InspectAsync(string sourcePath, bool move, CancellationToken ct = default) =>
-            inner.InspectAsync(sourcePath, move, ct);
+        public Task<ErrorOr<IPathImportPlan>> InspectAsync(string sourcePath, bool move, bool mayReuseArchives,
+            CancellationToken ct = default) => inner.InspectAsync(sourcePath, move, mayReuseArchives, ct);
         public async Task<IPreparedJobWorkspace> ReserveAsync(Guid jobId, IJobWorkspaceLease lease, CancellationToken ct = default)
         {
             work.JobId = jobId;

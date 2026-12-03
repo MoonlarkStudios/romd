@@ -19,13 +19,14 @@ public interface IPathImportPlan
 /// <summary>
 ///     Admin-side path-import acceptance. Inspection validates the source, its capacity and its
 ///     extraction entry budget so the request fails fast; the worker re-inspects and copies it, so
-///     acceptance never waits for bytes. Capacity and the entry budget count only what the worker
-///     copies: every file in move mode, only archives in copy mode. The source file-count limit
-///     still counts every file.
+///     acceptance never copies payload bytes. When archive reuse is possible, acceptance checks
+///     workspace headroom and the worker charges the copies it actually needs. The source
+///     file-count and extraction entry limits still apply.
 /// </summary>
 public interface IPathImportPreparation
 {
-    Task<ErrorOr<IPathImportPlan>> InspectAsync(string sourcePath, bool move, CancellationToken ct = default);
+    Task<ErrorOr<IPathImportPlan>> InspectAsync(string sourcePath, bool move, bool mayReuseArchives,
+        CancellationToken ct = default);
 
     /// <summary>
     ///     Reserves the empty job workspace the worker later copies the source into. The runner

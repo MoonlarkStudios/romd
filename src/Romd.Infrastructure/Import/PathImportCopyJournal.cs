@@ -111,6 +111,8 @@ internal sealed class PathImportCopyJournal : IDisposable
     /// <summary>The copy an earlier attempt completed at this workspace path and staging kept.</summary>
     internal CompletedCopy? Find(string workspaceRelativePath) => _completed.GetValueOrDefault(workspaceRelativePath);
 
+    internal long CompletedBytes => _completed.Values.Sum(copy => copy.Identity.SizeBytes);
+
     /// <summary>Records a copy that is already in place; it reaches the operating system before this returns.</summary>
     internal async Task RecordAsync(CompletedCopy copy, CancellationToken ct)
     {
