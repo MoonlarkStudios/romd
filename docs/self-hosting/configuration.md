@@ -1,563 +1,483 @@
 # Configuration
 
-ROMD uses the standard .NET configuration hierarchy. Settings can come from a
-host's tracked `appsettings.json`, a local-only environment-specific file such
-as `appsettings.Development.json`, environment variables, or command-line
-arguments. Later providers override earlier ones. In environment variables,
-replace each JSON `:` separator with `__`; for example,
-`Romd:DataDirectory` becomes `Romd__DataDirectory`.
+ROMD uses the standard .NET configuration hierarchy: tracked `appsettings.json`,
+ignored local `appsettings.Development.json`, environment variables, and
+command-line arguments (later providers override earlier ones).
 
-This page covers operator-configurable settings. Defaults come from the option
-types, host settings and image environment; Compose supplies installation values.
-The tracked `src/Romd.Admin.Host/appsettings.json` contains the non-secret
-enrichment defaults. Admin project-local development settings
-belong in the ignored `src/Romd.Admin.Host/appsettings.Development.json`;
-consumer- and worker-specific files belong under their respective project
-roots. Container deployments set shared and secret values through
-`compose.yaml` and `.env`.
+In environment variables, replace each `:` with `__` (and use `__0`, `__1` for
+arrays):
 
-Project-local settings are not discovered across host project roots. Configure
-each owning host explicitly. The supported topology and credentials are described
-in [production deployment](production-deployment.md); source development and its
-local-only passwords are in [development sign-in](../development/getting-started.md#development-sign-in).
+```sh
+export Romd__DataDirectory=/var/lib/romd
+export Romd__Auth__AdminSpa__RedirectUris__0=https://admin.example.com/auth/callback
+```
+
+This reference covers operator-configurable settings. Tracked enrichment
+defaults live in `src/Romd.Admin.Host/appsettings.json`; local development
+overrides belong under each host project root (project-local files are never
+shared across hosts). Container deployments supply installation and secret
+settings via `compose.yaml` and `.env`.
+
+For supported deployment topology and credentials, see
+[production deployment](production-deployment.md). For local development
+credentials, see [development sign-in](../development/getting-started.md#development-sign-in).
 
 ## Database and installation boundary
 
-The server uses PostgreSQL 18. The current application schema starts with
-`20261031050000_FreshMediaBaseline` and includes the additive
-`20261102000000_PspUmdObservations`, `20261109000000_SaturnCdObservations`,
-`20261117000000_JobDispatchExpiryIndex`, `20261118000000_SystemHardwareMetadata`,
-`20261118194850_SignInMessage`, `20261120162632_MediaCollection`,
-`20261121030000_ImportOutcomeReasons`, `20261121040529_ServerImportInbox`,
-`20261121060000_RemoveServerImportFileHistory`,
-`20261121200000_LibraryPublicationOutcome`,
-`20261123000000_DatParentDeclarations`, `20261123010000_ActiveDatProviderIdentity`,
-`20261123020000_HashBackedDatProviderIdentity`,
-`20261123030000_ProvisionalSteamGridDbPosters`,
-`20261123040000_ProvisionalProviderArtwork`,
-`20261123050000_ProvisionalTitleMetadata`,
-`20261123162217_ConsumerWebAppRegistrations`,
-`20261124000000_DatParentProviderIdentity`,
-`20261124010000_ArtworkPlatformAliasEvidence`,
-`20261124015000_ProvisionalArtworkPlatformAliasEvidence`,
-`20261124020000_TitleMergeRedirects` and `20261124201434_TitleLookupNames`
-migrations (readiness version 94).
-The Saturn migration adds distinct nullable observations without backfilling
-or rewriting existing PS1 evidence.
-Earlier migration chains, unversioned populated databases and baseline downgrades
-are unsupported. The worker refuses them before schema writes. Use a new empty
-database and data volumes for an unsupported starting version; preserve the old
-installation and backups for recovery. See [upgrade](production-deployment.md#upgrade).
+ROMD requires **PostgreSQL 18**. The worker provisions the application and
+Hangfire schemas. The application baseline is
+`20261031050000_FreshMediaBaseline`. Before migrating, the worker rejects
+unknown migration IDs and existing schemas with an empty or missing history.
+Keep the migration history alongside its database when restoring.
 
-Compose fills these connection strings from its independent role passwords;
-directly hosted processes must supply them themselves:
+Use the target release's notes to decide whether you can upgrade in place.
+Backups record the installed versions in `romdSchemaVersion` and
+`hangfireSchemaVersion` in `manifest.json`. See the
+[upgrade procedure](production-deployment.md#upgrade).
 
-| JSON path | Owning host | Purpose |
-| --- | --- | --- |
-| `ConnectionStrings:Romd` | All three hosts | Application database, using that host's runtime role |
-| `ConnectionStrings:Hangfire` | All three hosts | Shared Hangfire database, using that host's runtime role |
-| `ConnectionStrings:RomdProvisioning` | Worker only | Application schema provisioning credential |
-| `ConnectionStrings:HangfireProvisioning` | Worker only | Hangfire schema provisioning credential |
+Compose populates database connection strings from role passwords; directly
+hosted processes must supply them explicitly (no defaults):
 
-These have no connection-string default. Environment names use `__`, for
-example `ConnectionStrings__Romd`. API hosts must never receive provisioning
-credentials. See [host ownership](../architecture/split-host-topology.md).
+| JSON path | Environment variable | Owning host | Purpose |
+| --- | --- | --- | --- |
+| `ConnectionStrings:Romd` | `ConnectionStrings__Romd` | All three hosts | Application database, using that host's runtime role |
+| `ConnectionStrings:Hangfire` | `ConnectionStrings__Hangfire` | All three hosts | Shared Hangfire database, using that host's runtime role |
+| `ConnectionStrings:RomdProvisioning` | `ConnectionStrings__RomdProvisioning` | Worker only | Application schema provisioning credential |
+| `ConnectionStrings:HangfireProvisioning` | `ConnectionStrings__HangfireProvisioning` | Worker only | Hangfire schema provisioning credential |
+
+API hosts must never receive provisioning credentials. See
+[host ownership](../architecture/split-host-topology.md).
 
 ## Core settings
 
 | JSON path | Environment variable | Default | Description |
 | --- | --- | --- | --- |
-| `Romd:DataDirectory` | `Romd__DataDirectory` | Platform user-data directory | Shared root for CAS content, media, logs, Data Protection keys and the OpenIddict signing key. PostgreSQL stores server database state separately. All hosts in one instance must use the same durable directory. |
-| `Romd:JwtSecret` | `Romd__JwtSecret` | Insecure development value | Derives token-encryption key material. Set a unique value of at least 32 characters outside local development. |
-| `Romd:DefaultAdminEmail` | `Romd__DefaultAdminEmail` | `admin@localhost` | Email used when bootstrapping the initial administrator. |
-| `Romd:DefaultAdminPassword` | `Romd__DefaultAdminPassword` | `ChangeMe123!` bootstrap fallback in Development | Initial administrator password. Container development supplies `LocalDev123` instead. Outside Development, the worker requires a secure password only while creating the first human account. Remove it after bootstrap; existing passwords are not changed by this setting. |
-| `Romd:MaxUploadBytes` | `Romd__MaxUploadBytes` | `68719476736` | Maximum ROM upload file size, in bytes. It must not exceed `Romd:Storage:MaxContentSize`; hosts refuse to start otherwise. ROM upload requests allow an additional 2 MiB for multipart overhead (capped at `long.MaxValue`); the file itself remains bounded by this setting. Other routes keep ASP.NET Core's default body limit; DAT and artwork routes allow 34 MiB. |
-| `Romd:Storage:WritePolicy` | `Romd__Storage__WritePolicy` | `SeekableZstandard` | Representation of new content-addressable storage objects: `SeekableZstandard`, which falls back to raw when it saves less than 5%, or `Raw`. Reads never depend on it. |
-| `Romd:Storage:SeekableFrameSize` | `Romd__Storage__SeekableFrameSize` | `262144` | Uncompressed bytes per frame for new seekable objects, from `65536` to `1048576`. Existing objects keep their own frame size. |
-| `Romd:Storage:SeekIndexCacheBytes` | `Romd__Storage__SeekIndexCacheBytes` | `67108864` | Memory budget for seek tables shared by positional readers, which the VFS opens once per request. A 64 GiB object at 256 KiB frames has a 3 MiB table. `0` disables sharing. |
-| `Romd:Storage:MaxContentSize` | `Romd__Storage__MaxContentSize` | `68719476736` | Largest content-addressable storage object a write accepts, in bytes, whatever the source: upload, path import, or artwork. Reads never depend on it. |
-| `Romd:ReadinessMarkerPath` | `Romd__ReadinessMarkerPath` | Unset | Optional ephemeral marker written after startup services complete. Used by the production Compose readiness gate. |
+| `Romd:DataDirectory` | `Romd__DataDirectory` | Platform user-data directory | Shared root for CAS content, media, logs, Data Protection keys, and the OpenIddict signing key. Every host in an instance must share this directory. |
+| `Romd:JwtSecret` | `Romd__JwtSecret` | Insecure development value | Token-encryption key material. Set a unique value of at least 32 characters outside local development. |
+| `Romd:DefaultAdminEmail` | `Romd__DefaultAdminEmail` | `admin@localhost` | Email for the initial administrator account. |
+| `Romd:DefaultAdminPassword` | `Romd__DefaultAdminPassword` | `ChangeMe123!` in Development (`LocalDev123` in dev containers) | Initial administrator password. Required outside Development while creating the first human account; ignored afterward. Remove it after bootstrap. |
+| `Romd:MaxUploadBytes` | `Romd__MaxUploadBytes` | `68719476736` (64 GiB) | Maximum ROM upload file size in bytes (must not exceed `Romd:Storage:MaxContentSize`). Requests allow +2 MiB for multipart overhead; DAT/artwork routes allow 34 MiB; other routes use ASP.NET Core's ~28.6 MiB default. |
+| `Romd:Storage:WritePolicy` | `Romd__Storage__WritePolicy` | `SeekableZstandard` | New CAS object format: `SeekableZstandard` (falls back to `Raw` if savings < 5%) or `Raw`. Reads never depend on this setting. |
+| `Romd:Storage:SeekableFrameSize` | `Romd__Storage__SeekableFrameSize` | `262144` (256 KiB) | Uncompressed bytes per frame for new seekable objects (`65536`–`1048576`). Existing objects keep their own frame size. |
+| `Romd:Storage:SeekIndexCacheBytes` | `Romd__Storage__SeekIndexCacheBytes` | `67108864` (64 MiB) | Memory budget for seek tables shared by positional readers (`0` disables sharing). A 64 GiB object at 256 KiB frames uses a 3 MiB table. |
+| `Romd:Storage:MaxContentSize` | `Romd__Storage__MaxContentSize` | `68719476736` (64 GiB) | Largest CAS object accepted on write from any source (upload, path import, or artwork). Reads never depend on this setting. |
+| `Romd:ReadinessMarkerPath` | `Romd__ReadinessMarkerPath` | Unset | Optional ephemeral marker written after worker startup services complete, used by production Compose readiness checks. |
 
 ## Host and authentication settings
 
-| JSON path | Default | Description |
-| --- | --- | --- |
-| `Romd:AdminHost:JwtAudience` | `romd-admin` | Audience accepted by the admin surface. |
-| `Romd:ConsumerHost:JwtAudience` | `romd-consumer` | Audience accepted by the consumer surface. |
-| `Romd:AdminHost:PublicUrl` | Request origin | Absolute public admin origin/issuer when hosted behind a reverse proxy. |
-| `Romd:ConsumerHost:PublicUrl` | Request origin | Absolute public consumer origin/issuer when hosted behind a reverse proxy. |
-| `Romd:AdminHost:CorsOrigins` | Development Vite origins in Development; empty otherwise | Allowed admin browser origins. Use array indexes in environment variables, such as `Romd__AdminHost__CorsOrigins__0`. |
-| `Romd:ConsumerHost:CorsOrigins` | Development Vite origins in Development; empty otherwise | Allowed consumer browser origins. |
-| `Romd:AdminHost:AllowCorsCredentials` | `true` | Whether the admin CORS policy permits credentials. |
-| `Romd:ConsumerHost:AllowCorsCredentials` | `true` | Whether the consumer CORS policy permits credentials. |
-| `Romd:Auth:AdminSpa:RedirectUris` | `http://localhost:5137/auth/callback` | Registered admin SPA authorization-code callback URIs. |
-| `Romd:Auth:AdminSpa:PostLogoutRedirectUris` | `http://localhost:5137` | Registered admin SPA post-logout origins. |
-| `Romd:Auth:ConsumerSpa:RedirectUris` | `http://localhost:5174/auth/callback` | Registered consumer SPA authorization-code callback URIs. |
-| `Romd:Auth:ConsumerSpa:PostLogoutRedirectUris` | `http://localhost:5174` | Registered consumer SPA post-logout origins. |
-| `Romd:Auth:Attempts:IpLimit` | `30` | Combined interactive login/device-verification attempts per client IP per window, per API process. IPv6 addresses share a /64 budget. |
-| `Romd:Auth:Attempts:AccountLimit` | `10` | Combined attempts per resolved account per window, per API process; username/email aliases and casing share a budget. Unknown login names are normalized and hashed. |
-| `Romd:Auth:Attempts:WindowSeconds` | `60` | Attempt window, from the first admitted attempt; rejected requests do not prolong it. |
-| `Romd:Auth:Attempts:MaxIpKeys` | `4096` | Maximum live IP buckets per process. |
-| `Romd:Auth:Attempts:MaxAccountKeys` | `8192` | Maximum live account buckets per process. |
-| `Romd:Auth:Attempts:MaxConcurrentVerifications` | `2` | Account lookups and password verifications admitted concurrently per process; excess attempts receive 429 without waiting. |
+| JSON path | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `Romd:AdminHost:JwtAudience` | `Romd__AdminHost__JwtAudience` | `romd-admin` | JWT audience accepted by the admin API. |
+| `Romd:ConsumerHost:JwtAudience` | `Romd__ConsumerHost__JwtAudience` | `romd-consumer` | JWT audience accepted by the consumer API. |
+| `Romd:AdminHost:PublicUrl` | `Romd__AdminHost__PublicUrl` | Request origin | Exact public HTTPS origin/issuer when behind a reverse proxy. |
+| `Romd:ConsumerHost:PublicUrl` | `Romd__ConsumerHost__PublicUrl` | Request origin | Exact public HTTPS origin/issuer when behind a reverse proxy. |
+| `Romd:AdminHost:CorsOrigins` | `Romd__AdminHost__CorsOrigins__0`, … | Dev Vite origins in Development; empty otherwise | Allowed admin browser origins. |
+| `Romd:ConsumerHost:CorsOrigins` | `Romd__ConsumerHost__CorsOrigins__0`, … | Dev Vite origins in Development; empty otherwise | Allowed consumer browser origins. |
+| `Romd:AdminHost:AllowCorsCredentials` | `Romd__AdminHost__AllowCorsCredentials` | `true` | Whether the admin CORS policy permits credentials. |
+| `Romd:ConsumerHost:AllowCorsCredentials` | `Romd__ConsumerHost__AllowCorsCredentials` | `true` | Whether the consumer CORS policy permits credentials. |
+| `Romd:Auth:AdminSpa:RedirectUris` | `Romd__Auth__AdminSpa__RedirectUris__0`, … | `http://localhost:5137/auth/callback` | Registered admin SPA authorization-code callback URIs. |
+| `Romd:Auth:AdminSpa:PostLogoutRedirectUris` | `Romd__Auth__AdminSpa__PostLogoutRedirectUris__0`, … | `http://localhost:5137` | Registered admin SPA post-logout origins. |
+| `Romd:Auth:ConsumerSpa:RedirectUris` | `Romd__Auth__ConsumerSpa__RedirectUris__0`, … | `http://localhost:5174/auth/callback` | Registered consumer SPA authorization-code callback URIs. |
+| `Romd:Auth:ConsumerSpa:PostLogoutRedirectUris` | `Romd__Auth__ConsumerSpa__PostLogoutRedirectUris__0`, … | `http://localhost:5174` | Registered consumer SPA post-logout origins. |
+| `Romd:Auth:Attempts:IpLimit` | `Romd__Auth__Attempts__IpLimit` | `30` | Login/device-verify attempts per client IP per window, per API process (IPv6 shares a `/64` bucket). |
+| `Romd:Auth:Attempts:AccountLimit` | `Romd__Auth__Attempts__AccountLimit` | `10` | Attempts per resolved account per window, per API process (username/email aliases and casing share a bucket; unknown logins are hashed). |
+| `Romd:Auth:Attempts:WindowSeconds` | `Romd__Auth__Attempts__WindowSeconds` | `60` | Attempt window in seconds from the first admitted attempt (rejected requests do not extend it). |
+| `Romd:Auth:Attempts:MaxIpKeys` | `Romd__Auth__Attempts__MaxIpKeys` | `4096` | Maximum live IP throttle buckets per process. |
+| `Romd:Auth:Attempts:MaxAccountKeys` | `Romd__Auth__Attempts__MaxAccountKeys` | `8192` | Maximum live account throttle buckets per process. |
+| `Romd:Auth:Attempts:MaxConcurrentVerifications` | `Romd__Auth__Attempts__MaxConcurrentVerifications` | `2` | Concurrent account lookups and password verifications per process; excess attempts return `429` immediately. |
 
-Both API hosts enforce these limits before password hashing, with the IP gate
-before account lookup. Every submitted attempt counts, including successful
-sign-ins. Responses exceeding a rate budget return HTTP 429 and `Retry-After`
-seconds until that budget expires. Full bucket maps reject new keys until the
-earliest live key expires; flooding new names cannot evict an existing limit.
-Account-lookup/password-verification saturation returns 429 with a one-second retry suggestion.
-Expired buckets are reclaimed on subsequent attempts, with memory bounded by
-the configured capacities. Throttling never sets account lockout fields or
-revokes existing sessions.
+### Authentication behavior and limits
 
-Budgets are ephemeral and independent in the admin and consumer API processes:
-the supported single-admin/single-consumer deployment admits at most 60 attempts
-per IP and 20 per account across both hosts in their respective 60-second
-windows at the defaults. Restarting a host clears its budgets. Additional
-replicas multiply the allowance; use ingress throttling or shared coordination
-before scaling beyond this topology. Configure both hosts consistently.
-
-Client IPs come exclusively from the connection after trusted-proxy processing;
-raw `X-Forwarded-For` values never select a throttle key. Set
-`Romd:ForwardedHeaders:KnownProxies`/`KnownNetworks` to the actual ingress and
-prevent direct access to the API containers. With forwarding disabled, clients
-behind the same proxy share its IP budget. See the
-[split-host runbook](../architecture/split-host-topology.md) for proxy trust configuration.
-
-Administrator bootstrap runs only while the database has no human accounts.
-Renaming or deleting the original administrator, suspending accounts, or changing
-the configured bootstrap email does not create a replacement administrator.
-Use an existing administrator's account recovery flow to restore access. If the
-sole administrator cannot sign in, use the host-local
-[administrator recovery command](production-deployment.md#administrator-recovery).
-The initial account and its administrator role are created in one transaction;
-invalid bootstrap credentials fail worker startup without leaving a partial account.
-
-Interactive `/connect/login` and `/connect/verify` POSTs require the antiforgery
-cookie and hidden form token issued by their GET forms. Browsers submit these
-naturally; automation must GET the form and preserve its cookie first. OAuth
-protocol token/device/revocation requests and bearer APIs do not require these
-browser tokens. Login forms accept at most 64 KiB, allowing for percent-encoded
-Unicode passwords; login names accept at most 320 characters and passwords at
-most 4096 UTF-16 code units. The same password maximum applies to account
-creation, activation, recovery and password changes. An invalid new password
-does not replace existing credentials or consume an account link.
-
-Successful sign-in upgrades older password hashes when the configured hasher
-requests it. The upgrade preserves existing sessions and cannot overwrite a
-password reset or account change committed during verification.
-
-Array values use numeric environment-variable segments. For example:
-
-```sh
-export Romd__Auth__AdminSpa__RedirectUris__0=https://admin.example.com/auth/callback
-export Romd__Auth__AdminSpa__PostLogoutRedirectUris__0=https://admin.example.com
-```
+- **Rate limiting:** Enforced on both API hosts before password hashing (IP gate
+  first), counting every submitted attempt including successes. Exhausted
+  budgets return HTTP `429` with `Retry-After` without setting account lockout
+  fields or revoking sessions. Full bucket maps reject new keys until the
+  oldest live key expires.
+- **Per-process budgets:** Budgets are ephemeral and independent per API process
+  (so the default single-admin + single-consumer topology allows up to 60/IP and
+  20/account across both hosts). Configure both hosts consistently, and add
+  ingress throttling before running extra replicas.
+- **Client IP trust:** IPs come strictly from the connection after
+  [trusted-proxy processing](../architecture/split-host-topology.md), never
+  untrusted `X-Forwarded-For` headers. Without forwarding enabled, clients behind
+  a proxy share its IP budget.
+- **Bootstrap admin:** Runs only when the database has zero human accounts; the
+  account and role commit in one transaction (invalid credentials fail worker
+  startup). Renaming/deleting the admin or editing bootstrap variables does not
+  create a replacement—use the
+  [administrator recovery command](production-deployment.md#administrator-recovery).
+- **Forms and password rules:** Interactive `POST /connect/login` and
+  `POST /connect/verify` require the antiforgery cookie and form token from
+  their `GET` pages (OAuth token/device/revocation and bearer APIs do not). Login
+  forms accept up to 64 KiB, login names up to 320 characters, and passwords up
+  to 4096 UTF-16 code units. Successful sign-in upgrades legacy password hashes
+  when needed without disrupting sessions or concurrent resets.
 
 ## Consumer delivery
 
 | JSON path | Environment variable | Default | Description |
 | --- | --- | --- | --- |
 | `Romd:ConsumerDelivery:SigningKeyId` | `Romd__ConsumerDelivery__SigningKeyId` | Empty | Identifier included in signed content grants. |
-| `Romd:ConsumerDelivery:SigningSecret` | `Romd__ConsumerDelivery__SigningSecret` | Empty | Secret used to sign consumer download URLs; use at least 32 bytes. |
-| `Romd:ConsumerDelivery:SignedUrlTtlMinutes` | `Romd__ConsumerDelivery__SignedUrlTtlMinutes` | `10` | Lifetime of a signed content URL. |
+| `Romd:ConsumerDelivery:SigningSecret` | `Romd__ConsumerDelivery__SigningSecret` | Empty | Secret used to sign consumer download URLs (use at least 32 bytes). |
+| `Romd:ConsumerDelivery:SignedUrlTtlMinutes` | `Romd__ConsumerDelivery__SignedUrlTtlMinutes` | `10` | Lifetime of a signed content URL in minutes. |
 
 ## Media processing
 
-Limits for media inspection and encoding (`Romd:Media`) and for decoding
-stored media on read (`Romd:MediaRead`), plus the native CHD binary locations
-(`Romd:Native`; see [CHD media binaries](production-deployment.md#chd-media-binaries)).
-Inspection and encoding belong to the worker;
-their admission leases are shared by worker processes using the same data
-directory on one host. Read limits apply separately in each delivering host.
-Invalid values stop the owning host at startup. The
-[media process guide](media-processing.md) explains
-child packaging, containment and failure recovery. The
-[media pipeline decision](../decisions/media-pipeline.md#isolation-and-resource-bounds) defines the rules these
-settings bound.
+Inspection and encoding (`Romd:Media`) belong to the worker; decoded read limits
+(`Romd:MediaRead`) apply per delivering host; native CHD binary paths
+(`Romd:Native`) are configured in the server images. Invalid values stop host
+startup. See [media processing](media-processing.md) for operations and
+[the media pipeline decision](../decisions/media-pipeline.md#isolation-and-resource-bounds)
+for policy rules.
 
 | JSON path | Environment variable | Default | Description |
 | --- | --- | --- | --- |
-| `Romd:Media:MaxConcurrent` | `Romd__Media__MaxConcurrent` | `2` | Concurrent inspections and encodings across workers sharing the host-local data directory, from `1` to `16`. Live or unresolved runs prevent conflicting limits. The worker also runs this many media reconciliation jobs at once on its `media` queue. |
-| `Romd:Media:AdmissionTimeoutSeconds` | `Romd__Media__AdmissionTimeoutSeconds` | `5` | Maximum wait for a verification slot before deferring the file, and for the accounting lock during recovery, from `1` to `60` seconds. |
-| `Romd:Media:WallTimeoutSeconds` | `Romd__Media__WallTimeoutSeconds` | `600` | Deadline for one admitted inspection, extraction or RVZ encoding, from `1` to `14400`. Exceeding it fails that file. |
-| `Romd:Media:MaxArtifactBytes` | `Romd__Media__MaxArtifactBytes` | `10737418240` | Largest media input or encoded output accepted by the child, up to 16 GiB. Ordinary files retain the upload limit. Encoding must also admit its conservative per-input output cap. |
-| `Romd:Media:MaxLogicalBytes` | `Romd__Media__MaxLogicalBytes` | `10737418240` | Largest reconstructed logical size or recognized Nintendo ISO accepted for child inspection, up to 16 GiB. |
-| `Romd:Media:WorkerPath` | `Romd__Media__WorkerPath` | Worker directory + `media-worker/Romd.Media.Worker.dll` | Absolute child DLL path. Missing or incompatible children fail worker startup. |
-| `Romd:Media:DotnetPath` | `Romd__Media__DotnetPath` | Absolute .NET host from the running runtime | Absolute trusted .NET executable; discovery does not use the child's cleared PATH. |
-| `Romd:Media:MemoryBytes` | `Romd__Media__MemoryBytes` | `536870912` | Child GC heap hard limit, 64 MiB–8 GiB; applies on every platform. |
-| `Romd:Media:LinuxDataBytes` | `Romd__Media__LinuxDataBytes` | `1073741824` | Linux writable/data allocation limit; at least `MemoryBytes`, at most 16 GiB. |
-| `Romd:Media:LinuxAddressSpaceBytes` | `Romd__Media__LinuxAddressSpaceBytes` | `34359738368` | Linux virtual-address-space limit, including CLR reservations; at least `LinuxDataBytes`, at most 64 GiB. This is not a resident-memory limit. |
-| `Romd:Media:CpuTimeoutSeconds` | `Romd__Media__CpuTimeoutSeconds` | `600` | Child CPU budget, 1–14400 seconds; Linux also enforces it through `prlimit`. |
-| `Romd:Media:ChdEncodeCpuTimeoutSeconds` | `Romd__Media__ChdEncodeCpuTimeoutSeconds` | `1200` | CHD encode-only CPU budget, 1–14400 seconds; inherited by chdman through Linux `prlimit`. Keep consistent across admin and worker. |
-| `Romd:Media:ChdEncodeWallTimeoutSeconds` | `Romd__Media__ChdEncodeWallTimeoutSeconds` | `1200` | CHD encode-only wall deadline, 1–14400 seconds. Together with CPU budget, recipe and preferred representation, identifies a durable budget outcome. Keep consistent across admin and worker. |
-| `Romd:MediaRead:MaxConcurrent` | `Romd__MediaRead__MaxConcurrent` | `4` | Concurrently open decoded readers per host, from `1` to `16`. One admission budget covers RVZ and CHD; native CHD handles retain their existing bound. A reader holds its slot through stream disposal. Bulk transfers (decoded Original downloads and content grants, VFS GETs that serve every byte of a decoded file, single-file and ZIP export entries, disc-set ZIP entries and worker reconciliation reads) hold at most `MaxConcurrent - InteractiveReserve` slots, so slow downloads and whole-file WebDAV copies delay only other bulk transfers, never the reserved slots bounded VFS ranges use. Within interactive and bulk reads, newly arriving work cannot overtake an older waiter; a returned slot goes to a waiting interactive read before a waiting bulk transfer. Admission has no account isolation: one account can occupy every bulk slot, including through consumer content grants, and interactive reads from one account can occupy the reserve; the separate VFS per-user request limit does not reserve decoder capacity for other accounts. |
-| `Romd:MediaRead:InteractiveReserve` | `Romd__MediaRead__InteractiveReserve` | Consumer: `1` (`0` when `MaxConcurrent` is `1`); admin and worker: `0` | Decoded-reader slots bulk transfers can never hold, from `0` to `MaxConcurrent - 1`; a larger value refuses startup. Only the consumer host, which serves VFS, reserves a slot by default; the admin host and worker decode only bulk transfers, so their default lets those use every slot. An explicit value applies on every host. Interactive reads (bounded VFS ranges of any size, such as rclone's 128 MiB chunks, and bounded CUE reads) may use every slot. A VFS GET with no `Range`, with a `Range` that `If-Range` drops, or with a range covering every byte is bulk. An open-ended resume range (`bytes=N-` with `N` above `0`, as `curl -C -`, `wget -c` and resumed transfers send) and bounded multi-thread chunks stay interactive, so those copies can still use the reserve. Some WebDAV clients, macOS Finder mounts in particular, fetch whole files for interactive use; those reads share the bulk lane with copies and can receive a `503` behind them. A bulk transfer over its cap waits in its own queue, never ahead of an interactive read, and receives the usual `503`/`Retry-After: 15` when its admission wait expires; disc-set and export ZIP entries keep their 30-second wait. `0` lets bulk transfers hold every slot, but a waiting interactive read still receives the next returned slot first. |
-| `Romd:MediaRead:MaxQueued` | `Romd__MediaRead__MaxQueued` | `8` | Maximum artifact snapshots awaiting decoded-reader admission in each of the interactive and bulk queues, from `0` to `128`, so waiting bulk transfers never fill the interactive queue. Waiting sources remain owned until admission or refusal; queue exhaustion refuses immediately. `0` disables waiting. This is separate from the VFS HTTP request queue. |
-| `Romd:MediaRead:AdmissionTimeoutMilliseconds` | `Romd__MediaRead__AdmissionTimeoutMilliseconds` | `5000` | Default shared-reader admission wait, from `0` to `300000` ms. `0` is fail-fast. An explicit caller timeout overrides the default; exports retain their 30-second override. Native-handle admission retains the caller's explicit timeout too, so that override can wait twice. A full queue or expired wait retains the bodyless VFS `503`/`Retry-After: 15` response. Cancellation and host shutdown remove waiters and release their sources; an admission grant racing cancellation returns its slot. |
-| `Romd:MediaRead:MaxIdle` | `Romd__MediaRead__MaxIdle` | `2` | Decoded readers kept open for reuse; at most `MaxConcurrent`. CHD readers recheck their evidence on every open and are never kept; this also caps idle native CHD handles. |
-| `Romd:MediaRead:CacheBytes` | `Romd__MediaRead__CacheBytes` | `67108864` | Byte budget for decoded media blocks shared by all readers in the host, up to 4 GiB. `0` disables caching. |
-| `Romd:Native:LibchdrDirectory` | `Romd__Native__LibchdrDirectory` | `/app/native/libchdr` in linux/amd64 and linux/arm64 server images | Directory holding libchdr's `build-manifest.json` and `native/libmoonlark_chdr.so`; every server image ships it at `/app/native/libchdr`. The host verifies the library against its build record and compiled upstream pin at startup. CHD stays off on any host without it. A blank or relative value refuses startup; image defaults have no opt-out. Native recipe-2 qualification is recorded per RID; the ARM64 rerun remains pending. See [CHD media binaries](production-deployment.md#chd-media-binaries). |
-| `Romd:Native:ChdmanDirectory` | `Romd__Native__ChdmanDirectory` | `/app/native/chdman` in linux/amd64 and linux/arm64 worker images; unset on API images | Worker only. Directory holding chdman's `build-manifest.json` and `native/chdman`; the worker image ships it at `/app/native/chdman`. Verified against its build record at startup. Requires `Romd:Native:LibchdrDirectory`; a worker with libchdr but without this setting refuses startup. |
+| `Romd:Media:MaxConcurrent` | `Romd__Media__MaxConcurrent` | `2` | Concurrent inspections, encodings, and `media`-queue reconciliation jobs across workers sharing `DataDirectory` (`1`–`16`). Live or unresolved runs block conflicting changes. |
+| `Romd:Media:AdmissionTimeoutSeconds` | `Romd__Media__AdmissionTimeoutSeconds` | `5` | Maximum wait for a media slot or recovery accounting lock (`1`–`60` s). |
+| `Romd:Media:WallTimeoutSeconds` | `Romd__Media__WallTimeoutSeconds` | `600` | Wall deadline for one inspection, extraction, or RVZ encode (`1`–`14400` s). |
+| `Romd:Media:CpuTimeoutSeconds` | `Romd__Media__CpuTimeoutSeconds` | `600` | Child CPU budget (`1`–`14400` s; Linux enforces via `prlimit`). |
+| `Romd:Media:ChdEncodeCpuTimeoutSeconds` | `Romd__Media__ChdEncodeCpuTimeoutSeconds` | `1200` | CHD encode-only CPU budget (`1`–`14400` s; inherited by `chdman`). Keep identical on admin and worker. |
+| `Romd:Media:ChdEncodeWallTimeoutSeconds` | `Romd__Media__ChdEncodeWallTimeoutSeconds` | `1200` | CHD encode-only wall deadline (`1`–`14400` s). Forms part of the durable budget key; keep identical on admin and worker. |
+| `Romd:Media:MaxArtifactBytes` | `Romd__Media__MaxArtifactBytes` | `10737418240` (10 GiB) | Largest media input or encoded output accepted by the child (up to 16 GiB). |
+| `Romd:Media:MaxLogicalBytes` | `Romd__Media__MaxLogicalBytes` | `10737418240` (10 GiB) | Largest reconstructed logical size or recognized Nintendo ISO inspected (up to 16 GiB). |
+| `Romd:Media:WorkerPath` | `Romd__Media__WorkerPath` | `<worker-dir>/media-worker/Romd.Media.Worker.dll` | Absolute child DLL path. Missing or incompatible binaries stop worker startup. |
+| `Romd:Media:DotnetPath` | `Romd__Media__DotnetPath` | Current runtime `.dotnet` host | Absolute trusted `dotnet` executable (the child runs with a cleared `PATH`). |
+| `Romd:Media:MemoryBytes` | `Romd__Media__MemoryBytes` | `536870912` (512 MiB) | Child .NET GC heap hard limit (64 MiB–8 GiB) across all platforms. |
+| `Romd:Media:LinuxDataBytes` | `Romd__Media__LinuxDataBytes` | `1073741824` (1 GiB) | Linux writable/data allocation limit (at least `MemoryBytes`, up to 16 GiB). |
+| `Romd:Media:LinuxAddressSpaceBytes` | `Romd__Media__LinuxAddressSpaceBytes` | `34359738368` (32 GiB) | Linux virtual-address-space limit including CLR reservations (`LinuxDataBytes`–64 GiB; not an RSS cap). |
+| `Romd:MediaRead:MaxConcurrent` | `Romd__MediaRead__MaxConcurrent` | `4` | Concurrently open RVZ/CHD decoded readers per host (`1`–`16`). |
+| `Romd:MediaRead:InteractiveReserve` | `Romd__MediaRead__InteractiveReserve` | Consumer: `1` (`0` if `MaxConcurrent=1`); admin/worker: `0` | Decoded-reader slots reserved for interactive reads (`0` to `MaxConcurrent - 1`). |
+| `Romd:MediaRead:MaxQueued` | `Romd__MediaRead__MaxQueued` | `8` | Queued artifact snapshots in *each* of the interactive and bulk queues (`0`–`128`; `0` disables waiting). |
+| `Romd:MediaRead:AdmissionTimeoutMilliseconds` | `Romd__MediaRead__AdmissionTimeoutMilliseconds` | `5000` | Default reader admission wait (`0`–`300000` ms; `0` fails fast). Exports override this to 30 s. |
+| `Romd:MediaRead:MaxIdle` | `Romd__MediaRead__MaxIdle` | `2` | Idle decoded readers kept open for reuse (at most `MaxConcurrent`). CHD readers are never pooled. |
+| `Romd:MediaRead:CacheBytes` | `Romd__MediaRead__CacheBytes` | `67108864` (64 MiB) | Shared decoded media block cache per host (up to 4 GiB; `0` disables caching). |
+| `Romd:Native:LibchdrDirectory` | `Romd__Native__LibchdrDirectory` | `/app/native/libchdr` (Linux images) | Directory containing `build-manifest.json` and `native/libmoonlark_chdr.so`. Blank or relative values refuse startup; no opt-out on server images. |
+| `Romd:Native:ChdmanDirectory` | `Romd__Native__ChdmanDirectory` | `/app/native/chdman` (worker image; unset on APIs) | Worker-only directory containing `build-manifest.json` and `native/chdman`. Requires `LibchdrDirectory`. |
 
-Keep `temp/media-runs-v1` and `temp/staging-v1` beneath the shared durable data
-directory across worker restarts and container recreation. Admission lease files
-must keep their identity; never replace them or erase run/accounting records to
-return capacity. Convergence uses the same media limits and shared
-[aggregate staging budget](../architecture/temporary-staging.md#ownership-and-recovery), plus a
-durable CAS source dependency. There is no separate convergence capacity or
-canonical-recipe setting. Administrators can start bounded bulk convergence
-with these defaults; see [media processing](media-processing.md#durable-convergence).
+### How read admission and staging work
+
+- **Interactive vs. bulk lanes:** Bulk transfers (whole-file downloads, content
+  grants, full-file VFS `GET`s, ZIP exports, and worker reconciliation) can use
+  at most `MaxConcurrent - InteractiveReserve` slots. Bounded VFS range reads
+  (such as rclone 128 MiB chunks or `bytes=N-` resumes with `N > 0`) stay
+  interactive and can use every slot, including the reserve. Note that macOS
+  Finder WebDAV mounts often fetch whole files and share the bulk lane.
+- **Fairness and timeouts:** Within each lane, waiters are FIFO; returned slots
+  go to waiting interactive reads before bulk transfers. Admission has no
+  per-account isolation (one user can fill bulk slots). Exhausting `MaxQueued`
+  or the admission wait returns `503` with `Retry-After: 15`. Explicit caller
+  timeouts (such as 30 s for exports) also apply to native-handle admission, so
+  an explicit override can wait twice.
+- **Persistent media directories:** Keep `temp/media-runs-v1` and
+  `temp/staging-v1` under `Romd:DataDirectory` across restarts and never replace
+  admission lease files or delete run records to reclaim capacity. See
+  [temporary staging](../architecture/temporary-staging.md#ownership-and-recovery)
+  and [durable convergence](media-processing.md#durable-convergence).
+- **Native CHD binaries:** Server images verify `libchdr` (and `chdman` on the
+  worker) against `build-manifest.json` at startup (`native-media` readiness
+  check on APIs). Native recipe-2 qualification is per RID; ARM64 rerun remains
+  pending. See [CHD media binaries](production-deployment.md#chd-media-binaries).
 
 ## Metadata enrichment
 
-The non-secret enrichment defaults are advertised in
-`src/Romd.Admin.Host/appsettings.json`.
-
-| JSON path | Default | Description |
-| --- | --- | --- |
-| `Enrichment:GlobalSourcePriority` | `["igdb"]` | Provider priority used when resolving metadata and primary media. |
-| `Enrichment:MinimumAutoEnrichConfidence` | `0.6` | Minimum confidence from `0.0` to `1.0` for automatic application. |
-| `Enrichment:DownloadMedia` | `true` | Download selected provider media into local storage. |
-| `Enrichment:MediaTypesToDownload` | Cover, Screenshot, Background | Media types retained during enrichment. |
-| `Enrichment:MaxMediaDownloadConcurrency` | `8` | Maximum concurrent media downloads. |
-| `Enrichment:PersistenceBatchSize` | `25` | Titles persisted per bulk-enrichment batch. |
-| `Enrichment:RegionPriority` | USA, WORLD, EUROPE, JAPAN | Preferred regions when choosing a representative release. |
-| `Enrichment:Providers:<id>:Enabled` | `true` | Enables or disables a provider; for IGDB this applies only when credentials are managed by deployment. |
-| `Enrichment:Providers:<id>:RateLimit` | `4` | Provider request limit per second. |
-| `Providers:Igdb:ClientId` | Empty | Deployment override for the Twitch/IGDB application client ID. |
-| `Providers:Igdb:ClientSecret` | Empty | Deployment override for the Twitch/IGDB application client secret. |
-
-IGDB is optional. Administrators can configure it under **Integrations → IGDB**
-using a Twitch Client ID and Client Secret. Save the settings, then
-use **Test connection** to check the saved credentials. ROMD obtains access
-tokens itself; do not enter an access token as the client secret.
-
-The client secret is write-only: reads return only whether one is stored. Leaving
-the secret input empty retains it; changing the client ID requires replacing or
-explicitly removing the saved secret. Disable IGDB before removing credentials. New enrichment
-runs use the current database settings without restarting the admin or worker.
-An active run retains its initial configuration. Disabling IGDB preserves existing
-metadata; an unavailable provider is a configuration failure, not a title search
-that returned no match.
-
-**Optional deployment overrides:** prefer Integrations for normal setup.
-Use these only when an operator intentionally manages credentials outside the app;
-they take precedence over saved credentials and lock UI editing.
-Configure both credentials on **both the admin and worker hosts**:
-
-```sh
-export Providers__Igdb__ClientId=replace-me
-export Providers__Igdb__ClientSecret=replace-me
-```
-
-Compose exposes the same pair as `IGDB_CLIENT_ID` and `IGDB_CLIENT_SECRET` in
-`.env` and maps them to the .NET configuration names on the admin and worker
-only. If either credential is nonempty, deployment configuration takes precedence
-and Admin UI editing is locked. A partial pair is reported as a configuration
-error; it is never combined with a database credential. To return to UI management,
-remove both deployment values and restart both hosts. Previously saved database
-settings remain available. Keep overrides identical across the two hosts.
-
-Database secrets are encrypted with the shared ASP.NET Core Data Protection
-keyring in `Romd:DataDirectory/dp-keys`, using the stable `romd` application name.
-The admin and worker must share that directory. The consumer database role is
-denied access to provider settings. Protect filesystem access to the data directory:
-the keyring is outside PostgreSQL, but is not itself encrypted by this configuration.
-Back up and restore the database and data directory together using the supported
-backup scripts. Losing the matching keyring makes saved credentials unreadable;
-restore the original keys or replace the credentials through Integrations.
-Connection test results describe the credentials tested at that time and do not
-promise future provider availability.
-
-## Path import
-
-Server-side import requires at least one allowed root. Admin shows Managers the
-**Server folder** tab when a drop folder is configured.
+Non-secret defaults come from `src/Romd.Admin.Host/appsettings.json`.
 
 | JSON path | Environment variable | Default | Description |
 | --- | --- | --- | --- |
-| `Romd:AllowedImportPaths` | `Romd__AllowedImportPaths__0`, `__1`, … | Empty (feature disabled) | Absolute directories that server-side imports may read from. Every imported path must be canonically contained under one of these roots; symbolic links anywhere on the path are rejected. |
-| `Romd:ServerImportDirectory` | `Romd__ServerImportDirectory` | Empty | Absolute drop folder used by **Import from server folder**. It must be under an allowed import root and separate from the ROMD data directory. |
-| `Romd:ServerImportIntervalMinutes` | `Romd__ServerImportIntervalMinutes` | Empty (manual only) | Enables worker checks every 5, 15, 30, or 60 minutes on UTC clock boundaries. Requires a configured drop folder. |
+| `Enrichment:GlobalSourcePriority` | `Enrichment__GlobalSourcePriority__0`, … | `["igdb"]` | Provider priority for metadata and primary media. |
+| `Enrichment:MinimumAutoEnrichConfidence` | `Enrichment__MinimumAutoEnrichConfidence` | `0.6` | Minimum confidence (`0.0`–`1.0`) for automatic application. |
+| `Enrichment:DownloadMedia` | `Enrichment__DownloadMedia` | `true` | Download selected provider media into local storage. |
+| `Enrichment:MediaTypesToDownload` | `Enrichment__MediaTypesToDownload__0`, … | `Cover`, `Screenshot`, `Background` | Media types retained during enrichment. |
+| `Enrichment:MaxMediaDownloadConcurrency` | `Enrichment__MaxMediaDownloadConcurrency` | `8` | Maximum concurrent media downloads. |
+| `Enrichment:PersistenceBatchSize` | `Enrichment__PersistenceBatchSize` | `25` | Titles persisted per bulk-enrichment batch. |
+| `Enrichment:RegionPriority` | `Enrichment__RegionPriority__0`, … | `USA`, `WORLD`, `EUROPE`, `JAPAN` | Preferred regions when selecting a representative release. |
+| `Enrichment:Providers:<id>:Enabled` | `Enrichment__Providers__<id>__Enabled` | `true` | Enable or disable a provider (for IGDB, applies only with deployment overrides). |
+| `Enrichment:Providers:<id>:RateLimit` | `Enrichment__Providers__<id>__RateLimit` | `4` | Provider requests per second. |
+| `Providers:Igdb:ClientId` | `Providers__Igdb__ClientId` | Empty | Deployment override for Twitch/IGDB Client ID. |
+| `Providers:Igdb:ClientSecret` | `Providers__Igdb__ClientSecret` | Empty | Deployment override for Twitch/IGDB Client Secret. |
 
-Set the drop folder and, optionally, the interval on both the admin and worker
-hosts. Mount the same directory at the same container path. For a mount at
-`/incoming`, set `Romd__AllowedImportPaths__0=/incoming` and
-`Romd__ServerImportDirectory=/incoming` on both services. Give the worker write
-access to the drop folder so it can remove stored files. The admin host only
-needs read access.
+### IGDB credential management
 
-Publish complete files by writing outside the drop folder and renaming them into
-it on the same filesystem. A hidden staging directory under the same mount also
-works. ROMD skips hidden entries, waits for nonempty files with at least a minute
-since the last write, and defers common temporary extensions such as `.partial`.
-Publish multi-file disc sets together in a directory or archive. When changing
-an existing file, publish it with a fresh modification time. ROMD identifies
-previously submitted versions by relative path, size, and modification time.
+- **Recommended (Admin UI):** Configure Twitch Client ID and Client Secret under
+  **Integrations → IGDB**, save, and click **Test connection** (do not paste an
+  OAuth access token into Client Secret). Secrets are write-only, encrypted via
+  the shared Data Protection keyring in `Romd:DataDirectory/dp-keys` (which
+  admin and worker must share, and which backups include).
+- **Optional deployment overrides:** Set `Providers__Igdb__ClientId` and
+  `Providers__Igdb__ClientSecret` identically on **both admin and worker**
+  (`IGDB_CLIENT_ID` / `IGDB_CLIENT_SECRET` in `.env` for Compose). Setting
+  either variable locks UI editing; setting only one is a configuration error.
+  Remove both and restart both hosts to return to UI management.
 
-Manual and scheduled checks both move files into ROMD. The worker removes
-each original after confirming its contents are stored, including duplicates.
-For an archive, every extracted file must be accounted for before the worker
-removes the archive. Files that fail, change during import, or need review
-stay in the folder. Empty subdirectories stay in place.
+## Path import
 
-Admin shows the last check, the next scheduled check and the latest receipt.
-An unchanged file left in the folder is skipped while its move job is retained.
-Open a retained receipt in Jobs and choose **Retry remaining files**. The review
-lists unchanged originals that can be retried and shows which files have changed,
-gone missing, or become unavailable. If the review changes before confirmation,
-review the updated list before queueing. Publish changed files with a fresh
-modification time for the next folder check. That check also picks up files left
-by an earlier copy-only run.
+Server-side imports require at least one allowed root. Choose a workflow
+based on what should happen to the source files.
 
-In a split-host deployment the admin host validates an import and accepts the
-job; the worker host copies the source into the job workspace (the import's
-**Copying** phase) and executes it, including move-mode deletion of source
-originals. The request therefore returns before any bytes move, however large
-the folder. Both hosts must mount each allowed import root at an identical
-absolute path; `scripts/deployment/validate.sh` checks this for Compose. If a
-source is not visible from the executing host it is never counted as moved: the
-original is retained with a warning and the deletion is retried by the periodic
-sweep until its manifest ages out.
+| Goal | Workflow | Source files |
+| --- | --- | --- |
+| Import an existing library | [Read-only library overlay and one-off API request](#copy-from-an-existing-library) | Kept in place |
+| Process files as they arrive | [Drop folder](#drop-folder-behavior), started in the Admin UI or on a schedule | Removed after successful storage |
+| Run a custom one-off import | [Path import API](#one-off-path-import-api) | Kept by default. Move mode requires write access. |
+
+| JSON path | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `Romd:AllowedImportPaths` | `Romd__AllowedImportPaths__0`, `__1`, … | Empty (disabled) | Absolute roots that server-side imports may read from (symlinks rejected anywhere on the path). |
+| `Romd:ServerImportDirectory` | `Romd__ServerImportDirectory` | Empty | Absolute drop folder under an allowed root and outside `Romd:DataDirectory`. |
+| `Romd:ServerImportIntervalMinutes` | `Romd__ServerImportIntervalMinutes` | Empty (manual only) | Worker poll interval aligned to UTC clock boundaries (`5`, `15`, `30`, or `60`). Requires a drop folder. |
+
+### Copy from an existing library
+
+1. In the release directory, set `ROMD_LIBRARY_PATH` to the absolute host
+   path of your existing library. Add the library overlay to `COMPOSE_FILE`
+   in `.env`, keeping any ingress overlay you already use.
+
+   ```dotenv
+   ROMD_LIBRARY_PATH=/srv/roms
+   COMPOSE_FILE=compose.yaml:deploy/examples/library/compose.yaml
+   ```
+
+2. Apply the overlay from the release directory.
+
+   ```bash
+   scripts/deployment/validate.sh &&
+     scripts/deployment/compose.sh up -d --wait --wait-timeout 240
+   ```
+
+3. From a first-party Admin API client signed in as a Manager, submit a
+   [one-off path import](#one-off-path-import-api) with `"path": "/library"`
+   (or a folder under it) and `"move": false`. The overlay mounts the same
+   read-only path on admin and worker. Follow the returned job in **Jobs**.
+   In the Admin UI, use **Upload** for device files or **Server folder**
+   for the configured move-mode drop folder.
+
+### Drop-folder behavior
+
+- **Enable the tab:** Set `Romd__ServerImportDirectory` on both admin and
+  worker to the same absolute directory under an allowed root. Managers can
+  then open **Server folder** on the import page.
+- **Identical mounts:** Mount each allowed root at the exact same container
+  path on **both admin and worker** (admin needs read access; worker needs
+  read-write access on the drop folder to remove moved files).
+- **Atomic file publishing:** Write files outside the drop folder and rename
+  them in on the same filesystem (or use a hidden staging directory on the same
+  mount). ROMD skips hidden files, waits until nonempty files have been
+  unmodified for at least 1 minute, and defers temporary extensions like
+  `.partial`. Publish changed files with a fresh modification time.
+- **Move and retry semantics:** Both manual and scheduled drop-folder checks
+  move stored files into ROMD (deleting originals—including `.zip`/`.7z`
+  archives once all extracted files store—while leaving failed, changed, or
+  unmatched files and empty folders in place). Inspect receipts or choose
+  **Retry remaining files** in **Jobs**.
+- **Split-host execution:** Admin validates the request and returns
+  `202 Accepted` for queued work. The worker copies files during the
+  **Copying** phase and performs move-mode deletion.
 
 ### One-off path import API
 
-Managers can call `POST /api/upload/from-path` with a JSON body containing an
-absolute `path` under an allowed import root. Copy mode is the default and
-works with a read-only source. It copies only archives into the job workspace
-and reads every other file in place, so keep the source mounted and unchanged
-until the job finishes: a file that changes or is deleted fails its item, even
-when the staged folder is left empty. That includes a change to a file's
-metadata alone, because files are compared by change time to catch a same-size
-rewrite that keeps the modification time: a `chmod`, an extended attribute
-added by Finder or a NAS indexer, or a hard link added by a deduplication tool
-fails the item although its bytes did not change. An unmounted source folder, including one
-that leaves an empty mount point, defers the job before or during ingestion
-within the upload retry budget (one day, or eight deferrals without progress).
-The job resumes if the folder returns in time and fails if the retry budget runs
-out. Before staging records the source identity, an accepted copy-mode job treats
-an empty source folder as temporarily unavailable under the same budget. A share
-remounted on another device still matches its files. SMB/CIFS and FUSE mounts,
-FAT and exFAT on Linux (SD cards and USB drives, for example), and on macOS also
-WebDAV and macFUSE can give an unchanged file a new inode without any remount:
-CIFS with `noserverino`, which the kernel also turns on by itself when the
-server hands out no inode numbers, FUSE without `use_ino` (rclone or sshfs, for
-example), and Linux FAT and exFAT renumber a file once it leaves the kernel's
-inode cache, and staging and ingestion can be hours apart. On those mounts files are
-matched by size, mtime and change time without the inode, so a replacement
-renamed into place with the same size, mtime and change time is not caught
-there. On any other mount a file whose inode changes fails its item, including
-after a remount that renumbers inodes; run such an import again. This request
-imports ROMs for tracked titles and processes any DAT catalogs in the source.
+Call `POST /api/upload/from-path` with an absolute path as seen by the admin
+and worker containers. The response is `202 Accepted` with a job ID and
+`Location` header. To retry acceptance after a timeout, supply a `requestId`
+UUID on the first request and resend the same body. Use a new UUID for a new
+import. `GET /api/upload/from-path/folders` lists allowed roots. Pass
+`?path=…` to list a directory's children.
 
 ```json
 {
-  "path": "/library/roms",
+  "path": "/library",
   "move": false,
-  "trackedOnly": true
+  "requestId": "17876d4e-9598-4464-9838-5ea37c3def51"
 }
 ```
 
-Other options include `allowUnidentified` to keep unmatched files and
-`archiveOnly` to store matching ROMs without tracking their titles. For an
-intentional move, send `"move": true` and give the worker write access to the
-source. See [archive import cleanup](../features/archive-imports.md#recovery-and-move-mode)
-for the one-off move rules.
+Set `"allowUnidentified": true` to keep unmatched files,
+`"archiveOnly": true` to store matching ROMs without tracking titles, or
+`"trackedOnly": true` to limit intake to tracked titles. A move import
+(`"move": true`) requires worker write access. See
+[archive import cleanup](../features/archive-imports.md#recovery-and-move-mode).
 
-`GET /api/upload/from-path/folders` lists allowed roots. Pass a `path` query
-parameter to list its immediate subfolders.
+Operational rules for copy mode (`"move": false`, default):
 
-An accepted import returns `202 Accepted` with a job ID and a `Location` header
-for polling. Reuse the same `requestId` and options when retrying an uncertain
-submission.
+- **Files read in place:** Only archives copy into the job workspace; all other
+  files are read in place, so keep the source mounted and untouched until the
+  job finishes. Any change to bytes or metadata (`chmod`, Finder/NAS extended
+  attributes, deduplication hard links) fails that item.
+- **Unmounted sources:** If the mount disappears (or looks empty before staging
+  records file identities), the job defers within the upload retry budget
+  (1 day or 8 deferrals without progress) and resumes if remounted in time.
+- **Mount-specific inode matching:** SMB/CIFS (`noserverino`), FUSE without
+  `use_ino` (`rclone`, `sshfs`), Linux FAT/exFAT, and macOS WebDAV/macFUSE can
+  renumber inodes across cache evictions, so ROMD matches files there by size,
+  mtime, and ctime without inode. On all other filesystems, an inode change
+  fails the item.
 
 ## Temporary staging
 
-All hosts sharing a data directory must use the same `Romd:TempStorage` limits.
-Environment names follow the normal rule, for example
-`Romd__TempStorage__MaximumBytes`.
+All hosts sharing `DataDirectory` must use identical `Romd:TempStorage` limits.
+See [temporary staging](../architecture/temporary-staging.md) for accounting and
+recovery.
 
-| Setting beneath `Romd:TempStorage` | Default | Meaning |
-| --- | --- | --- |
-| `MaximumFiles` | `64` | Concurrent staging reservations; accepts 1–256 |
-| `MaximumBytes` | `137438953472` (128 GiB) | Aggregate reserved bytes; at least the maximum admitted file size and at most 16 TiB |
-| `MinimumFreeBytes` | `1073741824` (1 GiB) | Free-space reserve; accepts 0–16 TiB |
-| `AdmissionTimeoutSeconds` | `5` | Wait for capacity/accounting; accepts 1–60 seconds |
-| `CopyTimeoutSeconds` | `3600` | Copy deadline; accepts 1–86400 seconds |
-
-These bounds cover the shared staging service, not every upload buffer or
-archive workspace. Keep the durable reservation records across restarts. See
-[temporary staging](../architecture/temporary-staging.md) for accounting and recovery.
+| JSON path | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `Romd:TempStorage:MaximumFiles` | `Romd__TempStorage__MaximumFiles` | `64` | Concurrent staging reservations (`1`–`256`). |
+| `Romd:TempStorage:MaximumBytes` | `Romd__TempStorage__MaximumBytes` | `137438953472` (128 GiB) | Aggregate reserved bytes (at least max admitted file size, up to 16 TiB). |
+| `Romd:TempStorage:MinimumFreeBytes` | `Romd__TempStorage__MinimumFreeBytes` | `1073741824` (1 GiB) | Free-space reserve (`0`–16 TiB). |
+| `Romd:TempStorage:AdmissionTimeoutSeconds` | `Romd__TempStorage__AdmissionTimeoutSeconds` | `5` | Wait for capacity/accounting (`1`–`60` s). |
+| `Romd:TempStorage:CopyTimeoutSeconds` | `Romd__TempStorage__CopyTimeoutSeconds` | `3600` | Copy deadline (`1`–`86400` s). |
 
 ## SteamGridDB
 
-Configure the API key and enablement under **Integrations → SteamGridDB**.
-Artwork automation preferences remain under **Settings**. **Optional deployment
-overrides** are for operators who intentionally manage credentials outside the app.
-They require an explicit environment overlay on admin and worker; adding a
-variable to `.env` alone does not pass it into those containers. Configuration uses
-`Providers:SteamGridDb:ApiKey` and
-`Providers:SteamGridDb:Enabled` (`Providers__SteamGridDb__ApiKey` and
-`Providers__SteamGridDb__Enabled`) on both admin and worker. The options default
-to no key and `Enabled=true`; a usable credential is still required.
+Configure under **Integrations → SteamGridDB** in the Admin UI (artwork rules
+live under **Settings**). Secrets encrypt with the shared Data Protection
+keyring.
 
-An explicitly supplied API-key setting, even empty, selects deployment management
-and locks UI editing. Remove that key from configuration to return to UI
-management; do not add a blank override to templates. Credentials are encrypted
-with the shared Data Protection keyring described above. Consumer hosts do not
-manage provider credentials. See [artwork architecture](../architecture/artwork-pipeline.md).
+For intentional deployment overrides, supply `Providers__SteamGridDb__ApiKey`
+and `Providers__SteamGridDb__Enabled` (default `true`) on **both admin and
+worker** via a Compose overlay (`.env` alone does not forward them). Setting
+`ApiKey`—even blank—locks Admin UI editing; omit it to manage in the UI.
+Consumer hosts never receive provider credentials. See
+[artwork architecture](../architecture/artwork-pipeline.md).
 
 ## DAT subscriptions
 
-Configure these on admin and worker. The consumer does not run the reader.
-The source-host default is disabled; standard catalog-enabled images supply:
+Configure identically on admin and worker (consumer does not run the reader).
+Source builds default to disabled; catalog-enabled images supply:
 
-| JSON path | Image default |
-| --- | --- |
-| `DatSubscriptions:Enabled` | `true` |
-| `DatSubscriptions:ReaderPath` | `/app/catalog-reader` |
-| `DatSubscriptions:RootPath` | `/app/catalog-trust/1.root.json` |
-| `DatSubscriptions:Site` | `https://moonlarkstudios.github.io/romd-dat-data` |
-| `DatSubscriptions:BundlePath` | Unset; local signed-bundle alternative to `Site` |
+| JSON path | Environment variable | Image default | Description |
+| --- | --- | --- | --- |
+| `DatSubscriptions:Enabled` | `DatSubscriptions__Enabled` | `true` | Enable signed DAT catalog reader. |
+| `DatSubscriptions:ReaderPath` | `DatSubscriptions__ReaderPath` | `/app/catalog-reader` | Path to the verified Go/TUF reader binary. |
+| `DatSubscriptions:RootPath` | `DatSubscriptions__RootPath` | `/app/catalog-trust/1.root.json` | Independently supplied TUF trust root. |
+| `DatSubscriptions:Site` | `DatSubscriptions__Site` | `https://moonlarkstudios.github.io/romd-dat-data` | Signed DAT mirror URL (mutually exclusive with `BundlePath`). |
+| `DatSubscriptions:BundlePath` | `DatSubscriptions__BundlePath` | Unset | Local signed `distribution stage` bundle path instead of `Site`. |
 
-Use `__` in environment names, for example `DatSubscriptions__Enabled=false`.
-An enabled reader needs an executable, an independently supplied trust root and
-exactly one of `Site` or `BundlePath`. Keep its durable verification cache.
-[DAT subscriptions](../features/dat-subscriptions.md#trust-and-deployment)
-owns native setup, trust and local-bundle procedures.
+Keep the persistent verification cache (`Romd:DataDirectory/dat-subscriptions`).
+See [DAT subscriptions](../features/dat-subscriptions.md#trust-and-deployment)
+for trust, monitoring, and local-bundle procedures.
 
 ## Browser playback
 
-The consumer host binds `Romd:BrowserPlayback`:
+The consumer host binds `Romd:BrowserPlayback` (the player must be a separate
+origin on the same site as the consumer portal; Compose populates one pair from
+`ROMD_CONSUMER_PUBLIC_URL` and `ROMD_PLAYER_PUBLIC_URL`):
 
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `PlayerOrigins` | Empty | Array of exact `Parent` / `Player` origin pairs |
-| `DefaultPlayerOrigin` | Unset | Fallback when no parent mapping matches |
+| JSON path | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `Romd:BrowserPlayback:PlayerOrigins` | `Romd__BrowserPlayback__PlayerOrigins__0__Parent`, `__Player` | Empty | Exact `Parent` / `Player` origin pairs. |
+| `Romd:BrowserPlayback:DefaultPlayerOrigin` | `Romd__BrowserPlayback__DefaultPlayerOrigin` | Unset | Fallback player origin when no parent mapping matches. |
 
-For example, set `Romd__BrowserPlayback__PlayerOrigins__0__Parent` and
-`Romd__BrowserPlayback__PlayerOrigins__0__Player`. The player must be a different
-origin on the same site. Production Compose supplies one pair from
-`ROMD_CONSUMER_PUBLIC_URL` and `ROMD_PLAYER_PUBLIC_URL`. Source Development
-settings supply the loopback player; managed development adjusts checkout ports.
-
-The separate player container accepts:
+The dedicated player container (`romd-player`) accepts:
 
 | Environment variable | Default | Meaning |
 | --- | --- | --- |
-| `ROMD_PLAYER_ALLOWED_PARENTS` | Required | Comma-separated exact parent origins allowed to embed the player; Compose supplies the consumer origin |
-| `ROMD_PLAYER_EMULATORJS_SOURCE` | `cdn` | Only accepted mode; packaged `bundled` mode is deferred |
-| `ROMD_PLAYER_EMULATORJS_DATA_PATH` | Version-pinned EmulatorJS CDN directory | Optional compatible HTTP(S) or root-relative mirror directory ending in `/` |
-| `ROMD_PLAYER_CORES` | Pinned core list | Optional comma-separated subset of the shipped core pin |
+| `ROMD_PLAYER_ALLOWED_PARENTS` | Required | Comma-separated exact parent origins allowed to embed the player. |
+| `ROMD_PLAYER_EMULATORJS_SOURCE` | `cdn` | Only accepted mode (`bundled` is deferred). |
+| `ROMD_PLAYER_EMULATORJS_DATA_PATH` | Pinned EmulatorJS CDN | Compatible HTTP(S) or root-relative mirror directory ending in `/`. |
+| `ROMD_PLAYER_CORES` | Pinned core list | Comma-separated subset of the shipped pinned cores. |
 
-Use the pinned assets; a configured mirror does not make arbitrary cores
-compatible. See [playback compatibility](../features/playback-compatibility.md)
-and [browser-player architecture](../architecture/browser-player.md).
+See [playback compatibility](../features/playback-compatibility.md) and
+[browser-player architecture](../architecture/browser-player.md).
 
 ## WebDAV / VFS
 
-The consumer host binds `Romd:Vfs`; use environment names such as
-`Romd__Vfs__Enabled`. Production Compose exposes `ROMD_VFS_ENABLED`,
-`ROMD_VFS_MAX_REQUESTS`, `ROMD_VFS_MAX_REQUESTS_PER_USER` and
-`ROMD_VFS_MAX_DIRECTORY_ENTRIES` in the installation `.env`. Other overrides
-require an explicit consumer environment overlay.
+The consumer host binds `Romd:Vfs`. Production Compose exposes
+`ROMD_VFS_ENABLED`, `ROMD_VFS_MAX_REQUESTS`, `ROMD_VFS_MAX_REQUESTS_PER_USER`,
+and `ROMD_VFS_MAX_DIRECTORY_ENTRIES` in `.env`; other keys require a consumer
+overlay. Effective per-user/per-connection limits cannot exceed enclosing limits.
 
-| Setting beneath `Romd:Vfs` | Default |
-| --- | --- |
-| `Enabled` | `false` |
-| `AllowDevelopmentBearer` | `false` (development-only helper; registered connections use app passwords) |
-| `MaximumConcurrentMetadataRequests` | `2` |
-| `MaximumConcurrentRequests` | `8` |
-| `MaximumConcurrentRequestsPerUser` / `MaximumConcurrentRequestsPerConnection` | `4` / `4` |
-| `MaximumQueuedRequests` | `128` |
-| `MaximumQueuedRequestsPerUser` / `MaximumQueuedRequestsPerConnection` | `32` / `16` |
-| `MaximumQueueWaitMilliseconds` | `10000` |
-| `MaximumDirectoryEntries` | `20000` |
+| JSON path | Environment variable | Default | Allowed range / notes |
+| --- | --- | --- | --- |
+| `Romd:Vfs:Enabled` | `Romd__Vfs__Enabled` | `false` | Enables read-only `/vfs/` WebDAV endpoints. |
+| `Romd:Vfs:AllowDevelopmentBearer` | `Romd__Vfs__AllowDevelopmentBearer` | `false` | Development-only helper; production connections use app passwords. |
+| `Romd:Vfs:MaximumConcurrentMetadataRequests` | `Romd__Vfs__MaximumConcurrentMetadataRequests` | `2` | `1`–`32`. |
+| `Romd:Vfs:MaximumConcurrentRequests` | `Romd__Vfs__MaximumConcurrentRequests` | `8` | `1`–`128`. |
+| `Romd:Vfs:MaximumConcurrentRequestsPerUser` | `Romd__Vfs__MaximumConcurrentRequestsPerUser` | `4` | `1`–`128`. |
+| `Romd:Vfs:MaximumConcurrentRequestsPerConnection` | `Romd__Vfs__MaximumConcurrentRequestsPerConnection` | `4` | `1`–`128`. |
+| `Romd:Vfs:MaximumQueuedRequests` | `Romd__Vfs__MaximumQueuedRequests` | `128` | `1`–`4096`. |
+| `Romd:Vfs:MaximumQueuedRequestsPerUser` | `Romd__Vfs__MaximumQueuedRequestsPerUser` | `32` | `1`–`4096`. |
+| `Romd:Vfs:MaximumQueuedRequestsPerConnection` | `Romd__Vfs__MaximumQueuedRequestsPerConnection` | `16` | `1`–`4096`. |
+| `Romd:Vfs:MaximumQueueWaitMilliseconds` | `Romd__Vfs__MaximumQueueWaitMilliseconds` | `10000` | `1`–`60000` ms. |
+| `Romd:Vfs:MaximumDirectoryEntries` | `Romd__Vfs__MaximumDirectoryEntries` | `20000` | `1`–`100000`. |
 
-Metadata concurrency accepts 1–32; request concurrency accepts 1–128; queues
-accept 1–4096; wait accepts 1–60000 ms; directory entries accept 1–100000.
-Effective per-user/per-connection limits cannot exceed the enclosing limits.
-See [VFS](../architecture/vfs.md) for authentication, admission, connection
-exports and the qualified client scope.
+See [VFS architecture](../architecture/vfs.md) for authentication, admission,
+connection exports, and supported clients.
 
 ## Reverse proxies
 
-Forwarded headers are disabled by default. Enabling them without limiting which
-proxy peers are trusted would allow clients to spoof the public scheme or host,
-so proxied deployments must configure an allowlist.
+Forwarded headers are disabled by default so clients cannot spoof scheme or
+host; proxied deployments must supply a trusted allowlist.
 
-| JSON path | Default | Description |
-| --- | --- | --- |
-| `Romd:ForwardedHeaders:Enabled` | `false` | Process `X-Forwarded-*` headers. |
-| `Romd:ForwardedHeaders:KnownProxies` | Empty | Trusted individual proxy IP addresses. |
-| `Romd:ForwardedHeaders:KnownNetworks` | Empty | Trusted proxy networks in CIDR notation. |
-| `Romd:ForwardedHeaders:ForwardLimit` | `1` | Maximum trusted proxy hops. |
-| `Romd:ForwardedHeaders:TrustAllProxies` | `false` | Trust any immediate peer. Use only when the hosts cannot be reached except through the proxy. |
-| `Romd:IngressListener:NetworkAlias` | Empty | A DNS alias declared for this container on its ingress network only. When set, the host listens on that network's address and loopback alone, and trusts forwarded headers from that network unless an allowlist above is configured. It refuses to start unless the alias resolves to exactly one of its own addresses. Do not also set `ASPNETCORE_URLS`. |
-| `Romd:IngressListener:Port` | `8080` | The port of that listener. |
+| JSON path | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `Romd:ForwardedHeaders:Enabled` | `Romd__ForwardedHeaders__Enabled` | `false` | Process `X-Forwarded-*` headers. |
+| `Romd:ForwardedHeaders:KnownProxies` | `Romd__ForwardedHeaders__KnownProxies__0`, … | Empty | Trusted proxy IP addresses. |
+| `Romd:ForwardedHeaders:KnownNetworks` | `Romd__ForwardedHeaders__KnownNetworks__0`, … | Empty | Trusted proxy CIDRs. |
+| `Romd:ForwardedHeaders:ForwardLimit` | `Romd__ForwardedHeaders__ForwardLimit` | `1` | Maximum trusted proxy hops. |
+| `Romd:ForwardedHeaders:TrustAllProxies` | `Romd__ForwardedHeaders__TrustAllProxies` | `false` | Trust any immediate peer (only when direct host access is impossible). |
+| `Romd:IngressListener:NetworkAlias` | `Romd__IngressListener__NetworkAlias` | Empty | Container DNS alias on the ingress network; binds listener to that IP + loopback and trusts that network unless `KnownProxies`/`KnownNetworks` is set. Refuses startup if resolution is not unique. Do not combine with `ASPNETCORE_URLS`. |
+| `Romd:IngressListener:Port` | `Romd__IngressListener__Port` | `8080` | Port for the ingress listener. |
 
-See [`production-deployment.md`](production-deployment.md) for the supported
-nginx and Cloudflare deployment topology.
+See [production deployment](production-deployment.md) for nginx and Cloudflare
+Tunnel topologies.
 
 ## Secret handling
 
-Never put real credentials in tracked `appsettings.json`. For source-based
-development, use environment variables or the ignored
-`src/Romd.Admin.Host/appsettings.Development.json`. For Compose, copy `.env.example`
-to the ignored `.env` file and replace its local placeholders before any shared
-or production deployment.
-
-If a credential has ever appeared in a tracked file, removing the file from Git
-does not invalidate the credential. Rotate it at its issuer.
+Never commit real credentials to tracked `appsettings.json` or `.env`. Use
+environment variables, ignored `appsettings.Development.json`, or ignored
+`.env` (copy from `.env.example`). If a secret ever enters Git history, rotate it
+at the issuer.
 
 ### Generated secrets and certificates
 
-The worker image can generate an installation's secrets and HTTPS certificate
-without configuration or a database:
+The worker image initializes installation secrets and TLS certificates
+idempotently on every start (`romd-init` in Compose):
 
 ```bash
 Romd.Worker.Host --init-deployment /absolute/directory [dns-name-or-ip ...]
 ```
 
-It is safe to run on every start. Existing secrets are never replaced, and an
-empty secret file is an error, not a reason to generate a new value. Output
-names the files it created and never their contents. The directory layout gives
-each service one subdirectory to mount:
+Existing secrets are never overwritten, empty secret files fail fast, and output
+logs created filenames only (never contents):
 
-| Path | Contents | Read by |
+| Path | Contents | Mounted by |
 | --- | --- | --- |
-| `postgres/<role>` | One password file per database role (`bootstrap`, `provisioner`, `worker`, `admin`, `consumer`) | PostgreSQL |
-| `worker/`, `admin/`, `consumer/` | `pgpass` with that host's database passwords | That host only |
-| `data/secrets/` | The JWT and delivery signing secrets every host shares. Mount the data directory at `data/` so backups and restores carry them | Every host |
-| `ca/` | The private certificate authority and its key | Initialization and backup tooling only |
-| `tls/` | `fullchain.pem`, `privkey.pem` and `ca.crt` for devices to trust | Ingress |
+| `postgres/<role>` | Per-role passwords (`bootstrap`, `provisioner`, `worker`, `admin`, `consumer`) | PostgreSQL |
+| `worker/`, `admin/`, `consumer/` | `pgpass` files for each host's database role | Respective host only |
+| `data/secrets/` | Shared `Romd__JwtSecret` and `Romd__ConsumerDelivery__SigningSecret` | Every host (via `ROMD_SECRETS_DIRECTORY` inside `DataDirectory`) |
+| `ca/` | Private certificate authority and key | Initialization and backup only |
+| `tls/` | `fullchain.pem`, `privkey.pem`, and `ca.crt` | Ingress |
 
-A host reads the shared secrets when `ROMD_SECRETS_DIRECTORY` names that
-directory inside its data directory: each file is one
-setting, named after its key with `__` separators (`Romd__JwtSecret`), and a
-configured directory that is missing stops startup. Point the host's connection
-strings at its password file with `Passfile=<directory>/pgpass` in place of
-`Password=`.
+Point directly hosted connection strings to their password file via
+`Passfile=<directory>/pgpass` instead of `Password=`. If
+`ROMD_SECRETS_DIRECTORY` is configured, the directory must exist before the
+host starts.
 
-A certificate is issued only when host names are given. The authority is
-limited to exactly those DNS names (with their subdomains) and addresses, and to
-no name of any other kind: an authority issued for an address cannot sign a DNS
-name. Trusting it on a device therefore cannot be used to impersonate other
-sites. No application host mounts the authority's key.
+#### TLS certificate renewal
 
-- **Renewal.** The server certificate lasts 825 days and is reissued under the
-  same authority within 30 days of expiry, when it is missing, and when it was
-  not issued by the authority in `ca/` (as after a restore). The ingress notices
-  replaced certificate files within a minute and serves them without a restart.
-- **New authority.** Changing the names, or an authority issued under an earlier
-  constraint policy or within 825 days of its own expiry, issues a new authority
-  that devices must trust again.
-- **Unusable authority.** If `ca/` holds only one of its two files, or files that
-  cannot be read, initialization stops with an error instead of replacing the
-  authority: restore `ca/` from a backup, or remove it to issue a new authority.
-- **Your own certificate.** A `tls/fullchain.pem` that this command did not issue
-  is treated as operator-supplied and never replaced. If only one of
-  `fullchain.pem` and `privkey.pem` is present, initialization stops and changes
-  nothing: supply both, or remove the one that is there.
+Compose issues a certificate for `ROMD_HOST` by default. If you set
+`ROMD_CERTIFICATE_NAMES`, supply the full space-separated list, including
+`ROMD_HOST`. The CA is constrained to those DNS names and their subdomains
+or the configured IP addresses. Only initialization and backup tooling mount
+the CA key.
+
+For a generated certificate on an always-on server, check its expiry.
+Replace `nas.local` and the port with your admin hostname and port.
+
+```bash
+openssl s_client -connect nas.local:7664 -servername nas.local </dev/null |
+  openssl x509 -noout -enddate
+```
+
+With 30 days or less remaining, run the initializer from the release
+directory. The bundled ingress watches for file changes and reloads a valid
+replacement. Run the expiry check again to confirm what clients are seeing.
+
+```bash
+scripts/deployment/compose.sh run --rm --no-deps romd-init
+```
+
+Changing the certificate name list or replacing an expiring CA issues a new
+CA. Export the new `ca.crt` and trust it on each device. If `ca/` contains
+an incomplete or unreadable pair, restore it from backup. If you supply
+your own `tls/fullchain.pem` and `tls/privkey.pem`, maintain that pair
+through your certificate provider.
