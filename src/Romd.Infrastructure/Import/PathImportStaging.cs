@@ -85,12 +85,13 @@ public sealed class PathImportStaging(
         var issues = ImmutableArray.CreateBuilder<JobError>();
         foreach (var skipped in plan.Facts.Skipped)
             issues.Add(new JobError(skipped.Path, skipped.Message, clock.GetUtcNow()));
-        using var copies = await PathImportFiles.ResumeCopiesAsync(plan, job.Id, job.ImportMove, archives, ct);
         ImportManifest? manifest;
         try
         {
             var cached = mayReuseArchives
                 ? await FindUnchangedAsync(job, plan, deferLooseMatches, ct) : null;
+            using var copies = await PathImportFiles.ResumeCopiesAsync(plan, job.Id, job.ImportMove, archives, ct,
+                reuseCandidates: deferLooseMatches ? null : cached);
             var populated = await PathImportFiles.PopulateAsync(plan, job.Id, job.ImportMove, archives, classifier, validator, fileSystem, clock,
                 copies, issue => issues.Add(new JobError(issue.Path, issue.Message, issue.OccurredAt)), MeasuredRoot,
                 recordSourceIdentity: selection is null && !job.ImportMove, ct,
