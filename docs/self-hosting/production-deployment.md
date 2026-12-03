@@ -506,6 +506,8 @@ account that ran the backup.
    ```
 
 `restore.sh` checks the target is empty and validates the manifest and roles.
+It restores Hangfire jobs and schedules while omitting transient lock records
+owned by processes from the source installation.
 After start, verify that the restored server has the expected instance ID,
 that you can sign in, and that a known library download matches its expected
 hash.

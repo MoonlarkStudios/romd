@@ -47,6 +47,7 @@ public sealed class BackupSetRestoreDrillTests
     [Fact]
     public async Task BackupSet_RestoredIntoEmptyInstallation_ConvergesAndRejectsMixedGenerations()
     {
+        const string countHangfireLocks = """SELECT count(*) FROM hangfire."lock" """;
         await using RomdPostgreSqlContainer source = await RomdPostgreSqlContainer.StartWithRomdRolesAsync();
         string sourceData = CreateDataDirectory("romd-drill-source");
         string backupRoot = Path.Combine(Path.GetTempPath(), $"romd-drill-backups-{Guid.NewGuid():N}");
@@ -62,6 +63,13 @@ public sealed class BackupSetRestoreDrillTests
                 source.ProvisionerConnectionString);
             await WaitForProvisionedInstallationAsync(source.BootstrapConnectionString, sourceWorker);
             Stop(sourceWorker);
+            // Model the committed lock row an abruptly stopped worker can leave behind.
+            await ScalarAsync(source.BootstrapConnectionString, """
+                INSERT INTO hangfire."lock" ("resource", "acquired")
+                VALUES ('hangfire:lock:recurring-job:provider-identity-fingerprint-refresh', now())
+                ON CONFLICT DO NOTHING;
+                """);
+            Convert.ToInt64(await ScalarAsync(source.BootstrapConnectionString, countHangfireLocks)).ShouldBeGreaterThan(0);
             await SeedDrillContentAsync(source.WorkerConnectionString, sourceData);
             InstallationFacts expected = await CaptureFactsAsync(source.BootstrapConnectionString, sourceData);
             // The generated certificate authority lives outside the data directory; devices trust it,
@@ -100,6 +108,7 @@ public sealed class BackupSetRestoreDrillTests
                 target.ContainerId,
                 targetData);
             restore.ExitCode.ShouldBe(0, restore.Output);
+            Convert.ToInt64(await ScalarAsync(target.BootstrapConnectionString, countHangfireLocks)).ShouldBe(0);
             File.ReadAllText(Path.Combine(AuthorityDirectory(targetData), "ca.key")).ShouldBe("source authority key");
             File.ReadAllText(Path.Combine(AuthorityDirectory(targetData), "ca.crt")).ShouldBe("source authority certificate");
 
