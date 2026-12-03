@@ -34,6 +34,14 @@ can verify their source identity and stored results. The receipt shows
 `UnchangedSource` and preserves existing tracking choices. A changed source
 or missing stored result goes through intake again.
 
+For a mixed copy-mode import, the worker extracts fresh archives and processes
+their DATs before checking each unchanged archive. An archive can reuse its
+stored members when the source, stored ROMs, and prior tracking still cover the
+current catalog. An ambiguous extraction path uses ordinary intake. If a catalog
+change requires reprocessing a deferred archive, members that still resolve to
+the same stored ROM keep earlier tracking choices and can track newly matched
+titles.
+
 To reprocess every source and refresh the deduplication index, pass
 `"rescan": true` to `POST /api/upload/from-path`. Loose CD CHDs need a prior
 import that recorded the retained CHD, BIN owners, and catalog binding. The job
@@ -46,10 +54,11 @@ defers if that evidence is busy and goes through intake if it is stale.
   output and replays into the same directory; original staged files are only
   deleted after publication succeeds. Policy or corruption errors are permanent,
   while recoverable I/O errors use bounded retries.
-- **Path-import staging:** Path imports still copy archives (and, in move mode,
-  source files) into the job workspace during the **Copying** phase after the
-  API returns. Interrupted copies resume file by file for unchanged originals;
-  see [path-import workspaces](../architecture/temporary-staging.md#path-import-workspaces).
+- **Path-import staging:** After the API returns, the **Copying** phase stages new
+  and changed archives and, in move mode, the other source files. The worker
+  copies a deferred archive only if it needs to reprocess it after DAT ingestion.
+  Interrupted copies resume file by file for unchanged originals. See
+  [path-import workspaces](../architecture/temporary-staging.md#path-import-workspaces).
 - **When move mode deletes originals:**
   - **Drop folder:** Removes each source whose payloads are all stored—including
     `.zip`/`.7z` archives once every extracted member is stored—even if another

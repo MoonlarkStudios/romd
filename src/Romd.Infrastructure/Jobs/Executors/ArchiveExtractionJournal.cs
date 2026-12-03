@@ -63,6 +63,12 @@ internal sealed class ArchiveExtractionJournal : IDisposable
         // A header converted from version 1 or compacted may carry nested work, the head's chosen
         // output path and an unfinished source cleanup.
         Enqueue(header.Archives, minimumDepth: 1, maximumDepth: int.MaxValue);
+        if (header.DeferredArchive is { } deferred)
+        {
+            ValidateOutputPath(Workspace, deferred.Source, deferred.Target,
+                "The deferred archive checkpoint has an invalid output path.");
+            DeferredArchive = deferred;
+        }
         if (header.Target is { } target)
             Apply(new TargetChosen(target));
         if (header.Cleanup is { } cleanup)
@@ -88,6 +94,8 @@ internal sealed class ArchiveExtractionJournal : IDisposable
 
     public IReadOnlyDictionary<string, string>? PublishedRoots => _publishedRoots;
     public bool RecordsCopyArchiveRoots { get; private set; }
+    // Required for recovery even when compaction removes optional source-index proof.
+    internal DeferredArchivePath? DeferredArchive { get; private set; }
 
     internal static string PathFor(string workspace) =>
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace)) + ".extraction.json";
@@ -162,6 +170,13 @@ internal sealed class ArchiveExtractionJournal : IDisposable
         await AppendAsync(transition, ct);
     }
 
+    internal async Task EnqueueDeferredAsync(ArchiveExtractionWork work, string target, int stagedEntries, CancellationToken ct)
+    {
+        var transition = new DeferredArchiveQueued(work, target, stagedEntries);
+        Apply(transition);
+        await AppendAsync(transition, ct);
+    }
+
     internal void Sync()
     {
         _log!.Flush(flushToDisk: true);
@@ -225,6 +240,20 @@ internal sealed class ArchiveExtractionJournal : IDisposable
 
     private void Apply(Transition transition)
     {
+        if (transition is DeferredArchiveQueued deferred)
+        {
+            if (_pending.Count != 0 || deferred.StagedEntries < 1 || deferred.StagedEntries > RemainingEntries)
+                throw new JobPermanentFailureException("A deferred archive cannot fit the remaining extraction entry budget.");
+            ValidateOutputPath(Workspace, deferred.Work.Source, deferred.Target,
+                "The deferred archive checkpoint has an invalid output path.");
+            Enqueue([deferred.Work], minimumDepth: 1, maximumDepth: 1);
+            RemainingEntries -= deferred.StagedEntries;
+            _nextTarget = deferred.Target;
+            DeferredArchive = new(deferred.Work.Source, deferred.Target);
+            Cleanup = null;
+            return;
+        }
+
         if (!_pending.TryPeek(out var head))
             throw new JobPermanentFailureException("The extraction checkpoint has an invalid publication state.");
         switch (transition)
@@ -341,7 +370,7 @@ internal sealed class ArchiveExtractionJournal : IDisposable
     private async Task CompactAsync(CancellationToken ct)
     {
         var header = new Header(CurrentVersion, Workspace, _limits, RemainingEntries, RemainingBytes, _publishedRoots,
-            [.. _pending], _nextTarget, Cleanup, RecordsCopyArchiveRoots ? true : null);
+            [.. _pending], _nextTarget, Cleanup, RecordsCopyArchiveRoots ? true : null, DeferredArchive);
         string path = PathFor(Workspace);
         await _log!.DisposeAsync();
         header = await PublishHeaderAsync(path, header, _maxBytes, ct);
@@ -404,7 +433,10 @@ internal sealed class ArchiveExtractionJournal : IDisposable
         List<ArchiveExtractionWork> Archives,
         string? Target = null,
         ArchiveExtractionWork? Cleanup = null,
-        bool? RecordsCopyArchiveRoots = null);
+        bool? RecordsCopyArchiveRoots = null,
+        DeferredArchivePath? DeferredArchive = null);
+
+    internal sealed record DeferredArchivePath(string Source, string Target);
 
     /// <summary>The version 1 checkpoint, read only to convert a workspace checkpointed by an older worker.</summary>
     private sealed record VersionOneCheckpoint(
@@ -457,9 +489,12 @@ internal sealed class ArchiveExtractionJournal : IDisposable
     [JsonPolymorphic(TypeDiscriminatorPropertyName = "Kind")]
     [JsonDerivedType(typeof(TargetChosen), "Target")]
     [JsonDerivedType(typeof(Completed), "Completed")]
+    [JsonDerivedType(typeof(DeferredArchiveQueued), "deferred-archive")]
     private abstract record Transition;
 
     private sealed record TargetChosen(string Target) : Transition;
+
+    private sealed record DeferredArchiveQueued(ArchiveExtractionWork Work, string Target, int StagedEntries) : Transition;
 
     private sealed record Completed(long RemainingEntries, long RemainingBytes, List<ArchiveExtractionWork> Nested, bool? Complete = null)
         : Transition;

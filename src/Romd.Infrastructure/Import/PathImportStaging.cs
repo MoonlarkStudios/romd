@@ -31,7 +31,7 @@ public sealed class PathImportStaging(
 {
     /// <summary>Issues to record on the job, in source order: skipped entries, then failed copies.</summary>
     public sealed record StagedSource(bool HasFiles, ImmutableArray<JobError> Issues, ImportManifest? Manifest = null,
-        bool NeedsUncachedRetry = false);
+        bool NeedsUncachedRetry = false, IReadOnlySet<string>? UncachedArchivePaths = null);
 
     /// <summary>
     ///     Runs with the path of a source read in place after staging checks it and before staging
@@ -53,7 +53,8 @@ public sealed class PathImportStaging(
 
     public async Task<ErrorOr<StagedSource>> StageAsync(
         UploadJob job, string workspace, Func<string, CancellationToken, Task> onFile, CancellationToken ct,
-        bool useSourceIndex = false, bool deferLooseMatches = false)
+        bool useSourceIndex = false, bool deferLooseMatches = false, bool deferArchiveMatches = false,
+        IReadOnlySet<string>? uncachedArchivePaths = null)
     {
         if (job.ImportSourcePath is not { } sourcePath)
             throw new InvalidOperationException("Only path imports have a source to copy.");
@@ -67,11 +68,12 @@ public sealed class PathImportStaging(
         bool deferOfflineSource = selection is null && !job.ImportMove;
         bool mayReuseArchives = useSourceIndex && sourceIndex is not null && selection is null &&
             !job.ImportMove && !job.TrackedOnly && !job.ImportRescan;
+        bool reuseCachedArchives = !deferLooseMatches || deferArchiveMatches;
         // An earlier attempt's files are kept as copies or removed, so preflight counts their space as free.
         long workspaceBytes = PathImportFiles.WorkspaceBytes(workspace);
         var inspected = selection is null
             ? PathImportFiles.Inspect(dataDirectory, sourcePath, job.ImportMove, archives, validator, fileSystem, ct, deferOfflineSource,
-                workspaceBytes, deferArchiveCopyCapacity: mayReuseArchives && !deferLooseMatches)
+                workspaceBytes, deferArchiveCopyCapacity: mayReuseArchives && reuseCachedArchives)
             : PathImportFiles.InspectSelection(dataDirectory, sourcePath, selection, validator, fileSystem, workspaceBytes);
         if (inspected.IsError)
         {
@@ -89,14 +91,14 @@ public sealed class PathImportStaging(
         try
         {
             var cached = mayReuseArchives
-                ? await FindUnchangedAsync(job, plan, deferLooseMatches, ct) : null;
+                ? await FindUnchangedAsync(job, plan, !reuseCachedArchives, uncachedArchivePaths, ct) : null;
             using var copies = await PathImportFiles.ResumeCopiesAsync(plan, job.Id, job.ImportMove, archives, ct,
-                reuseCandidates: deferLooseMatches ? null : cached);
+                reuseCandidates: reuseCachedArchives ? cached : null);
             var populated = await PathImportFiles.PopulateAsync(plan, job.Id, job.ImportMove, archives, classifier, validator, fileSystem, clock,
                 copies, issue => issues.Add(new JobError(issue.Path, issue.Message, issue.OccurredAt)), MeasuredRoot,
                 recordSourceIdentity: selection is null && !job.ImportMove, ct,
                 (file, token) => onFile(file.RelativePath, token), BeforeSourceOpen, BeforeCopyRecorded, cached, deferLooseMatches,
-                checkArchiveCopyCapacity: mayReuseArchives);
+                checkArchiveCopyCapacity: mayReuseArchives, deferArchiveMatches: deferArchiveMatches);
             if (populated.IsError)
             {
                 copies.Dispose();
@@ -106,9 +108,10 @@ public sealed class PathImportStaging(
 
             var staged = populated.Value;
             bool incomplete = staged.Entries.Count < plan.Files.Length;
-            var sourceRoot = staged.Entries.Any(entry => entry.Kind == ImportManifestEntryKind.Source) ? staged.Root : null;
-            // An incomplete import that reads in place still needs its source. Workspace copies can
-            // proceed on their own, so an import of archives alone defers only when no copy worked.
+            var sourceRoot = staged.Entries.Any(entry => entry.Kind == ImportManifestEntryKind.Source || entry.DeferredArchive)
+                ? staged.Root : null;
+            // Reads in place and deferred archives still need their source. Workspace copies can
+            // proceed on their own, so an import of copied archives defers only when no copy worked.
             if ((incomplete || sourceRoot is not null) && staged.Root is { Device: not null } recorded &&
                 PathImportFiles.MeasureRoot(plan, MeasuredRoot) != recorded)
                 throw new IOException("The import source folder changed while it was being staged.");
@@ -123,8 +126,10 @@ public sealed class PathImportStaging(
                 return new StagedSource(false, issues.ToImmutable());
             }
             bool hasSkips = staged.Entries.Any(entry => entry.Kind == ImportManifestEntryKind.Unchanged);
-            if (hasSkips && !PlaceSkippedArchives(workspace, staged.Entries))
-                return new StagedSource(true, issues.ToImmutable(), NeedsUncachedRetry: true);
+            if (hasSkips && PlaceSkippedArchives(workspace, staged.Entries) is { Count: > 0 } ambiguous)
+                return new StagedSource(true, issues.ToImmutable(), NeedsUncachedRetry: true,
+                    UncachedArchivePaths: ambiguous.Select(path => Path.GetFullPath(Path.Combine(plan.AllowedRoot, path)))
+                        .ToHashSet(StringComparer.Ordinal));
             manifest = await PathImportFiles.WriteManifestAsync(plan, job.Id, job.ImportMove, selection is not null, staged.Entries,
                 sourceRoot, ct, hasSkips ? issues.ToImmutable() : null);
         }
@@ -148,8 +153,73 @@ public sealed class PathImportStaging(
         return new StagedSource(true, issues.ToImmutable(), manifest);
     }
 
+    internal async Task StageDeferredArchiveAsync(ImportManifest manifest, ImportManifestEntry entry,
+        string workspace, CancellationToken ct)
+    {
+        string source = manifest.SourcePathOf(entry);
+        string target = ArchiveExtractionJournal.Resolve(workspace,
+            entry.WorkspaceRelativePath.Replace('/', Path.DirectorySeparatorChar));
+        var expected = entry.Identity ?? throw new JobPermanentFailureException("A deferred archive has no source identity.");
+        var fence = new SourceFileFence(manifest.SourceDirectory(), expected) { StagedRoot = manifest.StagedRoot };
+        var allowed = validator.ValidateImportFile(source);
+        if (allowed.IsError)
+        {
+            if (allowed.FirstError.Code == ImportErrors.PathNotFoundCode && fence.RootUnavailable())
+                throw SourceFileFence.Unavailable();
+            throw new JobPermanentFailureException(allowed.FirstError.Description);
+        }
+        FileStream opened;
+        try
+        {
+            opened = SourceFileIdentity.OpenRegularFile(source);
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            if (fence.RootUnavailable())
+                throw SourceFileFence.Unavailable(error);
+            throw new JobPermanentFailureException("The source archive was removed after its members were planned.");
+        }
+        await using var original = opened;
+        var identity = SourceFileIdentity.Of(original.SafeFileHandle);
+        if (identity != expected)
+            throw new JobPermanentFailureException("The source archive changed after its members were planned.");
+        var capacity = PathImportFiles.CheckCapacity(options.DataDirectory, fileSystem, 1, identity.SizeBytes, 0);
+        if (capacity.IsError)
+            throw new JobPermanentFailureException(capacity.FirstError.Description);
+
+        string partials = Directory.CreateDirectory(PathImportCopyJournal.PartialCopiesFor(workspace)).FullName;
+        string partial = Path.Combine(partials, "deferred-archive.partial");
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            FileSystemStream? output = null;
+            await PathImportFiles.CopyOwnedAsync(() => fileSystem.FileStream.Wrap(original),
+                () => output = fileSystem.File.Create(partial), ct, () =>
+                {
+                    if (output!.Length != identity.SizeBytes || SourceFileIdentity.Of(original.SafeFileHandle) != identity)
+                        throw new IOException("The source archive changed while it was being copied.");
+                    output.Flush(flushToDisk: true);
+                });
+            File.SetLastWriteTimeUtc(partial, identity.LastWriteTimeUtc);
+            File.Move(partial, target);
+        }
+        catch
+        {
+            try
+            {
+                File.Delete(partial);
+            }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(cleanup, "Could not remove the partial copy of deferred archive {Archive}", entry.WorkspaceRelativePath);
+            }
+            throw;
+        }
+    }
+
     private async Task<IReadOnlyDictionary<string, UnchangedImportSource>?> FindUnchangedAsync(
-        UploadJob job, InspectedPathImport plan, bool looseOnly, CancellationToken ct)
+        UploadJob job, InspectedPathImport plan, bool looseOnly, IReadOnlySet<string>? uncachedArchivePaths,
+        CancellationToken ct)
     {
         if (sourceIndex is null)
             return null;
@@ -160,7 +230,8 @@ public sealed class PathImportStaging(
             foreach (var file in plan.Files)
             {
                 ct.ThrowIfCancellationRequested();
-                if (IsCue(file.AbsolutePath) || looseOnly && PathImportFiles.CopiesIntoWorkspace(file, move: false, archives) ||
+                if (uncachedArchivePaths?.Contains(file.AbsolutePath) == true || IsCue(file.AbsolutePath) ||
+                    looseOnly && PathImportFiles.CopiesIntoWorkspace(file, move: false, archives) ||
                     PathImportFiles.ReadCacheIdentity(file.AbsolutePath, clock) is not { } identity ||
                     ImportSourceFingerprint.From(identity.SizeBytes, identity.LastWriteTimeUtc, identity.Device,
                         identity.Inode, identity.ChangeTimeNanoseconds, inodesAreStable: true) is not { } fingerprint)
@@ -172,7 +243,7 @@ public sealed class PathImportStaging(
             var cached = new Dictionary<string, UnchangedImportSource>(StringComparer.Ordinal);
             foreach (var file in plan.Files)
             {
-                if (!matches.TryGetValue(file.AbsolutePath, out var match))
+                if (!identities.TryGetValue(file.AbsolutePath, out var identity) || !matches.TryGetValue(file.AbsolutePath, out var match))
                     continue;
                 if (!job.ArchiveOnly)
                 {
@@ -187,7 +258,7 @@ public sealed class PathImportStaging(
                 }
                 bool archive = PathImportFiles.CopiesIntoWorkspace(file, move: false, archives);
                 if (match.CdProof is not null || match.CdRecovery is not null ? !archive : CanSkipMembers(match.Members, archive))
-                    cached.Add(file.AbsolutePath, new(identities[file.AbsolutePath], match));
+                    cached.Add(file.AbsolutePath, new(identity, match));
             }
             return cached;
         }
@@ -209,45 +280,60 @@ public sealed class PathImportStaging(
 
     private static bool IsCue(string path) => Path.GetExtension(path).Equals(".cue", StringComparison.OrdinalIgnoreCase);
 
-    private static bool PlaceSkippedArchives(string workspace, List<ImportManifestEntry> entries)
+    private static IReadOnlyList<string> PlaceSkippedArchives(string workspace, List<ImportManifestEntry> entries)
     {
         if (entries.Sum(entry => (long)(entry.UnchangedMembers?.Count ?? 0)) > ImportPreflight.MaxFileCount)
-            return false;
+            return entries.Where(entry => entry.UnchangedMembers is [{ MemberPath.Length: > 0 }, ..])
+                .Select(entry => entry.SourceRelativePath).ToArray();
         if (!entries.Any(entry => entry.UnchangedMembers is [{ MemberPath.Length: > 0 }, ..]))
-            return true;
+            return [];
 
         var reserved = ArchiveExtractionStep.ReserveSourcePaths(entries.Select(entry => entry.WorkspaceRelativePath));
         var reservedAliases = reserved.Select(PathAlias).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var archiveInputs = entries.Select((entry, index) => (Entry: entry, Index: index))
             .Where(input => input.Entry.Kind == ImportManifestEntryKind.Workspace ||
                 input.Entry.UnchangedMembers is [{ MemberPath.Length: > 0 }, ..]).ToArray();
-        var archiveAliases = archiveInputs.Select(input => PathAlias(input.Entry.WorkspaceRelativePath))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var archiveAliases = archiveInputs.ToLookup(input => PathAlias(input.Entry.WorkspaceRelativePath), input => input.Index,
+            StringComparer.OrdinalIgnoreCase);
+        var targets = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var ambiguous = new HashSet<int>();
 
         // Probe all top-level archives as if none had extracted yet. A fixed source path can
         // force the same suffix for both modes. A probe through an archive file can change when
         // extraction unlinks it, and competing targets are order-dependent, so retry uncached.
         foreach (var (entry, index) in archiveInputs)
         {
-            bool ambiguous = false;
             string target = ArchiveExtractionStep.ChooseExtractionDirectory(Path.Combine(workspace, entry.WorkspaceRelativePath),
                 workspace, reserved, candidate =>
                 {
                     string alias = PathAlias(candidate);
-                    ambiguous |= archiveAliases.Contains(alias) || reservedAliases.Contains(alias) && !reserved.Contains(candidate);
+                    if (archiveAliases.Contains(alias))
+                    {
+                        ambiguous.Add(index);
+                        ambiguous.UnionWith(archiveAliases[alias]);
+                    }
+                    if (reservedAliases.Contains(alias) && !reserved.Contains(candidate))
+                        ambiguous.Add(index);
                 });
             string relative = ImportManifest.NormalizeRelativePath(Path.GetRelativePath(workspace, target));
-            if (ambiguous || !targets.Add(PathAlias(relative)))
-                return false;
+            string targetAlias = PathAlias(relative);
+            if (targets.TryGetValue(targetAlias, out int other))
+            {
+                ambiguous.Add(index);
+                ambiguous.Add(other);
+            }
+            else
+                targets.Add(targetAlias, index);
             if (entry.UnchangedMembers is { } members)
             {
                 if (members.Any(member => relative.Length + 1 + member.MemberPath.Length > JobItem.MaxFileNameLength))
-                    return false;
+                    ambiguous.Add(index);
                 entries[index] = entry with { ArchiveRoot = relative };
             }
         }
-        return true;
+        return ambiguous.Select(index => entries[index])
+            .Where(entry => entry.Kind == ImportManifestEntryKind.Unchanged)
+            .Select(entry => entry.SourceRelativePath).ToArray();
     }
 
     private static string PathAlias(string path) => path.Normalize(NormalizationForm.FormC);

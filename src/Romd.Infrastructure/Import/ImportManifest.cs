@@ -50,6 +50,18 @@ public sealed record ImportManifestEntry(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? UnchangedArchiveJobId { get; init; }
 
+    /// <summary>An unchanged archive whose members still need admission after the import's DATs.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DeferredArchive { get; init; }
+
+    /// <summary>Ordinary extraction was chosen for this archive. Retained for redelivery.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DeferredArchiveFallback { get; init; }
+
+    /// <summary>The fallback finished extraction and proved the planned member paths.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DeferredArchiveExtracted { get; init; }
+
     /// <summary>A loose ROM candidate to recheck after the DAT phase, leaving the source available on a miss.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? DeferredRomId { get; init; }
@@ -153,11 +165,15 @@ public sealed record ImportManifest(
         IsSupportedVersion ? Entries.Where(entry => entry.Kind == ImportManifestEntryKind.Source) : [];
 
     internal IEnumerable<ImportManifestEntry> UnchangedEntries() =>
-        IsSupportedVersion ? Entries.Where(entry => entry.Kind == ImportManifestEntryKind.Unchanged) : [];
+        IsSupportedVersion ? Entries.Where(entry => entry.Kind == ImportManifestEntryKind.Unchanged && !entry.DeferredArchive) : [];
+
+    internal IEnumerable<ImportManifestEntry> DeferredArchives() =>
+        IsSupportedVersion ? Entries.Where(entry => entry.Kind == ImportManifestEntryKind.Unchanged && entry.DeferredArchive) : [];
 
     internal IEnumerable<string> ReservedSourcePaths() =>
         SourceEntries().Select(entry => entry.WorkspaceRelativePath)
-            .Concat(UnchangedEntries().Select(entry => entry.ArchiveRoot ?? entry.WorkspaceRelativePath));
+            .Concat(UnchangedEntries().Select(entry => entry.ArchiveRoot ?? entry.WorkspaceRelativePath))
+            .Concat(DeferredArchives().SelectMany(entry => new[] { entry.WorkspaceRelativePath, entry.ArchiveRoot! }));
 
     internal string SourcePathOf(ImportManifestEntry entry) => Path.GetFullPath(Path.Combine(AllowedRoot, entry.SourceRelativePath));
 

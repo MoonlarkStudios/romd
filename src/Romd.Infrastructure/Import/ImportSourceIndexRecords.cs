@@ -41,6 +41,7 @@ internal static class ImportSourceIndexRecords
             {
                 ImportManifestEntryKind.Source => LooseMembers(entry.WorkspaceRelativePath, exactReads, successes),
                 ImportManifestEntryKind.Workspace => ArchiveMembers(entry, freshArchiveRoots, successes),
+                ImportManifestEntryKind.Unchanged when entry.DeferredArchiveExtracted => ReimportedArchiveMembers(entry, successes),
                 _ => null
             };
             if (members is not null)
@@ -61,6 +62,18 @@ internal static class ImportSourceIndexRecords
         exactReads.Contains(path) && successes.TryGetValue(path, out var item)
             ? [ImportSourceMember.LooseFile(item.RomFileId!.Value)]
             : null;
+
+    private static IReadOnlyList<ImportSourceMember>? ReimportedArchiveMembers(ImportManifestEntry entry,
+        IReadOnlyDictionary<string, JobItem> successes)
+    {
+        if (entry.ArchiveRoot is not { Length: > 0 } root || entry.UnchangedMembers is not { Count: > 0 } members)
+            return null;
+        foreach (var member in members)
+            if (!successes.TryGetValue(root + "/" + member.MemberPath, out var outcome) ||
+                outcome.RomFileId != member.RomId || outcome.Reason == JobItemReason.UnchangedSource)
+                return null;
+        return members;
+    }
 
     private static ImportSourceMember[]? ArchiveMembers(ImportManifestEntry entry,
         IReadOnlyDictionary<string, string>? freshArchiveRoots, IReadOnlyDictionary<string, JobItem> successes)

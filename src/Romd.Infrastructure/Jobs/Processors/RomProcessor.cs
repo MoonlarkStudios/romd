@@ -109,7 +109,7 @@ public sealed class RomProcessor
         var command = new IngestRomCommand(
             stream, filename, !isCue && allowUnidentified, archiveOnly, trackedOnly, uploadItem)
         {
-            PriorTracking = source is not null ? priorTracking : null
+            PriorTracking = priorTracking
         };
         var result = await handler.HandleAsync(command, ct);
         var committed = await UploadOutcomeRecovery.ReadAsync(_serviceProvider, uploadItem, JobItemKind.Rom, CancellationToken.None);

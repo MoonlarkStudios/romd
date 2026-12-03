@@ -588,6 +588,18 @@ For copy imports eligible for source-index reuse, acceptance checks workspace
 headroom. The worker checks capacity again before writing each archive copy
 that reuse or a resumed copy could not satisfy. Move, tracked-only, rescan, and
 configured drop-folder imports preflight their full copy plans.
+
+When a mixed import must process additional files, it checkpoints eligible
+unchanged archives separately. After fresh extraction and DAT publication, each
+archive checks current catalog matches and durable member outcomes. The worker
+pins the retained ROM rows and commits all reused members of one archive in a
+single transaction. When the check requires ordinary ingestion, staging
+revalidates the original, checks disk space and records the additional staged
+entries in the extraction journal. The
+manifest retains each completed extraction before the next deferred archive can
+stage, so replay finishes the same extraction without copying completed siblings
+again.
+
 Under the worker/orphan workspace lease, acceptance reserves the job's empty
 workspace, then stages the upload and commits its dispatch in one transaction.
 GUID acceptance requires no intermediate identity flush.
