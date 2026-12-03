@@ -229,6 +229,18 @@ evidence or assignments.
 A contended row returns Busy. Stale grouping evidence leaves the target
 untouched.
 
+DAT derivation pins matched title rows with a key-share lock before inserting
+source links. It checks the merge redirects after locking and pins the
+surviving title when a merge has already committed. Pending replacement ingest
+keeps the topology fence available during its game stream.
+
+Single-version delete, platform assignment, and game moves try the per-source
+lock before taking any topology or title locks and recheck their inputs under
+the lock. They return a conflict when a pending replacement holds the source.
+Game moves also take a key-share lock on the DAT game before locking either
+title. Activation and retention can remove the old version's game row. The
+row lock keeps that game identity available through the assignment commit.
+
 A DAT source status or lifecycle change also locks affected titles and their
 links and entries before refreshing payload availability or validating a review
 token. An entry from a different source can affect coverage or ownership. The

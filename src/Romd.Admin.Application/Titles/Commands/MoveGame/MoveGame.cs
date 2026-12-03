@@ -2,6 +2,7 @@ using Romd.Application.Common.ReferenceCatalog;
 using ErrorOr;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Catalog;
+using Romd.Admin.Application.Catalog.Sources;
 using Romd.Application.Common.Cqrs;
 using Romd.Application.Common.Ids;
 using Romd.Admin.Application.Common.Persistence;
@@ -97,7 +98,7 @@ public sealed class MoveGameCommandHandler : ICommandHandler<MoveGameCommand, Mo
             return CatalogErrors.InvalidMoveParameters();
         }
 
-        if (assignmentContext.PlatformId is not int platformId)
+        if (assignmentContext.PlatformId is null)
         {
             return CatalogErrors.GamePlatformRequired();
         }
@@ -107,6 +108,13 @@ public sealed class MoveGameCommandHandler : ICommandHandler<MoveGameCommand, Mo
         bool failed = false;
         try
         {
+            if (!await _titleSourceAssignments.TryLockDatSourceAsync(assignmentContext.DatSourceId, ct))
+                return DatSourceLifecycleIntent.ReplacementBusy();
+
+            // Activation and retention can delete this version's game. Pin it before the title
+            // locks so a deletion already in flight can finish without waiting on this move's titles.
+            if (!await _titleSourceAssignments.PinDatGameAsync(command.DatGameId, ct))
+                return CatalogErrors.GameNotFound();
 
             // Both titles stay locked until commit, in ID order as merges lock them, so concurrent moves of
             // the same game serialize on its current title.
@@ -115,12 +123,15 @@ public sealed class MoveGameCommandHandler : ICommandHandler<MoveGameCommand, Mo
                 return missing;
             }
 
-            // A game moved by a concurrent request since it was read is no longer under this title.
-            if ((await _titleSourceAssignments.GetAssignmentContextAsync(command.DatGameId, ct))?.TitleId
-                != command.TitleId)
+            var current = await _titleSourceAssignments.GetAssignmentContextAsync(command.DatGameId, ct);
+            if (current is null || current.DatSourceId != assignmentContext.DatSourceId ||
+                current.TitleId != command.TitleId)
             {
                 return CatalogErrors.GameNotFound();
             }
+
+            if (current.PlatformId is not int platformId)
+                return CatalogErrors.GamePlatformRequired();
 
             // 2. Determine target
             if (command.TargetTitleId.HasValue)

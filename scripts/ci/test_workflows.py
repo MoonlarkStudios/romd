@@ -1,12 +1,40 @@
 from pathlib import Path
 import unittest
 import yaml
-from lint_workflows import GATE_CHECK, NETWORK_SETUP, NETWORK_VERIFY, concurrency_errors, environment_errors, gate_errors, partition_errors, policy_errors, release_gate_errors, early_errors, maintenance_errors, network_probe_errors
+from lint_workflows import (
+    BROWSER_INSTALL, BROWSER_MIRROR_SETUP, GATE_CHECK, NETWORK_SETUP, NETWORK_VERIFY, READINESS_MIRROR_SETUP,
+    browser_setup_errors, concurrency_errors, early_errors, environment_errors, gate_errors, maintenance_errors,
+    network_probe_errors, partition_errors, policy_errors, release_gate_errors,
+)
 
 HEADER = 'permissions:\n  contents: read\njobs:\n  test:\n    steps:\n'
 
 
 class WorkflowPolicyTests(unittest.TestCase):
+    def test_browser_install_requires_the_shared_mirror_setup_with_the_same_guard(self):
+        workflow_root = Path(__file__).resolve().parents[2] / '.github/workflows'
+        for name, count in (('ci.yml', 2), ('release.yml', 2), ('release-readiness.yml', 1)):
+            text = (workflow_root / name).read_text()
+            self.assertEqual([], browser_setup_errors(text, name))
+            workflow = yaml.safe_load(text)
+            installs = 0
+            for job in workflow['jobs'].values():
+                steps = job.get('steps', [])
+                for index, install in enumerate(steps):
+                    if install.get('run', '').strip() != BROWSER_INSTALL:
+                        continue
+                    installs += 1
+                    setup = steps[index - 1]
+                    for field, value in (('run', 'echo skipped'), ('if', False), ('continue-on-error', True)):
+                        with self.subTest(workflow=name, step=install['name'], field=field):
+                            steps[index - 1] = setup | {field: value}
+                            self.assertTrue(browser_setup_errors(yaml.safe_dump(workflow), name))
+                    steps[index - 1] = setup
+            self.assertEqual(count, installs)
+        text = (workflow_root / 'release-readiness.yml').read_text()
+        self.assertTrue(browser_setup_errors(text.replace(READINESS_MIRROR_SETUP, BROWSER_MIRROR_SETUP),
+                                             'release-readiness.yml'))
+
     def test_network_probes_cannot_be_silently_skipped_or_verified_before_execution(self):
         text = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text()
         self.assertEqual([], network_probe_errors(text, 'ci.yml'))

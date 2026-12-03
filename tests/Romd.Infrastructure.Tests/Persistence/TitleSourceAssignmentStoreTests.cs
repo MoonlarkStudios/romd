@@ -164,8 +164,8 @@ public sealed class TitleSourceAssignmentStoreTests : IDisposable
         var missing = await store.GetAssignmentContextAsync(999);
         var sourceEntryIds = await store.GetSourceEntryIdsByTitleAsync(201);
 
-        assigned.ShouldBe(new TitleSourceAssignmentContext(101, 7, 201));
-        unassigned.ShouldBe(new TitleSourceAssignmentContext(103, 7, null));
+        assigned.ShouldBe(new TitleSourceAssignmentContext(101, 7, 201, 71));
+        unassigned.ShouldBe(new TitleSourceAssignmentContext(103, 7, null, 71));
         missing.ShouldBeNull();
         sourceEntryIds.OrderBy(id => id).ShouldBe([101, 102]);
     }
@@ -178,7 +178,7 @@ public sealed class TitleSourceAssignmentStoreTests : IDisposable
 
         var unrouted = await store.GetAssignmentContextAsync(104);
 
-        unrouted.ShouldBe(new TitleSourceAssignmentContext(104, null, null));
+        unrouted.ShouldBe(new TitleSourceAssignmentContext(104, null, null, 72));
     }
 
     [Fact]

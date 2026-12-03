@@ -29,6 +29,8 @@ public sealed class MoveGameCommandHandlerTests
     {
         _unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(_transaction);
         _catalogProjection.RebuildPlatformForRequestAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
+        _titleSourceAssignments.TryLockDatSourceAsync(21, Arg.Any<CancellationToken>()).Returns(true);
+        _titleSourceAssignments.PinDatGameAsync(41, Arg.Any<CancellationToken>()).Returns(true);
         _titleLock.LockAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
         _titleReader.GetSummaryAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(call => Summary(call.Arg<int>(), 7, "Existing title"));
@@ -43,7 +45,7 @@ public sealed class MoveGameCommandHandlerTests
     {
         using var cancellation = new CancellationTokenSource();
         Exception primary = canceled ? new OperationCanceledException(cancellation.Token) : new IOException("primary mutation failure");
-        _titleSourceAssignments.GetAssignmentContextAsync(41, Arg.Any<CancellationToken>()).Returns(new TitleSourceAssignmentContext(41, 7, 101));
+        _titleSourceAssignments.GetAssignmentContextAsync(41, Arg.Any<CancellationToken>()).Returns(new TitleSourceAssignmentContext(41, 7, 101, 21));
         _transaction.DisposeAsync().Returns(_ => ValueTask.FromException(new IOException("secondary cleanup")));
         if (commit)
             _transaction.When(value => value.CommitAsync(Arg.Any<CancellationToken>())).Do(_ => throw primary);
@@ -75,7 +77,7 @@ public sealed class MoveGameCommandHandlerTests
     public async Task HandleAsync_GameUnderAnotherTitle_ReturnsNotFound()
     {
         _titleSourceAssignments.GetAssignmentContextAsync(41, Arg.Any<CancellationToken>())
-            .Returns(new TitleSourceAssignmentContext(41, 7, 303));
+            .Returns(new TitleSourceAssignmentContext(41, 7, 303, 21));
 
         var result = await CreateHandler().HandleAsync(new MoveGameCommand(101, 41, 202, null));
 
@@ -95,7 +97,7 @@ public sealed class MoveGameCommandHandlerTests
             });
         // Another move takes the game while this one waits for the locks.
         _titleSourceAssignments.GetAssignmentContextAsync(41, Arg.Any<CancellationToken>())
-            .Returns(new TitleSourceAssignmentContext(41, 7, 303), new TitleSourceAssignmentContext(41, 7, 404));
+            .Returns(new TitleSourceAssignmentContext(41, 7, 303, 21), new TitleSourceAssignmentContext(41, 7, 404, 21));
 
         var result = await CreateHandler().HandleAsync(new MoveGameCommand(303, 41, 202, null));
 
@@ -110,7 +112,7 @@ public sealed class MoveGameCommandHandlerTests
     {
         var operationOrder = new List<string>();
         _titleSourceAssignments.GetAssignmentContextAsync(41, Arg.Any<CancellationToken>())
-            .Returns(new TitleSourceAssignmentContext(41, 7, 101));
+            .Returns(new TitleSourceAssignmentContext(41, 7, 101, 21));
         _titleReader.GetSummaryAsync(202, Arg.Any<CancellationToken>()).Returns(Summary(202, 7, "Target"));
         _orphanCleanup.HasSourceEntriesAsync(101, Arg.Any<CancellationToken>()).Returns(true);
         _titleSourceAssignments
@@ -145,7 +147,7 @@ public sealed class MoveGameCommandHandlerTests
     public async Task HandleAsync_AssignmentFlushFails_DoesNotReadDependentStateOrCommit()
     {
         _titleSourceAssignments.GetAssignmentContextAsync(41, Arg.Any<CancellationToken>())
-            .Returns(new TitleSourceAssignmentContext(41, 7, 101));
+            .Returns(new TitleSourceAssignmentContext(41, 7, 101, 21));
         _unitOfWork.FlushAsync(Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromException(new InvalidOperationException("Injected flush failure.")));
 
@@ -164,7 +166,7 @@ public sealed class MoveGameCommandHandlerTests
     {
         var operationOrder = new List<string>();
         _titleSourceAssignments.GetAssignmentContextAsync(41, Arg.Any<CancellationToken>())
-            .Returns(new TitleSourceAssignmentContext(41, 7, 101));
+            .Returns(new TitleSourceAssignmentContext(41, 7, 101, 21));
         _orphanCleanup.HasSourceEntriesAsync(101, Arg.Any<CancellationToken>()).Returns(true);
         // Validation and the response both read the summary; the response read carries the
         // projection-owned payload fact and must precede commit.
@@ -188,7 +190,7 @@ public sealed class MoveGameCommandHandlerTests
     public async Task HandleAsync_NewUnavailableTarget_ResponseCarriesFalsePayloadFact()
     {
         _titleSourceAssignments.GetAssignmentContextAsync(41, Arg.Any<CancellationToken>())
-            .Returns(new TitleSourceAssignmentContext(41, 7, 101));
+            .Returns(new TitleSourceAssignmentContext(41, 7, 101, 21));
         _titleCreation.ExistsWithNormalizedNameAsync(7, "newtitle", Arg.Any<CancellationToken>())
             .Returns(false);
         var creation = Substitute.For<IStagedTitleCreation>();
@@ -220,7 +222,7 @@ public sealed class MoveGameCommandHandlerTests
         _unitOfWork.When(work => work.FlushAsync(Arg.Any<CancellationToken>()))
             .Do(_ => order.Add("flush"));
         _titleSourceAssignments.GetAssignmentContextAsync(41, Arg.Any<CancellationToken>())
-            .Returns(new TitleSourceAssignmentContext(41, 7, 101));
+            .Returns(new TitleSourceAssignmentContext(41, 7, 101, 21));
         _titleSourceAssignments.When(store => store.UpsertAssignmentsAsync(
             Arg.Any<IReadOnlyList<TitleSourceAssignment>>(), Arg.Any<CancellationToken>()))
             .Do(_ => order.Add("stage-assignment"));
@@ -252,10 +254,24 @@ public sealed class MoveGameCommandHandlerTests
     }
 
     [Fact]
+    public async Task HandleAsync_GameDeletedBeforePin_ReturnsNotFoundWithoutLockingTitles()
+    {
+        _titleSourceAssignments.GetAssignmentContextAsync(41, Arg.Any<CancellationToken>())
+            .Returns(new TitleSourceAssignmentContext(41, 7, 101, 21));
+        _titleSourceAssignments.PinDatGameAsync(41, Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await CreateHandler().HandleAsync(new MoveGameCommand(101, 41, 202, null));
+
+        result.FirstError.Code.ShouldBe(CatalogErrors.GameNotFound().Code);
+        await _titleLock.DidNotReceive().LockAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await _transaction.DidNotReceive().CommitAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task HandleAsync_UnroutedSourceEntry_ReturnsPlatformRequiredWithoutMutation()
     {
         _titleSourceAssignments.GetAssignmentContextAsync(41, Arg.Any<CancellationToken>())
-            .Returns(new TitleSourceAssignmentContext(41, null, 101));
+            .Returns(new TitleSourceAssignmentContext(41, null, 101, 21));
         var expectedError = CatalogErrors.GamePlatformRequired();
 
         var result = await CreateHandler().HandleAsync(new MoveGameCommand(101, 41, 202, null));
@@ -284,7 +300,7 @@ public sealed class MoveGameCommandHandlerTests
     public async Task HandleAsync_UnroutedSourceEntryWithInvalidParameters_PreservesParameterValidationPrecedence()
     {
         _titleSourceAssignments.GetAssignmentContextAsync(41, Arg.Any<CancellationToken>())
-            .Returns(new TitleSourceAssignmentContext(41, null, 101));
+            .Returns(new TitleSourceAssignmentContext(41, null, 101, 21));
 
         var result = await CreateHandler().HandleAsync(new MoveGameCommand(101, 41, 202, "New Title"));
 
@@ -297,7 +313,7 @@ public sealed class MoveGameCommandHandlerTests
     public async Task HandleAsync_RebuildThrowsAfterCommit_ReportsDurableSuccess()
     {
         _titleSourceAssignments.GetAssignmentContextAsync(41, Arg.Any<CancellationToken>())
-            .Returns(new TitleSourceAssignmentContext(41, 7, 101));
+            .Returns(new TitleSourceAssignmentContext(41, 7, 101, 21));
         _titleReader.GetSummaryAsync(202, Arg.Any<CancellationToken>()).Returns(Summary(202, 7, "Target"));
         _orphanCleanup.HasSourceEntriesAsync(101, Arg.Any<CancellationToken>()).Returns(true);
         _catalogProjection.RebuildPlatformForRequestAsync(7, Arg.Any<CancellationToken>())

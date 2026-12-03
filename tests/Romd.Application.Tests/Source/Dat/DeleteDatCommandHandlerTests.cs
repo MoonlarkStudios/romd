@@ -26,6 +26,7 @@ public sealed class DeleteDatCommandHandlerTests
         var work = Substitute.For<IUnitOfWork>();
         var transaction = Substitute.For<ITransaction>();
         work.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(transaction);
+        repository.TryAcquireSourceLockAsync(11, Arg.Any<CancellationToken>()).Returns(true);
         repository.GetByIdAsync(7, Arg.Any<CancellationToken>()).Returns(CreateDat());
         repository.GetCatalogSourceIdAsync(11, Arg.Any<CancellationToken>()).Returns(13);
         var lifecycle = Substitute.For<ISourceLifecycle>();
@@ -67,6 +68,7 @@ public sealed class DeleteDatCommandHandlerTests
         var outbox = Substitute.For<IAdminEventOutbox>();
         var unitOfWork = Substitute.For<IUnitOfWork>();
         var transaction = Substitute.For<ITransaction>();
+        repository.TryAcquireSourceLockAsync(11, Arg.Any<CancellationToken>()).Returns(true);
         repository.GetByIdAsync(7, Arg.Any<CancellationToken>()).Returns(CreateDat());
         repository.GetCatalogSourceIdAsync(11, Arg.Any<CancellationToken>()).Returns(13);
         sourceLifecycle.GetLinkedTitleIdsAsync(13, Arg.Any<CancellationToken>()).Returns([17]);
@@ -90,6 +92,7 @@ public sealed class DeleteDatCommandHandlerTests
         Received.InOrder(() =>
         {
             unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>());
+            repository.TryAcquireSourceLockAsync(11, Arg.Any<CancellationToken>());
             repository.AcquireMutationWriteLockAsync(7, Arg.Any<CancellationToken>());
             sourceLifecycle.GetLinkedTitleIdsAsync(13, Arg.Any<CancellationToken>());
             repository.DeleteAsync(7, Arg.Any<CancellationToken>());

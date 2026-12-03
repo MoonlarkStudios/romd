@@ -607,6 +607,9 @@ public sealed class DatRepository : IDatRepository, ITitleSourceAssignmentStore
     public Task<bool> TryAcquireSourceLockAsync(int datSourceId, CancellationToken cancellationToken = default) =>
         DatSourceLock.TryAcquireAsync(_context, datSourceId, cancellationToken);
 
+    Task<bool> ITitleSourceAssignmentStore.TryLockDatSourceAsync(int datSourceId, CancellationToken cancellationToken) =>
+        TryAcquireSourceLockAsync(datSourceId, cancellationToken);
+
     public async Task<DatRom?> FindRomBySha1Async(Sha1 sha1, CancellationToken cancellationToken = default)
     {
         var entity = await _context.DatRoms
@@ -1024,28 +1027,23 @@ public sealed class DatRepository : IDatRepository, ITitleSourceAssignmentStore
     public async Task<TitleSourceAssignmentContext?> GetAssignmentContextAsync(int sourceEntryId,
         CancellationToken cancellationToken = default)
     {
-        var result = await _context.DatGames
-            .AsNoTracking()
-            .Where(g => g.Id == sourceEntryId)
-            .Select(g => new
-            {
-                PlatformId = _context.DatFiles
-                    .Where(d => d.Id == g.DatFileId)
-                    .Select(d => d.PlatformId)
-                    .FirstOrDefault(),
-                TitleId = _context.TitleSourceLinks
-                    .Where(l => l.SourceEntryId == g.SourceEntryId)
-                    .Select(l => (int?)l.TitleId)
-                    .FirstOrDefault()
-            })
-            .FirstOrDefaultAsync(cancellationToken);
+        return await (from game in _context.DatGames
+                      join dat in _context.DatFiles on game.DatFileId equals dat.Id
+                      where game.Id == sourceEntryId
+                      select new TitleSourceAssignmentContext(game.Id, dat.PlatformId,
+                          _context.TitleSourceLinks.Where(link => link.SourceEntryId == game.SourceEntryId)
+                              .Select(link => (int?)link.TitleId).FirstOrDefault(), dat.DatSourceId))
+            .SingleOrDefaultAsync(cancellationToken);
+    }
 
-        if (result is null)
-        {
-            return null;
-        }
+    async Task<bool> ITitleSourceAssignmentStore.PinDatGameAsync(int datGameId, CancellationToken cancellationToken)
+    {
+        if (_context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Pinning a DAT game requires the caller's transaction.");
 
-        return new TitleSourceAssignmentContext(sourceEntryId, result.PlatformId, result.TitleId);
+        return await _context.Database.SqlQuery<bool>($"""
+                SELECT true AS "Value" FROM romd."DatGames" WHERE "Id" = {datGameId} FOR KEY SHARE
+                """).SingleOrDefaultAsync(cancellationToken);
     }
 
     public async Task ClearAssignmentsAsync(IReadOnlyList<int> sourceEntryIds,

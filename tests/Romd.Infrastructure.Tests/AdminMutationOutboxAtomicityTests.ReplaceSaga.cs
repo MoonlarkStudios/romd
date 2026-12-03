@@ -14,6 +14,7 @@ using Romd.Admin.Application.Source.Dat.Commands.IngestDat;
 using Romd.Admin.Application.Source.Platform;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Admin.Application.Taxonomy;
+using Romd.Admin.Application.Titles.Matching;
 using Romd.Domain.Catalog;
 using Romd.Domain.Hashing;
 using Romd.Domain.Libraries;
@@ -825,7 +826,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         RomdDbContext context, IUnitOfWork unitOfWork, int storedFileId,
         ILogger<IngestDatCommandHandler>? logger = null, ICatalogProjectionService? projection = null,
         Func<int, IAsyncEnumerable<ErrorOr.ErrorOr<DatGame>>>? games = null,
-        ILibraryRepository? libraries = null)
+        ILibraryRepository? libraries = null, ITitleMatcher? matcher = null)
     {
         // Content addressing: the upload's hash is the stored file's hash.
         var tempFile = new AtomicityTempFile([1], NewSha256(storedFileId));
@@ -860,7 +861,8 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         return new IngestDatCommandHandler(
             datReader,
             datRepository,
-            new TitleDerivationService(context, new TitleMatcher(new TitleRepository(context), clock: TimeProvider.System), new EfUnitOfWork(context)),
+            new TitleDerivationService(context, matcher ?? new TitleMatcher(new TitleRepository(context), TimeProvider.System),
+                new EfUnitOfWork(context)),
             tempFiles,
             fileStorage,
             Substitute.For<IBiosGrouper>(),

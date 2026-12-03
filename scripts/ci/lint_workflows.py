@@ -114,7 +114,8 @@ def main():
               + gate_errors(path.read_text(), path.name) + environment_errors(path.read_text(), path.name)
               + release_gate_errors(path.read_text(), path.name) + early_errors(path.read_text(), path.name)
               + maintenance_errors(path.read_text(), path.name) + network_probe_errors(path.read_text(), path.name)
-              + partition_errors(path.read_text(), path.name) + readiness_errors(path.read_text(), path.name)]
+              + partition_errors(path.read_text(), path.name) + readiness_errors(path.read_text(), path.name)
+              + browser_setup_errors(path.read_text(), path.name)]
     for error in errors:
         print(error, file=sys.stderr)
     return bool(errors)
@@ -308,6 +309,40 @@ DRILL_SELECTED = "${{ needs.source-checks.outputs[matrix.drill] == 'true' }}"
 CHD_CONDITION = "${{ matrix.drill == 'chd' && needs.source-checks.outputs.chd == 'true' }}"
 PACKAGED_CONDITION = "${{ matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}"
 DRILL_ARTIFACT = 'production-drill-images-${{ github.run_id }}'
+BROWSER_MIRROR_SETUP = 'bash scripts/ci/use_ubuntu_https_archive.sh'
+READINESS_MIRROR_SETUP = 'git show "$GITHUB_WORKFLOW_SHA:scripts/ci/use_ubuntu_https_archive.sh" | bash'
+BROWSER_INSTALL = ('npm ci --ignore-scripts --prefix scripts/release/browser\n'
+                   'scripts/release/browser/node_modules/.bin/playwright install --with-deps chromium')
+
+
+def browser_setup_errors(text, name):
+    routes = {
+        'ci.yml': {'agent-infrastructure': None, 'production-drills': PACKAGED_CONDITION},
+        'release.yml': {'publish': CANDIDATE_MODE, 'qualify': None},
+        'release-readiness.yml': {'rehearse': None},
+    }.get(name, {})
+    if not routes:
+        return []
+
+    expected_setup = READINESS_MIRROR_SETUP if name == 'release-readiness.yml' else BROWSER_MIRROR_SETUP
+    expected_shell = 'bash' if name == 'release-readiness.yml' else None
+    errors = []
+    try:
+        jobs = yaml.load(text, Loader=UniqueLoader)['jobs']
+        for job, condition in routes.items():
+            steps = jobs[job]['steps']
+            installs = [index for index, step in enumerate(steps) if step.get('run', '').strip() == BROWSER_INSTALL]
+            if len(installs) != 1 or installs[0] == 0:
+                errors.append(f'{name}/{job}: the locked Chromium install must follow the shared mirror setup')
+                continue
+            index = installs[0]
+            setup, install = steps[index - 1:index + 1]
+            if (setup.get('run') != expected_setup or setup.get('shell') != expected_shell
+                    or not all(required_step(step, condition) for step in (setup, install))):
+                errors.append(f'{name}/{job}: preserve the shared mirror setup and Chromium install guards')
+    except (yaml.YAMLError, KeyError, TypeError, ValueError, AttributeError):
+        return [f'{name}: invalid qualification browser setup']
+    return errors
 
 
 def production_drill_errors(build, drills):

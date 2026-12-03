@@ -1,6 +1,7 @@
 using ErrorOr;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Catalog;
+using Romd.Admin.Application.Catalog.Sources;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
 using Romd.Application.Common.Cqrs;
@@ -86,17 +87,19 @@ public sealed class DeleteDatCommandHandler : ICommandHandler<DeleteDatCommand, 
             }
 
             datName = existing.Name;
-            int? platformId = existing.PlatformId;
-
-            int catalogSourceId = await _repository.GetCatalogSourceIdAsync(existing.DatSourceId, ct);
-
-            await _unitOfWork.ExecuteInTransactionAsync<Deleted>(async token =>
+            var deleted = await _unitOfWork.ExecuteInTransactionAsync<Deleted>(async token =>
             {
-                // Acquire the catalog-topology fence before reading the source's affected title
-                // set. A concurrent merge, activation or rebuild cannot change it between this
-                // snapshot and the cascade that consumes it. Ingest derivation and game moves do
-                // not take the fence.
+                // Pending ingest holds the source lock across its game stream. Refuse a busy
+                // source before acquiring the fence used by catalog topology writers.
+                if (!await _repository.TryAcquireSourceLockAsync(existing.DatSourceId, token))
+                    return DatSourceLifecycleIntent.ReplacementBusy();
+
                 await _repository.AcquireMutationWriteLockAsync(command.DatId, token);
+                var current = await _repository.GetByIdAsync(command.DatId, token);
+                if (current is null || current.DatSourceId != existing.DatSourceId)
+                    return CatalogErrors.DatNotFound();
+
+                int catalogSourceId = await _repository.GetCatalogSourceIdAsync(current.DatSourceId, token);
                 // Titles backed through this source immediately before deletion are the exact
                 // orphan/rollup candidates. Cascade deletes rows, not policy, so the same set must
                 // drive deletion policy and projection invalidation in this transaction.
@@ -105,7 +108,7 @@ public sealed class DeleteDatCommandHandler : ICommandHandler<DeleteDatCommand, 
                 await _catalogProjection.RefreshCatalogSourcePayloadAsync(catalogSourceId, token);
                 await _sourceLifecycle.PreserveOwnedTitleIdentitiesAsync(catalogSourceId, token);
                 await _repository.DeleteAsync(command.DatId, token);
-                await _repository.DeleteSourceIfOrphanedAsync(existing.DatSourceId, token);
+                await _repository.DeleteSourceIfOrphanedAsync(current.DatSourceId, token);
                 await _catalogProjection.RefreshCatalogSourcePayloadAsync(catalogSourceId, token);
 
                 var orphanedTitleIds = await _sourceLifecycle.GetOrphanedTitleIdsAsync(orphanCandidateTitleIds, token);
@@ -131,10 +134,10 @@ public sealed class DeleteDatCommandHandler : ICommandHandler<DeleteDatCommand, 
                         command.DatId, titlesDeleted, titlesRetained);
                 }
 
-                if (platformId.HasValue)
+                if (current.PlatformId is int platformId)
                 {
-                    await _catalogProjection.MarkPlatformDirtyAsync(platformId.Value, ct, orphanCandidateTitleIds);
-                    await _libraryRepository.FlagForRematerializationByPlatformAsync(platformId.Value, token);
+                    await _catalogProjection.MarkPlatformDirtyAsync(platformId, token, orphanCandidateTitleIds);
+                    await _libraryRepository.FlagForRematerializationByPlatformAsync(platformId, token);
                 }
 
                 await EnqueueStatsChangedAsync(token);
@@ -143,6 +146,8 @@ public sealed class DeleteDatCommandHandler : ICommandHandler<DeleteDatCommand, 
                 (error, acknowledged) => _logger.LogWarning(error,
                     "DAT deletion transaction cleanup failed (ID: {Id}; commit acknowledged: {CommitAcknowledged})",
                     command.DatId, acknowledged));
+            if (deleted.IsError)
+                return deleted.Errors;
         }
         catch (OperationCanceledException)
         {
