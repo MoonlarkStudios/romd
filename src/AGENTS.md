@@ -80,6 +80,8 @@ issues and the archive as root guidance requires before retrying unexpected fail
 
 Only the worker provisions; APIs fail readiness closed. Baseline SQL resources
 are immutable and hash-pinned; subsequent schema changes need a new migration.
+Released migrations are immutable and new ones sort after them; migrations keep
+frozen copies of any SQL they share with startup policy.
 Before schema/provisioning work, read the complete
 [schema workflow](../docs/development/dotnet-development.md#postgresql-schema),
 including supported databases, runtime grants and pinned EF tooling.

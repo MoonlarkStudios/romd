@@ -21,14 +21,15 @@ their account and a browser; Ottercade is an optional, experimental console app.
 
 For a new server, use the latest stable release from
 [GitHub Releases](https://github.com/MoonlarkStudios/romd/releases). Choose a
-prerelease if you want to evaluate a release candidate. Packaged releases are
-qualified on **Linux amd64 with Docker Compose**. For another architecture,
+prerelease to evaluate a release candidate. Published bundles are immutable
+and qualified for installation, browser playback, restart, and backup and
+restore on **Linux amd64 with Docker Compose**. For another architecture,
 see [source development](../development/getting-started.md).
 
-For an existing server, read the target release's upgrade notes before
-downloading the bundle. If they specify a fresh install or give no upgrade
-path from your release, use new volumes and keep the old installation and
-its backup.
+For an existing server, check the target release's notes for the exact
+stable starting version qualified for an in-place upgrade. For other
+starting versions, use new database and data volumes and keep the old
+installation and its backups for recovery.
 
 ## Installation path
 

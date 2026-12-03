@@ -292,6 +292,16 @@ separate startup policy, reapplied on every provision, and must stay idempotent.
 Unsupported existing or unversioned application schemas are refused before any schema writes. Legacy upgrades,
 evidence conversion, backfills and baseline downgrades are unsupported.
 
+Migrations shipped by the supported stable release are immutable. The
+`persistence.shipped-migrations` check (`mise run test` and the CI backend job)
+uses the tag and exact commit pinned in `scripts/release/upgrade-baseline.json`.
+It builds the pinned release and the working tree and runs each tree's pinned
+EF CLI. Every migration EF lists must appear in the generated SQL in order. The
+check requires identical SQL for each shipped migration and later IDs for new
+migrations. This covers embedded resources and shared members that migrations
+read. Keep a frozen copy of any startup grants that a migration applies.
+`python3 scripts/validation/shipped_migrations.py --tag <tag>` audits another tag.
+
 Only the worker provisions: `PostgreSqlSchemaProvisioner` (or
 `--migrate-database`) runs as `romd_provisioner`, applies pending migrations, narrows
 runtime grants and publishes `romd.romd_schema`. API hosts read that version and

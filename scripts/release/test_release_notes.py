@@ -18,16 +18,26 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn('ROMD publishes no separate attestation for the image', page)
         self.assertNotIn('every image', page)
         self.assertIn('Qualified prerelease', page)
-        self.assertIn('fresh-installation baseline', page)
+        self.assertIn('Use a fresh installation.', page)
         self.assertIn('source-only and experimental', page)
         self.assertIn('Stable promotion remains a separate', page)
 
     def test_draft_page_never_claims_completed_qualification(self):
-        page = render('owner/repo', 'v1.2.3', 'a' * 40, 'mame0289.tar.gz')
+        page = render('owner/repo', 'v1.2.3', 'a' * 40, 'mame0289.tar.gz', upgrade_from='v1.1.0')
         self.assertIn('Draft · qualification in progress', page)
         self.assertIn('has not passed all release gates', page)
         self.assertNotIn('This exact release passed', page)
         self.assertNotIn('Qualified prerelease', page)
+        self.assertNotIn('in-place upgrades from', page)
+
+    def test_qualified_page_names_the_supported_stable_upgrade(self):
+        page = render('owner/repo', 'v1.2.3-rc.1', 'a' * 40, 'mame0289.tar.gz', qualified=True,
+                      upgrade_from='v1.1.0')
+        self.assertIn('in-place upgrades from [v1.1.0](https://github.com/owner/repo/releases/tag/v1.1.0)', page)
+        self.assertIn('/blob/v1.2.3-rc.1/docs/self-hosting/production-deployment.md#upgrade)', page)
+        for tag in ('v1.1.0-rc.1', 'v1.2.3', 'v1.1.0)[x](https://evil.test'):
+            with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, 'stable upgrade baseline'):
+                render('owner/repo', 'v1.2.3', 'a' * 40, 'mame0289.tar.gz', qualified=True, upgrade_from=tag)
 
     def test_promoted_page_names_its_qualified_candidate(self):
         page = render('owner/repo', 'v1.2.3', 'a' * 40, 'mame0289.tar.gz', qualified=True, promoted_from='v1.2.3-rc.4')

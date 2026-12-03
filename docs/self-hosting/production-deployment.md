@@ -5,10 +5,10 @@ the admin and consumer portals, and an isolated browser player. The release
 bundle uses digest-pinned images and needs no source checkout or SDK. You provide
 local storage, HTTPS ingress, and backups.
 
-Packaged releases are qualified on **Linux amd64**. See
+Install the latest stable release on **Linux amd64**. See
 [which release to install](README.md#which-release-to-install) for release
 selection and [source development](../development/getting-started.md) for
-running from a checkout.
+running from a checkout. Ottercade native builds remain experimental.
 
 - **New server:** Start with the [quick start](#quick-start).
 - **Existing server:** Jump to [upgrade](#upgrade),
@@ -134,11 +134,14 @@ gh attestation verify romd-vX.Y.Z-deployment.tar.gz \
   --bundle romd-vX.Y.Z-attestations.jsonl --repo MoonlarkStudios/romd
 ```
 
-To verify individual images, see
-[verify a release](../maintainers/release-metadata.md#verify-a-release). Keep a
-release directory's files intact, store installation-specific settings in your
-own infrastructure repo, and never mix host versions outside a
-[CHD decoder upgrade](#chd-decoder-upgrades) window.
+The verified bundle records the exact image digests. To verify the images
+individually, see
+[verify a release](../maintainers/release-metadata.md#verify-a-release).
+
+Keep the release files together and store installation-specific settings in
+your infrastructure repository. Run matching worker and API images from
+the same release, with the temporary exception described in
+[CHD decoder upgrades](#chd-decoder-upgrades).
 
 ## Choose ingress
 
@@ -370,15 +373,22 @@ scripts/deployment/compose.sh exec -T romd-worker dotnet /app/romd-worker.dll --
 
 ## Upgrade
 
-Check the target release's notes for a supported upgrade from your current
-version. For a fresh-install-only release, use new database and data volumes
-and keep the previous installation and backup. See the
+Check the target release's notes for the exact stable version qualified as
+an in-place upgrade starting point. For any other starting version, including
+the retired migration chain, use new database and data volumes. Keep the
+previous installation and its matching backups for recovery.
+
+The worker checks the migration history before applying pending migrations
+and publishes schema readiness before the APIs start. If it refuses an
+existing database, recover the database and its migration history together
+from a matching backup. See the
 [database and installation boundary](configuration.md#database-and-installation-boundary)
-for what the worker accepts.
+and the [schema workflow](../development/dotnet-development.md#postgresql-schema).
 
 > [!IMPORTANT]
-> Releases from `2026-09-27` onward no longer read continuous `.zst` content
-> objects; installations from before that boundary require a fresh install.
+> Installations that still use continuous Zstandard (`.zst`) content objects
+> require a fresh install. Releases from `2026-09-27` onward cannot read that
+> content after an upgrade or restore.
 
 1. Stage and verify the new release bundle in a **separate directory**, keeping
    the old bundle and `.env` intact.
