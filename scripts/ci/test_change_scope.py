@@ -36,6 +36,7 @@ class ChangeScopeTests(unittest.TestCase):
     def test_related_pull_request_paths_select_their_scope(self):
         cases = {'deploy/README.md': {'packaged'}, 'scripts/deployment/validate.py': {'packaged'},
                  'scripts/release/qualify.py': {'packaged'}, 'scripts/backup/backup.sh': {'packaged'},
+                 'src/Romd.Persistence/Migrations/20261203000000_Schema.cs': {'packaged'},
                  'scripts/security/policy.py': {'packaged'},
                  'scripts/containers/runtime.py': {'packaged', 'native'},
                  'native/libchdr/upstream': {'chd', 'native'}, 'scripts/e2e/chd.py': {'chd'},

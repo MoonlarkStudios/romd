@@ -64,6 +64,11 @@ than dated receipts or agent transcripts.
   the workflow's qualification note with the release notes:
   `gh release edit vX.Y.Z --repo MoonlarkStudios/romd --prerelease=false --latest --notes-file NOTES.md`.
   Never copy, push or rebuild images by hand: attestations bind exact digests.
+- After stable promotion, update `scripts/release/upgrade-baseline.json` on
+  `main` to the new full release tag and its source commit. That pin defines
+  the supported starting release for the next migration check, upgrade
+  rehearsal and release notes. Verify that the pin names an immutable
+  published stable release before merging the update.
 - Operator-facing image tags are version tags only. `sha-<commit>` staging
   tags exist for qualification and are not an install path. There are no
   `latest` or minor-version image tags:
@@ -71,9 +76,9 @@ than dated receipts or agent transcripts.
   migration cannot be left to a tag-following updater.
 - Linux amd64 is the only published platform. The console and mount clients
   are source-only and experimental.
-- Before 1.0, a release may require a fresh installation. Its release notes
-  state whether upgrading from the previous release is supported, and the
-  upgrade gate below applies only to a supported path.
+- The qualified release notes name the supported in-place upgrade path. For
+  other starting versions, use a fresh installation and retain the old
+  installation and backups for recovery.
 
 ## Public downloads and release page
 

@@ -14,7 +14,7 @@ SCOPES = ('chd', 'packaged', 'console', 'native')
 SHARED = ('.github/workflows/', 'scripts/ci/', 'scripts/validation/')
 SHARED_FILES = {'Dockerfile', '.dockerignore', 'compose.yaml'}
 PACKAGED = ('deploy/', 'scripts/deployment/', 'scripts/release/', 'scripts/backup/', 'scripts/security/',
-            'scripts/containers/')
+            'scripts/containers/', 'src/Romd.Persistence/Migrations/')
 # The independently required advisory gate covers these source-only inputs.
 # Shared policy and image/SBOM scanner inputs still select the packaged drill.
 SOURCE_ADVISORY_ONLY = {

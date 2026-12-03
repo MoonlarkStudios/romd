@@ -699,6 +699,20 @@ jobs:
           path: coverage/packaged-rehearsal/
           if-no-files-found: ignore
           retention-days: 7
+      # Reads the public baseline release and its attestation; no baseline script sees the token.
+      - name: Rehearse an in-place upgrade from the pinned stable release
+        if: ${{ matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/validation/run.py --ci --id deployment.upgrade-rehearsal --evidence-parent coverage/upgrade-rehearsal
+      - name: Retain sanitized upgrade rehearsal evidence
+        if: ${{ always() && matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upgrade-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: coverage/upgrade-rehearsal/
+          if-no-files-found: ignore
+          retention-days: 7
       # Keep the production execution lease and the harness's on-runner disk-space guard.
       - name: Synthetic PS2 DVD CHD end to end
         if: ${{ matrix.drill == 'chd' && needs.source-checks.outputs.chd == 'true' }}

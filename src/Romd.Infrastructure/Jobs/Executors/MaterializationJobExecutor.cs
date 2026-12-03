@@ -8,6 +8,7 @@ namespace Romd.Infrastructure.Jobs.Executors;
 public sealed class MaterializationJobExecutor(
     ILibraryMaterializationService materializationService,
     ILibraryRepository libraryRepo,
+    TimeProvider clock,
     ILogger<MaterializationJobExecutor> logger) : IJobExecutor<MaterializationJob>
 {
     public async Task ExecuteAsync(MaterializationJob job, JobContext context)
@@ -27,6 +28,13 @@ public sealed class MaterializationJobExecutor(
             "Executing materialization job for library '{Name}' (ID: {Id})",
             library.Name, library.Id);
 
-        await materializationService.PublishForJobAsync(job, ct);
+        var result = await materializationService.PublishForJobAsync(job, ct);
+        if (result.Outcome == MaterializationOutcome.Busy)
+        {
+            // Input writers hold the claim guard. Waiting for them is not a failed attempt, so the
+            // retry of this accepted publication does not spend a retry budget.
+            context.RequestCapacityDeferral(clock.GetUtcNow().Add(JobContext.CapacityRetryDelay()),
+                "Library inputs are being written. Publication will retry.");
+        }
     }
 }
