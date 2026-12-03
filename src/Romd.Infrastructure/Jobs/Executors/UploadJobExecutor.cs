@@ -355,9 +355,9 @@ public sealed partial class UploadJobExecutor : IJobExecutor<UploadJob>
                     await context.CheckpointAsync(ct);
                 }
                 var archiveTracking = new Dictionary<string, RetainedRomTrackingEvidence>(StringComparer.Ordinal);
+                IReadOnlyList<JobItem> reusedArchives = [];
                 if (deferredArchives.Count > 0 && canReuseSources)
                 {
-                    IReadOnlyList<JobItem> reusedArchives = [];
                     await WithHeartbeatAsync(async token =>
                     {
                         (sourceManifest, reusedArchives) = await ResolveDeferredArchivesAsync(job, workDirectory,
@@ -370,7 +370,7 @@ public sealed partial class UploadJobExecutor : IJobExecutor<UploadJob>
                 }
                 matchedPlatformIds.UnionWith(await ProcessRomsAsync(
                     job, roms, job.MaxParallelRoms, allowUnidentified, context, sink, unsupportedArchives,
-                    canReuseSources, canReuseSources && (archivedRomCount > 0 ||
+                    canReuseSources, canReuseSources && (skipped.Count > 0 || reusedArchives.Count > 0 ||
                         outcomes.Any(outcome => outcome.Reason == JobItemReason.UnchangedSource)), recoveredCdPaths,
                     archiveTracking));
             }
