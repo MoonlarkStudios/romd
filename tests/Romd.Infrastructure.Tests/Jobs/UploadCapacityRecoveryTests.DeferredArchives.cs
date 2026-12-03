@@ -10,6 +10,7 @@ using Romd.Admin.Application.Ingestion.Import;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Source.Dat;
 using Romd.Admin.Application.Source.Dat.Commands.IngestDat;
+using Romd.Admin.Application.Source.Rom;
 using Romd.Admin.Application.Source.Rom.Commands.IngestRom;
 using Romd.Domain.Hashing;
 using Romd.Domain.Jobs;
@@ -49,6 +50,7 @@ public sealed partial class UploadCapacityRecoveryTests
         bool interruptSecondFallback = scenario == MixedArchiveScenario.InterruptedSecondFallback;
         bool archivePathCollision = scenario == MixedArchiveScenario.ArchivePathCollision;
         bool sourceGoesOffline = scenario == MixedArchiveScenario.SourceGoesOffline;
+        bool hasLooseCue = scenario == MixedArchiveScenario.DatsAddMatch;
         var job = await SeedAsync();
         string source = Directory.CreateDirectory(Path.Combine(_root, "mixed-archives")).FullName;
         string offlineSource = source + "-offline";
@@ -78,6 +80,16 @@ public sealed partial class UploadCapacityRecoveryTests
         {
             using var zip = ZipFile.Open(colliding, ZipArchiveMode.Create);
             WriteMember(zip, "collision.rom", [6]);
+        }
+        if (hasLooseCue)
+        {
+            await File.WriteAllTextAsync(Path.Combine(source, "disc.cue"), "FILE \"disc.bin\" BINARY");
+            _handler.HandleAsync(Arg.Is<IngestRomCommand>(command => command.OriginalFilename == "disc.cue"),
+                Arg.Any<CancellationToken>()).Returns(_ =>
+                {
+                    _attempts.Add("disc.cue");
+                    return (ErrorOr<RomIngestResult>)Error.Validation("Fixture.Cue", "Processed by ordinary ROM intake.");
+                });
         }
         _clock.SetUtcNow(TimeProvider.System.GetUtcNow() + SourceFileIdentity.ImportIndexQuietWindow + TimeSpan.FromSeconds(1));
         if (new DriveInfo(source).DriveFormat is "apfs" or "ext4")
@@ -222,7 +234,8 @@ public sealed partial class UploadCapacityRecoveryTests
 
         await using var observed = _database.CreateContext();
         var saved = await observed.Set<UploadJobEntity>().SingleAsync();
-        saved.Phase.ShouldBe("Completed", saved.GetErrors().LastOrDefault()?.Message);
+        saved.Phase.ShouldBe(hasLooseCue ? "CompletedWithErrors" : "Completed",
+            saved.GetErrors().LastOrDefault()?.Message);
         var outcomes = await observed.JobItems.ToDictionaryAsync(item => item.FileName);
         string knownPath = Path.Combine("known", "known.rom");
         outcomes[knownPath].SizeBytes.ShouldBe(3);
@@ -248,6 +261,11 @@ public sealed partial class UploadCapacityRecoveryTests
         {
             expectedAttempts.Add("collision.rom");
             extractor.Extracted["changed.zip"].ShouldBe(1);
+        }
+        if (hasLooseCue)
+        {
+            expectedAttempts.Add("disc.cue");
+            outcomes["disc.cue"].Error.ShouldBe("Processed by ordinary ROM intake.");
         }
         _attempts.ShouldBe(expectedAttempts, ignoreOrder: true);
         if (newMatch)

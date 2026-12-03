@@ -33,7 +33,7 @@ public sealed record IngestRomCommand(
     bool TrackedOnly = false,
     UploadItemContext? UploadItem = null) : ICommand<RomIngestResult>
 {
-    /// <summary>Tracking already applied by a prior ordinary import of this unchanged loose source.</summary>
+    /// <summary>Tracking already applied by a prior ordinary import of this unchanged source member.</summary>
     public RetainedRomTrackingEvidence? PriorTracking { get; init; }
 }
 
