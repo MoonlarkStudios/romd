@@ -1691,6 +1691,46 @@ docker() {
             self.assertNotEqual(0, missing.returncode)
             self.assertEqual(b'', missing.stdout)
 
+    def test_backup_sets_and_archives_are_private_under_default_umask(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            data = work / 'data'
+            authority = work / 'ca'
+            data.mkdir()
+            authority.mkdir()
+            (data / 'identity').write_text('fixture identity')
+            (authority / 'ca.crt').write_text('fixture authority')
+            (authority / 'ca.key').write_text('fixture key')
+            postgres = work / 'postgres'
+            postgres.write_text("""#!/bin/sh
+case "$1" in
+    pg_dump) printf 'fixture database' ;;
+    psql)
+        case "$*" in
+            *server_version*) printf '18.7\\n' ;;
+            *) printf '1\\n' ;;
+        esac ;;
+    *) exit 1 ;;
+esac
+""")
+            postgres.chmod(0o700)
+            environment = {key: value for key, value in os.environ.items() if not key.startswith('ROMD_BACKUP_')}
+            environment.update(ROMD_BACKUP_MODE='local', ROMD_BACKUP_PG_EXEC=str(postgres),
+                               ROMD_BACKUP_DATA_DIR=str(data), ROMD_BACKUP_CA_DIR=str(authority))
+            existing = work / 'existing'
+            existing.mkdir()
+            existing.chmod(0o755)
+            for root, root_mode in ((work / 'new', 0o700), (existing, 0o755)):
+                with self.subTest(root=root.name):
+                    subprocess.run([ROOT / 'scripts/backup/backup.sh', root], env=environment,
+                                   check=True, capture_output=True, umask=0o022)
+                    self.assertEqual(root_mode, root.stat().st_mode & 0o777)
+                    backup, = root.iterdir()
+                    self.assertEqual(0o700, backup.stat().st_mode & 0o777)
+                    for name in ('romd.dump', 'data.tar', 'ca.tar', 'manifest.json'):
+                        self.assertEqual(0o600, (backup / name).stat().st_mode & 0o777, name)
+                    self.assertEqual(0, (backup / 'roles.sh').stat().st_mode & 0o077)
+
     def test_native_recipe_cache_identity_matches_sorted_listing_without_shasum(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)

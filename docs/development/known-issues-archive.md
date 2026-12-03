@@ -679,6 +679,27 @@ Agent guidance: keep container and pool ownership together. Do not use
 terminated connection. Other administrator shutdowns can produce the same SQL
 state; retain lifecycle and endpoint evidence before attributing a new failure.
 
+## Backup restore drill can retain a recurring-job lock
+
+Status: FIXED
+
+Command: `mise run test:integration`
+
+Root cause: A September 2026 run restored a Hangfire recurring-job lock and the
+new worker exited with `PostgreSqlDistributedLockException` for
+`hangfire:lock:recurring-job:dat-subscription-checks`. The failing assertion was
+`targetWorker.HasExited` in `BackupSetRestoreDrillTests`. This occurred while a
+Docker image build was running; whether load contributed is unconfirmed.
+
+Change: The restore list omits the data of `hangfire.lock` when recreating
+an empty destination. A PostgreSQL regression seeds a lock left by the source
+worker before capture and checks that the restored worker starts with its own
+locks. The unfiltered restore failed the regression.
+
+Agent guidance: Inspect the worker output before attributing another failure
+to schema changes. Verify that the destination was empty and all writers were
+stopped before restore. Leave locks held by running workers in place.
+
 ## Root `mise run test:integration` passed with connection strings CI never has
 
 Status: FIXED

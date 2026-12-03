@@ -388,28 +388,6 @@ than treating Docker's reclaimed-byte total as host capacity. Cache cleanup
 itself can fail with an I/O error until the VM has restarted; restart only
 with user approval, and never factory-reset or delete the VM disk.
 
-## Backup restore drill can retain a recurring-job lock
-
-Status: DEFERRED
-
-Command: `mise run test:integration`
-
-Root cause: A September 2026 run restored a Hangfire recurring-job lock and the
-new worker exited with `PostgreSqlDistributedLockException` for
-`hangfire:lock:recurring-job:dat-subscription-checks`. The failing assertion was
-`targetWorker.HasExited` in `BackupSetRestoreDrillTests`. This occurred while a
-Docker image build was running; whether load contributed is unconfirmed.
-
-Change: None to production or test behavior. An isolated rerun with
-`dotnet test tests/Romd.Hosting.IntegrationTests/Romd.Hosting.IntegrationTests.csproj --no-build --filter FullyQualifiedName~BackupSetRestoreDrillTests`
-passed (1 test).
-
-Agent guidance: Inspect the worker output before attributing this failure to
-schema changes. Report the failed broad run separately from an isolated pass.
-Do not clear production Hangfire locks or weaken readiness checks to make the
-drill pass. If it recurs, investigate source-worker shutdown and restored lock
-expiry as a separate backup/restore task.
-
 ## Rancher Desktop cache cleanup may need filesystem trim
 
 Status: MITIGATED

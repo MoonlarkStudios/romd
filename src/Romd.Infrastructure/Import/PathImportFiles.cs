@@ -41,7 +41,8 @@ internal static class PathImportFiles
 
     internal static ErrorOr<InspectedPathImport> Inspect(
         string dataDirectory, string sourcePath, bool move, IArchiveExtractorResolver archives, IPathValidator validator,
-        IFileSystem fileSystem, CancellationToken ct, bool deferOfflineSource = false, long workspaceBytes = 0)
+        IFileSystem fileSystem, CancellationToken ct, bool deferOfflineSource = false, long workspaceBytes = 0,
+        bool deferArchiveCopyCapacity = false)
     {
         var rootValidation = validator.ValidateImportRoot(sourcePath);
         if (rootValidation.IsError)
@@ -60,8 +61,9 @@ internal static class PathImportFiles
         }
         if (files.Any(file => file.RelativePath.Length > JobItem.MaxFileNameLength))
             return Error.Validation("Import.PathTooLong", "Upload relative paths must fit the 1000-character outcome journal.");
-        var preflight = CheckCapacity(dataDirectory, fileSystem, files.Count,
-            files.Where(file => CopiesIntoWorkspace(file, move, archives)).Sum(file => file.SizeBytes), workspaceBytes);
+        long reservedBytes = !move && deferArchiveCopyCapacity ? 0
+            : files.Where(file => CopiesIntoWorkspace(file, move, archives)).Sum(file => file.SizeBytes);
+        var preflight = CheckCapacity(dataDirectory, fileSystem, files.Count, reservedBytes, workspaceBytes);
         if (preflight.IsError)
             return preflight.Errors;
         return new InspectedPathImport(Path.GetFullPath(dataDirectory), sourcePath, rootValidation.Value, files.ToImmutableArray(),
@@ -133,10 +135,12 @@ internal static class PathImportFiles
     ///     recorded identities in every field, and, for a saved selection, the source still has the
     ///     selected size and mtime. Every other file, directory and link the plan does not keep is
     ///     removed, never followed, so unrecorded copies and an earlier attempt's extraction output
-    ///     are gone before any copy starts. Staging empties the partial-copy directory before this runs.
+    ///     are gone before any copy starts. A matching source-index candidate also releases its prior
+    ///     copy here. Staging rechecks the candidate's identity before reusing it.
     /// </summary>
     internal static async Task<PathImportCopyJournal> ResumeCopiesAsync(
-        InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, CancellationToken ct)
+        InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, CancellationToken ct,
+        IReadOnlyDictionary<string, UnchangedImportSource>? reuseCandidates)
     {
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
         var planned = plan.Files.Where(file => CopiesIntoWorkspace(file, move, archives))
@@ -157,6 +161,8 @@ internal static class PathImportFiles
                 else if (entry is DirectoryInfo child)
                     Prune(child, relative + "/");
                 else if (records.TryGetValue(relative, out var copy) && planned.TryGetValue(relative, out var file) &&
+                    (reuseCandidates?.GetValueOrDefault(file.AbsolutePath) is not { Match: { CdProof: null, CdRecovery: null } } candidate ||
+                        candidate.Identity != copy.Identity) &&
                     StillCopied(plan, file, copy, (FileInfo)entry))
                     kept.Add(copy);
                 else
@@ -212,18 +218,21 @@ internal static class PathImportFiles
     ///     the journal kept is reused without reading its source again once, after progress for that
     ///     file, the source's full identity is checked again; one whose source changed is copied anew.
     /// </summary>
-    internal static async Task<StagedEntries> PopulateAsync(
+    internal static async Task<ErrorOr<StagedEntries>> PopulateAsync(
         InspectedPathImport plan, Guid jobId, bool move, IArchiveExtractorResolver archives, IFileClassifier classifier,
         IPathValidator validator, IFileSystem fileSystem, TimeProvider clock, PathImportCopyJournal copies,
         Action<ImportCopyIssue> recordIssue, Func<SourceRootIdentity, SourceRootIdentity> measuredRoot, bool recordSourceIdentity, CancellationToken ct,
         Func<ImportFile, CancellationToken, Task>? beforeCopy = null, Action<string>? beforeSourceOpen = null,
         Action<string>? beforeCopyRecorded = null,
-        IReadOnlyDictionary<string, UnchangedImportSource>? skipped = null, bool deferLooseMatches = false)
+        IReadOnlyDictionary<string, UnchangedImportSource>? skipped = null, bool deferLooseMatches = false,
+        bool checkArchiveCopyCapacity = false)
     {
         string workDirectory = WorkspaceInputCopies.DirectoryFor(plan.DataDirectory, jobId);
         Directory.CreateDirectory(workDirectory);
         string partials = Directory.CreateDirectory(PathImportCopyJournal.PartialCopiesFor(workDirectory)).FullName;
         var copied = new List<ImportManifestEntry>(plan.Files.Length);
+        // Retained copies occupy space even when they come later in the source order.
+        long stagedArchiveBytes = copies.CompletedBytes;
         bool readsInPlace = plan.Files.Any(file => !CopiesIntoWorkspace(file, move, archives));
         SourceRootIdentity? root = readsInPlace ? MeasureRoot(plan, measuredRoot) : null;
         foreach (var file in plan.Files)
@@ -231,11 +240,11 @@ internal static class PathImportFiles
             ct.ThrowIfCancellationRequested();
             string workspacePath = ImportManifest.NormalizeRelativePath(file.RelativePath);
             string targetPath = Path.Combine(workDirectory, file.RelativePath);
+            var kept = copies.Find(workspacePath);
             var revalidation = validator.ValidateImportFile(file.AbsolutePath);
             if (revalidation.IsError)
             {
-                if (copies.Find(workspacePath) is not null)
-                    File.Delete(targetPath);
+                DiscardKeptCopy(targetPath, kept);
                 recordIssue(new(file.AbsolutePath, revalidation.FirstError.Description, clock.GetUtcNow()));
                 continue;
             }
@@ -245,8 +254,7 @@ internal static class PathImportFiles
             if (!deferLooseMatches && unchanged is { Match: { CdProof: null, CdRecovery: null } } &&
                 ReadCacheIdentity(file.AbsolutePath, clock) == unchanged.Identity)
             {
-                if (copies.Find(workspacePath) is not null)
-                    File.Delete(targetPath);
+                DiscardKeptCopy(targetPath, kept);
                 copied.Add(new ImportManifestEntry(
                     ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath)),
                     workspacePath, unchanged.Identity.SizeBytes, unchanged.Identity.LastWriteTimeUtc)
@@ -282,7 +290,7 @@ internal static class PathImportFiles
                 continue;
             }
             string sourcePath = ImportManifest.NormalizeRelativePath(Path.GetRelativePath(plan.AllowedRoot, file.AbsolutePath));
-            if (copies.Find(workspacePath) is { } kept)
+            if (kept is not null)
             {
                 // Time has passed since pruning checked the source. A copy of an older version is
                 // discarded and the file is copied, or refused, like one that was never copied.
@@ -292,7 +300,7 @@ internal static class PathImportFiles
                         recordSourceIdentity && kept.StableSourceIdentity && ReadCacheIdentity(file.AbsolutePath, clock) == kept.Identity));
                     continue;
                 }
-                File.Delete(targetPath);
+                DiscardKeptCopy(targetPath, kept);
             }
             // A fresh name outside the workspace never meets a planned file or folder.
             string partialPath = Path.Combine(partials, Guid.NewGuid().ToString("N"));
@@ -306,6 +314,17 @@ internal static class PathImportFiles
                     SourceFileIdentity.SupportsImportIndex(opened.SafeFileHandle, identity, observedAt);
                 if (plan.VerifyFileVersions && !MatchesVersion(identity, file))
                     throw new IOException("The source file changed after the folder was checked.");
+
+                if (checkArchiveCopyCapacity)
+                {
+                    // A cached fingerprint can become stale during staging. Charge the actual size
+                    // of the open source before creating a payload file. Existing copies count
+                    // toward proportional headroom and their bytes are already on disk.
+                    var fits = CheckCapacity(plan.DataDirectory, fileSystem, plan.Files.Length,
+                        checked(stagedArchiveBytes + identity.SizeBytes), stagedArchiveBytes);
+                    if (fits.IsError)
+                        return fits.Errors;
+                }
 
                 Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
                 FileSystemStream? partial = null;
@@ -325,6 +344,7 @@ internal static class PathImportFiles
                 beforeCopyRecorded?.Invoke(workspacePath);
                 await copies.RecordAsync(new(workspacePath, sourcePath, identity, destination, stableSourceIdentity), ct);
                 copied.Add(WorkspaceEntry(sourcePath, workspacePath, identity, stableSourceIdentity));
+                stagedArchiveBytes += identity.SizeBytes;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
@@ -347,7 +367,20 @@ internal static class PathImportFiles
                 recordIssue(new(file.AbsolutePath, $"Failed to copy into workspace: {ex.Message}", clock.GetUtcNow()));
             }
         }
+        // An attempt can retain every copy without reaching the check for a new payload.
+        if (checkArchiveCopyCapacity && CheckCapacity(plan.DataDirectory, fileSystem, plan.Files.Length,
+                stagedArchiveBytes, stagedArchiveBytes) is { IsError: true } capacity)
+            return capacity.Errors;
+
         return new StagedEntries(copied, root);
+
+        void DiscardKeptCopy(string targetPath, PathImportCopyJournal.CompletedCopy? kept)
+        {
+            if (kept is null)
+                return;
+            File.Delete(targetPath);
+            stagedArchiveBytes -= kept.Identity.SizeBytes;
+        }
     }
 
     private static ImportManifestEntry WorkspaceEntry(string sourcePath, string workspacePath, SourceFileIdentity identity,

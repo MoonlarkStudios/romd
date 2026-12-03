@@ -944,6 +944,159 @@ public sealed class PathImportStagingTests : IDisposable
     private static readonly ArchiveExtractorResolver Archives = new([new ZipArchiveExtractor()]);
 
     [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    public async Task Stage_CopyCapacity_ChargesOnlyArchivesThatNeedCopying(bool mixed, bool changeAfterProbe,
+        bool fallback)
+    {
+        string source = Path.Combine(SourceRoot, "cached.zip");
+        string fresh = Path.Combine(SourceRoot, "fresh.zip");
+        ImportEntryBudgetCheckTests.WriteZip(source, 1);
+        if (mixed)
+            ImportEntryBudgetCheckTests.WriteZip(fresh, 1);
+        var clock = new MutableClock(TimeProvider.System.GetUtcNow() + SourceFileIdentity.ImportIndexQuietWindow * 2);
+        if (PathImportFiles.ReadCacheIdentity(source, clock) is null)
+            return; // This filesystem does not provide stable fingerprints.
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+        var index = Substitute.For<IImportSourceIndex>();
+        index.FindUnchangedAsync(Arg.Any<IReadOnlyCollection<ImportSourceProbe>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<string, ImportSourceMatch>
+            {
+                [source] = new([new ImportSourceMember("cached.rom", 12)], true, Guid.NewGuid())
+            });
+        files.AvailableFreeSpace = ImportPreflight.MinimumHeadroomBytes + (mixed ? new FileInfo(fresh).Length : 0);
+        var staging = Staging(sourceIndex: index, clock: clock);
+
+        var staged = await staging.StageAsync(job, Workspace(job.Id), (path, _) =>
+        {
+            if (changeAfterProbe && path == "cached.zip")
+            {
+                string replacement = Path.Combine(DataRoot, "replacement.zip");
+                ImportEntryBudgetCheckTests.WriteZip(replacement, 2);
+                File.Move(replacement, source, overwrite: true);
+            }
+            return Task.CompletedTask;
+        }, default, useSourceIndex: true, deferLooseMatches: fallback);
+
+        if (changeAfterProbe || fallback)
+        {
+            staged.FirstError.Code.ShouldBe("Import.InsufficientSpace");
+            AssertEmptyWorkspace(job.Id);
+            TargetsWritten().ShouldBeEmpty();
+            return;
+        }
+
+        var manifest = staged.Value.Manifest.ShouldNotBeNull();
+        manifest.UnchangedEntries().ShouldHaveSingleItem().WorkspaceRelativePath.ShouldBe("cached.zip");
+        WorkspaceFiles(job.Id).ShouldBe(mixed ? ["fresh.zip"] : Array.Empty<string>());
+        TargetsWritten().Count.ShouldBe(mixed ? 1 : 0);
+        files.Streams.Clear();
+        files.AvailableFreeSpace = ImportPreflight.MinimumHeadroomBytes;
+        var resumed = await staging.StageAsync(job, Workspace(job.Id), NoProgress, default, useSourceIndex: true);
+        resumed.Value.Manifest.ShouldNotBeNull().UnchangedEntries().ShouldHaveSingleItem();
+        TargetsWritten().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Stage_FreshArchiveWithoutCopyCapacity_RefusesBeforeWritingAnyPayload()
+    {
+        ImportEntryBudgetCheckTests.WriteZip(Path.Combine(SourceRoot, "fresh.zip"), 1);
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+        var index = Substitute.For<IImportSourceIndex>();
+        index.FindUnchangedAsync(Arg.Any<IReadOnlyCollection<ImportSourceProbe>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<string, ImportSourceMatch>());
+        files.AvailableFreeSpace = ImportPreflight.MinimumHeadroomBytes;
+
+        var staged = await Staging(sourceIndex: index).StageAsync(job, Workspace(job.Id), NoProgress, default,
+            useSourceIndex: true);
+
+        staged.FirstError.Code.ShouldBe("Import.InsufficientSpace");
+        AssertEmptyWorkspace(job.Id);
+        TargetsWritten().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Stage_ResumedArchiveBelowHeadroom_RefusesWithoutWritingAnyPayload()
+    {
+        WriteArchive(Path.Combine(SourceRoot, "kept.zip"), Good);
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+        var index = Substitute.For<IImportSourceIndex>();
+        index.FindUnchangedAsync(Arg.Any<IReadOnlyCollection<ImportSourceProbe>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<string, ImportSourceMatch>());
+        var staging = Staging(sourceIndex: index);
+        (await staging.StageAsync(job, Workspace(job.Id), NoProgress, default, useSourceIndex: true)).IsError.ShouldBeFalse();
+        WorkspaceFiles(job.Id).ShouldBe(["kept.zip"]);
+        files.Streams.Clear();
+        files.AvailableFreeSpace = ImportPreflight.MinimumHeadroomBytes - 1;
+
+        var resumed = await staging.StageAsync(job, Workspace(job.Id), NoProgress, default, useSourceIndex: true);
+
+        resumed.FirstError.Code.ShouldBe("Import.InsufficientSpace");
+        AssertEmptyWorkspace(job.Id);
+        TargetsWritten().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stage_FreshCopyBeforeRetainedArchive_AccountsOnlyForArchivesKeptOnDisk(bool reuseRetainedArchive)
+    {
+        if (!TracksChanges)
+            return; // Without change time the journal cannot vouch for a retained copy.
+        string fresh = Path.Combine(SourceRoot, "fresh.zip");
+        WriteArchive(fresh, Good);
+        string retained = Path.Combine(Directory.CreateDirectory(Path.Combine(SourceRoot, "nested")).FullName, "kept.zip");
+        var (job, lease) = await AcceptedAsync(move: false);
+        await using var _ = lease;
+        string workspace = Workspace(job.Id);
+        string target = Path.Combine(Directory.CreateDirectory(Path.Combine(workspace, "nested")).FullName, "kept.zip");
+        // Staging only checks metadata for a retained copy. Sparse files exercise the proportional
+        // headroom calculation without writing gigabytes of payload.
+        foreach (string path in new[] { retained, target })
+        {
+            using var stream = File.Create(path);
+            stream.SetLength(ImportPreflight.MinimumHeadroomBytes * 20);
+        }
+        const string retainedPath = "nested/kept.zip";
+        using (await PathImportCopyJournal.StartAsync(workspace,
+            [new(retainedPath, "originals/" + retainedPath, SourceFileIdentity.Of(retained), SourceFileIdentity.Of(target))], default))
+        { }
+        var clock = new MutableClock(TimeProvider.System.GetUtcNow() + SourceFileIdentity.ImportIndexQuietWindow * 2);
+        var matches = new Dictionary<string, ImportSourceMatch>();
+        if (reuseRetainedArchive)
+        {
+            if (PathImportFiles.ReadCacheIdentity(retained, clock) is null)
+                return; // This filesystem does not provide stable fingerprints for reuse.
+            matches.Add(retained, new([new ImportSourceMember("cached.rom", 12)], true, Guid.NewGuid()));
+            files.BeforeTargetOpen = () => File.Exists(target).ShouldBeFalse();
+        }
+        var index = Substitute.For<IImportSourceIndex>();
+        index.FindUnchangedAsync(Arg.Any<IReadOnlyCollection<ImportSourceProbe>>(), Arg.Any<CancellationToken>()).Returns(matches);
+        files.AvailableFreeSpace = ImportPreflight.MinimumHeadroomBytes + new FileInfo(fresh).Length;
+        var staging = Staging(sourceIndex: index, clock: clock);
+
+        var staged = await staging.StageAsync(job, workspace, NoProgress, default, useSourceIndex: true);
+
+        if (reuseRetainedArchive)
+        {
+            staged.Value.Manifest.ShouldNotBeNull().UnchangedEntries().ShouldHaveSingleItem().WorkspaceRelativePath.ShouldBe(retainedPath);
+            WorkspaceFiles(job.Id).ShouldBe(["fresh.zip"]);
+            TargetsWritten().ShouldBe(["fresh.zip"]);
+        }
+        else
+        {
+            staged.FirstError.Code.ShouldBe("Import.InsufficientSpace");
+            AssertEmptyWorkspace(job.Id);
+            TargetsWritten().ShouldBeEmpty();
+        }
+    }
+
+    [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
     public async Task Stage_TrackedOnlyOrRescan_UsesTheLiveIngestPathEvenWhenAnIndexIsAvailable(bool trackedOnly, bool rescan)

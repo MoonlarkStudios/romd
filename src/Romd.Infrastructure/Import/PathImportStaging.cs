@@ -65,11 +65,13 @@ public sealed class PathImportStaging(
         PathImportCopyJournal.DeletePartialCopies(workspace);
         var selection = await serverImports.ReadSelectionAsync(job.Id, ct);
         bool deferOfflineSource = selection is null && !job.ImportMove;
+        bool mayReuseArchives = useSourceIndex && sourceIndex is not null && selection is null &&
+            !job.ImportMove && !job.TrackedOnly && !job.ImportRescan;
         // An earlier attempt's files are kept as copies or removed, so preflight counts their space as free.
         long workspaceBytes = PathImportFiles.WorkspaceBytes(workspace);
         var inspected = selection is null
             ? PathImportFiles.Inspect(dataDirectory, sourcePath, job.ImportMove, archives, validator, fileSystem, ct, deferOfflineSource,
-                workspaceBytes)
+                workspaceBytes, deferArchiveCopyCapacity: mayReuseArchives && !deferLooseMatches)
             : PathImportFiles.InspectSelection(dataDirectory, sourcePath, selection, validator, fileSystem, workspaceBytes);
         if (inspected.IsError)
         {
@@ -83,16 +85,26 @@ public sealed class PathImportStaging(
         var issues = ImmutableArray.CreateBuilder<JobError>();
         foreach (var skipped in plan.Facts.Skipped)
             issues.Add(new JobError(skipped.Path, skipped.Message, clock.GetUtcNow()));
-        using var copies = await PathImportFiles.ResumeCopiesAsync(plan, job.Id, job.ImportMove, archives, ct);
         ImportManifest? manifest;
         try
         {
-            var cached = useSourceIndex && !job.ImportMove && !job.TrackedOnly && !job.ImportRescan && selection is null
+            var cached = mayReuseArchives
                 ? await FindUnchangedAsync(job, plan, deferLooseMatches, ct) : null;
-            var staged = await PathImportFiles.PopulateAsync(plan, job.Id, job.ImportMove, archives, classifier, validator, fileSystem, clock,
+            using var copies = await PathImportFiles.ResumeCopiesAsync(plan, job.Id, job.ImportMove, archives, ct,
+                reuseCandidates: deferLooseMatches ? null : cached);
+            var populated = await PathImportFiles.PopulateAsync(plan, job.Id, job.ImportMove, archives, classifier, validator, fileSystem, clock,
                 copies, issue => issues.Add(new JobError(issue.Path, issue.Message, issue.OccurredAt)), MeasuredRoot,
                 recordSourceIdentity: selection is null && !job.ImportMove, ct,
-                (file, token) => onFile(file.RelativePath, token), BeforeSourceOpen, BeforeCopyRecorded, cached, deferLooseMatches);
+                (file, token) => onFile(file.RelativePath, token), BeforeSourceOpen, BeforeCopyRecorded, cached, deferLooseMatches,
+                checkArchiveCopyCapacity: mayReuseArchives);
+            if (populated.IsError)
+            {
+                copies.Dispose();
+                Reset(dataDirectory, job.Id, workspace);
+                return populated.Errors;
+            }
+
+            var staged = populated.Value;
             bool incomplete = staged.Entries.Count < plan.Files.Length;
             var sourceRoot = staged.Entries.Any(entry => entry.Kind == ImportManifestEntryKind.Source) ? staged.Root : null;
             // An incomplete import that reads in place still needs its source. Workspace copies can

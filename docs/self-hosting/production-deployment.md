@@ -478,7 +478,8 @@ scripts/backup/backup.sh /absolute/backup/destination
 `backup.sh` briefly stops the three ROMD hosts (keeping PostgreSQL running),
 captures the set with root-owned one-shot helpers to preserve file ownership,
 writes `manifest.json` with SHA-256 digests and schema versions, and restarts
-the hosts.
+the hosts. Each new backup set is created in a private directory owned by the
+account that ran the backup.
 
 ### Restore into an empty project
 
@@ -505,6 +506,8 @@ the hosts.
    ```
 
 `restore.sh` checks the target is empty and validates the manifest and roles.
+It restores Hangfire jobs and schedules while omitting transient lock records
+owned by processes from the source installation.
 After start, verify that the restored server has the expected instance ID,
 that you can sign in, and that a known library download matches its expected
 hash.
@@ -527,11 +530,20 @@ startup (`native-media` readiness check). There is no opt-out on server images.
 
   ```bash
   version="$(git describe --tags --exact-match)"
+  revision="$(git rev-parse HEAD)"
   for service in admin consumer worker player; do
     docker build --platform linux/arm64 --target "romd-$service" \
+      --build-arg "ROMD_RELEASE_TAG=$version" --build-arg "ROMD_SOURCE_REVISION=$revision" \
       --tag "romd-$service:$version" .
   done
   ```
+
+  After editing `images.env` in the extracted bundle, run Compose through
+  `scripts/deployment/compose.sh` so it uses the locally built images.
+  To pre-pull dependencies before a fresh install or upgrade, run
+  `scripts/deployment/compose.sh pull postgres`. For a fresh install, use
+  `scripts/deployment/compose.sh up -d --wait --wait-timeout 240` as the
+  Quick Start command. For an upgrade, follow the [worker-first procedure](#upgrade).
 
 - **CHD encode timeouts:** Default to `1200` s CPU/wall (`600` s for RVZ and
   inspection). Keep `Romd:Media:ChdEncodeCpuTimeoutSeconds` and
