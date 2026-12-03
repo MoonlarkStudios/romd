@@ -130,6 +130,40 @@ and requires each pushed manifest digest to equal its rehearsed digest. Only the
 registry location and `images.env` may differ. Retained rehearsal artifacts have
 `evidenceType: disposable-rehearsal`; they cannot qualify a published release.
 
+## Upgrade rehearsal
+
+After the packaged rehearsal, the same runner rehearses the
+[documented upgrade](../self-hosting/production-deployment.md#upgrade) from the
+pinned stable release to the same candidate images. The rehearsal, migration
+check and release notes share `scripts/release/upgrade-baseline.json`.
+`scripts/release/upgrade.py` performs these steps.
+
+1. Confirms the pinned tag names an immutable published stable release at the
+   pinned commit. It downloads the bundle and verifies its checksum and
+   provenance against that tag and commit before running any baseline code.
+2. Installs the baseline with its quick start. The browser qualification from the
+   release tag's source seeds it, so each release drives its own UI.
+3. Validates the candidate bundle and pulls its images. It backs up and stops the
+   baseline with the baseline's scripts. It then starts the candidate on the same
+   project and volumes, worker first.
+4. Requires the candidate's browser qualification to find the same server,
+   administrator, library and content behind the same generated certificate authority.
+5. Restores the pre-upgrade backup into the baseline release in a fresh project,
+   the documented way back.
+
+The rehearsal removes GitHub tokens and isolates GitHub CLI and Docker
+configuration before importing the baseline qualifier or running baseline
+scripts and containers. The browser's `persistedState` digests are a
+cross-release contract. A release computes them as the release it upgrades from
+does. `--baseline <tag>` audits another immutable published release. `receipt.json` has
+`evidenceType: disposable-upgrade-rehearsal` and cannot unlock publication.
+Publication requires the successful `main` CI run, which includes this drill.
+To reproduce after the packaged rehearsal, with the GitHub CLI authenticated:
+
+```bash
+python3 scripts/validation/run.py --id deployment.upgrade-rehearsal
+```
+
 ## Downloaded release
 
 The release workflow qualifies the exact bundle and checksum that the publisher

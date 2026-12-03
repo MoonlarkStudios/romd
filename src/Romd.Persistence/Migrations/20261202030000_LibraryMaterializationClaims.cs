@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore.Migrations;
-using Romd.Persistence.Libraries;
 
 namespace Romd.Persistence.Migrations;
 
@@ -152,7 +151,7 @@ public partial class LibraryMaterializationClaims : Migration
             $function$;
             """);
 
-        migrationBuilder.Sql(LibraryMaterializationPrivileges.ApplySql);
+        migrationBuilder.Sql(ShippedGrantsSql);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
@@ -164,4 +163,28 @@ public partial class LibraryMaterializationClaims : Migration
             """);
         migrationBuilder.DropColumn(name: "HasUnclaimedMaterializationUpdates", schema: "romd", table: "Libraries");
     }
+
+    // A frozen copy of the grants this migration applies. Worker startup applies the current
+    // LibraryMaterializationPrivileges policy after migrating, so that policy can change without this migration.
+    private const string ShippedGrantsSql = """
+        DO $library_materialization_grants$
+        DECLARE
+            functions CONSTANT text :=
+                'romd.mark_platform_library_materialization_changed(integer, boolean, bigint),
+                 romd.claim_library_materialization_revision(integer),
+                 romd.lock_platform_library_materialization_inputs(integer[])';
+            runtime text;
+        BEGIN
+            EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', functions);
+            FOR runtime IN SELECT rolname FROM pg_roles
+                WHERE rolname IN ('romd_admin', 'romd_worker', 'romd_consumer')
+            LOOP
+                EXECUTE format('REVOKE ALL ON FUNCTION %s FROM %I', functions, runtime);
+                IF runtime IN ('romd_admin', 'romd_worker') THEN
+                    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO %I', functions, runtime);
+                END IF;
+            END LOOP;
+        END
+        $library_materialization_grants$;
+        """;
 }

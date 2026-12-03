@@ -1,55 +1,52 @@
 # Run your own ROMD server
 
-ROMD runs on one Linux server with Docker Compose: PostgreSQL, a worker, the
-admin and consumer portals, and an isolated browser player. You manage the
-server, storage, HTTPS ingress and backups. People using your library need only
+ROMD runs on one Linux server with Docker Compose: PostgreSQL 18, one worker,
+the admin and consumer portals, and an isolated browser player. You manage the
+server, storage, HTTPS ingress, and backups. People using your library need only
 their account and a browser; Ottercade is an optional, experimental console app.
 
 ## Choose your starting point
 
 | What you are doing | Read this |
 | --- | --- |
-| Installing a released server | [Quick start](production-deployment.md#quick-start) |
-| Trying ROMD without a release | [Run from source](../development/getting-started.md) with Docker or rootless Podman |
+| Installing a packaged server | [Quick start](production-deployment.md#quick-start) |
+| Trying ROMD from source | [Development setup](../development/getting-started.md) (Docker or rootless Podman) |
 | Understanding settings and defaults | [Configuration reference](configuration.md) |
 | Adding your first games and people | [Your first library](../features/first-library.md) |
 | Upgrading an installation | [Upgrade procedure](production-deployment.md#upgrade) and that release's notes |
 | Protecting or recovering your server | [Backup and restore](production-deployment.md#backup-and-restore) |
-| Managing disc conversion or native-media recovery | [Media processing](media-processing.md) |
+| Managing disc conversion or recovery | [Media processing](media-processing.md) |
 
 ## Which release to install
 
-There is no stable release yet. The [releases page](https://github.com/MoonlarkStudios/romd/releases)
-lists qualified release candidates (`v0.1.0-rc.N`), marked as prereleases;
-install the newest one. Each is a complete, immutable release that passed
-packaged installation, browser playback, restart and backup/restore on
-**Linux amd64**, the only qualified platform. Its notes state what it supports
-and whether you can upgrade to it from an earlier candidate; until they say so,
-plan a fresh installation.
+For a new server, use the latest stable release from
+[GitHub Releases](https://github.com/MoonlarkStudios/romd/releases). Choose a
+prerelease to evaluate a release candidate. Published bundles are immutable
+and qualified for installation, browser playback, restart, and backup and
+restore on **Linux amd64 with Docker Compose**. For another architecture,
+see [source development](../development/getting-started.md).
 
-`v0.1.0-rc.8` can fail its first start on slow storage, reporting that
-`romd-worker` is unhealthy. Run the same start command again and it completes.
-Later candidates fix this.
-
-Source builds and passing development checks do not qualify a downloaded
-release. Native console builds remain experimental.
+For an existing server, check the target release's notes for the exact
+stable starting version qualified for an in-place upgrade. For other
+starting versions, use new database and data volumes and keep the old
+installation and its backups for recovery.
 
 ## Installation path
 
-1. Read the [prerequisites](production-deployment.md#prerequisites-and-configuration):
-   Docker/Compose and local storage.
-2. Obtain a versioned deployment bundle and verify its checksum. Keep the bundle
-   and its pinned image references together; follow [release artifacts](production-deployment.md#release-artifacts).
-3. Create `.env` as the [quick start](production-deployment.md#quick-start)
-   shows: the host name your devices use and the first administrator. The
-   [built-in ingress](production-deployment.md#built-in-ingress) serves ROMD over
-   HTTPS on your local network; overlays cover three host names, an existing
-   proxy and Cloudflare Tunnel.
-4. Follow [Fresh installation](production-deployment.md#fresh-installation),
-   including validation and verification through your actual ingress.
+1. Check the [prerequisites](production-deployment.md#prerequisites-and-configuration):
+   a Linux amd64 host with Docker and Compose v2.25+ on local ext4/btrfs storage.
+2. Download and checksum-verify a versioned deployment bundle following
+   [release artifacts](production-deployment.md#release-artifacts). Keep the
+   bundle files together.
+3. Configure `.env` as shown in the [quick start](production-deployment.md#quick-start)
+   (the hostname devices use and the first admin account). The
+   [built-in ingress](production-deployment.md#built-in-ingress) serves HTTPS on
+   your LAN; overlays cover custom domains, an existing reverse proxy, and
+   Cloudflare Tunnel.
+4. Run [Fresh installation](production-deployment.md#fresh-installation) and
+   verify sign-in and a small import through your actual ingress.
 5. Sign in to the admin portal and build [your first library](../features/first-library.md).
-6. Schedule backups in your infrastructure and rehearse the restore procedure.
+6. Schedule off-host backups and rehearse [restore](production-deployment.md#backup-and-restore).
 
-The production runbook owns the commands and operational requirements. The
-development stack has separate credentials, ports and storage; use its own
-[setup guide](../development/getting-started.md) when working from a checkout.
+The development stack uses separate credentials, ports, and storage; see
+[development setup](../development/getting-started.md) when running from a checkout.

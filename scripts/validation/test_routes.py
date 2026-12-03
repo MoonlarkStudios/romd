@@ -115,21 +115,24 @@ class RouteTests(unittest.TestCase):
     def test_required_ci_label_without_workflow_route_fails(self):
         self.assertTrue(any('no executable workflow route' in e for e in self.errors(workflow='run: echo skipped')))
 
-    def test_packaged_rehearsal_cannot_be_omitted_or_replaced_by_inventory(self):
-        for field, value in (('required_ci', False), ('groups', []), ('ci_job', 'other'),
-                             ('local', ['echo', 'passed']), ('ci', ['echo', 'passed'])):
-            registry = copy.deepcopy(self.registry)
-            next(c for c in registry['checks'] if c['id'] == 'deployment.packaged-rehearsal')[field] = value
-            self.assertTrue(any('deployment.packaged-rehearsal' in e for e in self.errors(registry)))
+    def test_runtime_rehearsals_cannot_be_omitted_or_replaced_by_inventory(self):
+        for check in ('deployment.packaged-rehearsal', 'deployment.upgrade-rehearsal'):
+            for field, value in (('required_ci', False), ('groups', []), ('ci_job', 'other'),
+                                 ('local', ['echo', 'passed']), ('ci', ['echo', 'passed'])):
+                with self.subTest(check=check, field=field):
+                    registry = copy.deepcopy(self.registry)
+                    next(c for c in registry['checks'] if c['id'] == check)[field] = value
+                    self.assertTrue(any(check in e for e in self.errors(registry)))
 
-    def test_packaged_rehearsal_accepts_only_its_exact_scope_condition(self):
+    def test_runtime_rehearsals_accept_only_their_exact_scope_condition(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
         condition = "${{ matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}"
         self.assertIn(condition, workflow)
-        self.assertFalse(any('deployment.packaged-rehearsal' in e for e in self.errors(workflow=workflow)))
-        for other in ('${{ false }}', "${{ needs.source-checks.outputs.chd == 'true' }}"):
-            errors = self.errors(workflow=workflow.replace(condition, other))
-            self.assertTrue(any('deployment.packaged-rehearsal: required CI' in e for e in errors))
+        for check in ('deployment.packaged-rehearsal', 'deployment.upgrade-rehearsal'):
+            self.assertFalse(any(check in e for e in self.errors(workflow=workflow)))
+            for other in ('${{ false }}', "${{ needs.source-checks.outputs.chd == 'true' }}"):
+                errors = self.errors(workflow=workflow.replace(condition, other))
+                self.assertTrue(any(f'{check}: required CI' in e for e in errors))
 
     def test_console_and_native_checks_accept_only_their_exact_scope_condition(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()

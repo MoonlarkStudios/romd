@@ -54,7 +54,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
             var service = new LibraryMaterializationService(libraries, new MaterializationDataProvider(worker),
                 CatalogProjectionTestFactory.Create(worker), new AdminRealtimeOutbox(worker, clock), work,
                 NullLogger<LibraryMaterializationService>.Instance, new MaterializationJobRepository(worker, clock), clock, work);
-            var executor = new MaterializationJobExecutor(service, libraries, NullLogger<MaterializationJobExecutor>.Instance);
+            var executor = new MaterializationJobExecutor(service, libraries, clock, NullLogger<MaterializationJobExecutor>.Instance);
             var execution = new JobContext(null, async token =>
             {
                 (await claims.TryUpdateClaimedAsync(claim.Job, claim.FenceToken, token)).ShouldBeTrue();

@@ -12,6 +12,24 @@ Entries tied exclusively to removed tools, schemas or workflows are pruned.
 Continuing operational rules belong in the owning guide rather than a historical
 incident narrative. The archive retains fixes relevant to the current toolchain.
 
+## Quick index
+
+### Open issues
+
+- [Whole Linux validation exhausted the shared Rancher VM](#whole-linux-validation-exhausted-the-shared-rancher-vm)
+
+### Troubleshoot by symptom
+
+| Symptom | Start here |
+| --- | --- |
+| The container engine is unreachable or out of space | [Rancher Lima fails to start](#docker-daemon-unreachable-rancher-desktop-lima-instance-broken), [guest disk errors](#rancher-desktop-guest-disk-io-errors-after-the-host-volume-filled-up), [space stays allocated after cleanup](#docker-cache-cleanup-does-not-immediately-reclaim-host-disk-space) |
+| mise or .NET selects the wrong tool or stalls | [Inherited PATH](#inherited-path-selects-the-system-sdk-inside-mise-child-processes), [MSBuild named pipes](#msbuild-named-pipe-permission-failure-in-the-sandbox), [.NET build without diagnostics](#restricted-net-builds-can-stall-without-diagnostics) |
+| A development or validation run fails on macOS | [Socket permissions](#development-socket-tests-require-local-socket-access), [resolved bind paths](#rancher-desktop-temporary-bind-mounts-need-the-resolved-host-path), [canonical temporary paths](#documentation-bundle-tests-require-canonical-temporary-paths-on-macos) |
+| A CHD run fails verification or stalls | [chdman hash errors](#chdman-verification-can-return-success-exit-status-after-hash-errors), [probe startup stall](#media-recipe-probe-can-stall-during-host-startup-in-the-macos-sandbox), [pool pressure watchdog](#chd-pool-pressure-watchdog-overlaps-unrelated-media-workloads) |
+| Playback or a mount fails | [Insecure browser origin](#browser-playback-sha-256-verification-on-insecure-lan-origins), [native WebDAV padded reads](#native-macos-webdav-eof-crossing-reads-can-return-padded-bytes), [FSKit readiness](#installed-macfuse-does-not-establish-fskit-readiness) |
+| Flutter analysis, tests, or launch fails | [SDK cache permissions](#console-flutter-sdk-cache-writes-under-sandbox), [Swift package state](#console-mise-run-analyze-flutter-ephemeral-swift-package-state), [CocoaPods bootstrap](#console-validation-can-block-on-the-macos-cocoapods-bootstrap) |
+| Hosted CI fails before or during execution | [Job never starts](#hosted-ci-rejected-before-job-startup), [integration timeout](#hosted-integration-job-cancelled-at-its-20-minute-budget), [archive scan coverage](#gitleaks-archive-decoder-failures-leave-incomplete-scanner-coverage) |
+
 ## Native macOS WebDAV EOF-crossing reads can return padded bytes
 
 Status: DEFERRED
@@ -1373,6 +1391,15 @@ env PATH="$romd_gate_path" mise run test
 Apply the same environment prefix to the integration/contracts/web gate or its
 wrapper. Do not change SDK pins, remove caches, skip checks, or treat a probe
 as a suite pass. Commit any intended documentation change before its final gate.
+
+If `mise run agents:lint` fails with `No module named 'tomllib'`, check which
+Python its task runs. On macOS the task used Python 3.9 despite the 3.13 pin.
+Using the filtered PATH from above with a non-login shell let lint recreate
+its parser environment with the pinned Python and pass all checks.
+
+```sh
+env PATH="$romd_gate_path" mise run --fresh-env --shell 'bash -c' agents:lint
+```
 
 ## TestServer normalizes typed request headers before dispatch
 

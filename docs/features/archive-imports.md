@@ -1,176 +1,117 @@
 # Archive uploads and path imports
 
-Uploads and path imports extract ZIP and single-volume 7z archives before file
-classification. Nested ZIP/7z combinations use the same extraction queue,
-job-wide quota, depth limit and worker-owned recovery journal. RAR and gzip are
-classified as archives but have no extractor: each surviving archive receives a
-visible failed file outcome, and the job completes with errors. They are never
-submitted to ROM ingestion. An archive with a supported extension but the wrong
-signature fails extraction instead.
+ROMD imports individual ROM files, ZIP and ZIP64 archives, and single-volume
+7z archives. It also extracts nested ZIP and 7z archives within the
+[extraction budgets](#extraction-budgets).
 
-## ZIP integrity and metadata limits
+## How to import
 
-The worker accepts single-volume ZIP and ZIP64 archives. Before the framework
-reader materializes entries, a fixed-buffer preflight checks the end records
-and walks the central directory. It caps the directory at **16 MiB**, its entry
-count at **50,000**, and each encoded member name at **4,000 bytes**; extracted
-relative paths still have the 1,000-character journal limit. The directory's
-actual records must match its declared count and extent. Contradictory ZIP64
-records, split archives, truncated metadata, and trailing data outside the final
-end-record comment are rejected. A later complete end-record candidate embedded
-in a comment is rejected too, so the framework cannot select an unchecked
-directory. One optional central-directory digital-signature record may consume
-the remaining bounded directory bytes; its contents do not establish authenticity.
+| Source | How to start | What happens to the originals |
+| --- | --- | --- |
+| Your device | Open **Dashboard → Import files** or the import action in **ROMs**. | The upload leaves them on your device. |
+| An existing library on the server | Follow [Copy from an existing library](../self-hosting/configuration.md#copy-from-an-existing-library) and submit a copy-mode import as a Manager. | They stay in place. |
+| A configured server drop folder | Open **Server folder → Import from server folder**, or let a scheduled check pick up the files. | ROMD removes each source after all of its files are stored. |
 
-Stored and Deflate members are copied through a 64 KiB buffer, with live byte
-quotas applied before writes. Every accepted member must match both its declared
-uncompressed length and CRC32. Excess decoded bytes are rejected before they are
-written; premature EOF and CRC mismatches fail extraction. CRC32 detects damaged
-members and does not provide cryptographic authentication. Single-member
-extraction uses a delete-on-dispose temporary file, with the same integrity
-checks, rather than buffering the whole member in memory.
+## Reviewing outcomes
 
-## 7z support and limits
+Open **Jobs → Upload → Import results** after an import finishes. You can search
+by relative filename, filter by outcome, and jump straight to **Catalog → Needs
+review** for matched titles (with **Back to import results** returning to your
+filtered view).
 
-The worker uses SharpCompress 0.50.4's managed 7z reader. Supported payload coders
-are Copy, LZMA and LZMA2, optionally in linear chains with Delta or the library's
-fixed-memory BCJ filters (x86, PPC, IA64, ARM, ARM Thumb, SPARC, ARM64, RISC-V).
-Solid payload entries are streamed in archive order through one reader: a solid
-folder is decoded once. Directories may be emitted first by that reader. Empty
-files and directories are created; anti-items are skipped. Extraction never
-creates links or restores archived attributes/timestamps; symbolic links and
-special file types are rejected. Hard-link creation is never used.
+- **Keep unmatched files:** Retains ROMs that do not match an installed DAT so
+  importing a matching DAT later can link them by checksum. If an unmatched ROM
+  was rejected, update your catalog and re-import it.
+- **Tracked titles only:** Records skipped untracked titles separately from
+  failed files.
 
-All output paths treat slash and backslash as separators. Absolute paths, drive
-letters, NUL and escapes from the output directory are rejected. Relative paths
-must fit the 1,000-character outcome-journal limit (including the workspace prefix
-when checked by the step). Duplicate names, normalized aliases, case collisions
-and file/directory conflicts fail with the existing archive-collision outcome.
-Case aliases in implicit parent directories are also rejected on every platform.
-Windows device names, trailing dots/spaces and non-portable filename characters
-are rejected for deterministic replay across filesystems.
+## Re-imports, deduplication, and move mode
 
-SharpCompress does **not** expose 7z coder properties through its public archive
-API, and its 7z decoder bypasses `ReaderOptions.Providers`. ROMD therefore checks
-the original header before opening the archive with the library:
+### Copy-mode re-imports and deduplication
 
-- Dictionaries are capped at **64 MiB in total per folder**, including encoded
-  header dictionaries. Properties are checked before decoder construction.
-- Raw, packed and decoded header buffers are capped at **16 MiB each**. Metadata
-  counts are capped at 50,000 and coder chains at eight coders.
-- Encoded headers must have one Copy/LZMA/LZMA2 coder. External metadata streams,
-  non-linear graphs (including BCJ2), PPMd, other coders, and missing payload CRCs
-  are rejected. PPMd rejection prevents any model allocation.
-- Encrypted payloads/headers, split names such as `.7z.001`, truncated inputs and
-  invalid header/payload CRCs fail with `InvalidDataException`. No passwords or
-  sibling volumes are opened.
+A copy-mode rerun can reuse unchanged files and complete archives when ROMD
+can verify their source identity and stored results. The receipt shows
+`UnchangedSource` and preserves existing tracking choices. A changed source
+or missing stored result goes through intake again.
 
-These bounds limit dictionaries and header parsing, not the entire worker's RSS
-or concurrent jobs' aggregate memory. Decoder probability tables, metadata objects
-and the 64 KiB copy buffer are additional bounded allocations. The guard is
-coupled to the pinned 7z format/library behavior; a dependency upgrade must retain
-its rejection tests. There is no separate CPU deadline for managed 7z decoding;
-cancellation is checked between bounded reads.
+To reprocess every source and refresh the deduplication index, pass
+`"rescan": true` to `POST /api/upload/from-path`. Loose CD CHDs need a prior
+import that recorded the retained CHD, BIN owners, and catalog binding. The job
+defers if that evidence is busy and goes through intake if it is stale.
 
-Declared sizes/counts feed expansion and budget preflight; the compressed size is
-the source archive's physical length, because solid 7z entries have no individual
-compressed size. Before the first archive is extracted, the worker checks the
-whole workspace against the job-wide entry budget (by default the 100,000-file
-import limit): staged files and folders, plus each archive's extraction folder
-and declared entries, must fit. A one-game ZIP therefore needs three entries, so
-a workspace that cannot fit fails permanently before any output is created.
-Path and server-folder imports run the same check when the request is accepted,
-before anything is copied. Staged files and folders plus one folder per archive
-is a lower bound that needs no archive reads, so a selection already over it is
-rejected with `Import.ExtractionBudgetInsufficient` immediately. A copy-mode
-path import counts only the archives it copies, because files read in place take
-no workspace entries; the source file-count limit still counts every file. Acceptance then
-reads declared entry counts on a background thread and waits at most five
-seconds for them, because opening an archive or reading its metadata on a
-network mount can block without observing cancellation. A proven overrun is
-rejected the same way. If the five seconds run out first, the import is accepted
-and the worker's check rejects it before extraction; the abandoned read finishes
-on its own and its result is discarded. Each host runs one such read at a time,
-so a request that finds one still running skips the read and keeps only the
-lower bound. The host logs a warning when a request stops waiting, and when
-a request skips because a read has run for a minute or more, which usually
-means the import source is not responding. It also logs how an abandoned read
-ends. Server-folder checks read counts for the likely selection before
-taking the folder's acceptance lock; under the lock they reuse only counts for
-unchanged files and never read an archive.
-Enforcement remains live: every created file/directory (including implicit
-parents) charges an entry, and each write chunk charges bytes before it reaches
-disk. An entry or byte budget overrun that still happens mid-job, such as from a
-nested archive, is a permanent failure because the journaled budget never grows
-on retry. Single-entry extraction returns a delete-on-dispose temporary file
-rather than buffering the member in memory. Neither extractor's single-entry API
-has a production caller or a quota parameter; production import uses the
-quota-enforcing whole-archive operation.
+### Recovery and move mode
 
-## Recovery and move mode
+- **Safe staging and retry:** Before extracting an archive, ROMD journals the
+  source, target directory, and remaining budget. On retry, it clears partial
+  output and replays into the same directory; original staged files are only
+  deleted after publication succeeds. Policy or corruption errors are permanent,
+  while recoverable I/O errors use bounded retries.
+- **Path-import staging:** Path imports still copy archives (and, in move mode,
+  source files) into the job workspace during the **Copying** phase after the
+  API returns. Interrupted copies resume file by file for unchanged originals;
+  see [path-import workspaces](../architecture/temporary-staging.md#path-import-workspaces).
+- **When move mode deletes originals:**
+  - **Drop folder:** Removes each source whose payloads are all stored—including
+    `.zip`/`.7z` archives once every extracted member is stored—even if another
+    file in the batch failed. Unmatched payloads and unsupported files stay in
+    the folder.
+  - **One-off API move (`"move": true`):** Requires the batch to succeed and
+    every source to store directly, so extracted archives are retained.
 
-Open **Jobs → Upload → Import results** to review a finished import. Search the
-relative filenames or filter the recorded outcomes. The receipt links to stored
-ROMs and catalog routing and retains the original outcome after a file or
-catalog changes. A failure before classification appears in the job errors.
-For managers and administrators, a matched game opens the exact title in
-**Catalog → Needs review**. Use **Back to import results** to return to the
-receipt with its outcome and filename filters.
+## Archive format and safety limits
 
-**Keep unmatched files** retains unmatched ROMs for review. Importing a matching
-DAT can link a retained file by checksum. For an unmatched ROM that was rejected,
-check the catalog and import the original file again. **Tracked titles only**
-shows skipped ROMs separately from failed files.
+Each `.rar` or `.gz` file that reaches extraction is reported as an
+unsupported archive in the job receipt. For ZIP or 7z failures, check the
+format constraints below before retrying.
 
-Re-running a copy-mode path import can reuse unchanged files and complete
-archives already stored by an earlier import. Their members appear as
-deduplicated with the reason `UnchangedSource`, and the worker leaves existing
-tracking choices in place. Changed inputs, missing stored ROMs, and files whose
-identity cannot be verified use the ordinary import path. Tracked-only imports
-always check the current tracked selection. Move and server-folder imports
-continue to process their source files.
+### ZIP integrity and metadata limits
 
-A loose CD CHD appears as one deduplicated source when its retained representation,
-all BIN owners, and exact catalog binding are still current. The worker checks
-that binding after processing DATs. An ambiguous match goes through ordinary
-intake to determine the outcome with the current catalog. A busy proof defers
-the import until the worker can check the binding. Earlier CD CHD imports
-need a successful import with this worker to establish that proof.
+- Accepts single-volume ZIP and ZIP64 archives (split archives, trailing data
+  after the end-record comment, and extra end-record candidates hidden inside
+  comments are rejected).
+- Central directory caps: **16 MiB** size, **50,000** entries, and **4,000 bytes**
+  per encoded member name (**1,000 characters** for journaled relative paths).
+  Declared entry counts and directory extents must match actual records.
+- Supports Stored and Deflate entries streamed in 64 KiB chunks (no full-file
+  memory buffering). Every member must match both its declared uncompressed size
+  and CRC32.
 
-A mixed import can re-extract an unchanged archive when another input can change
-catalog admission or its extraction path. Ordinary intake applies the job's
-tracking mode.
+### 7z support and limits
 
-Set `"rescan": true` in a `POST /api/upload/from-path` request to process every
-source in that copy-mode import. Verified successful outcomes can refresh the
-index for later imports. After a worker restart, a recovered outcome can refresh
-the index when the current attempt can verify its source. A rescan can track
-matching titles again when tracking is enabled for the import.
+ROMD validates 7z headers before opening the decoder.
 
-Before extraction mutates output, the journal records the retained source, chosen
-target and pre-attempt quota. A retry removes a partial target and replays the
-same archive into the same directory. Publication precedes staged-source deletion;
-depth and cumulative quotas survive replay. Policy/corruption failures are
-permanent; recoverable I/O failures use the existing bounded retry protocol.
+- **Supported coders:** Copy, LZMA, and LZMA2, optionally chained with Delta or
+  fixed-memory BCJ filters (x86, PPC, IA64, ARM, ARM Thumb, SPARC, ARM64,
+  RISC-V). Solid folders stream once in archive order.
+- **Rejected inputs:** Encrypted headers or payloads, split archives (`.7z.001`),
+  PPMd, non-linear graphs (`BCJ2`), external metadata streams, missing payload
+  CRCs, symbolic links, special files, and hard-link creation.
+- **Header and dictionary caps:** **64 MiB** total dictionary memory per
+  folder, **16 MiB** each for raw/packed/decoded header buffers, **50,000**
+  metadata entries, and **8** coders per chain. Note that these cap headers and
+  dictionaries, not total worker RSS across concurrent jobs; cancellation is
+  checked between bounded reads rather than by a separate CPU timer.
+- **Path portability rules:** Both `/` and `\` act as separators; absolute
+  paths, drive letters, path escapes, NUL bytes, duplicate/case-colliding paths
+  (including parent directories), Windows device names, trailing dots/spaces,
+  and non-portable characters are rejected. Empty files/directories are created
+  and anti-items are skipped; timestamps and attributes are not restored.
 
-Path imports stage a copy even in move mode. The worker makes that copy in the
-job's Copying phase, after the request has returned, and resumes it file by
-file if the attempt is interrupted. It keeps a finished copy only while the
-copy and its original are both unchanged, and copies the in-flight file, any changed original and
-anything else it cannot vouch for again, as
-[path-import workspaces](../architecture/temporary-staging.md#path-import-workspaces)
-describes. Cleanup checks that originals are
-unchanged and still inside the allowed source. For the configured drop folder,
-a completed import removes each source whose payloads are all stored. This
-includes ZIP and 7z files whose complete extraction and every extracted file's
-storage are recorded, even when another source in the batch had errors.
-Unmatched payloads and unsupported files leave their originals in the folder.
-A one-off move through the path-import API requires a successful batch and
-a direct storage outcome for each source, so it retains extracted archives.
+### Extraction budgets
 
-Synthetic fixtures, exact 7-Zip commands and header transformations are documented
-in [the fixture README](../../tests/Romd.Infrastructure.Tests/Fixtures/SevenZip/README.md).
-Backend qualification runs `mise run test` and `mise run test:integration` with
-the [configured development container engine](../development/getting-started.md).
-The existing process-kill probe qualifies ZIP; 7z has deterministic
-partial-output and persisted-upload replay coverage.
+| Default limit | What to do if extraction hits it |
+| --- | --- |
+| **100,000 workspace entries per job**, including staged files and extraction directories | Split the source across import jobs. Split an individual archive if it exceeds the format's own entry limit. |
+| **8 archive levels** and **200× expansion per archive** based on its declared expanded size | Flatten nested archives or repackage the input with less compression. |
+| **1 GiB kept free** on the workspace volume | Free space on that volume or submit a smaller import. Start a new job after freeing space so ROMD can calculate a new byte budget. |
+
+Path and server-folder imports check the entry budget at acceptance and
+spend up to 5 seconds reading declared archive entry counts. If that check
+times out, the job can still be accepted. The worker enforces the exact
+budget during extraction, and the journaled budget can only shrink on
+retry.
+
+For developers: synthetic 7z fixtures live in
+[the fixture README](../../tests/Romd.Infrastructure.Tests/Fixtures/SevenZip/README.md),
+and backend validation runs `mise run test` and `mise run test:integration`
+with a [configured container engine](../development/getting-started.md).
