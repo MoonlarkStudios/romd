@@ -157,6 +157,8 @@ scripts and containers. The browser's `persistedState` digests are a
 cross-release contract. A release computes them as the release it upgrades from
 does. `--baseline <tag>` audits another immutable published release. `receipt.json` has
 `evidenceType: disposable-upgrade-rehearsal` and cannot unlock publication.
+It records the verified bundle identities and sanitized deployment commands in
+the order they ran, including commands recorded before a failure.
 Publication requires the successful `main` CI run, which includes this drill.
 To reproduce after the packaged rehearsal, with the GitHub CLI authenticated:
 
