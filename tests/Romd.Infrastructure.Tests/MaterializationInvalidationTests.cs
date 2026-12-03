@@ -531,6 +531,7 @@ public sealed class MaterializationInvalidationTests
         var transaction = Substitute.For<ITransaction>();
 
         titleSourceAssignments.TryLockDatSourceAsync(21, Arg.Any<CancellationToken>()).Returns(true);
+        titleSourceAssignments.PinDatGameAsync(55, Arg.Any<CancellationToken>()).Returns(true);
         titleSourceAssignments.GetAssignmentContextAsync(55, Arg.Any<CancellationToken>())
             .Returns(new TitleSourceAssignmentContext(55, 10, 123, 21));
         unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(transaction);

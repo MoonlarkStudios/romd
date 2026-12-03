@@ -111,6 +111,11 @@ public sealed class MoveGameCommandHandler : ICommandHandler<MoveGameCommand, Mo
             if (!await _titleSourceAssignments.TryLockDatSourceAsync(assignmentContext.DatSourceId, ct))
                 return DatSourceLifecycleIntent.ReplacementBusy();
 
+            // Activation and retention can delete this version's game. Pin it before the title
+            // locks so a deletion already in flight can finish without waiting on this move's titles.
+            if (!await _titleSourceAssignments.PinDatGameAsync(command.DatGameId, ct))
+                return CatalogErrors.GameNotFound();
+
             // Both titles stay locked until commit, in ID order as merges lock them, so concurrent moves of
             // the same game serialize on its current title.
             if (await LockTitlesAsync(command, ct) is { } missing)

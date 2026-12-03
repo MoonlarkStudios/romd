@@ -1036,6 +1036,16 @@ public sealed class DatRepository : IDatRepository, ITitleSourceAssignmentStore
             .SingleOrDefaultAsync(cancellationToken);
     }
 
+    async Task<bool> ITitleSourceAssignmentStore.PinDatGameAsync(int datGameId, CancellationToken cancellationToken)
+    {
+        if (_context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Pinning a DAT game requires the caller's transaction.");
+
+        return await _context.Database.SqlQuery<bool>($"""
+                SELECT true AS "Value" FROM romd."DatGames" WHERE "Id" = {datGameId} FOR KEY SHARE
+                """).SingleOrDefaultAsync(cancellationToken);
+    }
+
     public async Task ClearAssignmentsAsync(IReadOnlyList<int> sourceEntryIds,
         CancellationToken cancellationToken = default)
     {

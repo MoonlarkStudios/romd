@@ -9,6 +9,7 @@ using Romd.Admin.Application.Catalog.Commands.SetSourceStatus;
 using Romd.Admin.Application.Catalog.Sources;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Source.Dat;
+using Romd.Admin.Application.Source.Dat.Commands.ActivateDatVersion;
 using Romd.Admin.Application.Source.Dat.Commands.ApplyDatSourceLifecycle;
 using Romd.Admin.Application.Source.Dat.Commands.AssignPlatform;
 using Romd.Admin.Application.Source.Dat.Commands.DeleteDat;
@@ -224,6 +225,88 @@ public sealed partial class AdminMutationOutboxAtomicityTests
                     throw new ArgumentOutOfRangeException(nameof(operation));
             }
         }
+    }
+
+    [Fact]
+    public async Task MoveGame_PausedAfterAssociationRecheck_ActivationWaitsAndKeepsTheNewAssignment()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var activateContext = database.Context;
+        await SeedCatalogMutationGraphAsync(activateContext, routed: true);
+        var now = DateTimeOffset.UtcNow;
+        await SeedFileAsync(activateContext, fileId: 51, createdAt: now);
+        await SeedVersionAsync(activateContext, datId: 8, fileId: 51, sourceId: 21, platformId: 10,
+            lifecycle: DatFileLifecycle.PendingActivation);
+        activateContext.DatGames.Add(new DatGameEntity
+        {
+            Id = 80,
+            DatFileId = 8,
+            SourceEntryId = 30,
+            Name = "Source Game",
+            CreatedAt = now
+        });
+        await activateContext.SaveChangesAsync();
+        activateContext.ChangeTracker.Clear();
+
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = limit.Token;
+        await using var moveContext = database.CreateReadContext();
+        int movePid = await moveContext.OpenBackendProcessIdAsync(ct);
+        int activationPid = await activateContext.OpenBackendProcessIdAsync(ct);
+        var checkedAssociation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var realReader = new TitleReadRepository(moveContext);
+        var titleReader = Substitute.For<ITitleReader>();
+        titleReader.GetSummaryAsync(101, ct).Returns(_ => realReader.GetSummaryAsync(101, ct));
+        titleReader.GetSummaryAsync(202, ct).Returns(async _ =>
+        {
+            checkedAssociation.TrySetResult();
+            await resume.Task.WaitAsync(ct);
+            return await realReader.GetSummaryAsync(202, ct);
+        });
+        var titles = new TitleRepository(moveContext);
+        var move = new MoveGameCommandHandler(
+                new ReferenceCatalogService(moveContext, TestReferenceBlobs.For(moveContext)), titles,
+                new TitleOrphanRepository(moveContext), titleReader, titles,
+                new DatRepository(moveContext, TimeProvider.System), new EfUnitOfWork(moveContext),
+                new LibraryRepository(moveContext),
+                new RebuildSuppressingCatalogProjection(CatalogProjectionTestFactory.Create(moveContext)),
+                NullLogger<MoveGameCommandHandler>.Instance, TimeProvider.System)
+            .HandleAsync(new MoveGameCommand(101, 40, 202, null), ct);
+
+        Task<ErrorOr<DatActivationResult>>? activation = null;
+        try
+        {
+            await Task.WhenAny(checkedAssociation.Task, move).WaitAsync(ct);
+            checkedAssociation.Task.IsCompletedSuccessfully.ShouldBeTrue();
+            activation = NewActivateHandler(database, database.UnitOfWork)
+                .HandleAsync(ActivateDatVersionCommand.Create(8, expectedActiveDatId: 7).Value, ct);
+            await using var observer = database.CreateReadContext();
+            bool blocked = false;
+            while (!blocked && !activation.IsCompleted)
+            {
+                blocked = await observer.Database.SqlQuery<bool>(
+                        $"SELECT {movePid} = ANY(pg_blocking_pids({activationPid})) AS \"Value\"")
+                    .SingleAsync(ct);
+                if (!blocked)
+                    await Task.Delay(10, ct);
+            }
+            blocked.ShouldBeTrue("activation must wait to delete the pinned game");
+        }
+        finally
+        {
+            resume.TrySetResult();
+            await Task.WhenAny(move);
+            if (activation is not null)
+                await Task.WhenAny(activation);
+        }
+
+        (await move).IsError.ShouldBeFalse();
+        (await activation!).IsError.ShouldBeFalse();
+        await using var read = database.CreateReadContext();
+        (await read.DatGames.AnyAsync(game => game.Id == 40, ct)).ShouldBeFalse();
+        var active = await new DatRepository(read, TimeProvider.System).GetAssignmentContextAsync(80, ct);
+        active.ShouldNotBeNull().TitleId.ShouldBe(202);
     }
 
     [Theory]

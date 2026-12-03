@@ -30,6 +30,7 @@ public sealed class MoveGameCommandHandlerTests
         _unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(_transaction);
         _catalogProjection.RebuildPlatformForRequestAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
         _titleSourceAssignments.TryLockDatSourceAsync(21, Arg.Any<CancellationToken>()).Returns(true);
+        _titleSourceAssignments.PinDatGameAsync(41, Arg.Any<CancellationToken>()).Returns(true);
         _titleLock.LockAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(true);
         _titleReader.GetSummaryAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(call => Summary(call.Arg<int>(), 7, "Existing title"));
@@ -250,6 +251,20 @@ public sealed class MoveGameCommandHandlerTests
             Arg.Any<IReadOnlyList<TitleSourceAssignment>>(), Arg.Any<CancellationToken>());
         await _titleSourceAssignments.DidNotReceive().ClearAssignmentsAsync(
             Arg.Any<IReadOnlyList<int>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task HandleAsync_GameDeletedBeforePin_ReturnsNotFoundWithoutLockingTitles()
+    {
+        _titleSourceAssignments.GetAssignmentContextAsync(41, Arg.Any<CancellationToken>())
+            .Returns(new TitleSourceAssignmentContext(41, 7, 101, 21));
+        _titleSourceAssignments.PinDatGameAsync(41, Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await CreateHandler().HandleAsync(new MoveGameCommand(101, 41, 202, null));
+
+        result.FirstError.Code.ShouldBe(CatalogErrors.GameNotFound().Code);
+        await _titleLock.DidNotReceive().LockAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await _transaction.DidNotReceive().CommitAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]

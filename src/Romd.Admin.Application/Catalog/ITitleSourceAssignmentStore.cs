@@ -12,6 +12,9 @@ public interface ITitleSourceAssignmentStore
     /// <summary>Tries to reserve a DAT source for the caller's assignment transaction.</summary>
     Task<bool> TryLockDatSourceAsync(int datSourceId, CancellationToken cancellationToken = default);
 
+    /// <summary>Prevents deletion of an existing DAT game through the caller's transaction.</summary>
+    Task<bool> PinDatGameAsync(int datGameId, CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<int>> GetSourceEntryIdsByTitleAsync(
         int titleId,
         CancellationToken cancellationToken = default);
