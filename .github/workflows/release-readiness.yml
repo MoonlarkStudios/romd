@@ -43,6 +43,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '24.22.0'
+      # The selected source revision can predate the workflow's runner setup script.
+      - name: Use the Ubuntu HTTPS archive for browser dependencies
+        shell: bash
+        run: git show "$GITHUB_WORKFLOW_SHA:scripts/ci/use_ubuntu_https_archive.sh" | bash
       - name: Install the locked rehearsal browser
         run: |
           npm ci --ignore-scripts --prefix scripts/release/browser

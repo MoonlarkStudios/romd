@@ -91,6 +91,9 @@ jobs:
         if: ${{ needs.preflight.outputs.mode == 'candidate' }}
         with:
           node-version: '24.22.0'
+      - name: Use the Ubuntu HTTPS archive for browser dependencies
+        if: ${{ needs.preflight.outputs.mode == 'candidate' }}
+        run: bash scripts/ci/use_ubuntu_https_archive.sh
       - name: Install the locked rehearsal browser
         if: ${{ needs.preflight.outputs.mode == 'candidate' }}
         run: |
@@ -182,6 +185,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '24.22.0'
+      - name: Use the Ubuntu HTTPS archive for browser dependencies
+        run: bash scripts/ci/use_ubuntu_https_archive.sh
       - name: Install the locked qualification browser on this runner
         run: |
           npm ci --ignore-scripts --prefix scripts/release/browser

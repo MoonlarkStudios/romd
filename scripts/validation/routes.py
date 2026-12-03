@@ -57,11 +57,13 @@ CI_ONLY_STEPS = {
         dict(command='.artifacts/ci-python/bin/python -B -m unittest discover -s scripts/validation', local='agents:check'),
     # Adjust the hosted Ubuntu image's mirror list before Playwright installs system libraries.
     ('agent-infrastructure', 'Use the Ubuntu HTTPS archive for browser dependencies'):
-        dict(command='if [ -f /etc/apt/apt-mirrors.txt ]; then', reason='hosted Ubuntu package mirror setup'),
+        dict(command='bash scripts/ci/use_ubuntu_https_archive.sh', reason='hosted Ubuntu package mirror setup'),
     # Provision the hosted runner; the browser test itself has a required local/CI registry route.
     ('agent-infrastructure', 'Install the locked qualification browser for release regressions'):
         dict(command='npm ci --ignore-scripts --prefix scripts/release/browser',
              reason='locked browser dependencies and native runner packages; local browser setup is documented in packaged-release-qualification'),
+    ('production-drills', 'Use the Ubuntu HTTPS archive for browser dependencies'):
+        dict(command='bash scripts/ci/use_ubuntu_https_archive.sh', reason='hosted Ubuntu package mirror setup'),
     ('production-drills', 'Install the locked packaged rehearsal browser'):
         dict(command='npm ci --ignore-scripts --prefix scripts/release/browser',
              reason='locked browser setup; the actual packaged rehearsal has a required local/CI registry route'),

@@ -114,13 +114,8 @@ jobs:
         run: .artifacts/ci-python/bin/python -B -m unittest discover -s scripts/agents -p 'test_*.py'
       - name: Test validation runner
         run: .artifacts/ci-python/bin/python -B -m unittest discover -s scripts/validation -p 'test_*.py'
-      # The hosted image tries the Azure HTTP mirror before Ubuntu's HTTPS archive.
-      # Use the HTTPS archive directly to avoid HTTP mirror retries.
       - name: Use the Ubuntu HTTPS archive for browser dependencies
-        run: |
-          if [ -f /etc/apt/apt-mirrors.txt ]; then
-            sudo sed -Ei 's@^http://azure\.archive\.ubuntu\.com/ubuntu([/[:space:]]|$)@https://archive.ubuntu.com/ubuntu\1@' /etc/apt/apt-mirrors.txt
-          fi
+        run: bash scripts/ci/use_ubuntu_https_archive.sh
       - name: Install the locked qualification browser for release regressions
         run: |
           npm ci --ignore-scripts --prefix scripts/release/browser
@@ -690,6 +685,9 @@ jobs:
         if: ${{ matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}
         with:
           node-version: '24.22.0'
+      - name: Use the Ubuntu HTTPS archive for browser dependencies
+        if: ${{ matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}
+        run: bash scripts/ci/use_ubuntu_https_archive.sh
       - name: Install the locked packaged rehearsal browser
         if: ${{ matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}
         run: |
