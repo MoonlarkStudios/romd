@@ -143,11 +143,11 @@ public sealed class PathImportAcceptanceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false, 64)]
+    [InlineData(false, 0)]
     [InlineData(true, 64 + 128)]
     public async Task Handle_InsufficientSpace_ReturnsErrorNamingCopiedBytesAndAvailableSpace(bool move, long copiedBytes)
     {
-        // Copy mode reads the ROM in place, so only the archive needs workspace space.
+        // The worker decides which archives need copying in normal copy mode.
         File.WriteAllBytes(Path.Combine(_sourceRoot, "game.rom"), new byte[128]);
         File.WriteAllBytes(Path.Combine(_sourceRoot, "game.zip"), new byte[64]);
         _driveInfo.AvailableFreeSpace.Returns(512);
@@ -160,6 +160,21 @@ public sealed class PathImportAcceptanceTests : IDisposable
         result.FirstError.Description.ShouldContain("512");
         result.FirstError.Description.ShouldContain((copiedBytes + ImportPreflight.MinimumHeadroomBytes).ToString("N0"));
         await _acceptance.DidNotReceiveWithAnyArgs().AddStagedAsync(default!, default);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Handle_OnlyWorkspaceHeadroomAvailable_AcceptsCopyModeAndRejectsRescan(bool rescan)
+    {
+        ImportEntryBudgetCheckTests.WriteZip(Path.Combine(_sourceRoot, "game.zip"), 1);
+        _driveInfo.AvailableFreeSpace.Returns(ImportPreflight.MinimumHeadroomBytes);
+
+        var result = await CreateCreator().HandleAsync(new(_sourceRoot, Rescan: rescan));
+
+        result.IsError.ShouldBe(rescan);
+        if (rescan)
+            result.FirstError.Code.ShouldBe("Import.InsufficientSpace");
     }
 
     [Theory]

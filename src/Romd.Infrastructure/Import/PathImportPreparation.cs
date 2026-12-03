@@ -13,9 +13,11 @@ public sealed class PathImportPreparation(
     IArchiveExtractorResolver archives)
     : IPathImportPreparation
 {
-    public async Task<ErrorOr<IPathImportPlan>> InspectAsync(string sourcePath, bool move, CancellationToken ct = default)
+    public async Task<ErrorOr<IPathImportPlan>> InspectAsync(string sourcePath, bool move, bool mayReuseArchives,
+        CancellationToken ct = default)
     {
-        var inspected = PathImportFiles.Inspect(options.DataDirectory, sourcePath, move, archives, validator, fileSystem, ct);
+        var inspected = PathImportFiles.Inspect(options.DataDirectory, sourcePath, move, archives, validator, fileSystem, ct,
+            deferArchiveCopyCapacity: mayReuseArchives);
         if (inspected.IsError)
             return inspected.Errors;
         // Like the worker, charge the workspace entry budget only for the files staging copies there.
