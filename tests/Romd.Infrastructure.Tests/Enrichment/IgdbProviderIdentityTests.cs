@@ -18,6 +18,26 @@ namespace Romd.Infrastructure.Tests.Enrichment;
 
 public sealed class IgdbProviderIdentityTests
 {
+    [Fact]
+    public async Task SearchAsync_ReadsExplicitGameTypeParentAndStatus()
+    {
+        using var rig = new Rig(_ => Raw("""
+            [{"id":42,"name":"Game","slug":"game","game_type":{"type":"Main Game"}},
+             {"id":43,"name":"Edition","slug":"edition","game_type":{"type":"Mod"},"parent_game":42,"game_status":{"status":"Cancelled"}}]
+            """));
+
+        var result = await rig.Adapter.SearchAsync("Game", default);
+
+        result.IsError.ShouldBeFalse();
+        result.Value.Items[0].GameType.ShouldBe("Main Game");
+        result.Value.Items[0].ParentGameId.ShouldBeNull();
+        result.Value.Items[1].GameType.ShouldBe("Mod");
+        result.Value.Items[1].ParentGameId.ShouldBe("42");
+        result.Value.Items[0].GameStatus.ShouldBeNull();
+        result.Value.Items[1].GameStatus.ShouldBe("Cancelled");
+        rig.Queries.Single().ShouldContain("game_type.type,parent_game,game_status.status");
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(20)]
@@ -39,6 +59,26 @@ public sealed class IgdbProviderIdentityTests
         rig.Queries[0].ShouldContain("offset 0;");
         if (count == 100)
             rig.Queries[1].ShouldContain("offset 100;");
+    }
+
+    [Fact]
+    public async Task SearchExactTitleAsync_AlternateName_UsesStructuredFieldsWithAnEscapedLiteral()
+    {
+        using var rig = new Rig(query =>
+        {
+            query.ShouldContain("""where name ~ "An \"alternate\" title" | alternative_names.name ~ "An \"alternate\" title";""");
+            query.ShouldNotContain("search ");
+            return Raw("""
+                [{"id":1,"name":"Game","slug":"game","alternative_names":[{"name":"An \"alternate\" title"}]}]
+                """);
+        });
+
+        var result = await rig.Adapter.SearchExactTitleAsync("An \"alternate\" title", default);
+
+        result.IsError.ShouldBeFalse();
+        result.Value.Completeness.ShouldBe(ProviderGameSearchCompleteness.Complete);
+        result.Value.Items.ShouldHaveSingleItem().Aliases.ShouldNotBeNull().ShouldBe(["An \"alternate\" title"]);
+        rig.Queries.Count.ShouldBe(1);
     }
 
     [Fact]
@@ -89,6 +129,9 @@ public sealed class IgdbProviderIdentityTests
     [InlineData("\"platforms\":[{\"name\":4}]")]
     [InlineData("\"alternative_names\":\"invalid\"")]
     [InlineData("\"alternative_names\":[{\"name\":\"\"}]")]
+    [InlineData("\"alternative_names\":[{\"name\":\" \\t\"}]")]
+    [InlineData("\"alternative_names\":[{\"name\":\"Edition\\tII\"}]")]
+    [InlineData("\"alternative_names\":[{\"name\":\"Edition\\u0000\"}]")]
     [InlineData("\"release_dates\":{}")]
     [InlineData("\"release_dates\":[null]")]
     [InlineData("\"release_dates\":[{\"y\":\"1994\"}]")]
@@ -180,6 +223,9 @@ public sealed class IgdbProviderIdentityTests
     [InlineData("   ", "query")]
     [InlineData("Game\nwhere id=1;", "query")]
     [InlineData("https://attacker.invalid/games/game", "input")]
+    [InlineData("https://www.igdb.com/games/game%2Fother", "input")]
+    [InlineData("https://www.igdb.com/games/game%252Fother", "input")]
+    [InlineData("https://www.igdb.com/games/game%3Fother", "input")]
     public async Task Identity_InvalidInput_FailsBeforeProviderTransport(string input, string mode)
     {
         using var rig = new Rig(_ => throw new InvalidOperationException("No provider transport expected."));
@@ -189,6 +235,55 @@ public sealed class IgdbProviderIdentityTests
 
         invalid.ShouldBeTrue();
         rig.Requests.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData("https://www.igdb.com/games/mega-microgame$")]
+    [InlineData("https://www.igdb.com/games/mega-microgame%24")]
+    public async Task ResolveAsync_PunctuationInGameSlug_RoundTripsProviderPage(string url)
+    {
+        using var rig = new Rig(query =>
+        {
+            query.ShouldContain("""where slug = "mega-microgame$";""");
+            return Raw("""[{"id":42,"name":"Mega Microgame$!","slug":"mega-microgame$"}]""");
+        });
+
+        var result = await rig.Adapter.ResolveAsync(url, default);
+
+        result.IsError.ShouldBeFalse();
+        result.Value.Id.ShouldBe("42");
+        result.Value.Url.ShouldBe("https://www.igdb.com/games/mega-microgame$");
+    }
+
+    [Fact]
+    public async Task SearchAsync_LayoutWhitespaceAroundAlias_PreservesTheWholePage()
+    {
+        using var rig = new Rig(_ => Raw("""
+            [{"id":42,"name":"Game","slug":"game"},
+             {"id":83,"name":"Game II","slug":"game-ii","alternative_names":[{"name":"Game Gaiden II\t"}]}]
+            """));
+
+        var result = await rig.Adapter.SearchAsync("Game", default);
+
+        result.IsError.ShouldBeFalse();
+        result.Value.Completeness.ShouldBe(ProviderGameSearchCompleteness.Complete);
+        result.Value.Items.Select(game => game.Id).ShouldBe(["42", "83"]);
+        result.Value.Items[1].Aliases.ShouldNotBeNull().ShouldBe(["Game Gaiden II"]);
+    }
+
+    [Fact]
+    public async Task SearchAsync_PunctuationInEditionSlugs_PreservesBothCandidates()
+    {
+        using var rig = new Rig(_ => Raw("""
+            [{"id":42,"name":"Mega Microgame$!","slug":"mega-microgame$","platforms":[{"name":"Game Boy Advance"}]},
+             {"id":83,"name":"Mega Microgame$!","slug":"mega-microgame$--2","platforms":[{"name":"Web browser"}]}]
+            """));
+
+        var result = await rig.Adapter.SearchAsync("Mega Microgame$!", default);
+
+        result.IsError.ShouldBeFalse();
+        result.Value.Completeness.ShouldBe(ProviderGameSearchCompleteness.Complete);
+        result.Value.Items.Select(game => game.Id).ShouldBe(["42", "83"]);
     }
 
     [Theory]

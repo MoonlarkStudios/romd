@@ -13,11 +13,8 @@ public static class ProvisionalProviderMatchPolicy
         if (ranked.Count == 0)
             return null;
         var lead = ranked[0];
-        var platforms = facts.Platforms.Select(ArtworkIdentityMatcher.Normalize).ToHashSet(StringComparer.Ordinal);
-        bool platformRelease = lead.Game.Releases?.Any(release => release is { Platform: not null, Year: >= 1900 and <= 2200 } &&
-            platforms.Contains(ArtworkIdentityMatcher.Normalize(release.Platform)) &&
-            (facts.Years.Count == 0 || facts.Years.Contains(release.Year.Value))) == true;
-        if (!platformRelease || !lead.Eligible || lead.Conflicts.Count != 0 || !ExactName(facts, lead.Game.Name))
+        if (!IgdbRetailMatchPolicy.HasDatedPlatformRelease(facts, lead.Game) ||
+            !lead.Eligible || lead.Conflicts.Count != 0 || !ExactName(facts, lead.Game.Name))
             return null;
         return ranked.Skip(1).Any(candidate => lead.Score - candidate.Score < MinimumScoreLead &&
             candidate.Conflicts.Count == 0) ? null : lead.Game.Id;

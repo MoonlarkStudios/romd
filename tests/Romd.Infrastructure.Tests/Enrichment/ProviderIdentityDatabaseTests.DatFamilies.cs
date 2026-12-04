@@ -24,9 +24,11 @@ public sealed partial class ProviderIdentityDatabaseTests
     private static readonly Sha1 FamilyRomSha1 = Sha1.FromBytes(HashBytes(Sha1.ByteLength, 50));
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task DiscoverAsync_RenamedClone_CanonicalProviderGameRequiresHashBackedFamilySearch(bool linked)
+    [InlineData(true, true, "AutoAccepted")]
+    [InlineData(true, false, "NeedsReview")]
+    [InlineData(false, true, "NoMatch")]
+    public async Task DiscoverAsync_RenamedClone_RequiresHashBackedFamilySearchAndPlatformYear(
+        bool linked, bool hasPlatformYear, string expectedState)
     {
         await using var db = _database.CreateContext();
         await Seed(db);
@@ -43,7 +45,8 @@ public sealed partial class ProviderIdentityDatabaseTests
         provider.Id.Returns("igdb");
         provider.Capabilities.Returns(["metadata"]);
         provider.GetAvailabilityAsync(Arg.Any<CancellationToken>()).Returns(new ProviderAvailability(true, true));
-        var game = new ProviderGame("42", "Original Release", "https://provider.test/game", Year: 1990, Platforms: ["Test"], Aliases: ["Game"]);
+        var game = new ProviderGame("42", "Original Release", "https://provider.test/game", Year: 1990,
+            Platforms: ["Test"], Aliases: ["Game"], Releases: hasPlatformYear ? [new(1990, "Test")] : []);
         var queries = new List<string>();
         provider.SearchAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call =>
         {
@@ -58,9 +61,9 @@ public sealed partial class ProviderIdentityDatabaseTests
         await identity.DiscoverAsync(1, null, default);
 
         queries.ShouldBe(linked ? ["GAME", "ORIGINAL RELEASE"] : ["GAME"]);
-        (await store.ReadTrustedAsync(1, "igdb", default)).ShouldBe(linked ? "42" : null);
+        (await store.ReadTrustedAsync(1, "igdb", default)).ShouldBe(expectedState == "AutoAccepted" ? "42" : null);
         var snapshot = (await store.ReadAsync(1, default)).ShouldNotBeNull();
-        snapshot.Links.ShouldHaveSingleItem().Decision.ShouldNotBeNull().State.ShouldBe(linked ? "AutoAccepted" : "NoMatch");
+        snapshot.Links.ShouldHaveSingleItem().Decision.ShouldNotBeNull().State.ShouldBe(expectedState);
     }
 
     [Fact]

@@ -55,10 +55,18 @@ failure is different from a completed search that found no suitable image.
 
 ## Review identities and omissions
 
-Check the game, edition, system and year before accepting a match. Limited or
-ambiguous suggestions need review; search again or use an exact provider game ID
-or URL. A ranking score is not a probability that the match is correct.
-A verified provider bridge can establish a SteamGridDB identity automatically.
+Check the game, edition, system and year before accepting a match. You can
+refine your search or use an exact provider game ID or URL. A ranking score is
+not a probability that the match is correct. ROMD can automatically accept a
+verified SteamGridDB bridge or an autocomplete result that matches the trusted
+IGDB title. The catalog and hash-verified retail DAT titles must agree with
+that IGDB title or one of its explicit aliases. Autocomplete also requires a
+matching IGDB release year on the title's system or one of its
+ROMD catalog aliases. When several results share the verified retail title,
+ROMD can accept the original release if IGDB uniquely identifies each
+competing date as a separate game on another system. Undated or ambiguous
+results stay in review. Super Famicom can corroborate an SNES match. Wii,
+Wii U, and 3DS Virtual Console dates apply to their respective systems.
 An edition-preserving name, an unambiguous active DAT hash match, and a
 corroborating IGDB release year on the title's platform can support a
 provisional SteamGridDB match. ROMD can fill missing artwork from that match
@@ -70,9 +78,10 @@ A change in the supporting evidence also withdraws provisional contributions.
 An exact IGDB name and platform release can fill metadata gaps provisionally
 when an active DAT hash match identifies one release family. The title details,
 catalog filters, and rating summaries check that the association is still
-current. Existing published fields and ratings have priority. Library access
-rules use published metadata. Confirm the game to promote its metadata and
-recompute affected library rules.
+current. The match review explains what prevented automatic confirmation.
+Existing published fields and ratings have priority. Library access rules
+use published metadata. Confirm the game to promote its metadata and recompute
+affected library rules.
 
 Open **Review match** to compare the local title with the proposed game and
 inspect its evidence, fields, and retained provisional artwork. Use **Find a

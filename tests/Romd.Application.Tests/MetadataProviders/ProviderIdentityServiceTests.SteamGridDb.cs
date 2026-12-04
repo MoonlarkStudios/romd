@@ -11,9 +11,32 @@ namespace Romd.Application.Tests.MetadataProviders;
 public sealed partial class ProviderIdentityServiceTests
 {
     [Theory]
+    [InlineData(true, 2004, true)]
+    [InlineData(false, 2004, false)]
+    [InlineData(true, 2026, false)]
+    public async Task DiscoverAsync_ArtworkUsesVerifiedRetailSpellingAndLocalReleaseYear(bool witnessed, int year, bool accepts)
+    {
+        const string title = "Serie - Blue Version";
+        var game = new ProviderGame("42", "Série Blue Version", "https://example.test/42", Year: 2004,
+            Platforms: ["GBA"], Releases: [new(2004, "GBA")], Aliases: ["Serie Blue", "Série Blue"]);
+        var source = new ProviderIdentityLink("igdb", game.Id, false, false, true, Guid.NewGuid(), "fingerprint", _clock.GetUtcNow(),
+            new ProviderIdentityDecision("AutoAccepted", "Retail proof", "catalog", "fingerprint", []) { VerifiedRetailSpelling = witnessed })
+        { TrustedGame = game };
+        var artwork = new ProviderGame("99", game.Name, "https://example.test/99", Year: year);
+        var service = Create(title, [], _ => new[] { artwork }, [source], providerId: "steamgriddb",
+            completeness: ProviderGameSearchCompleteness.ProviderLimited, years: [], platforms: ["GBA"],
+            datFamily: new([title], false) { MatchedRetailTitles = [title] });
+        _adapter.IdentityScope.Returns(ProviderIdentityScope.CrossPlatformArtwork);
+
+        await service.DiscoverAsync(1, null, default);
+
+        _accepted.ShouldBe(accepts ? artwork : null);
+    }
+
+    [Theory]
     [InlineData(ProviderGameSearchCompleteness.Complete, "AutoAccepted", null)]
     [InlineData(ProviderGameSearchCompleteness.ProviderLimited, "NeedsReview", "35571")]
-    public async Task DiscoverAsync_SonicWithTrustedIgdbGenesisRelease_Ranks1991AndRequiresExhaustiveSearchForTrust(
+    public async Task DiscoverAsync_SonicWithTrustedIgdbGenesisRelease_Ranks1991AcrossSameTitleResults(
         ProviderGameSearchCompleteness completeness, string state, string? provisionalGameId)
     {
         var igdb = SonicIgdb();
@@ -41,6 +64,390 @@ public sealed partial class ProviderIdentityServiceTests
         decision.LocalEvidence.ShouldNotBeNull().Years.ShouldBeEmpty();
         decision.Dependencies.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(new("igdb", "3192", igdb.Revision));
         _accepted.ShouldBe(provisionalGameId is null ? original : null);
+    }
+
+    [Theory]
+    [InlineData("exact retail title", true)]
+    [InlineData("unrelated result", true)]
+    [InlineData("Mega Drive catalog alias", true)]
+    [InlineData("same year alternative", false)]
+    [InlineData("undated alternative", false)]
+    [InlineData("different year alternative", false)]
+    [InlineData("trusted alternate title", false)]
+    [InlineData("undated match", false)]
+    [InlineData("different IGDB title", false)]
+    [InlineData("IGDB release on another system", false)]
+    [InlineData("no retail evidence", false)]
+    [InlineData("different matched retail title", false)]
+    [InlineData("conflicting catalog year", false)]
+    [InlineData("query budget exceeded", false)]
+    public async Task DiscoverAsync_SteamGridDbAutocomplete_RequiresExactCorroborationAndNoPlausibleRival(string scenario,
+        bool autoAccepted)
+    {
+        const string title = "Sonic the Hedgehog";
+        const string alternateTitle = "Sonic Regional Title";
+        var game = SonicGame("35571", scenario == "undated match" ? null : 1991);
+        ProviderGame[] games = scenario switch
+        {
+            "unrelated result" => [game, SonicGame("3", 1991) with { Name = "Sonic the Hedgehog 2" }],
+            "same year alternative" => [game, SonicGame("3", 1991)],
+            "undated alternative" => [game, SonicGame("3", null)],
+            "different year alternative" => [game, SonicGame("3", 2006)],
+            "trusted alternate title" => [game, SonicGame("3", 1991) with { Name = alternateTitle }],
+            _ => [game]
+        };
+        var igdb = SonicIgdb();
+        var sourceGame = igdb.TrustedGame.ShouldNotBeNull();
+        var source = scenario switch
+        {
+            "different IGDB title" => igdb with { TrustedGame = sourceGame with { Name = "Sonic the Hedgehog Classic" } },
+            "trusted alternate title" => igdb with { TrustedGame = sourceGame with { Aliases = [alternateTitle] } },
+            "Mega Drive catalog alias" => igdb with { TrustedGame = sourceGame with { Releases = [new(1991, "Mega Drive")] } },
+            "IGDB release on another system" => igdb with { TrustedGame = sourceGame with { Releases = [new(1991, "Arcade")] } },
+            _ => igdb
+        };
+        var datFamily = new DatFamilySearchEvidence(scenario == "query budget exceeded"
+            ? [title, "Alias A", "Alias B", "Alias C", "Alias D", "Alias E", "Alias F"] : [title], false)
+        {
+            MatchedRetailTitles = scenario switch
+            {
+                "no retail evidence" => [],
+                "different matched retail title" => [title, "Sonic the Hedgehog 2"],
+                _ => [title]
+            }
+        };
+        var service = CreateSonicSteamGridDb(games, [source], completeness: ProviderGameSearchCompleteness.ProviderLimited,
+            datFamily: datFamily, years: scenario == "conflicting catalog year" ? [2006] : [],
+            artworkPlatformAliases: scenario == "Mega Drive catalog alias" ? [new(42, "Mega Drive")] : []);
+
+        await service.DiscoverAsync(1, null, default);
+
+        var decision = _decision.ShouldNotBeNull();
+        decision.State.ShouldBe(autoAccepted ? "AutoAccepted" : "NeedsReview");
+        _accepted.ShouldBe(autoAccepted ? game : null);
+        if (autoAccepted)
+        {
+            decision.ProvisionalGameId.ShouldBeNull();
+            decision.Dependencies.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(new("igdb", "3192", igdb.Revision));
+            decision.Explanation.ShouldContain("hash-verified retail DAT title");
+        }
+    }
+
+    [Theory]
+    [InlineData("Sonic the Hedgehog", 1991, null, false)]
+    [InlineData("Sonic the Hedgehog", 1988, 1991, false)]
+    [InlineData("Sonic the Hedgehog", null, null, false)]
+    [InlineData("Sonic the Hedgehog", 2006, null, true)]
+    [InlineData("Sonic the Hedgehog 2", 1991, null, true)]
+    public async Task DiscoverAsync_SingleArtworkResult_RespectsKnownIgdbEditions(
+        string rivalTitle, int? rivalYear, int? portYear, bool accepted)
+    {
+        const string title = "Sonic the Hedgehog";
+        var igdb = SonicIgdb();
+        var rival = new ProviderGame("99", "Regional title", "https://provider.test/game", Year: rivalYear,
+            Platforms: ["Other system"], Aliases: [rivalTitle], Releases: [new(portYear, "Other system")]);
+        var previous = new ProviderIdentityDecision("AutoAccepted", "Dated Genesis game", "local DAT", "fingerprint",
+            [new(rival, 100, false, [], ["Different system."])]);
+        var game = SonicGame("42", 1991);
+        var service = CreateSonicSteamGridDb([game], [igdb with { Decision = previous }],
+            completeness: ProviderGameSearchCompleteness.ProviderLimited,
+            datFamily: new([title], false) { MatchedRetailTitles = [title] });
+
+        await service.DiscoverAsync(1, null, default);
+
+        var decision = _decision.ShouldNotBeNull();
+        decision.State.ShouldBe(accepted ? "AutoAccepted" : "NeedsReview");
+        _accepted.ShouldBe(accepted ? game : null);
+        if (!accepted)
+        {
+            decision.Explanation.ShouldContain("Another IGDB game");
+            decision.ProvisionalGameId.ShouldBe(game.Id);
+        }
+    }
+
+    [Theory]
+    [InlineData("cancelled", true, true)]
+    [InlineData("mod of original", true, true)]
+    [InlineData("regular port", true, false)]
+    [InlineData("unrelated mod", true, false)]
+    [InlineData("lookup failed", true, false)]
+    [InlineData("wrong ID", true, false)]
+    [InlineData("changed status", true, false)]
+    [InlineData("changed date", true, false)]
+    [InlineData("missing date", false, false)]
+    [InlineData("overlapping date", false, false)]
+    [InlineData("missing platform release", false, false)]
+    [InlineData("local platform alias", false, false)]
+    [InlineData("second rival", false, false)]
+    public async Task DiscoverAsync_LaterArtworkEdition_RequiresVerifiedRivalOnOtherSystems(
+        string scenario, bool resolves, bool accepts)
+    {
+        const string title = "Sonic the Hedgehog";
+        var igdb = SonicIgdb();
+        var artwork = SonicGame("42", 1991);
+        var rival = new ProviderGame("99", title, "https://provider.test/game",
+            Platforms: ["Other system"], Releases: [new(1995, "Other system")]);
+        rival = scenario switch
+        {
+            "missing date" => rival with { Releases = [new(1995, "Other system"), new(null, "Other system")] },
+            "overlapping date" => rival with { Releases = [new(1991, "Other system")] },
+            "missing platform release" => rival with { Platforms = ["Other system", "Another system"] },
+            "changed status" => rival with { GameStatus = "Released" },
+            _ => rival
+        };
+        var current = scenario switch
+        {
+            "mod of original" => rival with { GameType = "Mod", ParentGameId = igdb.GameId },
+            "unrelated mod" => rival with { GameType = "Mod", ParentGameId = "1234" },
+            "regular port" => rival with { GameType = "Port" },
+            "wrong ID" => rival with { GameStatus = "Cancelled", Id = "100" },
+            "changed date" => rival with { GameStatus = "Cancelled", Releases = [new(1996, "Other system")] },
+            _ => rival with { GameStatus = "Cancelled" }
+        };
+        var candidates = new List<ProviderIdentityCandidate> { new(rival, 100, false, [], []) };
+        if (scenario == "second rival")
+            candidates.Add(new(rival with { Id = "101" }, 100, false, [], []));
+        var previous = new ProviderIdentityDecision("AutoAccepted", "Dated Genesis game", "local DAT", "fingerprint", candidates);
+        var resolver = Substitute.For<IProviderIdentityAdapter>();
+        resolver.Id.Returns("igdb");
+        resolver.Capabilities.Returns(["metadata"]);
+        resolver.GetAvailabilityAsync(Arg.Any<CancellationToken>()).Returns(new ProviderAvailability(true, true));
+        ErrorOr<ProviderGame> resolved = scenario == "lookup failed" ? ProviderMatchErrors.Unavailable : current;
+        resolver.ResolveAsync("99", Arg.Any<CancellationToken>()).Returns(resolved);
+        var service = Create(title, [], _ => new[] { artwork }, [igdb with { Decision = previous }],
+            completeness: ProviderGameSearchCompleteness.ProviderLimited, datFamily: new([title], false) { MatchedRetailTitles = [title] },
+            providerId: "steamgriddb", years: [], platforms: ["Genesis"],
+            artworkPlatformAliases: scenario == "local platform alias" ? [new(2, "Other system")] : [], otherAdapter: resolver);
+        _adapter.IdentityScope.Returns(ProviderIdentityScope.CrossPlatformArtwork);
+
+        await service.DiscoverAsync(1, null, default);
+
+        await resolver.Received(resolves ? 1 : 0).ResolveAsync("99", Arg.Any<CancellationToken>());
+        var decision = _decision.ShouldNotBeNull();
+        decision.State.ShouldBe(accepts ? "AutoAccepted" : "NeedsReview");
+        _accepted.ShouldBe(accepts ? artwork : null);
+        if (accepts)
+        {
+            decision.Explanation.ShouldContain(scenario == "cancelled" ? "cancelled project" : "mod of IGDB game 3192");
+            decision.Dependencies.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(new("igdb", "3192", igdb.Revision));
+        }
+    }
+
+    [Theory]
+    [InlineData("provider limited", true)]
+    [InlineData("complete", true)]
+    [InlineData("budget limited", false)]
+    [InlineData("untrusted IGDB", false)]
+    [InlineData("missing IGDB alias", false)]
+    [InlineData("unverified DAT release", false)]
+    [InlineData("different DAT release title", false)]
+    [InlineData("conflicting edition", false)]
+    [InlineData("undated artwork", false)]
+    [InlineData("wrong artwork year", false)]
+    [InlineData("other system release", false)]
+    [InlineData("local title rival", false)]
+    [InlineData("different year rival", false)]
+    [InlineData("undated rival", false)]
+    [InlineData("alternate alias rival", false)]
+    public async Task DiscoverAsync_SteamGridDbTrustedPrimaryTitle_RequiresRetailAliasAndUniqueDatedRelease(
+        string scenario, bool autoAccepted)
+    {
+        const string title = "Local Game";
+        const string providerTitle = "Studio's Local Game";
+        const string otherAlias = "Regional Game";
+        var game = new ProviderGame("42", scenario == "conflicting edition" ? providerTitle + " Remastered" : providerTitle,
+            "https://provider.test/art", Year: scenario switch { "undated artwork" => null, "wrong artwork year" => 1994, _ => 1993 });
+        var igdb = new ProviderIdentityLink("igdb", "1", false, false, scenario != "untrusted IGDB", Guid.NewGuid(), null, null, null)
+        {
+            TrustedGame = new("1", game.Name, "https://provider.test/igdb", Year: 1993,
+                Aliases: scenario == "missing IGDB alias" ? [otherAlias] : [title, otherAlias],
+                Releases: [new(1993, scenario == "other system release" ? "SNES" : "Genesis"), new(1994, "SNES")])
+        };
+        ProviderGame[] results = scenario switch
+        {
+            "local title rival" => [game, game with { Id = "43", Name = title }],
+            "different year rival" => [game, game with { Id = "43", Year = 2019 }],
+            "undated rival" => [game, game with { Id = "43", Year = null }],
+            "alternate alias rival" => [game, game with { Id = "43", Name = otherAlias, Year = 2019 }],
+            _ => [game]
+        };
+        var family = new DatFamilySearchEvidence(["Local Game (USA)"], false)
+        {
+            MatchedRetailTitles = scenario switch
+            {
+                "unverified DAT release" => [],
+                "different DAT release title" => [title, otherAlias],
+                _ => [title]
+            }
+        };
+        var completeness = scenario switch
+        {
+            "complete" => ProviderGameSearchCompleteness.Complete,
+            "budget limited" => ProviderGameSearchCompleteness.BudgetLimited,
+            _ => ProviderGameSearchCompleteness.ProviderLimited
+        };
+        var service = Create(title, [], _ => results, [igdb], completeness: completeness,
+            datFamily: family, providerId: "steamgriddb", years: [], platforms: ["Genesis"]);
+        _adapter.IdentityScope.Returns(ProviderIdentityScope.CrossPlatformArtwork);
+
+        await service.DiscoverAsync(1, null, default);
+
+        var decision = _decision.ShouldNotBeNull();
+        decision.State.ShouldBe(autoAccepted ? "AutoAccepted" : "NeedsReview");
+        _accepted.ShouldBe(autoAccepted ? game : null);
+        if (autoAccepted)
+        {
+            decision.ProvisionalGameId.ShouldBeNull();
+            decision.Dependencies.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(new("igdb", "1", igdb.Revision));
+            decision.Explanation.ShouldContain("explicit alias agrees with the hash-verified retail DAT title");
+        }
+    }
+
+    [Theory]
+    [InlineData("distinct edition", true, true)]
+    [InlineData("duplicate original year", false, true)]
+    [InlineData("other edition ported in original year", false, true)]
+    [InlineData("unconfirmed rival year", false, true)]
+    [InlineData("undated IGDB namesake", false, true)]
+    [InlineData("same-system rival", false, true)]
+    [InlineData("ROMD system alias rival", false, true)]
+    [InlineData("missing release platform", false, true)]
+    [InlineData("rival platform date missing", false, true)]
+    [InlineData("changed trusted IGDB evidence", false, true)]
+    [InlineData("incomplete IGDB search", false, true)]
+    [InlineData("unavailable IGDB search", false, true)]
+    [InlineData("undated SteamGridDB rival", false, false)]
+    [InlineData("same-year SteamGridDB rival", false, false)]
+    [InlineData("different name rival", false, false)]
+    [InlineData("original port in rival year", false, false)]
+    [InlineData("missing DAT corroboration", false, false)]
+    public async Task DiscoverAsync_SteamGridDbSameTitleEditions_RequiresSeparateDatedIgdbIdentities(
+        string scenario, bool autoAccepted, bool searchesIgdb)
+    {
+        const string title = "Local Game";
+        var local = new ProviderGame("42", title, "https://provider.test/local-art", Year: 2004);
+        var other = new ProviderGame("43", scenario == "different name rival" ? "Regional Game" : title,
+            "https://provider.test/other-art",
+            Year: scenario switch { "undated SteamGridDB rival" => null, "same-year SteamGridDB rival" => 2004, _ => 2024 });
+        var trusted = new ProviderGame("1", title, "https://provider.test/local-igdb", Year: 2004, Platforms: ["GBA"],
+            Aliases: ["Regional Game"], Releases: scenario == "original port in rival year"
+                ? [new(2004, "GBA"), new(2024, "Wii U")] : [new(2004, "GBA")]);
+        var link = new ProviderIdentityLink("igdb", trusted.Id, false, false, true, Guid.NewGuid(), null, null, null) { TrustedGame = trusted };
+        var otherPlatform = scenario switch { "same-system rival" => "GBA", "ROMD system alias rival" => "Local System", _ => "Switch" };
+        var alternative = new ProviderGame("2", title, "https://provider.test/other-igdb", Year: 2024, Platforms: [otherPlatform],
+            Releases: [new(scenario == "rival platform date missing" ? null : 2024, scenario == "missing release platform" ? null : otherPlatform)]);
+        ProviderGame[] result = scenario switch
+        {
+            "duplicate original year" => new[] { trusted, alternative, alternative with { Id = "3", Year = 2004, Releases = [new(2004, "DOS")] } },
+            "other edition ported in original year" => [trusted, alternative, alternative with { Id = "3", Year = 1990, Releases = [new(2004, "DOS")] }],
+            "unconfirmed rival year" => [trusted],
+            "undated IGDB namesake" => [trusted, alternative, alternative with { Id = "3", Year = null, Releases = [] }],
+            "changed trusted IGDB evidence" => [trusted with { Releases = [new(2004, "GBA"), new(2024, "Switch")] }, alternative],
+            _ => [trusted, alternative]
+        };
+        var igdb = Substitute.For<IProviderIdentityAdapter>();
+        igdb.Id.Returns("igdb");
+        igdb.Capabilities.Returns(new[] { "metadata" });
+        igdb.GetAvailabilityAsync(Arg.Any<CancellationToken>()).Returns(new ProviderAvailability(true, true));
+        var editionSearch = scenario == "unavailable IGDB search"
+            ? (ErrorOr<ProviderGameSearchResult>)ProviderMatchErrors.Unavailable
+            : new ProviderGameSearchResult(result, scenario == "incomplete IGDB search"
+                ? ProviderGameSearchCompleteness.ProviderLimited : ProviderGameSearchCompleteness.Complete, 500);
+        igdb.SearchAsync(title, Arg.Any<CancellationToken>()).Returns(editionSearch);
+        var family = new DatFamilySearchEvidence(["Local Game (USA)"], false)
+        {
+            MatchedRetailTitles = scenario == "missing DAT corroboration" ? [] : [title]
+        };
+        var service = Create(title, [], _ => new[] { other, local }, [link],
+            completeness: ProviderGameSearchCompleteness.ProviderLimited, datFamily: family, providerId: "steamgriddb",
+            years: [], platforms: ["GBA"], artworkPlatformAliases: [new(42, "Local System")], otherAdapter: igdb);
+        _adapter.IdentityScope.Returns(ProviderIdentityScope.CrossPlatformArtwork);
+
+        await service.DiscoverAsync(1, null, default);
+
+        await igdb.Received(searchesIgdb ? 1 : 0).SearchAsync(title, Arg.Any<CancellationToken>());
+        var decision = _decision.ShouldNotBeNull();
+        decision.State.ShouldBe(autoAccepted ? "AutoAccepted" : "NeedsReview");
+        _accepted.ShouldBe(autoAccepted ? local : null);
+        if (autoAccepted)
+        {
+            decision.Candidates[0].Game.Id.ShouldBe(local.Id);
+            decision.ProvisionalGameId.ShouldBeNull();
+            decision.Explanation.ShouldContain("separate games on different systems");
+            decision.Dependencies.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(new("igdb", trusted.Id, link.Revision));
+        }
+    }
+
+    [Theory]
+    [InlineData("verified alias", true, true)]
+    [InlineData("different IGDB identity", false, true)]
+    [InlineData("duplicate IGDB alias", false, true)]
+    [InlineData("incomplete IGDB lookup", false, true)]
+    [InlineData("changed trusted evidence", false, true)]
+    [InlineData("undated artwork", false, false)]
+    [InlineData("different artwork year", false, false)]
+    [InlineData("competing SteamGridDB game", false, false)]
+    [InlineData("undated SteamGridDB competitor", false, false)]
+    [InlineData("different edition", false, false)]
+    [InlineData("no retail DAT evidence", false, false)]
+    [InlineData("local system date missing", false, false)]
+    [InlineData("SteamGridDB budget limited", false, false)]
+    public async Task DiscoverAsync_SteamGridDbAlternateTitle_RequiresUniqueLiveIgdbIdentity(
+        string scenario, bool autoAccepted, bool searchesIgdb)
+    {
+        const string title = "Local Game";
+        var alternate = scenario == "different edition" ? "Local Game Remastered" : "Local Game: The Adventure";
+        var trusted = new ProviderGame("1", title, "https://provider.test/igdb", Year: 1992, Aliases: [alternate],
+            Releases: [new(1992, scenario == "local system date missing" ? "Switch" : "Genesis")]);
+        var link = new ProviderIdentityLink("igdb", trusted.Id, false, false, true, Guid.NewGuid(), null, null, null)
+        {
+            TrustedGame = trusted
+        };
+        var candidate = new ProviderGame("42", alternate, "https://provider.test/art",
+            Year: scenario switch { "undated artwork" => null, "different artwork year" => 1993, _ => 1992 });
+        ProviderGame[] artwork = scenario switch
+        {
+            "competing SteamGridDB game" => [candidate, candidate with { Id = "43", Name = title, Year = 1997 }],
+            "undated SteamGridDB competitor" => [candidate, candidate with { Id = "43", Year = null }],
+            _ => [candidate]
+        };
+        ProviderGame[] aliasResults = scenario switch
+        {
+            "different IGDB identity" => [trusted with { Id = "2" }],
+            "duplicate IGDB alias" => [trusted, trusted with { Id = "2", Name = alternate, Year = 2024 }],
+            "changed trusted evidence" => [trusted with { Releases = [new(1992, "Genesis"), new(2024, "Switch")] }],
+            _ => [trusted]
+        };
+        var igdb = Substitute.For<IProviderIdentityAdapter>();
+        igdb.Id.Returns("igdb");
+        igdb.Capabilities.Returns(new[] { "metadata" });
+        igdb.GetAvailabilityAsync(Arg.Any<CancellationToken>()).Returns(new ProviderAvailability(true, true));
+        igdb.SearchExactTitleAsync(alternate, Arg.Any<CancellationToken>()).Returns(new ProviderGameSearchResult(aliasResults,
+            scenario == "incomplete IGDB lookup" ? ProviderGameSearchCompleteness.ProviderLimited : ProviderGameSearchCompleteness.Complete,
+            500));
+        var family = new DatFamilySearchEvidence(["Local Game (USA)"], false)
+        {
+            MatchedRetailTitles = scenario == "no retail DAT evidence" ? [] : [title]
+        };
+        var service = Create(title, [], _ => artwork, [link],
+            completeness: scenario == "SteamGridDB budget limited"
+                ? ProviderGameSearchCompleteness.BudgetLimited : ProviderGameSearchCompleteness.ProviderLimited,
+            datFamily: family, providerId: "steamgriddb", years: [], platforms: ["Genesis"], otherAdapter: igdb);
+        _adapter.IdentityScope.Returns(ProviderIdentityScope.CrossPlatformArtwork);
+
+        await service.DiscoverAsync(1, null, default);
+
+        await igdb.Received(searchesIgdb ? 1 : 0).SearchExactTitleAsync(alternate, Arg.Any<CancellationToken>());
+        var decision = _decision.ShouldNotBeNull();
+        decision.State.ShouldBe(autoAccepted ? "AutoAccepted" : "NeedsReview");
+        _accepted.ShouldBe(autoAccepted ? candidate : null);
+        if (autoAccepted)
+        {
+            decision.Candidates[0].Game.Id.ShouldBe(candidate.Id);
+            decision.ProvisionalGameId.ShouldBeNull();
+            decision.Explanation.ShouldContain("unique alias of the trusted game");
+            decision.Dependencies.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(new("igdb", trusted.Id, link.Revision));
+        }
     }
 
     [Theory]
@@ -121,23 +528,32 @@ public sealed partial class ProviderIdentityServiceTests
     }
 
     [Theory]
-    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, false)]
-    [InlineData(ProviderGameSearchCompleteness.Complete, false)]
-    [InlineData(ProviderGameSearchCompleteness.Complete, true)]
-    public async Task DiscoverAsync_ZeldaTrustedTitleAndPlatformAlias_RequiresProvisionalEvidence(
-        ProviderGameSearchCompleteness completeness, bool undatedContender)
+    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, 1991, false, true)]
+    [InlineData(ProviderGameSearchCompleteness.Complete, 1991, false, true)]
+    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, 1991, true, false)]
+    [InlineData(ProviderGameSearchCompleteness.Complete, 1991, true, false)]
+    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, 2007, false, false)]
+    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, 2013, false, false)]
+    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, 2016, false, false)]
+    public async Task DiscoverAsync_LinkToThePast_CatalogAliasCanCorroborateOriginalRelease(
+        ProviderGameSearchCompleteness completeness, int artworkYear, bool undatedContender, bool accepted)
     {
         const string title = "Legend of Zelda, The - A Link to the Past";
         const string providerTitle = "The Legend of Zelda: A Link to the Past";
-        var game = new ProviderGame("38124", providerTitle, "https://provider.test/game", Year: 1991);
+        var game = new ProviderGame("38124", providerTitle, "https://provider.test/game", Year: artworkYear);
         var igdb = new ProviderIdentityLink("igdb", "1026", true, false, true, Guid.NewGuid(), null, null, null)
         {
-            TrustedGame = game with { Id = "1026", Releases = [new(1991, "Super Famicom"), new(1992, "SNES")] }
+            TrustedGame = game with
+            {
+                Id = "1026",
+                Year = 1991,
+                Releases = [new(1991, "Super Famicom"), new(1992, "SNES"), new(2007, "Wii"), new(2013, "Wii U"), new(2016, "New Nintendo 3DS")]
+            }
         };
         ArtworkPlatformAlias[] aliases = [new(59, "Super Famicom")];
         var service = Create(title, [$"{title} (France) (Beta 1)"], query => ErrorOrFactory.From<IReadOnlyList<ProviderGame>>(
                 query == providerTitle.ToUpperInvariant() ? [game] : undatedContender ? [game with { Id = "undated", Name = title, Year = null }] : []),
-            [igdb], completeness: completeness, datFamily: new([$"{title} (USA)"], false),
+            [igdb], completeness: completeness, datFamily: new([$"{title} (USA)"], false) { MatchedRetailTitles = [title] },
             providerId: "steamgriddb", years: [], artworkPlatformAliases: aliases,
             datLookupNames: new Dictionary<string, string> { [$"{title} (France) (Beta 1)"] = title });
         _adapter.IdentityScope.Returns(ProviderIdentityScope.CrossPlatformArtwork);
@@ -146,17 +562,20 @@ public sealed partial class ProviderIdentityServiceTests
 
         _queries.ShouldContain(providerTitle.ToUpperInvariant());
         var decision = _decision.ShouldNotBeNull();
-        decision.State.ShouldBe("NeedsReview");
-        decision.ProvisionalGameId.ShouldBe(undatedContender ? null : game.Id);
+        decision.State.ShouldBe(accepted ? "AutoAccepted" : "NeedsReview");
+        decision.ProvisionalGameId.ShouldBeNull();
         decision.Candidates[0].Game.ShouldBe(game);
-        decision.Candidates[0].Evidence.ShouldContain("Name matches the trusted provider title on the local system.");
+        decision.Candidates[0].Evidence.ShouldContain("Edition-preserving name matches local evidence.");
         decision.LocalEvidence.ShouldNotBeNull().Names.ShouldNotContain(providerTitle);
         decision.Dependencies.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(new("igdb", "1026", igdb.Revision));
-        if (undatedContender)
-            decision.ArtworkPlatformAliases.ShouldBeNull();
-        else
+        if (accepted)
+        {
+            decision.Explanation.ShouldContain("Super Famicom");
             decision.ArtworkPlatformAliases.ShouldBe(aliases);
-        _accepted.ShouldBeNull();
+        }
+        else
+            decision.ArtworkPlatformAliases.ShouldBeNull();
+        _accepted.ShouldBe(accepted ? game : null);
     }
 
     [Theory]
@@ -410,7 +829,10 @@ public sealed partial class ProviderIdentityServiceTests
         ProviderGameSearchCompleteness completeness)
     {
         var game = SonicGame("35571", 1991);
-        var service = CreateSonicSteamGridDb([game], [SonicIgdb()]);
+        var service = CreateSonicSteamGridDb([game], [SonicIgdb()], datFamily: new([game.Name], false)
+        {
+            MatchedRetailTitles = [game.Name]
+        });
         _adapter.SearchAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns((ErrorOr<ProviderGameSearchResult>)new ProviderGameSearchResult([game], completeness, 1));
 
@@ -476,12 +898,15 @@ public sealed partial class ProviderIdentityServiceTests
         var cached = new ProviderIdentityDecision("NeedsReview", "Previous review.", "catalog", "fingerprint",
             [], cachedDependencies)
         {
+            ProvisionalGameId = "2",
             ProvisionalPolicyVersion = scenario == "previous provisional policy" ? null : ProvisionalProviderMatchPolicy.Version,
-            ArtworkReleasePolicyVersion = scenario == "previous artwork policy" ? "steamgriddb-title-year-5" : "steamgriddb-title-year-6"
+            ArtworkReleasePolicyVersion = scenario == "previous artwork policy" ? "steamgriddb-title-year-15" : "steamgriddb-title-year-16"
         };
         var service = CreateSonicSteamGridDb([SonicGame("2", 1991)],
             [igdb with { Trusted = scenario != "lost trust" },
-                new("steamgriddb", null, false, false, false, Guid.Empty, "fingerprint", _clock.GetUtcNow(), cached)]);
+                new("steamgriddb", null, false, false, false, Guid.Empty, "fingerprint", _clock.GetUtcNow(), cached)],
+            completeness: ProviderGameSearchCompleteness.ProviderLimited,
+            datFamily: new(["Sonic the Hedgehog"], false) { MatchedRetailTitles = ["Sonic the Hedgehog"] });
 
         await service.DiscoverAsync(1, null, default);
 
@@ -489,13 +914,54 @@ public sealed partial class ProviderIdentityServiceTests
         (_accepted?.Id).ShouldBe(shouldSearch && scenario != "lost trust" ? "2" : null);
     }
 
+    [Theory]
+    [InlineData("SNES", "SNES", 1992, false, false)]
+    [InlineData("SNES", "Super Famicom", 1992, false, false)]
+    [InlineData("SNES", "Super Famicom", 1994, true, false)]
+    [InlineData("Arcade", "Arcade", 1992, true, false)]
+    [InlineData("SNES", "SNES", 1992, false, true)]
+    public async Task DiscoverAsync_ArcadeAndConsoleShareYear_UsesOnlyIndependentPlatformEvidence(
+        string platform, string localRelease, int artworkYear, bool accepted, bool previouslyTrusted)
+    {
+        const string title = "Lethal Enforcers";
+        var artwork = new ProviderGame("36058", title, "https://provider.test/artwork", Year: artworkYear);
+        var igdb = SonicIgdb() with
+        {
+            TrustedGame = new("3192", title, "https://provider.test/game", Year: 1992,
+                Releases: [new(1992, "arcade"), new(1992, localRelease), new(1994, localRelease)])
+        };
+        var candidate = new ProviderIdentityCandidate(artwork, 100, true, ["Release year matches the trusted IGDB game on the local platform."], []);
+        var prior = new ProviderIdentityDecision("AutoAccepted", "Previous year match.", "catalog", "fingerprint", [candidate],
+            [new("igdb", "3192", igdb.Revision)])
+        { ArtworkReleasePolicyVersion = "steamgriddb-title-year-14" };
+        var previous = new ProviderIdentityLink("steamgriddb", artwork.Id, false, false, true, Guid.Empty, null, null, prior);
+        var service = Create(title, [], _ => new[] { artwork }, previouslyTrusted ? [igdb, previous] : [igdb],
+            completeness: ProviderGameSearchCompleteness.ProviderLimited, providerId: "steamgriddb", years: [], platforms: [platform],
+            datFamily: new([title], false) { MatchedRetailTitles = [title] }, artworkPlatformAliases: [new(42, "Super Famicom")]);
+        _adapter.IdentityScope.Returns(ProviderIdentityScope.CrossPlatformArtwork);
+
+        await service.DiscoverAsync(1, null, default);
+
+        var decision = _decision.ShouldNotBeNull();
+        decision.State.ShouldBe(accepted ? "AutoAccepted" : "NeedsReview");
+        decision.ProvisionalGameId.ShouldBeNull();
+        _accepted.ShouldBe(accepted ? artwork : null);
+        if (!accepted)
+        {
+            decision.Explanation.ShouldContain("arcade release");
+            decision.Candidates.Single().Evidence.ShouldNotContain("Release year matches the trusted IGDB game on the local platform.");
+        }
+    }
+
     private ProviderIdentityService CreateSonicSteamGridDb(IReadOnlyList<ProviderGame> games,
         IReadOnlyList<ProviderIdentityLink> links, IReadOnlyList<IArtworkIdentityBridge>? bridges = null,
         ProviderGameSearchCompleteness completeness = ProviderGameSearchCompleteness.Complete,
-        DatFamilySearchEvidence? datFamily = null, IReadOnlyList<int>? years = null)
+        DatFamilySearchEvidence? datFamily = null, IReadOnlyList<int>? years = null,
+        IReadOnlyList<ArtworkPlatformAlias>? artworkPlatformAliases = null)
     {
         var service = Create("Sonic the Hedgehog", [], _ => ErrorOrFactory.From(games), links, bridges, completeness,
-            datFamily: datFamily, providerId: "steamgriddb", years: years ?? [], platforms: ["genesis"]);
+            datFamily: datFamily, providerId: "steamgriddb", years: years ?? [], platforms: ["genesis"],
+            artworkPlatformAliases: artworkPlatformAliases);
         _adapter.IdentityScope.Returns(ProviderIdentityScope.CrossPlatformArtwork);
         return service;
     }

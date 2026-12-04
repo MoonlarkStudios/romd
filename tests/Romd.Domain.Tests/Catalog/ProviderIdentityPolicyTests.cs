@@ -53,6 +53,7 @@ public sealed class ProviderIdentityPolicyTests
     [InlineData("Game - Subtitle", "Game: Subtitle")]
     [InlineData("Game — Subtitle", "Game: Subtitle")]
     [InlineData("Game, The", "The Game")]
+    [InlineData("Game, The - Subtitle", "The Game: Subtitle")]
     [InlineData("Game & Friends", "Game and Friends")]
     public void Decide_ConservativeSpellingEquivalence_StillRequiresCorroboration(string local, string remote)
     {
@@ -62,6 +63,8 @@ public sealed class ProviderIdentityPolicyTests
 
     [Theory]
     [InlineData("The Game", "Game")]
+    [InlineData("Game, The - Subtitle", "The Game: Subtitle & Expansion")]
+    [InlineData("Game: Island, The - Subtitle", "The Game: Island - Subtitle")]
     [InlineData("Game 2", "Game")]
     [InlineData("Game II", "Game 2")]
     [InlineData("Game+", "Game")]

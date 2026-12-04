@@ -16,8 +16,15 @@ internal static class ProviderIdentityInput
             !(uri.Host == host || uri.Host == "www." + host) || !uri.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal))
             return null;
         var segment = uri.AbsolutePath[prefix.Length..].TrimEnd('/');
-        if (segment.Length == 0 || !segment.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
-            return null;
-        return allowSlug ? segment : Parse(segment, host, prefix);
+        if (allowSlug)
+        {
+            var slug = Uri.UnescapeDataString(segment);
+            return IsGameSlug(slug) ? slug : null;
+        }
+        return segment.All(char.IsAsciiDigit) ? Parse(segment, host, prefix) : null;
     }
+
+    // A provider slug is a single URL segment. Some IGDB games keep title punctuation such as '$'.
+    internal static bool IsGameSlug(string? slug) =>
+        slug is { Length: > 0 and <= 200 } && slug.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '$');
 }

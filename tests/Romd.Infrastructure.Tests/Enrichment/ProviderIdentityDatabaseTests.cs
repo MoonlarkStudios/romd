@@ -223,11 +223,12 @@ public sealed partial class ProviderIdentityDatabaseTests : IDisposable
     }
 
     [Theory]
-    [InlineData(ProviderGameSearchCompleteness.Complete, "35571", null, false)]
-    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, null, "35571", false)]
-    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, null, "35571", true)]
+    [InlineData(ProviderGameSearchCompleteness.Complete, "35571", null, false, false)]
+    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, "35571", null, false, true)]
+    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, null, "35571", false, false)]
+    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, null, "35571", true, false)]
     public async Task DiscoverAsync_SteamGridDbTitleYearMatch_RequiresCurrentIgdbAssociation(
-        ProviderGameSearchCompleteness completeness, string? trustedId, string? provisionalId, bool matchAlternateTitle)
+        ProviderGameSearchCompleteness completeness, string? trustedId, string? provisionalId, bool matchAlternateTitle, bool singleResult)
     {
         await using var db = _database.CreateContext();
         await Seed(db);
@@ -253,7 +254,7 @@ public sealed partial class ProviderIdentityDatabaseTests : IDisposable
         var otherGame = new ProviderGame("1", "Game", "https://provider.test/game", Year: 2006);
         var correctGame = new ProviderGame("35571", matchAlternateTitle ? "Alternate Title" : "Game", "https://provider.test/game", Year: 1991);
         provider.SearchAsync("GAME", Arg.Any<CancellationToken>()).Returns(new ProviderGameSearchResult(
-            matchAlternateTitle ? [otherGame] : [otherGame, correctGame], completeness, 100));
+            matchAlternateTitle ? [otherGame] : singleResult ? [correctGame] : [otherGame, correctGame], completeness, 100));
         if (matchAlternateTitle)
             provider.SearchAsync("ALTERNATE TITLE", Arg.Any<CancellationToken>())
                 .Returns(new ProviderGameSearchResult([correctGame], completeness, 100));

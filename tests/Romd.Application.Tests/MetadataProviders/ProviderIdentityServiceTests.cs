@@ -32,7 +32,8 @@ public sealed partial class ProviderIdentityServiceTests
         DatFamilySearchEvidence? datFamily = null, string providerId = "provider",
         IReadOnlyList<int>? years = null, IReadOnlyList<string>? platforms = null,
         IReadOnlyList<ArtworkPlatformAlias>? artworkPlatformAliases = null,
-        IReadOnlyDictionary<string, string>? datLookupNames = null)
+        IReadOnlyDictionary<string, string>? datLookupNames = null,
+        IProviderIdentityAdapter? otherAdapter = null)
     {
         _adapter.Id.Returns(providerId);
         _adapter.Capabilities.Returns(new[] { "metadata" });
@@ -60,7 +61,8 @@ public sealed partial class ProviderIdentityServiceTests
             receipt.Applied.Returns(true);
             return receipt;
         });
-        return new(_store, [_adapter], bridges ?? [], _clock, _work, NullLogger<ProviderIdentityService>.Instance);
+        return new(_store, otherAdapter is null ? [_adapter] : [_adapter, otherAdapter], bridges ?? [], _clock, _work,
+            NullLogger<ProviderIdentityService>.Instance);
     }
 
     private static ProviderGame Game(string id, string name) => new(id, name, "https://provider.test/game", Year: 1994, Platforms: ["SNES"]);

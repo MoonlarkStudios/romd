@@ -13,6 +13,8 @@ public interface IProviderIdentityAdapter
     IReadOnlyList<string> Capabilities { get; }
     Task<ProviderAvailability> GetAvailabilityAsync(CancellationToken ct);
     Task<ErrorOr<ProviderGameSearchResult>> SearchAsync(string query, CancellationToken ct);
+    Task<ErrorOr<ProviderGameSearchResult>> SearchExactTitleAsync(string title, CancellationToken ct) =>
+        Task.FromResult<ErrorOr<ProviderGameSearchResult>>(ProviderMatchErrors.Unavailable);
     Task<ErrorOr<ProviderGame>> ResolveAsync(string idOrUrl, CancellationToken ct);
 }
 

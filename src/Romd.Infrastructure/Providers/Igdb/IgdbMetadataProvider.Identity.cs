@@ -20,10 +20,22 @@ public sealed partial class IgdbMetadataProvider : IProviderIdentityAdapter
         return new(true, IsConfigured);
     }
 
-    async Task<ErrorOr<ProviderGameSearchResult>> IProviderIdentityAdapter.SearchAsync(string query, CancellationToken ct)
+    Task<ErrorOr<ProviderGameSearchResult>> IProviderIdentityAdapter.SearchAsync(string query, CancellationToken ct) =>
+        SearchIdentityAsync(query, exactTitle: false, ct);
+
+    Task<ErrorOr<ProviderGameSearchResult>> IProviderIdentityAdapter.SearchExactTitleAsync(string title, CancellationToken ct) =>
+        SearchIdentityAsync(title, exactTitle: true, ct);
+
+    private async Task<ErrorOr<ProviderGameSearchResult>> SearchIdentityAsync(string query, bool exactTitle, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(query) || query.Length > 200 || query.Any(char.IsControl))
             return ProviderMatchErrors.InvalidQuery;
+        var escaped = EscapeQuery(query.Trim());
+        // Relevance search may omit a known alternative name. Use the provider's
+        // structured names when checking whether an alias belongs to another game.
+        var titleQuery = exactTitle
+            ? $"where name ~ \"{escaped}\" | alternative_names.name ~ \"{escaped}\";"
+            : $"search \"{escaped}\";";
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         try
@@ -35,7 +47,7 @@ public sealed partial class IgdbMetadataProvider : IProviderIdentityAdapter
             var complete = true;
             for (var page = 0; page < 5; page++)
             {
-                var result = await QueryIdentityAsync($"search \"{EscapeQuery(query.Trim())}\"; offset {page * 100};", 100, deadline.Token);
+                var result = await QueryIdentityAsync($"{titleQuery} offset {page * 100};", 100, deadline.Token);
                 if (result.IsError)
                     return result.Errors;
                 foreach (var game in result.Value)
@@ -89,7 +101,7 @@ public sealed partial class IgdbMetadataProvider : IProviderIdentityAdapter
     {
         await _rateLimiter.AcquireAsync(ProviderId, ct);
         var response = await ReadArtworkResponseAsync(query +
-            $" fields id,name,slug,cover.image_id,first_release_date,platforms.id,platforms.name,alternative_names.name,release_dates.y,release_dates.platform.id,release_dates.platform.name; limit {limit};", ct);
+            $" fields id,name,slug,cover.image_id,first_release_date,game_type.type,parent_game,game_status.status,platforms.id,platforms.name,alternative_names.name,release_dates.y,release_dates.platform.id,release_dates.platform.name; limit {limit};", ct);
         if (response.IsError)
             return response.Errors.Select(error => error.Code switch
             {
@@ -118,9 +130,9 @@ public sealed partial class IgdbMetadataProvider : IProviderIdentityAdapter
     {
         if (game.ValueKind != JsonValueKind.Object || !game.TryGetProperty("id", out var id) || !id.TryGetInt64(out var number) || number <= 0 ||
             !game.TryGetProperty("name", out var name) || name.GetString() is not { Length: > 0 and <= 500 } title ||
-            !game.TryGetProperty("slug", out var slug) || slug.GetString() is not { Length: > 0 and <= 200 } path ||
+            !game.TryGetProperty("slug", out var slug) || slug.GetString() is not { } path ||
             string.IsNullOrWhiteSpace(title) || title.Any(char.IsControl) ||
-            !path.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+            !ProviderIdentityInput.IsGameSlug(path))
             return null;
         string? thumbnail = null;
         if (game.TryGetProperty("cover", out var cover) && cover.ValueKind != JsonValueKind.Null)
@@ -169,7 +181,15 @@ public sealed partial class IgdbMetadataProvider : IProviderIdentityAdapter
             }
         }
         return new(number.ToString(System.Globalization.CultureInfo.InvariantCulture), title,
-            $"https://www.igdb.com/games/{path}", thumbnail, year, platforms.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), aliases, releases.Distinct().ToArray());
+            $"https://www.igdb.com/games/{path}", thumbnail, year, platforms.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), aliases, releases.Distinct().ToArray())
+        {
+            GameType = game.TryGetProperty("game_type", out var type) && type.ValueKind == JsonValueKind.Object &&
+                type.TryGetProperty("type", out var label) && label.ValueKind == JsonValueKind.String ? label.GetString() : null,
+            GameStatus = game.TryGetProperty("game_status", out var status) && status.ValueKind == JsonValueKind.Object &&
+                status.TryGetProperty("status", out var statusName) && statusName.ValueKind == JsonValueKind.String ? statusName.GetString() : null,
+            ParentGameId = game.TryGetProperty("parent_game", out var parent) && parent.ValueKind == JsonValueKind.Number &&
+                parent.TryGetInt64(out var parentId) && parentId > 0 ? parentId.ToString(System.Globalization.CultureInfo.InvariantCulture) : null
+        };
     }
 
     // Provider display labels can differ from the local name (e.g. Mega Drive/Genesis).
@@ -195,7 +215,11 @@ public sealed partial class IgdbMetadataProvider : IProviderIdentityAdapter
     private static string Name(JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("name", out var name) ||
-            name.GetString() is not { Length: > 0 and <= 500 } text || string.IsNullOrWhiteSpace(text) || text.Any(char.IsControl))
+            name.GetString() is not { Length: > 0 and <= 500 } raw)
+            throw new JsonException("Invalid provider identity name.");
+        // Expanded records can contain layout whitespace at the edges of a display name.
+        var text = raw.Trim(' ', '\t', '\r', '\n');
+        if (string.IsNullOrWhiteSpace(text) || text.Any(char.IsControl))
             throw new JsonException("Invalid provider identity name.");
         return text;
     }

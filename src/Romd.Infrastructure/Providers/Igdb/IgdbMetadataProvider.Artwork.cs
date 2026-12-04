@@ -48,8 +48,8 @@ public sealed partial class IgdbMetadataProvider
             var game = games[0];
             if (game.ValueKind != JsonValueKind.Object)
                 return ArtworkProviderErrors.InvalidResponse();
-            if (!game.TryGetProperty("slug", out var slug) || slug.GetString() is not { Length: > 0 } path ||
-                !path.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+            if (!game.TryGetProperty("slug", out var slug) || slug.GetString() is not { } path ||
+                !ProviderIdentityInput.IsGameSlug(path))
                 return ArtworkProviderErrors.InvalidResponse();
             // This is a defensive adapter budget on the raw response, before selecting a role or filtering images.
             // IGDB supplies no stable candidate keyset or promised maximum game-image collection.
