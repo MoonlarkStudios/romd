@@ -37,7 +37,7 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                 break;
             var link = snapshot.Links.SingleOrDefault(x => x.ProviderId == adapter.Id);
             if (link is { Confirmed: true } or { Suppressed: true } || link is { Trusted: true } &&
-                !RequiresReleaseYearRecheck(snapshot, link))
+                !RequiresPolicyRecheck(snapshot, link))
                 continue;
             var available = await adapter.GetAvailabilityAsync(ct);
             if (!available.Enabled || !available.Configured)
@@ -63,7 +63,7 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                 (provisionalPolicyVersion is not null && priorDecision.ProvisionalPolicyVersion != provisionalPolicyVersion ||
                     refreshMetadata && igdbMetadata && priorDecision.IgdbRetailPolicyVersion != IgdbRetailMatchPolicy.Version ||
                     steamGridDb && priorDecision.ArtworkReleasePolicyVersion != ArtworkReleaseMatchPolicy.Version);
-            if (!needsPolicyEvaluation && link?.Decision?.State != "AutoAccepted" && link?.InputFingerprint == snapshot.Fingerprint
+            if (!needsPolicyEvaluation && link is not { Trusted: true } && link?.Decision?.State != "AutoAccepted" && link?.InputFingerprint == snapshot.Fingerprint
                 && link.LastAttempt > clock.GetUtcNow() - delay &&
                 (!steamGridDb || igdbDependency == cachedIgdbDependency && link.Decision?.EvaluatedDatParent == parent?.Match &&
                     (link.Decision?.EvaluatedArtworkPlatformAliases ?? []).SequenceEqual(snapshot.ArtworkPlatformAliases)))
@@ -697,27 +697,14 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
         return releases.Length > 0 ? releases : game.Year is { } year ? [year] : [];
     }
 
-    private static bool RequiresReleaseYearRecheck(ProviderIdentitySnapshot snapshot, ProviderIdentityLink link)
+    private static bool RequiresPolicyRecheck(ProviderIdentitySnapshot snapshot, ProviderIdentityLink link)
     {
-        if (link.Decision is not { State: "AutoAccepted" } prior)
-            return false;
+        if (link.ProviderId == "steamgriddb")
+            return link.Decision?.ArtworkReleasePolicyVersion != ArtworkReleaseMatchPolicy.Version;
 
-        if (link.ProviderId == "igdb")
-            return prior.IgdbRetailPolicyVersion != IgdbRetailMatchPolicy.Version && link.TrustedGame is { } game &&
-                RelevantYears(game, snapshot.Facts.Platforms).Intersect(snapshot.Facts.Years).Any() &&
-                !IgdbReleaseYears.ComparableYears(game, snapshot.Facts.Platforms).Intersect(snapshot.Facts.Years).Any();
-
-        if (link.ProviderId != "steamgriddb" || prior.ArtworkReleasePolicyVersion == ArtworkReleaseMatchPolicy.Version ||
-            prior.Dependencies?.Any(d => d.ProviderId == "igdb") != true)
-            return false;
-
-        // The store retains the accepted artwork record in the decision's candidates.
-        // A verified ID bridge never acquired a platform-year signal.
-        var artwork = prior.Candidates.FirstOrDefault(c => c.Game.Id == link.GameId);
-        if (artwork?.Game.Year is not { } year || !artwork.Evidence.Contains(TrustedPlatformYearEvidence))
-            return false;
-
-        var source = snapshot.Links.SingleOrDefault(l => l.ProviderId == "igdb" && l.Trusted);
-        return IgdbReleaseYears.ArcadeYearsOnAnotherSystem(source?.TrustedGame, snapshot.Facts.Platforms).Contains(year);
+        return link.ProviderId == "igdb" && link.Decision is { State: "AutoAccepted" } prior &&
+            prior.IgdbRetailPolicyVersion != IgdbRetailMatchPolicy.Version && link.TrustedGame is { } game &&
+            RelevantYears(game, snapshot.Facts.Platforms).Intersect(snapshot.Facts.Years).Any() &&
+            !IgdbReleaseYears.ComparableYears(game, snapshot.Facts.Platforms).Intersect(snapshot.Facts.Years).Any();
     }
 }

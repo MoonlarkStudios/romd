@@ -916,6 +916,44 @@ public sealed partial class ProviderIdentityServiceTests
     }
 
     [Theory]
+    [InlineData("old", false, false, true)]
+    [InlineData("unversioned", false, false, true)]
+    [InlineData("missing decision", false, false, true)]
+    [InlineData("current", false, false, false)]
+    [InlineData("old", true, false, false)]
+    [InlineData("old", false, true, false)]
+    public async Task DiscoverAsync_TrustedArtwork_RechecksOnlyOutdatedAutomaticLinks(
+        string policy, bool confirmed, bool suppressed, bool shouldSearch)
+    {
+        const string currentPolicy = "steamgriddb-title-year-17";
+        var game = SonicGame("2", 1991);
+        var previous = new ProviderIdentityDecision("AutoAccepted", "Previous match.", "catalog", "fingerprint", [])
+        {
+            ArtworkReleasePolicyVersion = policy switch
+            {
+                "current" => currentPolicy,
+                "old" => "steamgriddb-title-year-8",
+                _ => null
+            }
+        };
+        var link = new ProviderIdentityLink("steamgriddb", game.Id, confirmed, suppressed, true, Guid.Empty,
+            "fingerprint", _clock.GetUtcNow(), policy == "missing decision" ? null : previous);
+        var service = CreateSonicSteamGridDb([game, SonicGame("3", 1991)], [SonicIgdb(), link]);
+
+        await service.DiscoverAsync(1, null, default);
+
+        _queries.Count.ShouldBe(shouldSearch ? 1 : 0);
+        if (shouldSearch)
+        {
+            _decision.ShouldNotBeNull().State.ShouldBe("NeedsReview");
+            _decision.ArtworkReleasePolicyVersion.ShouldBe(currentPolicy);
+            _accepted.ShouldBeNull();
+        }
+        else
+            _decision.ShouldBeNull();
+    }
+
+    [Theory]
     [InlineData("SNES", "SNES", 1992, false, false)]
     [InlineData("SNES", "Super Famicom", 1992, false, false)]
     [InlineData("SNES", "Super Famicom", 1994, true, false)]

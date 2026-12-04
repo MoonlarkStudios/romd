@@ -107,7 +107,10 @@ competing year must identify a unique, separate IGDB record with a dated
 release on another system. A same-year namesake, an undated record, an
 incomplete lookup, or a plausible alternate title keeps the match in review.
 The decision retains the DAT fingerprint and IGDB association revision. This
-policy rechecks cached review decisions on the next discovery run. Less certain
+policy rechecks cached review decisions and automatic artwork links recorded
+under an older or missing artwork policy version on the next discovery run.
+Operators can trigger discovery with **Enrich title** or **Enrich titles**.
+Discovery preserves operator confirmations and explicit unlinks. Less certain
 matches can still provide provisional artwork when they meet the review rules.
 A name-and-year match also checks the candidates retained by the trusted IGDB
 decision. If another IGDB game shares the artwork name or alias and has a
