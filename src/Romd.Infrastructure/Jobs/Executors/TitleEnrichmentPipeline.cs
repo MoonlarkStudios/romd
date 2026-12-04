@@ -34,29 +34,27 @@ public sealed class TitleEnrichmentPipeline(
     private static readonly TimeSpan SessionLockWait = TimeSpan.FromSeconds(10);
     private readonly EnrichmentOptions _options = options.Value;
 
-    public async Task EnrichAsync(int titleId, int? platformId, JobContext context, TitleEnrichmentLockMode lockMode,
+    public async Task<MetadataExecutionOutcome> EnrichAsync(int titleId, int? platformId, JobContext context, TitleEnrichmentLockMode lockMode,
         bool artworkOnly = false)
     {
         // Artwork acquisition never rotates the title revision, so only a metadata run claims the title.
         if (lockMode == TitleEnrichmentLockMode.Transaction || artworkOnly)
-        {
-            await EnrichTitleAsync(titleId, platformId, context, lockMode, artworkOnly);
-            return;
-        }
+            return await EnrichTitleAsync(titleId, platformId, context, lockMode, artworkOnly);
+
         await using var lease = await enrichmentLock.TryAcquireSessionAsync(titleId, SessionLockWait, context.CancellationToken);
         if (lease is null)
         {
             DeferForHeldTitle(context);
-            return;
+            return MetadataExecutionOutcome.NotAttempted;
         }
-        await EnrichTitleAsync(titleId, platformId, context, lockMode, artworkOnly);
+        return await EnrichTitleAsync(titleId, platformId, context, lockMode, artworkOnly);
     }
 
     private void DeferForHeldTitle(JobContext context) =>
         context.RequestCapacityDeferral(clock.GetUtcNow().Add(JobContext.CapacityRetryDelay()),
             "Another enrichment job is writing this title.");
 
-    private async Task EnrichTitleAsync(int titleId, int? platformId, JobContext context,
+    private async Task<MetadataExecutionOutcome> EnrichTitleAsync(int titleId, int? platformId, JobContext context,
         TitleEnrichmentLockMode lockMode, bool artworkOnly)
     {
         var ct = context.CancellationToken;
@@ -78,15 +76,16 @@ public sealed class TitleEnrichmentPipeline(
             await context.CheckpointAsync(ct);
             await artwork.FillAsync(title, platform, context, ct);
             if (context.DeferredUntil is not null)
-                return;
+                return MetadataExecutionOutcome.NotAttempted;
             await statsNotifier.NotifyStorageChangedAsync(ct);
-            return;
+            return MetadataExecutionOutcome.NotAttempted;
         }
         await context.CheckpointAsync(ct);
         var originalMediaFileIds = title.Media.Select(m => m.FileId).ToHashSet();
         var originalEligibility = TitleEligibilityFields.From(title);
 
         await using var result = await orchestrator.EnrichTitleAsync(title, platform, ct);
+        var metadataOutcome = result.AllErrored ? MetadataExecutionOutcome.Failed : MetadataExecutionOutcome.Succeeded;
 
         if (result.Enriched)
         {
@@ -140,19 +139,18 @@ public sealed class TitleEnrichmentPipeline(
             // A step that ran without an execution error succeeded, even when it found nothing. Only a
             // completion run has an item for this title; other jobs record nothing.
             if (context.JobId is { } jobId)
-                await completion.RecordMetadataOutcomeAsync(jobId, title.Id,
-                    result.AllErrored ? MetadataExecutionOutcome.Failed : MetadataExecutionOutcome.Succeeded, mutationCt);
+                await completion.RecordMetadataOutcomeAsync(jobId, title.Id, metadataOutcome, mutationCt);
         }, ct);
         if (titleHeld)
         {
             DeferForHeldTitle(context);
-            return;
+            return MetadataExecutionOutcome.NotAttempted;
         }
 
         await context.CheckpointAsync(ct);
         await artwork.FillAsync(title, platform, context, ct, result.ArtworkResults);
         if (context.DeferredUntil is not null)
-            return;
+            return metadataOutcome;
 
         // Cleanup replaced media
         var currentMediaFileIds = title.Media.Select(m => m.FileId).ToHashSet();
@@ -184,7 +182,7 @@ public sealed class TitleEnrichmentPipeline(
                 logger.LogWarning(ex, "Failed to send storage notification after enrichment for title {TitleId}", title.Id);
             }
         }
-        // Returns normally → runner calls job.Complete()
+        return metadataOutcome;
     }
 
 }
