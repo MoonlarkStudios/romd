@@ -615,7 +615,7 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
         IProviderIdentityAdapter adapter, ProviderIdentitySnapshot snapshot, ProviderGame? trustedGame,
         IReadOnlyList<int> artworkYears, bool reuseDatLookups, IReadOnlyList<string> elidedTitles, CancellationToken ct)
     {
-        const int queryBudget = 6;
+        const int defaultBudget = 6;
         // Bound provider load and make the query set independent of evidence enumeration order.
         // Gather the whole set before deciding, so an alias cannot hide a plausible alternative.
         var facts = snapshot.Facts;
@@ -630,8 +630,16 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
         }
         if (trustedGame is not null)
             names = names.Prepend(trustedGame.Name);
-        var queries = TitleQueries(names.Prepend(facts.Name).Concat(elidedTitles)).Take(queryBudget + 1).ToArray();
-        var complete = queries.Length is > 0 and <= queryBudget;
+        var queries = TitleQueries(names.Prepend(facts.Name).Concat(elidedTitles)).Take(defaultBudget + 2).ToArray();
+        int queryBudget = defaultBudget;
+        // The DAT spelling, the IGDB spelling and their shared normalized title can take three queries for one identity.
+        // Allow the extra spelling only if that single request completes the full primary search.
+        if (queries.Length == defaultBudget + 1 && trustedGame is not null &&
+            snapshot.DatFamily is { RequiresReview: false } family && family.CorroboratesRetailTitle(ProviderIdentityNames.Normalize(facts.Name)) &&
+            ProviderIdentityNames.Normalize(trustedGame.Name) == ProviderIdentityNames.Normalize(facts.Name) &&
+            TitleQueries([facts.Name, trustedGame.Name]).Count() == 3)
+            queryBudget++;
+        var complete = queries.Length > 0 && queries.Length <= queryBudget;
         var consistent = complete;
         var games = new Dictionary<string, ProviderGame>(StringComparer.Ordinal);
         IReadOnlyList<string> artworkAliases = [];

@@ -901,7 +901,7 @@ public sealed partial class ProviderIdentityServiceTests
         {
             ProvisionalGameId = "2",
             ProvisionalPolicyVersion = scenario == "previous provisional policy" ? null : ProvisionalProviderMatchPolicy.Version,
-            ArtworkReleasePolicyVersion = scenario == "previous artwork policy" ? "steamgriddb-title-year-17" : "steamgriddb-title-year-18"
+            ArtworkReleasePolicyVersion = scenario == "previous artwork policy" ? "steamgriddb-title-year-18" : "steamgriddb-title-year-19"
         };
         var service = CreateSonicSteamGridDb([SonicGame("2", 1991)],
             [igdb with { Trusted = scenario != "lost trust" },
@@ -925,7 +925,7 @@ public sealed partial class ProviderIdentityServiceTests
     public async Task DiscoverAsync_TrustedArtwork_RechecksOnlyOutdatedAutomaticLinks(
         string policy, bool confirmed, bool suppressed, bool shouldSearch)
     {
-        const string currentPolicy = "steamgriddb-title-year-18";
+        const string currentPolicy = "steamgriddb-title-year-19";
         var game = SonicGame("2", 1991);
         var previous = new ProviderIdentityDecision("AutoAccepted", "Previous match.", "catalog", "fingerprint", [])
         {
@@ -1065,6 +1065,42 @@ public sealed partial class ProviderIdentityServiceTests
             else
                 _decision.ArtworkPlatformAliases.ShouldNotBeNull().ShouldHaveSingleItem().Name.ShouldBe(system);
         }
+    }
+
+    [Theory]
+    [InlineData(false, false, true, 7)]
+    [InlineData(true, false, false, 7)]
+    [InlineData(false, true, false, 6)]
+    public async Task DiscoverAsync_ExtraPrimarySpelling_ChecksEveryRegionalAndEditionQuery(
+        bool lastQueryHasRival, bool extraEdition, bool accepts, int expectedQueries)
+    {
+        const string title = "Game III - Subtitle";
+        const string providerTitle = "Game III: Subtitle";
+        const string regional = "Regional - Title";
+        string[] names = extraEdition ? [title + " (Collection)", "Another Edition"] : [title + " (Collection)"];
+        var day = new DateOnly(1992, 2, 28);
+        var retail = new ProviderGame("1", providerTitle, "", Year: day.Year, Releases: [new(day.Year, "Console"), new(day.Year, "Arcade")]);
+        var gallery = new ProviderGame("42", providerTitle, "", Year: day.Year);
+        var source = new ProviderIdentityLink("igdb", retail.Id, true, false, true, Guid.NewGuid(), null, null, null) { TrustedGame = retail };
+        var igdb = Substitute.For<IProviderIdentityAdapter>();
+        igdb.Id.Returns("igdb");
+        igdb.GetAvailabilityAsync(Arg.Any<CancellationToken>()).Returns(new ProviderAvailability(true, true));
+        igdb.SearchExactTitleAsync(providerTitle, Arg.Any<CancellationToken>()).Returns((ErrorOr<ProviderGameSearchResult>)
+            new ProviderGameSearchResult([retail], ProviderGameSearchCompleteness.Complete, 500));
+        igdb.ResolveAsync(retail.Id, Arg.Any<CancellationToken>()).Returns((ErrorOr<ProviderGame>)(retail with
+        { Releases = [new(day.Year, "Console") { ReleaseDay = day }, new(day.Year, "Arcade")] }));
+        var service = Create(title, names, query => lastQueryHasRival && query == "GAME III SUBTITLE (COLLECTION)"
+            ? new[] { gallery, gallery with { Id = "43", Year = null } } : [gallery], [source],
+            completeness: ProviderGameSearchCompleteness.ProviderLimited, datFamily: new([regional, title], false) { MatchedRetailTitles = [title] },
+            providerId: "steamgriddb", years: [], platforms: ["Console"], otherAdapter: igdb);
+        _adapter.IdentityScope.Returns(ProviderIdentityScope.CrossPlatformArtwork);
+        _adapter.ResolveAsync(gallery.Id, Arg.Any<CancellationToken>()).Returns((ErrorOr<ProviderGame>)(gallery with { ReleaseDay = day }));
+
+        await service.DiscoverAsync(1, null, default);
+
+        _queries.Count.ShouldBe(expectedQueries);
+        _decision.ShouldNotBeNull().State.ShouldBe(accepts ? "AutoAccepted" : "NeedsReview");
+        _accepted.ShouldBe(accepts ? gallery : null);
     }
 
     private ProviderIdentityService CreateSonicSteamGridDb(IReadOnlyList<ProviderGame> games,

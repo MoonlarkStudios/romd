@@ -4,7 +4,7 @@ namespace Romd.Admin.Application.MetadataProviders;
 
 internal static class ArtworkReleaseMatchPolicy
 {
-    internal const string Version = "steamgriddb-title-year-18";
+    internal const string Version = "steamgriddb-title-year-19";
 
     internal sealed record SameTitleEditions(ProviderIdentityCandidate Local, IReadOnlyList<int> OtherYears, ProviderGame? Remake = null);
 

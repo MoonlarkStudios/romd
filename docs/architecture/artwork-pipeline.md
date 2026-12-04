@@ -106,7 +106,9 @@ a configured regional alias. An arcade release on that same day keeps the
 gallery in review. An exhaustive IGDB lookup checks primary titles and aliases.
 A later edition can be excluded by its dates. An undated game can be excluded
 only when it shares the title solely as an alias and all its known platforms
-and release records identify other systems.
+and release records identify other systems. If the retail and IGDB primary
+titles use two punctuation spellings of the same name, ROMD can issue a seventh
+autocomplete query to finish checking every planned spelling and edition.
 
 The catalog groups regional system names such as Super Famicom and SNES.
 Virtual Console releases on Wii, Wii U, or New Nintendo 3DS retain their own
