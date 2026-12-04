@@ -1,8 +1,9 @@
+import { MantineProvider } from '@mantine/core';
 import type { Job } from '@romd/admin-api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook } from '@testing-library/react';
+import { act, fireEvent, render, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   selectionReconciliationJob,
@@ -68,9 +69,15 @@ function renderNotificationsHook(
       <MemoryRouter>{children}</MemoryRouter>
     </QueryClientProvider>
   );
-  return renderHook(() => useJobNotifications(), {
-    wrapper,
-  });
+  return renderHook(
+    () => {
+      useJobNotifications();
+      return useLocation().pathname;
+    },
+    {
+      wrapper,
+    },
+  );
 }
 
 function allTerminalCalls(): NotificationProps[] {
@@ -348,93 +355,189 @@ it.each([
   );
 });
 
-describe('enrichment run notifications', () => {
-  const run = (overrides: Record<string, unknown>) =>
+describe.each([
+  {
+    jobType: 'enrichment',
+    failureTitle: 'Title enrichment: Failed',
+  },
+  {
+    jobType: 'bulk_enrichment',
+    failureTitle: 'Bulk enrichment (legacy): Failed',
+  },
+  {
+    jobType: 'artwork-completion',
+    failureTitle: 'Enrichment run stopped with an error',
+  },
+])('$jobType notifications', ({ jobType, failureTitle }) => {
+  const job = (overrides: Record<string, unknown> = {}) =>
     makeJob({
       id: 'run',
-      jobType: 'artwork-completion',
-      sourceFilename: 'Fill missing artwork',
+      jobType,
+      sourceFilename: 'Test subject',
       total: 12,
-      phase: 'Enriching',
       ...overrides,
     });
 
-  it.each([
-    [
-      'Completed',
-      false,
-      'Enrichment run finished',
-      'green',
-    ],
-    [
-      'Completed',
-      true,
-      'Enrichment run finished with errors',
-      'yellow',
-    ],
-    [
-      'CompletedWithErrors',
-      false,
-      'Enrichment run finished with errors',
-      'yellow',
-    ],
-    [
-      'Failed',
-      false,
-      'Enrichment run stopped with an error',
-      'red',
-    ],
-    [
-      'Cancelled',
-      false,
-      'Enrichment run cancelled',
-      'gray',
-    ],
-  ])('reports a run ending %s (errors: %s) as "%s" without claiming success', (phase, hasErrors, title, color) => {
-    updateSpy.mockClear();
-    jobsState.jobs = [
-      run({}),
-    ];
-    const { rerender } = renderNotificationsHook();
-    jobsState.jobs = [
-      run({
-        isTerminal: true,
-        phase,
-        hasErrors,
-        processed: 12,
-      }),
-    ];
-    rerender();
-    expect(updateSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title,
-        message: 'Enrichment run · 12 titles',
-        color,
-      }),
-    );
-    const copy = JSON.stringify(updateSpy.mock.calls);
-    expect(copy).not.toMatch(/Fill missing artwork|Complete\b|successfully/);
+  beforeEach(() => {
+    vi.clearAllMocks();
+    jobsState.jobs = [];
   });
 
-  it('names a run by its job title in a mid-run warning', () => {
-    updateSpy.mockClear();
-    jobsState.jobs = [
-      run({}),
-    ];
+  it.each([
+    'Completed',
+    'Cancelled',
+  ])('keeps the job quiet through %s', (phase) => {
     const { rerender } = renderNotificationsHook();
+
     jobsState.jobs = [
-      run({
-        hasErrors: true,
-        progressPercent: '40',
+      job({
+        phase: 'Pending',
       }),
     ];
     rerender();
-    expect(updateSpy).toHaveBeenCalledWith(
+    jobsState.jobs = [
+      job({
+        phase: 'Enriching',
+        hasErrors: true,
+        progressPercent: 40,
+      }),
+    ];
+    rerender();
+    jobsState.jobs = [
+      job({
+        phase: 'Enriching',
+        nextAttemptAt: '2026-10-02T15:00:00Z',
+      }),
+    ];
+    rerender();
+    jobsState.jobs = [
+      job({
+        isTerminal: true,
+        phase,
+      }),
+      job({
+        id: 'already-finished',
+        isTerminal: true,
+        phase,
+      }),
+    ];
+    rerender();
+
+    expect(showSpy).not.toHaveBeenCalled();
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(hideSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    false,
+    true,
+  ])('links a failure to the job when first seen terminal is %s', (firstSeenTerminal) => {
+    const { result, rerender } = renderNotificationsHook();
+    if (!firstSeenTerminal) {
+      jobsState.jobs = [
+        job({
+          phase: 'Enriching',
+        }),
+      ];
+      rerender();
+    }
+
+    // Failed retries are distinct jobs even when their source and scope match.
+    const failed = job({
+      isTerminal: true,
+      phase: 'Failed',
+    });
+    jobsState.jobs = [
+      failed,
+    ];
+    rerender();
+    jobsState.jobs = [];
+    rerender();
+    jobsState.jobs = [
+      failed,
+    ];
+    rerender();
+
+    expect(showSpy).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        title: 'Enrichment run: Warning',
-        message: 'Enrichment run · 12 titles: error during Enriching',
+        id: 'job-run',
+        title: failureTitle,
+        color: 'red',
       }),
     );
+    expect(updateSpy).not.toHaveBeenCalled();
+    const message = showSpy.mock.calls[0][0].message as ReactNode;
+    // The global Notifications host is outside the router.
+    const { getByRole } = render(<MantineProvider>{message}</MantineProvider>);
+    const link = getByRole('link', {
+      name: 'View job',
+    });
+    expect(link).toHaveAttribute('href', '/jobs/run');
+    fireEvent.click(link);
+    expect(result.current).toBe('/jobs/run');
+    expect(hideSpy).toHaveBeenCalledExactlyOnceWith('job-run');
+
+    jobsState.jobs = [
+      failed,
+      job({
+        id: 'retry',
+        isTerminal: true,
+        phase: 'Failed',
+      }),
+    ];
+    rerender();
+    expect(showSpy).toHaveBeenCalledTimes(2);
+    expect(showSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: 'job-retry',
+      }),
+    );
+  });
+
+  it('shows a single warning for a completed job with errors', () => {
+    const { rerender } = renderNotificationsHook();
+    jobsState.jobs = [
+      job({
+        phase: 'Enriching',
+        hasErrors: true,
+      }),
+    ];
+    rerender();
+    jobsState.jobs = [
+      job({
+        isTerminal: true,
+        phase: 'Completed',
+        hasErrors: true,
+      }),
+    ];
+    rerender();
+
+    expect(showSpy).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        color: 'yellow',
+      }),
+    );
+    expect(updateSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps terminal failures from the initial snapshot quiet', () => {
+    const failed = job({
+      isTerminal: true,
+      phase: 'Failed',
+    });
+    jobsState.jobs = [
+      failed,
+    ];
+    const { rerender } = renderNotificationsHook();
+    jobsState.jobs = [];
+    rerender();
+    jobsState.jobs = [
+      failed,
+    ];
+    rerender();
+
+    expect(showSpy).not.toHaveBeenCalled();
+    expect(updateSpy).not.toHaveBeenCalled();
   });
 });
 

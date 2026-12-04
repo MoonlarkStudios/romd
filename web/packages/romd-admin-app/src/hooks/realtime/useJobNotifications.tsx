@@ -1,19 +1,22 @@
+import { Anchor } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import type { Job } from '@romd/admin-api-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { useLocation } from 'react-router';
+import { useNavigate } from 'react-router';
 import {
   getJobOutcome,
   getJobTitle,
   getJobTypeConfig,
-  type JobOutcome,
+  isEnrichmentJobType,
   mediaReconciliationSummary,
   publicationOutcomeCopy,
 } from '../../components/Jobs/jobTypeRegistry';
+import { ACTIVE_JOB_LIMIT } from '../api/jobCache';
 import { useJobs } from '../api/useJobs';
 
 interface JobSnapshot {
+  jobType: Job['jobType'];
   isTerminal: boolean;
   hasErrors: boolean;
   progressPercent: number;
@@ -41,42 +44,17 @@ function buildProgressMessage(job: Job): string {
   return parts.join(': ') || 'Processing...';
 }
 
-function extractTitleIdFromPath(pathname: string): string | null {
-  const match = pathname.match(/^\/titles\/([^/]+)/);
-  return match ? match[1] : null;
-}
-
-/** Enrichment runs report execution only: finishing never claims every title succeeded or is resolved. */
-const runOutcomes: Partial<
-  Record<
-    JobOutcome,
-    {
-      title: string;
-      color: string;
-    }
-  >
-> = {
-  completed: {
-    title: 'Enrichment run finished',
-    color: 'green',
-  },
-  partial: {
-    title: 'Enrichment run finished with errors',
-    color: 'yellow',
-  },
-  failed: {
-    title: 'Enrichment run stopped with an error',
-    color: 'red',
-  },
-  cancelled: {
-    title: 'Enrichment run cancelled',
-    color: 'gray',
-  },
-};
-
-/** Runs store a fixed placeholder in sourceFilename, so they are named by their job title instead. */
-function notificationSubject(job: Job): string {
-  return job.jobType === 'artwork-completion' ? getJobTitle(job) : job.sourceFilename;
+function snapshotJob(job: Job): JobSnapshot {
+  return {
+    jobType: job.jobType,
+    isTerminal: job.isTerminal ?? false,
+    hasErrors: job.hasErrors ?? false,
+    progressPercent: job.progressPercent ?? 0,
+    currentItem: job.currentItem,
+    phase: job.phase ?? '',
+    nextAttemptAt: job.nextAttemptAt,
+    mediaSummary: mediaReconciliationSummary(job),
+  };
 }
 
 function buildTerminalNotification(
@@ -105,11 +83,14 @@ function buildTerminalNotification(
       color: outcome === 'partial' ? 'yellow' : 'green',
     };
   }
-  const run = job.jobType === 'artwork-completion' ? runOutcomes[outcome] : undefined;
-  if (run)
+  if (job.jobType === 'artwork-completion' && (outcome === 'partial' || outcome === 'failed'))
     return {
-      ...run,
+      title:
+        outcome === 'partial'
+          ? 'Enrichment run finished with errors'
+          : 'Enrichment run stopped with an error',
       message: getJobTitle(job),
+      color: outcome === 'partial' ? 'yellow' : 'red',
     };
   switch (outcome) {
     case 'partial':
@@ -160,20 +141,15 @@ function buildTerminalNotification(
   }
 }
 
-/**
- * Reactor hook that watches the jobs list and manages morphing notifications.
- *
- * Each job gets a single notification that morphs from loading → progress → success/error.
- * Notifications are suppressed for enrichment completions when the user is already
- * viewing that title's detail page.
- */
+/** Keeps job caches current and surfaces terminal enrichment failures in the global notifications. */
 export function useJobNotifications() {
   const { data: jobs } = useJobs();
   const queryClient = useQueryClient();
-  const location = useLocation();
+  const navigate = useNavigate();
 
   const initializedRef = useRef(false);
   const prevJobsRef = useRef<Map<string, JobSnapshot>>(new Map());
+  const handledEnrichmentFailuresRef = useRef(new Set<string>());
   const errorCooldownRef = useRef<Map<string, number>>(new Map());
   const workspaceRefreshRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -182,22 +158,26 @@ export function useJobNotifications() {
   useEffect(() => {
     if (!jobs) return;
 
-    // First load: snapshot current state without firing notifications
+    const handledEnrichmentFailures = handledEnrichmentFailuresRef.current;
+    // Keep recent terminal failures across active-page churn.
+    function rememberEnrichmentFailure(jobId: string) {
+      handledEnrichmentFailures.add(jobId);
+      if (handledEnrichmentFailures.size > ACTIVE_JOB_LIMIT * 2) {
+        const oldest = handledEnrichmentFailures.values().next();
+        if (!oldest.done) handledEnrichmentFailures.delete(oldest.value);
+      }
+    }
+
+    // First load is a snapshot of activity the user may already have seen.
     if (!initializedRef.current) {
       initializedRef.current = true;
-      const snapshot = new Map<string, JobSnapshot>();
       for (const job of jobs) {
-        snapshot.set(job.id, {
-          isTerminal: job.isTerminal ?? false,
-          hasErrors: job.hasErrors ?? false,
-          progressPercent: job.progressPercent ?? 0,
-          currentItem: job.currentItem,
-          phase: job.phase ?? '',
-          nextAttemptAt: job.nextAttemptAt,
-          mediaSummary: mediaReconciliationSummary(job),
-        });
+        prevJobsRef.current.set(job.id, snapshotJob(job));
+        if (isEnrichmentJobType(job.jobType)) {
+          const outcome = getJobOutcome(job);
+          if (outcome === 'partial' || outcome === 'failed') rememberEnrichmentFailure(job.id);
+        }
       }
-      prevJobsRef.current = snapshot;
       return;
     }
 
@@ -219,28 +199,74 @@ export function useJobNotifications() {
     for (const job of jobs) {
       const prev = prevMap.get(job.id);
       const notifId = jobNotificationId(job.id);
-      const config = getJobTypeConfig(job.jobType);
+      const isEnrichment = isEnrichmentJobType(job.jobType);
+      const affectsWorkspace = isEnrichment || job.jobType === 'artwork-import';
       const isTerminal = job.isTerminal ?? false;
-      const hasErrors = job.hasErrors ?? false;
-      const affectsWorkspace = [
-        'enrichment',
-        'bulk_enrichment',
-        'artwork-completion',
-        'artwork-import',
-      ].includes(job.jobType ?? '');
+      const newlyTerminal = isTerminal && !prev?.isTerminal;
+      const progressChanged =
+        prev &&
+        !isTerminal &&
+        (prev.progressPercent !== (job.progressPercent ?? 0) ||
+          prev.currentItem !== job.currentItem ||
+          prev.phase !== (job.phase ?? '') ||
+          prev.nextAttemptAt !== job.nextAttemptAt ||
+          prev.mediaSummary !== mediaReconciliationSummary(job));
+
+      if (!prev && affectsWorkspace) refreshWorkspaceImmediately = true;
+      if (affectsWorkspace && progressChanged) workspaceProgressChanged = true;
+      if (newlyTerminal) invalidateJobQueries(job);
+
+      const config = getJobTypeConfig(job.jobType);
+      if (isEnrichment) {
+        if (!newlyTerminal || handledEnrichmentFailures.has(job.id)) continue;
+        const outcome = getJobOutcome(job);
+        if (outcome !== 'partial' && outcome !== 'failed') continue;
+
+        rememberEnrichmentFailure(job.id);
+        const notification = buildTerminalNotification(job, config.label);
+        const jobUrl = `/jobs/${encodeURIComponent(job.id)}`;
+        notifications.show({
+          id: notifId,
+          ...notification,
+          message: (
+            <>
+              {notification.message}
+              <Anchor
+                href={jobUrl}
+                ml="xs"
+                onClick={(event) => {
+                  if (
+                    event.defaultPrevented ||
+                    event.button !== 0 ||
+                    event.altKey ||
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    event.shiftKey
+                  )
+                    return;
+                  event.preventDefault();
+                  void navigate(jobUrl);
+                  notifications.hide(notifId);
+                }}
+              >
+                View job
+              </Anchor>
+            </>
+          ),
+          autoClose: 5000,
+          withCloseButton: true,
+        });
+        continue;
+      }
 
       if (!prev) {
-        if (affectsWorkspace) refreshWorkspaceImmediately = true;
-        // New job — never seen before
         if (isTerminal) {
-          // Job appeared already terminal — show its terminal notification directly
           notifications.show({
             id: notifId,
             ...buildTerminalNotification(job, config.label),
             autoClose: 5000,
           });
         } else {
-          // New non-terminal job — show loading notification
           notifications.show({
             id: notifId,
             title: config.label,
@@ -250,51 +276,16 @@ export function useJobNotifications() {
             withCloseButton: false,
           });
         }
-
-        // Fire cache invalidation for terminal jobs
-        if (isTerminal) {
-          invalidateJobQueries(job);
-        }
-      } else if (!prev.isTerminal && isTerminal) {
-        // Terminal transition — job just completed
-        // Fire cache invalidation immediately
-        invalidateJobQueries(job);
-
-        // Context-aware suppression: hide enrichment completion when on that title's page
-        const isEnrichmentJob = job.jobType === 'enrichment';
-        const jobTitleId = isEnrichmentJob
-          ? (
-              job as {
-                titleId?: string;
-              }
-            ).titleId
-          : null;
-        const currentTitleId = extractTitleIdFromPath(location.pathname);
-        const shouldSuppress =
-          isEnrichmentJob && jobTitleId === currentTitleId && getJobOutcome(job) === 'completed';
-
-        if (shouldSuppress) {
-          notifications.hide(notifId);
-        } else {
-          notifications.update({
-            id: notifId,
-            ...buildTerminalNotification(job, config.label),
-            loading: false,
-            autoClose: 5000,
-            withCloseButton: true,
-          });
-        }
+      } else if (newlyTerminal) {
+        notifications.update({
+          id: notifId,
+          ...buildTerminalNotification(job, config.label),
+          loading: false,
+          autoClose: 5000,
+          withCloseButton: true,
+        });
       } else if (!isTerminal) {
-        // Still running — check if progress/phase changed
-        const progressChanged =
-          prev.progressPercent !== (job.progressPercent ?? 0) ||
-          prev.currentItem !== job.currentItem ||
-          prev.phase !== (job.phase ?? '') ||
-          prev.nextAttemptAt !== job.nextAttemptAt ||
-          prev.mediaSummary !== mediaReconciliationSummary(job);
-
         if (progressChanged) {
-          if (affectsWorkspace) workspaceProgressChanged = true;
           notifications.update({
             id: notifId,
             title: config.label,
@@ -306,14 +297,14 @@ export function useJobNotifications() {
         }
 
         // Mid-job error toast (rate-limited per job)
-        if (hasErrors && !prev.hasErrors) {
+        if (job.hasErrors && !prev.hasErrors) {
           const lastError = errorCooldownRef.current.get(job.id) ?? 0;
           if (now - lastError > 10_000) {
             errorCooldownRef.current.set(job.id, now);
             notifications.update({
               id: notifId,
               title: `${config.label}: Warning`,
-              message: `${notificationSubject(job)}: error during ${job.phase}`,
+              message: `${job.sourceFilename}: error during ${job.phase}`,
               color: 'yellow',
               loading: true,
               autoClose: false,
@@ -349,7 +340,11 @@ export function useJobNotifications() {
 
     // Cleanup orphans: jobs that disappeared while non-terminal
     for (const [id, snapshot] of prevMap) {
-      if (!currentJobIds.has(id) && !snapshot.isTerminal) {
+      if (
+        !currentJobIds.has(id) &&
+        !snapshot.isTerminal &&
+        !isEnrichmentJobType(snapshot.jobType)
+      ) {
         notifications.hide(jobNotificationId(id));
       }
     }
@@ -357,15 +352,7 @@ export function useJobNotifications() {
     // Update snapshot
     const nextMap = new Map<string, JobSnapshot>();
     for (const job of jobs) {
-      nextMap.set(job.id, {
-        isTerminal: job.isTerminal ?? false,
-        hasErrors: job.hasErrors ?? false,
-        progressPercent: job.progressPercent ?? 0,
-        currentItem: job.currentItem,
-        phase: job.phase ?? '',
-        nextAttemptAt: job.nextAttemptAt,
-        mediaSummary: mediaReconciliationSummary(job),
-      });
+      nextMap.set(job.id, snapshotJob(job));
     }
     prevJobsRef.current = nextMap;
 
@@ -378,6 +365,6 @@ export function useJobNotifications() {
   }, [
     jobs,
     queryClient,
-    location.pathname,
+    navigate,
   ]);
 }
