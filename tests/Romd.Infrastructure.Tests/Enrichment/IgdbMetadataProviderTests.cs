@@ -186,19 +186,6 @@ public class IgdbMetadataProviderTests
         };
     }
 
-    private static HttpResponseMessage CreateGameResponse(int id = 12345, string name = "Super Mario World")
-    {
-        var games = new[]
-        {
-            new Dictionary<string, object> { ["id"] = id, ["name"] = name, ["summary"] = "A platform game" }
-        };
-        string json = JsonSerializer.Serialize(games);
-        return new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new StringContent(json, Encoding.UTF8, "application/json")
-        };
-    }
-
     private static HttpResponseMessage CreateGameResponseWithAgeRatings(params object[] ageRatings)
     {
         var games = new[]
@@ -345,54 +332,128 @@ public class IgdbMetadataProviderTests
         results[2].Result.ExternalId.ShouldBe("43");
     }
 
-    [Fact]
-    public async Task FetchAsync_MultiQueryFailsForFetchById_FallsBackToIndividual()
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, "")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "")]
+    [InlineData(HttpStatusCode.OK, "{")]
+    [InlineData(HttpStatusCode.OK, "null")]
+    [InlineData(HttpStatusCode.OK, "[42]")]
+    [InlineData(null, null)]
+    public async Task FetchAsync_MultiQueryFailure_ReturnsErrorsWithoutIndividualLookups(HttpStatusCode? status, string? body)
     {
         int requestCount = 0;
         var provider = CreateProvider(request =>
         {
-            if (request.RequestUri?.Host == "id.twitch.tv")
-            {
+            if (request.RequestUri!.Host == "id.twitch.tv")
                 return CreateTokenResponse();
-            }
 
             requestCount++;
-            // Multi-query fails
-            if (request.RequestUri?.AbsolutePath == "/v4/multiquery")
+            request.RequestUri.AbsolutePath.ShouldBe("/v4/multiquery");
+            if (status is null)
+                throw new HttpRequestException("Simulated connection failure.");
+            return new HttpResponseMessage(status.Value)
             {
-                return new HttpResponseMessage(HttpStatusCode.InternalServerError);
-            }
-
-            // Both individual lookups must request the same IDs as the failed batch.
-            var query = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
-            query.ShouldNotContain("search");
-            return requestCount switch
-            {
-                2 when query.Contains("where id = 111;", StringComparison.Ordinal) => CreateGameResponse(111),
-                3 when query.Contains("where id = 222;", StringComparison.Ordinal) => CreateGameResponse(222),
-                _ => throw new InvalidOperationException("Unexpected individual lookup.")
+                Content = new StringContent(body!, Encoding.UTF8, "application/json")
             };
         });
 
-        var contexts = new[]
+        var requests = new[]
         {
             new MetadataFetchRequest("111", new() { TitleName = "Game 1", PlatformShortName = "snes" }),
+            new MetadataFetchRequest("0", new() { TitleName = "Invalid ID", PlatformShortName = "snes" }),
             new MetadataFetchRequest("222", new() { TitleName = "Game 2", PlatformShortName = "genesis" })
         };
+        var results = new List<(MetadataFetchRequest Request, EnrichmentResult Result)>();
 
-        var results = new List<(MetadataFetchRequest, EnrichmentResult)>();
-        await foreach (var pair in provider.FetchAsync(ToAsyncEnumerable(contexts)))
-        {
+        await foreach (var pair in provider.FetchAsync(ToAsyncEnumerable(requests)))
             results.Add(pair);
-        }
 
-        // Both should succeed via individual fallback
-        results.Count.ShouldBe(2);
-        results[0].Item2.Outcome.ShouldBe(EnrichmentOutcome.Found);
-        results[1].Item2.Outcome.ShouldBe(EnrichmentOutcome.Found);
+        requestCount.ShouldBe(1);
+        results.Count.ShouldBe(requests.Length);
+        for (var index = 0; index < requests.Length; index++)
+            results[index].Request.ShouldBeSameAs(requests[index]);
+        results.ShouldAllBe(pair => pair.Result.Outcome == EnrichmentOutcome.Error);
+        results.Select(pair => pair.Result.ErrorMessage).ShouldBe([
+            "IGDB batch lookup failed.",
+            "IGDB requires a positive numeric game ID.",
+            "IGDB batch lookup failed."
+        ]);
+    }
 
-        // Multi-query (1) + individual fallbacks (2) = 3 IGDB requests
-        requestCount.ShouldBe(3);
+    [Fact]
+    public async Task FetchAsync_BatchWithMissingResultsOrAliases_KeepsValidSiblings()
+    {
+        var provider = CreateProvider(request => request.RequestUri!.Host == "id.twitch.tv" ? CreateTokenResponse() :
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                    [{"name":"q3","result":[{"id":44,"name":"Last Game"}]},
+                     {"name":"q0","result":[]},
+                     null,
+                     {"result":[]},
+                     {"name":"","result":[]},
+                     {"name":"q2","result":null}]
+                    """, Encoding.UTF8, "application/json")
+            });
+        var requests = new[]
+        {
+            new MetadataFetchRequest("41", new() { TitleName = "First", PlatformShortName = "snes" }),
+            new MetadataFetchRequest("42", new() { TitleName = "Missing alias", PlatformShortName = "snes" }),
+            new MetadataFetchRequest("43", new() { TitleName = "Missing result", PlatformShortName = "snes" }),
+            new MetadataFetchRequest("44", new() { TitleName = "Last Game", PlatformShortName = "snes" })
+        };
+        var results = new List<(MetadataFetchRequest Request, EnrichmentResult Result)>();
+
+        await foreach (var pair in provider.FetchAsync(ToAsyncEnumerable(requests)))
+            results.Add(pair);
+
+        results.Count.ShouldBe(requests.Length);
+        for (var index = 0; index < requests.Length; index++)
+            results[index].Request.ShouldBeSameAs(requests[index]);
+        results.Select(pair => pair.Result.Outcome).ShouldBe([
+            EnrichmentOutcome.NotFound, EnrichmentOutcome.Error, EnrichmentOutcome.Error, EnrichmentOutcome.Found
+        ]);
+        results[3].Result.ExternalId.ShouldBe("44");
+    }
+
+    [Fact]
+    public async Task FetchAsync_BatchCancelled_PropagatesCallerCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var provider = CreateProvider(request =>
+        {
+            if (request.RequestUri!.Host == "id.twitch.tv")
+                return CreateTokenResponse();
+            cancellation.Cancel();
+            throw new OperationCanceledException(cancellation.Token);
+        });
+        var request = new MetadataFetchRequest("42", new() { TitleName = "Game", PlatformShortName = "snes" });
+
+        await Should.ThrowAsync<OperationCanceledException>(() =>
+            DrainAsync(provider.FetchAsync(ToAsyncEnumerable(request), cancellation.Token)));
+    }
+
+    [Fact]
+    public async Task FetchAsync_BatchTransportTimeout_ReturnsProviderErrorWithoutIndividualLookups()
+    {
+        int requestCount = 0;
+        var provider = CreateProvider(request =>
+        {
+            if (request.RequestUri!.Host == "id.twitch.tv")
+                return CreateTokenResponse();
+
+            requestCount++;
+            request.RequestUri.AbsolutePath.ShouldBe("/v4/multiquery");
+            throw new TaskCanceledException("Simulated HTTP timeout.");
+        });
+        var request = new MetadataFetchRequest("42", new() { TitleName = "Game", PlatformShortName = "snes" });
+        await using var results = provider.FetchAsync(ToAsyncEnumerable(request)).GetAsyncEnumerator();
+
+        (await results.MoveNextAsync()).ShouldBeTrue();
+        results.Current.Result.Outcome.ShouldBe(EnrichmentOutcome.Error);
+        results.Current.Result.ErrorMessage.ShouldBe("IGDB batch lookup failed.");
+        (await results.MoveNextAsync()).ShouldBeFalse();
+        requestCount.ShouldBe(1);
     }
 
     [Fact]

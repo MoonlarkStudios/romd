@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -6,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Polly.CircuitBreaker;
 using Romd.Admin.Application.Source.Platform;
 using Romd.Admin.Application.Titles.Enrichment;
 using Romd.Domain.Catalog;
@@ -181,7 +183,7 @@ public sealed partial class IgdbMetadataProvider : IMetadataProvider
         }
 
         ILookup<string, MultiQueryResponse>? responses = null;
-        bool authenticationRejected = false;
+        string batchFailure = "IGDB batch lookup failed.";
         if (query.Length > 0)
         {
             try
@@ -189,15 +191,14 @@ public sealed partial class IgdbMetadataProvider : IMetadataProvider
                 await _rateLimiter.AcquireAsync(ProviderId, ct);
                 responses = (await SendMultiQueryAsync(query.ToString(), ct)).ToLookup(x => x.Name, StringComparer.Ordinal);
             }
-            catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
             {
-                // The transport already retried with fresh credentials. Repeating the batch
-                // as individual requests would multiply a permanent authentication failure.
-                authenticationRejected = true;
+                batchFailure = "IGDB authentication failed.";
             }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException)
+            catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or BrokenCircuitException ||
+                                       ex is OperationCanceledException && !ct.IsCancellationRequested)
             {
-                _logger.LogWarning(ex, "IGDB multi-query failed. Retrying the same game IDs individually.");
+                _logger.LogWarning(ex, "IGDB multi-query failed");
             }
         }
 
@@ -208,39 +209,25 @@ public sealed partial class IgdbMetadataProvider : IMetadataProvider
             var id = gameIds[index];
             if (id == 0)
                 yield return (request, EnrichmentResult.Error("IGDB requires a positive numeric game ID."));
-            else if (authenticationRejected)
-                yield return (request, EnrichmentResult.Error("IGDB authentication failed."));
             else if (responses is null)
-                yield return (request, await FetchGameAsync(request.Context, id, ct));
+                yield return (request, EnrichmentResult.Error(batchFailure));
             else
             {
                 var matches = responses[$"q{index}"];
-                var result = matches.Count() > 1
-                    ? EnrichmentResult.Error("IGDB returned duplicate batch results for a game ID.")
-                    : ReadFetchedGame(request.Context, id, matches.SingleOrDefault()?.Result);
+                var result = matches.Count() switch
+                {
+                    1 when matches.Single().Result is { } games => ReadFetchedGame(request.Context, id, games),
+                    > 1 => EnrichmentResult.Error("IGDB returned duplicate batch results for a game ID."),
+                    _ => EnrichmentResult.Error("IGDB did not return a result array for a requested game ID.")
+                };
                 yield return (request, result);
             }
         }
     }
 
-    private async Task<EnrichmentResult> FetchGameAsync(EnrichmentContext context, long id, CancellationToken ct)
+    private EnrichmentResult ReadFetchedGame(EnrichmentContext context, long id, IReadOnlyList<JsonElement> games)
     {
-        try
-        {
-            await _rateLimiter.AcquireAsync(ProviderId, ct);
-            var query = FormattableString.Invariant($"fields {GameFields}; where id = {id}; limit 1;");
-            return ReadFetchedGame(context, id, await SendIgdbRequestAsync("games", query, ct));
-        }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException)
-        {
-            _logger.LogWarning(ex, "Could not fetch IGDB game {GameId}", id);
-            return EnrichmentResult.Error("IGDB game lookup failed.");
-        }
-    }
-
-    private EnrichmentResult ReadFetchedGame(EnrichmentContext context, long id, IReadOnlyList<JsonElement>? games)
-    {
-        if (games is not { Count: > 0 })
+        if (games.Count == 0)
             return EnrichmentResult.NotFound();
         if (games.Count != 1 || games[0].ValueKind != JsonValueKind.Object ||
             !games[0].TryGetProperty("id", out var returnedId) || returnedId.ValueKind != JsonValueKind.Number ||
@@ -272,7 +259,11 @@ public sealed partial class IgdbMetadataProvider : IMetadataProvider
         _logger.LogDebug("IGDB multi-query response ({Length} chars): {Body}",
             body.Length, body.Length > 2000 ? body[..2000] + "..." : body);
 
-        return JsonSerializer.Deserialize<List<MultiQueryResponse>>(body) ?? [];
+        var responses = JsonSerializer.Deserialize<List<MultiQueryResponse?>>(body)
+            ?? throw new JsonException("IGDB returned an invalid multi-query response.");
+
+        // An unusable alias must not discard valid results for other queries in the batch.
+        return responses.OfType<MultiQueryResponse>().Where(item => !string.IsNullOrEmpty(item.Name)).ToList();
     }
 
     private async Task<(string ClientId, IgdbAccessTokenCache.AccessToken Token)> GetAccessTokenAsync(CancellationToken cancellationToken)
@@ -624,5 +615,5 @@ public sealed partial class IgdbMetadataProvider : IMetadataProvider
 
     internal sealed record MultiQueryResponse(
         [property: JsonPropertyName("name")] string Name,
-        [property: JsonPropertyName("result")] List<JsonElement> Result);
+        [property: JsonPropertyName("result")] List<JsonElement>? Result);
 }
