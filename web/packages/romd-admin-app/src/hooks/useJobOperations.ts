@@ -3,6 +3,7 @@ import type { Job } from '@romd/admin-api-client';
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { canPerformJobAction, type JobAction } from '../components/Jobs/jobActionEligibility';
+import { isEnrichmentJobType } from '../components/Jobs/jobTypeRegistry';
 import { useArchiveJob, useCancelJob, useRetryJob } from './api/useJobActions';
 import { usePermissions } from './usePermissions';
 
@@ -25,6 +26,7 @@ export function useJobOperations() {
   const handleCancel = async (job: Job) => {
     try {
       await cancelMutation.mutateAsync(job.id);
+      if (isEnrichmentJobType(job.jobType)) return;
       const media = job.jobType === 'media-reconciliation';
       notifications.show({
         title: media ? 'Cancellation requested' : 'Job cancelled',

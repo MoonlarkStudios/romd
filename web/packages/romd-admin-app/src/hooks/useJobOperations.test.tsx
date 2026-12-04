@@ -1,3 +1,4 @@
+import type { Job } from '@romd/admin-api-client';
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
@@ -71,6 +72,41 @@ beforeEach(() => {
     requeued: 1,
   });
 });
+describe('enrichment cancellation', () => {
+  const job: Job = {
+    jobType: 'artwork-completion',
+    id: 'enrichment-run',
+    correlationId: 'run-correlation',
+    sourceFilename: 'Enrich titles',
+    phase: 'Enriching',
+    progressPercent: 20,
+    errors: [],
+  };
+
+  it('leaves successful cancellation feedback to the job status', async () => {
+    const { result } = setup();
+    await act(async () => {
+      await result.current.operations.onCancel(job);
+    });
+    expect(cancel).toHaveBeenCalledWith(job.id);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('keeps failed cancellation feedback', async () => {
+    cancel.mockRejectedValue(new Error('The job has finished.'));
+    const { result } = setup();
+    await act(async () => {
+      await result.current.operations.onCancel(job);
+    });
+    expect(notify).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        title: 'Failed to cancel',
+        message: 'The job has finished.',
+      }),
+    );
+  });
+});
+
 describe('media job operations', () => {
   it.each([
     subjectReconciliationJob(),

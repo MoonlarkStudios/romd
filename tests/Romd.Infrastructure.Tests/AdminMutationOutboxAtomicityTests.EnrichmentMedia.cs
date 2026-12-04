@@ -127,7 +127,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
                             NullLogger<TitleEnrichmentPipeline>.Instance,
                             Substitute.For<Romd.Admin.Application.Artwork.IAutomaticArtworkService>(),
                             Substitute.For<Romd.Admin.Application.Artwork.IArtworkCompletionStore>(), clock: TimeProvider.System,
-                            enrichmentLock: new TitleEnrichmentLock(db, TimeProvider.System)));
+                            enrichmentLock: new TitleEnrichmentLock(db, TimeProvider.System)), TimeProvider.System);
                     });
                 completed.PhaseEnum.ShouldBe(EnrichmentJobPhase.Completed);
             }

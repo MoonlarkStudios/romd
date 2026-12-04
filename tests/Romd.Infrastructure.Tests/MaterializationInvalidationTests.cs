@@ -429,7 +429,7 @@ public sealed class MaterializationInvalidationTests
             Options.Create(new EnrichmentOptions { MinimumAutoEnrichConfidence = 0.6f }),
             NullLogger<TitleEnrichmentPipeline>.Instance, Substitute.For<Romd.Admin.Application.Artwork.IAutomaticArtworkService>(),
             Substitute.For<Romd.Admin.Application.Artwork.IArtworkCompletionStore>(), clock: TimeProvider.System,
-            enrichmentLock: new Enrichment.Helpers.UncontendedTitleEnrichmentLock()));
+            enrichmentLock: new Enrichment.Helpers.UncontendedTitleEnrichmentLock()), TimeProvider.System);
 
         await executor.ExecuteAsync(
             EnrichmentJob.Create("Title 1", 1, 10, TimeProvider.System.GetUtcNow()),

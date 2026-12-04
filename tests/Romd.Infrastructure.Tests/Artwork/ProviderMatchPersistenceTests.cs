@@ -161,7 +161,8 @@ public sealed partial class ProviderMatchPersistenceTests : IDisposable
             Substitute.For<Romd.Admin.Application.Artwork.IArtworkCompletionStore>(), TimeProvider.System,
             new Romd.Persistence.Repositories.TitleEnrichmentLock(db, TimeProvider.System));
 
-        await new Romd.Infrastructure.Jobs.Executors.EnrichmentJobExecutor(pipeline).ExecuteAsync(claim.Job, context);
+        await new Romd.Infrastructure.Jobs.Executors.EnrichmentJobExecutor(pipeline, TimeProvider.System)
+            .ExecuteAsync(claim.Job, context);
 
         db.ChangeTracker.Clear();
         (await db.Titles.SingleAsync(x => x.Id == 1)).EnrichmentStatus

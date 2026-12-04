@@ -30,13 +30,17 @@ public sealed class ArtworkCompletionJobExecutorTests
         titles.GetAggregateAsync(1, default).Returns(Title.Rehydrate(1, 10, "Game", "game", null, null, null, null, null, null, null, EnrichmentStatus.None, null, DateTimeOffset.UtcNow));
         platforms.GetByIdAsync(10, default).Returns(Platform.Rehydrate(10, "Test", "test", "Test", DateTimeOffset.UtcNow));
         var context = new JobContext(null, _ => Task.CompletedTask, default, jobId: job.Id);
-        Task Defer()
+        void Defer() => context.RequestDeferral(DateTimeOffset.UtcNow.AddMinutes(2));
+        artwork.FillAsync(Arg.Any<Title>(), Arg.Any<Platform>(), context, default).Returns(_ =>
         {
-            context.RequestDeferral(DateTimeOffset.UtcNow.AddMinutes(2));
+            Defer();
             return Task.CompletedTask;
-        }
-        artwork.FillAsync(Arg.Any<Title>(), Arg.Any<Platform>(), context, default).Returns(_ => Defer());
-        pipeline.EnrichAsync(1, 10, context, TitleEnrichmentLockMode.Transaction).Returns(_ => Defer());
+        });
+        pipeline.EnrichAsync(1, 10, context, TitleEnrichmentLockMode.Transaction).Returns(_ =>
+        {
+            Defer();
+            return Task.FromResult(MetadataExecutionOutcome.NotAttempted);
+        });
 
         await new ArtworkCompletionJobExecutor(store, titles, platforms, artwork,
             NullLogger<ArtworkCompletionJobExecutor>.Instance, clock: TimeProvider.System, pipeline).ExecuteAsync(job, context);
@@ -117,7 +121,8 @@ public sealed class ArtworkCompletionJobExecutorTests
             : Task.FromResult<Title?>(Title.Rehydrate(call.Arg<int>(), 10, "Game", "game", null, null, null, null, null, null, null, EnrichmentStatus.None, null, DateTimeOffset.UtcNow)));
         platforms.GetByIdAsync(10, default).ReturnsForAnyArgs(Platform.Rehydrate(10, "Test", "test", "Test", DateTimeOffset.UtcNow));
         var context = new JobContext(null, _ => Task.CompletedTask, default, jobId: job.Id);
-        pipeline.EnrichAsync(1, 10, context, TitleEnrichmentLockMode.Transaction).Returns(Task.FromException(new InvalidOperationException("No enabled, configured metadata providers are available.")));
+        pipeline.EnrichAsync(1, 10, context, TitleEnrichmentLockMode.Transaction).Returns(
+            Task.FromException<MetadataExecutionOutcome>(new InvalidOperationException("No enabled, configured metadata providers are available.")));
         store.OutcomesAsync(job.Id, 2, default).Returns(Enum.GetValues<ArtworkRole>().ToDictionary(x => x, _ => ArtworkCompletionOutcome.Updated));
         var metadata = new Dictionary<int, MetadataExecutionOutcome>();
         store.CompleteAsync(job.Id, Arg.Any<int>(), Arg.Any<IReadOnlyDictionary<ArtworkRole, ArtworkCompletionOutcome>>(), Arg.Any<MetadataExecutionOutcome>(), context, default)

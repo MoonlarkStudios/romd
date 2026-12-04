@@ -170,6 +170,12 @@ export function isJobType(value: string): value is NonNullable<Job['jobType']> {
   return Object.hasOwn(registry, value);
 }
 
+export function isEnrichmentJobType(jobType: Job['jobType']): boolean {
+  return (
+    jobType === 'enrichment' || jobType === 'bulk_enrichment' || jobType === 'artwork-completion'
+  );
+}
+
 export function getJobTypeConfig(jobType: string | undefined): JobTypeConfig {
   return registry[jobType ?? ''] ?? fallback;
 }
