@@ -18,6 +18,29 @@ namespace Romd.Infrastructure.Tests.Enrichment;
 
 public sealed class IgdbProviderIdentityTests
 {
+    [Theory]
+    [InlineData("YYYYMMDD", 1995, true)]
+    [InlineData("YYYYMM", 1995, false)]
+    [InlineData("YYYY", 1995, false)]
+    [InlineData(null, 1995, false)]
+    [InlineData("YYYYMMDD", 1994, false)]
+    public async Task ResolveAsync_ReadsOnlyExplicitFullReleaseDates(string? precision, int year, bool exact)
+    {
+        using var rig = new Rig(_ => Json(new[] { new { id = 1, name = "Game", slug = "game",
+            release_dates = new[] { new { y = year, date = 794880000, date_format = new { format = precision },
+                platform = new { id = 29, name = "Console" } } } } }));
+        rig.Mappings.GetProviderMappingsByShortNameAsync("igdb", Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<string, string> { ["system"] = "29" });
+
+        var result = await rig.Adapter.ResolveAsync("1", default);
+
+        result.IsError.ShouldBeFalse();
+        rig.Queries.Single().ShouldContain("release_dates.date_format.format");
+        var releases = result.Value.Releases.ShouldNotBeNull();
+        releases.Count.ShouldBe(2);
+        releases.Select(r => r.ReleaseDay).Distinct().ShouldHaveSingleItem().ShouldBe(exact ? new DateOnly(1995, 3, 11) : null);
+    }
+
     [Fact]
     public async Task SearchAsync_ReadsExplicitGameTypeParentAndStatus()
     {

@@ -211,6 +211,20 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                         excludedEdition = verified.IsError ? null : verified.Value;
                         knownEditionConflict = excludedEdition is null;
                     }
+                    ConsoleReleaseProof? exactRelease = null;
+                    if ((knownEditionConflict || release is null && arcadeYears.Count > 0) && trustedGame is not null && igdb is not null &&
+                        found.Value is { Consistent: true, ArtworkAliases.Count: 0 })
+                    {
+                        var verified = await VerifyConsoleReleaseDayAsync(snapshot, ranked, trustedGame, igdb, adapter, ct);
+                        if (verified.IsError && RememberThrottle(adapter.Id, verified.Errors))
+                            continue;
+                        if (!verified.IsError && verified.Value is { } proof)
+                        {
+                            exactRelease = proof;
+                            release = proof.Candidate;
+                            knownEditionConflict = false;
+                        }
+                    }
                     if (knownEditionConflict)
                         decision = decision with
                         {
@@ -240,6 +254,8 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                                     : "SteamGridDB matches the trusted IGDB title, whose explicit alias agrees with the hash-verified retail DAT title.";
                             explanation = $"{titleEvidence} SteamGridDB's release year ({accepted.Year}) matches {igdbYearSource}.";
                         }
+                        if (exactRelease is not null)
+                            explanation = $"The hash-verified retail title identifies one SteamGridDB gallery. Its release date ({exactRelease.Day:yyyy-MM-dd}) matches the trusted IGDB release on {exactRelease.Platform}. An exact IGDB title search ruled out competing editions.";
                         if (excludedEdition is not null)
                             explanation += $" {excludedEdition}";
                         decision = decision with
@@ -247,8 +263,9 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                             State = "AutoAccepted",
                             Explanation = explanation,
                             Candidates = [release, .. ranked.Where(candidate => candidate.Game.Id != release.Game.Id)],
-                            Dependencies = artworkYears.Length == 0 ? [] : decision.Dependencies,
-                            ArtworkPlatformAliases = aliasReleases.Length > 0 ? snapshot.ArtworkPlatformAliases : null
+                            Dependencies = artworkYears.Length == 0 && exactRelease is null ? [] : decision.Dependencies,
+                            ArtworkPlatformAliases = aliasReleases.Length > 0 || exactRelease is not null && snapshot.ArtworkPlatformAliases.Count > 0
+                                ? snapshot.ArtworkPlatformAliases : null
                         };
                     }
                     else if (evaluation is IdentityDecision.AutoAccepted)

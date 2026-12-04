@@ -453,6 +453,19 @@ public sealed class SteamGridDbArtworkProviderTests
     }
 
     [Fact]
+    public async Task ResolveIdentity_PreservesTheGalleryReleaseDayInUtc()
+    {
+        var handler = new Handler(_ => Json(new { success = true, data = new { id = 42, name = "Game", release_date = 794880000 } }));
+        using var provider = new SteamGridDbArtworkProvider(new Credentials(), handler);
+
+        var result = await provider.ResolveIdentityAsync("42", default);
+
+        result.IsError.ShouldBeFalse();
+        result.Value.ReleaseDay.ShouldBe(new DateOnly(1995, 3, 11));
+        result.Value.Year.ShouldBe(1995);
+    }
+
+    [Fact]
     public async Task ResolveIdentity_NoSuchGame_IsNotFound()
     {
         var handler = new Handler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));

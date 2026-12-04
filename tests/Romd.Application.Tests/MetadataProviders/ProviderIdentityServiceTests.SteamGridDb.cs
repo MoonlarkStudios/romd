@@ -901,7 +901,7 @@ public sealed partial class ProviderIdentityServiceTests
         {
             ProvisionalGameId = "2",
             ProvisionalPolicyVersion = scenario == "previous provisional policy" ? null : ProvisionalProviderMatchPolicy.Version,
-            ArtworkReleasePolicyVersion = scenario == "previous artwork policy" ? "steamgriddb-title-year-16" : "steamgriddb-title-year-17"
+            ArtworkReleasePolicyVersion = scenario == "previous artwork policy" ? "steamgriddb-title-year-17" : "steamgriddb-title-year-18"
         };
         var service = CreateSonicSteamGridDb([SonicGame("2", 1991)],
             [igdb with { Trusted = scenario != "lost trust" },
@@ -925,7 +925,7 @@ public sealed partial class ProviderIdentityServiceTests
     public async Task DiscoverAsync_TrustedArtwork_RechecksOnlyOutdatedAutomaticLinks(
         string policy, bool confirmed, bool suppressed, bool shouldSearch)
     {
-        const string currentPolicy = "steamgriddb-title-year-17";
+        const string currentPolicy = "steamgriddb-title-year-18";
         var game = SonicGame("2", 1991);
         var previous = new ProviderIdentityDecision("AutoAccepted", "Previous match.", "catalog", "fingerprint", [])
         {
@@ -989,6 +989,81 @@ public sealed partial class ProviderIdentityServiceTests
         {
             decision.Explanation.ShouldContain("arcade release");
             decision.Candidates.Single().Evidence.ShouldNotContain("Release year matches the trusted IGDB game on the local platform.");
+        }
+    }
+
+    [Theory]
+    [InlineData("alias on another system", true)]
+    [InlineData("arcade year only", true)]
+    [InlineData("direct system without aliases", true)]
+    [InlineData("shared arcade day", false)]
+    [InlineData("console year only", false)]
+    [InlineData("wrong day", false)]
+    [InlineData("other console", false)]
+    [InlineData("same primary title", false)]
+    [InlineData("rival on local alias", false)]
+    [InlineData("undated rival with unknown platform", false)]
+    [InlineData("dated rival alias", false)]
+    [InlineData("rival only in exact search", false)]
+    [InlineData("incomplete exact search", false)]
+    [InlineData("second gallery", false)]
+    public async Task DiscoverAsync_ExactConsoleDay_DistinguishesGalleryFromNamesakes(string scenario, bool accepts)
+    {
+        const string title = "Example Game";
+        var day = new DateOnly(1995, 3, 11);
+        var gallery = new ProviderGame("42", title, "", Year: day.Year);
+        var rival = new ProviderGame("99", "Different title", "", Platforms: ["Other"], Aliases: [title], Releases: [new(null, "Other")]);
+        rival = scenario switch
+        {
+            "same primary title" => rival with { Name = title },
+            "rival on local alias" => rival with { Platforms = ["Regional console"] },
+            "undated rival with unknown platform" => rival with { Platforms = [] },
+            "dated rival alias" => rival with { Year = day.Year },
+            _ => rival
+        };
+        var system = scenario switch { "other console" => "Another console", "direct system without aliases" => "Console", _ => "Regional console" };
+        var rivals = scenario == "arcade year only" ? Array.Empty<ProviderGame>() : [rival];
+        var localRelease = new ProviderRelease(day.Year, system);
+        ProviderRelease[] releases = scenario == "alias on another system" ? [localRelease] : [localRelease, new(day.Year, "Arcade")];
+        var game = new ProviderGame("1", title, "", Year: day.Year, Releases: releases);
+        var current = game with
+        {
+            Releases = releases.Select(r => r with
+            {
+                ReleaseDay = r.Platform == "Arcade" ? (scenario == "shared arcade day" ? day : null) :
+                    scenario == "console year only" ? null : day
+            }).ToArray()
+        };
+        var source = new ProviderIdentityLink("igdb", game.Id, false, false, true, Guid.NewGuid(), null, null,
+            new("AutoAccepted", "Retail title", "catalog", "fingerprint", rivals.Select(r => new ProviderIdentityCandidate(r, 0, false, [], [])).ToArray()))
+        { TrustedGame = game };
+        var igdb = Substitute.For<IProviderIdentityAdapter>();
+        igdb.Id.Returns("igdb");
+        igdb.GetAvailabilityAsync(Arg.Any<CancellationToken>()).Returns(new ProviderAvailability(true, true));
+        var exact = new ProviderGameSearchResult(scenario == "rival only in exact search" ? [game, rival, rival with { Id = "100", Name = title }] :
+            [game, .. rivals], scenario == "incomplete exact search" ? ProviderGameSearchCompleteness.BudgetLimited : ProviderGameSearchCompleteness.Complete, 500);
+        igdb.SearchExactTitleAsync(title, Arg.Any<CancellationToken>()).Returns((ErrorOr<ProviderGameSearchResult>)exact);
+        igdb.ResolveAsync(game.Id, Arg.Any<CancellationToken>()).Returns((ErrorOr<ProviderGame>)current);
+        var service = Create(title, [], _ => scenario == "second gallery" ? new[] { gallery, gallery with { Id = "43" } } : [gallery], [source],
+            completeness: ProviderGameSearchCompleteness.ProviderLimited, datFamily: new([title], false) { MatchedRetailTitles = [title] },
+            providerId: "steamgriddb", years: [], platforms: ["Console"], artworkPlatformAliases: scenario == "direct system without aliases" ? [] : [new(42, "Regional console")], otherAdapter: igdb);
+        _adapter.IdentityScope.Returns(ProviderIdentityScope.CrossPlatformArtwork);
+        _adapter.ResolveAsync(gallery.Id, Arg.Any<CancellationToken>()).Returns((ErrorOr<ProviderGame>)(gallery with
+        { ReleaseDay = scenario == "wrong day" ? day.AddDays(1) : day }));
+
+        await service.DiscoverAsync(1, null, default);
+
+        _decision.ShouldNotBeNull().State.ShouldBe(accepts ? "AutoAccepted" : "NeedsReview");
+        _accepted.ShouldBe(accepts ? gallery : null);
+        if (accepts)
+        {
+            _decision.Explanation.ShouldContain("1995-03-11");
+            _decision.Explanation.ShouldContain(system);
+            _decision.Dependencies.ShouldNotBeNull().ShouldHaveSingleItem().Revision.ShouldBe(source.Revision);
+            if (scenario == "direct system without aliases")
+                _decision.ArtworkPlatformAliases.ShouldBeNull();
+            else
+                _decision.ArtworkPlatformAliases.ShouldNotBeNull().ShouldHaveSingleItem().Name.ShouldBe(system);
         }
     }
 

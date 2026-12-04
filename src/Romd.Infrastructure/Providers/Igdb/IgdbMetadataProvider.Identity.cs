@@ -94,7 +94,7 @@ public sealed partial class IgdbMetadataProvider : IProviderIdentityAdapter
                 return ProviderMatchErrors.NotConfigured;
             var numeric = key.All(char.IsAsciiDigit);
             var query = numeric ? $"where id = {key};" : $"where slug = \"{key}\";";
-            var result = await QueryIdentityAsync(query, 2, deadline.Token);
+            var result = await QueryIdentityAsync(query, 2, deadline.Token, includeReleaseDays: true);
             if (result.IsError)
                 return result.Errors;
             if (result.Value.Count == 0)
@@ -111,11 +111,13 @@ public sealed partial class IgdbMetadataProvider : IProviderIdentityAdapter
         { return ProviderMatchErrors.InvalidResponse; }
     }
 
-    private async Task<ErrorOr<IReadOnlyList<ProviderGame>>> QueryIdentityAsync(string query, int limit, CancellationToken ct)
+    private async Task<ErrorOr<IReadOnlyList<ProviderGame>>> QueryIdentityAsync(string query, int limit, CancellationToken ct,
+        bool includeReleaseDays = false)
     {
         await _rateLimiter.AcquireAsync(ProviderId, ct);
+        var dateFields = includeReleaseDays ? ",release_dates.date,release_dates.date_format.format" : "";
         var response = await ReadArtworkResponseAsync(query +
-            $" fields id,name,slug,cover.image_id,first_release_date,game_type.type,parent_game,game_status.status,platforms.id,platforms.name,alternative_names.name,release_dates.y,release_dates.platform.id,release_dates.platform.name; limit {limit};", ct);
+            $" fields id,name,slug,cover.image_id,first_release_date,game_type.type,parent_game,game_status.status,platforms.id,platforms.name,alternative_names.name,release_dates.y,release_dates.platform.id,release_dates.platform.name{dateFields}; limit {limit};", ct);
         if (response.IsError)
             return response.Errors.Select(error => error.Code switch
             {
@@ -188,10 +190,11 @@ public sealed partial class IgdbMetadataProvider : IProviderIdentityAdapter
                 if (release.TryGetProperty("platform", out var p) && p.ValueKind != JsonValueKind.Null)
                     platform = Name(p);
                 // Keep provider display evidence and add mapped local names for platform-scoped years.
-                releases.Add(new(releaseYear, platform));
+                var day = ExactReleaseDay(release, releaseYear);
+                releases.Add(new(releaseYear, platform) { ReleaseDay = day });
                 if (release.TryGetProperty("platform", out var releasePlatform) && releasePlatform.ValueKind != JsonValueKind.Null)
                     foreach (var key in MappedPlatformKeys(releasePlatform, platformMap))
-                        releases.Add(new(releaseYear, key));
+                        releases.Add(new(releaseYear, key) { ReleaseDay = day });
             }
         }
         return new(number.ToString(System.Globalization.CultureInfo.InvariantCulture), title,
@@ -204,6 +207,16 @@ public sealed partial class IgdbMetadataProvider : IProviderIdentityAdapter
             ParentGameId = game.TryGetProperty("parent_game", out var parent) && parent.ValueKind == JsonValueKind.Number &&
                 parent.TryGetInt64(out var parentId) && parentId > 0 ? parentId.ToString(System.Globalization.CultureInfo.InvariantCulture) : null
         };
+    }
+
+    private static DateOnly? ExactReleaseDay(JsonElement release, int? year)
+    {
+        if (!release.TryGetProperty("date_format", out var format) || format.ValueKind != JsonValueKind.Object ||
+            !format.TryGetProperty("format", out var precision) || precision.ValueKind != JsonValueKind.String || !precision.ValueEquals("YYYYMMDD") ||
+            !release.TryGetProperty("date", out var date) || date.ValueKind != JsonValueKind.Number || !date.TryGetInt64(out var unix))
+            return null;
+        var day = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(unix).UtcDateTime);
+        return day.Year == year ? day : null;
     }
 
     // Provider display labels can differ from the local name (e.g. Mega Drive/Genesis).

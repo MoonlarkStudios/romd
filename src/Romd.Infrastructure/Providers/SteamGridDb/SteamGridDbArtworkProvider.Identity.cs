@@ -7,14 +7,14 @@ namespace Romd.Infrastructure.Providers.SteamGridDb;
 
 public sealed partial class SteamGridDbArtworkProvider
 {
-    private static int? ReleaseYear(JsonElement game)
+    private static DateOnly? ReleaseDay(JsonElement game)
     {
         if (!game.TryGetProperty("release_date", out var date) || date.ValueKind == JsonValueKind.Null)
             return null;
         if (date.ValueKind != JsonValueKind.Number || !date.TryGetInt64(out var unix))
             throw new JsonException("Invalid provider release date.");
         try
-        { return DateTimeOffset.FromUnixTimeSeconds(unix).Year; }
+        { return DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(unix).UtcDateTime); }
         catch (ArgumentOutOfRangeException exception) { throw new JsonException("Invalid provider release date.", exception); }
     }
 
@@ -32,7 +32,7 @@ public sealed partial class SteamGridDbArtworkProvider
             var id = Id(game);
             if (!ValidIdentityName(game.GetProperty("name").GetString(), out var name))
                 return ArtworkProviderErrors.InvalidResponse();
-            return new ProviderGame(id, name, $"https://www.steamgriddb.com/game/{id}", Year: ReleaseYear(game));
+            return new ProviderGame(id, name, $"https://www.steamgriddb.com/game/{id}", Year: ReleaseDay(game)?.Year);
         }
         catch (Exception e) when (IsInvalidJson(e)) { return ArtworkProviderErrors.InvalidResponse(); }
     }
@@ -55,7 +55,8 @@ public sealed partial class SteamGridDbArtworkProvider
             var game = json.RootElement.GetProperty("data");
             if (Id(game) != id || !ValidIdentityName(game.GetProperty("name").GetString(), out var name))
                 return ArtworkProviderErrors.InvalidResponse();
-            return new ProviderGame(id, name, $"https://www.steamgriddb.com/game/{id}", Year: ReleaseYear(game));
+            var day = ReleaseDay(game);
+            return new ProviderGame(id, name, $"https://www.steamgriddb.com/game/{id}", Year: day?.Year) { ReleaseDay = day };
         }
         catch (Exception e) when (IsInvalidJson(e)) { return ArtworkProviderErrors.InvalidResponse(); }
     }

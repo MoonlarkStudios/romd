@@ -13,6 +13,9 @@ public sealed record ProviderGame(
     IReadOnlyList<ProviderRelease>? Releases = null)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateOnly? ReleaseDay { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? GameType { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -22,7 +25,11 @@ public sealed record ProviderGame(
     public string? GameStatus { get; init; }
 }
 
-public sealed record ProviderRelease(int? Year, string? Platform);
+public sealed record ProviderRelease(int? Year, string? Platform)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateOnly? ReleaseDay { get; init; }
+}
 
 /// <summary>Whether this query's observed response was exhausted; never a provider catalog or snapshot guarantee.</summary>
 public enum ProviderGameSearchCompleteness { Complete, ProviderLimited, BudgetLimited }

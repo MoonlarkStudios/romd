@@ -97,6 +97,17 @@ including repeated years under a regional console alias. A different dated conso
 release, an independent catalog year in an exhaustive artwork search, or a verified
 ID bridge can still support a match. An IGDB platform listing can identify a
 hash-verified retail game even when its numerical year cannot identify the artwork.
+
+SteamGridDB can also identify a single gallery by the exact day of a console
+release. The retail DAT, the trusted IGDB game and the gallery must agree on
+the full title. ROMD resolves both provider IDs and compares the gallery date
+with an IGDB release that explicitly records the day on the local system or
+a configured regional alias. An arcade release on that same day keeps the
+gallery in review. An exhaustive IGDB lookup checks primary titles and aliases.
+A later edition can be excluded by its dates. An undated game can be excluded
+only when it shares the title solely as an alias and all its known platforms
+and release records identify other systems.
+
 The catalog groups regional system names such as Super Famicom and SNES.
 Virtual Console releases on Wii, Wii U, or New Nintendo 3DS retain their own
 platforms and dates. Every planned query must finish within budget with
@@ -114,8 +125,8 @@ Discovery preserves operator confirmations and explicit unlinks. Less certain
 matches can still provide provisional artwork when they meet the review rules.
 A name-and-year match also checks the candidates retained by the trusted IGDB
 decision. If another IGDB game shares the artwork name or alias and has a
-release in that year or an unknown first year, the artwork stays in review.
-This applies even when autocomplete returns a single suggestion. When the only
+release in that year or an unknown first year, year evidence alone leaves the
+artwork in review. This applies even when autocomplete returns a single suggestion. When the only
 rival lacks a first-release year and the gallery year matches a trusted release
 on the local system or a configured alias, ROMD checks the rival by numeric IGDB
 ID. Every advertised platform must have a dated release, every date must be
