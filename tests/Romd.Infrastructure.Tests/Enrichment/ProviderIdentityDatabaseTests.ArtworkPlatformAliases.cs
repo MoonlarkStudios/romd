@@ -23,25 +23,28 @@ public sealed partial class ProviderIdentityDatabaseTests
     private static readonly ProviderGame SuperMarioWorldArtwork = new("36886", "Super Mario World", "https://provider.test/game", Year: 1990);
 
     [Theory]
-    [InlineData(ProviderGameSearchCompleteness.Complete, "alias renamed")]
-    [InlineData(ProviderGameSearchCompleteness.Complete, "alias deleted")]
-    [InlineData(ProviderGameSearchCompleteness.Complete, "IGDB revision changed")]
-    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, "alias renamed")]
-    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, "alias deleted")]
-    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, "IGDB revision changed")]
+    [InlineData(ProviderGameSearchCompleteness.Complete, true, "alias renamed")]
+    [InlineData(ProviderGameSearchCompleteness.Complete, true, "alias deleted")]
+    [InlineData(ProviderGameSearchCompleteness.Complete, true, "IGDB revision changed")]
+    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, true, "alias renamed")]
+    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, true, "alias deleted")]
+    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, true, "IGDB revision changed")]
+    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, false, "alias renamed")]
+    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, false, "alias deleted")]
+    [InlineData(ProviderGameSearchCompleteness.ProviderLimited, false, "IGDB revision changed")]
     public async Task DiscoverAsync_CanonicalTitleWithOwnedAlias_SelectsAndRevokesArtworkWhenEvidenceChanges(
-        ProviderGameSearchCompleteness completeness, string scenario)
+        ProviderGameSearchCompleteness completeness, bool sameTitleRival, string scenario)
     {
         await using var db = _database.CreateContext();
         var igdbRevision = await SeedArtworkPlatformAliasAsync(db, ReferenceOwnership.Romd, "Super Famicom");
         var store = CreateFamilyStore(db);
-        var service = CreateAliasDiscovery(db, store, SuperMarioWorldSearch(completeness,
-            SuperMarioWorldArtwork with { Id = "1", Year = 2006 }, SuperMarioWorldArtwork));
+        var service = CreateAliasDiscovery(db, store, SuperMarioWorldSearch(completeness, sameTitleRival
+            ? [SuperMarioWorldArtwork with { Id = "1", Year = 2006 }, SuperMarioWorldArtwork] : [SuperMarioWorldArtwork]));
         (await store.ReadAsync(1, default)).ShouldNotBeNull().DatParent.ShouldBeNull();
 
         await service.DiscoverAsync(1, null, default);
 
-        bool isProvisional = completeness == ProviderGameSearchCompleteness.ProviderLimited;
+        bool isProvisional = completeness == ProviderGameSearchCompleteness.ProviderLimited && sameTitleRival;
         var authorization = new TitleProviderMatchStore(db, TimeProvider.System);
         var match = (await store.ReadAsync(1, default)).ShouldNotBeNull().Links.Single(link => link.ProviderId == "steamgriddb");
         var decision = match.Decision.ShouldNotBeNull();
@@ -173,7 +176,8 @@ public sealed partial class ProviderIdentityDatabaseTests
         await database.ProvisionAsync();
         var store = CreateFamilyStore(db);
         var service = CreateAliasDiscovery(db, store,
-            SuperMarioWorldSearch(ProviderGameSearchCompleteness.ProviderLimited, SuperMarioWorldArtwork));
+            SuperMarioWorldSearch(ProviderGameSearchCompleteness.ProviderLimited,
+                SuperMarioWorldArtwork, SuperMarioWorldArtwork with { Id = "other", Year = 2006 }));
         await service.DiscoverAsync(1, null, default);
         db.ArtworkAssets.Add(ProvisionalAsset(SuperMarioWorldArtwork.Id, ArtworkRole.Poster, 1));
         await db.SaveChangesAsync();

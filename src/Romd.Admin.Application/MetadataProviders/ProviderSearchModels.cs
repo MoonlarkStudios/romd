@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Romd.Admin.Application.MetadataProviders;
 
 public sealed record ProviderGame(
@@ -8,7 +10,17 @@ public sealed record ProviderGame(
     int? Year = null,
     IReadOnlyList<string>? Platforms = null,
     IReadOnlyList<string>? Aliases = null,
-    IReadOnlyList<ProviderRelease>? Releases = null);
+    IReadOnlyList<ProviderRelease>? Releases = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? GameType { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ParentGameId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? GameStatus { get; init; }
+}
 
 public sealed record ProviderRelease(int? Year, string? Platform);
 

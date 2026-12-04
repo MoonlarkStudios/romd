@@ -54,18 +54,19 @@ identities, exact names require a corroborating system or independent year;
 provider aliases require both. Known platform/year contradictions veto acceptance.
 Cross-platform artwork identities use edition-preserving names; matching dates
 can break ties, while a different port's date does not veto the name. These rules
-can authorize an automatic match only when discovery evidence is complete. Equal
+require complete discovery evidence for ordinary automatic matching. Equal
 candidates, edition conflicts and uncorroborated aliases remain reviewable. Release
 metadata retains the stricter platform/year rules. Scores rank evidence and are
 not probabilities.
 Normalization preserves diacritics, sequel numbers, plus signs, hack markers,
 remake/remaster and edition text; known region/dump annotations may be removed.
-Normalization also recognizes subtitle separators, a trailing indexed “The”, and
+Normalization also recognizes subtitle separators, an indexed “The” at the end
+of a title or before its subtitle, and
 spaced “&”/“and” equivalence. Discovery uses up to six distinct, deterministic
 primary/alias queries per provider. All successful query results are combined
-before assessing ambiguity. A clipped query set or a provider-limited or
-budget-limited response requires review, even if it returns one plausible game
-or no games. Partial failures cannot authorize a match. Candidates with
+before assessing ambiguity. Clipped query sets, capped responses, and partial
+failures cannot authorize a match. Provider-limited responses require review
+unless they meet the SteamGridDB corroboration rules below. Candidates with
 contradictory evidence remain visible but cannot displace a valid winner.
 Policy v5 invalidates earlier automatic trust until reevaluation; it does not
 invalidate explicit confirmations or remove retained artwork.
@@ -82,11 +83,63 @@ trusted IGDB game's stored evidence. A year match breaks a tie in the existing
 candidate scores and appears in the candidate's supporting signals. Discovery
 can automatically accept a verified ID bridge or a unique exact title and
 corroborated release year from an exhaustive search. SteamGridDB autocomplete
-cannot establish that the search is exhaustive. It can support a provisional
-artwork selection when the resolved DAT family, trusted IGDB release and
-returned candidates satisfy the review rules. SteamGridDB lookups reuse queries
-for DAT entries that share the primary title after removing known trailing
-release annotations, such as region, revision and distribution channel. ROMD
+has limited coverage. ROMD can still automatically accept a result that matches
+the trusted IGDB game's primary title after normalization. The local catalog
+title and every hash-matched retail DAT title in one resolved family must agree
+with the primary IGDB title, an explicit alias, or the alternate spelling verified
+when the retail IGDB match was accepted.
+The SteamGridDB year must agree with a dated IGDB release
+on the local platform or an exact name alias from the ROMD system catalog.
+ROMD uses IGDB release rows for the target platform when comparing years.
+A game-wide first release alone provides no console date.
+When matching a console port, ROMD excludes years IGDB also assigns to Arcade,
+including repeated years under a regional console alias. A different dated console
+release, an independent catalog year in an exhaustive artwork search, or a verified
+ID bridge can still support a match. An IGDB platform listing can identify a
+hash-verified retail game even when its numerical year cannot identify the artwork.
+The catalog groups regional system names such as Super Famicom and SNES.
+Virtual Console releases on Wii, Wii U, or New Nintendo 3DS retain their own
+platforms and dates. Every planned query must finish within budget with
+consistent results. When several SteamGridDB records share the verified
+retail title, ROMD can make one bounded IGDB lookup for that title. The
+trusted game's first release must have a date on the local system. Each
+competing year must identify a unique, separate IGDB record with a dated
+release on another system. A same-year namesake, an undated record, an
+incomplete lookup, or a plausible alternate title keeps the match in review.
+The decision retains the DAT fingerprint and IGDB association revision. This
+policy rechecks cached review decisions on the next discovery run. Less certain
+matches can still provide provisional artwork when they meet the review rules.
+A name-and-year match also checks the candidates retained by the trusted IGDB
+decision. If another IGDB game shares the artwork name or alias and has a
+release in that year or an unknown first year, the artwork stays in review.
+This applies even when autocomplete returns a single suggestion. When the only
+rival lacks a first-release year and the gallery year matches a trusted release
+on the local system or a configured alias, ROMD checks the rival by numeric IGDB
+ID. Every advertised platform must have a dated release, every date must be
+later than the gallery year, and every platform must be outside the local system
+and its aliases. Under those conditions, ROMD can rule out a cancelled project
+or a mod whose parent is the trusted game. Missing dates, a conflicting lookup,
+or an ordinary port keep the artwork in review. A verified store ID can still
+identify the artwork directly.
+
+A second gallery can use an alias of the original as the title of a later
+remake. The matcher checks both full titles against exact IGDB results. The
+original title must resolve solely to the trusted main game. The alias must
+resolve to that same record and one explicitly linked remake. The remake year
+must match the second gallery, and its dated platforms must exclude the local
+system and its aliases. The original gallery still needs the complete retail
+title and the original release year on the local system.
+
+On an exhausted IGDB search with no candidates, a hash-verified retail DAT
+title explicitly labeled as a two-game pack can trigger a bundle lookup.
+ROMD requires one exact compound title, a dated bundle on the local platform,
+and a complete reverse membership lookup containing exactly the two distinct
+named games on that platform. The membership query stops at a third result.
+The trusted ID belongs to the bundle.
+
+SteamGridDB lookups reuse queries for DAT entries that share the primary title
+after removing known trailing release annotations, such as region, revision and
+distribution channel. ROMD
 also folds recognized prerelease tags on DAT entries that reduce to the primary
 title. Persistence projects lookup names with `Romd.Dat` and retains the full
 names as identity evidence. Application uses that evidence to plan the bounded
@@ -96,6 +149,12 @@ plausible release, discovery can use the remaining budget for the trusted game's
 multi-word aliases. It searches the whole set of eligible aliases within that
 budget. A unique exact alias match with a corroborated release year can supply
 provisional artwork. The decision retains the IGDB association revision.
+ROMD can grant automatic trust when only one plausible SteamGridDB candidate
+matches an explicit IGDB alias and the original release year on the local
+system. The trusted IGDB primary title must agree with the catalog and
+hash-verified retail DAT. An exact IGDB lookup checks primary titles and
+structured alternate names. Its complete results must uniquely identify the
+same trusted record with unchanged evidence.
 An undated SteamGridDB candidate stays in review when discovery only has search
 evidence. A verified ID bridge can identify a game without a release year.
 
@@ -260,14 +319,48 @@ continue to use the name and year fingerprint.
 
 IGDB can earn automatic trust when the active DAT has no release year. A
 complete, consistent search must find one conflict-free candidate with a dated
-release on the title's system. Its title must match both the catalog title and
-every hash-matched DAT release's title after stripping known release
-annotations. The matched releases must all be retail. Clone ancestors and
-lookup aliases can help find candidates. Full enrichment can grant this trust
-and fetch the metadata. An artwork-only refresh can revalidate an existing
-trusted link while preserving still-current provisional metadata. The decision
-has the same active-DAT fingerprint and review actions as other automatic
-matches.
+release on the title's system. Its primary name or an explicit IGDB alias must
+match both the catalog title and every hash-matched DAT release's title after
+stripping known release annotations. The matched releases must all be retail.
+Clone ancestors and other lookup names can help find candidates. Full
+enrichment can grant this trust and fetch the metadata. An artwork-only refresh
+can revalidate an existing trusted link while preserving still-current
+provisional metadata. The decision has the same active-DAT fingerprint and
+review actions as other automatic matches.
+
+A complete IGDB search can establish two additional forms of retail identity.
+For an ASCII DAT spelling, the same IGDB record must list accented and plain
+multi-word aliases that explain the entire spelling difference. Every remaining
+edition token must agree. ROMD checks both full spellings against IGDB's exact
+names and aliases and requires a dated release on the local platform.
+For a retail main game with plausible rivals, each rival must be explicitly
+classified as a mod whose parent ID points directly to that main game. The full
+title, retail DAT evidence, platform release and exact-name lookup must agree.
+Artwork still needs its own title, release year and competing-edition checks.
+
+If normal IGDB discovery leaves a hash-verified retail title unresolved, ROMD
+can check up to four exact full-title spellings. A dotted initialism must spell
+the initials of every word in its expansion. The other supported form varies
+the apostrophe and its preceding space in an elided “’n” between words. Every
+lookup must finish consistently. An explicit full name or alias and a dated
+local-system release must identify one game. A rival with unknown platform
+evidence keeps the match in review. SteamGridDB evaluates artwork independently.
+
+When the trusted IGDB primary title differs from the hash-verified retail DAT
+title only in the elided “’n”, ROMD searches SteamGridDB across those spellings.
+One artwork identity must match the full DAT title and the trusted IGDB game's
+original year on the local system. ROMD also checks exact IGDB names and aliases
+for each spelling. Every competing edition must have dated releases on other
+systems, all later than the original. A second plausible artwork entry, an
+incomplete exact lookup, or conflicting dates or platforms keeps the artwork in
+review. This rule does not merge dotted initials.
+
+When hash-matched retail releases corroborate the catalog title, IGDB can
+reuse lookups for DAT names that reduce to that title after recognized release
+annotations are stripped. Distinct titles and edition labels have their own
+queries, and the full release names remain available for review. A change in
+the IGDB retail matching policy makes cached IGDB reviews eligible for
+reevaluation on the next full enrichment run.
 
 Discovery reads facts and fingerprints in a consistent database snapshot. Import
 publication checks trust directly in its existing mutation transaction. The new

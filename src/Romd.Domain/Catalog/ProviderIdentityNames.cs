@@ -8,9 +8,12 @@ public static partial class ProviderIdentityNames
     public static string Normalize(string name)
     {
         var normalized = ArtworkIdentityMatcher.Normalize(name);
-        // Move an indexed article rather than dropping it: "The Game" must not become "Game".
-        if (normalized.EndsWith(", THE", StringComparison.Ordinal))
-            normalized = "THE " + normalized[..^5];
+        // Keep the article when a DAT indexes it at the end of the main title, including before a subtitle.
+        const string indexedArticle = ", THE";
+        int titleEnd = normalized.EndsWith(indexedArticle, StringComparison.Ordinal)
+            ? normalized.Length : Separators().Match(normalized).Index;
+        if (normalized.AsSpan(0, titleEnd).EndsWith(indexedArticle, StringComparison.Ordinal))
+            normalized = "THE " + normalized.Remove(titleEnd - indexedArticle.Length, indexedArticle.Length);
         normalized = Conjunction().Replace(normalized, "AND");
         return Whitespace().Replace(Separators().Replace(normalized, " "), " ").Trim();
     }

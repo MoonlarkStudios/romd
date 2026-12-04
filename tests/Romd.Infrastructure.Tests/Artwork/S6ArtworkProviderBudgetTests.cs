@@ -175,6 +175,19 @@ public sealed class S6ArtworkProviderBudgetTests
     }
 
     [Fact]
+    public async Task IgdbCandidates_SlugWithTitlePunctuation_KeepsProviderSourcePage()
+    {
+        var body = JsonSerializer.Serialize(new[] { new { slug = "mega-microgame$", artworks = new[] { IgdbImage(1) } } });
+        using var transport = new HttpClient(new Handler(request => request.RequestUri!.Host == "id.twitch.tv"
+            ? TokenResponse() : Response(body)));
+
+        var result = await Igdb(transport).BrowseArtworkAsync("42", new(ArtworkRole.Hero), 0, CancellationToken.None);
+
+        result.IsError.ShouldBeFalse();
+        result.Value.Items.ShouldHaveSingleItem().SourcePageUrl.ShouldBe("https://www.igdb.com/games/mega-microgame$");
+    }
+
+    [Fact]
     public async Task IgdbCandidates_FiveHundredRawEntries_ReturnsWholeFiniteCollection()
     {
         var body = JsonSerializer.Serialize(new[] { new { slug = "test-game", artworks = Enumerable.Range(1, 500).Select(IgdbImage) } });

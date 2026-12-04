@@ -20,6 +20,10 @@ public sealed record DatFamilySearchEvidence(IReadOnlyList<string> Names, bool R
     public DatParentRelease? Parent { get; init; }
     /// <summary>Unqualified titles of the hash-matched releases, when all are retail.</summary>
     public IReadOnlyList<string> MatchedRetailTitles { get; init; } = [];
+
+    internal bool CorroboratesRetailTitle(string normalizedTitle) => normalizedTitle.Length > 0 &&
+        MatchedRetailTitles.Count > 0 &&
+        MatchedRetailTitles.All(title => normalizedTitle == ProviderIdentityNames.Normalize(title));
 }
 
 public sealed record DatParentRelease(int DatFileId, int GameId, string Name);
