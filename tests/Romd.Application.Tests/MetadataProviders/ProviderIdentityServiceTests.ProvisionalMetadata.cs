@@ -149,7 +149,7 @@ public sealed partial class ProviderIdentityServiceTests
     [InlineData("igdb-retail-title-1", false, false)]
     [InlineData("igdb-retail-title-4", true, true)]
     [InlineData("igdb-retail-title-4", false, false)]
-    [InlineData("igdb-retail-title-6", true, false)]
+    [InlineData("igdb-retail-title-7", true, false)]
     public async Task DiscoverAsync_IgdbCachedReview_RechecksOnFullEnrichmentAfterPolicyChange(string priorVersion,
         bool fullEnrichment, bool expectedSearch)
     {
@@ -171,7 +171,7 @@ public sealed partial class ProviderIdentityServiceTests
         _queries.Count.ShouldBe(expectedSearch ? 1 : 0);
         _accepted.ShouldBe(expectedSearch ? game : null);
         if (expectedSearch)
-            _decision.ShouldNotBeNull().IgdbRetailPolicyVersion.ShouldBe("igdb-retail-title-6");
+            _decision.ShouldNotBeNull().IgdbRetailPolicyVersion.ShouldBe("igdb-retail-title-7");
     }
 
     [Theory]

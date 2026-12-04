@@ -354,6 +354,7 @@ public sealed partial class ProviderIdentityServiceTests
             : new ProviderGameSearchResult(result, scenario == "incomplete IGDB search"
                 ? ProviderGameSearchCompleteness.ProviderLimited : ProviderGameSearchCompleteness.Complete, 500);
         igdb.SearchAsync(title, Arg.Any<CancellationToken>()).Returns(editionSearch);
+        igdb.SearchExactTitleAsync(title, Arg.Any<CancellationToken>()).Returns(editionSearch);
         var family = new DatFamilySearchEvidence(["Local Game (USA)"], false)
         {
             MatchedRetailTitles = scenario == "missing DAT corroboration" ? [] : [title]
@@ -900,7 +901,7 @@ public sealed partial class ProviderIdentityServiceTests
         {
             ProvisionalGameId = "2",
             ProvisionalPolicyVersion = scenario == "previous provisional policy" ? null : ProvisionalProviderMatchPolicy.Version,
-            ArtworkReleasePolicyVersion = scenario == "previous artwork policy" ? "steamgriddb-title-year-15" : "steamgriddb-title-year-16"
+            ArtworkReleasePolicyVersion = scenario == "previous artwork policy" ? "steamgriddb-title-year-16" : "steamgriddb-title-year-17"
         };
         var service = CreateSonicSteamGridDb([SonicGame("2", 1991)],
             [igdb with { Trusted = scenario != "lost trust" },

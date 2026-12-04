@@ -4,9 +4,9 @@ namespace Romd.Admin.Application.MetadataProviders;
 
 internal static class ArtworkReleaseMatchPolicy
 {
-    internal const string Version = "steamgriddb-title-year-16";
+    internal const string Version = "steamgriddb-title-year-17";
 
-    internal sealed record SameTitleEditions(ProviderIdentityCandidate Local, IReadOnlyList<int> OtherYears);
+    internal sealed record SameTitleEditions(ProviderIdentityCandidate Local, IReadOnlyList<int> OtherYears, ProviderGame? Remake = null);
 
     internal static IReadOnlyList<string> FindAlternateTitles(IdentityFacts facts, ProviderGame trustedGame,
         IReadOnlyList<int> platformYears, IEnumerable<ProviderGame> primaryResults)
@@ -110,9 +110,7 @@ internal static class ArtworkReleaseMatchPolicy
 
         var aliases = (trustedGame.Aliases ?? []).Select(ProviderIdentityNames.Normalize).ToHashSet(StringComparer.Ordinal);
         var contenders = PlausibleTitles(candidates, aliases).ToArray();
-        if (contenders.Length < 2 || contenders.Any(candidate =>
-            candidate is not { Eligible: true, Conflicts.Count: 0, Game.Year: >= 1900 and <= 2200 } ||
-            ProviderIdentityNames.Normalize(candidate.Game.Name) != title))
+        if (contenders.Length < 2 || contenders.Any(c => c.Game.Year is not (>= 1900 and <= 2200)))
             return null;
 
         var years = contenders.Select(candidate => candidate.Game.Year!.Value).ToHashSet();
@@ -120,7 +118,19 @@ internal static class ArtworkReleaseMatchPolicy
             trustedGame.Releases?.Any(release => release.Year is { } year && years.Contains(year)) == true)
             return null;
 
-        return new(contenders.Single(candidate => candidate.Game.Year == firstYear), years.Order().ToArray());
+        var original = contenders.Single(c => c.Game.Year == firstYear);
+        if (!original.Eligible || original.Conflicts.Count != 0 || ProviderIdentityNames.Normalize(original.Game.Name) != title)
+            return null;
+        if (contenders.All(c => c.Eligible && c.Conflicts.Count == 0 && ProviderIdentityNames.Normalize(c.Game.Name) == title))
+            return new(original, years.Order().ToArray());
+
+        // A later gallery under a regional or shortened name could belong to a remake.
+        // This only selects the pair for exact IGDB lookups. The alias itself proves no relationship.
+        var other = contenders.Where(c => c != original).Select(c => c.Game).ToArray();
+        if (other is not [var rival] || rival.Year <= firstYear || DatedSystems(trustedGame) is null)
+            return null;
+        var alias = ProviderIdentityNames.Normalize(rival.Name);
+        return alias != title && alias.Contains(' ') && aliases.Contains(alias) ? new(original, [rival.Year!.Value], rival) : null;
     }
 
     internal static ProviderGame? FindCorroboratedAlternateTitle(IdentityFacts facts,
@@ -157,17 +167,22 @@ internal static class ArtworkReleaseMatchPolicy
 
     internal static bool HasOnlyLaterReleasesElsewhere(ProviderGame rival, int artworkYear, ProviderIdentitySnapshot snapshot)
     {
-        if (rival.Year is not null || rival.Platforms is not { Count: > 0 } platforms ||
-            rival.Releases is not { Count: > 0 } releases || releases.Any(r =>
-                string.IsNullOrWhiteSpace(r.Platform) || r.Year is not (>= 1900 and <= 2200) || r.Year <= artworkYear))
+        if (rival.Year <= artworkYear || DatedSystems(rival) is not { } datedSystems ||
+            rival.Releases!.Any(r => r.Year <= artworkYear))
             return false;
-
         var localSystems = snapshot.Facts.Platforms.Concat(snapshot.ArtworkPlatformAliases.Select(a => a.Name))
             .Select(ArtworkIdentityMatcher.Normalize).ToHashSet(StringComparer.Ordinal);
-        var datedSystems = releases.Select(r => ArtworkIdentityMatcher.Normalize(r.Platform!)).ToHashSet(StringComparer.Ordinal);
+        return localSystems.Count > 0 && !datedSystems.Overlaps(localSystems);
+    }
+
+    private static HashSet<string>? DatedSystems(ProviderGame game)
+    {
+        if (game.Platforms is not { Count: > 0 } platforms || game.Releases is not { Count: > 0 } releases ||
+            releases.Any(r => string.IsNullOrWhiteSpace(r.Platform) || r.Year is not (>= 1900 and <= 2200)))
+            return null;
+        var dated = releases.Select(r => ArtworkIdentityMatcher.Normalize(r.Platform!)).ToHashSet(StringComparer.Ordinal);
         // An unaccounted platform could still have a release in the artwork year.
-        return localSystems.Count > 0 && !datedSystems.Overlaps(localSystems) &&
-            datedSystems.SetEquals(platforms.Select(ArtworkIdentityMatcher.Normalize));
+        return dated.SetEquals(platforms.Select(ArtworkIdentityMatcher.Normalize)) ? dated : null;
     }
 
     internal static ProviderGame? FindUniqueIgdbTitle(ProviderGameSearchResult search, string title)

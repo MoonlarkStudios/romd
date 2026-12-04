@@ -15,6 +15,9 @@ public interface IProviderIdentityAdapter
     Task<ErrorOr<ProviderGameSearchResult>> SearchAsync(string query, CancellationToken ct);
     Task<ErrorOr<ProviderGameSearchResult>> SearchExactTitleAsync(string title, CancellationToken ct) =>
         Task.FromResult<ErrorOr<ProviderGameSearchResult>>(ProviderMatchErrors.Unavailable);
+    /// <summary>Games explicitly listed as members of this provider bundle. Unsupported providers cannot verify membership.</summary>
+    Task<ErrorOr<ProviderGameSearchResult>> SearchBundleMembersAsync(string bundleId, CancellationToken ct) =>
+        Task.FromResult<ErrorOr<ProviderGameSearchResult>>(new ProviderGameSearchResult([], ProviderGameSearchCompleteness.ProviderLimited, 3));
     Task<ErrorOr<ProviderGame>> ResolveAsync(string idOrUrl, CancellationToken ct);
 }
 

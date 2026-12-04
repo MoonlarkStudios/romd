@@ -39,6 +39,35 @@ public sealed class IgdbProviderIdentityTests
     }
 
     [Theory]
+    [InlineData(2, ProviderGameSearchCompleteness.Complete)]
+    [InlineData(3, ProviderGameSearchCompleteness.BudgetLimited)]
+    public async Task SearchBundleMembersAsync_UsesNumericRelationAndStopsAtThirdMember(int count,
+        ProviderGameSearchCompleteness expected)
+    {
+        using var rig = new Rig(_ => Json(Games(1, count)));
+
+        var result = await rig.Adapter.SearchBundleMembersAsync("42", default);
+
+        result.IsError.ShouldBeFalse();
+        result.Value.Items.Count.ShouldBe(count);
+        result.Value.Completeness.ShouldBe(expected);
+        result.Value.Limit.ShouldBe(3);
+        rig.Queries.ShouldHaveSingleItem().ShouldContain("where bundles = (42);");
+        rig.Queries[0].ShouldContain("limit 3;");
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("42,43")]
+    public async Task SearchBundleMembersAsync_RejectsInvalidIdBeforeRequest(string id)
+    {
+        using var rig = new Rig(_ => throw new InvalidOperationException());
+        (await rig.Adapter.SearchBundleMembersAsync(id, default)).IsError.ShouldBeTrue();
+        rig.Queries.ShouldBeEmpty();
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(20)]
     [InlineData(99)]

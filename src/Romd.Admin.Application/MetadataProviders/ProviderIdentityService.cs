@@ -186,11 +186,14 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                         ? ArtworkReleaseMatchPolicy.FindSameTitleEditions(snapshot.Facts, ranked, snapshot.DatFamily, trustedGame, artworkYears)
                         : null;
                     bool distinctEditions = false;
-                    if (editions is not null && trustedGame is not null &&
-                        await VerifySameTitleEditionsAsync(snapshot, trustedGame, editions, ct))
+                    if (editions is not null && trustedGame is not null)
                     {
-                        release = editions.Local;
-                        distinctEditions = true;
+                        var verified = await VerifySameTitleEditionsAsync(snapshot, trustedGame, editions, ct);
+                        if (verified.IsError && RememberThrottle(adapter.Id, verified.Errors))
+                            continue;
+                        distinctEditions = !verified.IsError && verified.Value;
+                        if (distinctEditions)
+                            release = editions.Local;
                     }
                     var alternateRelease = release is null && found.Value.Consistent && trustedGame is not null
                         ? await VerifyAlternateArtworkTitleAsync(snapshot, candidates, ranked, trustedGame, artworkYears, ct)
@@ -224,6 +227,8 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                         var explanation = $"SteamGridDB returned a single matching title for {accepted.Year}, supported by {yearSource}.";
                         if (distinctEditions)
                             explanation = $"SteamGridDB matches the original {accepted.Year} release from {igdbYearSource}. IGDB identifies the other same-title results as separate games on different systems.";
+                        if (distinctEditions && editions?.Remake is { } remake)
+                            explanation = $"The full retail title and {accepted.Year} release match {igdbYearSource}. Exact IGDB lookups identify the other gallery as a {remake.Year} remake of this game on another system.";
                         if (alternateRelease is not null)
                             explanation = $"A separate IGDB lookup verified the SteamGridDB title as a unique alias of the trusted game. Its release year ({accepted.Year}) matches {igdbYearSource}.";
                         if (corroboratedRelease is not null)
@@ -310,6 +315,19 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                     }
                     else
                         (decision, retail) = punctuation.Value;
+                }
+                if (canVerifyRetail && decision.State == "NoMatch" && decision.Candidates.Count == 0 &&
+                    IgdbRetailBundle.TryParse(snapshot.Facts.Name) is { } bundle)
+                {
+                    var verified = await bundle.VerifyAsync(adapter, snapshot.Facts, ct);
+                    if (verified.IsError)
+                    {
+                        if (RememberThrottle(adapter.Id, verified.Errors))
+                            continue;
+                        decision = decision with { State = "Unavailable", Explanation = "IGDB could not verify the bundle and its contents." };
+                    }
+                    else if (verified.Value is { } candidate)
+                        retail = new(candidate, "The hash-verified retail pack names both games. IGDB verifies the dated bundle on the local system and exactly those two members.");
                 }
                 if (retail is not null)
                 {
@@ -462,14 +480,40 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
         return edition is null ? null : $"IGDB game {current.Id} is {edition}. All its listed releases are later and on other systems.";
     }
 
-    private async Task<bool> VerifySameTitleEditionsAsync(ProviderIdentitySnapshot snapshot, ProviderGame trustedGame,
+    private async Task<ErrorOr<bool>> VerifySameTitleEditionsAsync(ProviderIdentitySnapshot snapshot, ProviderGame trustedGame,
         ArtworkReleaseMatchPolicy.SameTitleEditions editions, CancellationToken ct)
     {
-        var search = await SearchIgdbAsync(trustedGame.Name, exactTitle: false, ct);
-        return search is not null &&
-            ArtworkReleaseMatchPolicy.HasDistinctIgdbEditions(search, trustedGame, editions,
+        var igdb = adapters.SingleOrDefault(adapter => adapter.Id == "igdb");
+        if (igdb is null || await igdb.GetAvailabilityAsync(ct) is not { Enabled: true, Configured: true })
+            return false;
+        if (editions.Remake is { } gallery)
+        {
+            var canonical = await igdb.SearchExactTitleAsync(trustedGame.Name, ct);
+            if (canonical.IsError)
+                return canonical.Errors;
+            if (!Exhausted(canonical.Value) || canonical.Value.Items is not [var original] ||
+                original.Id != trustedGame.Id || original.GameType != "Main Game" || !SameEvidence(original, trustedGame))
+                return false;
+
+            var alternate = await igdb.SearchExactTitleAsync(gallery.Name, ct);
+            if (alternate.IsError)
+                return alternate.Errors;
+            if (!Exhausted(alternate.Value) || alternate.Value.Items.Count != 2 ||
+                !alternate.Value.Items.Any(g => g.Id == original.Id && SameSearchEvidence(original, g)))
+                return false;
+            var others = alternate.Value.Items.Where(g => g.Id != original.Id).ToArray();
+            return others is [var remake] && remake.GameType == "Remake" && remake.ParentGameId == original.Id &&
+                ProviderIdentityNames.Normalize(remake.Name) == ProviderIdentityNames.Normalize(gallery.Name) &&
+                remake.Year == gallery.Year && remake.Releases?.Any(r => r.Year == remake.Year) == true &&
+                ArtworkReleaseMatchPolicy.HasOnlyLaterReleasesElsewhere(remake, editions.Local.Game.Year!.Value, snapshot);
+        }
+
+        var search = await igdb.SearchAsync(trustedGame.Name, ct);
+        if (search.IsError)
+            return search.Errors;
+        return ArtworkReleaseMatchPolicy.HasDistinctIgdbEditions(search.Value, trustedGame, editions,
                 snapshot.Facts.Platforms.Concat(snapshot.ArtworkPlatformAliases.Select(alias => alias.Name))) &&
-            search.Items.Any(game => game.Id == trustedGame.Id && SameEvidence(trustedGame, game));
+            search.Value.Items.Any(game => game.Id == trustedGame.Id && SameEvidence(trustedGame, game));
     }
 
     private async Task<ProviderIdentityCandidate?> VerifyAlternateArtworkTitleAsync(ProviderIdentitySnapshot snapshot,
@@ -488,7 +532,7 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
         if (!assessment.Eligible || assessment.Conflicts.Count != 0)
             return null;
 
-        var search = await SearchIgdbAsync(alternate.Name, exactTitle: true, ct);
+        var search = await SearchExactIgdbAsync(alternate.Name, ct);
         if (search is null || ArtworkReleaseMatchPolicy.FindUniqueIgdbTitle(search, alternate.Name) is not { } verified ||
             verified.Id != trustedGame.Id || !SameEvidence(trustedGame, verified))
             return null;
@@ -496,13 +540,13 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
         return new(alternate, assessment.Score, assessment.Eligible, assessment.Evidence, assessment.Conflicts);
     }
 
-    private async Task<ProviderGameSearchResult?> SearchIgdbAsync(string query, bool exactTitle, CancellationToken ct)
+    private async Task<ProviderGameSearchResult?> SearchExactIgdbAsync(string query, CancellationToken ct)
     {
         var igdbAdapter = adapters.SingleOrDefault(adapter => adapter.Id == "igdb");
         if (igdbAdapter is null || await igdbAdapter.GetAvailabilityAsync(ct) is not { Enabled: true, Configured: true })
             return null;
 
-        var search = exactTitle ? await igdbAdapter.SearchExactTitleAsync(query, ct) : await igdbAdapter.SearchAsync(query, ct);
+        var search = await igdbAdapter.SearchExactTitleAsync(query, ct);
         return search.IsError ? null : search.Value;
     }
 

@@ -26,16 +26,30 @@ public sealed partial class IgdbMetadataProvider : IProviderIdentityAdapter
     Task<ErrorOr<ProviderGameSearchResult>> IProviderIdentityAdapter.SearchExactTitleAsync(string title, CancellationToken ct) =>
         SearchIdentityAsync(title, exactTitle: true, ct);
 
-    private async Task<ErrorOr<ProviderGameSearchResult>> SearchIdentityAsync(string query, bool exactTitle, CancellationToken ct)
+    private Task<ErrorOr<ProviderGameSearchResult>> SearchIdentityAsync(string query, bool exactTitle, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(query) || query.Length > 200 || query.Any(char.IsControl))
-            return ProviderMatchErrors.InvalidQuery;
+            return Task.FromResult<ErrorOr<ProviderGameSearchResult>>(ProviderMatchErrors.InvalidQuery);
         var escaped = EscapeQuery(query.Trim());
         // Relevance search may omit a known alternative name. Use the provider's
         // structured names when checking whether an alias belongs to another game.
         var titleQuery = exactTitle
             ? $"where name ~ \"{escaped}\" | alternative_names.name ~ \"{escaped}\";"
             : $"search \"{escaped}\";";
+        return ReadIdentitySearchAsync(titleQuery, 100, 5, ct);
+    }
+
+    Task<ErrorOr<ProviderGameSearchResult>> IProviderIdentityAdapter.SearchBundleMembersAsync(string bundleId, CancellationToken ct)
+    {
+        if (!long.TryParse(bundleId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+            out var id) || id <= 0)
+            return Task.FromResult<ErrorOr<ProviderGameSearchResult>>(ProviderMatchErrors.InvalidInput);
+        // Three rows already disprove a two-game pack.
+        return ReadIdentitySearchAsync($"where bundles = ({id});", 3, 1, ct);
+    }
+
+    private async Task<ErrorOr<ProviderGameSearchResult>> ReadIdentitySearchAsync(string query, int pageSize, int maxPages, CancellationToken ct)
+    {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         try
@@ -45,19 +59,19 @@ public sealed partial class IgdbMetadataProvider : IProviderIdentityAdapter
                 return ProviderMatchErrors.NotConfigured;
             var games = new Dictionary<string, ProviderGame>(StringComparer.Ordinal);
             var complete = true;
-            for (var page = 0; page < 5; page++)
+            for (var page = 0; page < maxPages; page++)
             {
-                var result = await QueryIdentityAsync($"{titleQuery} offset {page * 100};", 100, deadline.Token);
+                var result = await QueryIdentityAsync($"{query} offset {page * pageSize};", pageSize, deadline.Token);
                 if (result.IsError)
                     return result.Errors;
                 foreach (var game in result.Value)
                     // Live relevance may move a game between responses. A repeated identity cannot prove exhaustion.
                     complete &= games.TryAdd(game.Id, game);
-                if (result.Value.Count < 100)
+                if (result.Value.Count < pageSize)
                     return new ProviderGameSearchResult(games.Values.ToArray(), complete
-                        ? ProviderGameSearchCompleteness.Complete : ProviderGameSearchCompleteness.ProviderLimited, 500);
+                        ? ProviderGameSearchCompleteness.Complete : ProviderGameSearchCompleteness.ProviderLimited, maxPages * pageSize);
             }
-            return new ProviderGameSearchResult(games.Values.ToArray(), ProviderGameSearchCompleteness.BudgetLimited, 500);
+            return new ProviderGameSearchResult(games.Values.ToArray(), ProviderGameSearchCompleteness.BudgetLimited, maxPages * pageSize);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (OperationCanceledException) { return ProviderMatchErrors.Unavailable; }

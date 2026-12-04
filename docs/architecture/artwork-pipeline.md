@@ -122,6 +122,21 @@ or a mod whose parent is the trusted game. Missing dates, a conflicting lookup,
 or an ordinary port keep the artwork in review. A verified store ID can still
 identify the artwork directly.
 
+A second gallery can use an alias of the original as the title of a later
+remake. The matcher checks both full titles against exact IGDB results. The
+original title must resolve solely to the trusted main game. The alias must
+resolve to that same record and one explicitly linked remake. The remake year
+must match the second gallery, and its dated platforms must exclude the local
+system and its aliases. The original gallery still needs the complete retail
+title and the original release year on the local system.
+
+On an exhausted IGDB search with no candidates, a hash-verified retail DAT
+title explicitly labeled as a two-game pack can trigger a bundle lookup.
+ROMD requires one exact compound title, a dated bundle on the local platform,
+and a complete reverse membership lookup containing exactly the two distinct
+named games on that platform. The membership query stops at a third result.
+The trusted ID belongs to the bundle.
+
 SteamGridDB lookups reuse queries for DAT entries that share the primary title
 after removing known trailing release annotations, such as region, revision and
 distribution channel. ROMD

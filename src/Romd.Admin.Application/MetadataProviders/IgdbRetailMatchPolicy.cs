@@ -6,7 +6,7 @@ namespace Romd.Admin.Application.MetadataProviders;
 
 internal static class IgdbRetailMatchPolicy
 {
-    public const string Version = "igdb-retail-title-6";
+    public const string Version = "igdb-retail-title-7";
 
     internal static ProviderIdentityCandidate? SelectDatedAlias(IdentityFacts facts,
         IReadOnlyList<ProviderIdentityCandidate> ranked)
