@@ -114,7 +114,6 @@ public sealed partial class IgdbMetadataProvider : IProviderIdentityAdapter
     private async Task<ErrorOr<IReadOnlyList<ProviderGame>>> QueryIdentityAsync(string query, int limit, CancellationToken ct,
         bool includeReleaseDays = false)
     {
-        await _rateLimiter.AcquireAsync(ProviderId, ct);
         var dateFields = includeReleaseDays ? ",release_dates.date,release_dates.date_format.format" : "";
         var response = await ReadArtworkResponseAsync(query +
             $" fields id,name,slug,cover.image_id,first_release_date,game_type.type,parent_game,game_status.status,platforms.id,platforms.name,alternative_names.name,release_dates.y,release_dates.platform.id,release_dates.platform.name{dateFields}; limit {limit};", ct);

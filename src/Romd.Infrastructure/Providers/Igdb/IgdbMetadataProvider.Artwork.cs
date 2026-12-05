@@ -34,7 +34,6 @@ public sealed partial class IgdbMetadataProvider
             await InitializeAsync(deadline.Token);
             if (!IsConfigured)
                 return ArtworkProviderErrors.NotConfigured();
-            await _rateLimiter.AcquireAsync(ProviderId, deadline.Token);
             var response = await ReadArtworkResponseAsync(
                 $"where id = {id}; fields slug,cover.image_id,cover.width,cover.height,game_localizations.cover.image_id,game_localizations.cover.width,game_localizations.cover.height,game_localizations.region.name,artworks.image_id,artworks.width,artworks.height,screenshots.image_id,screenshots.width,screenshots.height; limit 1;", deadline.Token);
             if (response.IsError)
@@ -119,13 +118,16 @@ public sealed partial class IgdbMetadataProvider
     private async Task<ErrorOr<JsonDocument>> ReadArtworkResponseAsync(string query, CancellationToken ct)
     {
         const int maximumBytes = 2 * 1024 * 1024;
-        using var response = await SendAuthorizedAsync("games", query, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+        HttpResponseMessage response;
+        try
         {
-            var retryAt = response.Headers.RetryAfter?.Date ??
-                _timeProvider.GetUtcNow().Add(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(1));
-            return ArtworkProviderErrors.RateLimited(retryAt);
+            response = await SendAuthorizedAsync("games", query, HttpCompletionOption.ResponseHeadersRead, ct);
         }
+        catch (IgdbApiThrottledException ex)
+        {
+            return ArtworkProviderErrors.Throttled(ex.Throttle);
+        }
+        using var lease = response;
         if (!response.IsSuccessStatusCode)
             return ArtworkProviderErrors.Unavailable();
         if (response.Content.Headers.ContentLength > maximumBytes)

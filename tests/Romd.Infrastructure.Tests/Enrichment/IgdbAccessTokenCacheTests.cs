@@ -429,14 +429,17 @@ public sealed class IgdbAccessTokenCacheTests
         public TitleClient(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
             TimeProvider clock, IgdbAccessTokenCache tokens, string clientId = "test-client", string secret = "test-secret")
         {
-            _client = new HttpClient(new Handler(send));
+            var cooldown = new IgdbApiCooldown(clock);
+            _client = new HttpClient(new IgdbApiAdmissionHandler(Substitute.For<IProviderRateLimiter>(), cooldown)
+            {
+                InnerHandler = new Handler(send)
+            });
             var aliases = Substitute.For<IPlatformAliasRepository>();
             aliases.GetProviderMappingsByShortNameAsync("igdb", Arg.Any<CancellationToken>())
                 .Returns(new Dictionary<string, string> { ["snes"] = "19" });
             Metadata = new IgdbMetadataProvider(_client,
                 Options.Create(new IgdbProviderOptions { ClientId = clientId, ClientSecret = secret }),
-                Substitute.For<IProviderRateLimiter>(), new MatchConfidenceCalculator(),
-                aliases, clock, NullLogger<IgdbMetadataProvider>.Instance, tokens);
+                new MatchConfidenceCalculator(), aliases, NullLogger<IgdbMetadataProvider>.Instance, tokens, cooldown);
             Artwork = new IgdbArtworkProvider(Metadata, Substitute.For<IHttpClientFactory>());
         }
 

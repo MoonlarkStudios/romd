@@ -1,4 +1,5 @@
 using System.Net;
+using Polly.CircuitBreaker;
 
 namespace Romd.Infrastructure.Providers.Igdb;
 
@@ -12,14 +13,13 @@ public sealed partial class IgdbMetadataProvider
     private async Task<HttpResponseMessage> SendAuthorizedAsync(string endpoint, string query,
         HttpCompletionOption completion, CancellationToken ct)
     {
-        var authorization = await GetAccessTokenAsync(ct);
-        var response = await SendAttemptAsync(authorization);
+        var (response, token) = await SendAttemptAsync();
         if (response.StatusCode != HttpStatusCode.Unauthorized)
             return response;
 
         // A late rejection only invalidates the token attached to this request, never
         // a replacement that another scope has already refreshed.
-        _accessTokens.Invalidate(authorization.Token);
+        _accessTokens.Invalidate(token);
         response.Dispose();
         ct.ThrowIfCancellationRequested();
 
@@ -34,22 +34,31 @@ public sealed partial class IgdbMetadataProvider
         if (!IsConfigured)
             throw new HttpRequestException("IGDB authentication is unavailable.", null, HttpStatusCode.Unauthorized);
 
-        await _rateLimiter.AcquireAsync(ProviderId, ct);
-        authorization = await GetAccessTokenAsync(ct);
-        response = await SendAttemptAsync(authorization);
+        (response, token) = await SendAttemptAsync();
         if (response.StatusCode == HttpStatusCode.Unauthorized)
-            _accessTokens.Invalidate(authorization.Token);
+            _accessTokens.Invalidate(token);
         return response;
 
-        async Task<HttpResponseMessage> SendAttemptAsync((string ClientId, IgdbAccessTokenCache.AccessToken Token) credentials)
+        async Task<(HttpResponseMessage Response, IgdbAccessTokenCache.AccessToken Token)> SendAttemptAsync()
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"{IgdbApiUrl}/{endpoint}")
+            // A known provider wait takes precedence over fetching a token or consulting the HTTP circuit.
+            _cooldown.ThrowIfWaiting(ct);
+            try
             {
-                Content = new StringContent(query)
-            };
-            request.Headers.Add("Client-ID", credentials.ClientId);
-            request.Headers.Add("Authorization", $"Bearer {credentials.Token.Token}");
-            return await _httpClient.SendAsync(request, completion, ct);
+                var authorization = await GetAccessTokenAsync(ct);
+                using var request = new HttpRequestMessage(HttpMethod.Post, $"{IgdbApiUrl}/{endpoint}")
+                {
+                    Content = new StringContent(query)
+                };
+                request.Headers.Add("Client-ID", authorization.ClientId);
+                request.Headers.Add("Authorization", $"Bearer {authorization.Token.Token}");
+                return (await _httpClient.SendAsync(request, completion, ct), authorization.Token);
+            }
+            catch (BrokenCircuitException)
+            {
+                _cooldown.ThrowIfWaiting(ct);
+                throw;
+            }
         }
     }
 }

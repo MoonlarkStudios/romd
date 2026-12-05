@@ -262,8 +262,9 @@ public sealed class S6ArtworkProviderBudgetTests
 
     private static IgdbMetadataProvider Igdb(HttpClient transport) => new(transport,
         Options.Create(new IgdbProviderOptions { ClientId = "s6-test-client", ClientSecret = "s6-test-secret" }),
-        Substitute.For<IProviderRateLimiter>(), new MatchConfidenceCalculator(), Substitute.For<IPlatformAliasRepository>(),
-            TimeProvider.System, NullLogger<IgdbMetadataProvider>.Instance, new IgdbAccessTokenCache(TimeProvider.System));
+        new MatchConfidenceCalculator(), Substitute.For<IPlatformAliasRepository>(),
+        NullLogger<IgdbMetadataProvider>.Instance, new IgdbAccessTokenCache(TimeProvider.System),
+        new IgdbApiCooldown(TimeProvider.System));
 
     private static object IgdbImage(int id) => new { image_id = $"s6_{id}", width = 1920, height = 1080 };
 

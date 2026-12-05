@@ -8,7 +8,7 @@ namespace Romd.Infrastructure.Enrichment;
 
 /// <summary>
 ///     Singleton rate limiter using a SlidingWindowRateLimiter per provider.
-///     Sits above existing Polly retry/circuit-breaker policies.
+///     Callers acquire a permit per provider wire attempt.
 /// </summary>
 public sealed class ProviderRateLimiter : IProviderRateLimiter, IDisposable
 {
@@ -27,7 +27,7 @@ public sealed class ProviderRateLimiter : IProviderRateLimiter, IDisposable
         using var lease = await limiter.AcquireAsync(1, cancellationToken);
         if (!lease.IsAcquired)
         {
-            throw new InvalidOperationException($"Rate limit exceeded for provider '{providerId}'");
+            throw new ProviderRateLimitQueueFullException(providerId);
         }
     }
 
@@ -55,3 +55,6 @@ public sealed class ProviderRateLimiter : IProviderRateLimiter, IDisposable
         _limiters.Clear();
     }
 }
+
+internal sealed class ProviderRateLimitQueueFullException(string providerId)
+    : InvalidOperationException($"Rate limit exceeded for provider '{providerId}'");

@@ -683,13 +683,17 @@ public static class DependencyInjection
 
         services.AddResiliencePolicies();
 
-        services.AddHttpClient("IgdbConnectionTest");
         services.AddScoped<IIgdbProviderSettingsStore, IgdbProviderSettingsStore>();
         services.AddScoped<IgdbProviderSettingsService>();
         services.AddScoped<IIgdbProviderSettingsService>(sp => sp.GetRequiredService<IgdbProviderSettingsService>());
 
-        services.AddHttpClient(nameof(IgdbMetadataProvider))
-            .AddIgdbResilienceHandler();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<IgdbApiCooldown>();
+        services.AddTransient<IgdbApiAdmissionHandler>();
+        services.AddHttpClient("IgdbConnectionTest").AddHttpMessageHandler<IgdbApiAdmissionHandler>();
+        var igdbClient = services.AddHttpClient(nameof(IgdbMetadataProvider));
+        igdbClient.AddIgdbResilienceHandler();
+        igdbClient.AddHttpMessageHandler<IgdbApiAdmissionHandler>();
 
         services.AddOptions<IgdbProviderOptions>()
             .Configure(options =>

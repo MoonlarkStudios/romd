@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Polly.CircuitBreaker;
+using Romd.Admin.Application.MetadataProviders;
 using Romd.Admin.Application.Source.Platform;
 using Romd.Admin.Application.Titles.Enrichment;
 using Romd.Domain.Catalog;
@@ -45,32 +46,29 @@ public sealed partial class IgdbMetadataProvider : IMetadataProvider
     private readonly IgdbProviderSettingsService? _settingsService;
     private bool _initialized;
     private bool _enabled = true;
-    private readonly IProviderRateLimiter _rateLimiter;
-    private readonly TimeProvider _timeProvider;
     private readonly IgdbAccessTokenCache _accessTokens;
+    private readonly IgdbApiCooldown _cooldown;
 
     private IReadOnlyDictionary<string, int>? _platformMap;
 
     public IgdbMetadataProvider(
         HttpClient httpClient,
         IOptions<IgdbProviderOptions> options,
-        IProviderRateLimiter rateLimiter,
         MatchConfidenceCalculator confidenceCalculator,
         IPlatformAliasRepository aliasRepository,
-        TimeProvider timeProvider,
         ILogger<IgdbMetadataProvider> logger,
         IgdbAccessTokenCache accessTokens,
+        IgdbApiCooldown cooldown,
         IgdbProviderSettingsService? settingsService = null)
     {
         _settingsService = settingsService;
         _httpClient = httpClient;
         _options = options.Value;
-        _rateLimiter = rateLimiter;
         _confidenceCalculator = confidenceCalculator;
         _aliasRepository = aliasRepository;
-        _timeProvider = timeProvider;
         _logger = logger;
         _accessTokens = accessTokens;
+        _cooldown = cooldown;
     }
 
     /// <summary>
@@ -106,7 +104,7 @@ public sealed partial class IgdbMetadataProvider : IMetadataProvider
         return map;
     }
 
-    public string ProviderId => "igdb";
+    public string ProviderId => IgdbApiCooldown.ProviderId;
     public string DisplayName => "IGDB";
 
     public async Task InitializeAsync(CancellationToken ct = default)
@@ -183,13 +181,17 @@ public sealed partial class IgdbMetadataProvider : IMetadataProvider
         }
 
         ILookup<string, MultiQueryResponse>? responses = null;
+        ProviderThrottle? throttle = null;
         string batchFailure = "IGDB batch lookup failed.";
         if (query.Length > 0)
         {
             try
             {
-                await _rateLimiter.AcquireAsync(ProviderId, ct);
                 responses = (await SendMultiQueryAsync(query.ToString(), ct)).ToLookup(x => x.Name, StringComparer.Ordinal);
+            }
+            catch (IgdbApiThrottledException ex)
+            {
+                throttle = ex.Throttle;
             }
             catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
             {
@@ -209,6 +211,8 @@ public sealed partial class IgdbMetadataProvider : IMetadataProvider
             var id = gameIds[index];
             if (id == 0)
                 yield return (request, EnrichmentResult.Error("IGDB requires a positive numeric game ID."));
+            else if (throttle is not null)
+                yield return (request, EnrichmentResult.Throttled(throttle));
             else if (responses is null)
                 yield return (request, EnrichmentResult.Error(batchFailure));
             else

@@ -405,6 +405,7 @@ public sealed class IgdbProviderIdentityTests
 
         result.FirstError.Code.ShouldBe("Artwork.ProviderRateLimited");
         ArtworkProviderErrors.GetRetryAfter(result.FirstError).ShouldNotBeNull();
+        ArtworkProviderErrors.GetThrottle(result.FirstError).ShouldNotBeNull().RequestRejected.ShouldBeTrue();
         rig.Queries.Count.ShouldBe(2);
     }
 
@@ -438,7 +439,7 @@ public sealed class IgdbProviderIdentityTests
         var result = await rig.Adapter.SearchAsync("Game", default).WaitAsync(TimeSpan.FromSeconds(15));
 
         result.FirstError.Code.ShouldBe("ProviderMatch.Unavailable");
-        rig.Requests.ShouldBe(0);
+        rig.Queries.ShouldBeEmpty();
     }
 
     private static object[] Games(int start, int count) => Enumerable.Range(start, count)
@@ -460,20 +461,23 @@ public sealed class IgdbProviderIdentityTests
 
         public Rig(Func<string, CancellationToken, Task<HttpResponseMessage>> games, IProviderRateLimiter? limiter = null)
         {
-            _http = new HttpClient(new Handler(async (request, ct) =>
+            var cooldown = new IgdbApiCooldown(TimeProvider.System);
+            _http = new HttpClient(new IgdbApiAdmissionHandler(limiter ?? Substitute.For<IProviderRateLimiter>(), cooldown)
             {
-                Requests++;
-                if (request.RequestUri!.Host == "id.twitch.tv")
-                    return Json(new { access_token = "test-token", expires_in = 3600 });
-                var query = await request.Content!.ReadAsStringAsync(ct);
-                Queries.Add(query);
-                return await games(query, ct);
-            }));
+                InnerHandler = new Handler(async (request, ct) =>
+                {
+                    Requests++;
+                    if (request.RequestUri!.Host == "id.twitch.tv")
+                        return Json(new { access_token = "test-token", expires_in = 3600 });
+                    var query = await request.Content!.ReadAsStringAsync(ct);
+                    Queries.Add(query);
+                    return await games(query, ct);
+                })
+            });
             Adapter = new IgdbMetadataProvider(_http,
                 Options.Create(new IgdbProviderOptions { ClientId = "test-client", ClientSecret = "test-secret" }),
-                limiter ?? Substitute.For<IProviderRateLimiter>(), new MatchConfidenceCalculator(),
-                Mappings, TimeProvider.System, NullLogger<IgdbMetadataProvider>.Instance,
-                new IgdbAccessTokenCache(TimeProvider.System));
+                new MatchConfidenceCalculator(), Mappings, NullLogger<IgdbMetadataProvider>.Instance,
+                new IgdbAccessTokenCache(TimeProvider.System), cooldown);
         }
 
         public void Dispose() => _http.Dispose();
