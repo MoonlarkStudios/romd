@@ -233,8 +233,12 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         await provider.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
 
         // Every provider errors for the single-title job, which commits Failed after the bulk snapshot loaded.
-        (await RunSingleEnrichmentAsync(database, single.Id, null, options, providersFail: true))
-            .PhaseEnum.ShouldBe(EnrichmentJobPhase.Completed);
+        await RunSingleEnrichmentAsync(database, single.Id, null, options, providersFail: true);
+        await using var read = database.CreateReadContext();
+        var singleResult = (await new EnrichmentJobRepository(read, TimeProvider.System)
+            .GetByIdAsync(single.Id)).ShouldNotBeNull();
+        singleResult.PhaseEnum.ShouldBe(EnrichmentJobPhase.Completed);
+        singleResult.Errors.ShouldHaveSingleItem().Message.ShouldBe("All metadata providers failed.");
         await AssertSharedTitleStatusAsync(database, EnrichmentStatus.Failed);
         provider.Release.TrySetResult();
         var result = await running;
@@ -467,7 +471,7 @@ public sealed partial class AdminMutationOutboxAtomicityTests
                 Substitute.For<IStatsNotifier>(), Substitute.For<ILibraryMaterializationService>(), options,
                 NullLogger<TitleEnrichmentPipeline>.Instance, Substitute.For<Romd.Admin.Application.Artwork.IAutomaticArtworkService>(),
                 Substitute.For<Romd.Admin.Application.Artwork.IArtworkCompletionStore>(), clock: TimeProvider.System,
-                enrichmentLock: new TitleEnrichmentLock(db, TimeProvider.System))), executionToken);
+                enrichmentLock: new TitleEnrichmentLock(db, TimeProvider.System)), TimeProvider.System), executionToken);
 
     private static Task<BulkEnrichmentJob> RunBulkEnrichmentAsync(TestDatabase database, Guid id, QueueOperationGate? gate,
         IOptions<EnrichmentOptions> options, ServiceProvider bulkServices, ILogger<BulkEnrichmentJobExecutor> log,

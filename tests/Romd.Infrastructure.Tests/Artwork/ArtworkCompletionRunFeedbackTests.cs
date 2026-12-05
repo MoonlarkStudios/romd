@@ -385,8 +385,13 @@ public sealed class ArtworkCompletionRunFeedbackTests : IDisposable
         (await Outcome(run, 1)).ShouldBe(MetadataExecutionOutcome.Succeeded);
     }
 
-    [Fact]
-    public async Task EnrichmentJobExecutor_SharedPipeline_NeverWritesCompletionRows()
+    [Theory]
+    [InlineData("Completed", false)]
+    [InlineData("NotFound", false)]
+    [InlineData("Failed", false)]
+    [InlineData("Failed", true)]
+    public async Task EnrichmentJobExecutor_SharedPipeline_ReportsSettledProviderErrorsWithoutWritingCompletionRows(
+        string expectedTitleStatus, bool deferArtwork)
     {
         await SeedAsync([1]);
         var run = await AcceptAsync([1]);
@@ -398,10 +403,28 @@ public sealed class ArtworkCompletionRunFeedbackTests : IDisposable
         var context = new JobContext(null, _ => Task.CompletedTask, CancellationToken.None, ownedMutationDelegate: (mutation, ct) =>
             new JobExecutionMutationGuard(db, new EfUnitOfWork(db), clock, ClaimOptions).ExecuteAsync(enrichment.Id, claim.FenceToken, mutation, ct), jobId: enrichment.Id);
 
-        await new EnrichmentJobExecutor(Pipeline(db, new ArtworkCompletionStore(db, clock: TimeProvider.System), _ => OrchestrationResult.Found(1), Substitute.For<IAutomaticArtworkService>()))
-            .ExecuteAsync(claim.Job, context);
+        var result = expectedTitleStatus switch
+        {
+            "Completed" => OrchestrationResult.Found(1),
+            "Failed" => OrchestrationResult.Failed,
+            _ => OrchestrationResult.NotFound
+        };
+        var artwork = Substitute.For<IAutomaticArtworkService>();
+        if (deferArtwork)
+        {
+            artwork.FillAsync(Arg.Any<Title>(), Arg.Any<Platform>(), context, Arg.Any<CancellationToken>(),
+                Arg.Any<IReadOnlyList<ProviderArtworkResult>>()).Returns(_ =>
+            {
+                context.RequestDeferral(clock.GetUtcNow().AddMinutes(1));
+                return Task.CompletedTask;
+            });
+        }
+        var pipeline = Pipeline(db, new ArtworkCompletionStore(db, clock: TimeProvider.System), _ => result, artwork);
+        await new EnrichmentJobExecutor(pipeline, clock).ExecuteAsync(claim.Job, context);
 
-        (await db.Titles.SingleAsync(x => x.Id == 1)).EnrichmentStatus.ShouldBe("Completed");
+        (await db.Titles.SingleAsync(x => x.Id == 1)).EnrichmentStatus.ShouldBe(expectedTitleStatus);
+        claim.Job.HasErrors.ShouldBe(expectedTitleStatus == "Failed" && !deferArtwork);
+        (context.DeferredUntil is not null).ShouldBe(deferArtwork);
         var item = await db.Set<ArtworkCompletionItemEntity>().SingleAsync(x => x.JobId == run);
         item.MetadataOutcome.ShouldBeNull();
         item.CompletedAt.ShouldBeNull();
