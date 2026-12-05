@@ -39,6 +39,9 @@ public sealed record ProviderIdentityLink(string ProviderId, string? GameId, boo
 /// <summary>Provider-local retry hints. Callers decide whether alternatives satisfy their unfinished work.</summary>
 public sealed record ProviderIdentityDiscoveryResult(IReadOnlyDictionary<string, DateTimeOffset> RetryAfterByProvider)
 {
+    public IReadOnlyDictionary<string, ProviderThrottle> ThrottlesByProvider { get; init; } =
+        FrozenDictionary<string, ProviderThrottle>.Empty;
+
     public static ProviderIdentityDiscoveryResult Empty { get; } = new(
         System.Collections.Frozen.FrozenDictionary<string, DateTimeOffset>.Empty);
 }

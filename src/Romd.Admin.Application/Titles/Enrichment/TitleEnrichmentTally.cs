@@ -1,3 +1,5 @@
+using Romd.Admin.Application.MetadataProviders;
+
 namespace Romd.Admin.Application.Titles.Enrichment;
 
 /// <summary>
@@ -12,12 +14,15 @@ internal sealed class TitleEnrichmentTally
 
     public bool Enriched { get; private set; }
     public float BestConfidence { get; private set; }
+    public ProviderThrottle? Throttle { get; private set; }
 
     /// <summary>A provider answered without an error but contributed no usable data.</summary>
     public void RecordCompleted() => _completed++;
 
     /// <summary>A provider errored, threw, or returned a result that failed identity acceptance.</summary>
     public void RecordError() => _errors++;
+
+    public void RecordThrottle(ProviderThrottle throttle) => Throttle = Throttle?.Merge(throttle) ?? throttle;
 
     /// <summary>An accepted result; its usable data and confidence count toward the title's outcome.</summary>
     public void RecordAccepted(float confidence, bool hasUsableData)

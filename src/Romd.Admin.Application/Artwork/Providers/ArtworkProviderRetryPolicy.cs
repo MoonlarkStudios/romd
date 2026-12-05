@@ -1,4 +1,5 @@
 using ErrorOr;
+using Romd.Admin.Application.MetadataProviders;
 
 namespace Romd.Admin.Application.Artwork.Providers;
 
@@ -15,8 +16,6 @@ public static class ArtworkProviderRetryPolicy
             .Select(error => ArtworkProviderErrors.GetRetryAfter(error) ?? now.AddMinutes(1)).ToArray();
         if (deadlines.Length == 0)
             return null;
-        var due = deadlines.Max();
-        return due < now.AddSeconds(1) ? now.AddSeconds(1) :
-            due > now.AddHours(1) ? now.AddHours(1) : due;
+        return ProviderThrottle.BoundRetryAt(deadlines.Max(), now);
     }
 }

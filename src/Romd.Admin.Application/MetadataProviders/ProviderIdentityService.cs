@@ -29,6 +29,7 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
         CancellationToken ct)
     {
         var retryAfterByProvider = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        var throttlesByProvider = new Dictionary<string, ProviderThrottle>(StringComparer.Ordinal);
         // Metadata-capable identities are resolved before optional cross-provider bridges.
         foreach (var adapter in adapters.OrderByDescending(x => x.Capabilities.Contains("metadata")).ThenBy(x => x.Id, StringComparer.Ordinal))
         {
@@ -423,13 +424,21 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
             await PersistDecisionAsync(snapshot, adapter.Id, link?.Revision ?? Guid.Empty, decision, accepted, owner, ct);
         }
         return retryAfterByProvider.Count == 0 ? ProviderIdentityDiscoveryResult.Empty :
-            new(new System.Collections.ObjectModel.ReadOnlyDictionary<string, DateTimeOffset>(retryAfterByProvider));
+            new(new System.Collections.ObjectModel.ReadOnlyDictionary<string, DateTimeOffset>(retryAfterByProvider))
+            {
+                ThrottlesByProvider = new System.Collections.ObjectModel.ReadOnlyDictionary<string, ProviderThrottle>(throttlesByProvider)
+            };
 
         bool RememberThrottle(string providerId, IReadOnlyList<ErrorOr.Error> errors)
         {
             if (ArtworkProviderRetryPolicy.GetDeferredUntil(errors, clock.GetUtcNow()) is not { } due)
                 return false;
             retryAfterByProvider[providerId] = due;
+            foreach (var error in errors)
+                if (ArtworkProviderErrors.GetThrottle(error) is { } throttle)
+                    throttlesByProvider[providerId] = throttlesByProvider.TryGetValue(providerId, out var existing)
+                        ? existing.Merge(throttle with { RetryAt = due })
+                        : throttle with { RetryAt = due };
             // Do not cache throttling as identity evidence or stop independent providers.
             // The caller determines whether its work actually needs this provider.
             return true;

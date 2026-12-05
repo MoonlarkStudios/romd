@@ -90,6 +90,32 @@ public sealed class EnrichmentOrchestratorTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EnrichTitleAsync_IdentityThrottled_DefersOnlyWhenAnotherProviderCannotSettle(bool alternativeFound)
+    {
+        var title = CreateTitle();
+        var throttle = new ProviderThrottle("providerA", DateTimeOffset.UnixEpoch.AddMinutes(1), RequestRejected: true);
+        _identities.DiscoverAsync(title.Id, null, Arg.Any<CancellationToken>())
+            .Returns(new ProviderIdentityDiscoveryResult(new Dictionary<string, DateTimeOffset> { ["providerA"] = throttle.RetryAt })
+            {
+                ThrottlesByProvider = new Dictionary<string, ProviderThrottle> { ["providerA"] = throttle }
+            });
+        var throttled = Found("providerA", "extA", new EnrichmentData { Description = "No lookup" });
+        var alternative = new FakeMetadataProvider("providerB", _ => alternativeFound
+            ? EnrichmentResult.Found("extB", 1f, new EnrichmentData { Description = "Alternate metadata" })
+            : EnrichmentResult.NotFound());
+
+        await using var result = await CreateOrchestrator(throttled, alternative).EnrichTitleAsync(title, CreatePlatform());
+
+        throttled.ReceivedRequests.ShouldBeEmpty();
+        alternative.ReceivedRequests.Count.ShouldBe(1);
+        result.Throttle.ShouldBe(alternativeFound ? null : throttle);
+        result.Enriched.ShouldBe(alternativeFound);
+        result.AllErrored.ShouldBeFalse();
+    }
+
+    [Theory]
     [InlineData(false, "42")]
     [InlineData(false, "other")]
     [InlineData(true, "42")]
@@ -620,6 +646,27 @@ public sealed class EnrichmentOrchestratorTests
         provider.StreamCount.ShouldBe(2);
         provider.InitializeCount.ShouldBe(1);
         _rematerializations.ShouldBe(titles.Length);
+    }
+
+    [Fact]
+    public async Task EnrichStreamAsync_OneTitleThrottled_YieldsOtherResultsAndStopsBeforeTheNextWindow()
+    {
+        var titles = Enumerable.Range(1, EnrichmentOrchestrator.StreamWindowSize + 1)
+            .Select(id => CreateTitle(id, $"Game {id}")).ToArray();
+        var throttle = new ProviderThrottle("providerA", DateTimeOffset.UnixEpoch.AddMinutes(1), RequestRejected: false);
+        var provider = new FakeMetadataProvider("providerA", context => context.TitleName == "Game 1"
+            ? EnrichmentResult.Throttled(throttle)
+            : EnrichmentResult.Found("extA", 1f, new EnrichmentData { Description = context.TitleName }));
+
+        var results = await Collect(CreateOrchestrator(provider).EnrichStreamAsync(Stream(titles)));
+
+        results.Select(entry => entry.TitleId).ShouldBe(titles.SkipLast(1).Select(title => title.Id));
+        results[0].Result.Throttle.ShouldBe(throttle);
+        results[0].Result.AllErrored.ShouldBeFalse();
+        results.Skip(1).ShouldAllBe(entry => entry.Result.Enriched && entry.Result.Throttle == null);
+        titles[1].Description.ShouldBe("Game 2");
+        titles[^1].Description.ShouldBeNull();
+        provider.StreamCount.ShouldBe(1);
     }
 
     [Fact]

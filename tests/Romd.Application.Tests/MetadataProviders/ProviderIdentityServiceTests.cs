@@ -280,16 +280,18 @@ public sealed partial class ProviderIdentityServiceTests
     public async Task DiscoverAsync_PartialQuerySetThrottled_ReturnsProviderHintWithoutCachingOrAcceptance()
     {
         var due = _clock.GetUtcNow().AddSeconds(10);
+        var throttle = new ProviderThrottle("provider", due, RequestRejected: true);
         var throttled = true;
         var service = Create("Local title", ["Regional title"], query =>
             query == "REGIONAL TITLE" && throttled
-                ? ArtworkProviderErrors.RateLimited(due)
+                ? ArtworkProviderErrors.Throttled(throttle)
                 : new[] { Game("1", "Local title") });
         var owner = new JobContext(null, _ => Task.CompletedTask, default);
 
         var result = await service.DiscoverAsync(1, owner, default);
 
         result.RetryAfterByProvider["provider"].ShouldBe(due);
+        result.ThrottlesByProvider["provider"].ShouldBe(throttle);
         owner.DeferredUntil.ShouldBeNull();
         _decision.ShouldBeNull();
         _accepted.ShouldBeNull();
