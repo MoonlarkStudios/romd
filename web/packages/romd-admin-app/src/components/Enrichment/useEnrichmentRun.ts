@@ -61,10 +61,14 @@ export const enrichmentRunKeys = {
       ...enrichmentRunKeys.all,
       jobId,
     ] as const,
-  items: (jobId: string, status: RunItemStatus) =>
+  itemLists: (jobId: string) =>
     [
       ...enrichmentRunKeys.run(jobId),
       'items',
+    ] as const,
+  items: (jobId: string, status: RunItemStatus) =>
+    [
+      ...enrichmentRunKeys.itemLists(jobId),
       status,
     ] as const,
 };
@@ -142,7 +146,7 @@ export function useEnrichmentRun(job: ArtworkRunJob) {
   const jobId = job.id;
   const active = isRunActive(job.phase);
   const nextAttemptAt = job.nextAttemptAt;
-  const previouslyActive = useRef(active);
+  const previouslyActive = useRef<boolean | undefined>(undefined);
   const query = useQuery({
     queryKey: enrichmentRunKeys.run(jobId),
     // This panel may first see a finished job while its cached review summary still reflects active work.
@@ -177,10 +181,19 @@ export function useEnrichmentRun(job: ArtworkRunJob) {
   });
 
   useEffect(() => {
-    const finished = previouslyActive.current && !active;
+    const wasActive = previouslyActive.current;
     previouslyActive.current = active;
-    if (finished) refreshActiveRun(cache, jobId, true);
-    if (!active) return;
+    if (!active) {
+      if (wasActive) refreshActiveRun(cache, jobId, true);
+      else if (wasActive === undefined) {
+        // Inactive pages can predate completion. Start from page one when a list is opened.
+        cache.removeQueries({
+          queryKey: enrichmentRunKeys.itemLists(jobId),
+          type: 'inactive',
+        });
+      }
+      return;
+    }
 
     const dueAt = nextAttemptAt ? Date.parse(nextAttemptAt) : 0;
     let timer: ReturnType<typeof setTimeout> | undefined;

@@ -444,6 +444,80 @@ describe('polling', () => {
     ]);
   });
 
+  it('loads fresh page one on demand when a completed run has recently cached item pages', async () => {
+    const cache = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retry: false,
+          staleTime: 5 * 60_000,
+        },
+      },
+    });
+    const cachedItems = {
+      pages: [
+        {
+          items: [
+            reviewItem('t1', 'Chrono Trigger'),
+          ],
+          hasNextPage: true,
+          nextCursor: '1',
+        },
+        {
+          items: [
+            reviewItem('t2', 'Secret of Mana'),
+          ],
+          hasNextPage: false,
+          nextCursor: null,
+        },
+      ],
+      pageParams: [
+        undefined,
+        '1',
+      ],
+    };
+    cache.setQueryData(enrichmentRunKeys.items('run', 'Review'), cachedItems);
+    cache.setQueryData(enrichmentRunKeys.items('other-run', 'Review'), cachedItems);
+    state.pageSize = 1;
+    state.runs.set(
+      'run',
+      runDto({
+        review: 2,
+      }),
+    );
+    state.items.set('run:Review', [
+      reviewItem('t3', 'Final Fantasy VI'),
+      reviewItem('t4', 'Earthbound'),
+    ]);
+    const user = userEvent.setup();
+
+    renderPanel({
+      initialJobId: 'run',
+      cache,
+    });
+
+    const toggle = await screen.findByRole('button', {
+      name: 'Review 2 in this run',
+    });
+    expect(state.itemReads).toEqual([]);
+    expect(cache.getQueryData(enrichmentRunKeys.items('other-run', 'Review'))).toEqual(cachedItems);
+
+    await user.click(toggle);
+    expect(await screen.findByText('Final Fantasy VI')).toBeInTheDocument();
+    expect(screen.queryByText('Chrono Trigger')).not.toBeInTheDocument();
+    expect(screen.queryByText('Secret of Mana')).not.toBeInTheDocument();
+    expect(screen.queryByText('Earthbound')).not.toBeInTheDocument();
+    expect(state.itemReads).toEqual([
+      'run:Review',
+    ]);
+
+    await user.click(toggle);
+    await user.click(toggle);
+    expect(await screen.findByText('Final Fantasy VI')).toBeInTheDocument();
+    expect(state.itemReads).toEqual([
+      'run:Review',
+    ]);
+  });
+
   it('refreshes while execution is active and stops once the run is history', async () => {
     vi.useFakeTimers({
       shouldAdvanceTime: true,
