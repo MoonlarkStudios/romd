@@ -19,7 +19,9 @@ import {
   useParams,
 } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { jobKeys, storeJobSnapshot } from '../../hooks/api/jobCache';
 import { useJob } from '../../hooks/api/useJobs';
+import { useJobNotifications } from '../../hooks/realtime/useJobNotifications';
 import { useJobOperations } from '../../hooks/useJobOperations';
 import { artworkJobFixture } from '../../test/fixtures/artworkRun';
 import { server } from '../../test/msw/server';
@@ -27,7 +29,7 @@ import { DraftGuardProvider } from '../Administration/DraftGuard';
 import { UnsavedChanges } from '../Administration/UnsavedChanges';
 import { JobActions } from '../Jobs/JobActions';
 import { RunPanel } from './RunPanel';
-import { type EnrichmentRun, RUN_POLL_INTERVAL } from './useEnrichmentRun';
+import { type EnrichmentRun, enrichmentRunKeys, RUN_POLL_INTERVAL } from './useEnrichmentRun';
 
 const settledNow = {
   needsReview: false,
@@ -70,6 +72,8 @@ interface ServerState {
   /** Holds a run read open until the returned promise settles. */
   holdSummaryRead: () => Promise<void> | undefined;
   summarySignals: AbortSignal[];
+  holdItemRead: (cursor: string | null) => Promise<void> | undefined;
+  itemSignals: AbortSignal[];
   countReads: number;
   /** The run a queued retry creates; none answers 500. */
   retry: (request: ArtworkCompletionRequest) => EnrichmentRun | undefined;
@@ -86,6 +90,8 @@ const state: ServerState = {
   retryFailure: 500,
   holdSummaryRead: () => undefined,
   summarySignals: [],
+  holdItemRead: () => undefined,
+  itemSignals: [],
   countReads: 0,
   retry: () => undefined,
   cancel: () => {},
@@ -103,6 +109,8 @@ beforeEach(() => {
     retryFailure: 500,
     holdSummaryRead: () => undefined,
     summarySignals: [],
+    holdItemRead: () => undefined,
+    itemSignals: [],
     countReads: 0,
     retry: () => undefined,
     cancel: () => {},
@@ -111,6 +119,12 @@ beforeEach(() => {
     baseUrl: 'http://localhost',
   });
   server.use(
+    http.get('http://localhost/api/jobs', () =>
+      HttpResponse.json({
+        items: Array.from(state.runs.values(), artworkJobFixture),
+        hasNextPage: false,
+      }),
+    ),
     http.get('http://localhost/api/jobs/:jobId', ({ params }) => {
       const jobId = String(params.jobId);
       const run = state.runs.get(jobId);
@@ -124,8 +138,8 @@ beforeEach(() => {
       const jobId = String(params.jobId);
       state.summaryReads.push(jobId);
       state.summarySignals.push(request.signal);
-      await state.holdSummaryRead();
       const run = state.runs.get(jobId);
+      await state.holdSummaryRead();
       return run
         ? HttpResponse.json({
             roles: run.roles,
@@ -138,13 +152,15 @@ beforeEach(() => {
             status: 404,
           });
     }),
-    http.get('http://localhost/api/jobs/:jobId/artwork-items', ({ params, request }) => {
+    http.get('http://localhost/api/jobs/:jobId/artwork-items', async ({ params, request }) => {
       const query = new URL(request.url).searchParams;
       const status = query.get('status');
       const cursor = query.get('cursor');
       state.itemReads.push(`${String(params.jobId)}:${status}${cursor ? `:${cursor}` : ''}`);
+      state.itemSignals.push(request.signal);
       const items = state.items.get(`${String(params.jobId)}:${status}`) ?? [];
       const start = cursor ? Number(cursor) : 0;
+      await state.holdItemRead(cursor);
       return HttpResponse.json({
         items: items.slice(start, start + state.pageSize),
         hasNextPage: start + state.pageSize < items.length,
@@ -204,9 +220,7 @@ function Destination() {
 
 function RoutedRun() {
   const { jobId } = useParams();
-  const { data: job } = useJob(jobId, {
-    pollingInterval: RUN_POLL_INTERVAL,
-  });
+  const { data: job } = useJob(jobId);
   const operations = useJobOperations();
   if (job?.jobType !== 'artwork-completion') return null;
   return (
@@ -223,14 +237,26 @@ function RoutedRun() {
   );
 }
 
-function renderPanel({ initialJobId }: { initialJobId: string }) {
-  const cache = new QueryClient({
+function NotificationReactor() {
+  useJobNotifications();
+  return null;
+}
+
+function renderPanel({
+  initialJobId,
+  withNotifications = false,
+  cache = new QueryClient({
     defaultOptions: {
       queries: {
         retry: false,
       },
     },
-  });
+  }),
+}: {
+  initialJobId: string;
+  withNotifications?: boolean;
+  cache?: QueryClient;
+}) {
   render(
     <MantineProvider env="test">
       <QueryClientProvider client={cache}>
@@ -239,6 +265,7 @@ function renderPanel({ initialJobId }: { initialJobId: string }) {
             `/jobs/${initialJobId}`,
           ]}
         >
+          {withNotifications && <NotificationReactor />}
           <Destination />
           <Routes>
             <Route
@@ -380,6 +407,43 @@ describe('execution line', () => {
 });
 
 describe('polling', () => {
+  it('refreshes a recently cached summary when the run panel mounts after completion', async () => {
+    const cache = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retry: false,
+          staleTime: 5 * 60_000,
+        },
+      },
+    });
+    cache.setQueryData(
+      enrichmentRunKeys.run('run'),
+      runDto({
+        phase: 'Enriching',
+        review: 2,
+      }),
+    );
+    state.runs.set(
+      'run',
+      runDto({
+        review: 4,
+      }),
+    );
+
+    renderPanel({
+      initialJobId: 'run',
+      cache,
+    });
+
+    expect(await screen.findByText('Finished · 240 of 240 processed')).toBeInTheDocument();
+    expect(
+      await screen.findByText('4 need review now · 0 failed · 0 unfinished'),
+    ).toBeInTheDocument();
+    expect(state.summaryReads).toEqual([
+      'run',
+    ]);
+  });
+
   it('refreshes while execution is active and stops once the run is history', async () => {
     vi.useFakeTimers({
       shouldAdvanceTime: true,
@@ -408,11 +472,11 @@ describe('polling', () => {
         review: 4,
       }),
     );
-    await act(() => vi.advanceTimersByTimeAsync(3000));
+    await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(state.summaryReads).toEqual([
       'run',
     ]);
-    await act(() => vi.advanceTimersByTimeAsync(2000));
+    await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(await screen.findByText('Finished · 12 of 12 processed')).toBeInTheDocument();
     expect(
       await screen.findByText('4 need review now · 0 failed · 0 unfinished'),
@@ -473,6 +537,11 @@ describe('polling', () => {
     state.items.set('run:Review', [
       item('t2', 'Secret of Mana'),
     ]);
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(await screen.findByText('Running · 4 of 12 processed')).toBeInTheDocument();
+    expect(state.summaryReads).toHaveLength(1);
+    expect(state.itemReads).toHaveLength(1);
+
     await poll();
     await waitFor(() => expect(screen.queryByText('Chrono Trigger')).not.toBeInTheDocument());
     expect(screen.getByText('1 needs review now · 0 failed · 0 unfinished')).toBeInTheDocument();
@@ -490,6 +559,97 @@ describe('polling', () => {
       'run:Review',
       'run:Review',
     ]);
+  });
+
+  it('slows deferred summary polling and refreshes at the scheduled attempt', async () => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+    });
+    const dueAt = Date.now() + 75_000;
+    state.runs.set(
+      'run',
+      runDto({
+        phase: 'Enriching',
+        nextAttemptAt: new Date(dueAt).toISOString(),
+      }),
+    );
+    renderPanel({
+      initialJobId: 'run',
+    });
+    expect(
+      await screen.findByText('0 need review now · 0 failed · 0 unfinished'),
+    ).toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(50_000));
+    expect(state.summaryReads).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    expect(state.summaryReads).toHaveLength(2);
+    await act(() => vi.advanceTimersByTimeAsync(dueAt - Date.now() - 1000));
+    expect(state.summaryReads).toHaveLength(2);
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(state.summaryReads).toHaveLength(3);
+    await poll();
+    expect(state.summaryReads).toHaveLength(4);
+  });
+
+  it('suspends polling while hidden and refreshes only the summary and page one on return', async () => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+    });
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    try {
+      state.pageSize = 1;
+      state.runs.set(
+        'run',
+        runDto({
+          phase: 'Enriching',
+          review: 2,
+        }),
+      );
+      state.items.set('run:Review', [
+        reviewItem('t1', 'Chrono Trigger'),
+        reviewItem('t2', 'Secret of Mana'),
+      ]);
+      const user = fakeTimerUser();
+      renderPanel({
+        initialJobId: 'run',
+      });
+      await user.click(
+        await screen.findByRole('button', {
+          name: 'Review 2 in this run',
+        }),
+      );
+      await user.click(
+        await screen.findByRole('button', {
+          name: 'Show more',
+        }),
+      );
+      expect(await screen.findByText('Secret of Mana')).toBeInTheDocument();
+
+      act(() => {
+        visibility.mockReturnValue('hidden');
+        window.dispatchEvent(new Event('visibilitychange'));
+      });
+      await act(() => vi.advanceTimersByTimeAsync(RUN_POLL_INTERVAL * 3));
+      expect(state.summaryReads).toHaveLength(1);
+      expect(state.itemReads).toHaveLength(2);
+
+      await act(async () => {
+        visibility.mockReturnValue('visible');
+        window.dispatchEvent(new Event('visibilitychange'));
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      await waitFor(() => expect(screen.queryByText('Secret of Mana')).not.toBeInTheDocument());
+      expect(state.summaryReads).toHaveLength(2);
+      expect(state.itemReads).toEqual([
+        'run:Review',
+        'run:Review:1',
+        'run:Review',
+      ]);
+      expect(screen.getByText('Chrono Trigger')).toBeInTheDocument();
+    } finally {
+      visibility.mockRestore();
+    }
   });
 
   it('lets a slow refresh finish instead of cancelling it on the next tick', async () => {
@@ -538,6 +698,125 @@ describe('polling', () => {
     expect(
       await screen.findByText('4 need review now · 0 failed · 0 unfinished'),
     ).toBeInTheDocument();
+  });
+
+  it('lets an older summary finish when the notification reactor sees the same run complete', async () => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+    });
+    state.runs.set(
+      'run',
+      runDto({
+        phase: 'Enriching',
+        total: 12,
+        processed: 3,
+      }),
+    );
+    const cache = renderPanel({
+      initialJobId: 'run',
+      withNotifications: true,
+    });
+    expect(
+      await screen.findByText('0 need review now · 0 failed · 0 unfinished'),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(cache.getQueryData(jobKeys.list())).toHaveLength(1));
+    let release = () => {};
+    state.holdSummaryRead = () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    await poll();
+    await waitFor(() => expect(state.summaryReads).toHaveLength(2));
+
+    const completed = runDto({
+      phase: 'Completed',
+      total: 12,
+      processed: 12,
+      review: 4,
+    });
+    state.runs.set('run', completed);
+    act(() => storeJobSnapshot(cache, artworkJobFixture(completed)));
+    expect(await screen.findByText('Finished · 12 of 12 processed')).toBeInTheDocument();
+    await waitFor(() => expect(state.countReads).toBe(2));
+    expect(state.summarySignals[1].aborted).toBe(false);
+    expect(state.summaryReads).toHaveLength(2);
+
+    state.holdSummaryRead = () => undefined;
+    await act(async () => {
+      release();
+    });
+    expect(
+      await screen.findByText('4 need review now · 0 failed · 0 unfinished'),
+    ).toBeInTheDocument();
+    expect(state.summaryReads).toHaveLength(3);
+  });
+
+  it('updates the terminal summary while an open list finishes loading a later page', async () => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+    });
+    state.pageSize = 1;
+    state.runs.set(
+      'run',
+      runDto({
+        phase: 'Enriching',
+        review: 2,
+      }),
+    );
+    state.items.set('run:Review', [
+      reviewItem('t1', 'Chrono Trigger'),
+      reviewItem('t2', 'Secret of Mana'),
+    ]);
+    let release = () => {};
+    state.holdItemRead = (cursor) =>
+      cursor
+        ? new Promise<void>((resolve) => {
+            release = resolve;
+          })
+        : undefined;
+    const user = fakeTimerUser();
+    const cache = renderPanel({
+      initialJobId: 'run',
+      withNotifications: true,
+    });
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Review 2 in this run',
+      }),
+    );
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Show more',
+      }),
+    );
+    await waitFor(() => expect(state.itemReads).toHaveLength(2));
+    await waitFor(() => expect(cache.getQueryData(jobKeys.list())).toHaveLength(1));
+
+    const completed = runDto({
+      review: 1,
+    });
+    state.runs.set('run', completed);
+    state.items.set('run:Review', [
+      reviewItem('t3', 'Final Fantasy VI'),
+    ]);
+    act(() => storeJobSnapshot(cache, artworkJobFixture(completed)));
+    expect(
+      await screen.findByText('1 needs review now · 0 failed · 0 unfinished'),
+    ).toBeInTheDocument();
+    expect(state.summaryReads).toHaveLength(2);
+    expect(state.itemReads).toHaveLength(2);
+    expect(state.itemSignals[1].aborted).toBe(false);
+
+    await act(async () => {
+      release();
+    });
+    expect(await screen.findByText('Final Fantasy VI')).toBeInTheDocument();
+    expect(screen.queryByText('Secret of Mana')).not.toBeInTheDocument();
+    expect(state.itemReads).toEqual([
+      'run:Review',
+      'run:Review:1',
+      'run:Review',
+    ]);
   });
 
   it('refreshes only page one of an open list on each tick', async () => {
@@ -611,7 +890,7 @@ describe('polling', () => {
       }),
     ).toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(65_000));
-    expect(state.summaryReads.length).toBeGreaterThan(10);
+    expect(state.summaryReads).toHaveLength(5);
     expect(state.countReads).toBe(1);
   });
 

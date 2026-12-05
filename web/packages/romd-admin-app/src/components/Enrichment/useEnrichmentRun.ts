@@ -7,8 +7,10 @@ import {
   queueArtworkCompletion,
 } from '@romd/admin-api-client';
 import {
+  focusManager,
   type InfiniteData,
   type QueryClient,
+  type QueryKey,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -44,8 +46,9 @@ export type EnrichmentRun = ArtworkCompletionSummary &
 export type RunItemStatus = 'Review' | 'Failed' | 'Unfinished' | 'Working';
 export type RunRetryStatus = 'Failed' | 'Unfinished';
 
-// Each poll evaluates the facts function over the run's titles for the Review count (about 400 ms of DB time at 10k titles).
-export const RUN_POLL_INTERVAL = 5000;
+// A summary read evaluates the review facts over the entire run. Job progress has its own cheaper poll.
+export const RUN_POLL_INTERVAL = 15_000;
+const DEFERRED_RUN_POLL_INTERVAL = 60_000;
 
 /**
  * A run and its item lists share one prefix, so a refresh reloads counts and lists together. It sits inside the
@@ -70,32 +73,67 @@ export const enrichmentRunKeys = {
  * One polling tick: the run and page one of each open list. A slow refresh is never cancelled by the next tick, and
  * later pages reload when the curator pages to them again, so each tick does bounded work.
  */
-async function refreshActiveRun(cache: QueryClient, jobId: string): Promise<void> {
-  cache.setQueriesData<InfiniteData<PageOfArtworkCompletionItem>>(
-    {
-      queryKey: [
-        ...enrichmentRunKeys.run(jobId),
-        'items',
-      ],
-      type: 'active',
-      fetchStatus: 'idle',
-    },
-    (data) =>
-      data && data.pages.length > 1
-        ? {
-            pages: data.pages.slice(0, 1),
-            pageParams: data.pageParams.slice(0, 1),
-          }
-        : data,
-  );
-  await cache.invalidateQueries(
-    {
-      queryKey: enrichmentRunKeys.run(jobId),
-    },
-    {
-      cancelRefetch: false,
-    },
-  );
+function refreshActiveRun(cache: QueryClient, jobId: string, finished = false) {
+  const queryKey = enrichmentRunKeys.run(jobId);
+  void cache.invalidateQueries({
+    queryKey,
+    type: 'inactive',
+    refetchType: 'none',
+  });
+  for (const query of cache.getQueryCache().findAll({
+    queryKey,
+    type: 'active',
+  })) {
+    void refreshRunQuery(
+      cache,
+      query.queryKey,
+      query.queryKey[queryKey.length] === 'items',
+      finished,
+    );
+  }
+}
+
+async function refreshRunQuery(
+  cache: QueryClient,
+  queryKey: QueryKey,
+  isItemList: boolean,
+  finished: boolean,
+): Promise<void> {
+  const filters = {
+    queryKey,
+    exact: true,
+  };
+  if (finished && cache.getQueryState(queryKey)?.fetchStatus === 'fetching') {
+    // A request already underway may have read the previous execution state.
+    await cache.refetchQueries(
+      {
+        ...filters,
+        type: 'active',
+      },
+      {
+        cancelRefetch: false,
+      },
+    );
+  }
+  if (isItemList) {
+    cache.setQueriesData<InfiniteData<PageOfArtworkCompletionItem>>(
+      {
+        ...filters,
+        type: 'active',
+        fetchStatus: 'idle',
+      },
+      (data) =>
+        data && data.pages.length > 1
+          ? {
+              pages: data.pages.slice(0, 1),
+              pageParams: data.pageParams.slice(0, 1),
+            }
+          : data,
+    );
+  }
+  await cache.invalidateQueries(filters, {
+    cancelRefetch: false,
+  });
 }
 
 /** Execution comes from the host's canonical job; summary facts and open lists refresh on their own cadence. */
@@ -103,9 +141,14 @@ export function useEnrichmentRun(job: ArtworkRunJob) {
   const cache = useQueryClient();
   const jobId = job.id;
   const active = isRunActive(job.phase);
+  const nextAttemptAt = job.nextAttemptAt;
   const previouslyActive = useRef(active);
   const query = useQuery({
     queryKey: enrichmentRunKeys.run(jobId),
+    // This panel may first see a finished job while its cached review summary still reflects active work.
+    refetchOnMount: active ? true : 'always',
+    // The active run refreshes its summary and open list together when the tab returns.
+    refetchOnWindowFocus: !active,
     queryFn: async ({ signal }) => {
       const summary = await getJobArtworkSummary({
         path: {
@@ -136,24 +179,46 @@ export function useEnrichmentRun(job: ArtworkRunJob) {
   useEffect(() => {
     const finished = previouslyActive.current && !active;
     previouslyActive.current = active;
-    if (finished) void refreshActiveRun(cache, jobId);
+    if (finished) refreshActiveRun(cache, jobId, true);
     if (!active) return;
-    const timer = setInterval(() => {
-      void refreshActiveRun(cache, jobId);
-    }, RUN_POLL_INTERVAL);
-    return () => clearInterval(timer);
+
+    const dueAt = nextAttemptAt ? Date.parse(nextAttemptAt) : 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      const remaining = dueAt - Date.now();
+      timer = setTimeout(
+        refreshAndSchedule,
+        remaining > 0 ? Math.min(remaining, DEFERRED_RUN_POLL_INTERVAL) : RUN_POLL_INTERVAL,
+      );
+    };
+    const refreshAndSchedule = () => {
+      if (!focusManager.isFocused()) return;
+      refreshActiveRun(cache, jobId);
+      schedule();
+    };
+    if (focusManager.isFocused()) schedule();
+    const unsubscribe = focusManager.subscribe((focused) => {
+      clearTimeout(timer);
+      if (focused) refreshAndSchedule();
+    });
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
   }, [
     active,
     cache,
     jobId,
+    nextAttemptAt,
   ]);
 
   return query;
 }
 
-export function useEnrichmentRunItems(jobId: string, status: RunItemStatus) {
+export function useEnrichmentRunItems(jobId: string, status: RunItemStatus, active: boolean) {
   return useInfiniteQuery({
     queryKey: enrichmentRunKeys.items(jobId, status),
+    refetchOnWindowFocus: !active,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
       const result = await listJobArtworkItems({

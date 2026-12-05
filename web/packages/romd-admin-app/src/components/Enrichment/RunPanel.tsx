@@ -92,11 +92,13 @@ function RunItem({ item }: { item: ArtworkCompletionItem }) {
 function RunItemList({
   jobId,
   status,
+  active,
 }: {
   jobId: string;
   status: Extract<RunItemStatus, 'Review' | 'Failed'>;
+  active: boolean;
 }) {
-  const items = useEnrichmentRunItems(jobId, status);
+  const items = useEnrichmentRunItems(jobId, status, active);
   if (items.isPending) return <Skeleton height={60} />;
   if (items.isError)
     return (
@@ -273,6 +275,7 @@ export function RunPanel({ job }: { job: ArtworkRunJob }) {
                 key={openList}
                 jobId={jobId}
                 status={openList}
+                active={active}
               />
             )}
           </>

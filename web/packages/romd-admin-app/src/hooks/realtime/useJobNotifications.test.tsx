@@ -665,7 +665,7 @@ describe('workspace refresh coalescing', () => {
     expect(workspaceCalls(invalidations)).toHaveLength(1);
   });
 
-  it('refreshes workspace lists and runs on progress but never the global counts', () => {
+  it('refreshes workspace lists on progress and leaves run details to their own schedule', () => {
     const counts = [
       'enrichment-workspace',
       'counts',
@@ -682,10 +682,16 @@ describe('workspace refresh coalescing', () => {
       'run',
       'run',
     ];
+    const runItemsKey = [
+      ...runKey,
+      'items',
+      'Review',
+    ];
     for (const key of [
       counts,
       list,
       runKey,
+      runItemsKey,
     ])
       cache.setQueryData(key, {});
     const { rerender } = renderNotificationsHook(cache);
@@ -700,27 +706,52 @@ describe('workspace refresh coalescing', () => {
       vi.advanceTimersByTime(15_000);
     });
     expect(cache.getQueryState(list)?.isInvalidated).toBe(true);
-    expect(cache.getQueryState(runKey)?.isInvalidated).toBe(true);
+    expect(cache.getQueryState(runKey)?.isInvalidated).toBe(false);
+    expect(cache.getQueryState(runItemsKey)?.isInvalidated).toBe(false);
     expect(cache.getQueryState(counts)?.isInvalidated).toBe(false);
   });
 
-  it('refreshes the global counts when a job finishes', () => {
+  it.each([
+    'artwork-completion',
+    'enrichment',
+  ])('refreshes the global counts and marks cached run details stale when a %s job finishes', (jobType) => {
     const counts = [
       'enrichment-workspace',
       'counts',
       '',
     ];
+    const runKey = [
+      'enrichment-workspace',
+      'run',
+      'run',
+    ];
+    const unrelatedRunKey = [
+      'enrichment-workspace',
+      'run',
+      'other',
+    ];
     cache.setQueryData(counts, {});
+    cache.setQueryData(runKey, {});
+    cache.setQueryData(unrelatedRunKey, {});
+    jobsState.jobs = [
+      makeJob({
+        id: 'run',
+        jobType,
+      }),
+    ];
     const { rerender } = renderNotificationsHook(cache);
     jobsState.jobs = [
       makeJob({
-        jobType: 'enrichment',
+        id: 'run',
+        jobType,
         isTerminal: true,
         phase: 'Completed',
       }),
     ];
     rerender();
     expect(cache.getQueryState(counts)?.isInvalidated).toBe(true);
+    expect(cache.getQueryState(runKey)?.isInvalidated).toBe(true);
+    expect(cache.getQueryState(unrelatedRunKey)?.isInvalidated).toBe(true);
   });
 
   it('cancels pending refresh when the notification reactor unmounts', () => {
