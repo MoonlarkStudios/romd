@@ -67,6 +67,70 @@ public sealed partial class ProviderIdentityServiceTests
     }
 
     [Theory]
+    [InlineData("trusted match", true)]
+    [InlineData("no match", false)]
+    [InlineData("unverified year", false)]
+    [InlineData("target throttled", false)]
+    public async Task DiscoverAsync_IgdbBridgeThrottled_AllowsOnlySettledIndependentArtworkMatch(string scenario, bool accepts)
+    {
+        var bridge = Substitute.For<IArtworkIdentityBridge>();
+        bridge.SourceProviderId.Returns("igdb");
+        bridge.TargetProviderId.Returns("steamgriddb");
+        var throttle = new ProviderThrottle("igdb", _clock.GetUtcNow().AddSeconds(30), RequestRejected: true);
+        bridge.ResolveAsync("3192", Arg.Any<CancellationToken>())
+            .Returns((ErrorOr<ArtworkBridgeMatch?>)ArtworkProviderErrors.Throttled(throttle));
+        var match = SonicGame("35571", scenario == "unverified year" ? null : 1991);
+        var service = CreateSonicSteamGridDb(scenario == "no match" ? [] : [match], [SonicIgdb()], [bridge]);
+        var targetDue = _clock.GetUtcNow().AddSeconds(5);
+        if (scenario == "target throttled")
+            _adapter.SearchAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns((ErrorOr<ProviderGameSearchResult>)ArtworkProviderErrors.RateLimited(targetDue));
+
+        var result = await service.DiscoverArtworkAsync(1, null, default);
+
+        await _adapter.Received().SearchAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        if (scenario == "target throttled")
+        {
+            _decision.ShouldBeNull();
+            result.RetryAfterByProvider["steamgriddb"].ShouldBe(targetDue);
+            result.ThrottlesByProvider.ShouldBeEmpty();
+            return;
+        }
+        if (accepts)
+        {
+            _decision.ShouldNotBeNull().State.ShouldBe("AutoAccepted");
+            _accepted.ShouldBe(match);
+            result.RetryAfterByProvider.ShouldBeEmpty();
+        }
+        else
+        {
+            _decision.ShouldBeNull();
+            _accepted.ShouldBeNull();
+            result.RetryAfterByProvider["steamgriddb"].ShouldBe(throttle.RetryAt);
+            result.ThrottlesByProvider["steamgriddb"].ShouldBe(throttle);
+        }
+    }
+
+    [Fact]
+    public async Task DiscoverAsync_IgdbBridgeRejectedDuringMetadataDiscovery_ReturnsOriginalWireThrottle()
+    {
+        var bridge = Substitute.For<IArtworkIdentityBridge>();
+        bridge.SourceProviderId.Returns("igdb");
+        bridge.TargetProviderId.Returns("steamgriddb");
+        var throttle = new ProviderThrottle("igdb", _clock.GetUtcNow().AddSeconds(30), RequestRejected: true);
+        bridge.ResolveAsync("3192", Arg.Any<CancellationToken>())
+            .Returns((ErrorOr<ArtworkBridgeMatch?>)ArtworkProviderErrors.Throttled(throttle));
+        var match = SonicGame("35571", 1991);
+        var service = CreateSonicSteamGridDb([match], [SonicIgdb()], [bridge]);
+
+        var result = await service.DiscoverAsync(1, null, default);
+
+        _accepted.ShouldBe(match);
+        result.RetryAfterByProvider.ShouldHaveSingleItem().Key.ShouldBe("igdb");
+        result.ThrottlesByProvider["igdb"].ShouldBe(throttle);
+    }
+
+    [Theory]
     [InlineData("exact retail title", true)]
     [InlineData("unrelated result", true)]
     [InlineData("Mega Drive catalog alias", true)]
@@ -384,6 +448,9 @@ public sealed partial class ProviderIdentityServiceTests
     [InlineData("different IGDB identity", false, true)]
     [InlineData("duplicate IGDB alias", false, true)]
     [InlineData("incomplete IGDB lookup", false, true)]
+    [InlineData("unavailable IGDB lookup", false, true)]
+    [InlineData("throttled IGDB lookup", false, true)]
+    [InlineData("throttled bridge and IGDB cooldown", false, true)]
     [InlineData("changed trusted evidence", false, true)]
     [InlineData("undated artwork", false, false)]
     [InlineData("different artwork year", false, false)]
@@ -423,22 +490,49 @@ public sealed partial class ProviderIdentityServiceTests
         igdb.Id.Returns("igdb");
         igdb.Capabilities.Returns(new[] { "metadata" });
         igdb.GetAvailabilityAsync(Arg.Any<CancellationToken>()).Returns(new ProviderAvailability(true, true));
-        igdb.SearchExactTitleAsync(alternate, Arg.Any<CancellationToken>()).Returns(new ProviderGameSearchResult(aliasResults,
+        var throttle = new ProviderThrottle("igdb", _clock.GetUtcNow().AddSeconds(30), RequestRejected: true);
+        var exact = new ProviderGameSearchResult(aliasResults,
             scenario == "incomplete IGDB lookup" ? ProviderGameSearchCompleteness.ProviderLimited : ProviderGameSearchCompleteness.Complete,
-            500));
+            500);
+        igdb.SearchExactTitleAsync(alternate, Arg.Any<CancellationToken>()).Returns(scenario switch
+        {
+            "unavailable IGDB lookup" => (ErrorOr<ProviderGameSearchResult>)ProviderMatchErrors.Unavailable,
+            "throttled IGDB lookup" => (ErrorOr<ProviderGameSearchResult>)ArtworkProviderErrors.Throttled(throttle),
+            "throttled bridge and IGDB cooldown" => (ErrorOr<ProviderGameSearchResult>)
+                ArtworkProviderErrors.Throttled(throttle with { RequestRejected = false }),
+            _ => exact
+        });
+        IArtworkIdentityBridge? bridge = null;
+        if (scenario == "throttled bridge and IGDB cooldown")
+        {
+            bridge = Substitute.For<IArtworkIdentityBridge>();
+            bridge.SourceProviderId.Returns("igdb");
+            bridge.TargetProviderId.Returns("steamgriddb");
+            bridge.ResolveAsync(trusted.Id, Arg.Any<CancellationToken>())
+                .Returns((ErrorOr<ArtworkBridgeMatch?>)ArtworkProviderErrors.Throttled(throttle));
+        }
         var family = new DatFamilySearchEvidence(["Local Game (USA)"], false)
         {
             MatchedRetailTitles = scenario == "no retail DAT evidence" ? [] : [title]
         };
-        var service = Create(title, [], _ => artwork, [link],
+        var service = Create(title, [], _ => artwork, [link], bridge is null ? null : [bridge],
             completeness: scenario == "SteamGridDB budget limited"
                 ? ProviderGameSearchCompleteness.BudgetLimited : ProviderGameSearchCompleteness.ProviderLimited,
             datFamily: family, providerId: "steamgriddb", years: [], platforms: ["Genesis"], otherAdapter: igdb);
         _adapter.IdentityScope.Returns(ProviderIdentityScope.CrossPlatformArtwork);
 
-        await service.DiscoverAsync(1, null, default);
+        var result = await service.DiscoverAsync(1, null, default);
 
         await igdb.Received(searchesIgdb ? 1 : 0).SearchExactTitleAsync(alternate, Arg.Any<CancellationToken>());
+        if (scenario is "throttled IGDB lookup" or "throttled bridge and IGDB cooldown")
+        {
+            _decision.ShouldBeNull();
+            _accepted.ShouldBeNull();
+            result.RetryAfterByProvider["steamgriddb"].ShouldBe(throttle.RetryAt);
+            result.ThrottlesByProvider["steamgriddb"].ShouldBe(throttle);
+            return;
+        }
+        result.RetryAfterByProvider.ShouldBeEmpty();
         var decision = _decision.ShouldNotBeNull();
         decision.State.ShouldBe(autoAccepted ? "AutoAccepted" : "NeedsReview");
         _accepted.ShouldBe(autoAccepted ? candidate : null);

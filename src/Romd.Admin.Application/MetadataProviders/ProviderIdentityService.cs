@@ -70,6 +70,7 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                     (link.Decision?.EvaluatedArtworkPlatformAliases ?? []).SequenceEqual(snapshot.ArtworkPlatformAliases)))
                 continue;
             ArtworkBridgeMatch? bridged = null;
+            List<Error>? sourceBridgeThrottles = null;
             ProviderIdentityDependency? dependency = igdbDependency;
             foreach (var bridge in bridges.Where(x => !datRequiresReview && x.TargetProviderId == adapter.Id))
             {
@@ -77,10 +78,24 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                 if (source?.GameId is null)
                     continue;
                 var resolved = await bridge.ResolveAsync(source.GameId, ct);
-                if (resolved.IsError && RememberThrottle(adapter.Id, resolved.Errors))
-                    break;
-                if (!resolved.IsError)
-                    bridged = resolved.Value;
+                if (resolved.IsError)
+                {
+                    // A source-provider wait limits just this bridge. The target can still identify the game independently.
+                    var sourceWaits = resolved.Errors.Where(error =>
+                        ArtworkProviderErrors.GetThrottle(error)?.ProviderId == bridge.SourceProviderId).ToArray();
+                    if (sourceWaits.Length > 0)
+                    {
+                        (sourceBridgeThrottles ??= []).AddRange(sourceWaits);
+                        // Metadata still needs the source even if the target identifies the game independently.
+                        if (refreshMetadata)
+                            RememberThrottle(bridge.SourceProviderId, sourceWaits);
+                    }
+                    var targetErrors = sourceWaits.Length == 0 ? resolved.Errors : resolved.Errors.Except(sourceWaits).ToList();
+                    if (RememberThrottle(adapter.Id, targetErrors))
+                        break;
+                    continue;
+                }
+                bridged = resolved.Value;
                 if (bridged is not null)
                 { dependency = new(source.ProviderId, source.GameId, source.Revision); break; }
             }
@@ -157,7 +172,7 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                     if (artwork is not null)
                     {
                         var verified = await VerifyElidedArtworkYearAsync(snapshot, igdb, trustedGame, elidedTitles, ct);
-                        if (verified.IsError && RememberThrottle(adapter.Id, verified.Errors))
+                        if (verified.IsError && RememberThrottle(adapter.Id, verified.Errors, sourceBridgeThrottles))
                             continue;
                         if (!verified.IsError && verified.Value)
                         {
@@ -190,15 +205,20 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                     if (editions is not null && trustedGame is not null)
                     {
                         var verified = await VerifySameTitleEditionsAsync(snapshot, trustedGame, editions, ct);
-                        if (verified.IsError && RememberThrottle(adapter.Id, verified.Errors))
+                        if (verified.IsError && RememberThrottle(adapter.Id, verified.Errors, sourceBridgeThrottles))
                             continue;
                         distinctEditions = !verified.IsError && verified.Value;
                         if (distinctEditions)
                             release = editions.Local;
                     }
-                    var alternateRelease = release is null && found.Value.Consistent && trustedGame is not null
-                        ? await VerifyAlternateArtworkTitleAsync(snapshot, candidates, ranked, trustedGame, artworkYears, ct)
-                        : null;
+                    ProviderIdentityCandidate? alternateRelease = null;
+                    if (release is null && found.Value.Consistent && trustedGame is not null)
+                    {
+                        var verified = await VerifyAlternateArtworkTitleAsync(snapshot, candidates, ranked, trustedGame, artworkYears, ct);
+                        if (verified.IsError && RememberThrottle(adapter.Id, verified.Errors, sourceBridgeThrottles))
+                            continue;
+                        alternateRelease = verified.IsError ? null : verified.Value;
+                    }
                     release ??= alternateRelease;
                     var rivals = release is null ? [] : ArtworkReleaseMatchPolicy.FindEditionConflicts(release.Game, igdb);
                     knownEditionConflict = rivals.Length > 0;
@@ -207,7 +227,7 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                         artworkYears.Contains(artworkYear) && ArtworkReleaseMatchPolicy.HasOnlyLaterReleasesElsewhere(rival, artworkYear, snapshot))
                     {
                         var verified = await VerifyLaterEditionAsync(rival, trustedGame.Id, ct);
-                        if (verified.IsError && RememberThrottle(adapter.Id, verified.Errors))
+                        if (verified.IsError && RememberThrottle(adapter.Id, verified.Errors, sourceBridgeThrottles))
                             continue;
                         excludedEdition = verified.IsError ? null : verified.Value;
                         knownEditionConflict = excludedEdition is null;
@@ -319,8 +339,14 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                 bool needsRetailProof = accepted is not null && snapshot.Facts.Years.Count == 0;
                 bool canVerifyRetail = hasIgdbRetailTitleEvidence && found.Value is { Complete: true, Consistent: true } &&
                     (refreshMetadata || requiresIgdbRetailEvidence);
-                var retail = canVerifyRetail && decision.State == "NeedsReview"
-                    ? await VerifyRetailCandidateAsync(adapter, snapshot.Facts, decision.Candidates, ct) : null;
+                RetailMatch? retail = null;
+                if (canVerifyRetail && decision.State == "NeedsReview")
+                {
+                    var verified = await VerifyRetailCandidateAsync(adapter, snapshot.Facts, decision.Candidates, ct);
+                    if (verified.IsError && RememberThrottle(adapter.Id, verified.Errors))
+                        continue;
+                    retail = verified.IsError ? null : verified.Value;
+                }
                 if (canVerifyRetail && retail is null && decision.State is "NeedsReview" or "NoMatch" &&
                     IgdbRetailPunctuation.Queries(snapshot.Facts.Name) is { Count: > 0 } spellings)
                 {
@@ -410,6 +436,8 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                     };
                 }
             }
+            if (accepted is null && sourceBridgeThrottles is not null && RememberThrottle(adapter.Id, sourceBridgeThrottles))
+                continue;
             decision = decision with
             {
                 LocalEvidence = new(snapshot.Facts.Name, snapshot.Facts.Names, snapshot.Facts.Years, snapshot.Facts.Platforms),
@@ -429,10 +457,16 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                 ThrottlesByProvider = new System.Collections.ObjectModel.ReadOnlyDictionary<string, ProviderThrottle>(throttlesByProvider)
             };
 
-        bool RememberThrottle(string providerId, IReadOnlyList<ErrorOr.Error> errors)
+        bool RememberThrottle(string providerId, IReadOnlyList<Error> errors, IReadOnlyList<Error>? sourceBridgeThrottles = null)
         {
-            if (ArtworkProviderRetryPolicy.GetDeferredUntil(errors, clock.GetUtcNow()) is not { } due)
+            var now = clock.GetUtcNow();
+            if (ArtworkProviderRetryPolicy.GetDeferredUntil(errors, now) is not { } due)
                 return false;
+            if (sourceBridgeThrottles is not null)
+            {
+                errors = [.. errors, .. sourceBridgeThrottles];
+                due = ArtworkProviderRetryPolicy.GetDeferredUntil(errors, now) ?? due;
+            }
             retryAfterByProvider[providerId] = due;
             foreach (var error in errors)
                 if (ArtworkProviderErrors.GetThrottle(error) is { } throttle)
@@ -447,34 +481,39 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
 
     private sealed record RetailMatch(ProviderIdentityCandidate Candidate, string Explanation, bool WitnessedSpelling = false);
 
-    private static async Task<RetailMatch?> VerifyRetailCandidateAsync(IProviderIdentityAdapter adapter, IdentityFacts facts,
+    private static async Task<ErrorOr<RetailMatch?>> VerifyRetailCandidateAsync(IProviderIdentityAdapter adapter, IdentityFacts facts,
         IReadOnlyList<ProviderIdentityCandidate> candidates, CancellationToken ct)
     {
         if (IgdbRetailMatchPolicy.SelectDatedAlias(facts, candidates) is { } alias)
-            return new(alias, "The IGDB alias and dated platform release agree with a hash-verified retail release in the active DAT.");
+            return new RetailMatch(alias, "The IGDB alias and dated platform release agree with a hash-verified retail release in the active DAT.");
 
         var parent = IgdbRetailMatchPolicy.SelectRetailParent(facts, candidates);
         var match = parent ?? IgdbRetailMatchPolicy.SelectWitnessedSpelling(facts, candidates);
         if (match is null)
-            return null;
+            return (RetailMatch?)null;
 
-        var canonical = await adapter.SearchExactTitleAsync(match.Game.Name, ct);
-        if (canonical.IsError || !Exhausted(canonical.Value) ||
-            !canonical.Value.Items.Any(game => game.Id == match.Game.Id && SameSearchEvidence(game, match.Game)))
-            return null;
+        var canonical = await SearchExactWithThrottleAsync(adapter, match.Game.Name, ct);
+        if (canonical.IsError)
+            return canonical.Errors;
+        if (canonical.Value is not { } exact || !Exhausted(exact) ||
+            !exact.Items.Any(game => game.Id == match.Game.Id && SameSearchEvidence(game, match.Game)))
+            return (RetailMatch?)null;
         if (parent is not null)
         {
             // Every exact-name result must already have been assessed, including other platforms and mods.
-            if (canonical.Value.Items.Any(game => !candidates.Any(c => c.Game.Id == game.Id && SameSearchEvidence(c.Game, game))))
-                return null;
-            return new(parent, "The hash-verified retail DAT title matches the dated IGDB main game. IGDB identifies every other plausible candidate as a mod of this game.");
+            if (exact.Items.Any(game => !candidates.Any(c => c.Game.Id == game.Id && SameSearchEvidence(c.Game, game))))
+                return (RetailMatch?)null;
+            return new RetailMatch(parent, "The hash-verified retail DAT title matches the dated IGDB main game. IGDB identifies every other plausible candidate as a mod of this game.");
         }
-        if (canonical.Value.Items.Count != 1)
-            return null;
-        var plain = await adapter.SearchExactTitleAsync(ProviderIdentityNames.Normalize(facts.Name), ct);
-        if (plain.IsError || !Exhausted(plain.Value) || plain.Value.Items.Any(game => game.Id != match.Game.Id || !SameSearchEvidence(game, match.Game)))
-            return null;
-        return new(match, "Two alternate names on the same IGDB game verify the retail DAT spelling. The complete edition title and dated platform release agree.", true);
+        if (exact.Items.Count != 1)
+            return (RetailMatch?)null;
+        var plain = await SearchExactWithThrottleAsync(adapter, ProviderIdentityNames.Normalize(facts.Name), ct);
+        if (plain.IsError)
+            return plain.Errors;
+        if (plain.Value is not { } normalized || !Exhausted(normalized) ||
+            normalized.Items.Any(game => game.Id != match.Game.Id || !SameSearchEvidence(game, match.Game)))
+            return (RetailMatch?)null;
+        return new RetailMatch(match, "Two alternate names on the same IGDB game verify the retail DAT spelling. The complete edition title and dated platform release agree.", true);
     }
 
     private static bool Exhausted(ProviderGameSearchResult search) =>
@@ -542,38 +581,50 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
             search.Value.Items.Any(game => game.Id == trustedGame.Id && SameEvidence(trustedGame, game));
     }
 
-    private async Task<ProviderIdentityCandidate?> VerifyAlternateArtworkTitleAsync(ProviderIdentitySnapshot snapshot,
+    private async Task<ErrorOr<ProviderIdentityCandidate?>> VerifyAlternateArtworkTitleAsync(ProviderIdentitySnapshot snapshot,
         IReadOnlyList<IdentityCandidate> candidates, IReadOnlyList<ProviderIdentityCandidate> ranked,
         ProviderGame trustedGame, IReadOnlyList<int> artworkYears, CancellationToken ct)
     {
         var alternate = ArtworkReleaseMatchPolicy.FindCorroboratedAlternateTitle(snapshot.Facts, ranked,
             snapshot.DatFamily, trustedGame, artworkYears);
         if (alternate is null)
-            return null;
+            return (ProviderIdentityCandidate?)null;
 
         var candidate = candidates.Single(game => game.Id == alternate.Id);
         var searchEvidence = new IdentitySearchEvidence([candidate], complete: false, corroboratingArtworkTitles: [alternate.Name]);
         var assessment = ProviderIdentityPolicy.Decide(snapshot.Facts, searchEvidence, ProviderIdentityScope.CrossPlatformArtwork)
             .Candidates.Single();
         if (!assessment.Eligible || assessment.Conflicts.Count != 0)
-            return null;
+            return (ProviderIdentityCandidate?)null;
 
         var search = await SearchExactIgdbAsync(alternate.Name, ct);
-        if (search is null || ArtworkReleaseMatchPolicy.FindUniqueIgdbTitle(search, alternate.Name) is not { } verified ||
+        if (search.IsError)
+            return search.Errors;
+        if (search.Value is not { } exact || ArtworkReleaseMatchPolicy.FindUniqueIgdbTitle(exact, alternate.Name) is not { } verified ||
             verified.Id != trustedGame.Id || !SameEvidence(trustedGame, verified))
-            return null;
+            return (ProviderIdentityCandidate?)null;
 
-        return new(alternate, assessment.Score, assessment.Eligible, assessment.Evidence, assessment.Conflicts);
+        return new ProviderIdentityCandidate(alternate, assessment.Score, assessment.Eligible, assessment.Evidence, assessment.Conflicts);
     }
 
-    private async Task<ProviderGameSearchResult?> SearchExactIgdbAsync(string query, CancellationToken ct)
+    private async Task<ErrorOr<ProviderGameSearchResult?>> SearchExactIgdbAsync(string query, CancellationToken ct)
     {
         var igdbAdapter = adapters.SingleOrDefault(adapter => adapter.Id == "igdb");
         if (igdbAdapter is null || await igdbAdapter.GetAvailabilityAsync(ct) is not { Enabled: true, Configured: true })
-            return null;
+            return (ProviderGameSearchResult?)null;
 
-        var search = await igdbAdapter.SearchExactTitleAsync(query, ct);
-        return search.IsError ? null : search.Value;
+        return await SearchExactWithThrottleAsync(igdbAdapter, query, ct);
+    }
+
+    private static async Task<ErrorOr<ProviderGameSearchResult?>> SearchExactWithThrottleAsync(IProviderIdentityAdapter adapter,
+        string query, CancellationToken ct)
+    {
+        var result = await adapter.SearchExactTitleAsync(query, ct);
+        if (!result.IsError)
+            return result.Value;
+
+        var throttles = result.Errors.Where(error => ArtworkProviderErrors.GetThrottle(error) is not null).ToList();
+        return throttles.Count > 0 ? throttles : (ProviderGameSearchResult?)null;
     }
 
     private async Task PersistDecisionAsync(ProviderIdentitySnapshot snapshot, string providerId, Guid expectedRevision,
