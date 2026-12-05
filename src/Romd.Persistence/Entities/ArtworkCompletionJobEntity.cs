@@ -34,6 +34,10 @@ public sealed class ArtworkCompletionJobEntity : JobEntity
         CreatedByUserId = job.CreatedByUserId,
         CurrentItem = job.CurrentItem,
         ErrorsJson = JsonSerializer.Serialize(job.Errors),
+        DeferralCount = job.DeferralCount,
+        FirstDeferralAt = job.FirstDeferralAt,
+        LastDeferralAt = job.LastDeferralAt,
+        LastDeferralError = job.LastDeferralError,
         UpdatedAt = DateTimeOffset.UtcNow,
         JobType = "artwork-completion"
     };

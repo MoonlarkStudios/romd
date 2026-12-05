@@ -28,6 +28,8 @@ public sealed class ArtworkCompletionJobRepository(RomdDbContext db) : IJobRepos
             .SetProperty(x => x.Phase, job.Phase)
             .SetProperty(x => x.HangfireJobId, job.HangfireJobId).SetProperty(x => x.CurrentItem, job.CurrentItem)
             .SetProperty(x => x.ErrorsJson, errors).SetProperty(x => x.StartedAt, job.StartedAt)
+            .SetProperty(x => x.DeferralCount, job.DeferralCount).SetProperty(x => x.FirstDeferralAt, job.FirstDeferralAt)
+            .SetProperty(x => x.LastDeferralAt, job.LastDeferralAt).SetProperty(x => x.LastDeferralError, job.LastDeferralError)
             .SetProperty(x => x.CompletedAt, job.CompletedAt).SetProperty(x => x.IsArchived, job.IsArchived)
             .SetProperty(x => x.ArchivedAt, job.ArchivedAt).SetProperty(x => x.UpdatedAt, DateTimeOffset.UtcNow), ct);
         if (updated != 1)

@@ -52,8 +52,21 @@ public sealed class EnrichmentExecutionClaimTests
             dispatchClaim = (await new JobDispatchRepository(db, clock).TryClaimAsync(job.Id, default))!;
             claim = (await Repository(db).TryClaimExecutionAsync(job.Id, "old-delivery"))!;
             claim.ShouldNotBeNull();
+            claim.Job.DeferralCount.ShouldBe(0);
+            claim.Job.FirstDeferralAt.ShouldBeNull();
+            claim.Job.LastDeferralAt.ShouldBeNull();
+            claim.Job.LastDeferralError.ShouldBeNull();
             claim.Job.SetTotalTitles(4);
             claim.Job.RecordEnriched();
+            claim.Job.RecordDeferral("First attempt paused", InitialTime);
+            (await Repository(db).TryUpdateClaimedAsync(claim.Job, claim.FenceToken)).ShouldBeTrue();
+            var checkpoint = (await Repository(db).GetByIdAsync(job.Id)).ShouldNotBeNull();
+            checkpoint.DeferralCount.ShouldBe(1);
+            checkpoint.FirstDeferralAt.ShouldBe(InitialTime);
+            checkpoint.LastDeferralAt.ShouldBe(InitialTime);
+            checkpoint.LastDeferralError.ShouldBe("First attempt paused");
+            clock.Advance(TimeSpan.FromSeconds(1));
+            claim.Job.RecordDeferral("Second attempt paused", clock.GetUtcNow());
             (await Repository(db).TryDeferClaimedAsync(claim.Job, claim.FenceToken, due)).ShouldBeTrue();
         }
         await using (var db = new RomdDbContext(options))
@@ -64,13 +77,16 @@ public sealed class EnrichmentExecutionClaimTests
             (await repository.TryClaimExecutionAsync(job.Id, "old-delivery")).ShouldBeNull();
             (await repository.TryClaimExecutionAsync(job.Id, "new-delivery")).ShouldBeNull();
             (await dispatches.GetAvailableAsync(10, default)).ShouldBeEmpty();
+            claim.Job.RecordDeferral("Stale delivery", due);
             (await repository.TryUpdateClaimedAsync(claim.Job, claim.FenceToken)).ShouldBeFalse();
             (await repository.TryDeferClaimedAsync(claim.Job, claim.FenceToken, due.AddDays(1))).ShouldBeFalse();
             var row = await db.Jobs.SingleAsync(row => row.Id == job.Id);
             row.NextAttemptAtUtc.ShouldBe(due);
             row.HangfireJobId.ShouldBeNull();
             row.ExecutionFenceToken.ShouldBeNull();
-            (await db.JobDispatches.SingleAsync()).DeliveredAtUtc.ShouldBeNull();
+            var dispatch = await db.JobDispatches.SingleAsync();
+            dispatch.DeliveredAtUtc.ShouldBeNull();
+            dispatch.LastError.ShouldBe("Second attempt paused");
             clock.Advance(TimeSpan.FromMinutes(2));
             (await dispatches.GetAvailableAsync(10, default)).ShouldContain(job.Id);
             var resumed = await repository.TryClaimExecutionAsync(job.Id, "new-delivery");
@@ -79,6 +95,10 @@ public sealed class EnrichmentExecutionClaimTests
             resumed.Job.TotalTitles.ShouldBe(4);
             resumed.Job.Errors.ShouldBeEmpty();
             resumed.Job.IsTerminal.ShouldBeFalse();
+            resumed.Job.DeferralCount.ShouldBe(2);
+            resumed.Job.FirstDeferralAt.ShouldBe(InitialTime);
+            resumed.Job.LastDeferralAt.ShouldBe(InitialTime.AddSeconds(1));
+            resumed.Job.LastDeferralError.ShouldBe("Second attempt paused");
             resumed.FenceToken.ShouldNotBe(claim.FenceToken);
             (await db.Jobs.SingleAsync(row => row.Id == job.Id)).NextAttemptAtUtc.ShouldBeNull();
             (await repository.TryClaimExecutionAsync(job.Id, "old-delivery")).ShouldBeNull();
@@ -477,14 +497,18 @@ public sealed class EnrichmentExecutionClaimTests
             var job = EnrichmentJob.Create("Chrono", 7, 3, clock.GetUtcNow());
             await new EnrichmentJobRepository(db, clock).CommitCreationAsync(db, job);
             claim = (await Repository(db).TryClaimExecutionAsync(job.Id, "original"))!;
+            claim.Job.RecordDeferral("Deferred by provider", clock.GetUtcNow());
             (await Repository(db).TryDeferClaimedAsync(claim.Job, claim.FenceToken, due)).ShouldBeTrue();
         }
         await using (var db = new RomdDbContext(options))
         {
-            var cancellationRepository = new JobRepository(db, clock);
-            var job = (await cancellationRepository.GetByIdAsync(claim.Job.Id)).ShouldBeOfType<EnrichmentJob>();
-            job.Cancel(cancelledAt: DateTimeOffset.UtcNow);
-            await cancellationRepository.CommitCheckpointAsync(db, job);
+            var cancellation = new JobCancellationStore(db, new JobRepository(db, clock));
+            await using var transaction = await new EfUnitOfWork(db).BeginTransactionAsync();
+            var job = (await cancellation.LockVisibleForCancellationStagedAsync(claim.Job.Id, new(null, true, false)))
+                .ShouldBeOfType<EnrichmentJob>();
+            job.Cancel(cancelledAt: clock.GetUtcNow());
+            await cancellation.ApplyCancellationStagedAsync(job);
+            await transaction.CommitAsync();
         }
         clock.Advance(TimeSpan.FromMinutes(2));
         await using (var db = new RomdDbContext(options))
@@ -498,11 +522,17 @@ public sealed class EnrichmentExecutionClaimTests
                 await dispatches.AcknowledgeAsync(delivery, "due-delivery", default);
             (await repository.TryClaimExecutionAsync(claim.Job.Id, "due-delivery")).ShouldBeNull();
             (await repository.TryClaimExecutionAsync(claim.Job.Id, "original")).ShouldBeNull();
+            claim.Job.RecordDeferral("Stale delivery", clock.GetUtcNow());
             (await repository.TryDeferClaimedAsync(claim.Job, claim.FenceToken, due.AddHours(1))).ShouldBeFalse();
             (await repository.TryUpdateClaimedAsync(claim.Job, claim.FenceToken)).ShouldBeFalse();
-            var persisted = await db.Jobs.SingleAsync(row => row.Id == claim.Job.Id);
+            var persisted = (await repository.GetByIdAsync(claim.Job.Id)).ShouldNotBeNull();
             persisted.Phase.ShouldBe("Cancelled");
-            persisted.ExecutionFenceToken.ShouldBeNull();
+            persisted.NextAttemptAt.ShouldBeNull();
+            persisted.DeferralCount.ShouldBe(1);
+            persisted.FirstDeferralAt.ShouldBe(InitialTime);
+            persisted.LastDeferralAt.ShouldBe(InitialTime);
+            persisted.LastDeferralError.ShouldBe("Deferred by provider");
+            (await db.Jobs.SingleAsync(row => row.Id == claim.Job.Id)).ExecutionFenceToken.ShouldBeNull();
             (await dispatches.GetAvailableAsync(10, default)).ShouldNotContain(claim.Job.Id);
         }
     }
