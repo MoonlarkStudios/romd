@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -5,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using Romd.Admin.Application.Artwork.Providers;
+using Romd.Admin.Application.MetadataProviders;
 using Romd.Admin.Application.Source.Platform;
 using Romd.Admin.Application.Titles.Enrichment;
 using Romd.Domain.Catalog;
@@ -145,16 +147,19 @@ public class IgdbMetadataProviderTests
         TimeProvider? timeProvider = null,
         IReadOnlyDictionary<string, string>? platformMappings = null)
     {
-        var messageHandler = new FakeHttpMessageHandler(handler);
-        var httpClient = new HttpClient(messageHandler);
+        var clock = timeProvider ?? TimeProvider.System;
+        var cooldown = new IgdbApiCooldown(clock);
+        var httpClient = new HttpClient(new IgdbApiAdmissionHandler(
+            Substitute.For<IProviderRateLimiter>(), cooldown)
+        {
+            InnerHandler = new FakeHttpMessageHandler(handler)
+        });
 
         var options = Options.Create(new IgdbProviderOptions
         {
             ClientId = "test-client-id",
             ClientSecret = "test-client-secret"
         });
-
-        var rateLimiter = Substitute.For<IProviderRateLimiter>();
 
         var aliasRepository = Substitute.For<IPlatformAliasRepository>();
         aliasRepository
@@ -164,12 +169,11 @@ public class IgdbMetadataProviderTests
         return new IgdbMetadataProvider(
             httpClient,
             options,
-            rateLimiter,
             new MatchConfidenceCalculator(),
             aliasRepository,
-            timeProvider ?? TimeProvider.System,
             NullLogger<IgdbMetadataProvider>.Instance,
-            new IgdbAccessTokenCache(timeProvider ?? TimeProvider.System));
+            new IgdbAccessTokenCache(clock),
+            cooldown);
     }
 
     private static HttpResponseMessage CreateTokenResponse()
@@ -333,7 +337,6 @@ public class IgdbMetadataProviderTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.TooManyRequests, "")]
     [InlineData(HttpStatusCode.ServiceUnavailable, "")]
     [InlineData(HttpStatusCode.OK, "{")]
     [InlineData(HttpStatusCode.OK, "null")]
@@ -378,6 +381,43 @@ public class IgdbMetadataProviderTests
             "IGDB requires a positive numeric game ID.",
             "IGDB batch lookup failed."
         ]);
+    }
+
+    [Fact]
+    public async Task FetchAsync_MultiQueryThrottled_PreservesOriginalRequestsAndSkipsSubsequentBatch()
+    {
+        var now = new DateTimeOffset(2026, 6, 10, 16, 30, 0, TimeSpan.Zero);
+        var clock = new ManualTimeProvider(now);
+        int sends = 0;
+        var provider = CreateProvider(request =>
+        {
+            if (request.RequestUri!.Host == "id.twitch.tv")
+                return CreateTokenResponse();
+            sends++;
+            request.RequestUri.AbsolutePath.ShouldBe("/v4/multiquery");
+            return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        }, clock);
+        var requests = Enumerable.Range(0, IgdbMetadataProvider.MaxBatchSize + 1)
+            .Select(id => new MetadataFetchRequest(id.ToString(CultureInfo.InvariantCulture),
+                new() { TitleName = "Test Game", PlatformShortName = "snes" })).ToArray();
+        var results = new List<(MetadataFetchRequest Request, EnrichmentResult Result)>();
+
+        await foreach (var pair in provider.FetchAsync(ToAsyncEnumerable(requests)))
+            results.Add(pair);
+
+        sends.ShouldBe(1);
+        results.Count.ShouldBe(requests.Length);
+        for (int index = 0; index < requests.Length; index++)
+            results[index].Request.ShouldBeSameAs(requests[index]);
+        results[0].Result.Outcome.ShouldBe(EnrichmentOutcome.Error);
+        results[0].Result.ErrorMessage.ShouldBe("IGDB requires a positive numeric game ID.");
+        foreach (var (_, result) in results.Skip(1).SkipLast(1))
+        {
+            result.Outcome.ShouldBe(EnrichmentOutcome.Throttled);
+            result.Throttle.ShouldBe(new ProviderThrottle("igdb", now.AddMinutes(1), RequestRejected: true));
+        }
+        results[^1].Result.Outcome.ShouldBe(EnrichmentOutcome.Throttled);
+        results[^1].Result.Throttle.ShouldBe(new ProviderThrottle("igdb", now.AddMinutes(1), RequestRejected: false));
     }
 
     [Fact]

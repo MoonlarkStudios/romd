@@ -135,11 +135,13 @@ public sealed class BulkEnrichmentJobExecutor(
         // Keep only titles still awaiting a result from the orchestrator's current window.
         var pendingTitles = new Dictionary<int, (Title Title, HashSet<int> OriginalMediaFileIds)>();
 
+        TitleDeferral? deferral = null;
         int processedSinceCheckpoint = 0;
 
-        // Stream all titles through the orchestrator — each provider handles its own batching
+        // Drain accepted results from the current window once a title defers. The input
+        // stops before the orchestrator can start provider work on another window.
         await foreach ((int titleId, var result) in orchestrator.EnrichStreamAsync(
-                           LoadAndFilterTitlesAsync(job, candidates, platform, pendingTitles, ct), ct))
+                           LoadAndFilterTitlesAsync(job, candidates, platform, pendingTitles, () => deferral is not null, ct), ct))
         {
             await using var ownedResult = result;
             // Transfer both the aggregate and cleanup snapshot out of the pending window before
@@ -148,20 +150,30 @@ public sealed class BulkEnrichmentJobExecutor(
             {
                 continue;
             }
+            if (result.Throttle is { } throttle)
+            {
+                RememberDeferral(titleId, new(throttle.RetryAt, ProviderThrottleDeferral.Reason(throttle), throttle.RequestRejected));
+                continue;
+            }
             var title = pending.Title;
             // Results are processed sequentially. A later scope cleanup failure must not
             // count an acknowledged result a second time as a processing failure.
             int processedBefore = job.ProcessedCount;
             bool newlyHeld = false;
+            bool artworkDeferred = false;
 
             try
             {
                 bool resolved = true;
                 await InTitleScopeAsync(job, context,
                     async (processor, owned) => resolved = await processor.ProcessResultAsync(job, owned, title, platform,
-                        result, pending.OriginalMediaFileIds));
-                if (context.DeferredUntil is not null)
-                    return unresolved;
+                        result, pending.OriginalMediaFileIds), wait =>
+                    {
+                        artworkDeferred = true;
+                        RememberDeferral(titleId, wait);
+                    });
+                if (artworkDeferred)
+                    continue;
                 if (!resolved)
                 {
                     // Hold the title now so any deferral that ends this run, including a later item's artwork
@@ -183,7 +195,7 @@ public sealed class BulkEnrichmentJobExecutor(
             }
             catch (Exception ex)
             {
-                if (job.ProcessedCount == processedBefore)
+                if (job.ProcessedCount == processedBefore && !artworkDeferred)
                 {
                     logger.LogWarning(ex,
                         "Failed to process enrichment result for title '{TitleName}' (ID: {TitleId})",
@@ -193,7 +205,7 @@ public sealed class BulkEnrichmentJobExecutor(
                 else
                 {
                     logger.LogWarning(ex,
-                        "Scoped cleanup failed after the enrichment outcome was acknowledged for title '{TitleName}' (ID: {TitleId})",
+                        "Scoped cleanup failed after the enrichment outcome or deferral for title '{TitleName}' (ID: {TitleId})",
                         title.Name, title.Id);
                 }
             }
@@ -222,7 +234,24 @@ public sealed class BulkEnrichmentJobExecutor(
         {
             await context.CheckpointAsync(CancellationToken.None);
         }
+        deferral?.Apply(context);
         return unresolved;
+
+        void RememberDeferral(int titleId, TitleDeferral next)
+        {
+            // Preserve ownership of this unfinished title across a newer interactive failure. The
+            // batched checkpoint and the durable deferral both persist the hold with job progress.
+            job.HoldUnresolved([titleId]);
+            if (deferral is not { } prior)
+            {
+                deferral = next;
+                return;
+            }
+            // A single handoff must respect all unfinished titles while counting a wire rejection only once.
+            var counted = prior.Counted || next.Counted;
+            var reason = prior.Counted ? prior.Reason : next.Reason;
+            deferral = new(prior.Until > next.Until ? prior.Until : next.Until, reason, counted);
+        }
     }
 
     private async IAsyncEnumerable<(Title Title, Platform Platform)> LoadAndFilterTitlesAsync(
@@ -230,10 +259,13 @@ public sealed class BulkEnrichmentJobExecutor(
         List<EnrichmentCandidate> candidates,
         Platform platform,
         Dictionary<int, (Title Title, HashSet<int> OriginalMediaFileIds)> pendingTitles,
+        Func<bool> stopLoading,
         [EnumeratorCancellation] CancellationToken ct)
     {
         foreach (var candidate in candidates)
         {
+            if (stopLoading())
+                yield break;
             job.SetCurrentItem(candidate.Name);
 
             var title = await titleAggregates.GetAggregateAsync(candidate.TitleId, ct);
@@ -252,7 +284,7 @@ public sealed class BulkEnrichmentJobExecutor(
     }
 
     private async Task InTitleScopeAsync(BulkEnrichmentJob job, JobContext parent,
-        Func<BulkEnrichmentTitleProcessor, JobContext, Task> process)
+        Func<BulkEnrichmentTitleProcessor, JobContext, Task> process, Action<TitleDeferral>? rememberDeferral = null)
     {
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -260,7 +292,8 @@ public sealed class BulkEnrichmentJobExecutor(
             audit.SetActor(job.CreatedByUserId);
         var fence = JobExecutionFenceScope.Current;
         var guard = fence is not null ? services.GetRequiredService<IJobExecutionMutationGuard>() : null;
-        string? deferralReason = null;
+        string? countedReason = null;
+        string? capacityReason = null;
         var owned = new JobContext(parent.WorkspacePath, parent.CheckpointAsync, parent.CancellationToken,
             async token =>
             {
@@ -270,8 +303,8 @@ public sealed class BulkEnrichmentJobExecutor(
             (mutation, token) => fence is { } claim
                 ? guard!.ExecuteAsync(claim.JobId, claim.Token, mutation, token)
                 : parent.ExecuteOwnedMutationAsync(mutation, token),
-            parent.JobId, (reason, _) => deferralReason = reason,
-            parent.ReportProgress);
+            parent.JobId, (reason, _) => countedReason = reason,
+            parent.ReportProgress, reason => capacityReason = reason);
         try
         {
             await process(services.GetRequiredService<BulkEnrichmentTitleProcessor>(), owned);
@@ -279,7 +312,24 @@ public sealed class BulkEnrichmentJobExecutor(
         finally
         {
             if (owned.DeferredUntil is { } due)
-                parent.RequestDeferral(due, deferralReason ?? "Temporary artwork failure.");
+            {
+                var wait = new TitleDeferral(due, countedReason ?? capacityReason ?? "Temporary artwork failure.", countedReason is not null);
+                if (rememberDeferral is null)
+                    wait.Apply(parent);
+                else
+                    rememberDeferral(wait);
+            }
+        }
+    }
+
+    private readonly record struct TitleDeferral(DateTimeOffset Until, string Reason, bool Counted)
+    {
+        public void Apply(JobContext context)
+        {
+            if (Counted)
+                context.RequestDeferral(Until, Reason);
+            else
+                context.RequestCapacityDeferral(Until, Reason);
         }
     }
 }

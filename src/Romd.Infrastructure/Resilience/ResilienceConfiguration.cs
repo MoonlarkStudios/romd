@@ -6,6 +6,7 @@ using Polly;
 using Polly.CircuitBreaker;
 using Polly.Retry;
 using Romd.Admin.Application.Resilience;
+using Romd.Infrastructure.Providers.Igdb;
 
 namespace Romd.Infrastructure.Resilience;
 
@@ -56,6 +57,17 @@ public static class ResilienceConfiguration
     public static IHttpResiliencePipelineBuilder AddIgdbResilienceHandler(this IHttpClientBuilder builder) =>
         builder.AddResilienceHandler(ResiliencePolicyKey.IgdbApi, resilience =>
         {
+            var breaker = new CircuitBreakerStrategyOptions<HttpResponseMessage>
+            {
+                SamplingDuration = TimeSpan.FromMinutes(1),
+                FailureRatio = 0.5,
+                MinimumThroughput = 10,
+                BreakDuration = TimeSpan.FromMinutes(1)
+            };
+            var shouldBreak = breaker.ShouldHandle;
+            breaker.ShouldHandle = args => args.Outcome.Exception is IgdbApiThrottledException
+                ? ValueTask.FromResult(false)
+                : shouldBreak(args);
             resilience
                 .AddRetry(new RetryStrategyOptions<HttpResponseMessage>
                 {
@@ -74,13 +86,7 @@ public static class ResilienceConfiguration
                             TimeSpan.FromSeconds(Math.Pow(2, args.AttemptNumber)));
                     }
                 })
-                .AddCircuitBreaker(new CircuitBreakerStrategyOptions<HttpResponseMessage>
-                {
-                    SamplingDuration = TimeSpan.FromMinutes(1),
-                    FailureRatio = 0.5,
-                    MinimumThroughput = 10,
-                    BreakDuration = TimeSpan.FromMinutes(1)
-                });
+                .AddCircuitBreaker(breaker);
         });
 
     /// <summary>

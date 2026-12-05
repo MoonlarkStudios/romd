@@ -85,6 +85,11 @@ public sealed class TitleEnrichmentPipeline(
         var originalEligibility = TitleEligibilityFields.From(title);
 
         await using var result = await orchestrator.EnrichTitleAsync(title, platform, ct);
+        if (result.Throttle is { } throttle)
+        {
+            context.DeferForThrottle(throttle);
+            return MetadataExecutionOutcome.NotAttempted;
+        }
         var metadataOutcome = result.AllErrored ? MetadataExecutionOutcome.Failed : MetadataExecutionOutcome.Succeeded;
 
         if (result.Enriched)

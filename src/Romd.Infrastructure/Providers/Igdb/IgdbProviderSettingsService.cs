@@ -184,6 +184,10 @@ public sealed class IgdbProviderSettingsService : IIgdbProviderSettingsService
         {
             return (false, "IGDB connection test timed out. Try again.");
         }
+        catch (IgdbApiThrottledException)
+        {
+            return (false, FailureMessage(HttpStatusCode.TooManyRequests));
+        }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or FormatException)
         {
             // Never persist or log provider bodies, exceptions, credentials, or tokens.

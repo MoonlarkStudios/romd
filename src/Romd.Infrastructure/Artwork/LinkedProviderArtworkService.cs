@@ -73,6 +73,7 @@ public sealed class LinkedProviderArtworkService(
             }
             var outcome = "ProviderDisabled";
             DateTimeOffset? retryAt = null;
+            bool requestRejected = false;
             var downloadsRemaining = MaxDownloadsPerRole;
             string? outcomeProvider = null;
             var order = ArtworkAcquisitionPolicy.ProviderOrder(role, await acquisition.GetProviderOrderAsync(role, ct));
@@ -84,7 +85,8 @@ public sealed class LinkedProviderArtworkService(
                     continue;
                 if (discovery?.RetryAfterByProvider.TryGetValue(providerId, out var identityRetryAt) == true)
                 {
-                    retryAt = retryAt is { } prior && prior < identityRetryAt ? prior : identityRetryAt;
+                    RememberRetry(identityRetryAt,
+                        discovery.ThrottlesByProvider.GetValueOrDefault(providerId)?.RequestRejected != false);
                     continue;
                 }
                 var resolution = await matches.ReadAsync(title.Id, providerId, role, ct);
@@ -203,7 +205,8 @@ public sealed class LinkedProviderArtworkService(
                     if (ArtworkProviderRetryPolicy.GetDeferredUntil(errors, _clock.GetUtcNow()) is not { } due)
                         return false;
                     providerThrottled = true;
-                    retryAt = retryAt is { } prior && prior < due ? prior : due;
+                    RememberRetry(due, errors.Any(error =>
+                        error.Code == "Artwork.ProviderRateLimited" && ArtworkProviderErrors.GetThrottle(error)?.RequestRejected != false));
                     return true;
                 }
 
@@ -217,13 +220,23 @@ public sealed class LinkedProviderArtworkService(
             }
             if (retryAt is { } due && outcome is not ("Updated" or "Superseded" or "NeedsReview"))
             {
-                context.RequestDeferral(due);
+                if (requestRejected)
+                    context.RequestDeferral(due);
+                else
+                    context.RequestCapacityDeferral(due, "An artwork provider is waiting for its cooldown.");
                 return;
             }
             if (outcome != "Updated")
                 await Record(outcome, outcomeProvider);
             Task Record(string status, string? provider) => context.ExecuteOwnedMutationAsync(
                 token => acquisition.RecordAsync(title.Id, role, status, provider, token, context.JobId), ct);
+
+            void RememberRetry(DateTimeOffset due, bool rejected)
+            {
+                // These providers are alternatives, so retry when the first one may be ready.
+                retryAt = retryAt is { } prior && prior < due ? prior : due;
+                requestRejected |= rejected;
+            }
         }
     }
 

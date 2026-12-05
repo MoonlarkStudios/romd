@@ -10,6 +10,8 @@ using Romd.Admin.Application.Source.Platform;
 using Romd.Admin.Application.Titles.Enrichment;
 using Romd.Domain.Catalog;
 using Romd.Infrastructure.Artwork;
+using Romd.Infrastructure.Providers;
+using Romd.Infrastructure.Providers.SteamGridDb;
 using Romd.Infrastructure.Tests.Helpers;
 using Shouldly;
 using Xunit;
@@ -19,6 +21,32 @@ namespace Romd.Infrastructure.Tests.Enrichment;
 
 public sealed class IgdbAccessTokenCacheTests
 {
+    [Fact]
+    public async Task SteamBridge_IgdbThrottled_PreservesOriginWithoutSendingToSteamGridDb()
+    {
+        var now = new DateTimeOffset(2026, 6, 10, 16, 30, 0, TimeSpan.Zero);
+        var clock = new ManualTimeProvider(now);
+        using var cache = new IgdbAccessTokenCache(clock);
+        int apiSends = 0;
+        using var igdb = new TitleClient((request, _) =>
+        {
+            if (IsAuthentication(request))
+                return Task.FromResult(Token("test-token"));
+            apiSends++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+        }, clock, cache);
+        using var steamGridDb = new SteamGridDbArtworkProvider(Substitute.For<ISteamGridDbCredentials>(),
+            new Handler((_, _) => throw new InvalidOperationException("SteamGridDB bridge transport was not expected.")));
+        var bridge = new SteamArtworkIdentityBridge(igdb.Metadata, steamGridDb);
+
+        var rejected = await bridge.ResolveAsync("42", default);
+        var paused = await bridge.ResolveAsync("42", default);
+
+        ArtworkProviderErrors.GetThrottle(rejected.FirstError).ShouldBe(new ProviderThrottle("igdb", now.AddMinutes(1), RequestRejected: true));
+        ArtworkProviderErrors.GetThrottle(paused.FirstError).ShouldBe(new ProviderThrottle("igdb", now.AddMinutes(1), RequestRejected: false));
+        apiSends.ShouldBe(1);
+    }
+
     [Fact]
     public async Task BrowseAsync_SeparateTitleClients_ReuseOneTokenWithoutRetainingTheFirstHttpClient()
     {
@@ -429,14 +457,17 @@ public sealed class IgdbAccessTokenCacheTests
         public TitleClient(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send,
             TimeProvider clock, IgdbAccessTokenCache tokens, string clientId = "test-client", string secret = "test-secret")
         {
-            _client = new HttpClient(new Handler(send));
+            var cooldown = new IgdbApiCooldown(clock);
+            _client = new HttpClient(new IgdbApiAdmissionHandler(Substitute.For<IProviderRateLimiter>(), cooldown)
+            {
+                InnerHandler = new Handler(send)
+            });
             var aliases = Substitute.For<IPlatformAliasRepository>();
             aliases.GetProviderMappingsByShortNameAsync("igdb", Arg.Any<CancellationToken>())
                 .Returns(new Dictionary<string, string> { ["snes"] = "19" });
             Metadata = new IgdbMetadataProvider(_client,
                 Options.Create(new IgdbProviderOptions { ClientId = clientId, ClientSecret = secret }),
-                Substitute.For<IProviderRateLimiter>(), new MatchConfidenceCalculator(),
-                aliases, clock, NullLogger<IgdbMetadataProvider>.Instance, tokens);
+                new MatchConfidenceCalculator(), aliases, NullLogger<IgdbMetadataProvider>.Instance, tokens, cooldown);
             Artwork = new IgdbArtworkProvider(Metadata, Substitute.For<IHttpClientFactory>());
         }
 

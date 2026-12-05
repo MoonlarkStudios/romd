@@ -12,11 +12,11 @@ using Romd.Admin.Application.Configuration;
 using Romd.Admin.Application.Dashboard;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Libraries;
+using Romd.Admin.Application.MetadataProviders;
 using Romd.Admin.Application.Source.Platform;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Admin.Application.Titles;
 using Romd.Admin.Application.Titles.Enrichment;
-using Romd.Admin.Application.Titles.ReadModels;
 using Romd.Application.Common.Configuration;
 using Romd.Application.Common.Security;
 using Romd.Domain.Catalog;
@@ -38,6 +38,31 @@ namespace Romd.Infrastructure.Tests.Enrichment;
 
 public sealed class BulkEnrichmentOutcomeOwnershipTests
 {
+    [Fact]
+    public async Task ProviderCooldown_PersistsSameWindowSiblingAndUnfinishedTitleInDurableHandoff()
+    {
+        var due = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()).AddMinutes(2);
+        await using var rig = await Rig.CreateAsync("not-found", "none", throttle: new("igdb", due, true));
+
+        await rig.RunAsync();
+
+        await using var read = rig.Database.CreateContext();
+        var job = (await new BulkEnrichmentJobRepository(read, TimeProvider.System).GetByIdAsync(rig.JobId)).ShouldNotBeNull();
+        (job.PhaseEnum, job.ProcessedCount, job.NotFoundCount, job.FailedCount)
+            .ShouldBe((BulkEnrichmentPhase.Enriching, 1, 1, 0));
+        job.UnresolvedTitleIds.ShouldBe([7]);
+        job.NextAttemptAt.ShouldBe(due);
+        var deferred = await read.Titles.SingleAsync(title => title.Id == 7);
+        deferred.EnrichmentStatus.ShouldBe(nameof(EnrichmentStatus.Pending));
+        deferred.LastEnrichedAt.ShouldBeNull();
+        var sibling = await read.Titles.SingleAsync(title => title.Id == 8);
+        sibling.EnrichmentStatus.ShouldBe(nameof(EnrichmentStatus.NotFound));
+        sibling.LastEnrichedAt.ShouldNotBeNull();
+        var dispatch = await read.JobDispatches.SingleAsync(row => row.JobId == rig.JobId);
+        dispatch.AvailableAtUtc.ShouldBe(due);
+        dispatch.DeliveredAtUtc.ShouldBeNull();
+    }
+
     [Theory]
     [InlineData("enriched", "rollback")]
     [InlineData("enriched", "lost-ack")]
@@ -245,7 +270,7 @@ public sealed class BulkEnrichmentOutcomeOwnershipTests
         public BoundaryProbe Probe => probe;
 
         public static async Task<Rig> CreateAsync(string result, string fault,
-            IAutomaticArtworkService? artwork = null, Action<Title>? applyMetadata = null)
+            IAutomaticArtworkService? artwork = null, Action<Title>? applyMetadata = null, ProviderThrottle? throttle = null)
         {
             var database = PostgreSqlTestDatabase.Create();
             Guid jobId;
@@ -272,6 +297,18 @@ public sealed class BulkEnrichmentOutcomeOwnershipTests
                     EnrichmentStatus = nameof(EnrichmentStatus.Pending),
                     CreatedAt = DateTimeOffset.UtcNow
                 });
+                if (throttle is not null)
+                {
+                    seed.Titles.Add(new TitleEntity
+                    {
+                        Id = 8,
+                        PlatformId = 3,
+                        Name = "Zelda",
+                        NormalizedName = "zelda",
+                        EnrichmentStatus = nameof(EnrichmentStatus.Pending),
+                        CreatedAt = DateTimeOffset.UtcNow
+                    });
+                }
                 await seed.SaveChangesAsync();
                 var job = BulkEnrichmentJob.Create(3, "snes", DateTimeOffset.UtcNow, EnrichmentScope.All);
                 await using var acceptance = await new EfUnitOfWork(seed).BeginTransactionAsync();
@@ -294,7 +331,11 @@ public sealed class BulkEnrichmentOutcomeOwnershipTests
                 .AddScoped<IAuditContext, JobAuditContext>()
                 .AddRomdJobLifecyclePolicies()
                 .AddScoped<TitleRepository>()
-                .AddScoped<IUnitOfWork>(provider => new ObservedWork(new EfUnitOfWork(provider.GetRequiredService<RomdDbContext>()), probe))
+                .AddScoped<IUnitOfWork>(provider =>
+                {
+                    var work = new EfUnitOfWork(provider.GetRequiredService<RomdDbContext>());
+                    return throttle is null ? new ObservedWork(work, probe) : work;
+                })
                 .AddScoped<IJobExecutionMutationGuard, JobExecutionMutationGuard>()
                 .AddScoped(_ => new ScopeCleanup(probe))
                 .AddScoped(provider =>
@@ -312,11 +353,9 @@ public sealed class BulkEnrichmentOutcomeOwnershipTests
                         NullLogger<BulkEnrichmentTitleProcessor>.Instance, artwork ?? Substitute.For<IAutomaticArtworkService>(), TimeProvider.System);
                 }).BuildServiceProvider();
             var parent = database.CreateContext();
-            var selection = Substitute.For<ITitleEnrichmentStatusReader>();
-            selection.GetCandidatesAsync(3, Arg.Any<EnrichmentScope>(), Arg.Any<IReadOnlyCollection<int>>(), Arg.Any<CancellationToken>())
-                .Returns(new[] { new EnrichmentCandidate(7, "Chrono", false) });
+            var selection = new TitleReadRepository(parent);
             var executor = new BulkEnrichmentJobExecutor(new TitleRepository(parent), selection, new PlatformRepository(parent),
-                new SingleResult(result, applyMetadata), Substitute.For<IStatsNotifier>(), options, NullLogger<BulkEnrichmentJobExecutor>.Instance,
+                new ScriptedWindow(result, applyMetadata, throttle), Substitute.For<IStatsNotifier>(), options, NullLogger<BulkEnrichmentJobExecutor>.Instance,
                 services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
             return new(database, services, parent, jobId, probe, executor);
         }
@@ -446,17 +485,21 @@ public sealed class BulkEnrichmentOutcomeOwnershipTests
         }
     }
 
-    private sealed class SingleResult(string result, Action<Title>? applyMetadata) : IEnrichmentOrchestrator
+    private sealed class ScriptedWindow(string result, Action<Title>? applyMetadata, ProviderThrottle? throttle) : IEnrichmentOrchestrator
     {
         public Task<OrchestrationResult> EnrichTitleAsync(Title title, Platform platform, CancellationToken ct = default) =>
             throw new NotSupportedException();
         public async IAsyncEnumerable<(int TitleId, OrchestrationResult Result)> EnrichStreamAsync(
             IAsyncEnumerable<(Title Title, Platform Platform)> titles, [EnumeratorCancellation] CancellationToken ct = default)
         {
+            var window = new List<Title>();
             await foreach (var (title, _) in titles.WithCancellation(ct))
+                window.Add(title);
+            foreach (var title in window)
             {
                 applyMetadata?.Invoke(title);
-                yield return (title.Id, result == "enriched" ? OrchestrationResult.Found(1) :
+                yield return (title.Id, title.Id == 7 && throttle is not null ? OrchestrationResult.NotFound with { Throttle = throttle } :
+                    result == "enriched" ? OrchestrationResult.Found(1) :
                     result == "not-found" ? OrchestrationResult.NotFound : OrchestrationResult.Failed);
             }
         }

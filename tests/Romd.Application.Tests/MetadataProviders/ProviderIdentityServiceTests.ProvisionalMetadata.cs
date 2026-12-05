@@ -1,4 +1,6 @@
+using ErrorOr;
 using NSubstitute;
+using Romd.Admin.Application.Artwork.Providers;
 using Romd.Admin.Application.MetadataProviders;
 using Shouldly;
 using Xunit;
@@ -38,6 +40,9 @@ public sealed partial class ProviderIdentityServiceTests
     [InlineData("exact lookup found rival", false)]
     [InlineData("plain lookup found rival", false)]
     [InlineData("incomplete exact lookup", false)]
+    [InlineData("canonical lookup throttled", false)]
+    [InlineData("normalized lookup throttled", false)]
+    [InlineData("normalized lookup unavailable", false)]
     [InlineData("wrong platform", false)]
     [InlineData("unverified retail", false)]
     public async Task DiscoverAsync_VerifiesSameRecordSpellingBeforeRetailTrust(string scenario, bool accepts)
@@ -51,15 +56,31 @@ public sealed partial class ProviderIdentityServiceTests
         var service = Create(title, [], _ => scenario == "another folded title" ? new[] { game, rival } : [game],
             datFamily: new([title], false) { MatchedRetailTitles = scenario == "unverified retail" ? [] : [title] },
             providerId: "igdb", years: [], platforms: ["GBA"]);
-        _adapter.SearchExactTitleAsync(game.Name, Arg.Any<CancellationToken>()).Returns(new ProviderGameSearchResult(
+        var throttle = new ProviderThrottle("igdb", _clock.GetUtcNow().AddMinutes(1), RequestRejected: scenario == "canonical lookup throttled");
+        var canonical = new ProviderGameSearchResult(
             scenario == "exact lookup found rival" ? [game, rival] : [game], scenario == "incomplete exact lookup"
-                ? ProviderGameSearchCompleteness.ProviderLimited : ProviderGameSearchCompleteness.Complete, 500));
-        _adapter.SearchExactTitleAsync("SERIE BLUE VERSION", Arg.Any<CancellationToken>()).Returns(new ProviderGameSearchResult(
-            scenario == "plain lookup found rival" ? [rival] : [], ProviderGameSearchCompleteness.Complete, 500));
+                ? ProviderGameSearchCompleteness.ProviderLimited : ProviderGameSearchCompleteness.Complete, 500);
+        _adapter.SearchExactTitleAsync(game.Name, Arg.Any<CancellationToken>()).Returns(scenario == "canonical lookup throttled"
+            ? (ErrorOr<ProviderGameSearchResult>)ArtworkProviderErrors.Throttled(throttle) : canonical);
+        _adapter.SearchExactTitleAsync("SERIE BLUE VERSION", Arg.Any<CancellationToken>()).Returns(scenario switch
+        {
+            "normalized lookup throttled" => (ErrorOr<ProviderGameSearchResult>)ArtworkProviderErrors.Throttled(throttle),
+            "normalized lookup unavailable" => (ErrorOr<ProviderGameSearchResult>)ProviderMatchErrors.Unavailable,
+            _ => new ProviderGameSearchResult(scenario == "plain lookup found rival" ? [rival] : [],
+                ProviderGameSearchCompleteness.Complete, 500)
+        });
 
-        await service.DiscoverAsync(1, null, default);
+        var result = await service.DiscoverAsync(1, null, default);
 
         _accepted.ShouldBe(accepts ? game : null);
+        if (scenario is "canonical lookup throttled" or "normalized lookup throttled")
+        {
+            _decision.ShouldBeNull();
+            result.RetryAfterByProvider["igdb"].ShouldBe(throttle.RetryAt);
+            result.ThrottlesByProvider["igdb"].ShouldBe(throttle);
+            return;
+        }
+        result.RetryAfterByProvider.ShouldBeEmpty();
         _decision.ShouldNotBeNull().VerifiedRetailSpelling.ShouldBe(accepts);
         if (accepts)
             _decision.Candidates[0].Conflicts.ShouldBeEmpty();

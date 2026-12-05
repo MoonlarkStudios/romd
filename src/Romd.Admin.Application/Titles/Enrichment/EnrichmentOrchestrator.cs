@@ -85,6 +85,7 @@ public sealed class EnrichmentOrchestrator : IEnrichmentOrchestrator
         var provisionalMetadata = new List<ProvisionalMetadataResult>();
 
         bool identityDiscovered = false;
+        ProviderIdentityDiscoveryResult? identity = null;
         foreach (var provider in enabledProviders)
         {
             // A suppressed link opts the title out of this provider entirely; it is not an outcome.
@@ -95,8 +96,13 @@ public sealed class EnrichmentOrchestrator : IEnrichmentOrchestrator
                 // Resolve the game before fetching and keep any provisional authorization with the result.
                 if (!identityDiscovered)
                 {
-                    await _identities.DiscoverAsync(title.Id, null, cancellationToken);
+                    identity = await _identities.DiscoverAsync(title.Id, null, cancellationToken);
                     identityDiscovered = true;
+                }
+                if (identity?.ThrottlesByProvider.GetValueOrDefault(provider.ProviderId) is { } throttle)
+                {
+                    tally.RecordThrottle(throttle);
+                    continue;
                 }
                 var (gameId, provisionalMatch) = await ReadFetchIdentityAsync(title.Id, provider.ProviderId, cancellationToken);
                 if (gameId is null)
@@ -106,6 +112,11 @@ public sealed class EnrichmentOrchestrator : IEnrichmentOrchestrator
                 }
 
                 var result = await provider.FetchSingleAsync(new(gameId, context), cancellationToken);
+                if (result.Throttle is { } fetchThrottle)
+                {
+                    tally.RecordThrottle(fetchThrottle);
+                    continue;
+                }
                 if (provisionalMatch is null)
                     artworkResults.Add(new(provider.ProviderId, result));
                 await ApplyResultAsync(title, platform, provider.ProviderId, gameId, result, tally,
@@ -170,7 +181,7 @@ public sealed class EnrichmentOrchestrator : IEnrichmentOrchestrator
 
             // Discovery is title-scoped while provider fetching remains provider-major. Trust is
             // still re-read for each fetch and again before applying external results.
-            var discoveredIdentities = new HashSet<int>();
+            var discoveredIdentities = new Dictionary<int, ProviderIdentityDiscoveryResult?>();
             // Provider-major: each provider streams the whole window before the next provider starts.
             foreach (var provider in enabledProviders)
             {
@@ -181,8 +192,16 @@ public sealed class EnrichmentOrchestrator : IEnrichmentOrchestrator
                 {
                     if (await _matches.IsSuppressedAsync(titleId, provider.ProviderId, cancellationToken))
                         continue;
-                    if (discoveredIdentities.Add(titleId))
-                        await _identities.DiscoverAsync(titleId, null, cancellationToken);
+                    if (!discoveredIdentities.TryGetValue(titleId, out var discovery))
+                    {
+                        discovery = await _identities.DiscoverAsync(titleId, null, cancellationToken);
+                        discoveredIdentities.Add(titleId, discovery);
+                    }
+                    if (discovery?.ThrottlesByProvider.GetValueOrDefault(provider.ProviderId) is { } throttle)
+                    {
+                        tallies[titleId].RecordThrottle(throttle);
+                        continue;
+                    }
                     var (gameId, provisionalMatch) = await ReadFetchIdentityAsync(titleId, provider.ProviderId, cancellationToken);
                     if (gameId is null)
                         continue;
@@ -199,9 +218,14 @@ public sealed class EnrichmentOrchestrator : IEnrichmentOrchestrator
 
                     int titleId = identity.TitleId;
                     var (title, platform, _) = titleContexts[titleId];
+                    var tally = tallies[titleId];
+                    if (result.Throttle is { } fetchThrottle)
+                    {
+                        tally.RecordThrottle(fetchThrottle);
+                        continue;
+                    }
                     if (identity.Match is null)
                         artworkResults[titleId].Add(new(provider.ProviderId, result));
-                    var tally = tallies[titleId];
                     try
                     {
                         await ApplyResultAsync(title, platform, provider.ProviderId, request.GameId, result,
@@ -221,11 +245,16 @@ public sealed class EnrichmentOrchestrator : IEnrichmentOrchestrator
                 }
             }
 
+            bool deferred = false;
             foreach (var (title, _) in window)
             {
-                yield return (title.Id, await CompleteAsync(title, tallies[title.Id], artworkResults[title.Id],
-                    provisionalMetadata[title.Id], stagedMedia, cancellationToken));
+                var result = await CompleteAsync(title, tallies[title.Id], artworkResults[title.Id],
+                    provisionalMetadata[title.Id], stagedMedia, cancellationToken);
+                deferred |= result.Throttle is not null;
+                yield return (title.Id, result);
             }
+            if (deferred)
+                yield break;
         }
     }
 
@@ -398,8 +427,12 @@ public sealed class EnrichmentOrchestrator : IEnrichmentOrchestrator
             await _rematerializer.RematerializeAsync(title, ct);
         }
 
-        return tally.ToResult() with
+        // Usable metadata from an independent provider or pending curator review can settle this title.
+        var throttle = tally.Enriched || provisionalMetadata.Count > 0 ? null : tally.Throttle;
+        var outcome = throttle is null ? tally.ToResult() : new OrchestrationResult(false, 0f, false);
+        return outcome with
         {
+            Throttle = throttle,
             ArtworkResults = artworkResults,
             ProvisionalMetadata = provisionalMetadata,
             StagedMedia = stagedMedia.HandOff(title.Id)

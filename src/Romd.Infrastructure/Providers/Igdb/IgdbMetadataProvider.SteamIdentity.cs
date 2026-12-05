@@ -1,6 +1,7 @@
 using ErrorOr;
 using System.Globalization;
 using System.Text.Json;
+using Romd.Admin.Application.Artwork.Providers;
 using Romd.Admin.Application.MetadataProviders;
 
 namespace Romd.Infrastructure.Providers.Igdb;
@@ -16,7 +17,6 @@ public sealed partial class IgdbMetadataProvider
             return ProviderMatchErrors.NotConfigured;
         try
         {
-            await _rateLimiter.AcquireAsync(ProviderId, ct);
             var games = await SendIgdbRequestAsync("games",
                 $"where id = {id}; fields id,name,external_games.uid,external_games.external_game_source.name; limit 1;", ct);
             if (games is not { Count: 1 })
@@ -35,6 +35,7 @@ public sealed partial class IgdbMetadataProvider
             return ids.Length == 1 ? (ids[0]!, gameName) : ((string, string)?)null;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (IgdbApiThrottledException ex) { return ArtworkProviderErrors.Throttled(ex.Throttle); }
         catch (Exception e) when (e is HttpRequestException or JsonException or InvalidOperationException or OperationCanceledException or FormatException)
         { return ProviderMatchErrors.Unavailable; }
     }

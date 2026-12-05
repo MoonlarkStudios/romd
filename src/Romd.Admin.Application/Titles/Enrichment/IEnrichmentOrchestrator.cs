@@ -42,6 +42,8 @@ public sealed record OrchestrationResult(bool Enriched, float BestConfidence, bo
 {
     public IReadOnlyList<ProviderArtworkResult> ArtworkResults { get; init; } = [];
     public IReadOnlyList<ProvisionalMetadataResult> ProvisionalMetadata { get; init; } = [];
+    /// <summary>Provider work required to settle this title remains unfinished.</summary>
+    public ProviderThrottle? Throttle { get; init; }
 
     /// <summary>Downloaded media the caller must publish with the title, then dispose.</summary>
     public IReadOnlyList<StagedTitleMedia> StagedMedia { get; init; } = [];

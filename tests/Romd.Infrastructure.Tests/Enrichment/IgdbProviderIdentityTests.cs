@@ -42,6 +42,28 @@ public sealed class IgdbProviderIdentityTests
     }
 
     [Fact]
+    public async Task ResolveAsync_ThrottledReleaseDayLookup_PreservesWaitAndUsesOneWirePermit()
+    {
+        var limiter = Substitute.For<IProviderRateLimiter>();
+        using var rig = new Rig(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(1));
+            return response;
+        }, limiter);
+
+        var rejected = await rig.Adapter.ResolveAsync("1", default);
+        var paused = await rig.Adapter.ResolveAsync("1", default);
+
+        var throttle = ArtworkProviderErrors.GetThrottle(rejected.FirstError).ShouldNotBeNull();
+        throttle.ProviderId.ShouldBe("igdb");
+        throttle.RequestRejected.ShouldBeTrue();
+        ArtworkProviderErrors.GetThrottle(paused.FirstError).ShouldBe(throttle with { RequestRejected = false });
+        rig.Queries.ShouldHaveSingleItem().ShouldContain("release_dates.date,release_dates.date_format.format");
+        await limiter.Received(1).AcquireAsync("igdb", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task SearchAsync_ReadsExplicitGameTypeParentAndStatus()
     {
         using var rig = new Rig(_ => Raw("""
@@ -405,6 +427,7 @@ public sealed class IgdbProviderIdentityTests
 
         result.FirstError.Code.ShouldBe("Artwork.ProviderRateLimited");
         ArtworkProviderErrors.GetRetryAfter(result.FirstError).ShouldNotBeNull();
+        ArtworkProviderErrors.GetThrottle(result.FirstError).ShouldNotBeNull().RequestRejected.ShouldBeTrue();
         rig.Queries.Count.ShouldBe(2);
     }
 
@@ -438,7 +461,7 @@ public sealed class IgdbProviderIdentityTests
         var result = await rig.Adapter.SearchAsync("Game", default).WaitAsync(TimeSpan.FromSeconds(15));
 
         result.FirstError.Code.ShouldBe("ProviderMatch.Unavailable");
-        rig.Requests.ShouldBe(0);
+        rig.Queries.ShouldBeEmpty();
     }
 
     private static object[] Games(int start, int count) => Enumerable.Range(start, count)
@@ -460,20 +483,23 @@ public sealed class IgdbProviderIdentityTests
 
         public Rig(Func<string, CancellationToken, Task<HttpResponseMessage>> games, IProviderRateLimiter? limiter = null)
         {
-            _http = new HttpClient(new Handler(async (request, ct) =>
+            var cooldown = new IgdbApiCooldown(TimeProvider.System);
+            _http = new HttpClient(new IgdbApiAdmissionHandler(limiter ?? Substitute.For<IProviderRateLimiter>(), cooldown)
             {
-                Requests++;
-                if (request.RequestUri!.Host == "id.twitch.tv")
-                    return Json(new { access_token = "test-token", expires_in = 3600 });
-                var query = await request.Content!.ReadAsStringAsync(ct);
-                Queries.Add(query);
-                return await games(query, ct);
-            }));
+                InnerHandler = new Handler(async (request, ct) =>
+                {
+                    Requests++;
+                    if (request.RequestUri!.Host == "id.twitch.tv")
+                        return Json(new { access_token = "test-token", expires_in = 3600 });
+                    var query = await request.Content!.ReadAsStringAsync(ct);
+                    Queries.Add(query);
+                    return await games(query, ct);
+                })
+            });
             Adapter = new IgdbMetadataProvider(_http,
                 Options.Create(new IgdbProviderOptions { ClientId = "test-client", ClientSecret = "test-secret" }),
-                limiter ?? Substitute.For<IProviderRateLimiter>(), new MatchConfidenceCalculator(),
-                Mappings, TimeProvider.System, NullLogger<IgdbMetadataProvider>.Instance,
-                new IgdbAccessTokenCache(TimeProvider.System));
+                new MatchConfidenceCalculator(), Mappings, NullLogger<IgdbMetadataProvider>.Instance,
+                new IgdbAccessTokenCache(TimeProvider.System), cooldown);
         }
 
         public void Dispose() => _http.Dispose();
