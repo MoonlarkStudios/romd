@@ -42,6 +42,28 @@ public sealed class IgdbProviderIdentityTests
     }
 
     [Fact]
+    public async Task ResolveAsync_ThrottledReleaseDayLookup_PreservesWaitAndUsesOneWirePermit()
+    {
+        var limiter = Substitute.For<IProviderRateLimiter>();
+        using var rig = new Rig(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(1));
+            return response;
+        }, limiter);
+
+        var rejected = await rig.Adapter.ResolveAsync("1", default);
+        var paused = await rig.Adapter.ResolveAsync("1", default);
+
+        var throttle = ArtworkProviderErrors.GetThrottle(rejected.FirstError).ShouldNotBeNull();
+        throttle.ProviderId.ShouldBe("igdb");
+        throttle.RequestRejected.ShouldBeTrue();
+        ArtworkProviderErrors.GetThrottle(paused.FirstError).ShouldBe(throttle with { RequestRejected = false });
+        rig.Queries.ShouldHaveSingleItem().ShouldContain("release_dates.date,release_dates.date_format.format");
+        await limiter.Received(1).AcquireAsync("igdb", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task SearchAsync_ReadsExplicitGameTypeParentAndStatus()
     {
         using var rig = new Rig(_ => Raw("""

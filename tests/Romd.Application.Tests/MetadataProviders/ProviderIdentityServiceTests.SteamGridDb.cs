@@ -1101,6 +1101,10 @@ public sealed partial class ProviderIdentityServiceTests
     [InlineData("rival only in exact search", false)]
     [InlineData("incomplete exact search", false)]
     [InlineData("second gallery", false)]
+    [InlineData("IGDB exact search throttled", false)]
+    [InlineData("IGDB day lookup throttled", false)]
+    [InlineData("bridge and IGDB cooldown", false)]
+    [InlineData("bridge and gallery cooldown", false)]
     public async Task DiscoverAsync_ExactConsoleDay_DistinguishesGalleryFromNamesakes(string scenario, bool accepts)
     {
         const string title = "Example Game";
@@ -1134,19 +1138,58 @@ public sealed partial class ProviderIdentityServiceTests
         var igdb = Substitute.For<IProviderIdentityAdapter>();
         igdb.Id.Returns("igdb");
         igdb.GetAvailabilityAsync(Arg.Any<CancellationToken>()).Returns(new ProviderAvailability(true, true));
+        var now = _clock.GetUtcNow();
+        var throttle = new ProviderThrottle("igdb", now.AddSeconds(30), RequestRejected: true);
+        var galleryRetryAt = now.AddSeconds(5);
         var exact = new ProviderGameSearchResult(scenario == "rival only in exact search" ? [game, rival, rival with { Id = "100", Name = title }] :
             [game, .. rivals], scenario == "incomplete exact search" ? ProviderGameSearchCompleteness.BudgetLimited : ProviderGameSearchCompleteness.Complete, 500);
-        igdb.SearchExactTitleAsync(title, Arg.Any<CancellationToken>()).Returns((ErrorOr<ProviderGameSearchResult>)exact);
-        igdb.ResolveAsync(game.Id, Arg.Any<CancellationToken>()).Returns((ErrorOr<ProviderGame>)current);
+        igdb.SearchExactTitleAsync(title, Arg.Any<CancellationToken>()).Returns(scenario switch
+        {
+            "IGDB exact search throttled" => (ErrorOr<ProviderGameSearchResult>)ArtworkProviderErrors.Throttled(throttle),
+            "bridge and IGDB cooldown" => (ErrorOr<ProviderGameSearchResult>)
+                ArtworkProviderErrors.Throttled(throttle with { RequestRejected = false }),
+            _ => exact
+        });
+        igdb.ResolveAsync(game.Id, Arg.Any<CancellationToken>()).Returns(scenario == "IGDB day lookup throttled"
+            ? (ErrorOr<ProviderGame>)ArtworkProviderErrors.Throttled(throttle) : current);
+        IArtworkIdentityBridge? bridge = null;
+        if (scenario is "bridge and IGDB cooldown" or "bridge and gallery cooldown")
+        {
+            bridge = Substitute.For<IArtworkIdentityBridge>();
+            bridge.SourceProviderId.Returns("igdb");
+            bridge.TargetProviderId.Returns("steamgriddb");
+            bridge.ResolveAsync(game.Id, Arg.Any<CancellationToken>()).Returns((ErrorOr<ArtworkBridgeMatch?>)
+                ArtworkProviderErrors.Throttled(throttle with { RequestRejected = scenario == "bridge and IGDB cooldown" }));
+        }
         var service = Create(title, [], _ => scenario == "second gallery" ? new[] { gallery, gallery with { Id = "43" } } : [gallery], [source],
+            bridge is null ? null : [bridge],
             completeness: ProviderGameSearchCompleteness.ProviderLimited, datFamily: new([title], false) { MatchedRetailTitles = [title] },
             providerId: "steamgriddb", years: [], platforms: ["Console"], artworkPlatformAliases: scenario == "direct system without aliases" ? [] : [new(42, "Regional console")], otherAdapter: igdb);
         _adapter.IdentityScope.Returns(ProviderIdentityScope.CrossPlatformArtwork);
-        _adapter.ResolveAsync(gallery.Id, Arg.Any<CancellationToken>()).Returns((ErrorOr<ProviderGame>)(gallery with
-        { ReleaseDay = scenario == "wrong day" ? day.AddDays(1) : day }));
+        _adapter.ResolveAsync(gallery.Id, Arg.Any<CancellationToken>()).Returns(scenario == "bridge and gallery cooldown"
+            ? (ErrorOr<ProviderGame>)ArtworkProviderErrors.RateLimited(galleryRetryAt)
+            : gallery with { ReleaseDay = scenario == "wrong day" ? day.AddDays(1) : day });
 
-        await service.DiscoverAsync(1, null, default);
+        var result = await service.DiscoverAsync(1, null, default);
 
+        if (scenario is "IGDB exact search throttled" or "IGDB day lookup throttled" or "bridge and IGDB cooldown")
+        {
+            _decision.ShouldBeNull();
+            _accepted.ShouldBeNull();
+            result.RetryAfterByProvider["steamgriddb"].ShouldBe(throttle.RetryAt);
+            result.ThrottlesByProvider["steamgriddb"].ShouldBe(throttle);
+            return;
+        }
+        if (scenario == "bridge and gallery cooldown")
+        {
+            _decision.ShouldBeNull();
+            _accepted.ShouldBeNull();
+            result.RetryAfterByProvider["steamgriddb"].ShouldBe(galleryRetryAt);
+            result.ThrottlesByProvider.ContainsKey("steamgriddb").ShouldBeFalse();
+            result.ThrottlesByProvider["igdb"].ShouldBe(throttle with { RequestRejected = false });
+            return;
+        }
+        result.RetryAfterByProvider.ShouldBeEmpty();
         _decision.ShouldNotBeNull().State.ShouldBe(accepts ? "AutoAccepted" : "NeedsReview");
         _accepted.ShouldBe(accepts ? gallery : null);
         if (accepts)

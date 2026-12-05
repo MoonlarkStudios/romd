@@ -237,9 +237,15 @@ public sealed partial class ProviderIdentityService(IProviderIdentityStore store
                         found.Value is { Consistent: true, ArtworkAliases.Count: 0 })
                     {
                         var verified = await VerifyConsoleReleaseDayAsync(snapshot, ranked, trustedGame, igdb, adapter, ct);
-                        if (verified.IsError && RememberThrottle(adapter.Id, verified.Errors))
-                            continue;
-                        if (!verified.IsError && verified.Value is { } proof)
+                        if (verified.IsError)
+                        {
+                            // This proof reads both providers. Keep an earlier bridge rejection only for an IGDB wait.
+                            var sourceWaits = verified.Errors.Any(error =>
+                                ArtworkProviderErrors.GetThrottle(error)?.ProviderId == igdb.ProviderId) ? sourceBridgeThrottles : null;
+                            if (RememberThrottle(adapter.Id, verified.Errors, sourceWaits))
+                                continue;
+                        }
+                        else if (verified.Value is { } proof)
                         {
                             exactRelease = proof;
                             release = proof.Candidate;
