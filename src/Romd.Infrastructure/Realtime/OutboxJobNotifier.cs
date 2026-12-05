@@ -5,6 +5,7 @@ using Romd.Contracts.Management.Models;
 using Romd.Domain.Jobs;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
+using Romd.Persistence.Repositories;
 
 using ContractJob = Romd.Contracts.Management.Models.Job;
 
@@ -26,7 +27,16 @@ public sealed class OutboxJobNotifier(
 
         return commitGate.RunNotifierCommitAsync(async () =>
         {
-            ContractJob payload = job.ToContract(await new Romd.Persistence.Queries.SystemSummaryReader(context).ReadKeysAsync(ct),
+            var snapshot = job;
+            if (job is ArtworkCompletionJob { IsTerminal: true })
+            {
+                // A settlement can commit without the worker receiving its acknowledgement.
+                if (await new ArtworkCompletionJobRepository(context).GetByIdAsync(job.Id, ct) is not { IsTerminal: true } persisted)
+                    return;
+                snapshot = persisted;
+            }
+
+            ContractJob payload = snapshot.ToContract(await new Romd.Persistence.Queries.SystemSummaryReader(context).ReadKeysAsync(ct),
                 (clock ?? TimeProvider.System).GetUtcNow());
             var previouslyTrackedEvents = CaptureTrackedEvents();
 

@@ -42,7 +42,7 @@ namespace Romd.Infrastructure.Tests.Artwork;
 ///     Run feedback keeps recorded execution (Failed, Unfinished, Working) apart from the current assessment
 ///     (Review). Execution cases run through the production runner, fence and owned mutations.
 /// </summary>
-public sealed class ArtworkCompletionRunFeedbackTests : IDisposable
+public sealed partial class ArtworkCompletionRunFeedbackTests : IDisposable
 {
     private const int Review = 1, FailedRole = 2, FailedMetadata = 3, Cancelled = 4, Deferred = 5, Working = 6,
         LogoUnavailable = 7, Legacy = 8, ReviewAndFailed = 9, Removed = 10;
@@ -53,8 +53,8 @@ public sealed class ArtworkCompletionRunFeedbackTests : IDisposable
     private readonly PostgreSqlTestDatabase database = PostgreSqlTestDatabase.Create();
     private readonly Guid actor = Guid.NewGuid();
     // Millisecond-aligned: persisted timestamps round-trip at unix-millisecond precision.
-    private readonly ManualTimeProvider clock = new(DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
-    private readonly List<(string Phase, DateTimeOffset? NextAttemptAt)> pushes = [];
+    private readonly DeliveryClock clock = new(DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+    private readonly List<(string Phase, int Processed, string? CurrentItem, DateTimeOffset? NextAttemptAt)> pushes = [];
     private readonly IProviderIdentityAdapter[] adapters = [Provider("igdb"), Provider("steamgriddb")];
     private int assetId;
 
@@ -223,7 +223,7 @@ public sealed class ArtworkCompletionRunFeedbackTests : IDisposable
         await RunAsync(run, Metadata, Artwork);
 
         // The deferred job is published with its schedule; earlier pushes had none.
-        pushes[^1].ShouldBe(("Enriching", deferredUntil));
+        (pushes[^1].Phase, pushes[^1].NextAttemptAt).ShouldBe(("Enriching", deferredUntil));
         pushes.SkipLast(1).ShouldAllBe(push => push.NextAttemptAt == null);
         var paused = (await store.GetAsync(run, default)).Value;
         (paused.Phase, paused.NextAttemptAt, paused.Working, paused.Failed, paused.Processed).ShouldBe(("Enriching", deferredUntil, 2, 0, 0));
@@ -671,7 +671,25 @@ public sealed class ArtworkCompletionRunFeedbackTests : IDisposable
     private async Task RunAsync(Guid jobId, Func<Title, OrchestrationResult> metadata,
         Func<Title, JobContext, ArtworkAcquisitionStore, CancellationToken, Task> artwork)
     {
-        await using var provider = new ServiceCollection()
+        await using var provider = CreateRunServices();
+        await using var scope = provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
+        var store = new ArtworkCompletionStore(db, clock: TimeProvider.System);
+        var acquisition = new ArtworkAcquisitionStore(db, Substitute.For<IArtworkCurationRepository>(), clock);
+        var fill = new ScriptedArtwork((title, context, ct) => artwork(title, context, acquisition, ct));
+        var notifier = Substitute.For<IJobNotifier>();
+        notifier.When(x => x.NotifyJobUpdatedAsync(Arg.Any<Job>(), Arg.Any<CancellationToken>()))
+            .Do(call =>
+            {
+                var job = call.Arg<ArtworkCompletionJob>();
+                pushes.Add((job.Phase, job.Processed, job.CurrentItem, job.NextAttemptAt));
+            });
+        var executor = new ArtworkCompletionJobExecutor(store, new TitleRepository(db), new PlatformRepository(db), fill,
+            NullLogger<ArtworkCompletionJobExecutor>.Instance, clock: TimeProvider.System, Pipeline(db, store, metadata, fill));
+        await DeliverAsync(jobId, provider, db, executor, notifier);
+    }
+
+    private ServiceProvider CreateRunServices() => new ServiceCollection()
             .AddDbContext<RomdDbContext>(options => options.UseNpgsql(database.ConnectionString).UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking))
             .AddScoped<IJobRepository<ArtworkCompletionJob>>(sp =>
             {
@@ -682,18 +700,12 @@ public sealed class ArtworkCompletionRunFeedbackTests : IDisposable
             .AddScoped<IAuditContext>(sp => sp.GetRequiredService<JobAuditContext>())
             .AddRomdJobLifecyclePolicies()
             .BuildServiceProvider();
-        await using var scope = provider.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
-        var store = new ArtworkCompletionStore(db, clock: TimeProvider.System);
-        var acquisition = new ArtworkAcquisitionStore(db, Substitute.For<IArtworkCurationRepository>(), clock);
-        var fill = new ScriptedArtwork((title, context, ct) => artwork(title, context, acquisition, ct));
-        var notifier = Substitute.For<IJobNotifier>();
-        notifier.When(x => x.NotifyJobUpdatedAsync(Arg.Any<Job>(), Arg.Any<CancellationToken>()))
-            .Do(call => pushes.Add((call.Arg<Job>().Phase, call.Arg<Job>().NextAttemptAt)));
+
+    private async Task DeliverAsync(Guid jobId, ServiceProvider provider, RomdDbContext db,
+        IJobExecutor<ArtworkCompletionJob> executor, IJobNotifier notifier)
+    {
         var romd = Substitute.For<IRomdOptions>();
         romd.DataDirectory.Returns(Path.GetTempPath());
-        var executor = new ArtworkCompletionJobExecutor(store, new TitleRepository(db), new PlatformRepository(db), fill,
-            NullLogger<ArtworkCompletionJobExecutor>.Instance, clock: TimeProvider.System, Pipeline(db, store, metadata, fill));
         await new JobRunner<ArtworkCompletionJob>(provider.GetRequiredService<IServiceScopeFactory>(), executor, notifier, romd, clock,
                 ClaimOptions, new JobExecutionMutationGuard(db, new EfUnitOfWork(db), clock, ClaimOptions), NullLogger<JobRunner<ArtworkCompletionJob>>.Instance)
             .RunAsync(jobId, $"delivery-{Guid.NewGuid():N}", CancellationToken.None);

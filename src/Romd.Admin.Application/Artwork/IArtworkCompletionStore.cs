@@ -14,9 +14,13 @@ public interface IArtworkCompletionStore
     Task<ErrorOr<ArtworkCompletionJob>> GetAsync(Guid jobId, CancellationToken ct);
     Task<ArtworkCompletionWork?> NextAsync(Guid jobId, CancellationToken ct);
     Task<IReadOnlyDictionary<ArtworkRole, ArtworkCompletionOutcome>> OutcomesAsync(Guid jobId, int titleId, CancellationToken ct);
-    Task<int> CompletedCountAsync(Guid jobId, CancellationToken ct);
-    /// <summary>Completes an item once. The metadata fallback fills unrecorded history and never lowers a recorded outcome.</summary>
-    Task CompleteAsync(Guid jobId, int titleId, IReadOnlyDictionary<ArtworkRole, ArtworkCompletionOutcome> outcomes,
+    /// <summary>Repairs progress from the item ledger at the start of a delivery and returns its committed count.</summary>
+    Task<int> ReconcileProgressAsync(Guid jobId, int claimedProgress, JobContext context, CancellationToken ct);
+    /// <summary>
+    ///     Completes an item and advances job progress in one mutation. Returns true only for a newly committed
+    ///     result. The metadata fallback fills unrecorded history and never lowers a recorded outcome.
+    /// </summary>
+    Task<bool> CompleteAsync(Guid jobId, int titleId, IReadOnlyDictionary<ArtworkRole, ArtworkCompletionOutcome> outcomes,
         MetadataExecutionOutcome metadata, JobContext context, CancellationToken ct);
     /// <summary>
     ///     Records the metadata step inside the caller's owned mutation. Writes only to an unfinished item of this job;

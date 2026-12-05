@@ -350,11 +350,11 @@ public sealed partial class ProviderMatchPersistenceTests : IDisposable
                 db.ChangeTracker.Clear();
             });
         var outcomes = Enum.GetValues<Romd.Domain.Catalog.ArtworkRole>().ToDictionary(x => x, _ => Romd.Domain.Catalog.ArtworkCompletionOutcome.NeedsMatch);
-        await store.CompleteAsync(jobId, 1, outcomes, Romd.Domain.Catalog.MetadataExecutionOutcome.NotAttempted, context, default);
-        await store.CompleteAsync(jobId, 1, outcomes, Romd.Domain.Catalog.MetadataExecutionOutcome.Failed, context, default);
+        (await store.CompleteAsync(jobId, 1, outcomes, Romd.Domain.Catalog.MetadataExecutionOutcome.NotAttempted, context, default)).ShouldBeTrue();
+        (await store.CompleteAsync(jobId, 1, outcomes, Romd.Domain.Catalog.MetadataExecutionOutcome.Failed, context, default)).ShouldBeFalse();
         // The second completion is a no-op: a finished item's recorded history is immutable.
         (await db.Set<ArtworkCompletionItemEntity>().SingleAsync(x => x.JobId == jobId)).MetadataOutcome.ShouldBe(Romd.Domain.Catalog.MetadataExecutionOutcome.NotAttempted);
-        (await store.CompletedCountAsync(jobId, default)).ShouldBe(1);
+        (await store.GetAsync(jobId, default)).Value.Processed.ShouldBe(1);
         (await db.Set<ArtworkCompletionResultEntity>().CountAsync()).ShouldBe(4);
         (await store.NextAsync(jobId, default)).ShouldBeNull();
         await db.Set<ArtworkCompletionJobEntity>().ExecuteUpdateAsync(x => x.SetProperty(j => j.Phase, "Completed"));
