@@ -51,9 +51,9 @@ public sealed class BulkEnrichmentJob : CancellableJob
     }
 
     /// <summary>
-    ///     Titles another enrichment writer left unresolved in this run. A later attempt sends them again while their
-    ///     latest outcome is a failed attempt, even one a single-title job committed, and releases them once this run
-    ///     records their outcome or a newer result commits.
+    ///     Titles that remain unfinished because another enrichment writer or a provider cooldown prevented settlement.
+    ///     A held title remains eligible after a newer interactive failure. Settlement by this run or a newer non-failed
+    ///     outcome releases the hold.
     /// </summary>
     public IReadOnlySet<int> UnresolvedTitleIds => _unresolvedTitleIdsView;
 

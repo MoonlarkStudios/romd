@@ -132,6 +132,28 @@ public sealed class ProgressiveArtworkAcquisitionTests
         rig.Downloads.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FillAsync_AlternativeProvidersThrottled_RetriesAtEarliestDeadlineAndOnlyCountsRejection(bool rejected)
+    {
+        var rig = new Rig(withFallback: true);
+        var earlier = rig.Clock.Now.AddMinutes(1);
+        var later = rig.Clock.Now.AddMinutes(2);
+        rig.Browser.GetCandidatesAsync("42", Arg.Any<ProviderArtworkQuery>(), 0, Arg.Any<CancellationToken>())
+            .Returns(ArtworkProviderErrors.Throttled(new("steamgriddb", later, rejected)));
+        rig.Fallback.GetCandidatesAsync("42", Arg.Any<ProviderArtworkQuery>(), 0, Arg.Any<CancellationToken>())
+            .Returns(ArtworkProviderErrors.Throttled(new("igdb", earlier, false)));
+        var accounted = new List<bool>();
+
+        var context = await rig.Fill(onDeferral: (_, _) => accounted.Add(true),
+            onCapacityDeferral: _ => accounted.Add(false));
+
+        context.DeferredUntil.ShouldBe(earlier);
+        accounted.ShouldBe([rejected]);
+        rig.Downloads.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task FillAsync_PreferredProviderThrottled_FallbackCanFillWithoutDeferral()
     {
@@ -283,9 +305,10 @@ public sealed class ProgressiveArtworkAcquisitionTests
             Browser.GetCandidatesAsync("42", Arg.Any<ProviderArtworkQuery>(), page, Arg.Any<CancellationToken>())
                 .Returns(new ProviderArtworkPage(candidates, next));
 
-        public async Task<JobContext> Fill()
+        public async Task<JobContext> Fill(Action<string, bool>? onDeferral = null, Action<string>? onCapacityDeferral = null)
         {
-            var context = new JobContext(null, _ => Task.CompletedTask, default);
+            var context = new JobContext(null, _ => Task.CompletedTask, default,
+                onDeferral: onDeferral, onCapacityDeferral: onCapacityDeferral);
             var title = Title.Rehydrate(1, 10, "Game", "game", null, null, null, null,
                 null, null, null, EnrichmentStatus.Completed, null, Clock.Now);
             await _service.FillAsync(title, Platform.Rehydrate(10, "Super Nintendo", "snes", "Nintendo", Clock.Now), context, default);

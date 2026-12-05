@@ -9,6 +9,7 @@ using Romd.Admin.Application.Configuration;
 using Romd.Admin.Application.Dashboard;
 using Romd.Admin.Application.Ingestion.Jobs;
 using Romd.Admin.Application.Libraries;
+using Romd.Admin.Application.MetadataProviders;
 using Romd.Admin.Application.Source.Platform;
 using Romd.Admin.Application.Storage.Files;
 using Romd.Admin.Application.Titles;
@@ -562,7 +563,7 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
     }
 
     [Fact]
-    public async Task ExecuteAsync_HeldItemThenArtworkDeferral_NextAttemptSendsTheHeldTitleAfterItFailed()
+    public async Task ExecuteAsync_HeldItemThenArtworkDeferral_NextAttemptSendsBothAfterInteractiveFailures()
     {
         var held = CreateTitle(1, "Alpha");
         var deferring = CreateTitle(2, "Beta");
@@ -593,9 +594,11 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
         var firstAttempt = CreateJobContext();
         await executor.ExecuteAsync(job, firstAttempt);
         firstAttempt.DeferredUntil.ShouldNotBeNull();
-        job.UnresolvedTitleIds.ShouldBe([held.Id]);
+        job.UnresolvedTitleIds.ShouldBe([held.Id, deferring.Id]);
 
-        held.MarkEnrichmentFailed(DateTimeOffset.UtcNow);
+        var interactiveAt = job.StartedAt.ShouldNotBeNull().AddSeconds(1);
+        held.MarkEnrichmentFailed(interactiveAt);
+        deferring.MarkEnrichmentFailed(interactiveAt);
         enrichmentLock.Release();
         deferArtwork = false;
         sent.Clear();
@@ -768,9 +771,123 @@ public class BulkEnrichmentJobExecutorTests : IDisposable
         streamDisposed.ShouldBeTrue();
         _ = staged.Received(1).DisposeAsync();
         _ = download.Received(1).DisposeAsync();
-        yieldedResults.ShouldBe(outcome == "failure" ? 2 : 1);
+        yieldedResults.ShouldBe(outcome is "failure" or "deferral" ? 2 : 1);
         job.FailedCount.ShouldBe(outcome == "failure" ? 1 : 0);
+        job.NotFoundCount.ShouldBe(outcome is "failure" or "deferral" ? 1 : 0);
         (context.DeferredUntil is not null).ShouldBe(outcome == "deferral");
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ExecuteAsync_ProviderWait_CommitsCurrentWindowBeforeDeferringWithoutOpeningNext(
+        bool metadataWait, bool rejected)
+    {
+        var due = DateTimeOffset.UtcNow.AddMinutes(2);
+        var later = due.AddSeconds(30);
+        var titles = Enumerable.Range(1, EnrichmentOrchestrator.StreamWindowSize + 1)
+            .Select(id => CreateTitle(id, $"Title{id:D3}")).ToArray();
+        _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
+        SelectCandidatesLikeTheDatabase(titles);
+        _titleRepoAggregates.GetAggregateAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => titles[call.ArgAt<int>(0) - 1]);
+        var throttled = OrchestrationResult.NotFound with { Throttle = new ProviderThrottle("igdb", due, rejected) };
+        var stillCooling = OrchestrationResult.NotFound with { Throttle = new ProviderThrottle("igdb", later, false) };
+        var loaded = new List<int>();
+        var resumed = false;
+        _orchestrator.EnrichStreamAsync(Arg.Any<IAsyncEnumerable<(Title, Platform)>>(), Arg.Any<CancellationToken>())
+            .Returns(call => WindowedResults(call.ArgAt<IAsyncEnumerable<(Title, Platform)>>(0),
+                id => id switch
+                {
+                    1 when metadataWait && !resumed => throttled,
+                    2 => OrchestrationResult.Found(1),
+                    3 when !resumed => stillCooling,
+                    _ => OrchestrationResult.NotFound
+                }, loaded.Add));
+        if (!metadataWait)
+        {
+            _artwork.FillAsync(Arg.Is<Title>(x => x.Id == 1), Arg.Any<Platform>(), Arg.Any<JobContext>(),
+                    Arg.Any<CancellationToken>(), Arg.Any<IReadOnlyList<ProviderArtworkResult>?>())
+                .Returns(call =>
+                {
+                    if (resumed)
+                        return Task.CompletedTask;
+                    var context = call.Arg<JobContext>();
+                    if (rejected)
+                        context.RequestDeferral(due, "Provider rejected the request.");
+                    else
+                        context.RequestCapacityDeferral(due, "Provider cooldown is still active.");
+                    return Task.CompletedTask;
+                });
+        }
+
+        var job = CreateJob();
+        int checkpointed = 0;
+        var accounted = new List<bool>();
+        var context = new JobContext(null, _ =>
+        {
+            checkpointed = job.ProcessedCount;
+            return Task.CompletedTask;
+        }, CancellationToken.None, onDeferral: (_, _) => accounted.Add(true),
+            onCapacityDeferral: _ => accounted.Add(false));
+
+        var executor = CreateExecutor();
+        await executor.ExecuteAsync(job, context);
+
+        context.DeferredUntil.ShouldBe(later);
+        accounted.ShouldBe([rejected]);
+        loaded.ShouldBe([0]);
+        await _titleRepoAggregates.DidNotReceive().GetAggregateAsync(titles[^1].Id, Arg.Any<CancellationToken>());
+        await _titleRepo.DidNotReceive().ApplyEnrichmentStagedAsync(Arg.Is<Title>(x => x.Id == 1), Arg.Any<CancellationToken>());
+        titles[0].EnrichmentStatus.ShouldBe(EnrichmentStatus.None);
+        titles[0].LastEnrichedAt.ShouldBeNull();
+        titles[1].EnrichmentStatus.ShouldBe(EnrichmentStatus.Completed);
+        job.EnrichedCount.ShouldBe(1);
+        job.FailedCount.ShouldBe(0);
+        checkpointed.ShouldBe(EnrichmentOrchestrator.StreamWindowSize - 2);
+        job.ProcessedCount.ShouldBe(checkpointed);
+        job.UnresolvedTitleIds.ShouldBe([1, 3]);
+
+        // An interactive failure during cooldown must not drop the held title from the resume.
+        titles[0].MarkEnrichmentFailed(job.StartedAt.ShouldNotBeNull().AddSeconds(1));
+        resumed = true;
+        var retry = CreateJobContext();
+        await executor.ExecuteAsync(job, retry);
+
+        retry.DeferredUntil.ShouldBeNull();
+        titles[0].EnrichmentStatus.ShouldBe(EnrichmentStatus.NotFound);
+        job.ProcessedCount.ShouldBe(titles.Length);
+        job.UnresolvedTitleIds.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ArtworkOnlyWait_StopsBeforeNextTitleAndPreservesCapacityDeferral()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var due = now.AddMinutes(2);
+        _platformRepo.GetByIdAsync(10, Arg.Any<CancellationToken>()).Returns(CreatePlatform());
+        _titleRepoAggregates.GetAggregateAsync(1, Arg.Any<CancellationToken>()).Returns(CreateTitle(1, "Alpha"));
+        _artwork.FillAsync(Arg.Any<Title>(), Arg.Any<Platform>(), Arg.Any<JobContext>(),
+                Arg.Any<CancellationToken>(), Arg.Any<IReadOnlyList<ProviderArtworkResult>?>())
+            .Returns(call =>
+            {
+                call.Arg<JobContext>().RequestCapacityDeferral(due, "Provider cooldown is still active.");
+                return Task.CompletedTask;
+            });
+        var job = BulkEnrichmentJob.CreateArtwork(Guid.NewGuid(), [1, 2], Guid.NewGuid(), now);
+        job.Start("artwork", now);
+        var accounted = new List<bool>();
+        var context = new JobContext(null, _ => Task.CompletedTask, CancellationToken.None,
+            onDeferral: (_, _) => accounted.Add(true), onCapacityDeferral: _ => accounted.Add(false));
+
+        await CreateExecutor().ExecuteAsync(job, context);
+
+        context.DeferredUntil.ShouldBe(due);
+        accounted.ShouldBe([false]);
+        job.ProcessedCount.ShouldBe(0);
+        await _titleRepoAggregates.DidNotReceive().GetAggregateAsync(2, Arg.Any<CancellationToken>());
     }
 
     private static async IAsyncEnumerable<(int TitleId, OrchestrationResult Result)> WindowedResults(
