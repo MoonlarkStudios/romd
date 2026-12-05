@@ -168,12 +168,35 @@ public sealed partial class ArtworkCompletionStore(RomdDbContext db, TimeProvide
     }
     public async Task<IReadOnlyDictionary<ArtworkRole, ArtworkCompletionOutcome>> OutcomesAsync(Guid jobId, int titleId, CancellationToken ct) =>
         await db.Set<ArtworkCompletionResultEntity>().Where(x => x.JobId == jobId && x.TitleId == titleId).ToDictionaryAsync(x => x.Role, x => x.Outcome, ct);
-    public Task<int> CompletedCountAsync(Guid id, CancellationToken ct) => db.Set<ArtworkCompletionItemEntity>().CountAsync(x => x.JobId == id && x.CompletedAt != null, ct);
-    public Task<bool> IsTrackedAsync(int titleId, CancellationToken ct) => db.TrackedTitles.AnyAsync(x => x.TitleId == titleId, ct);
-    public Task CompleteAsync(Guid id, int titleId, IReadOnlyDictionary<ArtworkRole, ArtworkCompletionOutcome> outcomes,
-        MetadataExecutionOutcome metadata, JobContext context, CancellationToken ct) =>
-        context.ExecuteOwnedMutationAsync(async token =>
+
+    public async Task<int> ReconcileProgressAsync(Guid jobId, int claimedProgress, JobContext context, CancellationToken ct)
+    {
+        // Before progress was part of settlement, an item could commit ahead of its separate checkpoint.
+        int completed = await db.Set<ArtworkCompletionItemEntity>()
+            .CountAsync(item => item.JobId == jobId && item.CompletedAt != null, ct);
+        if (completed == claimedProgress)
+            return completed;
+
+        // The claim serialized after any prior item commit. Only the current owner can still repair progress.
+        await context.ExecuteOwnedMutationAsync(async token =>
         {
+            RequireOwnedTransaction();
+            int updated = await db.Set<ArtworkCompletionJobEntity>().Where(job => job.Id == jobId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(job => job.Processed, completed), token);
+            if (updated != 1)
+                throw new InvalidOperationException("Artwork progress repair requires its owning job.");
+        }, ct);
+        return completed;
+    }
+
+    public Task<bool> IsTrackedAsync(int titleId, CancellationToken ct) => db.TrackedTitles.AnyAsync(x => x.TitleId == titleId, ct);
+    public async Task<bool> CompleteAsync(Guid id, int titleId, IReadOnlyDictionary<ArtworkRole, ArtworkCompletionOutcome> outcomes,
+        MetadataExecutionOutcome metadata, JobContext context, CancellationToken ct)
+    {
+        bool completed = false;
+        await context.ExecuteOwnedMutationAsync(async token =>
+        {
+            RequireOwnedTransaction();
             var row = await db.Set<ArtworkCompletionItemEntity>().AsTracking().SingleAsync(x => x.JobId == id && x.TitleId == titleId, token);
             if (row.CompletedAt != null)
                 return;
@@ -188,12 +211,28 @@ public sealed partial class ArtworkCompletionStore(RomdDbContext db, TimeProvide
                 else if (result.Outcome != ArtworkCompletionOutcome.Updated)
                     result.Outcome = outcome;
             }
-            row.CompletedAt = DateTimeOffset.UtcNow;
+            row.CompletedAt = clock.GetUtcNow();
+            int updated = await db.Set<ArtworkCompletionJobEntity>().Where(job => job.Id == id)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(job => job.Processed, job => job.Processed + 1), token);
+            if (updated != 1)
+                throw new InvalidOperationException("Artwork item completion requires its owning job.");
+            completed = true;
         }, ct);
-    public Task RecordMetadataOutcomeAsync(Guid jobId, int titleId, MetadataExecutionOutcome outcome, CancellationToken ct) =>
-        db.Database.CurrentTransaction is null
-            ? throw new InvalidOperationException("An owned transaction is required.")
-            : RaiseMetadataOutcomeAsync(jobId, titleId, outcome, ct);
+        return completed;
+    }
+
+    public Task RecordMetadataOutcomeAsync(Guid jobId, int titleId, MetadataExecutionOutcome outcome, CancellationToken ct)
+    {
+        RequireOwnedTransaction();
+        return RaiseMetadataOutcomeAsync(jobId, titleId, outcome, ct);
+    }
+
+    private void RequireOwnedTransaction()
+    {
+        if (db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("An owned transaction is required.");
+    }
+
     // Resumed attempts only raise the record (NotAttempted < Failed < Succeeded) and finished items are immutable.
     private Task<int> RaiseMetadataOutcomeAsync(Guid jobId, int titleId, MetadataExecutionOutcome outcome, CancellationToken ct)
     {

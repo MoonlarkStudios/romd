@@ -153,6 +153,11 @@ public sealed class JobRepository : IJobRepository
             await new ArtworkImportJobRepository(_context, _timeProvider).UpdateStagedAsync(artwork, ct);
             return;
         }
+        if (job is ArtworkCompletionJob completion)
+        {
+            await new ArtworkCompletionJobRepository(_context).UpdateStagedAsync(completion, ct);
+            return;
+        }
 
         var updatedAt = _timeProvider.GetUtcNow();
 
@@ -173,11 +178,6 @@ public sealed class JobRepository : IJobRepository
                 _context.Set<EnrichmentJobEntity>().Update(enrichmentEntity);
                 break;
 
-            case ArtworkCompletionJob completion:
-                var completionEntity = ArtworkCompletionJobEntity.FromDomain(completion);
-                completionEntity.ScopeJson = await _context.Set<ArtworkCompletionJobEntity>().Where(x => x.Id == completion.Id).Select(x => x.ScopeJson).SingleAsync(ct);
-                _context.Update(completionEntity);
-                break;
             case BulkEnrichmentJob bulk:
                 var bulkEntity = BulkEnrichmentJobEntity.FromDomain(bulk, updatedAt);
                 _context.Set<BulkEnrichmentJobEntity>().Update(bulkEntity);

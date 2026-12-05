@@ -14,6 +14,7 @@ public sealed class ArtworkCompletionJobExecutor(IArtworkCompletionStore store, 
     public async Task ExecuteAsync(ArtworkCompletionJob job, JobContext context)
     {
         var ct = context.CancellationToken;
+        job.SetProgress(await store.ReconcileProgressAsync(job.Id, job.Processed, context, ct));
         while (await store.NextAsync(job.Id, ct) is { } item)
         {
             ct.ThrowIfCancellationRequested();
@@ -58,13 +59,12 @@ public sealed class ArtworkCompletionJobExecutor(IArtworkCompletionStore store, 
                 if (enriching)
                     metadata = MetadataExecutionOutcome.Failed;
             }
-            await store.CompleteAsync(job.Id, item.TitleId, outcomes, metadata, context, ct);
-            job.SetProgress(await store.CompletedCountAsync(job.Id, ct));
+            if (await store.CompleteAsync(job.Id, item.TitleId, outcomes, metadata, context, ct))
+                job.SetProgress(job.Processed + 1);
             await context.CheckpointAsync(ct);
             void Fill(ArtworkCompletionOutcome value)
             { foreach (var role in Enum.GetValues<ArtworkRole>()) outcomes[role] = value; }
         }
-        job.SetProgress(await store.CompletedCountAsync(job.Id, ct));
         if (await store.HasFailuresAsync(job.Id, ct) && !job.HasErrors)
             job.RecordError("Artwork completion", "Some titles could not be processed. Review the per-title results and retry failures.", occurredAt: clock.GetUtcNow());
     }

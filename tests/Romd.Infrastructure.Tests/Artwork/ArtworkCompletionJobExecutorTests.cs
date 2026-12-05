@@ -72,9 +72,8 @@ public sealed class ArtworkCompletionJobExecutorTests
         {
             completed[call.Arg<int>()] = call.Arg<IReadOnlyDictionary<ArtworkRole, ArtworkCompletionOutcome>>();
             metadata[call.Arg<int>()] = call.Arg<MetadataExecutionOutcome>();
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         });
-        store.CompletedCountAsync(job.Id, default).Returns(_ => completed.Count);
         await new ArtworkCompletionJobExecutor(store, titles, platforms, artwork, NullLogger<ArtworkCompletionJobExecutor>.Instance, clock: TimeProvider.System).ExecuteAsync(job, new JobContext(null, _ => Task.CompletedTask, default, jobId: job.Id));
         completed[1].Values.ShouldAllBe(x => x == ArtworkCompletionOutcome.Failed);
         completed[2].Values.ShouldAllBe(x => x == ArtworkCompletionOutcome.Untracked);
@@ -82,6 +81,7 @@ public sealed class ArtworkCompletionJobExecutorTests
         // Artwork mode, skipped titles and failed artwork never ran a metadata step.
         metadata.Values.ShouldAllBe(x => x == MetadataExecutionOutcome.NotAttempted);
         job.Processed.ShouldBe(3);
+        await store.Received(1).ReconcileProgressAsync(job.Id, 0, Arg.Any<JobContext>(), default);
         await artwork.DidNotReceive().FillAsync(Arg.Is<Title>(t => t.Id == 2), Arg.Any<Platform>(), Arg.Any<JobContext>(), default);
     }
     [Fact]
@@ -126,7 +126,7 @@ public sealed class ArtworkCompletionJobExecutorTests
         store.OutcomesAsync(job.Id, 2, default).Returns(Enum.GetValues<ArtworkRole>().ToDictionary(x => x, _ => ArtworkCompletionOutcome.Updated));
         var metadata = new Dictionary<int, MetadataExecutionOutcome>();
         store.CompleteAsync(job.Id, Arg.Any<int>(), Arg.Any<IReadOnlyDictionary<ArtworkRole, ArtworkCompletionOutcome>>(), Arg.Any<MetadataExecutionOutcome>(), context, default)
-            .Returns(call => { metadata[call.Arg<int>()] = call.Arg<MetadataExecutionOutcome>(); return Task.CompletedTask; });
+            .Returns(call => { metadata[call.Arg<int>()] = call.Arg<MetadataExecutionOutcome>(); return Task.FromResult(true); });
 
         await new ArtworkCompletionJobExecutor(store, titles, platforms, Substitute.For<IAutomaticArtworkService>(),
             NullLogger<ArtworkCompletionJobExecutor>.Instance, clock: TimeProvider.System, pipeline).ExecuteAsync(job, context);
