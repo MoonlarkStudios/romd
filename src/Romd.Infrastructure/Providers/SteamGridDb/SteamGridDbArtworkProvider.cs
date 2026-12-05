@@ -65,7 +65,7 @@ public sealed partial class SteamGridDbArtworkProvider : IArtworkProvider, IDisp
             if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > 100)
                 return ArtworkProviderErrors.InvalidResponse();
             IReadOnlyList<ProviderArtworkGame> games = rows.EnumerateArray()
-                .Select(game => new ProviderArtworkGame(Id(game), game.GetProperty("name").GetString()!, ReleaseYear(game))).ToArray();
+                .Select(game => new ProviderArtworkGame(Id(game), game.GetProperty("name").GetString()!, ReleaseDay(game)?.Year)).ToArray();
             if (games.Any(game => string.IsNullOrWhiteSpace(game.Name) || game.Name.Length > 500 || game.Name.Any(char.IsControl)) ||
                 games.Select(game => game.Id).Distinct(StringComparer.Ordinal).Count() != games.Count)
                 return ArtworkProviderErrors.InvalidResponse();
