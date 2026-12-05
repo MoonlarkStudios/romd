@@ -53,8 +53,8 @@ public sealed partial class ArtworkCompletionRunFeedbackTests : IDisposable
     private readonly PostgreSqlTestDatabase database = PostgreSqlTestDatabase.Create();
     private readonly Guid actor = Guid.NewGuid();
     // Millisecond-aligned: persisted timestamps round-trip at unix-millisecond precision.
-    private readonly ManualTimeProvider clock = new(DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
-    private readonly List<(string Phase, DateTimeOffset? NextAttemptAt)> pushes = [];
+    private readonly DeliveryClock clock = new(DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+    private readonly List<(string Phase, int Processed, string? CurrentItem, DateTimeOffset? NextAttemptAt)> pushes = [];
     private readonly IProviderIdentityAdapter[] adapters = [Provider("igdb"), Provider("steamgriddb")];
     private int assetId;
 
@@ -223,7 +223,7 @@ public sealed partial class ArtworkCompletionRunFeedbackTests : IDisposable
         await RunAsync(run, Metadata, Artwork);
 
         // The deferred job is published with its schedule; earlier pushes had none.
-        pushes[^1].ShouldBe(("Enriching", deferredUntil));
+        (pushes[^1].Phase, pushes[^1].NextAttemptAt).ShouldBe(("Enriching", deferredUntil));
         pushes.SkipLast(1).ShouldAllBe(push => push.NextAttemptAt == null);
         var paused = (await store.GetAsync(run, default)).Value;
         (paused.Phase, paused.NextAttemptAt, paused.Working, paused.Failed, paused.Processed).ShouldBe(("Enriching", deferredUntil, 2, 0, 0));
@@ -679,7 +679,11 @@ public sealed partial class ArtworkCompletionRunFeedbackTests : IDisposable
         var fill = new ScriptedArtwork((title, context, ct) => artwork(title, context, acquisition, ct));
         var notifier = Substitute.For<IJobNotifier>();
         notifier.When(x => x.NotifyJobUpdatedAsync(Arg.Any<Job>(), Arg.Any<CancellationToken>()))
-            .Do(call => pushes.Add((call.Arg<Job>().Phase, call.Arg<Job>().NextAttemptAt)));
+            .Do(call =>
+            {
+                var job = call.Arg<ArtworkCompletionJob>();
+                pushes.Add((job.Phase, job.Processed, job.CurrentItem, job.NextAttemptAt));
+            });
         var executor = new ArtworkCompletionJobExecutor(store, new TitleRepository(db), new PlatformRepository(db), fill,
             NullLogger<ArtworkCompletionJobExecutor>.Instance, clock: TimeProvider.System, Pipeline(db, store, metadata, fill));
         await DeliverAsync(jobId, provider, db, executor, notifier);

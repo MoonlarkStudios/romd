@@ -121,8 +121,10 @@ public sealed class JobRunner<TJob> where TJob : Job
         // Opt-in resume seam: executors that dispatch on the job's persisted phase are
         // started only from Pending and keep their workspace across failed attempts.
         bool resumable = _executor is IResumableJobExecutor<TJob>;
+        var checkpointPublicationInterval = (_executor as IJobCheckpointPublicationCadence)?.MinimumPublicationInterval;
+        long lastCheckpointPublication = 0;
 
-        async Task CheckpointAsync(CancellationToken checkpointCt)
+        async Task CheckpointAsync(CancellationToken checkpointCt, bool fromExecutor = false)
         {
             using var innerScope = _scopeFactory.CreateScope();
             if (innerScope.ServiceProvider.GetRequiredService<IAuditContext>() is JobAuditContext innerCtx)
@@ -144,6 +146,15 @@ public sealed class JobRunner<TJob> where TJob : Job
 
             if (job.IsTerminal)
                 terminalPersisted = true;
+            else if (fromExecutor && checkpointPublicationInterval is { } interval)
+            {
+                // The fenced checkpoint is already durable. Only the intermediate notification is optional.
+                checkpointCt.ThrowIfCancellationRequested();
+                long timestamp = _timeProvider.GetTimestamp();
+                if (_timeProvider.GetElapsedTime(lastCheckpointPublication, timestamp) < interval)
+                    return;
+                lastCheckpointPublication = timestamp;
+            }
             try
             {
                 await _notifier.NotifyJobUpdatedAsync(job, checkpointCt);
@@ -192,7 +203,7 @@ public sealed class JobRunner<TJob> where TJob : Job
 
         var context = new JobContext(
             workspace?.Path,
-            CheckpointAsync,
+            checkpointCt => CheckpointAsync(checkpointCt, fromExecutor: true),
             executionCts.Token,
             HasExecutionOwnershipAsync,
             ExecuteOwnedMutationAsync, jobId: job.Id,
@@ -242,6 +253,8 @@ public sealed class JobRunner<TJob> where TJob : Job
             {
                 await CheckpointAsync(ct);
             }
+            if (checkpointPublicationInterval is not null)
+                lastCheckpointPublication = _timeProvider.GetTimestamp();
 
             if (retryBudget?.MaximumAge is { } maximumAge && job.FirstDeferralAt is { } firstDeferral
                 && _timeProvider.GetUtcNow() - firstDeferral > maximumAge)

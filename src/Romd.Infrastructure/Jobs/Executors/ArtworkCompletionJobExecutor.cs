@@ -9,8 +9,11 @@ using Romd.Domain.Jobs;
 namespace Romd.Infrastructure.Jobs.Executors;
 
 public sealed class ArtworkCompletionJobExecutor(IArtworkCompletionStore store, ITitleAggregateReader titles,
-    IPlatformRepository platforms, IAutomaticArtworkService artwork, ILogger<ArtworkCompletionJobExecutor> logger, TimeProvider clock, ITitleEnrichmentPipeline? enrichment = null) : IJobExecutor<ArtworkCompletionJob>
+    IPlatformRepository platforms, IAutomaticArtworkService artwork, ILogger<ArtworkCompletionJobExecutor> logger, TimeProvider clock, ITitleEnrichmentPipeline? enrichment = null)
+    : IJobExecutor<ArtworkCompletionJob>, IJobCheckpointPublicationCadence
 {
+    TimeSpan IJobCheckpointPublicationCadence.MinimumPublicationInterval => TimeSpan.FromSeconds(2);
+
     public async Task ExecuteAsync(ArtworkCompletionJob job, JobContext context)
     {
         var ct = context.CancellationToken;
