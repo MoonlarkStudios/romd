@@ -1,4 +1,5 @@
 using ErrorOr;
+using Romd.Admin.Application.MetadataProviders;
 using Romd.Application.Common.Errors;
 using Romd.Domain.Catalog;
 
@@ -42,6 +43,7 @@ public sealed record DownloadedArtworkAsset(byte[] Bytes, string? ContentType, s
 
 public static class ArtworkProviderErrors
 {
+    private const string ThrottleKey = "ProviderThrottle";
     public static Error InvalidRequest() => Error.Validation("Artwork.ProviderInvalidRequest", "The provider request is invalid.");
     // A provider switched off or without credentials is local configuration, a conflict rather than an outage.
     public static Error NotConfigured() => Error.Conflict("Artwork.ProviderNotConfigured", "Configure this artwork provider before browsing.");
@@ -58,5 +60,16 @@ public static class ArtworkProviderErrors
 
     public static DateTimeOffset? GetRetryAfter(Error error) =>
         error.Code == "Artwork.ProviderRateLimited" ? RetryAfterMetadata.Of(error) : null;
+
+    public static Error Throttled(ProviderThrottle throttle)
+    {
+        var metadata = RetryAfterMetadata.For(throttle.RetryAt)!;
+        metadata[ThrottleKey] = throttle;
+        return Error.Custom(503, "Artwork.ProviderRateLimited", "The artwork provider is rate limited. Try again later.", metadata);
+    }
+
+    public static ProviderThrottle? GetThrottle(Error error) =>
+        error.Code == "Artwork.ProviderRateLimited" ? error.Metadata?.GetValueOrDefault(ThrottleKey) as ProviderThrottle : null;
+
     public static Error NotFound() => Error.NotFound("Artwork.ProviderAssetNotFound", "The artwork candidate is no longer available.");
 }

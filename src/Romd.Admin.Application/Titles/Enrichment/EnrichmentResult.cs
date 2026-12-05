@@ -1,3 +1,4 @@
+using Romd.Admin.Application.MetadataProviders;
 using Romd.Domain.Catalog;
 
 namespace Romd.Admin.Application.Titles.Enrichment;
@@ -43,6 +44,7 @@ public sealed record EnrichmentResult
     ///     Error message when Outcome is Error.
     /// </summary>
     public string? ErrorMessage { get; init; }
+    public ProviderThrottle? Throttle { get; init; }
 
     /// <summary>
     ///     Creates a successful result with data.
@@ -77,6 +79,12 @@ public sealed record EnrichmentResult
         ErrorMessage = message
     };
 
+    public static EnrichmentResult Throttled(ProviderThrottle throttle) => new()
+    {
+        Outcome = EnrichmentOutcome.Throttled,
+        Throttle = throttle
+    };
+
     /// <summary>
     ///     Creates a result indicating the platform is not supported by this provider.
     /// </summary>
@@ -109,5 +117,8 @@ public enum EnrichmentOutcome
     /// <summary>
     ///     An error occurred during the enrichment attempt.
     /// </summary>
-    Error
+    Error,
+
+    /// <summary>The provider requires a later attempt to settle this lookup.</summary>
+    Throttled
 }
