@@ -1,7 +1,7 @@
 import { Anchor } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import type { Job } from '@romd/admin-api-client';
-import { useQueryClient } from '@tanstack/react-query';
+import { type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import {
@@ -12,6 +12,7 @@ import {
   mediaReconciliationSummary,
   publicationOutcomeCopy,
 } from '../../components/Jobs/jobTypeRegistry';
+import { enrichmentWorkspaceKeys } from '../api/enrichmentWorkspaceCache';
 import { ACTIVE_JOB_LIMIT } from '../api/jobCache';
 import { useJobs } from '../api/useJobs';
 
@@ -183,6 +184,7 @@ export function useJobNotifications() {
 
     let refreshWorkspaceImmediately = false;
     let workspaceProgressChanged = false;
+    const finishedRunIds = new Set<string>();
     const invalidateJobQueries = (job: Job) => {
       for (const key of getJobTypeConfig(job.jobType).invalidates(job)) {
         if (key[0] === 'enrichment-workspace') refreshWorkspaceImmediately = true;
@@ -214,7 +216,10 @@ export function useJobNotifications() {
 
       if (!prev && affectsWorkspace) refreshWorkspaceImmediately = true;
       if (affectsWorkspace && progressChanged) workspaceProgressChanged = true;
-      if (newlyTerminal) invalidateJobQueries(job);
+      if (newlyTerminal) {
+        if (job.jobType === 'artwork-completion') finishedRunIds.add(job.id);
+        invalidateJobQueries(job);
+      }
 
       const config = getJobTypeConfig(job.jobType);
       if (isEnrichment) {
@@ -318,22 +323,33 @@ export function useJobNotifications() {
     if (refreshWorkspaceImmediately) {
       clearTimeout(workspaceRefreshRef.current);
       workspaceRefreshRef.current = undefined;
+      const isFinishedRun = (key: QueryKey) =>
+        key[1] === enrichmentWorkspaceKeys.runs[1] &&
+        typeof key[2] === 'string' &&
+        finishedRunIds.has(key[2]);
+      // An open run refreshes itself when its job becomes terminal. Keep unopened runs stale for their next visit.
+      if (finishedRunIds.size > 0) {
+        void queryClient.invalidateQueries({
+          queryKey: enrichmentWorkspaceKeys.runs,
+          type: 'inactive',
+          refetchType: 'none',
+          predicate: (query) => isFinishedRun(query.queryKey),
+        });
+      }
       void queryClient.invalidateQueries({
-        queryKey: [
-          'enrichment-workspace',
-        ],
+        queryKey: enrichmentWorkspaceKeys.all,
+        predicate: (query) => !isFinishedRun(query.queryKey),
       });
     } else if (workspaceProgressChanged && workspaceRefreshRef.current === undefined) {
       // Coalesce bursts across jobs without postponing refresh forever during a
       // continuous stream. Completion and curator mutations still refresh immediately.
-      // Progress never refetches the global counts (about 1.8 s at 10k titles); new and finished jobs do.
+      // Run details own their periodic refresh. Global counts only refresh for new and finished jobs.
       workspaceRefreshRef.current = setTimeout(() => {
         workspaceRefreshRef.current = undefined;
         void queryClient.invalidateQueries({
-          queryKey: [
-            'enrichment-workspace',
-          ],
-          predicate: (query) => query.queryKey[1] !== 'counts',
+          queryKey: enrichmentWorkspaceKeys.all,
+          predicate: (query) =>
+            query.queryKey[1] !== 'counts' && query.queryKey[1] !== enrichmentWorkspaceKeys.runs[1],
         });
       }, 15_000);
     }
