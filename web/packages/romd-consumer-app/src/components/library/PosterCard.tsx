@@ -22,6 +22,7 @@ interface PosterCardProps {
   showPlayAction?: boolean;
   playLaterAction?: ReactNode;
   showTitle?: boolean;
+  shelf?: boolean;
 }
 
 export function PosterCard({
@@ -30,6 +31,7 @@ export function PosterCard({
   showPlayAction = true,
   playLaterAction,
   showTitle = false,
+  shelf = false,
 }: PosterCardProps) {
   const defaultReleaseId = title.defaultReleaseId ?? null;
   const playback = useBrowserPlaybackAvailability(title.system.key);
@@ -43,8 +45,9 @@ export function PosterCard({
         to={`/titles/${title.id}`}
         cardLinkRole="cover"
         aria-label={title.name}
+        className={shelf ? 'romd-shelf-cover' : undefined}
         style={{
-          display: 'block',
+          display: shelf ? 'grid' : 'block',
           color: 'inherit',
           textDecoration: 'none',
         }}
@@ -52,13 +55,14 @@ export function PosterCard({
         <GamePosterSurface>
           <ArtworkImage
             artwork={title.artwork}
+            showFullImage={shelf}
             {...cardArtwork}
             style={{
               aspectRatio: 'var(--romd-poster-aspect)',
             }}
             fallback={<ArtworkFallback name={title.name} />}
             missingArtworkLabel={
-              showCaption ? null : (
+              shelf || showCaption ? null : (
                 <Text
                   className="romd-card-title romd-poster-fallback-name"
                   lineClamp={4}
@@ -70,14 +74,23 @@ export function PosterCard({
             }
           />
         </GamePosterSurface>
-        {showCaption && (
+        {shelf ? (
           <Text
-            className="romd-metadata romd-poster-caption"
-            lineClamp={1}
-            title={title.name}
+            className="romd-body romd-shelf-name"
+            aria-hidden
           >
             {title.name}
           </Text>
+        ) : (
+          showCaption && (
+            <Text
+              className="romd-metadata romd-poster-caption"
+              lineClamp={1}
+              title={title.name}
+            >
+              {title.name}
+            </Text>
+          )
         )}
       </Box>
       {matchedName && (

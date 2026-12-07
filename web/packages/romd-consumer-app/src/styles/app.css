@@ -5,8 +5,9 @@
 
 /* Horizontal collection rail — hide the scrollbar, keep momentum scrolling. */
 .romd-rail {
+  --romd-poster-aspect: 2 / 3;
   display: flex;
-  gap: 18px;
+  gap: 22px;
   overflow-x: auto;
   scroll-snap-type: x proximity;
   scroll-behavior: smooth;
@@ -16,7 +17,8 @@
   height: 0;
 }
 .romd-rail > * {
-  flex: 0 0 var(--romd-poster-w, 184px);
+  flex: 0 0 180px;
+  min-width: 0;
   scroll-snap-align: start;
 }
 
@@ -92,6 +94,30 @@
 }
 .romd-poster-caption {
   margin: var(--mantine-spacing-xs);
+}
+.romd-rail .romd-poster {
+  outline: none;
+  box-shadow: none;
+}
+.romd-rail .romd-game-poster-shade { display: none; }
+.romd-shelf-cover > * { grid-area: 1 / 1; }
+.romd-shelf-cover .romd-game-poster-surface { width: 100%; align-self: start; }
+.romd-shelf-name {
+  visibility: hidden;
+  align-self: end;
+  position: relative;
+  margin: 0;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  background: var(--romd-portal-surface);
+  color: var(--romd-text-strong);
+  overflow-wrap: anywhere;
+}
+.romd-shelf-cover:focus-visible .romd-shelf-name,
+.romd-shelf-cover:has([data-artwork-missing]) .romd-shelf-name {
+  visibility: visible;
+}
+@media (any-hover: hover) {
+  .romd-shelf-cover:hover .romd-shelf-name { visibility: visible; }
 }
 .romd-play-later-undo {
   position: fixed;
@@ -222,8 +248,6 @@
 
 .romd-primary-nav { position: relative; }
 .romd-primary-nav[aria-current='page']::after { content: ''; position: absolute; bottom: 0; left: var(--mantine-spacing-sm); right: var(--mantine-spacing-sm); height: 2px; background: var(--romd-accent); }
-.romd-rail { gap: 22px; padding-block: 12px 28px; }
-.romd-rail > * { flex-basis: clamp(190px, 18vw, 260px); }
 @media (hover: none), (any-pointer: coarse) {
   .romd-poster .romd-poster-play { opacity: 1; transform: scale(.85); }
 }

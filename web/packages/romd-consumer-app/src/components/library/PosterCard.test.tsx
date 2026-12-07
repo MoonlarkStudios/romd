@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import type { ConsumerTitleCard } from '@romd/consumer-api-client';
-import { screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from '../../test/utils/render';
 import { PosterCard } from './PosterCard';
@@ -42,6 +43,56 @@ describe('PosterCard', () => {
       objectFit: 'contain',
     });
     expect(container.innerHTML).not.toContain('/media/old-cover');
+  });
+
+  it('shows full shelf artwork at rest and labels the fallback when the image fails', async () => {
+    const title = createTitle();
+    title.artwork = [
+      {
+        role: 'Poster',
+        url: '/media/landscape-box',
+        assetId: null,
+        fallbackReason: 'LegacyCover',
+        fit: 'Cover',
+        focalX: 0,
+        focalY: 0,
+        variants: [],
+        contentVersion: 'landscape-box',
+        width: 600,
+        height: 400,
+        originalWidth: 600,
+        originalHeight: 400,
+      },
+    ];
+    render(
+      <>
+        <style>{readFileSync(`${import.meta.dirname}/../../styles/app.css`, 'utf8')}</style>
+        <PosterCard
+          title={title}
+          shelf
+        />
+      </>,
+      {
+        withAuth: false,
+      },
+    );
+    const card = within(
+      screen.getByRole('link', {
+        name: title.name,
+      }),
+    );
+    const cover = card.getByRole('presentation');
+    const monogram = card.getByText('CT');
+    expect(cover).toHaveStyle({
+      objectFit: 'contain',
+      objectPosition: '50% 50%',
+    });
+    await act(async () => fireEvent.load(cover));
+    expect(monogram).not.toBeVisible();
+    expect(card.getByText(title.name)).not.toBeVisible();
+    fireEvent.error(cover);
+    expect(monogram).toBeVisible();
+    expect(card.getByText(title.name)).toBeVisible();
   });
 
   it('renders a detail link and a play link as siblings, not nested anchors', () => {

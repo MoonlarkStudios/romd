@@ -19,6 +19,7 @@ interface ArtworkImageProps {
   artworkRole?: ArtworkRole;
   alt?: string;
   style?: CSSProperties;
+  showFullImage?: boolean;
   fallback?: ReactNode;
   missingArtworkLabel?: ReactNode;
   priority?: boolean;
@@ -33,6 +34,7 @@ export function ArtworkImage({
   artworkRole: role = 'Poster',
   alt = '',
   style,
+  showFullImage = false,
   fallback,
   missingArtworkLabel,
   priority = false,
@@ -173,6 +175,7 @@ export function ArtworkImage({
   const url = directFailed ? (cachedImage?.key === cacheKey ? cachedImage.url : null) : source;
   const ready = url !== null && loaded?.requestKey === requestKey && loaded?.url === url;
   const showImage = url !== null && (ready || showImmediately);
+  const missingArtwork = !source || (directFailed && !ready);
   useEffect(() => {
     const target = image.current;
     if (!showImmediately || role === 'Backdrop' || !url || !target) return;
@@ -212,6 +215,7 @@ export function ArtworkImage({
     <div
       ref={element}
       data-title-cover={titleCoverId}
+      data-artwork-missing={missingArtwork || undefined}
       style={{
         position: 'relative',
         width: '100%',
@@ -225,7 +229,7 @@ export function ArtworkImage({
           style={{
             position: role === 'Logo' ? 'relative' : 'absolute',
             minHeight: role === 'Logo' ? 'inherit' : undefined,
-            visibility: role === 'Logo' && showImage ? 'hidden' : undefined,
+            visibility: (role === 'Logo' || showFullImage) && showImage ? 'hidden' : undefined,
             inset: 0,
             display: 'grid',
             placeItems:
@@ -267,11 +271,11 @@ export function ArtworkImage({
             height: '100%',
             opacity: showImage ? 1 : 0,
             visibility: role === 'Logo' && !showImage ? 'hidden' : undefined,
-            ...artworkObjectStyle(role, selected),
+            ...artworkObjectStyle(role, showFullImage ? null : selected),
           }}
         />
       )}
-      {(!source || (directFailed && !ready)) && missingArtworkLabel}
+      {missingArtwork && missingArtworkLabel}
     </div>
   );
 }
