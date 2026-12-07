@@ -1,5 +1,6 @@
 import type { ConsumerReleaseManifestItem } from '@romd/consumer-api-client';
 import { fetchDownloadContent } from '@romd/delivery';
+import { consumerServerOrigin } from '../api/server';
 
 export type DownloadVerificationStatus =
   | 'idle'
@@ -96,7 +97,11 @@ export async function verifyManifestItemDownload(
 
   try {
     onPhase?.('downloading');
-    const response = await fetchDownloadContent(item.contentGrant.downloadUrl, signal);
+    const response = await fetchDownloadContent(
+      item.contentGrant.downloadUrl,
+      signal,
+      consumerServerOrigin(),
+    );
 
     if (!response.ok || response.status !== 200) {
       return failedGrant(`Download grant returned ${response.status}.`);

@@ -1,11 +1,12 @@
 import type { ReferenceAsset } from '@romd/consumer-api-client';
+import { useAssetUrl } from '@romd/consumer-ui';
 import { IconDeviceGamepad2 } from '@tabler/icons-react';
 import { useState } from 'react';
 import classes from './Consoles.module.css';
 
 export function useAvailableArtwork(asset: ReferenceAsset | null | undefined) {
   const [failedUrl, setFailedUrl] = useState<string>();
-  const url = asset?.url;
+  const url = useAssetUrl(asset?.url);
 
   return {
     src: url && url !== failedUrl ? url : undefined,

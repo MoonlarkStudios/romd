@@ -4,6 +4,7 @@ import {
   type GameMetadataProps,
   PlatformMark,
 } from '@romd/consumer-ui';
+import { consumerServerOrigin } from '../api/server';
 import '@romd/consumer-ui/styles.css';
 import {
   Accordion,
@@ -469,7 +470,7 @@ export function TitleDetail() {
                     aria-label={`View ${item.type} ${index + 1}`}
                   >
                     <img
-                      src={item.url}
+                      src={artworkDeliveryUrl(item.url, consumerServerOrigin()) ?? undefined}
                       alt={`${title.name} — ${item.type}`}
                       loading="lazy"
                     />
@@ -491,7 +492,7 @@ export function TitleDetail() {
       >
         {activeMedia && (
           <Image
-            src={activeMedia.url}
+            src={artworkDeliveryUrl(activeMedia.url, consumerServerOrigin()) ?? undefined}
             alt={`${title.name} — ${activeMedia.type}`}
             fit="contain"
             mah="75vh"
@@ -519,7 +520,7 @@ function TitleOverview({
 }) {
   const [failedBackdrop, setFailedBackdrop] = useState<string | null>(null);
   const backdrop = title.artwork?.find(
-    (item) => item.role === 'Backdrop' && artworkDeliveryUrl(item.url, window.location.origin),
+    (item) => item.role === 'Backdrop' && artworkDeliveryUrl(item.url, consumerServerOrigin()),
   );
   const backdropKey = `${title.id}:${backdrop?.contentVersion}:${backdrop?.url}`;
   const hasBackdrop = Boolean(backdrop && failedBackdrop !== backdropKey);
@@ -559,7 +560,7 @@ function TitleOverview({
           }
           logoUrl={artworkDeliveryUrl(
             selectArtwork(title.artwork, 'Logo', titleLogoWidth, window.devicePixelRatio)?.url,
-            window.location.origin,
+            consumerServerOrigin(),
           )}
           wrapLogo={
             transitionEnabled

@@ -112,7 +112,11 @@ describe('DiscSetDownloads', () => {
       }),
     );
     expect(screen.getByText('Total disc count is unknown.')).toBeInTheDocument();
-    expect(startBrowserDownload).toHaveBeenCalledWith('/delivery/disc-set/ticket');
+    expect(startBrowserDownload).toHaveBeenCalledWith(
+      '/delivery/disc-set/ticket',
+      undefined,
+      window.location.origin,
+    );
     expect(await screen.findByRole('status')).toHaveTextContent('Download handed to your browser.');
   });
 

@@ -7,6 +7,7 @@ import {
 import { startBrowserDownload } from '@romd/delivery';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
+import { consumerServerOrigin } from '../../api/server';
 
 export function DiscSetDownloads({ titleId }: { titleId: string }) {
   const query = useInfiniteQuery({
@@ -119,7 +120,7 @@ function DiscSetDownload({ set, onStale }: { set: ConsumerDiscSetStatus; onStale
         onStale();
         return;
       }
-      startBrowserDownload(response.data.downloadUrl);
+      startBrowserDownload(response.data.downloadUrl, undefined, consumerServerOrigin());
       setMessage('Download handed to your browser.');
     } catch {
       if (!operation.signal.aborted) setError('This download could not be prepared. Try again.');

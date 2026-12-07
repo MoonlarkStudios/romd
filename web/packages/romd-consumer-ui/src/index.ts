@@ -6,6 +6,7 @@ export {
   artworkCrop,
   artworkObjectStyle,
 } from './artwork/artworkCrop';
+export { AssetOriginContext, useAssetUrl } from './assetOrigin';
 export { ConsumerPresentation } from './ConsumerPresentation';
 export {
   DeviceFrame,

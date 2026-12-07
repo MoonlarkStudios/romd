@@ -202,11 +202,24 @@ export async function runDevelopment(
         ],
         true,
       );
+      const remoteConsumer =
+        application === 'romd-consumer-app' &&
+        appArguments.some(
+          (arg) => arg === '--server' || arg.startsWith('--server=') || arg === '--local-player',
+        );
       start(
         [
           '--filter',
           application,
-          'dev',
+          ...(remoteConsumer
+            ? [
+                'exec',
+                'node',
+                'dev-localhost.mjs',
+              ]
+            : [
+                'dev',
+              ]),
           ...appArguments,
         ],
         true,

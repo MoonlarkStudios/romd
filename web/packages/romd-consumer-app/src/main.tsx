@@ -1,3 +1,4 @@
+import { AssetOriginContext } from '@romd/consumer-ui';
 import '@mantine/core/styles.css';
 import '@mantine/carousel/styles.css';
 import '@mantine/notifications/styles.css';
@@ -22,6 +23,8 @@ if (!root) {
 
 createRoot(root).render(
   <StrictMode>
-    <App />
+    <AssetOriginContext.Provider value={import.meta.env.ROMD_SERVER_ORIGIN ?? null}>
+      <App />
+    </AssetOriginContext.Provider>
   </StrictMode>,
 );

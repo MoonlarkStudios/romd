@@ -7,6 +7,7 @@ import type {
 import { startBrowserDownload } from '@romd/delivery';
 import { IconDownload } from '@tabler/icons-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { consumerServerOrigin } from '../../api/server';
 import { useIssueReleaseManifest } from '../../hooks/useConsumerLibrary';
 import { formatBytes } from '../../utils/format';
 import { formatList } from '../../utils/library';
@@ -116,7 +117,11 @@ export function ReleaseManifestPanel({
             !target.sha256
           )
             throw new Error('Format unavailable');
-          startBrowserDownload(target.contentGrant.downloadUrl, target.filename);
+          startBrowserDownload(
+            target.contentGrant.downloadUrl,
+            target.filename,
+            consumerServerOrigin(),
+          );
         } else {
           if (
             item.provenance !== 'Derived' ||
@@ -126,7 +131,11 @@ export function ReleaseManifestPanel({
             !item.contentGrant
           )
             throw new Error('File unavailable');
-          startBrowserDownload(item.contentGrant.downloadUrl, item.relativePath.split('/').at(-1));
+          startBrowserDownload(
+            item.contentGrant.downloadUrl,
+            item.relativePath.split('/').at(-1),
+            consumerServerOrigin(),
+          );
         }
         setStatus('Download started. Check your browser for progress.');
       } catch {

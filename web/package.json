@@ -10,7 +10,7 @@
     "dev": "node scripts/dev.mjs romd-admin-app",
     "dev:consumer": "node scripts/dev.mjs romd-consumer-app",
     "dev:player": "node scripts/dev.mjs romd-player-app",
-    "test:dev": "node --test scripts/dev.test.mjs scripts/portal-theme.test.mjs scripts/brand.test.mjs",
+    "test:dev": "node --test scripts/dev.test.mjs scripts/dev-server.test.mjs scripts/portal-theme.test.mjs scripts/brand.test.mjs",
     "build": "pnpm --filter @romd/portal-auth build && pnpm --filter @romd/delivery build && pnpm --filter @romd/foundation build && pnpm --filter @romd/consumer-ui build && pnpm --filter @romd/player-protocol build && pnpm --filter @romd/admin-api-client build && pnpm --filter @romd/consumer-api-client build && pnpm --filter romd-admin-app build && pnpm --filter romd-consumer-app build && pnpm --filter romd-player-app build",
     "lint": "pnpm catalog:check && biome check --error-on-warnings .",
     "lint:fix": "biome check --write .",

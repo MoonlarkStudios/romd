@@ -1,8 +1,9 @@
 import { client } from '@romd/consumer-api-client';
 import { getAccessToken, userManager } from '../auth/userManager';
+import { consumerServerOrigin } from './server';
 
 client.setConfig({
-  baseUrl: '',
+  baseUrl: consumerServerOrigin(),
 });
 
 // Request interceptor: inject the current OIDC access token.

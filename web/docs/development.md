@@ -41,6 +41,80 @@ API clients following the [API client workflow](../../.agents/skills/romd-web-ap
 For web changes, run `pnpm lint`, `pnpm test`, and `pnpm build`. The test command
 also checks development startup ordering, failure handling, and shutdown.
 
+## Use a deployed consumer API
+
+Run a local consumer in your normal browser by supplying the public HTTPS
+origin of the ROMD consumer server. The portal opens at
+`https://localhost:5174`. Sign-in takes place on the selected server and returns
+to localhost. Library, artwork and signed delivery requests go directly to
+the server. By default, the portal discovers and embeds its deployed player.
+
+### One-time certificate setup
+
+From the repository root, generate a browser-trusted certificate for localhost
+with [mkcert](https://github.com/FiloSottile/mkcert), or use an existing trusted
+localhost certificate. Keep the private key in the ignored `.data/` directory.
+
+```sh
+mkdir -p .data/dev/localhost-tls
+chmod 700 .data/dev/localhost-tls
+mkcert -install
+mkcert -cert-file .data/dev/localhost-tls/cert.pem \
+  -key-file .data/dev/localhost-tls/key.pem localhost
+```
+
+### Allow the local portal on your server
+
+An operator can add these entries to the installation's Compose overlay. Keep
+the canonical consumer's existing entries at index 0. The worker reconciles
+the built-in SPA registration on startup. The player uses its parent list for
+both the iframe handshake and its `frame-ancestors` policy.
+
+```yaml
+services:
+  romd-worker:
+    environment:
+      Romd__Auth__ConsumerSpa__RedirectUris__1: https://localhost:5174/auth/callback
+      Romd__Auth__ConsumerSpa__PostLogoutRedirectUris__1: https://localhost:5174
+  romd-consumer:
+    environment:
+      Romd__ConsumerHost__CorsOrigins__1: https://localhost:5174
+      Romd__Auth__ConsumerSpa__RedirectUris__1: https://localhost:5174/auth/callback
+      Romd__Auth__ConsumerSpa__PostLogoutRedirectUris__1: https://localhost:5174
+  romd-player:
+    environment:
+      ROMD_PLAYER_ALLOWED_PARENTS: ${ROMD_CONSUMER_PUBLIC_URL:?set ROMD_CONSUMER_PUBLIC_URL},https://localhost:5174
+```
+
+Recreate the worker, then the consumer and player. Preserve any other existing
+origins when extending these settings. Localhost is an explicitly trusted
+first-party portal for that installation.
+
+### Start a session
+
+From `web/`, run one of the following commands.
+
+```sh
+pnpm dev:consumer --server https://consumer.example.test
+pnpm dev:consumer --server https://consumer.example.test --local-player
+```
+
+The second command serves the player at `https://localhost:5175` for player
+or bridge changes. The local player uses the deployed runtime settings and
+the checkout's matching EmulatorJS pin. A deployed player framed by localhost
+is cross-site. Browsers may partition saves by the top-level site, so verify
+save persistence in the browser you use.
+
+Pass `--no-browser` to leave the tab unopened, or `--cert` and `--key` with
+absolute paths to use alternate TLS files. Stop the session with Ctrl-C.
+Use a test member for authenticated work because playback writes play history
+to the selected server.
+
+Third-party clients use the normal deployed API address. Register a web app
+with its exact HTTPS origin and callback, or pair a native client using the
+device flow. See [third-party authentication](../../docs/self-hosting/third-party-consumer-authentication.md)
+and the [consumer API stability policy](../../docs/decisions/consumer-api-stability.md).
+
 ## Browser save regression
 
 The opt-in source runner uses the production portal/player bridges, pinned
