@@ -24,6 +24,29 @@ describe('download transport', () => {
   ])('rejects unsafe download URL %s', (url) => {
     expect(() => startBrowserDownload(url)).toThrow();
   });
+  it('uses the explicitly selected server for downloads and playback and rejects grants from other origins', async () => {
+    const server = 'https://server.example';
+    const grant = '/delivery/content/capability';
+    let target = '';
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      target = this.href;
+    });
+    const get = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('bytes'));
+    startBrowserDownload(grant, 'game.rom', server);
+    expect(target).toBe(server + grant);
+    await fetchDownloadContent(grant, undefined, server);
+    expect(get).toHaveBeenCalledWith(
+      server + grant,
+      expect.objectContaining({
+        credentials: 'omit',
+      }),
+    );
+    expect(() => startBrowserDownload('https://other.example/file', undefined, server)).toThrow();
+    expect(() => fetchDownloadContent('https://other.example/file', undefined, server)).toThrow();
+    expect(get).toHaveBeenCalledTimes(1);
+  });
   it('fetches playback bytes without credentials and passes cancellation', async () => {
     const response = new Response('content');
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);

@@ -35,7 +35,7 @@ describe('verifyManifestItemDownload', () => {
     const result = await verifyManifestItemDownload(createItem());
 
     expect(fetchMock).toHaveBeenCalledWith(
-      '/delivery/content/signed-token',
+      `${window.location.origin}/delivery/content/signed-token`,
       expect.objectContaining({
         method: 'GET',
         cache: 'no-store',

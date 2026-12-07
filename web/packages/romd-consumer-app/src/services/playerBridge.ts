@@ -7,6 +7,7 @@ import {
   parsePlayerToParentMessage,
   SHIPWEB_RUNTIME,
 } from '@romd/player-protocol';
+import { consumerServerOrigin } from '../api/server';
 import type { BrowserPlaybackRuntime } from './browserPlayback';
 import type { VerifiedDownload } from './downloadVerification';
 
@@ -77,7 +78,7 @@ export class PlayerBridgeError extends Error {
 
 export async function fetchPlayerCapability(signal?: AbortSignal): Promise<PlayerCapabilityResult> {
   const originResponse = await getConsumerPlaybackConfig({
-    baseUrl: window.location.origin,
+    baseUrl: consumerServerOrigin(),
     signal,
   });
   if (originResponse.error || !originResponse.data) {
@@ -89,7 +90,7 @@ export async function fetchPlayerCapability(signal?: AbortSignal): Promise<Playe
     return unavailable('Browser playback is not configured for this portal origin.');
   }
 
-  const playerUrl = new URL(originConfig.playerOrigin);
+  const playerUrl = new URL(import.meta.env.ROMD_LOCAL_PLAYER_ORIGIN ?? originConfig.playerOrigin);
   if (playerUrl.origin === window.location.origin) {
     return unavailable(
       'Browser playback requires a dedicated origin and refuses this same-origin configuration.',

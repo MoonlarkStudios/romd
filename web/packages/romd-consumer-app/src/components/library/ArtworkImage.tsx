@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { consumerServerOrigin } from '../../api/server';
 import { userManager } from '../../auth/userManager';
 import { artworkCacheKey, loadRecentArtwork } from '../../services/artworkCache';
 import { type ArtworkRole, artworkDeliveryUrl, selectArtwork } from '../../utils/artwork';
@@ -62,7 +63,7 @@ export function ArtworkImage({
     displayWidth === null
       ? null
       : selectArtwork(artwork, role, displayWidth, window.devicePixelRatio);
-  const source = artworkDeliveryUrl(selected?.url, window.location.origin);
+  const source = artworkDeliveryUrl(selected?.url, consumerServerOrigin());
   const requestKey = source
     ? JSON.stringify([
         source,
@@ -75,7 +76,7 @@ export function ArtworkImage({
   const shouldCache = visible || (directFailed && priority);
   const cacheKey =
     source && account && selected?.contentVersion
-      ? artworkCacheKey(window.location.origin, account, selected.contentVersion, source)
+      ? artworkCacheKey(consumerServerOrigin(), account, selected.contentVersion, source)
       : source;
 
   useEffect(() => {
@@ -198,7 +199,7 @@ export function ArtworkImage({
             (item) => item.name.toLowerCase() !== 'original' && item.width > 0 && item.height > 0,
           )
           .flatMap((item) => {
-            const safe = artworkDeliveryUrl(item.url, window.location.origin);
+            const safe = artworkDeliveryUrl(item.url, consumerServerOrigin());
             return safe
               ? [
                   `${safe} ${item.width}w`,

@@ -1,6 +1,7 @@
 import { Tooltip, VisuallyHidden } from '@mantine/core';
 import { IconStar, IconUser, IconUsers } from '@tabler/icons-react';
 import { useState } from 'react';
+import { useAssetUrl } from '../../assetOrigin';
 import type { ReferenceIcon } from './ReferenceCatalog';
 
 export interface RatingPresentation {
@@ -42,10 +43,11 @@ export function RatingMark({
     : `${boardName} ${code}`;
   const [failed, setFailed] = useState<string | null>(null);
   const label = description ?? name ?? fallback;
+  const src = useAssetUrl(icon?.url);
   return icon && failed !== icon.url ? (
     <img
       className="romd-rating-mark"
-      src={icon.url}
+      src={src}
       alt={label}
       title={label}
       height={size}
@@ -59,6 +61,7 @@ export function RatingMark({
 export function PlatformMark({ system }: Pick<GameMetadataProps, 'system'>) {
   const { name, icon } = system;
   const [failed, setFailed] = useState<string | null>(null);
+  const src = useAssetUrl(icon?.url);
   if (!icon || failed === icon.url) return <span>{name}</span>;
   return (
     <Tooltip
@@ -78,7 +81,7 @@ export function PlatformMark({ system }: Pick<GameMetadataProps, 'system'>) {
         aria-label={name}
       >
         <img
-          src={icon.url}
+          src={src}
           alt=""
           data-tintable={icon.monochrome || undefined}
           onError={() => setFailed(icon.url)}

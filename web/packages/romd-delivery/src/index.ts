@@ -1,18 +1,26 @@
-/** Initiates a browser-managed save. Resolution means handoff, never completion.
- * Authorization belongs to the caller: only pass a fresh ticket/grant URL. */
-export function startBrowserDownload(downloadUrl: string, filename?: string): void {
-  const url = new URL(downloadUrl, window.location.href);
+function trustedDownloadUrl(downloadUrl: string, base: string): URL {
+  const url = new URL(downloadUrl, base);
   if (
     ![
       'http:',
       'https:',
     ].includes(url.protocol) ||
-    url.origin !== window.location.origin ||
+    url.origin !== new URL(base).origin ||
     url.username ||
     url.password
   ) {
-    throw new Error('Download URL must use the application origin.');
+    throw new Error('Download URL must use the configured server origin.');
   }
+  return url;
+}
+
+/** Hands a fresh ticket to the browser, restricted to the explicitly selected server. */
+export function startBrowserDownload(
+  downloadUrl: string,
+  filename?: string,
+  base = window.location.href,
+): void {
+  const url = trustedDownloadUrl(downloadUrl, base);
   const link = document.createElement('a');
   link.href = url.href;
   link.download = filename ?? '';
@@ -27,8 +35,12 @@ export function startBrowserDownload(downloadUrl: string, filename?: string): vo
 }
 
 /** Byte-fetching transport for playback/verification. Never sends application credentials. */
-export function fetchDownloadContent(downloadUrl: string, signal?: AbortSignal): Promise<Response> {
-  return fetch(downloadUrl, {
+export function fetchDownloadContent(
+  downloadUrl: string,
+  signal?: AbortSignal,
+  serverOrigin?: string,
+): Promise<Response> {
+  return fetch(serverOrigin ? trustedDownloadUrl(downloadUrl, serverOrigin).href : downloadUrl, {
     method: 'GET',
     cache: 'no-store',
     credentials: 'omit',

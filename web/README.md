@@ -32,7 +32,9 @@ pnpm dev:player      # browser player
 ```
 
 See [web development](docs/development.md) for ports, API origins and manual
-startup.
+startup. To use an existing installation, pass its HTTPS origin to
+`pnpm dev:consumer --server <url>`. See the
+[one-time certificate setup and local player option](docs/development.md#use-a-deployed-consumer-api).
 
 ## Checks
 

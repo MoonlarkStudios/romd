@@ -1,4 +1,5 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
+import { useAssetUrl } from '../../assetOrigin';
 import { sprites } from './profileSprites';
 
 interface ProfileArt {
@@ -17,9 +18,10 @@ export function profileAccentStyle(accent: string): CSSProperties {
 
 export function ProfileArtworkImage({ src }: { src: string }) {
   const [failed, setFailed] = useState(false);
+  const url = useAssetUrl(src);
   return failed ? null : (
     <img
-      src={src}
+      src={url}
       alt=""
       onError={() => setFailed(true)}
     />

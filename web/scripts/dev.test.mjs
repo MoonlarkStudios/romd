@@ -98,6 +98,28 @@ for (const application of [
   });
 }
 
+test('connected consumer uses the ordinary dependency watcher and reports an unexpected exit', async () => {
+  const args = [
+    '--server',
+    'https://consumer.example.test',
+    '--local-player',
+  ];
+  const { children, result } = session('romd-consumer-app', args);
+  children[0].child.emit('exit', 0);
+  await setImmediate();
+  assert.ok(children[1].args.includes('--watch'));
+  assert.deepEqual(children[2].args.slice(1), [
+    '--filter',
+    'romd-consumer-app',
+    'exec',
+    'node',
+    'dev-localhost.mjs',
+    ...args,
+  ]);
+  children[2].child.emit('exit', 0);
+  assert.equal(await result, 1);
+});
+
 test('a dependency compilation failure blocks the app and watch startup', async () => {
   const { children, result } = session('romd-admin-app');
   children[0].child.emit('exit', 2);

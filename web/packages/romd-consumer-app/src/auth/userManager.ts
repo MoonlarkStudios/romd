@@ -1,11 +1,8 @@
 import { type User, UserManager, WebStorageStateStore } from 'oidc-client-ts';
+import { consumerServerOrigin } from '../api/server';
 
-// Authority is the current origin: in production the consumer host serves the SPA, /connect, and
-// discovery; in dev Vite proxies /connect and /.well-known to the consumer host (see vite.config.ts)
-// so everything stays same-origin and no CORS is required. Refresh tokens (offline_access) drive
-// silent renew, so no hidden-iframe silent-callback page is needed.
 export const userManager = new UserManager({
-  authority: window.location.origin,
+  authority: consumerServerOrigin(),
   client_id: 'romd-consumer-spa',
   redirect_uri: `${window.location.origin}/auth/callback`,
   post_logout_redirect_uri: window.location.origin,

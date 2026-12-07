@@ -8,11 +8,31 @@ import {
 
 export default defineConfig(({ mode }) => {
   const envDirectory = new URL('../..', import.meta.url).pathname;
+  const remote =
+    process.env.ROMD_DEV_PLAYER_CONFIG && JSON.parse(process.env.ROMD_DEV_PLAYER_CONFIG);
   const developmentConfig = createDevelopmentPlayerConfig(
-    loadEnv(mode, envDirectory, 'VITE_ROMD_PLAYER_'),
+    remote
+      ? {
+          VITE_ROMD_PLAYER_ALLOWED_PARENTS: remote.parent,
+          VITE_ROMD_PLAYER_EMULATORJS_SOURCE: remote.emulatorJs.source,
+          VITE_ROMD_PLAYER_EMULATORJS_DATA_PATH: remote.emulatorJs.dataPath,
+          VITE_ROMD_PLAYER_CORES: remote.cores.join(','),
+        }
+      : loadEnv(mode, envDirectory, 'VITE_ROMD_PLAYER_'),
   );
   if (existsSync(new URL('./public/shipweb/ready.json', import.meta.url))) {
     developmentConfig.shipWeb = true;
+  }
+
+  if (
+    remote &&
+    (remote.protocol !== developmentConfig.protocol ||
+      remote.emulatorJs.version !== developmentConfig.emulatorJs.version ||
+      Boolean(remote.shipWeb) !== Boolean(developmentConfig.shipWeb))
+  ) {
+    throw new Error(
+      'The local player protocol, EmulatorJS pin, or ShipWeb assets differ from the server.',
+    );
   }
 
   return {
