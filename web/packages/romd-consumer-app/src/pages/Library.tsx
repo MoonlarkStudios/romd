@@ -2,9 +2,9 @@ import {
   ActionIcon,
   Box,
   Button,
+  CloseButton,
   Group,
   Pill,
-  SegmentedControl,
   Select,
   SimpleGrid,
   Skeleton,
@@ -13,7 +13,7 @@ import {
   TextInput,
   Title,
 } from '@mantine/core';
-import { useDebouncedCallback } from '@mantine/hooks';
+import { useDebouncedCallback, useMediaQuery } from '@mantine/hooks';
 import {
   IconAdjustmentsHorizontal,
   IconLayoutGrid,
@@ -21,7 +21,7 @@ import {
   IconRefresh,
   IconSearch,
 } from '@tabler/icons-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { PlayLaterButton } from '../components/library/PlayLaterButton';
 import { PosterCard } from '../components/library/PosterCard';
@@ -37,21 +37,6 @@ import {
 import { useRefreshLibrary } from '../hooks/useLibraryRefresh';
 import { usePlayLaterMembership } from '../hooks/usePlayLater';
 import { ConsumerLibraryUnavailableError } from '../services/libraryErrors';
-
-const completenessOptions = [
-  {
-    value: 'all',
-    label: 'All',
-  },
-  {
-    value: 'complete',
-    label: 'Complete',
-  },
-  {
-    value: 'partial',
-    label: 'Partial',
-  },
-];
 
 const sortOptions = [
   {
@@ -86,8 +71,12 @@ export function Library() {
   const urlQuery = urlSearchParams.get('q') ?? '';
   const searchTerm = urlQuery.trim();
   const [query, setQuery] = useState(urlQuery);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersId = useId();
+  const compactToolbar = useMediaQuery('(width < 48em)', undefined, {
+    getInitialValueInEffect: false,
+  });
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() =>
     window.localStorage.getItem('romd.library.viewMode') === 'list' ? 'list' : 'grid',
   );
@@ -98,9 +87,6 @@ export function Library() {
   }, 250);
   const systemKey = urlSearchParams.get('systemKey');
   const genre = urlSearchParams.get('genre');
-  const completenessParam = urlSearchParams.get('completeness');
-  const completeness =
-    completenessParam === 'complete' || completenessParam === 'partial' ? completenessParam : 'all';
   const sortParam = urlSearchParams.get('sortBy');
   const sortBy =
     sortParam === 'name' || sortParam === 'rating' ? sortParam : searchTerm ? 'relevance' : 'name';
@@ -115,7 +101,6 @@ export function Library() {
     query: searchTerm || undefined,
     systemKey: systemKey ?? undefined,
     genre: genre ?? undefined,
-    completeness: completeness === 'all' ? undefined : (completeness as 'complete' | 'partial'),
     sortBy,
   };
 
@@ -126,7 +111,6 @@ export function Library() {
 
   const titles = catalogQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const playLater = usePlayLaterMembership(catalogQuery.data?.pages);
-  const selectedPlatformName = platforms.find((platform) => platform.id === systemKey)?.name;
   const loadedResultCount = titles.length;
   const draftPending = query.trim() !== searchTerm;
 
@@ -148,7 +132,7 @@ export function Library() {
   const updateFilter = (name: string, value: string | null) => {
     commitQuery.cancel();
     const next = withSearchQuery(urlSearchParams, query);
-    if (value && value !== 'all') {
+    if (value) {
       next.set(name, value);
     } else {
       next.delete(name);
@@ -176,68 +160,23 @@ export function Library() {
   };
 
   const activeFilters = [
-    systemKey && selectedPlatformName
-      ? {
-          key: 'systemKey',
-          label: selectedPlatformName,
-          clear: () => updateFilter('systemKey', null),
-        }
-      : null,
-    genre
-      ? {
-          key: 'genre',
-          label: genre,
-          clear: () => updateFilter('genre', null),
-        }
-      : null,
-    completeness !== 'all'
-      ? {
-          key: 'completeness',
-          label: completeness === 'complete' ? 'Complete' : 'Partial',
-          clear: () => updateFilter('completeness', null),
-        }
-      : null,
-    query.trim()
-      ? {
-          key: 'q',
-          label: `"${query.trim()}"`,
-          clear: () => changeQuery(''),
-        }
-      : null,
-    sortBy === 'rating'
-      ? {
-          key: 'sortBy',
-          label: 'Top rated first',
-          clear: () => updateFilter('sortBy', null),
-        }
-      : null,
-  ].filter(
-    (
-      entry,
-    ): entry is {
-      key: string;
-      label: string;
-      clear: () => void;
-    } => entry !== null,
-  );
-
-  const filterRecovery = [
     {
       key: 'systemKey',
-      label: 'Search all systems',
-      active: Boolean(systemKey),
+      value: systemKey,
+      label: platforms.find((platform) => platform.id === systemKey)?.name ?? 'System',
+      recoveryLabel: 'Search all systems',
     },
     {
       key: 'genre',
-      label: 'Search all genres',
-      active: Boolean(genre),
+      value: genre,
+      label: genre,
+      recoveryLabel: 'Search all genres',
     },
-    {
-      key: 'completeness',
-      label: 'Clear release availability filter',
-      active: completeness !== 'all',
-    },
-  ].filter((filter) => filter.active);
+  ].filter((filter) => filter.value);
+  const selectionCount =
+    activeFilters.length +
+    Number(Boolean(query.trim())) +
+    Number(sortBy !== (searchTerm ? 'relevance' : 'name'));
   const emptyLibrary = library?.counts.availableTitleCount === 0;
 
   if (libraryQuery.isLoading && !library) {
@@ -257,143 +196,210 @@ export function Library() {
     );
   }
 
+  const controlSize = compactToolbar ? 'md' : 'sm';
+  const filterFields = (
+    <>
+      <Select
+        size={controlSize}
+        aria-label="Platform"
+        placeholder="All systems"
+        clearable
+        clearButtonProps={{
+          'aria-label': 'Clear system',
+          'aria-hidden': false,
+          tabIndex: 0,
+        }}
+        searchable
+        value={systemKey}
+        onChange={(value) => updateFilter('systemKey', value)}
+        data={platforms.map((platform) => ({
+          value: platform.id,
+          label: platform.name,
+        }))}
+      />
+      <Select
+        size={controlSize}
+        aria-label="Genre"
+        placeholder="All genres"
+        clearable
+        clearButtonProps={{
+          'aria-label': 'Clear genre',
+          'aria-hidden': false,
+          tabIndex: 0,
+        }}
+        searchable
+        value={genre}
+        onChange={(value) => updateFilter('genre', value)}
+        data={genres.map((facet) => ({
+          value: facet.name,
+          label: facet.name,
+        }))}
+      />
+    </>
+  );
+
+  const viewSwitch = (
+    <ActionIcon.Group
+      role="group"
+      aria-label="Game layout"
+    >
+      <ActionIcon
+        variant={viewMode === 'grid' ? 'filled' : 'default'}
+        aria-label="Grid view"
+        aria-pressed={viewMode === 'grid'}
+        onClick={() => changeViewMode('grid')}
+        size={compactToolbar ? 'xl' : 'lg'}
+      >
+        <IconLayoutGrid size={18} />
+      </ActionIcon>
+      <ActionIcon
+        variant={viewMode === 'list' ? 'filled' : 'default'}
+        aria-label="List view"
+        aria-pressed={viewMode === 'list'}
+        onClick={() => changeViewMode('list')}
+        size={compactToolbar ? 'xl' : 'lg'}
+      >
+        <IconList size={18} />
+      </ActionIcon>
+    </ActionIcon.Group>
+  );
+  const showCount =
+    selectionCount > 0 && !draftPending && !catalogQuery.isError && loadedResultCount > 0;
+  const resultSummary = (
+    <>
+      {showCount && (
+        <Text
+          size="sm"
+          c="dimmed"
+        >
+          {loadedResultCount} {loadedResultCount === 1 ? 'game' : 'games'}
+          {catalogQuery.hasNextPage ? ' shown' : ''}
+        </Text>
+      )}
+      {selectionCount > 1 && (
+        <Button
+          ml="auto"
+          variant="subtle"
+          color="gray"
+          size="compact-sm"
+          onClick={clearFilters}
+        >
+          Clear all
+        </Button>
+      )}
+    </>
+  );
+
   return (
     <Stack gap="var(--romd-page-gap)">
-      <Title
-        order={1}
-        className="romd-page-heading"
-      >
-        Browse games
-      </Title>
-
-      <Stack gap="sm">
-        <Group gap="sm">
-          <TextInput
-            className="romd-browse-search"
-            placeholder="Find games"
-            aria-label="Search"
-            leftSection={<IconSearch size={16} />}
-            value={query}
-            onChange={(event) => changeQuery(event.currentTarget.value)}
-          />
-          <Select
-            className="romd-browse-sort"
-            aria-label="Sort"
-            value={sortBy}
-            onChange={(value) =>
-              updateFilter('sortBy', value === (query.trim() ? 'relevance' : 'name') ? null : value)
-            }
-            data={searchTerm ? searchSortOptions : sortOptions}
-            allowDeselect={false}
-          />
-          <Button
-            variant={filtersOpen ? 'light' : 'default'}
-            leftSection={<IconAdjustmentsHorizontal size={16} />}
-            aria-controls={filtersId}
-            aria-expanded={filtersOpen}
-            onClick={() => setFiltersOpen((open) => !open)}
-          >
-            Filters & view{activeFilters.length > 0 ? ` (${activeFilters.length})` : ''}
-          </Button>
-        </Group>
-        <Box
-          id={filtersId}
-          hidden={!filtersOpen}
-        >
-          <Group
-            gap="sm"
-            align="center"
-          >
-            <Select
-              aria-label="Platform"
-              placeholder="All systems"
-              clearable
-              searchable
-              value={systemKey}
-              onChange={(value) => updateFilter('systemKey', value)}
-              data={platforms.map((platform) => ({
-                value: platform.id,
-                label: platform.name,
-              }))}
-              style={{
-                flex: '1 1 160px',
-              }}
-            />
-            <Select
-              aria-label="Genre"
-              placeholder="All genres"
-              clearable
-              searchable
-              value={genre}
-              onChange={(value) => updateFilter('genre', value)}
-              data={genres.map((facet) => ({
-                value: facet.name,
-                label: facet.name,
-              }))}
-              style={{
-                flex: '1 1 160px',
-              }}
-            />
-            <SegmentedControl
-              aria-label="Release completeness"
-              value={completeness}
-              onChange={(value) => updateFilter('completeness', value)}
-              data={completenessOptions}
-            />
-            <ActionIcon.Group>
-              <ActionIcon
-                variant={viewMode === 'grid' ? 'filled' : 'default'}
-                aria-label="Grid view"
-                aria-pressed={viewMode === 'grid'}
-                onClick={() => changeViewMode('grid')}
-                size="lg"
-              >
-                <IconLayoutGrid size={18} />
-              </ActionIcon>
-              <ActionIcon
-                variant={viewMode === 'list' ? 'filled' : 'default'}
-                aria-label="List view"
-                aria-pressed={viewMode === 'list'}
-                onClick={() => changeViewMode('list')}
-                size="lg"
-              >
-                <IconList size={18} />
-              </ActionIcon>
-            </ActionIcon.Group>
-          </Group>
-        </Box>
-      </Stack>
-
-      {activeFilters.length > 0 && (
+      <Stack gap={compactToolbar ? 'sm' : 'var(--romd-page-gap)'}>
         <Group
-          gap="xs"
-          align="center"
+          align={compactToolbar ? 'center' : 'baseline'}
+          justify={compactToolbar ? 'space-between' : 'flex-start'}
+          gap="sm"
         >
-          <Text
-            size="sm"
-            c="dimmed"
+          <Title
+            order={1}
+            className="romd-page-heading romd-browse-heading"
           >
-            {loadedResultCount} loaded
-          </Text>
-          {activeFilters.map((filter) => (
-            <Pill
-              key={filter.key}
-              withRemoveButton
-              onRemove={filter.clear}
-            >
-              {filter.label}
-            </Pill>
-          ))}
-          <Button
-            variant="subtle"
-            color="gray"
-            size="compact-sm"
-            onClick={clearFilters}
-          >
-            Clear all
-          </Button>
+            Browse games
+          </Title>
+          {compactToolbar ? viewSwitch : resultSummary}
         </Group>
-      )}
+
+        <Stack gap="sm">
+          <Box
+            className="romd-browse-toolbar"
+            data-compact={compactToolbar || undefined}
+          >
+            <TextInput
+              size={controlSize}
+              ref={searchInput}
+              className="romd-browse-search"
+              placeholder="Find games"
+              aria-label="Search"
+              leftSection={<IconSearch size={16} />}
+              rightSectionPointerEvents="all"
+              rightSection={
+                query && (
+                  <CloseButton
+                    size="sm"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      changeQuery('');
+                      searchInput.current?.focus();
+                    }}
+                  />
+                )
+              }
+              value={query}
+              onChange={(event) => changeQuery(event.currentTarget.value)}
+            />
+            {compactToolbar ? (
+              <Button
+                size={controlSize}
+                variant={filtersOpen ? 'light' : 'default'}
+                leftSection={<IconAdjustmentsHorizontal size={16} />}
+                aria-controls={filtersId}
+                aria-expanded={filtersOpen}
+                onClick={() => setFiltersOpen((open) => !open)}
+              >
+                Filters{activeFilters.length > 0 ? ` (${activeFilters.length})` : ''}
+              </Button>
+            ) : (
+              filterFields
+            )}
+            <Select
+              size={controlSize}
+              aria-label="Sort"
+              value={sortBy}
+              onChange={(value) =>
+                updateFilter(
+                  'sortBy',
+                  value === (query.trim() ? 'relevance' : 'name') ? null : value,
+                )
+              }
+              data={searchTerm ? searchSortOptions : sortOptions}
+              allowDeselect={false}
+            />
+            {!compactToolbar && viewSwitch}
+          </Box>
+          {compactToolbar && (
+            <Box
+              id={filtersId}
+              hidden={!filtersOpen}
+            >
+              <SimpleGrid
+                cols={2}
+                spacing="xs"
+              >
+                {filterFields}
+              </SimpleGrid>
+            </Box>
+          )}
+          {compactToolbar && !filtersOpen && activeFilters.length > 0 && (
+            <Group gap="xs">
+              {activeFilters.map(({ key, label }) => (
+                <Pill
+                  key={key}
+                  withRemoveButton
+                  removeButtonProps={{
+                    'aria-label': `Remove ${label} filter`,
+                    'aria-hidden': false,
+                    tabIndex: 0,
+                  }}
+                  onRemove={() => updateFilter(key, null)}
+                >
+                  {label}
+                </Pill>
+              ))}
+            </Group>
+          )}
+          {compactToolbar && (showCount || selectionCount > 1) && (
+            <Group gap="sm">{resultSummary}</Group>
+          )}
+        </Stack>
+      </Stack>
 
       {catalogQuery.isError ? (
         <StatusState
@@ -417,20 +423,20 @@ export function Library() {
           message={
             emptyLibrary
               ? 'Games will appear after they are published to your library.'
-              : filterRecovery.length > 0
+              : activeFilters.length > 0
                 ? 'Remove a filter to broaden your search.'
                 : 'Try a different name or a shorter search.'
           }
           action={
-            !emptyLibrary && filterRecovery.length > 0 ? (
+            !emptyLibrary && activeFilters.length > 0 ? (
               <Group justify="center">
-                {filterRecovery.map(({ key, label }) => (
+                {activeFilters.map(({ key, recoveryLabel }) => (
                   <Button
                     key={key}
                     variant="light"
                     onClick={() => updateFilter(key, null)}
                   >
-                    {label}
+                    {recoveryLabel}
                   </Button>
                 ))}
               </Group>

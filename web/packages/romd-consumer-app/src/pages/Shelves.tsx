@@ -137,7 +137,7 @@ export function Shelves() {
         <TitleRail
           showPlayAction={false}
           title="Explore your games"
-          seeAllTo="/library?completeness=complete"
+          seeAllTo="/library"
           titles={exploreTitles}
         />
       )}

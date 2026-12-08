@@ -280,12 +280,22 @@ body.romd-consumer {
 .romd-home .romd-rail { padding-inline-end: var(--romd-content-gutter); }
 .romd-consumer-shell summary:focus-visible { outline: 2px solid var(--romd-accent); outline-offset: 4px; }
 
-.romd-browse-search { flex: 1 1 220px; min-width: 0; }
-.romd-browse-sort { width: 10rem; }
+.romd-browse-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 16%) minmax(0, 15%) minmax(0, 10rem) auto;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+}
+.romd-browse-toolbar[data-compact] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--mantine-spacing-xs);
+}
+.romd-browse-toolbar[data-compact] .romd-browse-search { grid-column: 1 / -1; }
+@media (width < 21em) {
+  .romd-browse-heading { --romd-page-heading-size: var(--mantine-h2-font-size); }
+}
 @media (width < 48em) {
   body.romd-consumer { --romd-content-gutter: var(--mantine-spacing-md); }
-  .romd-browse-search { flex-basis: 100%; }
-  .romd-browse-sort { flex: 1 1 0; min-width: 0; }
 }
 
 /* Fade only the edges that have more content beyond them. Keep controls outside the mask. */
