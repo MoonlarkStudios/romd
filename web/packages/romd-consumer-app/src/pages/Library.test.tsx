@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../test/utils/render';
@@ -84,7 +84,7 @@ describe('Library', () => {
                 id: 'title-1',
                 system: {
                   key: 'nes',
-                  name: 'NES',
+                  name: 'Nintendo Entertainment System',
                   compactLabel: 'NES',
                 },
                 name: 'Super Mario Bros.',
@@ -156,11 +156,13 @@ describe('Library', () => {
     expect(screen.queryByText('Owned')).not.toBeInTheDocument();
     expect(screen.getByLabelText(/search/i)).toBeInTheDocument();
     expect(screen.getByPlaceholderText('All systems')).toBeInTheDocument();
-    expect(
-      screen.getByRole('link', {
-        name: 'Super Mario Bros.',
-      }),
-    ).toHaveAttribute('href', '/titles/title-1');
+    const card = screen.getByRole('link', {
+      name: 'Super Mario Bros.',
+    });
+    expect(card).toHaveAttribute('href', '/titles/title-1');
+    expect(within(card).getByText('Super Mario Bros.')).toBeVisible();
+    expect(within(card).getByText('NES')).toBeVisible();
+    expect(card).toHaveAccessibleDescription('Nintendo Entertainment System');
     expect(
       screen.queryByRole('link', {
         name: 'Play Super Mario Bros.',

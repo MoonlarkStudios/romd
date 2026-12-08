@@ -19,7 +19,7 @@ interface ArtworkImageProps {
   artworkRole?: ArtworkRole;
   alt?: string;
   style?: CSSProperties;
-  showFullImage?: boolean;
+  fullImagePosition?: 'center' | 'center bottom';
   fallback?: ReactNode;
   missingArtworkLabel?: ReactNode;
   priority?: boolean;
@@ -34,7 +34,7 @@ export function ArtworkImage({
   artworkRole: role = 'Poster',
   alt = '',
   style,
-  showFullImage = false,
+  fullImagePosition,
   fallback,
   missingArtworkLabel,
   priority = false,
@@ -229,7 +229,7 @@ export function ArtworkImage({
           style={{
             position: role === 'Logo' ? 'relative' : 'absolute',
             minHeight: role === 'Logo' ? 'inherit' : undefined,
-            visibility: (role === 'Logo' || showFullImage) && showImage ? 'hidden' : undefined,
+            visibility: (role === 'Logo' || fullImagePosition) && showImage ? 'hidden' : undefined,
             inset: 0,
             display: 'grid',
             placeItems:
@@ -271,7 +271,12 @@ export function ArtworkImage({
             height: '100%',
             opacity: showImage ? 1 : 0,
             visibility: role === 'Logo' && !showImage ? 'hidden' : undefined,
-            ...artworkObjectStyle(role, showFullImage ? null : selected),
+            ...(fullImagePosition
+              ? {
+                  objectFit: 'contain',
+                  objectPosition: fullImagePosition,
+                }
+              : artworkObjectStyle(role, selected)),
           }}
         />
       )}

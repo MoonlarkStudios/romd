@@ -3,9 +3,12 @@
    come from @romd/foundation/tokens.css; this file owns consumer-only
    composition. */
 
+.romd-rail, .romd-browse-grid {
+  --romd-poster-aspect: 2 / 3;
+}
+
 /* Horizontal collection rail — hide the scrollbar, keep momentum scrolling. */
 .romd-rail {
-  --romd-poster-aspect: 2 / 3;
   display: flex;
   gap: 22px;
   overflow-x: auto;
@@ -95,11 +98,13 @@
 .romd-poster-caption {
   margin: var(--mantine-spacing-xs);
 }
-.romd-rail .romd-poster {
+:is(.romd-rail, .romd-browse-grid) .romd-poster {
   outline: none;
   box-shadow: none;
 }
-.romd-rail .romd-game-poster-shade { display: none; }
+:is(.romd-rail, .romd-browse-grid) .romd-game-poster-shade { display: none; }
+.romd-browse-grid .romd-poster > a:first-child { overflow: visible; }
+.romd-browse-grid .romd-card-title { min-block-size: 2lh; }
 .romd-shelf-cover > * { grid-area: 1 / 1; }
 .romd-shelf-cover .romd-game-poster-surface { width: 100%; align-self: start; }
 .romd-shelf-name {

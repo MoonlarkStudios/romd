@@ -22,7 +22,7 @@ interface PosterCardProps {
   showPlayAction?: boolean;
   playLaterAction?: ReactNode;
   showTitle?: boolean;
-  shelf?: boolean;
+  variant?: 'default' | 'shelf' | 'browse';
 }
 
 export function PosterCard({
@@ -31,11 +31,13 @@ export function PosterCard({
   showPlayAction = true,
   playLaterAction,
   showTitle = false,
-  shelf = false,
+  variant = 'default',
 }: PosterCardProps) {
   const defaultReleaseId = title.defaultReleaseId ?? null;
   const playback = useBrowserPlaybackAvailability(title.system.key);
-  const showCaption = showTitle || Boolean(matchedName);
+  const shelf = variant === 'shelf';
+  const browse = variant === 'browse';
+  const showCaption = browse || showTitle || Boolean(matchedName);
   const cardArtwork = useTitleCardArtwork();
 
   return (
@@ -45,6 +47,7 @@ export function PosterCard({
         to={`/titles/${title.id}`}
         cardLinkRole="cover"
         aria-label={title.name}
+        aria-description={browse ? title.system.name : undefined}
         className={shelf ? 'romd-shelf-cover' : undefined}
         style={{
           display: shelf ? 'grid' : 'block',
@@ -55,7 +58,7 @@ export function PosterCard({
         <GamePosterSurface>
           <ArtworkImage
             artwork={title.artwork}
-            showFullImage={shelf}
+            fullImagePosition={browse ? 'center bottom' : shelf ? 'center' : undefined}
             {...cardArtwork}
             style={{
               aspectRatio: 'var(--romd-poster-aspect)',
@@ -74,30 +77,40 @@ export function PosterCard({
             }
           />
         </GamePosterSurface>
-        {shelf ? (
+        {shelf && (
           <Text
             className="romd-body romd-shelf-name"
             aria-hidden
           >
             {title.name}
           </Text>
-        ) : (
-          showCaption && (
-            <Text
-              className="romd-metadata romd-poster-caption"
-              lineClamp={1}
-              title={title.name}
-            >
-              {title.name}
-            </Text>
-          )
+        )}
+        {!shelf && showCaption && (
+          <Text
+            className={browse ? 'romd-card-title' : 'romd-metadata romd-poster-caption'}
+            mt={browse ? 'xs' : undefined}
+            lineClamp={browse ? 2 : 1}
+            title={title.name}
+          >
+            {title.name}
+          </Text>
+        )}
+        {browse && (
+          <Text
+            className="romd-metadata"
+            c="dimmed"
+            lineClamp={1}
+            title={title.system.name}
+          >
+            {title.system.compactLabel}
+          </Text>
         )}
       </Box>
       {matchedName && (
         <Text
           className="romd-metadata"
           c="dimmed"
-          mx="xs"
+          mx={browse ? undefined : 'xs'}
           lineClamp={2}
           title={matchedName}
         >

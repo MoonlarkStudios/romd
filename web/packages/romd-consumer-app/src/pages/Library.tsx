@@ -439,6 +439,7 @@ export function Library() {
         />
       ) : viewMode === 'grid' ? (
         <SimpleGrid
+          className="romd-browse-grid"
           cols={{
             base: 2,
             xs: 3,
@@ -454,6 +455,7 @@ export function Library() {
             >
               <PosterCard
                 title={title}
+                variant="browse"
                 showPlayAction={false}
                 matchedName={title.matchedName}
                 playLaterAction={
@@ -524,6 +526,7 @@ const SKELETON_PLACEHOLDERS = [
 function PosterGridSkeleton() {
   return (
     <SimpleGrid
+      className="romd-browse-grid"
       cols={{
         base: 2,
         xs: 3,

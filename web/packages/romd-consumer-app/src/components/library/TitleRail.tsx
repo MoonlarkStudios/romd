@@ -167,7 +167,7 @@ export function TitleRail({
             >
               <PosterCard
                 title={railTitle}
-                shelf
+                variant="shelf"
                 showPlayAction={showPlayAction}
               />
             </TitleCardContext>

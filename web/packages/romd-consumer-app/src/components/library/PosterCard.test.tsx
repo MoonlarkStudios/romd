@@ -45,7 +45,10 @@ describe('PosterCard', () => {
     expect(container.innerHTML).not.toContain('/media/old-cover');
   });
 
-  it('shows full shelf artwork at rest and labels the fallback when the image fails', async () => {
+  it.each([
+    'shelf',
+    'browse',
+  ] as const)('fits the full %s cover and labels failed artwork', async (variant) => {
     const title = createTitle();
     title.artwork = [
       {
@@ -65,13 +68,13 @@ describe('PosterCard', () => {
       },
     ];
     render(
-      <>
+      <div className={variant === 'shelf' ? 'romd-rail' : 'romd-browse-grid'}>
         <style>{readFileSync(`${import.meta.dirname}/../../styles/app.css`, 'utf8')}</style>
         <PosterCard
           title={title}
-          shelf
+          variant={variant}
         />
-      </>,
+      </div>,
       {
         withAuth: false,
       },
@@ -85,11 +88,19 @@ describe('PosterCard', () => {
     const monogram = card.getByText('CT');
     expect(cover).toHaveStyle({
       objectFit: 'contain',
-      objectPosition: '50% 50%',
+      objectPosition: variant === 'browse' ? 'center bottom' : 'center',
     });
     await act(async () => fireEvent.load(cover));
     expect(monogram).not.toBeVisible();
-    expect(card.getByText(title.name)).not.toBeVisible();
+    if (variant === 'browse') {
+      expect(card.getByText(title.name)).toBeVisible();
+      expect(card.getByText(title.name)).toHaveStyle({
+        minBlockSize: '2lh',
+      });
+      expect(card.getByText('SNES')).toBeVisible();
+    } else {
+      expect(card.getByText(title.name)).not.toBeVisible();
+    }
     fireEvent.error(cover);
     expect(monogram).toBeVisible();
     expect(card.getByText(title.name)).toBeVisible();
