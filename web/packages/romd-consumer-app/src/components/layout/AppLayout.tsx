@@ -5,14 +5,10 @@ import { romdLayout } from '@romd/foundation';
 import romdWordmark from '@romd/foundation/brand/romd-wordmark.svg';
 import romdWordmarkDark from '@romd/foundation/brand/romd-wordmark-cream.svg';
 import { IconSearch } from '@tabler/icons-react';
-import { type FormEvent, type MouseEvent, Suspense, useContext, useEffect, useState } from 'react';
+import { type FormEvent, type MouseEvent, Suspense, useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../contexts/AuthContext';
 import { useBrowserPlaybackCapability } from '../../hooks/useBrowserPlaybackCapability';
-import {
-  TitleCardTransitionContext,
-  useTitleCoverCapture,
-} from '../navigation/TitleCardTransition';
 import { readReturnContext } from '../navigation/titleNavigation';
 import { useReturnScrollRestoration } from '../navigation/useReturnScrollRestoration';
 import { StatusState } from '../status/StatusState';
@@ -60,8 +56,6 @@ export function AppLayout() {
   // between shelves when play history arrives without cancelling its transfer.
   useBrowserPlaybackCapability();
   useReturnScrollRestoration();
-  useTitleCoverCapture();
-  const cardTransition = useContext(TitleCardTransitionContext);
   const [searchOpened, setSearchOpened] = useState(false);
   const [search, setSearch] = useState('');
   const featuredGame = useState<ConsumerTitleCard | null>(null);
@@ -98,7 +92,6 @@ export function AppLayout() {
   return (
     <AppShell
       className="romd-consumer-shell"
-      data-title-card-transition={cardTransition?.animating || undefined}
       header={{
         height: romdLayout.headerHeight,
       }}

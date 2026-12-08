@@ -2,7 +2,7 @@ import { lazy } from 'react';
 import type { RouteObject } from 'react-router';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { AppLayout } from './components/layout/AppLayout';
-import { TitleCardTransitionScope } from './components/navigation/TitleCardTransition';
+import { TitlePreviewScope } from './components/navigation/TitleCardContext';
 import { StatusState } from './components/status/StatusState';
 
 const Activity = lazy(() =>
@@ -93,9 +93,9 @@ export const routes: RouteObject[] = [
     path: '/',
     element: (
       <ProtectedRoute>
-        <TitleCardTransitionScope>
+        <TitlePreviewScope>
           <AppLayout />
-        </TitleCardTransitionScope>
+        </TitlePreviewScope>
       </ProtectedRoute>
     ),
     children: [

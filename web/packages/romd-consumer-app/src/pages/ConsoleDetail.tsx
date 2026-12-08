@@ -4,7 +4,7 @@ import { IconArrowLeft } from '@tabler/icons-react';
 import { Link, useLocation, useParams } from 'react-router';
 import { PosterCard } from '../components/library/PosterCard';
 import { readConsoleCardReturn } from '../components/navigation/consoleNavigation';
-import { TitleCardContext } from '../components/navigation/TitleCardTransition';
+import { TitleCardContext } from '../components/navigation/TitleCardContext';
 import { DestinationNavigationName } from '../components/navigation/titleNavigation';
 import { StatusState } from '../components/status/StatusState';
 import { useCatalogSearch, usePlatformDetail } from '../hooks/useConsumerLibrary';

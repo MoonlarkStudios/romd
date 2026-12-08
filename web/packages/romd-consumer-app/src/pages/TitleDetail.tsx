@@ -23,7 +23,7 @@ import {
   type FeaturedGameSelection,
   FeaturedGameTransition,
 } from '../components/navigation/FeaturedGameTransition';
-import { TitleCardTransitionContext } from '../components/navigation/TitleCardTransition';
+import { TitlePreviewContext } from '../components/navigation/TitleCardContext';
 import { TitleLink } from '../components/navigation/TitleLink';
 import { type ReturnContext, readReturnContext } from '../components/navigation/titleNavigation';
 import { StatusState } from '../components/status/StatusState';
@@ -53,20 +53,10 @@ const releaseDateFormat = new Intl.DateTimeFormat(undefined, {
 export function TitleDetail() {
   const { titleId } = useParams();
   const titleQuery = useTitleDetail(titleId);
-  useDocumentTitle(titleQuery.data?.name);
   const capability = useBrowserPlaybackCapability();
   const location = useLocation();
   const returnTo = readReturnContext(location.state);
-  const cardTransition = useContext(TitleCardTransitionContext);
-  const cardSelection = cardTransition?.selection;
-  const cardMotion = Boolean(
-    cardTransition?.motionAllowed &&
-      returnTo.titleCard?.titleId === titleId &&
-      cardSelection?.title.id === titleId &&
-      cardSelection?.card.entryKey === returnTo.titleCard?.entryKey &&
-      cardSelection?.sourcePath === returnTo.href.split(/[?#]/)[0],
-  );
-  const cardCoverWidth = cardMotion ? cardSelection?.coverWidth : undefined;
+  const openedCard = useContext(TitlePreviewContext)?.title;
   const [featuredGame] = useOutletContext<FeaturedGameSelection | null>() ?? [];
   const featuredTitle =
     location.state?.featuredTitleId === titleId && featuredGame?.id === titleId
@@ -77,11 +67,9 @@ export function TitleDetail() {
   });
   const transitionEnabled =
     Boolean(featuredTitle) && !reducedMotion && typeof document.startViewTransition === 'function';
-  const transitionPreview = transitionEnabled
-    ? featuredTitle
-    : cardMotion
-      ? cardSelection?.title
-      : null;
+  // The opened card already holds the header's name, artwork and metadata.
+  const preview = featuredTitle ?? (openedCard?.id === titleId ? openedCard : null);
+  useDocumentTitle(titleQuery.data?.name ?? preview?.name);
   const [params, setParams] = useSearchParams();
   const [expandedRelease, setExpandedRelease] = useState<string | null>(null);
   const [downloadRelease, setDownloadRelease] = useState<string | null>(null);
@@ -98,14 +86,12 @@ export function TitleDetail() {
       : [],
   );
   if (titleQuery.isLoading)
-    return transitionPreview ? (
+    return preview ? (
       <div className={classes.page}>
         <TitleOverview
-          title={transitionPreview}
+          title={preview}
           returnTo={returnTo}
           transitionEnabled={transitionEnabled}
-          cardMotion={cardMotion}
-          cardCoverWidth={cardCoverWidth}
         />
         <StatusState
           kind="loading"
@@ -187,8 +173,6 @@ export function TitleDetail() {
         title={title}
         returnTo={returnTo}
         transitionEnabled={transitionEnabled}
-        cardMotion={cardMotion}
-        cardCoverWidth={cardCoverWidth}
         actions={
           <HeroActions
             titleId={title.id}
@@ -244,8 +228,6 @@ export function TitleDetail() {
                   <ArtworkImage
                     artwork={title.artwork}
                     alt={`${title.name} box art`}
-                    titleCoverId={cardMotion ? title.id : undefined}
-                    transitionWidth={cardCoverWidth}
                     style={{
                       aspectRatio: '3 / 4',
                     }}
@@ -400,15 +382,11 @@ function TitleOverview({
   title,
   returnTo,
   transitionEnabled,
-  cardMotion,
-  cardCoverWidth,
   actions,
 }: {
   title: Pick<ConsumerTitleCard, 'id' | 'name' | 'artwork'> & GameMetadataProps;
   returnTo: ReturnContext;
   transitionEnabled: boolean;
-  cardMotion: boolean;
-  cardCoverWidth?: number;
   actions?: ReactNode;
 }) {
   const [failedBackdrop, setFailedBackdrop] = useState<string | null>(null);
@@ -433,7 +411,7 @@ function TitleOverview({
                 artwork={title.artwork}
                 artworkRole="Backdrop"
                 priority
-                transitionWidth={transitionEnabled || cardMotion ? window.innerWidth : undefined}
+                transitionWidth={transitionEnabled ? window.innerWidth : undefined}
                 style={{
                   height: '100%',
                   aspectRatio: 'auto',
@@ -446,8 +424,6 @@ function TitleOverview({
             <ArtworkImage
               artwork={title.artwork}
               priority
-              titleCoverId={cardMotion ? title.id : undefined}
-              transitionWidth={cardCoverWidth}
               fallback={<ArtworkFallback name={title.name} />}
             />
           }
@@ -475,7 +451,6 @@ function TitleOverview({
               leftSection={<IconArrowLeft size={16} />}
               component={Link}
               to={returnTo.href}
-              viewTransition={cardMotion}
               state={{
                 restoreTitleReturn: returnTo,
               }}

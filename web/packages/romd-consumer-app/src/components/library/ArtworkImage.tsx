@@ -23,7 +23,6 @@ interface ArtworkImageProps {
   fallback?: ReactNode;
   missingArtworkLabel?: ReactNode;
   priority?: boolean;
-  titleCoverId?: string;
   /** Source width available before layout for artwork captured in a view transition. */
   transitionWidth?: number;
   onError?: () => void;
@@ -38,7 +37,6 @@ export function ArtworkImage({
   fallback,
   missingArtworkLabel,
   priority = false,
-  titleCoverId,
   transitionWidth,
   onError,
 }: ArtworkImageProps) {
@@ -216,7 +214,6 @@ export function ArtworkImage({
   return (
     <div
       ref={element}
-      data-title-cover={titleCoverId}
       data-artwork-missing={missingArtwork || undefined}
       style={{
         position: 'relative',

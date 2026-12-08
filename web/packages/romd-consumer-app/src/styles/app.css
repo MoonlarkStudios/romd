@@ -24,7 +24,7 @@
 /* Reveal decoded artwork in its reserved frame. */
 .romd-artwork-image { transition: opacity var(--romd-duration-focus) var(--romd-ease-standard); }
 
-/* Title cards crossfade the viewport and share a cover when both pages show one. */
+/* Only the featured hero and logo move between Home and a title; the rest of the page swaps at once. */
 ::view-transition { pointer-events: none; }
 ::view-transition-old(root) { display: none; }
 ::view-transition-new(root) { animation: none; }
@@ -35,34 +35,11 @@
 }
 ::view-transition-old(romd-featured-logo) { display: none; }
 ::view-transition-new(romd-featured-logo) { animation: none; mix-blend-mode: normal; }
-@media (prefers-reduced-motion: no-preference) {
-  :root:has([data-title-card-transition])::view-transition-old(root),
-  :root:has([data-title-card-transition])::view-transition-new(root),
-  ::view-transition-group(romd-title-cover) {
-    animation-duration: var(--romd-duration-screen);
-    animation-timing-function: var(--romd-ease-standard);
-    animation-fill-mode: both;
-  }
-  :root:has([data-title-card-transition])::view-transition-old(root) {
-    display: block;
-    animation-name: romd-title-fade-out;
-    mix-blend-mode: plus-lighter;
-  }
-  :root:has([data-title-card-transition])::view-transition-new(root) {
-    animation-name: romd-title-fade-in;
-    mix-blend-mode: plus-lighter;
-  }
-}
-@keyframes romd-title-fade-out { to { opacity: 0; } }
-@keyframes romd-title-fade-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(romd-featured-hero),
   ::view-transition-old(romd-featured-hero),
   ::view-transition-new(romd-featured-hero),
-  ::view-transition-group(romd-featured-logo),
-  ::view-transition-group(romd-title-cover),
-  ::view-transition-old(romd-title-cover),
-  ::view-transition-new(romd-title-cover) { animation: none; }
+  ::view-transition-group(romd-featured-logo) { animation: none; }
 }
 
 /* Keep the animated frame separate from the clipped artwork. */

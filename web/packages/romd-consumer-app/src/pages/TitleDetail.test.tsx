@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Outlet, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { TitlePreviewContext } from '../components/navigation/TitleCardContext';
 import { useBrowserPlaybackCapability } from '../hooks/useBrowserPlaybackCapability';
 import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
 import { render } from '../test/utils/render';
@@ -57,7 +58,7 @@ describe('TitleDetail', () => {
   it.each([
     false,
     true,
-  ])('only prepares the featured transition with motion enabled (%s reduced)', (reducedMotion) => {
+  ])('draws the featured header while the title loads (%s reduced)', (reducedMotion) => {
     const matchMedia = window.matchMedia;
     window.matchMedia = (query) => ({
       ...matchMedia(query),
@@ -106,12 +107,12 @@ describe('TitleDetail', () => {
           },
         },
       );
-      const hero = screen.queryByRole('heading', {
-        name: card.name,
-        level: 1,
-      });
-      if (reducedMotion) expect(hero).not.toBeInTheDocument();
-      else expect(hero).toBeVisible();
+      expect(
+        screen.getByRole('heading', {
+          name: card.name,
+          level: 1,
+        }),
+      ).toBeVisible();
     } finally {
       window.matchMedia = matchMedia;
       Reflect.deleteProperty(document, 'startViewTransition');
@@ -197,6 +198,46 @@ describe('TitleDetail', () => {
         timeZone: 'UTC',
       }).format(Date.UTC(1994, 2, 19)),
     );
+  });
+
+  it('draws the opened card as the header while the title loads', () => {
+    vi.mocked(useTitleDetail).mockReturnValue({
+      isLoading: true,
+    } as ReturnType<typeof useTitleDetail>);
+    const card = {
+      ...createTitle(),
+      releaseCount: 1,
+    };
+    render(
+      <TitlePreviewContext
+        value={{
+          title: card,
+          show: vi.fn(),
+        }}
+      >
+        <Routes>
+          <Route
+            path="titles/:titleId"
+            element={<TitleDetail />}
+          />
+        </Routes>
+      </TitlePreviewContext>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/titles/title-1',
+          ],
+        },
+      },
+    );
+    expect(
+      screen.getByRole('heading', {
+        name: card.name,
+        level: 1,
+      }),
+    ).toBeVisible();
+    expect(screen.getByText('Loading game information')).toBeInTheDocument();
+    expect(document.title).toBe('Super Metroid · ROMD');
   });
 
   it('names the tab after the game and keeps description paragraphs apart', () => {

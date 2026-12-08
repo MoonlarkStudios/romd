@@ -7,7 +7,6 @@ import type {
 import { GamePosterSurface } from '@romd/consumer-ui';
 import '@romd/consumer-ui/styles.css';
 import type { ReactNode } from 'react';
-import { useTitleCardArtwork } from '../navigation/TitleCardTransition';
 import { TitleLink } from '../navigation/TitleLink';
 import { ArtworkFallback } from './ArtworkFallback';
 import { ArtworkImage } from './ArtworkImage';
@@ -32,7 +31,6 @@ export function PosterCard({
   playLaterAction,
 }: PosterCardProps) {
   const reveal = caption === 'reveal';
-  const cardArtwork = useTitleCardArtwork();
 
   return (
     <Box
@@ -56,7 +54,6 @@ export function PosterCard({
           <ArtworkImage
             artwork={title.artwork}
             fullImagePosition="center bottom"
-            {...cardArtwork}
             style={{
               aspectRatio: 'var(--romd-poster-aspect)',
             }}

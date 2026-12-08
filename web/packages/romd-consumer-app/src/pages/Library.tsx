@@ -27,7 +27,7 @@ import { useLocation, useSearchParams } from 'react-router';
 import { PlayLaterButton } from '../components/library/PlayLaterButton';
 import { PosterCard } from '../components/library/PosterCard';
 import { TitleListRow } from '../components/library/TitleListRow';
-import { TitleCardContext } from '../components/navigation/TitleCardTransition';
+import { TitleCardContext } from '../components/navigation/TitleCardContext';
 import { LibraryUnavailable } from '../components/status/LibraryUnavailable';
 import { StatusState } from '../components/status/StatusState';
 import {

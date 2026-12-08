@@ -7,7 +7,7 @@ import type {
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { TitleCardContext } from '../navigation/TitleCardTransition';
+import { TitleCardContext } from '../navigation/TitleCardContext';
 import { PosterCard } from './PosterCard';
 
 type RailTitle = ConsumerTitleCard | ConsumerCollectionTitle | RecentlyPlayedTitle;
