@@ -589,6 +589,138 @@ describe('TitleDetail', () => {
     expect(useIssueReleaseManifest().mutateAsync).not.toHaveBeenCalled();
   });
 
+  it('opens artwork-only titles and browses unique images with buttons and arrow keys', async () => {
+    const title = createTitle();
+    const asset = {
+      role: 'Hero',
+      assetId: 'landscape',
+      contentVersion: 'scene-hash',
+      url: '/artwork/landscape/hero/scene-hash',
+      width: 960,
+      height: 540,
+      originalWidth: 960,
+      originalHeight: 540,
+      fit: 'Contain',
+      fallbackReason: 'None',
+      variants: [],
+    };
+    title.media = [];
+    title.artwork = [
+      asset,
+      {
+        ...asset,
+        role: 'Backdrop',
+        assetId: 'background',
+        url: '/artwork/background/large/scene-hash',
+      },
+      {
+        ...asset,
+        role: 'Logo',
+        assetId: 'mark',
+        contentVersion: 'logo-hash',
+        url: '/artwork/mark/logo/logo-hash',
+      },
+    ];
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+    } as ReturnType<typeof useTitleDetail>);
+    render(<TitleDetail />, {
+      routerOptions: {
+        initialEntries: [
+          '/titles/title-1?tab=media',
+        ],
+      },
+    });
+    const panel = within(
+      screen.getByRole('tabpanel', {
+        name: 'Media',
+      }),
+    );
+    expect(
+      panel.queryByRole('heading', {
+        name: 'Screenshots',
+      }),
+    ).not.toBeInTheDocument();
+    expect(panel.getAllByRole('button')).toHaveLength(2);
+    fireEvent.click(
+      panel.getByRole('button', {
+        name: /view banner/i,
+      }),
+    );
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Banner',
+    });
+    const next = within(dialog).getByRole('button', {
+      name: 'Next image',
+    });
+    fireEvent.click(next);
+    expect(dialog).toHaveAccessibleName('Logo');
+    fireEvent.keyDown(next, {
+      key: 'ArrowRight',
+    });
+    expect(dialog).toHaveAccessibleName('Banner');
+    fireEvent.keyDown(next, {
+      key: 'ArrowLeft',
+    });
+    expect(dialog).toHaveAccessibleName('Logo');
+    fireEvent.click(
+      within(dialog).getByRole('button', {
+        name: 'Previous image',
+      }),
+    );
+    expect(dialog).toHaveAccessibleName('Banner');
+  });
+
+  it('puts screenshots first, includes the legacy cover once and skips unsupported media', () => {
+    const title = createTitle();
+    title.artwork = [
+      {
+        role: 'Poster',
+        assetId: null,
+        contentVersion: 'media-cover',
+        url: '/media/cover',
+        width: null,
+        height: null,
+        originalWidth: null,
+        originalHeight: null,
+        fit: 'Contain',
+        fallbackReason: 'LegacyCover',
+        variants: [],
+      },
+    ];
+    title.media.push({
+      id: 'clip',
+      type: 'Video',
+      url: '/media/clip',
+      isPrimary: false,
+    });
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+    } as ReturnType<typeof useTitleDetail>);
+    render(<TitleDetail />, {
+      routerOptions: {
+        initialEntries: [
+          '/titles/title-1?tab=media',
+        ],
+      },
+    });
+    const panel = within(
+      screen.getByRole('tabpanel', {
+        name: 'Media',
+      }),
+    );
+    expect(panel.getAllByRole('heading').map((heading) => heading.textContent)).toEqual([
+      'Screenshots',
+      'Artwork',
+    ]);
+    expect(panel.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(
+      [
+        'View screenshot',
+        'View cover',
+      ],
+    );
+  });
+
   it('honors release deep links and safely defaults an unavailable media tab', () => {
     const title = createTitle();
     title.media = [];

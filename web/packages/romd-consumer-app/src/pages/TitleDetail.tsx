@@ -1,22 +1,9 @@
 import { GameDetailHero, GameMetadata, type GameMetadataProps } from '@romd/consumer-ui';
 import { consumerServerOrigin } from '../api/server';
 import '@romd/consumer-ui/styles.css';
-import {
-  Accordion,
-  AspectRatio,
-  Badge,
-  Button,
-  Group,
-  Image,
-  Modal,
-  SimpleGrid,
-  Stack,
-  Tabs,
-  Text,
-} from '@mantine/core';
+import { Accordion, Badge, Button, Group, Stack, Tabs, Text } from '@mantine/core';
 import { useReducedMotion } from '@mantine/hooks';
 import type {
-  ConsumerMediaRef,
   ConsumerRelease,
   ConsumerTitleCard,
   ConsumerTitleDetail,
@@ -31,6 +18,7 @@ import { DiscSetDownloads } from '../components/library/DiscSetDownloads';
 import { PlayLaterButton } from '../components/library/PlayLaterButton';
 import { ReleaseManifestPanel } from '../components/library/ReleaseManifestPanel';
 import { ReleaseVersionMenu } from '../components/library/ReleaseVersionMenu';
+import { TitleMediaGallery } from '../components/library/TitleMediaGallery';
 import {
   type FeaturedGameSelection,
   FeaturedGameTransition,
@@ -53,6 +41,7 @@ import { canPlayWithShipWeb } from '../services/shipWebPlayback';
 import { artworkDeliveryUrl, selectArtwork, titleLogoWidth } from '../utils/artwork';
 import { formatBytes } from '../utils/format';
 import { releaseVersionCaption, releaseVersionName } from '../utils/library';
+import { buildTitleGallery } from '../utils/titleGallery';
 import classes from './TitleDetail.module.css';
 
 const releaseDateFormat = new Intl.DateTimeFormat(undefined, {
@@ -92,7 +81,6 @@ export function TitleDetail() {
       ? cardSelection?.title
       : null;
   const [params, setParams] = useSearchParams();
-  const [activeMedia, setActiveMedia] = useState<ConsumerMediaRef | null>(null);
   const [expandedRelease, setExpandedRelease] = useState<string | null>(null);
   const [downloadRelease, setDownloadRelease] = useState<string | null>(null);
   const title = titleQuery.data;
@@ -151,14 +139,7 @@ export function TitleDetail() {
       />
     );
 
-  const media = title.media.filter(
-    (item) =>
-      ![
-        'video',
-        'background',
-        'logo',
-      ].includes(item.type.toLowerCase()),
-  );
+  const media = buildTitleGallery(title, consumerServerOrigin());
   const requestedTab = params.get('tab');
   const tab = [
     'details',
@@ -395,55 +376,13 @@ export function TitleDetail() {
           value="media"
           className={classes.panel}
         >
-          {media.length ? (
-            <SimpleGrid
-              cols={{
-                base: 2,
-                sm: 3,
-                lg: 4,
-              }}
-            >
-              {media.map((item, index) => (
-                <AspectRatio
-                  key={item.id}
-                  ratio={4 / 3}
-                >
-                  <button
-                    className={classes.media}
-                    type="button"
-                    onClick={() => setActiveMedia(item)}
-                    aria-label={`View ${item.type} ${index + 1}`}
-                  >
-                    <img
-                      src={artworkDeliveryUrl(item.url, consumerServerOrigin()) ?? undefined}
-                      alt={`${title.name} — ${item.type}`}
-                      loading="lazy"
-                    />
-                  </button>
-                </AspectRatio>
-              ))}
-            </SimpleGrid>
-          ) : (
-            <Text>No media is available yet.</Text>
-          )}
+          <TitleMediaGallery
+            key={title.id}
+            name={title.name}
+            images={media}
+          />
         </Tabs.Panel>
       </Tabs>
-      <Modal
-        opened={activeMedia !== null}
-        onClose={() => setActiveMedia(null)}
-        size="xl"
-        title={activeMedia?.type ?? 'Media'}
-        centered
-      >
-        {activeMedia && (
-          <Image
-            src={artworkDeliveryUrl(activeMedia.url, consumerServerOrigin()) ?? undefined}
-            alt={`${title.name} — ${activeMedia.type}`}
-            fit="contain"
-            mah="75vh"
-          />
-        )}
-      </Modal>
     </div>
   );
 }
