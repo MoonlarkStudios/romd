@@ -14,57 +14,31 @@ import classes from './Consoles.module.css';
 
 function ConsoleHeader({ system }: { system: ConsumerPlatformDetail }) {
   const controller = useAvailableArtwork(system.controllerArtwork);
+  const generation = system.hardware?.generation;
   const facts = [
-    {
-      label: 'Manufacturer',
-      value: system.manufacturer,
-    },
-    {
-      label: 'First released',
-      value: system.hardware?.releaseYear,
-    },
-    {
-      label: 'Generation',
-      value: system.hardware?.generation,
-    },
-    {
-      label: 'Hardware',
-      value: system.hardware?.category?.replaceAll('-', ' '),
-    },
-  ];
+    system.manufacturer,
+    system.hardware?.releaseYear,
+    generation != null ? `Generation ${generation}` : null,
+  ].filter((value) => value != null && value !== '');
 
   return (
-    <header
-      className={classes.header}
-      data-has-artwork={!!controller.src || undefined}
-    >
-      <Stack
-        gap="md"
-        className={classes.headerCopy}
-      >
-        {controller.src && <ConsoleLogo icon={system.icon} />}
-        <Title
-          order={1}
-          className="romd-page-heading"
-        >
-          {system.name}
-        </Title>
-        {system.description && <Text className={classes.description}>{system.description}</Text>}
-        {facts.some(({ value }) => value != null) && (
-          <dl className={classes.facts}>
-            {facts.map(
-              ({ label, value }) =>
-                value != null && (
-                  <div key={label}>
-                    <dt>{label}</dt>
-                    <dd>{value}</dd>
-                  </div>
-                ),
-            )}
-          </dl>
+    <header className={classes.header}>
+      <div className={classes.headerCopy}>
+        <div className={classes.headerIdentity}>
+          {controller.src && <ConsoleLogo icon={system.icon} />}
+          <Title
+            order={1}
+            className="romd-page-heading"
+          >
+            {system.name}
+          </Title>
+          {facts.length > 0 && <p className="romd-metadata">{facts.join(' · ')}</p>}
+        </div>
+        {system.description && (
+          <p className={`romd-body ${classes.description}`}>{system.description}</p>
         )}
-      </Stack>
-      <div className={classes.artwork}>
+      </div>
+      <div className={`${classes.artwork} ${classes.headerArtwork}`}>
         {controller.src ? (
           <img
             {...controller}

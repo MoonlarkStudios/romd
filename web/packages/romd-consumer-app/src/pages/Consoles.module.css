@@ -126,44 +126,42 @@
 
 .header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) min(40%, 25rem);
+  min-height: 18.75rem;
   align-items: center;
 }
 
 .headerCopy {
-  padding: clamp(1rem, 4vw, 3.5rem);
+  padding: var(--mantine-spacing-lg) clamp(1.5rem, 3vw, 3rem);
 }
 
-.headerCopy h1 {
+.headerIdentity {
+  display: grid;
+  justify-items: start;
+  gap: var(--mantine-spacing-xs);
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
+.headerIdentity p {
+  margin: 0;
+}
+
+.headerArtwork {
+  position: relative;
+  align-self: stretch;
+  aspect-ratio: auto;
+}
+
+.headerArtwork .portrait {
+  position: absolute;
+  inset: 0;
+}
+
 .description {
-  color: var(--romd-text-muted);
-  max-width: 52ch;
-  line-height: 1.6;
-}
-
-.facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--mantine-spacing-md) var(--mantine-spacing-xl);
-  margin: 0;
-  border-top: 1px solid var(--romd-border-subtle);
-  padding-top: var(--mantine-spacing-md);
-}
-
-.facts dt {
-  color: var(--romd-text-muted);
-  font-size: var(--mantine-font-size-xs);
-}
-
-.facts dd {
-  margin: 0;
-  color: var(--romd-text-strong);
-  font-size: var(--mantine-font-size-sm);
-  font-weight: 600;
-  text-transform: capitalize;
+  margin: var(--mantine-spacing-md) 0 0;
+  max-width: 64ch;
+  overflow-wrap: anywhere;
 }
 
 @media (width < 48em) {
@@ -193,20 +191,33 @@
   .card[data-variant='picker']:is(:hover, :focus-visible) .cardName {
     color: var(--romd-accent);
   }
-}
 
-@media (max-width: 48em) {
   .header {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) clamp(4rem, 24vw, 7rem);
+    gap: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+    min-height: auto;
+    padding: var(--mantine-spacing-md);
   }
 
-  .header[data-has-artwork] .artwork {
+  .headerCopy {
+    display: contents;
+  }
+
+  .headerIdentity .logo {
+    display: none;
+  }
+
+  .headerArtwork {
+    grid-column: 2;
     grid-row: 1;
+    align-self: center;
+    aspect-ratio: 4 / 3;
+    border-radius: var(--mantine-radius-sm);
   }
 
-  .header:not([data-has-artwork]) .artwork {
-    min-height: 8rem;
-    aspect-ratio: auto;
+  .description {
+    grid-column: 1 / -1;
+    margin-top: 0;
   }
 }
 
