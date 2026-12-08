@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Group, Stack, Text } from '@mantine/core';
+import { Alert, Button, Stack, Text } from '@mantine/core';
 import type {
   ConsumerRelease,
   ConsumerReleaseManifest,
@@ -6,17 +6,14 @@ import type {
 } from '@romd/consumer-api-client';
 import { startBrowserDownload } from '@romd/delivery';
 import { IconDownload } from '@tabler/icons-react';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { consumerServerOrigin } from '../../api/server';
 import { useIssueReleaseManifest } from '../../hooks/useConsumerLibrary';
 import { formatBytes } from '../../utils/format';
-import { formatList } from '../../utils/library';
 import classes from './ReleaseManifestPanel.module.css';
 
 interface ReleaseManifestPanelProps {
-  release: ConsumerRelease | null;
-  playAction?: ReactNode;
-  showSummary?: boolean;
+  release: ConsumerRelease;
   autoDownload?: boolean;
   onDownloadStarted?: () => void;
 }
@@ -43,8 +40,6 @@ type FileDownload = {
 /** Saving uses browser-managed delivery; playback retains its separate integrity checks. */
 export function ReleaseManifestPanel({
   release,
-  playAction,
-  showSummary = true,
   autoDownload = false,
   onDownloadStarted,
 }: ReleaseManifestPanelProps) {
@@ -53,12 +48,11 @@ export function ReleaseManifestPanel({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [filesOpen, setFilesOpen] = useState(false);
   const controller = useRef<AbortController | null>(null);
-  const retryChoice = useRef<DownloadChoice>({
-    kind: 'format',
-    format: 'original',
-  });
+  const lastAttempt = useRef<{
+    download: boolean;
+    choice: DownloadChoice;
+  } | null>(null);
   const autoStarted = useRef(false);
 
   useEffect(
@@ -66,6 +60,7 @@ export function ReleaseManifestPanel({
       controller.current?.abort();
       controller.current = null;
       autoStarted.current = false;
+      lastAttempt.current = null;
     },
     [],
   );
@@ -78,13 +73,16 @@ export function ReleaseManifestPanel({
         format: 'original',
       },
     ) => {
-      if (!release || controller.current) return;
-      retryChoice.current = choice;
+      if (controller.current) return;
+      lastAttempt.current = {
+        download,
+        choice,
+      };
       const operation = new AbortController();
       controller.current = operation;
       setBusy(true);
       setError(null);
-      setStatus('Preparing…');
+      setStatus(download ? 'Preparing download…' : 'Loading files…');
       try {
         // Issue fresh authorization for every attempt; no manual refresh step.
         const next = await mutateAsync(release.id);
@@ -101,8 +99,8 @@ export function ReleaseManifestPanel({
             ? next.items[0]
             : undefined;
         if (!item) {
-          setFilesOpen(true);
-          setStatus('Choose a file to download. This release contains multiple files.');
+          if (choice.path || next.items.length === 0) throw new Error('File unavailable');
+          setStatus('Choose a file to download.');
           return;
         }
         if (choice.kind === 'format') {
@@ -140,7 +138,11 @@ export function ReleaseManifestPanel({
         setStatus('Download started. Check your browser for progress.');
       } catch {
         if (!operation.signal.aborted) {
-          setError('We couldn’t prepare or download this file. Try again.');
+          setError(
+            download
+              ? 'We couldn’t prepare or download this file. Try again.'
+              : 'We couldn’t load the files. Try again.',
+          );
           setStatus('');
         }
       } finally {
@@ -155,82 +157,46 @@ export function ReleaseManifestPanel({
   );
 
   useEffect(() => {
+    if (!autoDownload) autoStarted.current = false;
+    if (busy || controller.current) return;
     if (autoDownload && !autoStarted.current) {
       autoStarted.current = true;
       onDownloadStarted?.();
       void prepare(true);
+    } else if (!lastAttempt.current) {
+      void prepare(false);
     }
-    if (!autoDownload) autoStarted.current = false;
   }, [
     autoDownload,
+    busy,
     onDownloadStarted,
     prepare,
   ]);
 
-  if (!release) return <Text c="dimmed">No release is available yet.</Text>;
-  const multipleFiles = (manifest?.items.length ?? 0) > 1;
   return (
-    <Stack
-      gap="md"
-      className={showSummary ? classes.panel : undefined}
-    >
-      {showSummary && (
-        <Stack gap="xs">
-          <Group gap="xs">
-            <Text fw={600}>{formatList(release.regions, release.name)}</Text>
-            <Badge
-              color={release.isComplete ? 'mint' : 'bronze'}
-              variant="light"
-            >
-              {release.isComplete ? 'Available' : 'Missing files'}
-            </Badge>
-          </Group>
-          <Text
-            size="sm"
-            c="dimmed"
-          >
-            {[
-              formatList(release.languages, 'Language unspecified'),
-              release.revision,
-              formatBytes(release.sizeBytes),
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </Text>
-        </Stack>
-      )}
-      <Group gap="sm">
-        {playAction}
-        <Button
-          variant="default"
-          leftSection={<IconDownload size={16} />}
-          loading={busy}
-          onClick={() => (multipleFiles ? setFilesOpen(true) : void prepare(true))}
+    <Stack gap="sm">
+      {status && (
+        <Text
+          role="status"
+          size="sm"
+          c="dimmed"
         >
-          {multipleFiles ? 'Choose files' : 'Download'}
-        </Button>
-      </Group>
-      <output aria-live="polite">
-        {status && (
-          <Text
-            component="span"
-            size="sm"
-            c="dimmed"
-          >
-            {status}
-          </Text>
-        )}
-      </output>
+          {status}
+        </Text>
+      )}
       {error && (
         <Alert
           color="red"
-          title="Download unavailable"
+          title={lastAttempt.current?.download ? 'Download unavailable' : 'Files unavailable'}
         >
           <Stack gap="xs">
             <Text size="sm">{error}</Text>
             <Button
               variant="subtle"
-              onClick={() => void prepare(true, retryChoice.current)}
+              onClick={() => {
+                const attempt = lastAttempt.current;
+                if (attempt) void prepare(attempt.download, attempt.choice);
+              }}
               disabled={busy}
             >
               Retry
@@ -238,110 +204,102 @@ export function ReleaseManifestPanel({
           </Stack>
         </Alert>
       )}
-      <details
-        className={classes.files}
-        open={filesOpen}
-        onToggle={(event) => {
-          const open = event.currentTarget.open;
-          setFilesOpen(open);
-          if (open && !manifest && !busy) void prepare(false);
-        }}
-      >
-        <summary>Files</summary>
-        {filesOpen && (
-          <Stack
-            gap="md"
-            mt="md"
-          >
-            {manifest?.items.flatMap((item) => {
-              const downloads: FileDownload[] =
-                item.provenance === 'Derived'
-                  ? [
-                      {
-                        choice: {
-                          kind: 'derived',
-                          path: item.relativePath,
-                        },
-                        filename: item.relativePath,
-                        sizeBytes: item.sizeBytes,
-                        label: 'Download generated CUE',
-                        available:
-                          item.formats.length === 0 &&
-                          item.isAvailable &&
-                          !!item.sha256 &&
-                          !!item.contentGrant,
-                      },
-                    ]
-                  : item.formats.map((format) => ({
-                      choice: {
-                        kind: 'format',
-                        path: item.relativePath,
-                        format: format.format,
-                      },
-                      filename: format.filename ?? format.relativePath,
-                      sizeBytes: format.sizeBytes,
-                      label:
-                        format.state === 'available'
-                          ? `Download ${format.label}`
-                          : `${format.label} ${format.state}`,
-                      available:
-                        format.state === 'available' &&
-                        !!format.filename &&
-                        format.sizeBytes != null &&
-                        !!format.sha256 &&
-                        !!format.contentGrant,
-                    }));
-              if (!downloads.length)
-                return (
+      {manifest?.items.length === 0 && (
+        <Text
+          size="sm"
+          c="dimmed"
+        >
+          No files are available.
+        </Text>
+      )}
+      {manifest?.items.flatMap((item) => {
+        const downloads: FileDownload[] =
+          item.provenance === 'Derived'
+            ? [
+                {
+                  choice: {
+                    kind: 'derived',
+                    path: item.relativePath,
+                  },
+                  filename: item.relativePath,
+                  sizeBytes: item.sizeBytes,
+                  label: 'Download generated CUE',
+                  available:
+                    item.formats.length === 0 &&
+                    item.isAvailable &&
+                    !!item.sha256 &&
+                    !!item.contentGrant,
+                },
+              ]
+            : item.formats.map((format) => ({
+                choice: {
+                  kind: 'format',
+                  path: item.relativePath,
+                  format: format.format,
+                },
+                filename: format.filename ?? format.relativePath,
+                sizeBytes: format.sizeBytes,
+                label:
+                  format.state === 'available'
+                    ? `Download ${format.label}`
+                    : `${format.label} ${format.state}`,
+                available:
+                  format.state === 'available' &&
+                  !!format.filename &&
+                  format.sizeBytes != null &&
+                  !!format.sha256 &&
+                  !!format.contentGrant,
+              }));
+        if (!downloads.length)
+          return (
+            <Text
+              key={item.relativePath}
+              size="sm"
+              c="dimmed"
+            >
+              {item.relativePath} · No downloads available.
+            </Text>
+          );
+        return downloads.map((file) => {
+          return (
+            <div
+              key={`${item.relativePath}:${file.label}`}
+              className={classes.fileRow}
+            >
+              <Stack
+                gap={2}
+                className={classes.fileInfo}
+              >
+                <Text
+                  size="sm"
+                  style={{
+                    overflowWrap: 'anywhere',
+                  }}
+                >
+                  {file.filename}
+                </Text>
+                {file.sizeBytes != null && (
                   <Text
-                    key={item.relativePath}
-                    size="sm"
+                    size="xs"
                     c="dimmed"
                   >
-                    {item.relativePath} · No downloads available.
+                    {formatBytes(file.sizeBytes)}
                   </Text>
-                );
-              return downloads.map((file) => {
-                return (
-                  <div
-                    key={`${item.relativePath}:${file.label}`}
-                    className={classes.fileRow}
-                  >
-                    <Stack
-                      gap={2}
-                      className={classes.fileInfo}
-                    >
-                      <Text
-                        size="sm"
-                        style={{
-                          overflowWrap: 'anywhere',
-                        }}
-                      >
-                        {file.filename}
-                      </Text>
-                      {file.sizeBytes != null && (
-                        <Text
-                          size="xs"
-                          c="dimmed"
-                        >
-                          {formatBytes(file.sizeBytes)}
-                        </Text>
-                      )}
-                    </Stack>
-                    <Button
-                      variant="default"
-                      disabled={busy || !file.available}
-                      onClick={() => void prepare(true, file.choice)}
-                    >
-                      {file.label}
-                    </Button>
-                  </div>
-                );
-              });
-            })}
-          </Stack>
-        )}
-      </details>
+                )}
+              </Stack>
+              <Button
+                variant="default"
+                size="xs"
+                leftSection={<IconDownload size={14} />}
+                disabled={busy || !file.available}
+                onClick={() => void prepare(true, file.choice)}
+              >
+                {file.label}
+              </Button>
+            </div>
+          );
+        });
+      })}
     </Stack>
   );
 }

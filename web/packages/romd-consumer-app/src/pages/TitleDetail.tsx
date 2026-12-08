@@ -27,7 +27,7 @@ import type {
   ConsumerTitleDetail,
 } from '@romd/consumer-api-client';
 import { SHIPWEB_RUNTIME } from '@romd/player-protocol';
-import { IconArrowLeft, IconDownload, IconPlayerPlayFilled } from '@tabler/icons-react';
+import { IconArrowLeft, IconCheck, IconDownload, IconPlayerPlayFilled } from '@tabler/icons-react';
 import { type ReactNode, useContext, useId, useState } from 'react';
 import { Link, useLocation, useOutletContext, useParams, useSearchParams } from 'react-router';
 import { ArtworkFallback } from '../components/library/ArtworkFallback';
@@ -57,7 +57,7 @@ import type { PlayerCapabilityResult } from '../services/playerBridge';
 import { canPlayWithShipWeb } from '../services/shipWebPlayback';
 import { artworkDeliveryUrl, selectArtwork, titleLogoWidth } from '../utils/artwork';
 import { formatBytes } from '../utils/format';
-import { formatList, releaseVersionCaption } from '../utils/library';
+import { releaseVersionCaption, releaseVersionName } from '../utils/library';
 import classes from './TitleDetail.module.css';
 
 export function TitleDetail() {
@@ -93,6 +93,7 @@ export function TitleDetail() {
       : null;
   const [params, setParams] = useSearchParams();
   const [activeMedia, setActiveMedia] = useState<ConsumerMediaRef | null>(null);
+  const [expandedRelease, setExpandedRelease] = useState<string | null>(null);
   const [downloadRelease, setDownloadRelease] = useState<string | null>(null);
   const title = titleQuery.data;
   const playLater = usePlayLaterMembership(
@@ -197,40 +198,6 @@ export function TitleDetail() {
     capability.data.capability.shipWeb &&
     !getDownloadVerificationUnavailableReason() &&
     canPlayWithShipWeb(title, selectedRelease);
-  const releasePlayUrl =
-    selectedRelease && `/titles/${title.id}/releases/${selectedRelease.id}/play`;
-  const releasePlayAction = releasePlayUrl && (
-    <>
-      {playback?.status === 'playable' && (
-        <Button
-          component={TitleLink}
-          to={releasePlayUrl}
-          leftSection={<IconPlayerPlayFilled size={16} />}
-        >
-          Play
-        </Button>
-      )}
-      {canPlayShipWeb && (
-        <Button
-          variant="default"
-          component={TitleLink}
-          to={`${releasePlayUrl}?runtime=${SHIPWEB_RUNTIME}`}
-        >
-          Play with Ship of Harkinian
-        </Button>
-      )}
-      {playback?.status !== 'playable' && !canPlayShipWeb && (
-        <Text
-          size="sm"
-          c="dimmed"
-        >
-          {capability.isLoading
-            ? 'Checking play availability…'
-            : 'Browser play is unavailable for this release.'}
-        </Text>
-      )}
-    </>
-  );
   return (
     <div className={classes.page}>
       <TitleOverview
@@ -253,8 +220,13 @@ export function TitleDetail() {
                 membership={playLater.get(title.id)}
               />
             }
-            onSelectRelease={(id) => select('release', id)}
+            onSelectRelease={(id) => {
+              setExpandedRelease(null);
+              setDownloadRelease(null);
+              select('release', id);
+            }}
             onDownload={() => {
+              setExpandedRelease(selectedRelease?.id ?? null);
               setDownloadRelease(selectedRelease?.id ?? null);
               select('tab', 'releases');
             }}
@@ -263,7 +235,10 @@ export function TitleDetail() {
       />
       <Tabs
         value={tab}
-        onChange={(value) => select('tab', value ?? 'details')}
+        onChange={(value) => {
+          setDownloadRelease(null);
+          select('tab', value ?? 'details');
+        }}
         keepMounted={false}
         className={classes.tabs}
       >
@@ -362,75 +337,81 @@ export function TitleDetail() {
             <DiscSetDownloads titleId={title.id} />
             {title.releases.length === 0 ? (
               <Text>No release is available yet.</Text>
-            ) : title.releases.length === 1 ? (
-              <ReleaseManifestPanel
-                key={selectedRelease?.id}
-                release={selectedRelease}
-                autoDownload={downloadRelease === selectedRelease?.id}
-                onDownloadStarted={() => setDownloadRelease(null)}
-                playAction={releasePlayAction}
-              />
             ) : (
-              <Stack gap="md">
-                <Text c="dimmed">Choose the version you want to play or download.</Text>
-                <Accordion
-                  variant="separated"
-                  radius="md"
-                  value={selectedRelease?.id ?? null}
-                  onChange={(id) => {
-                    if (id) {
-                      setDownloadRelease(null);
-                      select('release', id);
-                    }
-                  }}
-                >
-                  {title.releases.map((release) => (
+              <Accordion
+                value={expandedRelease === selectedRelease?.id ? expandedRelease : null}
+                onChange={(id) => {
+                  setDownloadRelease(null);
+                  setExpandedRelease(id);
+                  if (id && id !== selectedRelease?.id) select('release', id);
+                }}
+              >
+                {title.releases.map((release) => {
+                  const selected = release.id === selectedRelease?.id;
+                  const showSelection = selected && title.releases.length > 1;
+                  return (
                     <Accordion.Item
                       key={release.id}
                       value={release.id}
                     >
-                      <Accordion.Control>
-                        <Stack gap="xs">
-                          <Group
-                            gap="sm"
-                            wrap="wrap"
-                          >
-                            <Text fw={600}>{formatList(release.regions, release.name)}</Text>
-                            {release.id === title.defaultReleaseId && (
-                              <Badge variant="light">Default</Badge>
+                      <Accordion.Control aria-current={showSelection || undefined}>
+                        <span className={classes.releaseRow}>
+                          <span className={classes.releaseIdentity}>
+                            <span className={classes.releaseName}>
+                              {releaseVersionName(release)}
+                            </span>
+                            {showSelection && (
+                              <IconCheck
+                                size={16}
+                                aria-label="Selected version"
+                                role="img"
+                              />
                             )}
-                            {!release.isComplete && <Badge color="bronze">Missing files</Badge>}
-                          </Group>
-                          <Text
-                            size="sm"
-                            c="dimmed"
-                          >
-                            {[
-                              formatList(release.languages, 'Language unspecified'),
-                              release.revision,
-                              formatBytes(release.sizeBytes),
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </Text>
-                        </Stack>
+                            {!release.isComplete && (
+                              <Badge
+                                component="span"
+                                size="sm"
+                                color="bronze"
+                              >
+                                Missing files
+                              </Badge>
+                            )}
+                            {release.languages.length > 0 && (
+                              <span className={classes.releaseLanguages}>
+                                {release.languages.join(', ')}
+                              </span>
+                            )}
+                          </span>
+                          <span className={classes.releaseSize}>
+                            {formatBytes(release.sizeBytes)}
+                          </span>
+                          <span>Files</span>
+                        </span>
                       </Accordion.Control>
                       <Accordion.Panel>
-                        {release.id === selectedRelease?.id && (
+                        {selected && expandedRelease === release.id && (
                           <ReleaseManifestPanel
                             key={release.id}
-                            showSummary={false}
                             release={release}
                             autoDownload={downloadRelease === release.id}
                             onDownloadStarted={() => setDownloadRelease(null)}
-                            playAction={releasePlayAction}
                           />
                         )}
                       </Accordion.Panel>
                     </Accordion.Item>
-                  ))}
-                </Accordion>
-              </Stack>
+                  );
+                })}
+              </Accordion>
+            )}
+            {canPlayShipWeb && selectedRelease && (
+              <Button
+                mt="sm"
+                variant="subtle"
+                component={TitleLink}
+                to={`/titles/${title.id}/releases/${selectedRelease.id}/play?runtime=${SHIPWEB_RUNTIME}`}
+              >
+                Play with Ship of Harkinian
+              </Button>
             )}
           </div>
         </Tabs.Panel>

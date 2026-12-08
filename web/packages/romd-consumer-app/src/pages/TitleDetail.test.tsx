@@ -233,11 +233,16 @@ describe('TitleDetail', () => {
       }),
     ).toHaveAttribute('aria-selected', 'true');
     expect(
-      screen.getByRole('link', {
+      screen.queryByRole('link', {
         name: 'Play',
         exact: true,
       }),
-    ).toBeInTheDocument();
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', {
+        name: /USA.*Files/,
+      }),
+    ).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getAllByText(/USA/).length).toBeGreaterThanOrEqual(1);
   });
 
@@ -302,6 +307,7 @@ describe('TitleDetail', () => {
       'href',
       '/titles/title-1/releases/release-1/play?runtime=shipweb',
     );
+    expect(issueManifest).not.toHaveBeenCalled();
 
     fireEvent.click(
       screen.getByRole('button', {
@@ -310,12 +316,12 @@ describe('TitleDetail', () => {
     );
     expect(
       await screen.findByRole('link', {
-        name: 'Play',
+        name: 'Play Now',
         exact: true,
       }),
     ).toHaveAttribute('href', '/titles/title-1/releases/release-2/play');
     expect(screen.queryByRole('link', shipWebLink)).not.toBeInTheDocument();
-    expect(issueManifest).not.toHaveBeenCalled();
+    await waitFor(() => expect(issueManifest).toHaveBeenCalledWith('release-2'));
   });
 
   it('keeps unsupported platforms Download-only on detail actions', () => {
@@ -433,7 +439,7 @@ describe('TitleDetail', () => {
     ).toBeInTheDocument();
   });
 
-  it('expands the default release and updates Play when another version is selected', async () => {
+  it('marks the current version and only loads files when a release is opened', async () => {
     const title = createTitle();
     title.releases.push({
       ...title.releases[0],
@@ -454,29 +460,31 @@ describe('TitleDetail', () => {
         ],
       },
     });
-    expect(
-      screen.getByRole('link', {
-        name: 'Play',
-        exact: true,
-      }),
-    ).toHaveAttribute('href', '/titles/title-1/releases/release-1/play');
+    const usa = screen.getByRole('button', {
+      name: /USA.*Rev 1.*Files/,
+    });
+    expect(usa).toHaveAttribute('aria-current', 'true');
+    expect(usa).toHaveAttribute('aria-expanded', 'false');
+    expect(issueManifest).not.toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole('button', {
         name: /Europe/,
       }),
     );
     expect(
-      await screen.findByRole('link', {
-        name: 'Play',
-        exact: true,
-      }),
-    ).toHaveAttribute('href', '/titles/title-1/releases/release-2/play');
-    expect(
       screen.getByRole('link', {
         name: 'Play Now',
       }),
     ).toHaveAttribute('href', '/titles/title-1/releases/release-2/play');
-    expect(useIssueReleaseManifest().mutateAsync).not.toHaveBeenCalled();
+    const europe = screen.getByRole('button', {
+      name: /Europe.*Files/,
+    });
+    expect(europe).toHaveAttribute('aria-expanded', 'true');
+    expect(europe).toHaveAttribute('aria-current', 'true');
+    await waitFor(() => expect(issueManifest).toHaveBeenCalledWith('release-2'));
+    fireEvent.click(europe);
+    expect(europe).toHaveAttribute('aria-expanded', 'false');
+    expect(europe).toHaveAttribute('aria-current', 'true');
   });
 
   it('distinguishes same-region revisions and languages in the version menu', async () => {

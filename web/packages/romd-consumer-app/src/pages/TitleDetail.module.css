@@ -7,11 +7,14 @@
 .summary { display: flex; align-items: flex-start; gap: var(--mantine-spacing-xl); min-width: 0; }
 .detailsPoster { flex: 0 0 clamp(120px, 10vw, 160px); overflow: hidden; border-radius: var(--mantine-radius-sm); }
 .description { min-width: 0; overflow-wrap: anywhere; white-space: pre-line; line-height: 1.8; }
-.releases { display: grid; gap: var(--mantine-spacing-xs); }
-.release { display: flex; align-items: center; gap: var(--mantine-spacing-lg); width: 100%; border: 1px solid var(--romd-border-subtle); background: var(--romd-panel); color: var(--romd-text-strong); text-align: left; padding: var(--mantine-spacing-lg); cursor: pointer; font: inherit; border-radius: var(--mantine-radius-sm); }
-.release > span:first-child { flex: 1; }
-.release[aria-pressed='true'] { border-color: var(--mantine-color-mint-5); }
-.release:focus-visible, .media:focus-visible { outline: 2px solid var(--mantine-color-mint-5); outline-offset: 4px; }
+.releaseRow { display: flex; align-items: center; gap: var(--mantine-spacing-md); font-size: var(--mantine-font-size-sm); }
+.releaseIdentity { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--mantine-spacing-xs); overflow-wrap: anywhere; }
+.releaseIdentity > svg { color: var(--mantine-color-mint-4); }
+.releaseName { font-weight: 600; }
+.releaseLanguages, .releaseSize { color: var(--romd-text-muted); }
+.releaseLanguages { flex-basis: 100%; }
+.releaseSize { white-space: nowrap; }
+.media:focus-visible { outline: 2px solid var(--mantine-color-mint-5); outline-offset: 4px; }
 .media { border: 0; padding: 0; background: var(--romd-panel); cursor: pointer; border-radius: var(--mantine-radius-sm); overflow: hidden; }
 .media img { width: 100%; height: 100%; object-fit: contain; }
 @media (max-width: 48em) {
@@ -21,7 +24,7 @@
   .detailsPoster { display: none; }
   .tabs { padding-inline: var(--mantine-spacing-lg); }
   .tabList { gap: 0; }
-  .release { flex-wrap: wrap; gap: var(--mantine-spacing-sm); }
+  .releaseRow { gap: var(--mantine-spacing-xs); }
 }
 
 .releaseContent { width: 100%; max-width: 800px; }
