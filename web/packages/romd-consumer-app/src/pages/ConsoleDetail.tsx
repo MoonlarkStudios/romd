@@ -237,7 +237,7 @@ export function ConsoleDetail() {
                     key={peer.key}
                     system={peer}
                     headingLevel={3}
-                    showReleaseYear
+                    variant="era"
                   />
                 ))}
               </SimpleGrid>

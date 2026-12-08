@@ -8,18 +8,19 @@ import classes from './Consoles.module.css';
 export function ConsoleCard({
   system,
   headingLevel = 2,
-  showReleaseYear = false,
+  variant = 'picker',
   listEntryKey,
 }: {
   system: ConsumerPlatformSummary;
   headingLevel?: 2 | 3;
-  showReleaseYear?: boolean;
+  variant?: 'picker' | 'era';
   listEntryKey?: string;
 }) {
   const portrait = useAvailableArtwork(system.consoleArtwork);
+  const isPicker = variant === 'picker';
   return (
     <div className={classes.gridItem}>
-      {showReleaseYear && (
+      {!isPicker && (
         <div className={`romd-metadata ${classes.year}`}>
           {system.releaseYear == null ? (
             'Year unknown'
@@ -30,6 +31,7 @@ export function ConsoleCard({
       )}
       <Link
         className={classes.card}
+        data-variant={variant}
         to={`/systems/${encodeURIComponent(system.key)}`}
         data-console-card={listEntryKey ? system.key : undefined}
         state={
@@ -61,7 +63,7 @@ export function ConsoleCard({
         </div>
         <div className={classes.cardInfo}>
           <Stack gap={4}>
-            {portrait.src && <ConsoleLogo icon={system.icon} />}
+            {!isPicker && portrait.src && <ConsoleLogo icon={system.icon} />}
             <Title
               order={headingLevel}
               className={classes.cardName}
@@ -74,18 +76,21 @@ export function ConsoleCard({
             >
               {[
                 system.manufacturer,
+                isPicker ? system.releaseYear : null,
                 `${system.titleCount} ${system.titleCount === 1 ? 'game' : 'games'}`,
               ]
                 .filter(Boolean)
                 .join(' · ')}
             </Text>
           </Stack>
-          <span
-            className={classes.arrow}
-            aria-hidden
-          >
-            <IconArrowRight size={17} />
-          </span>
+          {!isPicker && (
+            <span
+              className={classes.arrow}
+              aria-hidden
+            >
+              <IconArrowRight size={17} />
+            </span>
+          )}
         </div>
       </Link>
     </div>

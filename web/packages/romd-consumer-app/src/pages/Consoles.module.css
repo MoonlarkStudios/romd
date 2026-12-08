@@ -96,6 +96,16 @@
   overflow-wrap: anywhere;
 }
 
+.card[data-variant='picker'] .cardInfo {
+  display: block;
+  min-width: 0;
+}
+
+.card[data-variant='picker'] .cardName {
+  font-size: var(--romd-card-title-size);
+  font-weight: 600;
+}
+
 .arrow {
   display: grid;
   place-items: center;
@@ -154,6 +164,35 @@
   font-size: var(--mantine-font-size-sm);
   font-weight: 600;
   text-transform: capitalize;
+}
+
+@media (width < 48em) {
+  .pickerGrid > .gridItem + .gridItem {
+    border-top: 1px solid var(--romd-border-subtle);
+  }
+
+  .card[data-variant='picker'] {
+    display: grid;
+    grid-template-columns: clamp(5rem, 28vw, 7rem) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--mantine-spacing-md);
+    padding-block: var(--mantine-spacing-sm);
+    border: 0;
+    background: transparent;
+  }
+
+  .card[data-variant='picker'] .artwork {
+    border-radius: var(--mantine-radius-sm);
+  }
+
+  .card[data-variant='picker'] .cardInfo {
+    padding: 0;
+    border: 0;
+  }
+
+  .card[data-variant='picker']:is(:hover, :focus-visible) .cardName {
+    color: var(--romd-accent);
+  }
 }
 
 @media (max-width: 48em) {

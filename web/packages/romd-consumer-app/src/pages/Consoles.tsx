@@ -6,6 +6,7 @@ import { StatusState } from '../components/status/StatusState';
 import { usePlatforms } from '../hooks/useConsumerLibrary';
 import { ConsumerLibraryUnavailableError } from '../services/libraryErrors';
 import { ConsoleCard } from './ConsoleCard';
+import classes from './Consoles.module.css';
 
 export function Consoles() {
   const { key } = useLocation();
@@ -56,18 +57,21 @@ export function Consoles() {
         <>
           {items.length > 0 && (
             <SimpleGrid
+              className={classes.pickerGrid}
               cols={{
                 base: 1,
-                xs: 2,
+                sm: 2,
                 lg: 3,
               }}
-              spacing="lg"
+              spacing={{
+                base: 0,
+                sm: 'lg',
+              }}
             >
               {items.map((system) => (
                 <ConsoleCard
                   key={system.key}
                   system={system}
-                  showReleaseYear={sortBy === 'releaseYear'}
                   listEntryKey={key}
                 />
               ))}
