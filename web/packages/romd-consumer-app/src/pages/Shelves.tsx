@@ -10,6 +10,7 @@ import {
   useCollectionTitles,
   useCurrentLibrary,
 } from '../hooks/useConsumerLibrary';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useRefreshLibrary } from '../hooks/useLibraryRefresh';
 import { useRecentlyPlayed } from '../hooks/usePlayActivity';
 import { usePlayLaterTitles } from '../hooks/usePlayLater';
@@ -17,6 +18,7 @@ import { ConsumerLibraryUnavailableError } from '../services/libraryErrors';
 
 export function Shelves() {
   const libraryQuery = useCurrentLibrary();
+  useDocumentTitle('Home');
   const refresh = useRefreshLibrary();
   const available = !!libraryQuery.data;
   const collectionsQuery = useCollections(undefined, available);

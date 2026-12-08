@@ -5,7 +5,7 @@ import { romdLayout } from '@romd/foundation';
 import romdWordmark from '@romd/foundation/brand/romd-wordmark.svg';
 import romdWordmarkDark from '@romd/foundation/brand/romd-wordmark-cream.svg';
 import { IconSearch } from '@tabler/icons-react';
-import { type FormEvent, Suspense, useContext, useEffect, useState } from 'react';
+import { type FormEvent, type MouseEvent, Suspense, useContext, useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../contexts/AuthContext';
 import { useBrowserPlaybackCapability } from '../../hooks/useBrowserPlaybackCapability';
@@ -32,6 +32,8 @@ const navItems = [
     path: '/systems',
   },
 ];
+
+const mainContentId = 'main-content';
 
 const titleSectionPaths = {
   home: '/',
@@ -79,6 +81,12 @@ export function AppLayout() {
     });
   };
 
+  // Focus the content directly: a fragment link would add a history entry the router reads as navigation.
+  const skipToContent = (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    document.getElementById(mainContentId)?.focus();
+  };
+
   const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const query = search.trim();
@@ -118,6 +126,13 @@ export function AppLayout() {
         },
       }}
     >
+      <a
+        className="romd-body romd-skip-link"
+        href={`#${mainContentId}`}
+        onClick={skipToContent}
+      >
+        Skip to content
+      </a>
       <AppShell.Header>
         <Box
           h="100%"
@@ -186,39 +201,49 @@ export function AppLayout() {
               </Box>
             </Group>
 
-            <Group
-              gap={4}
-              wrap="nowrap"
+            <Box
+              component="nav"
+              aria-label="Main"
               visibleFrom="sm"
             >
-              {navItems.map((item) => (
-                <Text
-                  key={item.path}
-                  className="romd-primary-nav"
-                  aria-current={
-                    isNavActive(item.path, location.pathname, location.state) ? 'page' : undefined
-                  }
-                  component={Link}
-                  to={item.path}
-                  fw={600}
-                  fz="sm"
-                  px="sm"
-                  py={6}
-                  c={
-                    isNavActive(item.path, location.pathname, location.state)
-                      ? 'var(--romd-text-strong)'
-                      : 'dimmed'
-                  }
-                  style={{
-                    borderRadius: 'var(--mantine-radius-sm)',
-                    textDecoration: 'none',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {item.label}
-                </Text>
-              ))}
-            </Group>
+              <Group
+                component="ul"
+                className="romd-plain-list"
+                gap={4}
+                wrap="nowrap"
+              >
+                {navItems.map((item) => (
+                  <li key={item.path}>
+                    <Text
+                      className="romd-primary-nav"
+                      aria-current={
+                        isNavActive(item.path, location.pathname, location.state)
+                          ? 'page'
+                          : undefined
+                      }
+                      component={Link}
+                      to={item.path}
+                      fw={600}
+                      fz="sm"
+                      px="sm"
+                      py={6}
+                      c={
+                        isNavActive(item.path, location.pathname, location.state)
+                          ? 'var(--romd-text-strong)'
+                          : 'dimmed'
+                      }
+                      style={{
+                        borderRadius: 'var(--mantine-radius-sm)',
+                        textDecoration: 'none',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {item.label}
+                    </Text>
+                  </li>
+                ))}
+              </Group>
+            </Box>
           </Group>
 
           <Box />
@@ -257,51 +282,55 @@ export function AppLayout() {
         title="Search your games"
         centered
       >
-        <Box
-          component="form"
-          onSubmit={handleSearchSubmit}
-          w="100%"
-          maw={480}
-          style={{
-            justifySelf: 'center',
-          }}
-        >
-          <Group
-            gap="sm"
-            px="sm"
-            h={40}
-            wrap="nowrap"
-            className="romd-header-search"
+        <search>
+          <Box
+            component="form"
+            onSubmit={handleSearchSubmit}
+            w="100%"
+            maw={480}
             style={{
-              border: '1px solid var(--romd-border)',
-              borderRadius: 'var(--mantine-radius-md)',
-              background: 'var(--romd-panel)',
+              justifySelf: 'center',
             }}
           >
-            <IconSearch
-              size={18}
-              color="var(--mantine-color-dark-2)"
-              aria-hidden
-            />
-            <Box
-              component="input"
-              data-autofocus
-              value={search}
-              onChange={(event) => setSearch(event.currentTarget.value)}
-              placeholder="Search games"
-              aria-label="Search"
+            <Group
+              gap="sm"
+              px="sm"
+              h={40}
+              wrap="nowrap"
+              className="romd-header-search"
               style={{
-                flex: 1,
-                minWidth: 0,
-                color: 'var(--mantine-color-dark-0)',
-                background: 'transparent',
-                border: 0,
-                outline: 0,
-                font: 'inherit',
+                border: '1px solid var(--romd-border)',
+                borderRadius: 'var(--mantine-radius-md)',
+                background: 'var(--romd-panel)',
               }}
-            />
-          </Group>
-        </Box>
+            >
+              <IconSearch
+                size={18}
+                color="var(--mantine-color-dark-2)"
+                aria-hidden
+              />
+              <Box
+                component="input"
+                type="search"
+                enterKeyHint="search"
+                data-autofocus
+                value={search}
+                onChange={(event) => setSearch(event.currentTarget.value)}
+                placeholder="Search games"
+                aria-label="Search"
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  color: 'var(--mantine-color-dark-0)',
+                  background: 'transparent',
+                  border: 0,
+                  outline: 0,
+                  font: 'inherit',
+                }}
+              />
+            </Group>
+          </Box>
+        </search>
         <Text
           size="xs"
           c="dimmed"
@@ -312,35 +341,44 @@ export function AppLayout() {
       </Modal>
 
       <AppShell.Navbar
+        aria-label="Main"
         p="md"
         hiddenFrom="sm"
         inert={!opened}
       >
-        <Stack gap="xs">
+        <Stack
+          component="ul"
+          className="romd-plain-list"
+          gap="xs"
+        >
           {navItems.map((item) => (
-            <Text
-              key={item.path}
-              component={Link}
-              to={item.path}
-              aria-current={
-                isNavActive(item.path, location.pathname, location.state) ? 'page' : undefined
-              }
-              fw={600}
-              p="sm"
-              c={isNavActive(item.path, location.pathname, location.state) ? 'mint.4' : undefined}
-              style={{
-                borderRadius: 'var(--mantine-radius-sm)',
-                textDecoration: 'none',
-              }}
-              onClick={close}
-            >
-              {item.label}
-            </Text>
+            <li key={item.path}>
+              <Text
+                component={Link}
+                to={item.path}
+                aria-current={
+                  isNavActive(item.path, location.pathname, location.state) ? 'page' : undefined
+                }
+                fw={600}
+                p="sm"
+                c={isNavActive(item.path, location.pathname, location.state) ? 'mint.4' : undefined}
+                style={{
+                  borderRadius: 'var(--mantine-radius-sm)',
+                  textDecoration: 'none',
+                }}
+                onClick={close}
+              >
+                {item.label}
+              </Text>
+            </li>
           ))}
         </Stack>
       </AppShell.Navbar>
 
-      <AppShell.Main>
+      <AppShell.Main
+        id={mainContentId}
+        tabIndex={-1}
+      >
         <Box
           px="var(--romd-content-gutter)"
           py="xl"

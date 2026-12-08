@@ -19,7 +19,7 @@ export function ConsoleCard({
   const portrait = useAvailableArtwork(system.consoleArtwork);
   const isPicker = variant === 'picker';
   return (
-    <div className={classes.gridItem}>
+    <li className={classes.gridItem}>
       {!isPicker && (
         <div className={`romd-metadata ${classes.year}`}>
           {system.releaseYear == null ? (
@@ -93,6 +93,6 @@ export function ConsoleCard({
           )}
         </div>
       </Link>
-    </div>
+    </li>
   );
 }

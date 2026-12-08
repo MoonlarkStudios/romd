@@ -188,6 +188,31 @@
   border-color: var(--romd-accent-line);
   box-shadow: 0 0 0 1px var(--romd-accent-line), 0 0 12px var(--romd-accent-glow);
 }
+/* Browse draws its own clear control. */
+.romd-browse-search input::-webkit-search-cancel-button { appearance: none; }
+
+/* Lists keep their semantics while cards and nav links supply the visuals. */
+:where(.romd-plain-list) { list-style: none; margin: 0; padding: 0; }
+
+/* Off-screen until keyboard focus reaches it, then above the fixed header. */
+.romd-skip-link {
+  position: fixed;
+  inset-block-start: var(--mantine-spacing-xs);
+  inset-inline-start: var(--mantine-spacing-xs);
+  z-index: var(--mantine-z-index-max);
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+  border: 1px solid var(--romd-border-subtle);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--romd-portal-surface);
+  color: var(--romd-text-strong);
+  text-decoration: none;
+  translate: 0 calc(-100% - 2 * var(--mantine-spacing-xs));
+}
+.romd-skip-link:focus { translate: none; }
+.romd-skip-link:focus-visible { outline: 2px solid var(--romd-accent); outline-offset: 2px; }
+
+/* Main takes focus only as the reading start after navigation or the skip link. */
+.romd-consumer-shell main:focus { outline: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .romd-artwork-image,

@@ -4,12 +4,14 @@ import { useLocation } from 'react-router';
 import { LibraryUnavailable } from '../components/status/LibraryUnavailable';
 import { StatusState } from '../components/status/StatusState';
 import { usePlatforms } from '../hooks/useConsumerLibrary';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { ConsumerLibraryUnavailableError } from '../services/libraryErrors';
 import { ConsoleCard } from './ConsoleCard';
 import classes from './Consoles.module.css';
 
 export function Consoles() {
   const { key } = useLocation();
+  useDocumentTitle('Consoles');
   const [savedSort, setSavedSort] = useLocalStorage({
     key: 'romd.consumer.consoles.sort',
     defaultValue: 'releaseYear',
@@ -57,7 +59,8 @@ export function Consoles() {
         <>
           {items.length > 0 && (
             <SimpleGrid
-              className={classes.pickerGrid}
+              component="ul"
+              className={`romd-plain-list ${classes.pickerGrid}`}
               cols={{
                 base: 1,
                 sm: 2,

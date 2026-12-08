@@ -7,6 +7,8 @@
 .summary { display: flex; align-items: flex-start; gap: var(--mantine-spacing-xl); min-width: 0; }
 .detailsPoster { flex: 0 0 clamp(120px, 10vw, 160px); overflow: hidden; border-radius: var(--mantine-radius-sm); }
 .description { max-width: 64ch; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; line-height: 1.8; }
+.description p { margin: 0; }
+.description p + p { margin-block-start: 1lh; }
 .credits {
   display: grid;
   flex: 0 0 auto;

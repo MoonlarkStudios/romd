@@ -15,6 +15,18 @@ if (!document.fonts) {
   });
 }
 
+// jsdom predates the <search> landmark and builds it as HTMLUnknownElement, which React reports as a misspelled tag.
+const createElement = document.createElement.bind(document);
+document.createElement = ((tagName: string, options?: ElementCreationOptions) => {
+  const element = createElement(tagName, options);
+  if (tagName === 'search') {
+    Object.defineProperty(element, Symbol.toStringTag, {
+      value: 'HTMLElement',
+    });
+  }
+  return element;
+}) as typeof document.createElement;
+
 const localStorageMock = (() => {
   const store = new Map<string, string>();
 

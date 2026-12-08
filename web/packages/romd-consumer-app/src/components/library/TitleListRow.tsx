@@ -30,6 +30,7 @@ export function TitleListRow({ title, matchedName, playLaterAction }: TitleListR
 
   return (
     <Paper
+      component="li"
       p="sm"
       withBorder
       style={{
@@ -45,7 +46,9 @@ export function TitleListRow({ title, matchedName, playLaterAction }: TitleListR
           component={TitleLink}
           to={`/titles/${title.id}`}
           cardLinkRole="cover"
-          aria-label={`Cover for ${title.name}`}
+          // The name link carries the row; the cover stays a pointer target only.
+          tabIndex={-1}
+          aria-hidden
           style={{
             color: 'inherit',
             textDecoration: 'none',

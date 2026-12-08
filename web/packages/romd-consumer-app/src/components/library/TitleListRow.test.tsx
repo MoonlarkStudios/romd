@@ -1,5 +1,5 @@
 import type { ConsumerTitleCard } from '@romd/consumer-api-client';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useBrowserPlaybackAvailability } from '../../hooks/useBrowserPlaybackCapability';
 import { render } from '../../test/utils/render';
@@ -61,6 +61,30 @@ describe('TitleListRow', () => {
         name: 'Details',
       }),
     ).toHaveAttribute('href', '/titles/title-1');
+  });
+
+  it('is one list item whose name link is the only way in for keyboards and screen readers', () => {
+    render(
+      <ul>
+        <TitleListRow title={title} />
+      </ul>,
+      {
+        withAuth: false,
+      },
+    );
+    const item = within(screen.getByRole('listitem'));
+    expect(
+      item.getAllByRole('link', {
+        name: 'Super Metroid',
+      }),
+    ).toHaveLength(1);
+    const cover = screen
+      .getAllByRole('link', {
+        hidden: true,
+      })
+      .find((link) => link.getAttribute('aria-hidden') === 'true');
+    expect(cover).toHaveAttribute('href', '/titles/title-1');
+    expect(cover).toHaveAttribute('tabindex', '-1');
   });
 
   it('pluralizes the release badge', () => {

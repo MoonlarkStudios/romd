@@ -199,6 +199,28 @@ describe('TitleDetail', () => {
     );
   });
 
+  it('names the tab after the game and keeps description paragraphs apart', () => {
+    const title = createTitle();
+    title.description = 'Explore planet Zebes.\n\nFind the Metroid\nbefore the pirates do.';
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+      isLoading: false,
+      isError: false,
+    } as ReturnType<typeof useTitleDetail>);
+    render(<TitleDetail />);
+    const details = within(
+      screen.getByRole('tabpanel', {
+        name: 'Details',
+      }),
+    );
+    const first = details.getByText('Explore planet Zebes.');
+    const second = details.getByText('Find the Metroid before the pirates do.');
+    expect(first.tagName).toBe('P');
+    expect(second.tagName).toBe('P');
+    expect(second.parentElement).toBe(first.parentElement);
+    expect(document.title).toBe('Super Metroid · ROMD');
+  });
+
   it('renders a playable default Release with Play and Download actions', async () => {
     vi.mocked(useTitleDetail).mockReturnValue({
       data: createTitle(),
@@ -713,6 +735,9 @@ describe('TitleDetail', () => {
       'Screenshots',
       'Artwork',
     ]);
+    expect(
+      panel.getAllByRole('region').map((region) => region.getAttribute('aria-labelledby')),
+    ).toEqual(panel.getAllByRole('heading').map((heading) => heading.id));
     expect(panel.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(
       [
         'View screenshot',

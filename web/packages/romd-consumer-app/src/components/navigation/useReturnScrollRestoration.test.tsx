@@ -253,3 +253,123 @@ it('stops retrying restoration when the user scrolls', () => {
   expect(scroll).toHaveBeenCalledTimes(1);
   result.unmount();
 });
+
+it('starts a new page at its main content and a return at the card that left', () => {
+  function Pages() {
+    useReturnScrollRestoration();
+    const location = useLocation();
+    const returnTo = readReturnContext(location.state);
+    return (
+      <main tabIndex={-1}>
+        {location.pathname === '/library' ? (
+          <TitleCardContext
+            value={{
+              id: 'game',
+              name: 'A game',
+              releaseCount: 1,
+              system: {
+                key: 'snes',
+                name: 'Super Nintendo',
+                compactLabel: 'SNES',
+              },
+            }}
+          >
+            <TitleLink to="/titles/game">A game</TitleLink>
+          </TitleCardContext>
+        ) : (
+          <Link
+            to={returnTo.href}
+            state={{
+              restoreTitleReturn: returnTo,
+            }}
+          >
+            Browse link
+          </Link>
+        )}
+      </main>
+    );
+  }
+
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  render(<Pages />, {
+    withAuth: false,
+    routerOptions: {
+      initialEntries: [
+        '/library',
+      ],
+    },
+  });
+  const card = screen.getByRole('link', {
+    name: 'A game',
+  });
+  card.focus();
+  fireEvent.click(card);
+  expect(screen.getByRole('main')).toHaveFocus();
+  fireEvent.click(
+    screen.getByRole('link', {
+      name: 'Browse link',
+    }),
+  );
+  expect(
+    screen.getByRole('link', {
+      name: 'A game',
+    }),
+  ).toHaveFocus();
+});
+
+it('returns focus to the name link when the clicked cover is out of the tab order', () => {
+  function ListRowNavigation() {
+    useReturnScrollRestoration();
+    const location = useLocation();
+    const navigate = useNavigate();
+    return location.pathname === '/library' ? (
+      <TitleCardContext
+        value={{
+          id: 'game',
+          name: 'A game',
+          releaseCount: 1,
+          system: {
+            key: 'snes',
+            name: 'Super Nintendo',
+            compactLabel: 'SNES',
+          },
+        }}
+      >
+        <TitleLink
+          to="/titles/game"
+          cardLinkRole="cover"
+          tabIndex={-1}
+          aria-hidden
+        >
+          Cover
+        </TitleLink>
+        <TitleLink to="/titles/game">A game</TitleLink>
+      </TitleCardContext>
+    ) : (
+      <button
+        type="button"
+        onClick={() => void navigate(-1)}
+      >
+        Browser back
+      </button>
+    );
+  }
+
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  render(<ListRowNavigation />, {
+    withAuth: false,
+    routerOptions: {
+      initialEntries: [
+        '/library',
+      ],
+    },
+  });
+  fireEvent.click(screen.getByText('Cover'));
+  fireEvent.click(screen.getByText('Browser back'));
+  act(() => vi.runOnlyPendingTimers());
+  expect(
+    screen.getByRole('link', {
+      name: 'A game',
+    }),
+  ).toHaveFocus();
+});

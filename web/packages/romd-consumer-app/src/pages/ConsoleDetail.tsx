@@ -8,6 +8,7 @@ import { TitleCardContext } from '../components/navigation/TitleCardTransition';
 import { DestinationNavigationName } from '../components/navigation/titleNavigation';
 import { StatusState } from '../components/status/StatusState';
 import { useCatalogSearch, usePlatformDetail } from '../hooks/useConsumerLibrary';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { ConsoleLogo, useAvailableArtwork } from './ConsoleArtwork';
 import { ConsoleCard } from './ConsoleCard';
 import classes from './Consoles.module.css';
@@ -63,6 +64,7 @@ export function ConsoleDetail() {
   const cardReturn = readConsoleCardReturn(location.state?.consoleCardReturn);
   const detail = usePlatformDetail(systemKey);
   const system = detail.data;
+  useDocumentTitle(system?.name);
   const games = useCatalogSearch(
     {
       systemKey: system?.key,
@@ -136,6 +138,8 @@ export function ConsoleDetail() {
             </Group>
             {titles.length > 0 && (
               <SimpleGrid
+                component="ul"
+                className="romd-plain-list"
                 cols={{
                   base: 2,
                   xs: 3,
@@ -203,6 +207,8 @@ export function ConsoleDetail() {
                 Also from this era
               </Title>
               <SimpleGrid
+                component="ul"
+                className="romd-plain-list"
                 cols={{
                   base: 1,
                   xs: 2,

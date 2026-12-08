@@ -136,6 +136,7 @@ describe('PosterCard', () => {
     const links = screen.getAllByRole('link');
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAttribute('href', '/titles/title-1');
+    expect(screen.getByRole('listitem')).toContainElement(links[0]);
     expect(
       within(links[0]).queryByRole('button', {
         name: 'Play Later for Chrono Trigger',

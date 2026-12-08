@@ -251,6 +251,36 @@ describe('Library', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('keeps search controls in a search landmark and announces the result count', () => {
+    render(<Library />, {
+      routerOptions: {
+        initialEntries: [
+          '/library?q=mario',
+        ],
+      },
+    });
+    // Testing Library's role table predates <search>, so find the landmark by its element.
+    const landmark = document.querySelector('search');
+    if (!landmark) throw new Error('Missing search landmark');
+    const search = within(landmark);
+    expect(
+      search.getByRole('searchbox', {
+        name: 'Search',
+      }),
+    ).toHaveAttribute('enterkeyhint', 'search');
+    expect(
+      search.getByRole('combobox', {
+        name: 'Sort',
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('1 game');
+  });
+
+  it('keeps the result status present but silent before anything is searched', () => {
+    render(<Library />);
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
   it('applies current Browse filters and ignores completeness on older links', () => {
     render(<Library />, {
       routerOptions: {
@@ -278,7 +308,7 @@ describe('Library', () => {
       }),
     ).toHaveValue('Rating');
     expect(
-      screen.getByRole('textbox', {
+      screen.getByRole('searchbox', {
         name: 'Search',
       }),
     ).toHaveValue('mario');
@@ -496,7 +526,7 @@ describe('Library', () => {
       }),
     );
     expect(
-      screen.getByRole('textbox', {
+      screen.getByRole('searchbox', {
         name: 'Search',
       }),
     ).toHaveFocus();

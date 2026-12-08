@@ -22,6 +22,7 @@ import { ArtworkImage } from '../components/library/ArtworkImage';
 import { TitleLink } from '../components/navigation/TitleLink';
 import { StatusState } from '../components/status/StatusState';
 import { useTitleDetail } from '../hooks/useConsumerLibrary';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import {
   useClearPlaySessions,
   useDeletePlaySession,
@@ -39,6 +40,7 @@ type PendingDeletion =
   | null;
 
 export function Activity() {
+  useDocumentTitle('Play history');
   const sessionsQuery = usePlaySessions();
   const deleteSession = useDeletePlaySession();
   const clearSessions = useClearPlaySessions();
@@ -280,7 +282,10 @@ function SessionRow({ session, onDelete }: { session: PlaySession; onDelete: () 
   const date = new Date(session.startedAt);
   return (
     <Table.Tr>
-      <Table.Td>
+      <Table.Th
+        scope="row"
+        fw="inherit"
+      >
         <Group
           wrap="nowrap"
           gap="md"
@@ -338,7 +343,7 @@ function SessionRow({ session, onDelete }: { session: PlaySession; onDelete: () 
             )}
           </Stack>
         </Group>
-      </Table.Td>
+      </Table.Th>
       <Table.Td>
         <Stack gap={3}>
           <Text

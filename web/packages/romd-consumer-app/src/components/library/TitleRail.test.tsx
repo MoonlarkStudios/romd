@@ -1,11 +1,11 @@
 import type { ConsumerTitleCard } from '@romd/consumer-api-client';
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../../test/utils/render';
 import { TitleRail } from './TitleRail';
 
 vi.mock('./PosterCard', () => ({
-  PosterCard: ({ title }: { title: ConsumerTitleCard }) => <div>{title.name}</div>,
+  PosterCard: ({ title }: { title: ConsumerTitleCard }) => <li>{title.name}</li>,
 }));
 const titles = Array.from(
   {
@@ -65,6 +65,15 @@ function setup() {
 }
 
 describe('TitleRail', () => {
+  it('presents its titles as a list', () => {
+    setup();
+    expect(
+      within(screen.getByRole('list'))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(titles.map((title) => title.name));
+  });
+
   it('tracks scroll edges and removes both controls when every card fits after resize', () => {
     const { rail, resize } = setup();
     expect(

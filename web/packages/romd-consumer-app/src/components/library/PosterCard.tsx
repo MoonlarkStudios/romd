@@ -35,7 +35,10 @@ export function PosterCard({
   const cardArtwork = useTitleCardArtwork();
 
   return (
-    <Box className="romd-poster">
+    <Box
+      component="li"
+      className="romd-poster"
+    >
       <Box
         component={TitleLink}
         to={`/titles/${title.id}`}

@@ -12,6 +12,7 @@ import {
   Text,
   TextInput,
   Title,
+  VisuallyHidden,
 } from '@mantine/core';
 import { useDebouncedCallback, useMediaQuery } from '@mantine/hooks';
 import {
@@ -34,6 +35,7 @@ import {
   useCatalogSearch,
   useCurrentLibrary,
 } from '../hooks/useConsumerLibrary';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useRefreshLibrary } from '../hooks/useLibraryRefresh';
 import { usePlayLaterMembership } from '../hooks/usePlayLater';
 import { ConsumerLibraryUnavailableError } from '../services/libraryErrors';
@@ -67,6 +69,7 @@ function withSearchQuery(params: URLSearchParams, value: string) {
 
 export function Library() {
   const [urlSearchParams, setSearchParams] = useSearchParams();
+  useDocumentTitle('Browse games');
   const location = useLocation();
   const urlQuery = urlSearchParams.get('q') ?? '';
   const searchTerm = urlQuery.trim();
@@ -265,15 +268,19 @@ export function Library() {
   );
   const showCount =
     selectionCount > 0 && !draftPending && !catalogQuery.isError && loadedResultCount > 0;
+  const resultCount = `${loadedResultCount} ${loadedResultCount === 1 ? 'game' : 'games'}${
+    catalogQuery.hasNextPage ? ' shown' : ''
+  }`;
   const resultSummary = (
     <>
       {showCount && (
+        // The visible count moves with the layout; the status region below announces it.
         <Text
           size="sm"
           c="dimmed"
+          aria-hidden
         >
-          {loadedResultCount} {loadedResultCount === 1 ? 'game' : 'games'}
-          {catalogQuery.hasNextPage ? ' shown' : ''}
+          {resultCount}
         </Text>
       )}
       {selectionCount > 1 && (
@@ -307,7 +314,10 @@ export function Library() {
           {compactToolbar ? viewSwitch : resultSummary}
         </Group>
 
-        <Stack gap="sm">
+        <Stack
+          component="search"
+          gap="sm"
+        >
           <Box
             className="romd-browse-toolbar"
             data-compact={compactToolbar || undefined}
@@ -316,6 +326,8 @@ export function Library() {
               size={controlSize}
               ref={searchInput}
               className="romd-browse-search"
+              type="search"
+              enterKeyHint="search"
               placeholder="Find games"
               aria-label="Search"
               leftSection={<IconSearch size={16} />}
@@ -398,6 +410,7 @@ export function Library() {
           {compactToolbar && (showCount || selectionCount > 1) && (
             <Group gap="sm">{resultSummary}</Group>
           )}
+          <VisuallyHidden role="status">{showCount ? resultCount : ''}</VisuallyHidden>
         </Stack>
       </Stack>
 
@@ -445,6 +458,8 @@ export function Library() {
         />
       ) : viewMode === 'grid' ? (
         <SimpleGrid
+          component="ul"
+          className="romd-plain-list"
           cols={{
             base: 2,
             xs: 3,
@@ -474,7 +489,11 @@ export function Library() {
           ))}
         </SimpleGrid>
       ) : (
-        <Stack gap="sm">
+        <Stack
+          component="ul"
+          className="romd-plain-list"
+          gap="sm"
+        >
           {titles.map((title) => (
             <TitleCardContext
               key={title.id}

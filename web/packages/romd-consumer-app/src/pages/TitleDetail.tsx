@@ -29,6 +29,7 @@ import { type ReturnContext, readReturnContext } from '../components/navigation/
 import { StatusState } from '../components/status/StatusState';
 import { useBrowserPlaybackCapability } from '../hooks/useBrowserPlaybackCapability';
 import { useTitleDetail } from '../hooks/useConsumerLibrary';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { usePlayLaterMembership } from '../hooks/usePlayLater';
 import {
   type BrowserPlaybackPreflight,
@@ -52,6 +53,7 @@ const releaseDateFormat = new Intl.DateTimeFormat(undefined, {
 export function TitleDetail() {
   const { titleId } = useParams();
   const titleQuery = useTitleDetail(titleId);
+  useDocumentTitle(titleQuery.data?.name);
   const capability = useBrowserPlaybackCapability();
   const location = useLocation();
   const returnTo = readReturnContext(location.state);
@@ -251,8 +253,15 @@ export function TitleDetail() {
                   />
                 </div>
               )}
-              <Text className={classes.description}>
-                {title.description ?? 'A description has not been added yet.'}
+              <Text
+                component="div"
+                className={classes.description}
+              >
+                {descriptionParagraphs(
+                  title.description ?? 'A description has not been added yet.',
+                ).map(({ key, text }) => (
+                  <p key={key}>{text}</p>
+                ))}
               </Text>
             </div>
             {(title.developer || title.publisher || title.releaseDate) && (
@@ -644,4 +653,21 @@ function HeroActions({
       )}
     </Stack>
   );
+}
+
+/** Blank lines separate paragraphs; a single line break stays inside its paragraph. */
+function descriptionParagraphs(description: string) {
+  const occurrences = new Map<string, number>();
+  return description
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean)
+    .map((text) => {
+      const occurrence = (occurrences.get(text) ?? 0) + 1;
+      occurrences.set(text, occurrence);
+      return {
+        key: `${occurrence}:${text}`,
+        text,
+      };
+    });
 }

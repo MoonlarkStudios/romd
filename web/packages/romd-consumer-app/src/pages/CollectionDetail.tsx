@@ -5,10 +5,12 @@ import { PosterCard } from '../components/library/PosterCard';
 import { DestinationNavigationName } from '../components/navigation/titleNavigation';
 import { StatusState } from '../components/status/StatusState';
 import { useCollectionDetail, useCollectionTitles } from '../hooks/useConsumerLibrary';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 export function CollectionDetail() {
   const { collectionId } = useParams();
   const collectionQuery = useCollectionDetail(collectionId);
+  useDocumentTitle(collectionQuery.data?.name);
   const titlesQuery = useCollectionTitles(collectionId, {
     limit: 24,
   });
@@ -78,6 +80,8 @@ export function CollectionDetail() {
           />
         ) : (
           <SimpleGrid
+            component="ul"
+            className="romd-plain-list"
             cols={{
               base: 2,
               xs: 3,

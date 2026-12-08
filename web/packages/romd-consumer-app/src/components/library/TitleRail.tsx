@@ -21,7 +21,7 @@ interface TitleRailProps {
 }
 
 export function TitleRail({ title, subtitle, seeAllTo, seeAllLabel, titles }: TitleRailProps) {
-  const railRef = useRef<HTMLDivElement | null>(null);
+  const railRef = useRef<HTMLUListElement | null>(null);
 
   const railId = useId();
   const [edges, setEdges] = useState({
@@ -145,12 +145,13 @@ export function TitleRail({ title, subtitle, seeAllTo, seeAllLabel, titles }: Ti
           onClick={() => scroll(-1)}
         />
         <Box
+          component="ul"
           id={railId}
           data-left={edges.left || undefined}
           data-right={edges.right || undefined}
           ref={railRef}
           data-navigation-rail={seeAllTo ?? title}
-          className="romd-rail"
+          className="romd-rail romd-plain-list"
         >
           {titles.map((railTitle) => (
             <TitleCardContext

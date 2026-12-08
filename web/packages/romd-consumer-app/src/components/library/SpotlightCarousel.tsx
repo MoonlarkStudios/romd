@@ -32,16 +32,13 @@ export function SpotlightCarousel({ titles }: { titles: ConsumerTitleCard[] }) {
   });
   const multiple = titles.length > 1;
   return (
-    <Box
-      component="section"
-      className="romd-spotlight-carousel"
-      aria-label="Featured games"
-      aria-roledescription="carousel"
-      style={{
-        '--romd-spotlight-start-index': initialSlide,
-      }}
-    >
+    <Box className="romd-spotlight-carousel">
+      {/* Mantine's root is the carousel region; naming it makes it the one landmark for this block. */}
       <Carousel
+        aria-label="Featured games"
+        style={{
+          '--romd-spotlight-start-index': initialSlide,
+        }}
         initialSlide={initialSlide}
         getEmblaApi={setEmbla}
         onSlideChange={(index) => {

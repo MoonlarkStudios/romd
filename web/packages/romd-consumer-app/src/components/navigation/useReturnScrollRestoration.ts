@@ -62,6 +62,12 @@ export function useReturnScrollRestoration() {
     if (!scroll && changedPage && (isConsolePage || location.pathname.startsWith('/titles/'))) {
       window.scrollTo(0, 0);
     }
+    // A new page starts reading from its content; a return puts focus back on the card that left.
+    if (changedPage && navigationType === 'PUSH' && !titleCard && !consoleCard) {
+      document.querySelector<HTMLElement>('main')?.focus({
+        preventScroll: true,
+      });
+    }
     const rememberConsolePosition = () => {
       positions.set(location.key, window.scrollY);
     };
@@ -129,7 +135,7 @@ export function useReturnScrollRestoration() {
       if (!focusRestored && titleCard) {
         const links = Array.from(
           document.querySelectorAll<HTMLAnchorElement>('a[data-title-card-link]'),
-        ).filter((link) => link.dataset.titleCardLink === titleCard.titleId);
+        ).filter((link) => link.dataset.titleCardLink === titleCard.titleId && link.tabIndex >= 0);
         const originatingLinks = links.filter((link) => titleRailKey(link) === titleCard.railKey);
         const link =
           originatingLinks.find((item) => item.dataset.titleCardLinkRole === titleCard.linkRole) ??

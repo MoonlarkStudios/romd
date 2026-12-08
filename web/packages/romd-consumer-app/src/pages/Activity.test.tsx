@@ -80,6 +80,9 @@ it('shows game identity and honest duration labels instead of raw IDs', () => {
       name: 'Super Mario Kart',
     }),
   ).toHaveAttribute('href', '/titles/title-1');
+  expect(screen.getByRole('rowheader')).toHaveAccessibleName(
+    'Super Mario Kart Super Nintendo Entertainment System',
+  );
   expect(screen.getByText('Super Nintendo Entertainment System')).toBeInTheDocument();
   expect(screen.getByText('Browser')).toBeInTheDocument();
   expect(screen.getByText('Not recorded')).toBeInTheDocument();

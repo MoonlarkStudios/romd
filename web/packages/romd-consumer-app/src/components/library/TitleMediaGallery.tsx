@@ -1,11 +1,12 @@
 import { ActionIcon, Group, Modal, Stack, Text, Title } from '@mantine/core';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { GalleryImage } from '../../utils/titleGallery';
 import classes from './TitleMediaGallery.module.css';
 
 export function TitleMediaGallery({ name, images }: { name: string; images: GalleryImage[] }) {
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
+  const headingIdPrefix = useId();
   const index = images.findIndex((image) => image.url === selectedUrl);
   const selected = images[index];
   const canStep = images.length > 1;
@@ -25,13 +26,15 @@ export function TitleMediaGallery({ name, images }: { name: string; images: Gall
         const items = images.filter((image) => image.group === group);
         if (!items.length) return null;
         const screenshots = group === 'Screenshots';
+        const headingId = `${headingIdPrefix}-${group.toLowerCase()}`;
         return (
           <section
             key={group}
-            aria-label={group}
+            aria-labelledby={headingId}
           >
             <Title
               order={2}
+              id={headingId}
               className="romd-section-heading"
               mb="md"
             >

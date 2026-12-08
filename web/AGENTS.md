@@ -130,7 +130,10 @@ shared pieces; use them instead of inventing per-page variants:
 - `components/library/ArtworkFallback`: the one no-artwork treatment (hash
   gradient + monogram) for every title/shelf image fallback.
 - `components/library/PosterCard` (grid) and `TitleListRow` (list) are the
-  title-card family; the old `TitleCard` was removed.
+  title-card family; the old `TitleCard` was removed. They and `ConsoleCard`
+  render `<li>`: place them in a `ul` with the `romd-plain-list` class.
+- `hooks/useDocumentTitle`: every routed page names the browser tab with its
+  `h1` text; `AppLayout` moves focus to `<main>` on forward navigation.
 - `hooks/useHistoryBack`: back navigation that preserves browsing context,
   with a deep-link fallback route.
 - `styles/app.css` holds consumer-only composition (grain, rails, poster

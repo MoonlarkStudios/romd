@@ -100,11 +100,12 @@ describe('SpotlightCarousel', () => {
         name: 'Home',
       }),
     );
-    expect(
-      screen.getByRole('region', {
-        name: 'Featured games',
-      }),
-    ).toHaveStyle(`--romd-spotlight-start-index: ${index}`);
+    const carousel = screen.getByRole('region', {
+      name: 'Featured games',
+    });
+    expect(carousel).toHaveStyle(`--romd-spotlight-start-index: ${index}`);
+    expect(carousel).toHaveAttribute('aria-roledescription', 'carousel');
+    expect(document.querySelectorAll('[aria-roledescription="carousel"]')).toHaveLength(1);
     expect(
       screen.getByRole('button', {
         name: 'Show EarthBound',
