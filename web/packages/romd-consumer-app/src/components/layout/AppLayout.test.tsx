@@ -112,6 +112,25 @@ describe('AppLayout search', () => {
     }
   });
 
+  it('colors phone menu links as text instead of browser links', () => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    render(<AppLayout />, {
+      withAuth: false,
+    });
+    const phoneMenu = screen
+      .getAllByRole('navigation', {
+        name: 'Main',
+        hidden: true,
+      })
+      .find((navigation) => !navigation.closest('header'));
+    if (!phoneMenu) throw new Error('Missing phone menu');
+    for (const link of within(phoneMenu).getAllByRole('link', {
+      hidden: true,
+    })) {
+      expect(link.style.color).not.toBe('');
+    }
+  });
+
   it('skips to the main content and starts each new page there', async () => {
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     render(<AppLayout />, {

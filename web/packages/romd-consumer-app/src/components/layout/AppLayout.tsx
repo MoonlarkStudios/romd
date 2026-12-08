@@ -361,7 +361,7 @@ export function AppLayout() {
                 }
                 fw={600}
                 p="sm"
-                c={isNavActive(item.path, location.pathname, location.state) ? 'mint.4' : undefined}
+                c={isNavActive(item.path, location.pathname, location.state) ? 'mint.4' : 'inherit'}
                 style={{
                   borderRadius: 'var(--mantine-radius-sm)',
                   textDecoration: 'none',
