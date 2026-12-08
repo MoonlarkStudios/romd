@@ -18,17 +18,9 @@ interface TitleRailProps {
   seeAllTo?: string;
   seeAllLabel?: string;
   titles: RailTitle[];
-  showPlayAction?: boolean;
 }
 
-export function TitleRail({
-  title,
-  subtitle,
-  seeAllTo,
-  seeAllLabel,
-  titles,
-  showPlayAction = true,
-}: TitleRailProps) {
+export function TitleRail({ title, subtitle, seeAllTo, seeAllLabel, titles }: TitleRailProps) {
   const railRef = useRef<HTMLDivElement | null>(null);
 
   const railId = useId();
@@ -167,8 +159,7 @@ export function TitleRail({
             >
               <PosterCard
                 title={railTitle}
-                variant="shelf"
-                showPlayAction={showPlayAction}
+                caption="reveal"
               />
             </TitleCardContext>
           ))}

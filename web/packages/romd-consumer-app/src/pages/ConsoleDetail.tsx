@@ -149,7 +149,11 @@ export function ConsoleDetail() {
                     key={title.id}
                     value={title}
                   >
-                    <PosterCard title={title} />
+                    <PosterCard
+                      title={title}
+                      caption="below"
+                      showSystem={false}
+                    />
                   </TitleCardContext>
                 ))}
               </SimpleGrid>

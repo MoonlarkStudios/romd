@@ -1,17 +1,9 @@
 import { readFileSync } from 'node:fs';
 import type { ConsumerTitleCard } from '@romd/consumer-api-client';
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { render } from '../../test/utils/render';
 import { PosterCard } from './PosterCard';
-
-vi.mock('../../hooks/useBrowserPlaybackCapability', () => ({
-  useBrowserPlaybackAvailability: vi.fn(() => ({
-    available: true,
-    reason: null,
-    loading: false,
-  })),
-}));
 
 describe('PosterCard', () => {
   it('renders server-resolved contained artwork instead of the compatibility cover URL', () => {
@@ -32,9 +24,15 @@ describe('PosterCard', () => {
         variants: [],
       },
     ];
-    const { container } = render(<PosterCard title={title} />, {
-      withAuth: false,
-    });
+    const { container } = render(
+      <PosterCard
+        title={title}
+        caption="below"
+      />,
+      {
+        withAuth: false,
+      },
+    );
     expect(container.querySelector('img')).toHaveAttribute(
       'src',
       `${window.location.origin}/media/selected`,
@@ -46,9 +44,9 @@ describe('PosterCard', () => {
   });
 
   it.each([
-    'shelf',
-    'browse',
-  ] as const)('fits the full %s cover and labels failed artwork', async (variant) => {
+    'reveal',
+    'below',
+  ] as const)('fits the full cover to the bottom of a %s card and labels failed artwork', async (caption) => {
     const title = createTitle();
     title.artwork = [
       {
@@ -68,11 +66,11 @@ describe('PosterCard', () => {
       },
     ];
     render(
-      <div className={variant === 'shelf' ? 'romd-rail' : 'romd-browse-grid'}>
+      <div>
         <style>{readFileSync(`${import.meta.dirname}/../../styles/app.css`, 'utf8')}</style>
         <PosterCard
           title={title}
-          variant={variant}
+          caption={caption}
         />
       </div>,
       {
@@ -88,15 +86,13 @@ describe('PosterCard', () => {
     const monogram = card.getByText('CT');
     expect(cover).toHaveStyle({
       objectFit: 'contain',
-      objectPosition: variant === 'browse' ? 'center bottom' : 'center',
+      objectPosition: 'center bottom',
     });
+    expect(monogram).not.toBeVisible();
     await act(async () => fireEvent.load(cover));
     expect(monogram).not.toBeVisible();
-    if (variant === 'browse') {
+    if (caption === 'below') {
       expect(card.getByText(title.name)).toBeVisible();
-      expect(card.getByText(title.name)).toHaveStyle({
-        minBlockSize: '2lh',
-      });
       expect(card.getByText('SNES')).toBeVisible();
     } else {
       expect(card.getByText(title.name)).not.toBeVisible();
@@ -106,50 +102,50 @@ describe('PosterCard', () => {
     expect(card.getByText(title.name)).toBeVisible();
   });
 
-  it('renders a detail link and a play link as siblings, not nested anchors', () => {
-    render(<PosterCard title={createTitle()} />, {
-      withAuth: false,
-    });
-
-    const detailLinks = screen.getAllByRole('link', {
-      name: 'Chrono Trigger',
-    });
-    expect(detailLinks.length).toBeGreaterThanOrEqual(1);
-    expect(detailLinks.every((link) => link.getAttribute('href') === '/titles/title-1')).toBe(true);
-
-    const playLink = screen.getByRole('link', {
-      name: 'Play Chrono Trigger',
-    });
-    expect(playLink).toHaveAttribute('href', '/titles/title-1/releases/release-1/play');
-
-    // The play link must not be a descendant of any detail link (nested <a> is invalid).
-    for (const detailLink of detailLinks) {
-      expect(
-        within(detailLink).queryByRole('link', {
-          name: 'Play Chrono Trigger',
-        }),
-      ).toBeNull();
-    }
-  });
-
-  it('omits the play link when no default Release is available', () => {
+  it('leaves the system out of the caption where every title shares one', () => {
     render(
       <PosterCard
-        title={{
-          ...createTitle(),
-          defaultReleaseId: null,
-        }}
+        title={createTitle()}
+        caption="below"
+        showSystem={false}
+      />,
+      {
+        withAuth: false,
+      },
+    );
+    const card = screen.getByRole('link', {
+      name: 'Chrono Trigger',
+    });
+    expect(within(card).getByText('Chrono Trigger')).toBeVisible();
+    expect(within(card).queryByText('SNES')).not.toBeInTheDocument();
+    expect(card).not.toHaveAccessibleDescription();
+  });
+
+  it('keeps the cover to one title link and the Play Later action outside it', () => {
+    render(
+      <PosterCard
+        title={createTitle()}
+        caption="below"
+        playLaterAction={<button type="button">Play Later for Chrono Trigger</button>}
       />,
       {
         withAuth: false,
       },
     );
 
+    const links = screen.getAllByRole('link');
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute('href', '/titles/title-1');
     expect(
-      screen.queryByRole('link', {
-        name: 'Play Chrono Trigger',
+      within(links[0]).queryByRole('button', {
+        name: 'Play Later for Chrono Trigger',
       }),
     ).toBeNull();
+    expect(
+      screen.getByRole('button', {
+        name: 'Play Later for Chrono Trigger',
+      }),
+    ).toBeInTheDocument();
   });
 });
 

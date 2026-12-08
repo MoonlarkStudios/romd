@@ -90,6 +90,7 @@ export function CollectionDetail() {
               <PosterCard
                 key={title.id}
                 title={title}
+                caption="below"
               />
             ))}
           </SimpleGrid>

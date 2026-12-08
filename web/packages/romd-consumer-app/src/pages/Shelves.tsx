@@ -95,7 +95,6 @@ export function Shelves() {
 
       {!playLaterQuery.isError && playLaterTitles.length > 0 && (
         <TitleRail
-          showPlayAction={false}
           title="Play Later"
           seeAllTo="/play-later"
           seeAllLabel="See all"
@@ -105,7 +104,6 @@ export function Shelves() {
 
       {(recentlyPlayedQuery.data?.length ?? 0) > 0 && (
         <TitleRail
-          showPlayAction={false}
           title="Recently Played"
           seeAllTo="/activity"
           titles={recentlyPlayedQuery.data ?? []}
@@ -135,7 +133,6 @@ export function Shelves() {
       )}
       {exploreTitles.length > 0 && (
         <TitleRail
-          showPlayAction={false}
           title="Explore your games"
           seeAllTo="/library"
           titles={exploreTitles}
@@ -152,7 +149,6 @@ export function Shelves() {
 
       {distinctTopRated.length > 0 && (
         <TitleRail
-          showPlayAction={false}
           title="Top Rated"
           seeAllTo="/library?sortBy=rating"
           titles={distinctTopRated}
@@ -198,7 +194,6 @@ function CollectionTitleRail({ collection }: CollectionTitleRailProps) {
 
   return (
     <TitleRail
-      showPlayAction={false}
       title={collection.name}
       subtitle={collection.description ?? null}
       seeAllTo={`/collections/${collection.id}`}

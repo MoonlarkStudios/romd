@@ -176,6 +176,8 @@ export function ArtworkImage({
   const ready = url !== null && loaded?.requestKey === requestKey && loaded?.url === url;
   const showImage = url !== null && (ready || showImmediately);
   const missingArtwork = !source || (directFailed && !ready);
+  // A full cover loading behind a missing-artwork monogram reads as broken art, so it waits on a plain surface.
+  const fullImagePending = fullImagePosition !== undefined && !missingArtwork && !showImage;
   useEffect(() => {
     const target = image.current;
     if (!showImmediately || role === 'Backdrop' || !url || !target) return;
@@ -221,6 +223,7 @@ export function ArtworkImage({
         width: '100%',
         aspectRatio: artworkAspectRatios[role],
         overflow: 'hidden',
+        backgroundColor: fullImagePending ? 'var(--romd-portal-surface)' : undefined,
         ...style,
       }}
     >
@@ -229,7 +232,10 @@ export function ArtworkImage({
           style={{
             position: role === 'Logo' ? 'relative' : 'absolute',
             minHeight: role === 'Logo' ? 'inherit' : undefined,
-            visibility: (role === 'Logo' || fullImagePosition) && showImage ? 'hidden' : undefined,
+            visibility:
+              ((role === 'Logo' || fullImagePosition) && showImage) || fullImagePending
+                ? 'hidden'
+                : undefined,
             inset: 0,
             display: 'grid',
             placeItems:

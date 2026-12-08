@@ -3,10 +3,6 @@
    come from @romd/foundation/tokens.css; this file owns consumer-only
    composition. */
 
-.romd-rail, .romd-browse-grid {
-  --romd-poster-aspect: 2 / 3;
-}
-
 /* Horizontal collection rail — hide the scrollbar, keep momentum scrolling. */
 .romd-rail {
   display: flex;
@@ -76,35 +72,18 @@
   --romd-poster-radius: calc(var(--mantine-radius-md) + 4px);
   border-radius: var(--romd-poster-radius);
   transition: transform var(--romd-duration-screen) var(--romd-ease-standard);
-  outline: 1px solid var(--romd-border-subtle);
-  box-shadow: 0 20px 24px -8px color-mix(in srgb, var(--romd-surface-deepest) 80%, transparent);
 }
 .romd-poster > a:first-child {
   position: relative;
-  overflow: hidden;
   border-radius: inherit;
 }
 .romd-poster > a:first-child:focus-visible {
   outline: none; /* The enclosing frame supplies the visible focus indicator. */
 }
-.romd-poster-fallback-name {
-  position: absolute;
-  inset-inline: var(--mantine-spacing-md);
-  bottom: var(--mantine-spacing-md);
-  z-index: 1;
-  color: var(--romd-text-strong);
-  overflow-wrap: anywhere;
-}
 .romd-poster-caption {
-  margin: var(--mantine-spacing-xs);
+  margin-block-start: var(--mantine-spacing-xs);
 }
-:is(.romd-rail, .romd-browse-grid) .romd-poster {
-  outline: none;
-  box-shadow: none;
-}
-:is(.romd-rail, .romd-browse-grid) .romd-game-poster-shade { display: none; }
-.romd-browse-grid .romd-poster > a:first-child { overflow: visible; }
-.romd-browse-grid .romd-card-title { min-block-size: 2lh; }
+.romd-shelf-cover { overflow: hidden; }
 .romd-shelf-cover > * { grid-area: 1 / 1; }
 .romd-shelf-cover .romd-game-poster-surface { width: 100%; align-self: start; }
 .romd-shelf-name {
@@ -179,10 +158,6 @@
   .romd-poster:hover {
     transform: translateY(-3px);
   }
-  .romd-poster:hover .romd-poster-play {
-    opacity: 1;
-    transform: scale(1);
-  }
   .romd-poster-play-later .romd-play-later-icon {
     transition: opacity var(--romd-duration-focus) var(--romd-ease-standard);
   }
@@ -192,22 +167,6 @@
     pointer-events: none;
   }
 }
-.romd-poster .romd-poster-play {
-  opacity: 0;
-  transform: scale(0.7);
-  transition:
-    opacity var(--romd-duration-focus) var(--romd-ease-standard),
-    transform var(--romd-duration-enter) var(--romd-ease-emphasized);
-}
-.romd-poster:has(:focus-visible) .romd-poster-play {
-  opacity: 1;
-  transform: scale(1);
-}
-.romd-poster .romd-poster-play:focus-visible {
-  outline: 2px solid var(--romd-text-strong);
-  outline-offset: 3px;
-}
-
 /* Rail edge fade arrows. */
 .romd-rail-wrap {
   --romd-rail-inset: var(--mantine-spacing-xs);
@@ -233,7 +192,6 @@
 @media (prefers-reduced-motion: reduce) {
   .romd-artwork-image,
   .romd-poster,
-  .romd-poster .romd-poster-play,
   .romd-poster-play-later .romd-play-later-icon,
   .romd-rail-arrow,
   .romd-version-row {
@@ -253,9 +211,6 @@
 
 .romd-primary-nav { position: relative; }
 .romd-primary-nav[aria-current='page']::after { content: ''; position: absolute; bottom: 0; left: var(--mantine-spacing-sm); right: var(--mantine-spacing-sm); height: 2px; background: var(--romd-accent); }
-@media (hover: none), (any-pointer: coarse) {
-  .romd-poster .romd-poster-play { opacity: 1; transform: scale(.85); }
-}
 @media (max-width: 48em) {
   .romd-rail > * { flex-basis: 150px; }
 }
@@ -263,7 +218,6 @@
 
 /* Consumer composition uses the shared palette and type ramp with a quieter hierarchy. */
 body.romd-consumer {
-  --romd-poster-aspect: 3 / 4;
   --romd-bg: var(--romd-portal-bg);
   --romd-backdrop: none;
   --romd-page-gap: clamp(24px, 3vw, 40px);

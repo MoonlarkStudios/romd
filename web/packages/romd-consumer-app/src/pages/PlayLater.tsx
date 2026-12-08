@@ -215,8 +215,7 @@ export function PlayLater() {
             <PosterCard
               key={title.id}
               title={title}
-              showPlayAction={false}
-              showTitle
+              caption="below"
               playLaterAction={
                 <PlayLaterButton
                   title={title}
