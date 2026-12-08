@@ -3,10 +3,22 @@
 .tabList { position: sticky; top: var(--app-shell-header-height, 0px); z-index: 2; background: var(--romd-bg); gap: var(--mantine-spacing-lg); flex-wrap: nowrap; overflow-x: auto; }
 .tabList button { padding-block: var(--mantine-spacing-lg); white-space: nowrap; font: inherit; }
 .panel { padding-block: var(--mantine-spacing-xl); min-height: 300px; }
-.details { display: grid; align-items: start; grid-template-columns: 1.1fr 1fr; gap: clamp(32px, 5vw, 80px); }
+.details { display: flex; align-items: flex-start; gap: clamp(32px, 4vw, 64px); }
 .summary { display: flex; align-items: flex-start; gap: var(--mantine-spacing-xl); min-width: 0; }
 .detailsPoster { flex: 0 0 clamp(120px, 10vw, 160px); overflow: hidden; border-radius: var(--mantine-radius-sm); }
-.description { min-width: 0; overflow-wrap: anywhere; white-space: pre-line; line-height: 1.8; }
+.description { max-width: 64ch; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; line-height: 1.8; }
+.credits {
+  display: grid;
+  flex: 0 0 auto;
+  max-width: 32%;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--mantine-spacing-xs) var(--mantine-spacing-lg);
+  margin: 0;
+  font-size: var(--mantine-font-size-sm);
+}
+.credits dt { color: var(--romd-text-muted); }
+.credits dd { margin: 0; overflow-wrap: anywhere; }
 .releaseRow { display: flex; align-items: center; gap: var(--mantine-spacing-md); font-size: var(--mantine-font-size-sm); }
 .releaseIdentity { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--mantine-spacing-xs); overflow-wrap: anywhere; }
 .releaseIdentity > svg { color: var(--mantine-color-mint-4); }
@@ -17,9 +29,12 @@
 .media:focus-visible { outline: 2px solid var(--mantine-color-mint-5); outline-offset: 4px; }
 .media { border: 0; padding: 0; background: var(--romd-panel); cursor: pointer; border-radius: var(--mantine-radius-sm); overflow: hidden; }
 .media img { width: 100%; height: 100%; object-fit: contain; }
+@media (max-width: 62em) {
+  .details { flex-direction: column; gap: var(--mantine-spacing-xl); }
+  .credits { max-width: 100%; }
+}
 @media (max-width: 48em) {
   .page { margin-inline: calc(-1 * var(--mantine-spacing-md)); }
-  .details { grid-template-columns: 1fr; }
   .summary { flex-direction: column; }
   .detailsPoster { display: none; }
   .tabs { padding-inline: var(--mantine-spacing-lg); }

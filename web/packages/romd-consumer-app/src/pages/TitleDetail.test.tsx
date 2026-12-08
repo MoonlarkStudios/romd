@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Outlet, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useBrowserPlaybackCapability } from '../hooks/useBrowserPlaybackCapability';
@@ -167,6 +167,36 @@ describe('TitleDetail', () => {
         name: titleReturn.label,
       }),
     ).toHaveAttribute('href', titleReturn.href);
+  });
+
+  it('groups credits and a calendar date with the description', () => {
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: createTitle(),
+      isLoading: false,
+      isError: false,
+    } as ReturnType<typeof useTitleDetail>);
+    render(<TitleDetail />);
+    const details = within(
+      screen.getByRole('tabpanel', {
+        name: 'Details',
+      }),
+    );
+    expect(details.getByText('Explore planet Zebes.')).toBeVisible();
+    expect(details.getAllByRole('term').map((term) => term.textContent)).toEqual([
+      'Developer',
+      'Publisher',
+      'Released',
+    ]);
+    expect(details.getByText('Nintendo R&D1')).toBeVisible();
+    expect(details.getByText('Nintendo')).toBeVisible();
+    const date = details.getByRole('time');
+    expect(date).toHaveAttribute('datetime', '1994-03-19');
+    expect(date).toHaveTextContent(
+      new Intl.DateTimeFormat(undefined, {
+        dateStyle: 'long',
+        timeZone: 'UTC',
+      }).format(Date.UTC(1994, 2, 19)),
+    );
   });
 
   it('renders a playable default Release with Play and Download actions', async () => {

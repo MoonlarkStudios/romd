@@ -1,9 +1,4 @@
-import {
-  GameDetailHero,
-  GameMetadata,
-  type GameMetadataProps,
-  PlatformMark,
-} from '@romd/consumer-ui';
+import { GameDetailHero, GameMetadata, type GameMetadataProps } from '@romd/consumer-ui';
 import { consumerServerOrigin } from '../api/server';
 import '@romd/consumer-ui/styles.css';
 import {
@@ -59,6 +54,11 @@ import { artworkDeliveryUrl, selectArtwork, titleLogoWidth } from '../utils/artw
 import { formatBytes } from '../utils/format';
 import { releaseVersionCaption, releaseVersionName } from '../utils/library';
 import classes from './TitleDetail.module.css';
+
+const releaseDateFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'long',
+  timeZone: 'UTC',
+});
 
 export function TitleDetail() {
   const { titleId } = useParams();
@@ -274,56 +274,32 @@ export function TitleDetail() {
                 {title.description ?? 'A description has not been added yet.'}
               </Text>
             </div>
-            <SimpleGrid
-              cols={{
-                base: 2,
-                sm: 3,
-              }}
-              spacing="xl"
-            >
-              {[
-                [
-                  'Developer',
-                  title.developer,
-                ],
-                [
-                  'Publisher',
-                  title.publisher,
-                ],
-                [
-                  'Released',
-                  title.releaseDate,
-                ],
-                [
-                  'Genre',
-                  title.genre,
-                ],
-                [
-                  'Players',
-                  title.players?.toString(),
-                ],
-              ].flatMap(([label, value]) =>
-                label && value
-                  ? [
-                      <InfoCell
-                        key={label}
-                        label={label}
-                        value={value}
-                      />,
-                    ]
-                  : [],
-              )}
-              <Stack gap={2}>
-                <Text className="romd-eyebrow">Platform</Text>
-                <Text
-                  component="div"
-                  size="sm"
-                  fw={600}
-                >
-                  <PlatformMark system={title.system} />
-                </Text>
-              </Stack>
-            </SimpleGrid>
+            {(title.developer || title.publisher || title.releaseDate) && (
+              <dl className={classes.credits}>
+                {title.developer && (
+                  <>
+                    <dt>Developer</dt>
+                    <dd>{title.developer}</dd>
+                  </>
+                )}
+                {title.publisher && (
+                  <>
+                    <dt>Publisher</dt>
+                    <dd>{title.publisher}</dd>
+                  </>
+                )}
+                {title.releaseDate && (
+                  <>
+                    <dt>Released</dt>
+                    <dd>
+                      <time dateTime={title.releaseDate}>
+                        {releaseDateFormat.format(new Date(title.releaseDate))}
+                      </time>
+                    </dd>
+                  </>
+                )}
+              </dl>
+            )}
           </div>
         </Tabs.Panel>
         <Tabs.Panel
@@ -727,30 +703,6 @@ function HeroActions({
           {playback.reason}
         </Text>
       )}
-    </Stack>
-  );
-}
-
-interface InfoCellProps {
-  label: string;
-  value: string;
-  mono?: boolean;
-}
-
-function InfoCell({ label, value, mono }: InfoCellProps) {
-  return (
-    <Stack gap={2}>
-      <Text className="romd-eyebrow">{label}</Text>
-      <Text
-        fz={mono ? 12 : 'sm'}
-        fw={600}
-        ff={mono ? 'monospace' : undefined}
-        style={{
-          wordBreak: 'break-word',
-        }}
-      >
-        {value}
-      </Text>
     </Stack>
   );
 }
