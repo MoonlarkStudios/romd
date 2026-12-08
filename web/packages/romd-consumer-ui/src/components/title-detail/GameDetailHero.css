@@ -1,35 +1,40 @@
 .romd-detail-backdrop > img { width: 100%; height: 100%; object-fit: cover; }
 /* Keep room for the details panel on wide, short screens. Min-height lets
    long titles and enlarged text expand the hero without clipping content.
-   Device previews set --romd-viewport-height; the consumer app uses the real viewport. */
+   Device previews set --romd-viewport-height; the consumer app uses the real viewport.
+   The back action sits in the first row, so the identity can never run under it. */
 .romd-detail-hero {
   --detail-hero-height: clamp(380px, min(26cqw, calc(var(--romd-viewport-height, 100svh) * .48)), 480px);
+  --detail-inline: clamp(32px, 5cqw, 80px);
   position: relative;
   isolation: isolate;
   min-height: var(--detail-hero-height);
-  display: flex;
+  display: grid;
+  grid-template-rows: auto 1fr;
   align-items: center;
-  padding: 72px clamp(32px, 5cqw, 80px) var(--mantine-spacing-xl);
+  padding: var(--mantine-spacing-lg) var(--detail-inline) var(--mantine-spacing-xl);
   background: var(--romd-brand-gradient);
 }
 .romd-detail-backdrop { position: absolute; inset: 0; z-index: -2; overflow: hidden; }
 .romd-detail-shade { position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, var(--romd-bg), color-mix(in srgb, var(--romd-bg) 72%, transparent) 35%, transparent 85%), linear-gradient(0deg, var(--romd-bg), transparent 75%); }
-.romd-detail-back { position: absolute; top: var(--mantine-spacing-lg); left: clamp(16px, 4cqw, 64px); }
+.romd-detail-back { display: flex; justify-self: start; margin-block-end: var(--mantine-spacing-lg); }
 .romd-detail-back .mantine-Button-root {
   min-height: 44px;
   background-color: color-mix(in srgb, var(--romd-surface-deepest) 84%, transparent);
   color: var(--romd-text-strong);
 }
 .romd-detail-back .mantine-Button-root:is(:hover, :focus-visible) { background-color: var(--romd-surface-deepest); }
-.romd-detail-identity { display: flex; gap: clamp(24px, 4cqw, 64px); align-items: center; width: 100%; }
+.romd-detail-identity { grid-row: 2; display: flex; gap: clamp(24px, 4cqw, 64px); align-items: center; width: 100%; }
 .romd-detail-copy { width: min(620px, 55%); min-width: 0; }
 .romd-detail-hero:not([data-has-backdrop]) .romd-detail-copy { width: min(680px, 70%); }
 .romd-detail-poster { width: clamp(120px, 19cqw, 230px); flex: none; }
 .romd-detail-hero[data-has-backdrop] .romd-detail-poster { display: none; }
 .romd-detail-logo { display: block; width: min(100%, 380px); height: clamp(120px, 15cqw, 200px); object-fit: contain; object-position: left center; }
 
+/* Phone content is offset from the top to sit over the backdrop band, so the back action stays overlaid there. */
 @container romd-detail (max-width: 48em) {
-  .romd-detail-hero { min-height: 0; padding: 80px var(--mantine-spacing-lg) var(--mantine-spacing-xl); }
+  .romd-detail-hero { --detail-inline: var(--mantine-spacing-lg); display: flex; min-height: 0; padding: 80px var(--detail-inline) var(--mantine-spacing-xl); }
+  .romd-detail-back { position: absolute; top: var(--mantine-spacing-lg); left: var(--detail-inline); }
   .romd-detail-hero[data-has-backdrop] { --detail-backdrop-height: 17rem; background: var(--romd-bg); }
   .romd-detail-hero[data-has-backdrop]:has(.romd-detail-logo) { padding-top: clamp(8.5rem, 34cqw, 10rem); }
   .romd-detail-hero[data-has-backdrop]:not(:has(.romd-detail-poster, .romd-detail-logo)) { padding-top: 230px; }
