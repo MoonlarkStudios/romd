@@ -16,7 +16,7 @@ import {
   listConsumerTitleMedia,
   listConsumerTitleReleases,
 } from '@romd/consumer-api-client';
-import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import { collectConsumerPages } from '../services/collectConsumerPages';
 import {
   ConsumerGameUnavailableError,
@@ -181,8 +181,16 @@ export function usePlatformDetail(systemKey: string | undefined) {
   });
 }
 
-export function useCatalogSearch(params: ConsumerCatalogSearchParams, options?: PagedQueryOptions) {
-  const { enabled = true, limit = 24 } = options ?? {};
+interface CatalogSearchOptions extends PagedQueryOptions {
+  /** Keep the last results on screen while a changed search loads; only for searches the player edits. */
+  keepPreviousResults?: boolean;
+}
+
+export function useCatalogSearch(
+  params: ConsumerCatalogSearchParams,
+  options?: CatalogSearchOptions,
+) {
+  const { enabled = true, limit = 24, keepPreviousResults = false } = options ?? {};
 
   return useInfiniteQuery({
     queryKey: consumerQueryKeys.catalog(params),
@@ -205,6 +213,7 @@ export function useCatalogSearch(params: ConsumerCatalogSearchParams, options?: 
       lastPage.hasNextPage ? (lastPage.nextCursor ?? undefined) : undefined,
     initialPageParam: undefined as string | undefined,
     enabled,
+    placeholderData: keepPreviousResults ? keepPreviousData : undefined,
   });
 }
 

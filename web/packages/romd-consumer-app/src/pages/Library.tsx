@@ -110,7 +110,10 @@ export function Library() {
   const catalogQuery = useCatalogSearch(catalogSearchParams, {
     limit: 36,
     enabled: !!library,
+    keepPreviousResults: true,
   });
+  // The previous search's results stay visible, dimmed, until the new ones arrive.
+  const refreshing = catalogQuery.isPlaceholderData;
 
   const titles = catalogQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const playLater = usePlayLaterMembership(catalogQuery.data?.pages);
@@ -267,7 +270,11 @@ export function Library() {
     </ActionIcon.Group>
   );
   const showCount =
-    selectionCount > 0 && !draftPending && !catalogQuery.isError && loadedResultCount > 0;
+    selectionCount > 0 &&
+    !draftPending &&
+    !refreshing &&
+    !catalogQuery.isError &&
+    loadedResultCount > 0;
   const resultCount = `${loadedResultCount} ${loadedResultCount === 1 ? 'game' : 'games'}${
     catalogQuery.hasNextPage ? ' shown' : ''
   }`;
@@ -421,7 +428,7 @@ export function Library() {
           onRetry={() => void catalogQuery.refetch()}
           retrying={catalogQuery.isRefetching}
         />
-      ) : loadedResultCount === 0 && (catalogQuery.isLoading || draftPending) ? (
+      ) : loadedResultCount === 0 && (catalogQuery.isLoading || draftPending || refreshing) ? (
         <PosterGridSkeleton />
       ) : loadedResultCount === 0 ? (
         <StatusState
@@ -459,7 +466,8 @@ export function Library() {
       ) : viewMode === 'grid' ? (
         <SimpleGrid
           component="ul"
-          className="romd-plain-list"
+          className="romd-plain-list romd-browse-results"
+          aria-busy={refreshing || undefined}
           cols={{
             base: 2,
             xs: 3,
@@ -491,7 +499,8 @@ export function Library() {
       ) : (
         <Stack
           component="ul"
-          className="romd-plain-list"
+          className="romd-plain-list romd-browse-results"
+          aria-busy={refreshing || undefined}
           gap="sm"
         >
           {titles.map((title) => (
@@ -515,7 +524,7 @@ export function Library() {
         </Stack>
       )}
 
-      {catalogQuery.hasNextPage && (
+      {catalogQuery.hasNextPage && !refreshing && (
         <Group justify="center">
           <Button
             leftSection={<IconRefresh size={16} />}

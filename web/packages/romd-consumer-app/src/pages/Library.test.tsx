@@ -276,6 +276,63 @@ describe('Library', () => {
     expect(screen.getByRole('status')).toHaveTextContent('1 game');
   });
 
+  it('keeps the previous results visible but busy while a changed search loads', () => {
+    vi.mocked(useCatalogSearch).mockReturnValue({
+      ...vi.mocked(useCatalogSearch)(
+        {},
+        {
+          limit: 36,
+        },
+      ),
+      isPlaceholderData: true,
+      hasNextPage: true,
+    } as ReturnType<typeof useCatalogSearch>);
+    render(<Library />, {
+      routerOptions: {
+        initialEntries: [
+          '/library?q=mario',
+        ],
+      },
+    });
+    const card = screen.getByRole('link', {
+      name: 'Super Mario Bros.',
+    });
+    expect(card.closest('ul')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Load more',
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the loading grid instead of an earlier empty result while a changed search loads', () => {
+    vi.mocked(useCatalogSearch).mockReturnValue({
+      data: {
+        pages: [
+          {
+            items: [],
+            nextCursor: null,
+            hasNextPage: false,
+          },
+        ],
+      },
+      isPlaceholderData: true,
+      isError: false,
+      isLoading: false,
+      hasNextPage: false,
+    } as ReturnType<typeof useCatalogSearch>);
+    render(<Library />, {
+      routerOptions: {
+        initialEntries: [
+          '/library?q=zelda',
+        ],
+      },
+    });
+    expect(screen.queryByText(/No results for/)).not.toBeInTheDocument();
+    expect(document.querySelector('.mantine-Skeleton-root')).toBeInTheDocument();
+  });
+
   it('keeps the result status present but silent before anything is searched', () => {
     render(<Library />);
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
@@ -300,6 +357,7 @@ describe('Library', () => {
       {
         limit: 36,
         enabled: true,
+        keepPreviousResults: true,
       },
     );
     expect(

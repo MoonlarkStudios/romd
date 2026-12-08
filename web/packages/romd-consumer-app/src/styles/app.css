@@ -165,6 +165,10 @@
   border-color: var(--romd-accent-line);
   box-shadow: 0 0 0 1px var(--romd-accent-line), 0 0 12px var(--romd-accent-glow);
 }
+/* Earlier results dim only if a new search takes longer than a beat to arrive. */
+.romd-browse-results { transition: opacity var(--romd-duration-focus) var(--romd-ease-standard); }
+.romd-browse-results[aria-busy='true'] { opacity: .55; transition-delay: var(--romd-duration-focus); }
+
 /* Browse draws its own clear control. */
 .romd-browse-search input::-webkit-search-cancel-button { appearance: none; }
 
