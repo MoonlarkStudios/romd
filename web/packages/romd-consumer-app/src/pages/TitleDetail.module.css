@@ -5,9 +5,8 @@
 .panel { padding-block: var(--mantine-spacing-xl); min-height: 300px; }
 .details { display: grid; align-items: start; grid-template-columns: 1.1fr 1fr; gap: clamp(32px, 5vw, 80px); }
 .summary { display: flex; align-items: flex-start; gap: var(--mantine-spacing-xl); min-width: 0; }
-.summaryText { flex: 1; min-width: 0; }
 .detailsPoster { flex: 0 0 clamp(120px, 10vw, 160px); overflow: hidden; border-radius: var(--mantine-radius-sm); }
-.description { white-space: pre-line; line-height: 1.8; }
+.description { min-width: 0; overflow-wrap: anywhere; white-space: pre-line; line-height: 1.8; }
 .releases { display: grid; gap: var(--mantine-spacing-xs); }
 .release { display: flex; align-items: center; gap: var(--mantine-spacing-lg); width: 100%; border: 1px solid var(--romd-border-subtle); background: var(--romd-panel); color: var(--romd-text-strong); text-align: left; padding: var(--mantine-spacing-lg); cursor: pointer; font: inherit; border-radius: var(--mantine-radius-sm); }
 .release > span:first-child { flex: 1; }

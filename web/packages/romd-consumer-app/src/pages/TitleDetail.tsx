@@ -18,7 +18,6 @@ import {
   Stack,
   Tabs,
   Text,
-  Title,
 } from '@mantine/core';
 import { useReducedMotion } from '@mantine/hooks';
 import type {
@@ -296,20 +295,9 @@ export function TitleDetail() {
                   />
                 </div>
               )}
-              <Stack
-                gap="md"
-                className={classes.summaryText}
-              >
-                <Title
-                  order={2}
-                  className="romd-section-heading"
-                >
-                  {title.name}
-                </Title>
-                <Text className={classes.description}>
-                  {title.description ?? 'A description has not been added yet.'}
-                </Text>
-              </Stack>
+              <Text className={classes.description}>
+                {title.description ?? 'A description has not been added yet.'}
+              </Text>
             </div>
             <SimpleGrid
               cols={{

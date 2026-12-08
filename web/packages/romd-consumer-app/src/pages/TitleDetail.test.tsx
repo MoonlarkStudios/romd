@@ -186,10 +186,9 @@ describe('TitleDetail', () => {
 
     expect(
       screen.getByRole('heading', {
-        level: 1,
         name: /super metroid/i,
       }),
-    ).toBeInTheDocument();
+    ).toHaveProperty('tagName', 'H1');
     expect(
       screen.queryByRole('heading', {
         name: 'Versions',
