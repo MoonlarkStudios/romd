@@ -1,6 +1,6 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
-import { portalTheme } from '../../config/portalTheme';
+import { authCardStyles, portalTheme } from '../../config/portalTheme';
 import { vendorChunks } from '../../config/vendorChunks';
 import { consumerProxy } from './consumer-proxy.mjs';
 
@@ -9,6 +9,7 @@ const consumerApiOrigin = process.env.VITE_ROMD_CONSUMER_API_ORIGIN ?? 'http://l
 export default defineConfig(({ mode }) => ({
   plugins: [
     portalTheme(),
+    authCardStyles(),
     react(),
   ],
   server: {
