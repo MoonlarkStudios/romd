@@ -26,3 +26,14 @@
 }
 
 .releaseContent { width: 100%; max-width: 800px; }
+
+.heroActions { width: fit-content; max-width: 100%; }
+.primaryGroup { max-width: 100%; }
+.primaryAction { flex: 1; min-width: 0; min-height: 44px; height: auto; padding-block: var(--mantine-spacing-xs); }
+.primaryGroup[data-split] { width: 21rem; }
+.primaryGroup[data-split] .primaryAction { --button-justify: flex-start; }
+.actionLabel { display: grid; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.versionCaption { font-size: var(--mantine-font-size-sm); font-weight: 400; line-height: 1.35; }
+@container romd-detail (max-width: 48em) {
+  .heroActions, .primaryGroup[data-split] { width: 100%; }
+}

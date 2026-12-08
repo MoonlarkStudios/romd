@@ -213,7 +213,7 @@ describe('TitleDetail', () => {
     expect(screen.queryByText(/your activity/i)).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', {
-        name: /version:/i,
+        name: 'Choose version',
       }),
     ).not.toBeInTheDocument();
     expect(
@@ -512,7 +512,8 @@ describe('TitleDetail', () => {
     });
     fireEvent.click(
       screen.getByRole('button', {
-        name: /Version: USA · Rev 1 English/,
+        name: 'Choose version',
+        description: 'USA · Rev 1',
       }),
     );
     await waitFor(() =>
@@ -534,7 +535,8 @@ describe('TitleDetail', () => {
     );
     expect(
       await screen.findByRole('button', {
-        name: /Version: USA · Rev 2 French, Japanese/,
+        name: 'Choose version',
+        description: 'USA · Rev 2 · French, Japanese',
       }),
     ).toBeVisible();
     expect(
@@ -542,6 +544,11 @@ describe('TitleDetail', () => {
         name: 'Play Now',
       }),
     ).toHaveAttribute('href', '/titles/title-1/releases/release-3/play');
+    expect(
+      screen.getByRole('link', {
+        name: 'Play Now',
+      }),
+    ).toHaveAccessibleDescription('USA · Rev 2 · French, Japanese');
     expect(useIssueReleaseManifest().mutateAsync).not.toHaveBeenCalled();
   });
 

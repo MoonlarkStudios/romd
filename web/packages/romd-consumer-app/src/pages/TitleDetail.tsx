@@ -29,7 +29,7 @@ import type {
 } from '@romd/consumer-api-client';
 import { SHIPWEB_RUNTIME } from '@romd/player-protocol';
 import { IconArrowLeft, IconDownload, IconPlayerPlayFilled } from '@tabler/icons-react';
-import { type ReactNode, useContext, useState } from 'react';
+import { type ReactNode, useContext, useId, useState } from 'react';
 import { Link, useLocation, useOutletContext, useParams, useSearchParams } from 'react-router';
 import { ArtworkFallback } from '../components/library/ArtworkFallback';
 import { ArtworkImage } from '../components/library/ArtworkImage';
@@ -58,7 +58,7 @@ import type { PlayerCapabilityResult } from '../services/playerBridge';
 import { canPlayWithShipWeb } from '../services/shipWebPlayback';
 import { artworkDeliveryUrl, selectArtwork, titleLogoWidth } from '../utils/artwork';
 import { formatBytes } from '../utils/format';
-import { formatList } from '../utils/library';
+import { formatList, releaseVersionCaption } from '../utils/library';
 import classes from './TitleDetail.module.css';
 
 export function TitleDetail() {
@@ -648,6 +648,7 @@ function HeroActions({
   onSelectRelease,
   onDownload,
 }: HeroActionsProps) {
+  const captionId = useId();
   if (!selectedRelease) {
     return (
       <Group gap="sm">
@@ -663,63 +664,91 @@ function HeroActions({
   }
 
   const playable = playback?.status === 'playable';
+  const hasVersions = releases.length > 1;
+  const action = checking ? 'Checking play availability' : playable ? 'Play Now' : 'Download';
+  const primaryProps = {
+    size: 'md',
+    color: 'mint',
+    className: classes.primaryAction,
+    'aria-label': action,
+    'aria-describedby': hasVersions ? captionId : undefined,
+  };
+  const label = (
+    <span className={classes.actionLabel}>
+      <span>{action}</span>
+      {hasVersions && (
+        <span
+          id={captionId}
+          className={classes.versionCaption}
+        >
+          {releaseVersionCaption(selectedRelease, releases)}
+        </span>
+      )}
+    </span>
+  );
 
   return (
-    <Stack gap={6}>
-      <Group gap="sm">
+    <Stack
+      className={classes.heroActions}
+      gap={6}
+    >
+      <Button.Group
+        className={classes.primaryGroup}
+        data-split={hasVersions || undefined}
+      >
         {checking ? (
           <Button
+            {...primaryProps}
             loading
             disabled
           >
-            Checking play availability
+            {label}
           </Button>
         ) : playable ? (
           <Button
-            size="md"
+            {...primaryProps}
             component={TitleLink}
             to={`/titles/${titleId}/releases/${selectedRelease.id}/play`}
-            color="mint"
             leftSection={<IconPlayerPlayFilled size={18} />}
           >
-            Play Now
+            {label}
           </Button>
         ) : (
           <Button
-            size="md"
+            {...primaryProps}
             component="a"
             href="#release-download"
             onClick={onDownload}
-            color="mint"
             leftSection={<IconDownload size={18} />}
           >
-            Download
+            {label}
           </Button>
         )}
-
+        {hasVersions && (
+          <ReleaseVersionMenu
+            releases={releases}
+            selectedRelease={selectedRelease}
+            defaultReleaseId={defaultReleaseId}
+            captionId={captionId}
+            onSelectRelease={onSelectRelease}
+          />
+        )}
+      </Button.Group>
+      <Group gap="xs">
         {playable && (
           <Button
             size="md"
             component="a"
             href="#release-download"
             onClick={onDownload}
-            variant="default"
+            variant="subtle"
+            color="gray"
             leftSection={<IconDownload size={18} />}
           >
             Download
           </Button>
         )}
-
         {playLaterAction}
-
-        {releases.length > 1 && (
-          <ReleaseVersionMenu
-            releases={releases}
-            selectedRelease={selectedRelease}
-            defaultReleaseId={defaultReleaseId}
-            onSelectRelease={onSelectRelease}
-          />
-        )}
       </Group>
       {!checking && !playable && playback?.status === 'download-only' && (
         <Text

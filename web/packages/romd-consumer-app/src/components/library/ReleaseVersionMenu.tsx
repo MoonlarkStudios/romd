@@ -1,58 +1,41 @@
 import { Badge, Box, Button, Group, Menu, Stack, Text } from '@mantine/core';
 import type { ConsumerRelease } from '@romd/consumer-api-client';
 import { IconCheck, IconChevronDown } from '@tabler/icons-react';
-import { formatList } from '../../utils/library';
+import { formatList, releaseVersionName } from '../../utils/library';
 import classes from './ReleaseVersionMenu.module.css';
 
 interface ReleaseVersionMenuProps {
   releases: ConsumerRelease[];
   selectedRelease: ConsumerRelease;
   defaultReleaseId: string | null;
+  captionId: string;
   onSelectRelease: (id: string) => void;
-}
-
-function versionName(release: ConsumerRelease) {
-  return [
-    formatList(release.regions, release.name),
-    release.revision,
-  ]
-    .filter(Boolean)
-    .join(' · ');
 }
 
 export function ReleaseVersionMenu({
   releases,
   selectedRelease,
   defaultReleaseId,
+  captionId,
   onSelectRelease,
 }: ReleaseVersionMenuProps) {
   return (
     <Menu
-      position="bottom-start"
+      position="bottom-end"
       width={320}
     >
       <Menu.Target>
         <Button
-          variant="default"
+          size="md"
+          color="mint"
+          aria-label="Choose version"
+          aria-describedby={captionId}
           className={classes.trigger}
-          classNames={{
-            label: classes.label,
-          }}
-          rightSection={<IconChevronDown size={16} />}
         >
-          <Stack
-            component="span"
-            gap={2}
-          >
-            <span>Version: {versionName(selectedRelease)}</span>{' '}
-            <Text
-              component="span"
-              size="xs"
-              c="dimmed"
-            >
-              {formatList(selectedRelease.languages, 'Language unspecified')}
-            </Text>
-          </Stack>
+          <IconChevronDown
+            size={18}
+            aria-hidden
+          />
         </Button>
       </Menu.Target>
       <Menu.Dropdown className={classes.dropdown}>
@@ -60,6 +43,7 @@ export function ReleaseVersionMenu({
         {releases.map((release) => (
           <Menu.Item
             key={release.id}
+            aria-current={release.id === selectedRelease.id || undefined}
             leftSection={
               release.id === selectedRelease.id ? (
                 <IconCheck
@@ -85,7 +69,7 @@ export function ReleaseVersionMenu({
                   size="sm"
                   fw={600}
                 >
-                  {versionName(release)}
+                  {releaseVersionName(release)}
                 </Text>{' '}
                 {release.id === defaultReleaseId && (
                   <Badge
