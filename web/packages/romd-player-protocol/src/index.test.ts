@@ -492,6 +492,7 @@ describe('optional session controls', () => {
     'pause',
     'resume',
     'open-controls',
+    'close-controls',
   ])('accepts %s', (action) => {
     expect(
       parseParentToPlayerMessage({
@@ -531,5 +532,79 @@ describe('optional session controls', () => {
       ],
     });
     expect(parsePlayerToParentMessage(validHelloMessage())).not.toHaveProperty('features');
+  });
+});
+
+describe('optional session shell', () => {
+  it('accepts the shell opt-in', () => {
+    expect(
+      parseParentToPlayerMessage({
+        type: 'enable-shell',
+      }),
+    ).toEqual({
+      type: 'enable-shell',
+    });
+  });
+
+  it.each([
+    'play',
+    'menu',
+    'panel',
+  ] as const)('accepts the %s shell mode and drops unknown fields', (mode) => {
+    expect(
+      parseParentToPlayerMessage({
+        type: 'shell',
+        mode,
+        cursorHidden: true,
+        extra: 'ignored',
+      }),
+    ).toEqual({
+      type: 'shell',
+      mode,
+      cursorHidden: true,
+    });
+  });
+
+  it.each([
+    {
+      type: 'shell',
+      mode: 'paused',
+      cursorHidden: false,
+    },
+    {
+      type: 'shell',
+      mode: 'menu',
+    },
+    {
+      type: 'shell',
+      mode: 'menu',
+      cursorHidden: 'true',
+    },
+    {
+      type: 'shell',
+      cursorHidden: false,
+    },
+  ])('rejects a malformed shell message: %j', (value) => {
+    expect(parseParentToPlayerMessage(value)).toBeNull();
+  });
+
+  it.each([
+    'shell-ready',
+    'shell-unavailable',
+    'menu-requested',
+    'activity',
+    'controls-closed',
+  ] as const)('parses the payload-free %s event', (event) => {
+    expect(PLAYER_EVENT_NAMES).toContain(event);
+    expect(
+      parsePlayerToParentMessage({
+        type: 'event',
+        event,
+        source: 'ignored',
+      }),
+    ).toEqual({
+      type: 'event',
+      event,
+    });
   });
 });
