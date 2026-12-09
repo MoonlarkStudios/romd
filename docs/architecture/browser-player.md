@@ -190,10 +190,10 @@ Sequence:
 
 ### Session controls and shell
 
-Two optional features extend protocol v2 without a version change. The player
-lists them in `hello.features`, the parent opts in before `load`, and the
-player sends the matching events only after that opt-in. A peer that lacks
-either feature keeps the behavior it had before.
+Three optional features extend protocol v2 without a version change. The
+player lists them in `hello.features`, the parent opts in before `load`, and
+the player sends the matching messages only after that opt-in. A peer that
+lacks a feature keeps the behavior it had before.
 
 - **`session-controls`**: the parent sends `enable-controls`, then
   `control { action }` with `pause`, `resume`, `open-controls` or
@@ -204,6 +204,12 @@ either feature keeps the behavior it had before.
   `shell-unavailable`, then `menu-requested`, `activity` and `controls-closed`.
   EmulatorJS frames advertise it at the pinned version only, and the player
   installs it only when session controls are available.
+- **`session-sound`**: the parent sends `enable-sound`. At game start the
+  player sends `sound { volume, muted }` once, with the level (0 to 1) and mute
+  EmulatorJS remembered, and that report is what tells the parent sound is
+  available. The parent then sends the same message to change them. The parent
+  asks for it only alongside the shell, because the volume control lives in
+  ROMD's menu.
 
 With the shell installed, the consumer owns the pause menu, the top bar,
 fullscreen and cursor hiding, and EmulatorJS only emulates:
@@ -231,6 +237,13 @@ fullscreen and cursor hiding, and EmulatorJS only emulates:
 - Pointer movement in the frame arrives as throttled `activity` events. After
   2.5 seconds without activity the consumer hides its top bar and asks the frame
   to hide the cursor.
+
+Sound goes through a second adapter (`romd-player-app/src/sound.ts`) over the
+runtime's `volume`, `muted`, `setVolume` and `saveSettings`. EmulatorJS still
+stores both values, for every game, in the player origin's `ejs-settings`
+localStorage entry; ROMD keeps no copy. 4.2.3's `setVolume` stores its settings
+before it updates `muted`, so the adapter stores them again or a mute would not
+survive a reload.
 
 The frame-side adapter (`romd-player-app/src/shell.ts`) depends on these pinned
 4.2.3 internals: the `gamepad.listeners` callbacks, `.ejs_menu_bar`,
@@ -373,6 +386,10 @@ outbound requests from the player origin.
   listeners and the toolbar, context-menu and key-capture selectors. A pin
   change needs the adapter requalified; until then the player reports
   `shell-unavailable` and the EmulatorJS toolbar returns.
+- **Pinned sound adapter**: volume and mute depend on the 4.2.3 runtime's
+  `volume`, `muted`, `setVolume` and `saveSettings`. On any other version the
+  player never reports its sound and the menu shows no volume control, while
+  the shell still hides the EmulatorJS toolbar that held one.
 - **Non-standard controller layouts**: when a browser doesn't recognize a
   controller's layout (seen with an 8BitDo Pro 2 in Firefox), the shell's
   controller shortcuts and menu navigation are off for that pad. Esc and the
