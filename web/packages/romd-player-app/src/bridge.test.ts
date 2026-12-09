@@ -118,6 +118,7 @@ describe('PlayerBridge', () => {
         features: [
           'session-controls',
           'session-shell',
+          'session-sound',
         ],
         protocol: 2,
         emulatorJs: {
@@ -506,6 +507,66 @@ describe('PlayerBridge', () => {
     }
     expect(document.body.dataset.shell).toBeUndefined();
     bridge.dispose();
+  });
+
+  function soundEmulator(volume: number, muted: boolean) {
+    const emulator = Object.assign(new StubEmulator(), {
+      volume,
+      muted,
+      setVolume: vi.fn((next: number) => {
+        emulator.muted = next === 0;
+      }),
+      saveSettings: vi.fn(),
+    });
+    return emulator;
+  }
+
+  it('reports the remembered sound after opt-in and applies changes from the portal', () => {
+    const { bridge, port } = initializedBridge();
+    port.receive({
+      type: 'enable-sound',
+    });
+    port.receive(validLoad());
+    const emulator = soundEmulator(0.3, false);
+    window.EJS_emulator = emulator;
+    window.EJS_ready?.();
+    window.EJS_onGameStart?.();
+    expect(port.messages).toContainEqual({
+      type: 'sound',
+      volume: 0.3,
+      muted: false,
+    });
+
+    port.receive({
+      type: 'sound',
+      volume: 0.7,
+      muted: true,
+    });
+    expect(emulator.volume).toBe(0.7);
+    expect(emulator.setVolume).toHaveBeenLastCalledWith(0);
+    expect(emulator.saveSettings).toHaveBeenCalled();
+    bridge.dispose();
+  });
+
+  it('stays silent about sound for a portal that never asks', () => {
+    const unasked = initializedBridge();
+    unasked.port.receive(validLoad());
+    const emulator = soundEmulator(0.3, false);
+    window.EJS_emulator = emulator;
+    window.EJS_ready?.();
+    window.EJS_onGameStart?.();
+    unasked.port.receive({
+      type: 'sound',
+      volume: 0.7,
+      muted: false,
+    });
+    expect(emulator.setVolume).not.toHaveBeenCalled();
+    expect(unasked.port.messages).not.toContainEqual(
+      expect.objectContaining({
+        type: 'sound',
+      }),
+    );
+    unasked.bridge.dispose();
   });
 
   it('resolves a local dataPath against the player origin', async () => {
