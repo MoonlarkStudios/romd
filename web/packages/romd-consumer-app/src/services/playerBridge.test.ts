@@ -434,6 +434,119 @@ describe('createPlayerBridge', () => {
   });
 
   it.each([
+    [
+      'both features',
+      [
+        'session-controls',
+        'session-shell',
+      ],
+      true,
+    ],
+    [
+      'the shell without controls',
+      [
+        'session-shell',
+      ],
+      false,
+    ],
+    [
+      'controls only',
+      [
+        'session-controls',
+      ],
+      false,
+    ],
+  ])('negotiates the shell only alongside controls (%s)', async (_name, features, supported) => {
+    const channel = installMessageChannel();
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const bridge = createPlayerBridge(
+      frame,
+      {
+        playerOrigin: 'http://player.localhost:5175',
+        emulatorJs: {
+          version: '4.2.3',
+          source: 'cdn',
+          dataPath: 'https://example.test/data/',
+        },
+        cores: [
+          'snes9x',
+        ],
+      },
+      {
+        core: 'snes9x',
+        displayName: 'Game',
+        saveId: 'b'.repeat(64),
+        verifiedFile: {
+          relativePath: 'game.sfc',
+          sha256: 'a'.repeat(64),
+          blob: new Blob([
+            'x',
+          ]),
+        },
+      },
+      vi.fn(),
+    );
+    frame.dispatchEvent(new Event('load'));
+    channel.port1.receive({
+      type: 'hello',
+      protocol: 2,
+      emulatorJs: {
+        version: '4.2.3',
+        source: 'cdn',
+      },
+      cores: [
+        'snes9x',
+      ],
+      features,
+    });
+    channel.port1.receive({
+      type: 'event',
+      event: 'ready',
+    });
+    await bridge.ready;
+    const sent = () => channel.port1.postMessage.mock.calls.map(([message]) => message);
+    expect(
+      sent().some(
+        (message) =>
+          (
+            message as {
+              type: string;
+            }
+          ).type === 'enable-shell',
+      ),
+    ).toBe(supported);
+    channel.port1.postMessage.mockClear();
+
+    bridge.setShell('menu', false);
+    expect(channel.port1.postMessage).not.toHaveBeenCalled();
+    channel.port1.receive({
+      type: 'event',
+      event: 'shell-ready',
+    });
+    bridge.setShell('menu', true);
+    expect(sent()).toEqual(
+      supported
+        ? [
+            {
+              type: 'shell',
+              mode: 'menu',
+              cursorHidden: true,
+            },
+          ]
+        : [],
+    );
+    channel.port1.postMessage.mockClear();
+    channel.port1.receive({
+      type: 'event',
+      event: 'shell-unavailable',
+    });
+    bridge.setShell('play', false);
+    expect(channel.port1.postMessage).not.toHaveBeenCalled();
+    bridge.dispose();
+  });
+
+  it.each([
     'exit',
     'error',
     'timeout',

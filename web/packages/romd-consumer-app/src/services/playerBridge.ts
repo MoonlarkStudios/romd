@@ -4,6 +4,7 @@ import {
   type PlayerControlAction,
   type PlayerEventMessage,
   type PlayerHelloMessage,
+  type PlayerShellMode,
   parsePlayerToParentMessage,
   SHIPWEB_RUNTIME,
 } from '@romd/player-protocol';
@@ -48,6 +49,9 @@ export interface PlayerBridgeLoad {
 
 export interface PlayerBridge {
   control: (action: PlayerControlAction) => void;
+  /** Tells the player who owns input and whether to hide its cursor. A no-op
+   * until the player reports `shell-ready`. */
+  setShell: (mode: PlayerShellMode, cursorHidden: boolean) => void;
   ready: Promise<PlayerHelloMessage>;
   shutdown: () => Promise<void>;
   dispose: () => void;
@@ -168,6 +172,8 @@ export function createPlayerBridge(
   let readySettled = false;
   let controlsReady = false;
   let controlsNegotiated = false;
+  let shellReady = false;
+  let shellNegotiated = false;
   let shutdownResolve: (() => void) | null = null;
   let shutdownReject: ((error: Error) => void) | null = null;
   let frameTimer: ReturnType<typeof setTimeout> | null = null;
@@ -252,6 +258,11 @@ export function createPlayerBridge(
         port?.postMessage({
           type: 'enable-controls',
         });
+      shellNegotiated = controlsNegotiated && message.features?.includes('session-shell') === true;
+      if (shellNegotiated)
+        port?.postMessage({
+          type: 'enable-shell',
+        });
       const { blob, sha256, relativePath } = load.verifiedFile;
       port?.postMessage({
         type: 'load',
@@ -291,6 +302,8 @@ export function createPlayerBridge(
     }
     if (message.event === 'controls-ready') controlsReady = controlsNegotiated;
     if (message.event === 'controls-unavailable' || message.event === 'exit') controlsReady = false;
+    if (message.event === 'shell-ready') shellReady = shellNegotiated;
+    if (message.event === 'shell-unavailable' || message.event === 'exit') shellReady = false;
     if (message.event === 'exit') {
       exited = true;
       shutdownResolve?.();
@@ -418,11 +431,20 @@ export function createPlayerBridge(
         action,
       });
   };
+  const setShell = (mode: PlayerShellMode, cursorHidden: boolean) => {
+    if (!disposed && !exited && shellReady)
+      port?.postMessage({
+        type: 'shell',
+        mode,
+        cursorHidden,
+      });
+  };
   return {
     ready,
     shutdown,
     dispose,
     control,
+    setShell,
   };
 }
 
