@@ -7,6 +7,18 @@
 
 .romd-game-poster-surface { position: relative; aspect-ratio: var(--romd-poster-aspect, 3 / 4); overflow: hidden; border-radius: inherit; }
 .romd-game-poster-surface > :first-child { width: 100%; height: 100%; }
+.romd-text-skeleton { display: flex; align-items: center; height: 1lh; }
+
+/* Reserve the final layout immediately. Brief requests finish before any loading paint. */
+.romd-loading-placeholder {
+  animation: romd-reveal-placeholder var(--romd-duration-focus) var(--romd-ease-standard) var(--romd-duration-enter) backwards;
+}
+@keyframes romd-reveal-placeholder { from { opacity: 0; } to { opacity: 1; } }
+.romd-loading-placeholder .romd-loading-placeholder,
+.romd-loading-placeholder .mantine-Skeleton-root::after { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .romd-loading-placeholder { animation-duration: 0s; }
+}
 
 .romd-consumer-presentation {
   container: romd-detail / inline-size;

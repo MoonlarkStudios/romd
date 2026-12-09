@@ -1,7 +1,9 @@
-import { Button, Group, SimpleGrid, Stack, Text, Title } from '@mantine/core';
+import { Button, Group, SimpleGrid, Skeleton, Stack, Text, Title } from '@mantine/core';
+import { TextSkeleton } from '@romd/consumer-ui';
 import { IconArrowLeft, IconRefresh } from '@tabler/icons-react';
 import { Link, useParams } from 'react-router';
 import { PosterCard } from '../components/library/PosterCard';
+import { PosterGridSkeleton } from '../components/library/PosterGridSkeleton';
 import { DestinationNavigationName } from '../components/navigation/titleNavigation';
 import { StatusState } from '../components/status/StatusState';
 import { useCollectionDetail, useCollectionTitles } from '../hooks/useConsumerLibrary';
@@ -16,62 +18,84 @@ export function CollectionDetail() {
   });
 
   const titles = titlesQuery.data?.pages.flatMap((page) => page.items) ?? [];
-
-  if (collectionQuery.isLoading) {
-    return <StatusState kind="loading" />;
-  }
-
-  if (collectionQuery.isError || !collectionQuery.data) {
+  if (collectionQuery.isError || (!collectionQuery.isLoading && !collectionQuery.data)) {
     return (
-      <StatusState
-        kind="error"
-        message="This collection could not be loaded."
-        onRetry={() => void collectionQuery.refetch()}
-        retrying={collectionQuery.isRefetching}
-      />
+      <Stack gap="var(--romd-page-gap)">
+        <HomeBackButton />
+        <StatusState
+          kind="error"
+          message="This collection could not be loaded."
+          onRetry={() => void collectionQuery.refetch()}
+          retrying={collectionQuery.isRefetching}
+        />
+      </Stack>
     );
   }
 
   return (
-    <DestinationNavigationName value={collectionQuery.data.name}>
+    <DestinationNavigationName value={collectionQuery.data?.name ?? null}>
       <Stack gap="var(--romd-page-gap)">
-        <Group>
-          <Button
-            variant="subtle"
-            color="gray"
-            leftSection={<IconArrowLeft size={16} />}
-            component={Link}
-            to="/"
-          >
-            Home
-          </Button>
-        </Group>
+        <HomeBackButton />
 
-        <Stack gap={4}>
-          <Text className="romd-eyebrow">Shelf</Text>
-          <Title
-            order={1}
-            className="romd-page-heading"
+        {collectionQuery.data ? (
+          <Stack gap={4}>
+            <Text className="romd-eyebrow">Shelf</Text>
+            <Title
+              order={1}
+              className="romd-page-heading"
+            >
+              {collectionQuery.data.name}
+            </Title>
+            <Text
+              size="sm"
+              c="dimmed"
+            >
+              {collectionQuery.data.description ??
+                collectionQuery.data.system?.name ??
+                'Collection'}
+            </Text>
+          </Stack>
+        ) : (
+          <Stack
+            gap={4}
+            className="romd-loading-placeholder"
           >
-            {collectionQuery.data.name}
-          </Title>
-          <Text
-            size="sm"
-            c="dimmed"
-          >
-            {collectionQuery.data.description ?? collectionQuery.data.system?.name ?? 'Collection'}
-          </Text>
-        </Stack>
+            <TextSkeleton
+              typeRole="romd-eyebrow"
+              width="3rem"
+            />
+            <TextSkeleton
+              typeRole="romd-page-heading"
+              width="16rem"
+            />
+            <Text
+              component="div"
+              size="sm"
+              className="romd-text-skeleton"
+              aria-hidden
+            >
+              <Skeleton
+                width="12rem"
+                height="0.75em"
+                radius="sm"
+              />
+            </Text>
+          </Stack>
+        )}
 
-        {titlesQuery.isError ? (
+        {collectionQuery.isLoading || (titles.length === 0 && titlesQuery.isLoading) ? (
+          <StatusState
+            kind="loading"
+            label={collectionQuery.isLoading ? 'Loading shelf' : 'Loading games'}
+            skeleton={<PosterGridSkeleton />}
+          />
+        ) : titlesQuery.isError ? (
           <StatusState
             kind="error"
             message="Collection titles could not be loaded."
             onRetry={() => void titlesQuery.refetch()}
             retrying={titlesQuery.isRefetching}
           />
-        ) : titles.length === 0 && titlesQuery.isLoading ? (
-          <StatusState kind="loading" />
         ) : titles.length === 0 ? (
           <StatusState
             kind="empty"
@@ -114,5 +138,21 @@ export function CollectionDetail() {
         )}
       </Stack>
     </DestinationNavigationName>
+  );
+}
+
+function HomeBackButton() {
+  return (
+    <Group>
+      <Button
+        variant="subtle"
+        color="gray"
+        leftSection={<IconArrowLeft size={16} />}
+        component={Link}
+        to="/"
+      >
+        Home
+      </Button>
+    </Group>
   );
 }

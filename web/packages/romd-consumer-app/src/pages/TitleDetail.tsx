@@ -1,7 +1,12 @@
-import { GameDetailHero, GameMetadata, type GameMetadataProps } from '@romd/consumer-ui';
+import {
+  GameDetailHero,
+  GameMetadata,
+  type GameMetadataProps,
+  TextSkeleton,
+} from '@romd/consumer-ui';
 import { consumerServerOrigin } from '../api/server';
 import '@romd/consumer-ui/styles.css';
-import { Accordion, Badge, Button, Group, Stack, Tabs, Text } from '@mantine/core';
+import { Accordion, Badge, Button, Group, Skeleton, Stack, Tabs, Text } from '@mantine/core';
 import { useReducedMotion } from '@mantine/hooks';
 import type {
   ConsumerRelease,
@@ -68,7 +73,7 @@ export function TitleDetail() {
   const transitionEnabled =
     Boolean(featuredTitle) && !reducedMotion && typeof document.startViewTransition === 'function';
   // The opened card already holds the header's name, artwork and metadata.
-  const preview = featuredTitle ?? (openedCard?.id === titleId ? openedCard : null);
+  const preview = featuredTitle ?? (openedCard && openedCard.id === titleId ? openedCard : null);
   useDocumentTitle(titleQuery.data?.name ?? preview?.name);
   const [params, setParams] = useSearchParams();
   const [expandedRelease, setExpandedRelease] = useState<string | null>(null);
@@ -86,45 +91,50 @@ export function TitleDetail() {
       : [],
   );
   if (titleQuery.isLoading)
-    return preview ? (
+    return (
       <div className={classes.page}>
         <TitleOverview
           title={preview}
           returnTo={returnTo}
           transitionEnabled={transitionEnabled}
+          actions={<HeroActionsSkeleton />}
         />
         <StatusState
           kind="loading"
           label="Loading game information"
+          skeleton={<TitleDetailsSkeleton />}
         />
       </div>
-    ) : (
-      <StatusState kind="loading" />
-    );
-  if (titleQuery.error instanceof ConsumerGameUnavailableError)
-    return (
-      <StatusState
-        kind="empty"
-        title="This game is no longer available in your library"
-        action={
-          <Button
-            component={Link}
-            to="/library"
-            variant="light"
-          >
-            Browse games
-          </Button>
-        }
-      />
     );
   if (titleQuery.isError || !title)
     return (
-      <StatusState
-        kind="error"
-        message="This title could not be loaded."
-        onRetry={() => void titleQuery.refetch()}
-        retrying={titleQuery.isRefetching}
-      />
+      <Stack gap="var(--romd-page-gap)">
+        <Group>
+          <TitleBackButton returnTo={returnTo} />
+        </Group>
+        {titleQuery.error instanceof ConsumerGameUnavailableError ? (
+          <StatusState
+            kind="empty"
+            title="This game is no longer available in your library"
+            action={
+              <Button
+                component={Link}
+                to="/library"
+                variant="light"
+              >
+                Browse games
+              </Button>
+            }
+          />
+        ) : (
+          <StatusState
+            kind="error"
+            message="This title could not be loaded."
+            onRetry={() => void titleQuery.refetch()}
+            retrying={titleQuery.isRefetching}
+          />
+        )}
+      </Stack>
     );
 
   const media = buildTitleGallery(title, consumerServerOrigin());
@@ -384,16 +394,16 @@ function TitleOverview({
   transitionEnabled,
   actions,
 }: {
-  title: Pick<ConsumerTitleCard, 'id' | 'name' | 'artwork'> & GameMetadataProps;
+  title: (Pick<ConsumerTitleCard, 'id' | 'name' | 'artwork'> & GameMetadataProps) | null;
   returnTo: ReturnContext;
   transitionEnabled: boolean;
   actions?: ReactNode;
 }) {
   const [failedBackdrop, setFailedBackdrop] = useState<string | null>(null);
-  const backdrop = title.artwork?.find(
+  const backdrop = title?.artwork?.find(
     (item) => item.role === 'Backdrop' && artworkDeliveryUrl(item.url, consumerServerOrigin()),
   );
-  const backdropKey = `${title.id}:${backdrop?.contentVersion}:${backdrop?.url}`;
+  const backdropKey = `${title?.id}:${backdrop?.contentVersion}:${backdrop?.url}`;
   const hasBackdrop = Boolean(backdrop && failedBackdrop !== backdropKey);
 
   return (
@@ -404,9 +414,15 @@ function TitleOverview({
       {/* Give the snapshot one host element, including the presentation provider's styles. */}
       <div>
         <GameDetailHero
-          name={title.name}
+          {...(title
+            ? {
+                name: title.name,
+              }
+            : {
+                loading: true,
+              })}
           backdrop={
-            hasBackdrop ? (
+            title && hasBackdrop ? (
               <ArtworkImage
                 artwork={title.artwork}
                 artworkRole="Backdrop"
@@ -421,14 +437,16 @@ function TitleOverview({
             ) : undefined
           }
           poster={
-            <ArtworkImage
-              artwork={title.artwork}
-              priority
-              fallback={<ArtworkFallback name={title.name} />}
-            />
+            title && (
+              <ArtworkImage
+                artwork={title.artwork}
+                priority
+                fallback={<ArtworkFallback name={title.name} />}
+              />
+            )
           }
           logoUrl={artworkDeliveryUrl(
-            selectArtwork(title.artwork, 'Logo', titleLogoWidth, window.devicePixelRatio)?.url,
+            selectArtwork(title?.artwork, 'Logo', titleLogoWidth, window.devicePixelRatio)?.url,
             consumerServerOrigin(),
           )}
           wrapLogo={
@@ -443,25 +461,106 @@ function TitleOverview({
                 )
               : undefined
           }
-          metadata={<GameMetadata {...title} />}
-          backAction={
-            <Button
-              variant="subtle"
-              color="gray"
-              leftSection={<IconArrowLeft size={16} />}
-              component={Link}
-              to={returnTo.href}
-              state={{
-                restoreTitleReturn: returnTo,
-              }}
-            >
-              {returnTo.label}
-            </Button>
-          }
+          metadata={title && <GameMetadata {...title} />}
+          backAction={<TitleBackButton returnTo={returnTo} />}
           actions={actions}
         />
       </div>
     </FeaturedGameTransition>
+  );
+}
+
+function TitleBackButton({ returnTo }: { returnTo: ReturnContext }) {
+  return (
+    <Button
+      variant="subtle"
+      color="gray"
+      leftSection={<IconArrowLeft size={16} />}
+      component={Link}
+      to={returnTo.href}
+      state={{
+        restoreTitleReturn: returnTo,
+      }}
+    >
+      {returnTo.label}
+    </Button>
+  );
+}
+
+/** The primary action above the Download and Play Later row. */
+function HeroActionsSkeleton() {
+  return (
+    <Stack
+      className={`${classes.heroActions} romd-loading-placeholder`}
+      gap={6}
+      aria-hidden
+    >
+      <Skeleton
+        height={44}
+        radius="sm"
+      />
+      <Group gap="xs">
+        <Skeleton
+          height={42}
+          width="7.5rem"
+          radius="sm"
+        />
+        <Skeleton
+          height={42}
+          width="8.5rem"
+          radius="sm"
+        />
+      </Group>
+    </Stack>
+  );
+}
+
+const TAB_PLACEHOLDER_WIDTHS = [
+  '4rem',
+  '4.5rem',
+  '3.5rem',
+];
+const DESCRIPTION_PLACEHOLDER_WIDTHS = [
+  '100%',
+  '96%',
+  '92%',
+  '58%',
+];
+
+/** The tab row and description while a game's details load. */
+function TitleDetailsSkeleton() {
+  return (
+    <div
+      className={`${classes.tabs} romd-loading-placeholder`}
+      aria-hidden
+    >
+      <Group
+        gap="lg"
+        py="lg"
+        wrap="nowrap"
+      >
+        {TAB_PLACEHOLDER_WIDTHS.map((width) => (
+          <TextSkeleton
+            key={width}
+            typeRole="romd-body"
+            width={width}
+          />
+        ))}
+      </Group>
+      <Stack
+        gap={0}
+        maw="64ch"
+        className={classes.panel}
+      >
+        {DESCRIPTION_PLACEHOLDER_WIDTHS.map((width) => (
+          <TextSkeleton
+            key={width}
+            typeRole="romd-body"
+            width={width}
+          />
+        ))}
+      </Stack>
+    </div>
   );
 }
 

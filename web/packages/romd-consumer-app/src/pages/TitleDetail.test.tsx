@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TitlePreviewContext } from '../components/navigation/TitleCardContext';
 import { useBrowserPlaybackCapability } from '../hooks/useBrowserPlaybackCapability';
 import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
+import { ConsumerGameUnavailableError } from '../services/libraryErrors';
 import { render } from '../test/utils/render';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
 import { TitleDetail } from './TitleDetail';
@@ -200,7 +201,7 @@ describe('TitleDetail', () => {
     );
   });
 
-  it('draws the opened card as the header while the title loads', () => {
+  it('draws the opened card as the header while the title loads', async () => {
     vi.mocked(useTitleDetail).mockReturnValue({
       isLoading: true,
     } as ReturnType<typeof useTitleDetail>);
@@ -208,7 +209,7 @@ describe('TitleDetail', () => {
       ...createTitle(),
       releaseCount: 1,
     };
-    render(
+    const { container } = render(
       <TitlePreviewContext
         value={{
           title: card,
@@ -236,8 +237,80 @@ describe('TitleDetail', () => {
         level: 1,
       }),
     ).toBeVisible();
-    expect(screen.getByText('Loading game information')).toBeInTheDocument();
+    expect(await screen.findByText('Loading game information')).toHaveAttribute('role', 'status');
+    expect(container.querySelector('.romd-detail-actions [aria-hidden="true"]')).not.toBeNull();
+    expect(
+      screen.queryByRole('link', {
+        name: 'Play Now',
+      }),
+    ).not.toBeInTheDocument();
     expect(document.title).toBe('Super Metroid · ROMD');
+  });
+
+  it('holds the header shape with a working back link when a direct link loads', async () => {
+    vi.mocked(useTitleDetail).mockReturnValue({
+      isLoading: true,
+    } as ReturnType<typeof useTitleDetail>);
+    const page = () => (
+      <Routes>
+        <Route
+          path="titles/:titleId"
+          element={<TitleDetail />}
+        />
+      </Routes>
+    );
+    const { container, rerender } = render(page(), {
+      routerOptions: {
+        initialEntries: [
+          '/titles/title-1',
+        ],
+      },
+    });
+    expect(
+      screen.getByRole('link', {
+        name: 'Browse',
+      }),
+    ).toHaveAttribute('href', '/library');
+    expect(await screen.findByText('Loading game information')).toHaveAttribute('role', 'status');
+    expect(container.querySelector('.romd-detail-identity')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    const back = screen.getByRole('link', {
+      name: 'Browse',
+    });
+    back.focus();
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: createTitle(),
+      isLoading: false,
+    } as ReturnType<typeof useTitleDetail>);
+    rerender(page());
+    expect(back).toHaveFocus();
+  });
+
+  it('keeps the back link when the game is unavailable or fails to load', () => {
+    vi.mocked(useTitleDetail).mockReturnValue({
+      isError: true,
+      error: new ConsumerGameUnavailableError(),
+    } as ReturnType<typeof useTitleDetail>);
+    const { rerender } = render(<TitleDetail />);
+    expect(screen.getByText('This game is no longer available in your library')).toBeVisible();
+    expect(
+      screen.getByRole('link', {
+        name: 'Browse',
+      }),
+    ).toHaveAttribute('href', '/library');
+
+    vi.mocked(useTitleDetail).mockReturnValue({
+      isError: true,
+      error: new Error('Server error'),
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useTitleDetail>);
+    rerender(<TitleDetail />);
+    expect(screen.getByText('This title could not be loaded.')).toBeVisible();
+    expect(
+      screen.getByRole('link', {
+        name: 'Browse',
+      }),
+    ).toHaveAttribute('href', '/library');
   });
 
   it('names the tab after the game and keeps description paragraphs apart', () => {

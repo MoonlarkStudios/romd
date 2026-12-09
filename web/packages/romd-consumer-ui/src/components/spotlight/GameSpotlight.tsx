@@ -1,5 +1,6 @@
-import { Box, Group, Stack, Title } from '@mantine/core';
+import { Box, Group, Skeleton, Stack, Title } from '@mantine/core';
 import type { ReactNode } from 'react';
+import { GameMetadataSkeleton } from '../metadata/GameMetadata';
 
 export interface GameSpotlightProps {
   /** Heading text and accessible name; stays the accessible name when a logo replaces it visually. */
@@ -70,6 +71,41 @@ export function GameSpotlight({
                 {actions}
               </Group>
             )}
+          </Stack>
+        </Box>
+      </Box>
+    </div>
+  );
+}
+
+/** The slide's shape while its games load, laid out like a slide with hero artwork. */
+export function GameSpotlightSkeleton() {
+  return (
+    <div
+      className="romd-spotlight-surface romd-loading-placeholder"
+      aria-hidden
+    >
+      <Box
+        className="romd-home-spotlight"
+        data-has-art
+      >
+        <Box className="romd-home-spotlight-content">
+          <Stack
+            gap="md"
+            className="romd-home-spotlight-info"
+          >
+            <Skeleton
+              className="romd-home-spotlight-logo"
+              radius="md"
+            />
+            <GameMetadataSkeleton />
+            <Group mt="sm">
+              <Skeleton
+                height={42}
+                width="8.5rem"
+                radius="sm"
+              />
+            </Group>
           </Stack>
         </Box>
       </Box>

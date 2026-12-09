@@ -1,9 +1,12 @@
 import { Stack, Title, VisuallyHidden } from '@mantine/core';
 import type { ConsumerCollection } from '@romd/consumer-api-client';
-import { SpotlightCarousel } from '../components/library/SpotlightCarousel';
-import { TitleRail } from '../components/library/TitleRail';
+import {
+  SpotlightCarousel,
+  SpotlightCarouselSkeleton,
+} from '../components/library/SpotlightCarousel';
+import { TitleRail, TitleRailSkeleton } from '../components/library/TitleRail';
 import { LibraryUnavailable } from '../components/status/LibraryUnavailable';
-import { StatusState } from '../components/status/StatusState';
+import { LoadingAnnouncement, StatusState } from '../components/status/StatusState';
 import {
   useCatalogSearch,
   useCollections,
@@ -63,10 +66,9 @@ export function Shelves() {
     (title) => !recentlyPlayedIds.has(title.id) && !spotlightIds.has(title.id),
   );
 
-  if (libraryQuery.isLoading || readyToPlayQuery.isLoading || topRatedQuery.isLoading) {
-    return <StatusState kind="loading" />;
-  }
-
+  const emptyLibrary = library?.counts.ownedTitleCount === 0;
+  const loadingSpotlight = !emptyLibrary && (libraryQuery.isLoading || topRatedQuery.isLoading);
+  const loadingExplore = !emptyLibrary && (libraryQuery.isLoading || readyToPlayQuery.isLoading);
   if (libraryQuery.isError) {
     if (libraryQuery.error instanceof ConsumerLibraryUnavailableError)
       return <LibraryUnavailable />;
@@ -88,14 +90,19 @@ export function Shelves() {
         <Title order={1}>Your games</Title>
       </VisuallyHidden>
 
-      {spotlights.length > 0 && (
-        <SpotlightCarousel
-          key={spotlights.map((title) => title.id).join(':')}
-          titles={spotlights}
-        />
+      {(loadingSpotlight || loadingExplore) && <LoadingAnnouncement label="Loading your games" />}
+      {loadingSpotlight ? (
+        <SpotlightCarouselSkeleton />
+      ) : (
+        spotlights.length > 0 && (
+          <SpotlightCarousel
+            key={spotlights.map((title) => title.id).join(':')}
+            titles={spotlights}
+          />
+        )
       )}
 
-      {!playLaterQuery.isError && playLaterTitles.length > 0 && (
+      {available && !playLaterQuery.isError && playLaterTitles.length > 0 && (
         <TitleRail
           title="Play Later"
           seeAllTo="/play-later"
@@ -104,7 +111,7 @@ export function Shelves() {
         />
       )}
 
-      {(recentlyPlayedQuery.data?.length ?? 0) > 0 && (
+      {available && (recentlyPlayedQuery.data?.length ?? 0) > 0 && (
         <TitleRail
           title="Recently Played"
           seeAllTo="/activity"
@@ -126,19 +133,23 @@ export function Shelves() {
           onRetry={() => void readyToPlayQuery.refetch()}
         />
       )}
-      {library?.counts.ownedTitleCount === 0 && (
+      {emptyLibrary && (
         <StatusState
           kind="empty"
           title="No games in your library yet"
           message="Games will appear after they are published to your library."
         />
       )}
-      {exploreTitles.length > 0 && (
-        <TitleRail
-          title="Explore your games"
-          seeAllTo="/library"
-          titles={exploreTitles}
-        />
+      {loadingExplore ? (
+        <TitleRailSkeleton />
+      ) : (
+        exploreTitles.length > 0 && (
+          <TitleRail
+            title="Explore your games"
+            seeAllTo="/library"
+            titles={exploreTitles}
+          />
+        )
       )}
 
       {topRatedQuery.isError && (
@@ -149,12 +160,16 @@ export function Shelves() {
         />
       )}
 
-      {distinctTopRated.length > 0 && (
-        <TitleRail
-          title="Top Rated"
-          seeAllTo="/library?sortBy=rating"
-          titles={distinctTopRated}
-        />
+      {loadingSpotlight || loadingExplore ? (
+        <TitleRailSkeleton />
+      ) : (
+        distinctTopRated.length > 0 && (
+          <TitleRail
+            title="Top Rated"
+            seeAllTo="/library?sortBy=rating"
+            titles={distinctTopRated}
+          />
+        )
       )}
 
       {collectionsQuery.isError && (
@@ -165,7 +180,7 @@ export function Shelves() {
         />
       )}
 
-      {collections.length > 0 && (
+      {available && collections.length > 0 && (
         <Stack gap="xl">
           {(collectionsQuery.data ?? [])
             .filter((collection) => collection.isFeatured !== false)

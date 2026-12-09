@@ -1,8 +1,10 @@
-import { Button, Group, SimpleGrid, Stack, Text, Title } from '@mantine/core';
+import { Button, Group, SimpleGrid, Skeleton, Stack, Text, Title } from '@mantine/core';
 import type { ConsumerPlatformDetail } from '@romd/consumer-api-client';
+import { TextSkeleton } from '@romd/consumer-ui';
 import { IconArrowLeft } from '@tabler/icons-react';
 import { Link, useLocation, useParams } from 'react-router';
 import { PosterCard } from '../components/library/PosterCard';
+import { PosterGridSkeleton } from '../components/library/PosterGridSkeleton';
 import { readConsoleCardReturn } from '../components/navigation/consoleNavigation';
 import { TitleCardContext } from '../components/navigation/TitleCardContext';
 import { DestinationNavigationName } from '../components/navigation/titleNavigation';
@@ -58,6 +60,47 @@ function ConsoleHeader({ system }: { system: ConsumerPlatformDetail }) {
   );
 }
 
+function ConsoleHeaderSkeleton() {
+  return (
+    <div
+      className={`${classes.header} romd-loading-placeholder`}
+      aria-hidden
+    >
+      <div className={classes.headerCopy}>
+        <div className={classes.headerIdentity}>
+          <TextSkeleton
+            typeRole="romd-page-heading"
+            width="18rem"
+          />
+          <TextSkeleton
+            typeRole="romd-metadata"
+            width="14rem"
+          />
+        </div>
+        <Stack
+          gap={0}
+          className={classes.description}
+        >
+          <TextSkeleton
+            typeRole="romd-body"
+            width="36rem"
+          />
+          <TextSkeleton
+            typeRole="romd-body"
+            width="30rem"
+          />
+        </Stack>
+      </div>
+      <div className={`${classes.artwork} ${classes.headerArtwork}`}>
+        <Skeleton
+          height="100%"
+          radius={0}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function ConsoleDetail() {
   const { systemKey } = useParams();
   const location = useLocation();
@@ -93,27 +136,22 @@ export function ConsoleDetail() {
           Consoles
         </Button>
       </Group>
-      {detail.isLoading ? (
-        <StatusState
-          kind="loading"
-          label="Loading console"
-        />
-      ) : detail.isError ? (
+      {detail.isError ? (
         <StatusState
           kind="error"
           message="This console could not be loaded."
           onRetry={() => void detail.refetch()}
           retrying={detail.isRefetching}
         />
-      ) : !system ? (
+      ) : !detail.isLoading && !system ? (
         <StatusState
           kind="empty"
           title="Console unavailable"
           message="There are no games for this console in your library."
         />
       ) : (
-        <DestinationNavigationName value={system.shortName}>
-          <ConsoleHeader system={system} />
+        <DestinationNavigationName value={system?.shortName ?? null}>
+          {system ? <ConsoleHeader system={system} /> : <ConsoleHeaderSkeleton />}
           <Stack
             component="section"
             gap="lg"
@@ -129,12 +167,14 @@ export function ConsoleDetail() {
               >
                 Games
               </Title>
-              <Text
-                size="sm"
-                c="dimmed"
-              >
-                {system.titleCount}
-              </Text>
+              {system && (
+                <Text
+                  size="sm"
+                  c="dimmed"
+                >
+                  {system.titleCount}
+                </Text>
+              )}
             </Group>
             {titles.length > 0 && (
               <SimpleGrid
@@ -162,10 +202,11 @@ export function ConsoleDetail() {
                 ))}
               </SimpleGrid>
             )}
-            {games.isLoading && (
+            {(detail.isLoading || games.isLoading) && (
               <StatusState
                 kind="loading"
-                label="Loading games"
+                label={detail.isLoading ? 'Loading console' : 'Loading games'}
+                skeleton={<PosterGridSkeleton showSystem={false} />}
               />
             )}
             {games.isError && !games.isFetchNextPageError && (

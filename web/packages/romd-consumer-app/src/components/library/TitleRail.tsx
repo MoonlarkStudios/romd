@@ -1,9 +1,10 @@
-import { ActionIcon, Anchor, Box, Group, Stack, Text, Title } from '@mantine/core';
+import { ActionIcon, Anchor, Box, Group, Skeleton, Stack, Text, Title } from '@mantine/core';
 import type {
   ConsumerCollectionTitle,
   ConsumerTitleCard,
   RecentlyPlayedTitle,
 } from '@romd/consumer-api-client';
+import { TextSkeleton } from '@romd/consumer-ui';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -212,5 +213,50 @@ function RailArrow({ side, onClick, disabled, controls }: RailArrowProps) {
         {side === 'left' ? <IconChevronLeft size={18} /> : <IconChevronRight size={18} />}
       </ActionIcon>
     </Box>
+  );
+}
+
+const RAIL_PLACEHOLDERS = [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+];
+
+/** A rail's heading and poster row while its titles load. It clips instead of scrolling, so it takes no focus. */
+export function TitleRailSkeleton() {
+  return (
+    <Stack
+      gap="xs"
+      className="romd-loading-placeholder"
+      aria-hidden
+    >
+      <TextSkeleton
+        typeRole="romd-section-heading"
+        width="11rem"
+      />
+      <Box className="romd-rail-wrap">
+        <Box
+          className="romd-rail"
+          style={{
+            overflow: 'hidden',
+          }}
+        >
+          {RAIL_PLACEHOLDERS.map((placeholder) => (
+            <Skeleton
+              key={placeholder}
+              radius="lg"
+              style={{
+                aspectRatio: 'var(--romd-poster-aspect)',
+              }}
+            />
+          ))}
+        </Box>
+      </Box>
+    </Stack>
   );
 }

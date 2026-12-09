@@ -7,7 +7,6 @@ import {
   Pill,
   Select,
   SimpleGrid,
-  Skeleton,
   Stack,
   Text,
   TextInput,
@@ -26,7 +25,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { PlayLaterButton } from '../components/library/PlayLaterButton';
 import { PosterCard } from '../components/library/PosterCard';
-import { TitleListRow } from '../components/library/TitleListRow';
+import { PosterGridSkeleton } from '../components/library/PosterGridSkeleton';
+import { TitleListRow, TitleListSkeleton } from '../components/library/TitleListRow';
 import { TitleCardContext } from '../components/navigation/TitleCardContext';
 import { LibraryUnavailable } from '../components/status/LibraryUnavailable';
 import { StatusState } from '../components/status/StatusState';
@@ -275,6 +275,8 @@ export function Library() {
     !refreshing &&
     !catalogQuery.isError &&
     loadedResultCount > 0;
+  const loadingResults =
+    loadedResultCount === 0 && (catalogQuery.isLoading || draftPending || refreshing);
   const resultCount = `${loadedResultCount} ${loadedResultCount === 1 ? 'game' : 'games'}${
     catalogQuery.hasNextPage ? ' shown' : ''
   }`;
@@ -417,7 +419,9 @@ export function Library() {
           {compactToolbar && (showCount || selectionCount > 1) && (
             <Group gap="sm">{resultSummary}</Group>
           )}
-          <VisuallyHidden role="status">{showCount ? resultCount : ''}</VisuallyHidden>
+          <VisuallyHidden role="status">
+            {loadingResults ? 'Loading games' : showCount ? resultCount : ''}
+          </VisuallyHidden>
         </Stack>
       </Stack>
 
@@ -428,8 +432,12 @@ export function Library() {
           onRetry={() => void catalogQuery.refetch()}
           retrying={catalogQuery.isRefetching}
         />
-      ) : loadedResultCount === 0 && (catalogQuery.isLoading || draftPending || refreshing) ? (
-        <PosterGridSkeleton />
+      ) : loadingResults ? (
+        viewMode === 'grid' ? (
+          <PosterGridSkeleton />
+        ) : (
+          <TitleListSkeleton />
+        )
       ) : loadedResultCount === 0 ? (
         <StatusState
           kind="empty"
@@ -537,59 +545,5 @@ export function Library() {
         </Group>
       )}
     </Stack>
-  );
-}
-
-const SKELETON_PLACEHOLDERS = [
-  1,
-  2,
-  3,
-  4,
-  5,
-  6,
-  7,
-  8,
-  9,
-  10,
-  11,
-  12,
-];
-
-function PosterGridSkeleton() {
-  return (
-    <SimpleGrid
-      cols={{
-        base: 2,
-        xs: 3,
-        md: 4,
-        xl: 6,
-      }}
-      spacing="lg"
-      aria-hidden
-    >
-      {SKELETON_PLACEHOLDERS.map((placeholder) => (
-        <Stack
-          key={placeholder}
-          gap={10}
-        >
-          <Skeleton
-            radius="lg"
-            style={{
-              aspectRatio: 'var(--romd-poster-aspect)',
-            }}
-          />
-          <Skeleton
-            height={10}
-            width="70%"
-            radius="sm"
-          />
-          <Skeleton
-            height={8}
-            width="45%"
-            radius="sm"
-          />
-        </Stack>
-      ))}
-    </SimpleGrid>
   );
 }

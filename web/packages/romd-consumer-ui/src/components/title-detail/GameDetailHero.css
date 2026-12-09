@@ -31,6 +31,8 @@
 .romd-detail-hero[data-has-backdrop] .romd-detail-poster { display: none; }
 .romd-detail-logo { display: block; width: min(100%, 380px); height: clamp(120px, 15cqw, 200px); object-fit: contain; object-position: left center; }
 
+.romd-detail-hero[data-loading] { background: var(--romd-bg); }
+
 /* Phone content is offset from the top to sit over the backdrop band, so the back action stays overlaid there. */
 @container romd-detail (max-width: 48em) {
   .romd-detail-hero { --detail-inline: var(--mantine-spacing-lg); display: flex; min-height: 0; padding: 80px var(--detail-inline) var(--mantine-spacing-xl); }

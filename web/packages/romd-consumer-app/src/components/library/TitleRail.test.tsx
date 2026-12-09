@@ -2,7 +2,7 @@ import type { ConsumerTitleCard } from '@romd/consumer-api-client';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../../test/utils/render';
-import { TitleRail } from './TitleRail';
+import { TitleRail, TitleRailSkeleton } from './TitleRail';
 
 vi.mock('./PosterCard', () => ({
   PosterCard: ({ title }: { title: ConsumerTitleCard }) => <li>{title.name}</li>,
@@ -151,6 +151,19 @@ describe('TitleRail', () => {
     expect(rail.scrollTo).toHaveBeenLastCalledWith({
       left: 440,
       behavior: 'instant',
+    });
+  });
+});
+
+describe('TitleRailSkeleton', () => {
+  it('clips its placeholder row so the hidden rail never takes focus', () => {
+    const { container } = render(<TitleRailSkeleton />, {
+      withAuth: false,
+    });
+    const rail = container.querySelector('.romd-rail');
+    expect(rail?.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(rail).toHaveStyle({
+      overflow: 'hidden',
     });
   });
 });

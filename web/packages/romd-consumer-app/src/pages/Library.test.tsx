@@ -110,6 +110,26 @@ describe('Library', () => {
     } as ReturnType<typeof useCatalogSearch>);
   });
 
+  it('uses rows and announces progress when the saved list layout loads', () => {
+    localStorage.setItem('romd.library.viewMode', 'list');
+    vi.mocked(useCatalogSearch).mockReturnValue({
+      isLoading: true,
+    } as ReturnType<typeof useCatalogSearch>);
+    const { container } = render(<Library />);
+    expect(screen.getByRole('status')).toHaveTextContent('Loading games');
+    expect(
+      container.querySelector('.romd-loading-placeholder .mantine-Paper-root'),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Grid view',
+      }),
+    );
+    expect(
+      container.querySelector('.romd-loading-placeholder.mantine-SimpleGrid-root'),
+    ).toBeInTheDocument();
+  });
+
   it('shows system, genre, sort, and both views directly on desktop', () => {
     render(<Library />);
     expect(

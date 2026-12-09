@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ConsumerPresentation } from '../../ConsumerPresentation';
-import { GameSpotlight } from './GameSpotlight';
+import { GameSpotlight, GameSpotlightSkeleton } from './GameSpotlight';
 
 describe('GameSpotlight', () => {
   it('shows the text title and poster beside the copy when there is no hero artwork', () => {
@@ -87,5 +87,18 @@ describe('GameSpotlight', () => {
       'src',
       '/hero.png',
     );
+  });
+
+  it('holds a slide with artwork in its loading shape, hidden from assistive technology', () => {
+    const { container } = render(
+      <ConsumerPresentation>
+        <GameSpotlightSkeleton />
+      </ConsumerPresentation>,
+    );
+    const surface = container.querySelector('.romd-spotlight-surface');
+    expect(surface).toHaveAttribute('aria-hidden', 'true');
+    expect(surface?.firstElementChild).toHaveAttribute('data-has-art', 'true');
+    expect(surface?.querySelector('.romd-home-spotlight-logo')).toBeInTheDocument();
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
   });
 });

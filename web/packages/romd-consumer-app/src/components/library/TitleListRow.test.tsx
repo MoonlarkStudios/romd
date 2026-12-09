@@ -3,7 +3,7 @@ import { screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useBrowserPlaybackAvailability } from '../../hooks/useBrowserPlaybackCapability';
 import { render } from '../../test/utils/render';
-import { TitleListRow } from './TitleListRow';
+import { TitleListRow, TitleListSkeleton } from './TitleListRow';
 
 vi.mock('../../hooks/useBrowserPlaybackCapability', () => ({
   useBrowserPlaybackAvailability: vi.fn(),
@@ -92,5 +92,14 @@ describe('TitleListRow', () => {
       withAuth: false,
     });
     expect(screen.getByText('1 Release')).toBeInTheDocument();
+  });
+
+  it('reserves the badge and action columns while results load', () => {
+    const { container } = render(<TitleListSkeleton />);
+    const rows = container.querySelectorAll('.mantine-Paper-root');
+    expect(rows).toHaveLength(6);
+    expect(rows[0]?.closest('[aria-hidden="true"]')).not.toBeNull();
+    // Cover, name, four badges and the primary action: phones stack the badges beside the actions.
+    expect(rows[0]?.querySelectorAll('.mantine-Skeleton-root')).toHaveLength(7);
   });
 });

@@ -126,7 +126,12 @@ shared pieces; use them instead of inventing per-page variants:
 
 - `components/status/StatusState`: the single vocabulary for loading, error
   (with retry), and empty states. Do not add bare Loaders or ad-hoc error
-  Alerts at page level.
+  Alerts at page level. When the content's shape is known, pass a `skeleton`
+  (`TextSkeleton` lines, `PosterGridSkeleton`, `TitleRailSkeleton`, or the
+  `@romd/consumer-ui` hero and spotlight skeletons) so content replaces it in place.
+  Its loading message goes through `LoadingAnnouncement`, which mounts the
+  status region empty and fills it when placeholders reveal; use that for any
+  other page-level loading message rather than a `role="status"` mounted with its text.
 - `components/library/ArtworkFallback`: the one no-artwork treatment (hash
   gradient + monogram) for every title/shelf image fallback.
 - `components/library/PosterCard` (grid) and `TitleListRow` (list) are the

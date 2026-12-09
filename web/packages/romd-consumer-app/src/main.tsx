@@ -5,6 +5,7 @@ import '@mantine/notifications/styles.css';
 import '@romd/foundation/tokens.css';
 import '@romd/foundation/typography.css';
 import '@romd/foundation/brand.css';
+import '@romd/consumer-ui/styles.css';
 import './styles/app.css';
 
 import { StrictMode } from 'react';
