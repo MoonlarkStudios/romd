@@ -38,7 +38,9 @@
   cursor: pointer;
 }
 .topBarButton:hover { background: var(--romd-surface-raised); }
-.topBarButton:focus-visible, .menuItem:focus-visible { outline: 2px solid var(--romd-accent); outline-offset: 2px; }
+/* A controller moves focus without a key press, so the menu can't rely on
+   :focus-visible to show where it is. */
+.topBarButton:focus-visible, .menuItem:focus { outline: 2px solid var(--romd-accent); outline-offset: 2px; }
 
 .menu { position: absolute; inset: 0; z-index: 4; background: color-mix(in srgb, var(--romd-bg) 55%, transparent); }
 .menuPanel {
@@ -73,7 +75,8 @@
   text-align: left;
   cursor: pointer;
 }
-.menuItem:hover, .menuItem:focus-visible { background: var(--romd-accent-soft); }
+.menuItem:hover, .menuItem:focus { background: var(--romd-accent-soft); }
+.menuNote { display: block; padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm); color: var(--romd-text-muted); font-size: var(--romd-metadata-size); }
 .menuHints {
   display: flex;
   flex-wrap: wrap;

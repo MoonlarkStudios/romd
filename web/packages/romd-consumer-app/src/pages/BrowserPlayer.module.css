@@ -37,6 +37,9 @@
 .header > :first-child { flex: 1; min-width: 0; }
 .header > :last-child { flex-shrink: 0; }
 .stage { position: relative; min-height: 0; isolation: isolate; background: black; }
+/* A controller can answer the leave dialog, and it moves focus without a key
+   press, so :focus-visible alone would leave the choice unmarked. */
+.leaveActions button:focus { outline: 2px solid var(--romd-accent); outline-offset: 2px; }
 /* The session shell hides the cursor with its chrome while the game is idle. */
 .stage[data-cursor-hidden], .stage[data-cursor-hidden] * { cursor: none; }
 .backdrop { position: absolute; inset: 0; z-index: -1; background: var(--romd-brand-gradient); }

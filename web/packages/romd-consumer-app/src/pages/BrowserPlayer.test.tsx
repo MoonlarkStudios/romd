@@ -1178,6 +1178,97 @@ describe('BrowserPlayer', () => {
       }
     });
 
+    it('lets a controller move through the menu, answer the leave dialog and resume', async () => {
+      let pressed: number[] = [];
+      Object.defineProperty(navigator, 'getGamepads', {
+        configurable: true,
+        value: () => [
+          {
+            index: 0,
+            mapping: 'standard',
+            axes: [],
+            buttons: Array.from(
+              {
+                length: 17,
+              },
+              (_, index) => ({
+                pressed: pressed.includes(index),
+              }),
+            ),
+          },
+        ],
+      });
+      const frames = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+      const tap = async (index: number) => {
+        pressed = [
+          index,
+        ];
+        await frames();
+        pressed = [];
+        await frames();
+      };
+      try {
+        const { emit } = await startShellSession();
+        emit('menu-requested');
+        await frames();
+
+        await tap(12);
+        expect(menuItem('Quit game')).toHaveFocus();
+        expect(within(pausedMenu()).getByText('Bottom button')).toBeInTheDocument();
+        await tap(0);
+        const leaveDialog = await screen.findByRole('dialog', {
+          name: 'Leave this game?',
+        });
+        await waitFor(() =>
+          expect(
+            within(leaveDialog).getByRole('button', {
+              name: 'Keep playing',
+            }),
+          ).toHaveFocus(),
+        );
+        await tap(14);
+        expect(
+          within(leaveDialog).getByRole('button', {
+            name: 'Leave game',
+          }),
+        ).toHaveFocus();
+        await tap(1);
+        await waitFor(() => expect(menuItem('Quit game')).toHaveFocus());
+
+        await tap(9);
+        expect(
+          screen.queryByRole('dialog', {
+            name: 'Paused',
+          }),
+        ).not.toBeInTheDocument();
+        expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
+      } finally {
+        Reflect.deleteProperty(navigator, 'getGamepads');
+      }
+    });
+
+    it('says so when the browser refuses full screen', async () => {
+      Object.defineProperty(document, 'fullscreenEnabled', {
+        configurable: true,
+        value: true,
+      });
+      Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', {
+        configurable: true,
+        value: vi.fn().mockRejectedValue(new TypeError('needs a user gesture')),
+      });
+      try {
+        const { emit } = await startShellSession();
+        emit('menu-requested');
+        fireEvent.click(menuItem('Full screen'));
+        expect(await within(pausedMenu()).findByRole('status')).toHaveTextContent(
+          'needs a click or a key press',
+        );
+      } finally {
+        Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen');
+        Reflect.deleteProperty(document, 'fullscreenEnabled');
+      }
+    });
+
     it('falls back to the header controls when the player withdraws the shell', async () => {
       const { emit } = await startShellSession();
       emit('menu-requested');

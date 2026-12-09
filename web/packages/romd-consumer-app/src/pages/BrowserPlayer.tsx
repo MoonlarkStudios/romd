@@ -34,6 +34,11 @@ import { ArtworkImage } from '../components/library/ArtworkImage';
 import { PlayerMenu, type PlayerMenuItem } from '../components/player/PlayerMenu';
 import { PlayerTopBar } from '../components/player/PlayerTopBar';
 import { useIdleChrome } from '../components/player/useIdleChrome';
+import {
+  selectMenuFocus,
+  stepMenuFocus,
+  useMenuGamepad,
+} from '../components/player/useMenuGamepad';
 import { useStageFullscreen } from '../components/player/useStageFullscreen';
 import { useWakeLock } from '../components/player/useWakeLock';
 import { StatusState } from '../components/status/StatusState';
@@ -183,6 +188,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     resume: boolean;
   } | null>(null);
   const [showLeaveDialog, setShowLeaveDialog] = useState(false);
+  const leaveActionsRef = useRef<HTMLDivElement | null>(null);
   const [isLeaving, setIsLeaving] = useState(false);
   const [playerSession, setPlayerSession] = useState<PlayerSession | null>(null);
 
@@ -232,6 +238,13 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     shellEventsRef.current = {
       menuRequested: handleMenuRequested,
     };
+  });
+  // A controller reached the leave dialog through ROMD's menu, so it can answer it.
+  useMenuGamepad(shellActive && showLeaveDialog && !isLeaving, (input) => {
+    if (input === 'left' || input === 'up') stepMenuFocus(leaveActionsRef.current, -1);
+    if (input === 'right' || input === 'down') stepMenuFocus(leaveActionsRef.current, 1);
+    if (input === 'select') selectMenuFocus(leaveActionsRef.current);
+    if (input === 'back') keepPlaying();
   });
   // Where Esc leaves fullscreen (Firefox, Safari), land in the menu instead.
   const fullscreen = useStageFullscreen(stage, () => openMenu('fullscreen'));
@@ -822,7 +835,11 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       >
         <Stack gap="lg">
           <Text>Unsaved progress may be lost when you leave.</Text>
-          <Group justify="flex-end">
+          <Group
+            ref={leaveActionsRef}
+            className={classes.leaveActions}
+            justify="flex-end"
+          >
             <Button
               variant="subtle"
               color="gray"
@@ -1167,8 +1184,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                 fullscreen={{
                   ...fullscreen,
                   toggle: () => {
-                    fullscreen.toggle();
+                    const entered = fullscreen.toggle();
                     playerFrameRef.current?.focus();
+                    return entered;
                   },
                 }}
                 onMenu={() => openMenu('resume')}

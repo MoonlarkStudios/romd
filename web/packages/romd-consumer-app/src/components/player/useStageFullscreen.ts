@@ -9,7 +9,9 @@ export interface StageFullscreen {
   /** False where element fullscreen is unavailable, such as iPhone. */
   supported: boolean;
   active: boolean;
-  toggle: () => void;
+  /** Resolves false when the browser refuses, as it does for a request that
+   * didn't come from a click or a key press. */
+  toggle: () => Promise<boolean>;
 }
 
 /** Fullscreen for the player stage, so the game and ROMD's chrome go together.
@@ -46,25 +48,33 @@ export function useStageFullscreen(
     stage,
   ]);
 
-  const toggle = useCallback(() => {
-    if (!stage) return;
+  const toggle = useCallback(async () => {
+    if (!stage) return false;
     if (document.fullscreenElement === stage) {
       exitRequestedRef.current = true;
-      void document.exitFullscreen().catch(() => {
-        exitRequestedRef.current = false;
-      });
-      return;
+      return document.exitFullscreen().then(
+        () => true,
+        () => {
+          exitRequestedRef.current = false;
+          return false;
+        },
+      );
     }
-    void stage
+    return stage
       .requestFullscreen({
         navigationUI: 'hide',
       })
-      .then(() =>
-        keyboardLock()?.lock([
-          'Escape',
-        ]),
-      )
-      .catch(() => undefined);
+      .then(
+        () => {
+          void keyboardLock()
+            ?.lock([
+              'Escape',
+            ])
+            .catch(() => undefined);
+          return true;
+        },
+        () => false,
+      );
   }, [
     stage,
   ]);

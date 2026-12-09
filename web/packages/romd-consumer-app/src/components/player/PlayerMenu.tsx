@@ -5,8 +5,9 @@ import {
   IconPlayerPlayFilled,
   IconPower,
 } from '@tabler/icons-react';
-import { type KeyboardEvent, useEffect, useRef } from 'react';
+import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import classes from './PlayerShell.module.css';
+import { selectMenuFocus, stepMenuFocus, useMenuGamepad } from './useMenuGamepad';
 import type { StageFullscreen } from './useStageFullscreen';
 
 export type PlayerMenuItem = 'resume' | 'controls' | 'fullscreen' | 'quit';
@@ -22,6 +23,36 @@ interface PlayerMenuProps {
   onQuit: () => void;
 }
 
+const KEY_HINTS = [
+  [
+    '↑↓',
+    'Move',
+  ],
+  [
+    'Enter',
+    'Select',
+  ],
+  [
+    'Esc',
+    'Back',
+  ],
+] as const;
+// Face buttons by position, since controllers disagree on their letters.
+const PAD_HINTS = [
+  [
+    'D-pad',
+    'Move',
+  ],
+  [
+    'Bottom button',
+    'Select',
+  ],
+  [
+    'Right button',
+    'Back',
+  ],
+] as const;
+
 /** ROMD's pause menu, drawn over the game inside the stage so it shows in
  * fullscreen. The game is already paused when this mounts. */
 export function PlayerMenu({
@@ -33,6 +64,8 @@ export function PlayerMenu({
   onQuit,
 }: PlayerMenuProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const [usingPad, setUsingPad] = useState(false);
+  const [fullscreenRefused, setFullscreenRefused] = useState(false);
   const items: Array<{
     id: PlayerMenuItem;
     label: string;
@@ -57,7 +90,9 @@ export function PlayerMenu({
             id: 'fullscreen' as const,
             label: fullscreen.active ? 'Exit full screen' : 'Full screen',
             Icon: fullscreen.active ? IconMinimize : IconMaximize,
-            onSelect: fullscreen.toggle,
+            // Browsers refuse fullscreen asked for by a controller button.
+            onSelect: () =>
+              void fullscreen.toggle().then((changed) => setFullscreenRefused(!changed)),
           },
         ]
       : []),
@@ -69,16 +104,24 @@ export function PlayerMenu({
     },
   ];
 
-  const menuButtons = () =>
-    Array.from(panelRef.current?.querySelectorAll<HTMLButtonElement>('button') ?? []);
-
   // biome-ignore lint/correctness/useExhaustiveDependencies: focus once, when the menu opens
   useEffect(() => {
-    const buttons = menuButtons();
+    const buttons = Array.from(
+      panelRef.current?.querySelectorAll<HTMLButtonElement>('button') ?? [],
+    );
     (buttons.find((button) => button.dataset.item === initialItem) ?? buttons[0])?.focus();
   }, []);
 
+  useMenuGamepad(true, (input) => {
+    setUsingPad(true);
+    if (input === 'up') stepMenuFocus(panelRef.current, -1);
+    if (input === 'down') stepMenuFocus(panelRef.current, 1);
+    if (input === 'select') selectMenuFocus(panelRef.current);
+    if (input === 'back' || input === 'start') onResume();
+  });
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    setUsingPad(false);
     if (event.key === 'Escape') {
       event.preventDefault();
       onResume();
@@ -93,9 +136,7 @@ export function PlayerMenu({
     if (step === 0) return;
     // Tab moves like the arrows, which also keeps focus inside the menu.
     event.preventDefault();
-    const buttons = menuButtons();
-    const current = buttons.findIndex((button) => button.matches(':focus'));
-    buttons[(current + step + buttons.length) % buttons.length]?.focus();
+    stepMenuFocus(panelRef.current, step);
   };
 
   return (
@@ -129,19 +170,21 @@ export function PlayerMenu({
             {label}
           </button>
         ))}
+        {fullscreenRefused && (
+          <output className={classes.menuNote}>
+            Your browser needs a click or a key press to change full screen.
+          </output>
+        )}
         <div
           className={classes.menuHints}
           aria-hidden="true"
         >
-          <span>
-            <kbd className={classes.key}>↑↓</kbd>Move
-          </span>
-          <span>
-            <kbd className={classes.key}>Enter</kbd>Select
-          </span>
-          <span>
-            <kbd className={classes.key}>Esc</kbd>Back
-          </span>
+          {(usingPad ? PAD_HINTS : KEY_HINTS).map(([key, action]) => (
+            <span key={action}>
+              <kbd className={classes.key}>{key}</kbd>
+              {action}
+            </span>
+          ))}
         </div>
       </div>
     </div>
