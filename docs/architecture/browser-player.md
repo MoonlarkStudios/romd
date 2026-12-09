@@ -211,7 +211,10 @@ fullscreen and cursor hiding, and EmulatorJS only emulates:
 - The frame hides the EmulatorJS toolbar and right-click menu.
 - Esc, Select+Start in either order and the Home button send `menu-requested`
   instead of reaching the game. Start is held back for 120 ms so the chord never
-  delivers it; a Start tap or hold still reaches the game.
+  delivers it; a Start tap or hold still reaches the game. The chord, Home and
+  the Start delay apply only to a pad the browser reports with
+  `mapping: "standard"`; any other pad passes straight through, because its
+  button numbers don't identify Select, Start or Home.
 - `mode` says who owns input. In `play` the game does. In `menu` the frame
   releases every held button and sends the game nothing. In `panel` the
   EmulatorJS Controls panel receives everything, so a mapping can capture any
@@ -220,6 +223,11 @@ fullscreen and cursor hiding, and EmulatorJS only emulates:
   where the browser has Keyboard Lock, locks Esc so it opens the menu instead of
   leaving fullscreen. Every overlay shown during a session, the leave dialog
   included, renders inside the stage, because fullscreen shows nothing else.
+- While its menu or leave dialog is open, the consumer polls
+  `navigator.getGamepads()` itself (`useMenuGamepad`), again for standard-layout
+  pads only. Presses are edge-triggered, and whatever is held when the menu
+  opens is ignored until released. Gamepad presses are not user activation, so a
+  fullscreen request chosen with a controller is refused and the menu says so.
 - Pointer movement in the frame arrives as throttled `activity` events. After
   2.5 seconds without activity the consumer hides its top bar and asks the frame
   to hide the cursor.
@@ -365,6 +373,10 @@ outbound requests from the player origin.
   listeners and the toolbar, context-menu and key-capture selectors. A pin
   change needs the adapter requalified; until then the player reports
   `shell-unavailable` and the EmulatorJS toolbar returns.
+- **Non-standard controller layouts**: when a browser doesn't recognize a
+  controller's layout (seen with an 8BitDo Pro 2 in Firefox), the shell's
+  controller shortcuts and menu navigation are off for that pad. Esc and the
+  keyboard still reach the menu.
 - **Keyboard Lock is Chromium-only**: in Firefox and Safari Esc leaves
   fullscreen, and the consumer opens its menu when that happens.
 - **Safari behaviors**: same-site placement avoids ITP partitioning, but

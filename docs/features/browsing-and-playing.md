@@ -66,6 +66,14 @@ with the arrow keys and Enter, and press Esc to resume. **Controls** opens the
 key and controller mappings. **Quit game** asks before it closes the session, so
 save your progress in the game first.
 
+A controller works in the menu too: the D-pad or left stick moves, the bottom
+face button selects, and the right face button or Start goes back. Browsers only
+change full screen after a click or a key press, so choose **Full screen** with
+the mouse or keyboard. The controller shortcuts and menu controls need a
+controller your browser recognizes with the standard button layout. If yours
+isn't recognized, it still plays the game; use Esc and the keyboard for the
+menu.
+
 Moving the pointer over the game shows a bar with the game's name, a **Menu**
 button and a full-screen button. The bar and the pointer hide again after a
 couple of seconds. In full screen, Esc opens the menu in Chrome and Edge; hold
