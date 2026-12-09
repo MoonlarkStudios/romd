@@ -11,7 +11,7 @@ it('activates native remapping after releasing Enter without leaking it into cap
     nativeCapture();
     panel.querySelector('[hidden]')?.removeAttribute('hidden');
   });
-  const clean = enhanceControlPanel(panel, document.createElement('button'));
+  const clean = enhanceControlPanel(panel, document.createElement('button'), vi.fn());
   const set = panel.querySelector('a');
   expect(set?.tabIndex).toBe(0);
   set?.dispatchEvent(
@@ -54,7 +54,8 @@ describe('native control panel enhancement', () => {
     close?.addEventListener('click', () => {
       panel.style.display = 'none';
     });
-    const clean = enhanceControlPanel(panel, trigger);
+    const closed = vi.fn();
+    const clean = enhanceControlPanel(panel, trigger, closed);
     tabs[1].dispatchEvent(
       new KeyboardEvent('keyup', {
         key: 'Enter',
@@ -69,6 +70,7 @@ describe('native control panel enhancement', () => {
       }),
     );
     expect(document.activeElement).toBe(trigger);
+    expect(closed).toHaveBeenCalledOnce();
     clean();
     panel.style.display = '';
     close?.dispatchEvent(

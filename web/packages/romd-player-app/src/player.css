@@ -12,7 +12,8 @@ body[data-playing] { background: black; }
 .shipweb-start { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); padding: 16px 32px; border: 1px solid var(--romd-accent-line); border-radius: 6px; background: var(--romd-accent); color: var(--romd-on-accent); font: inherit; font-weight: 700; cursor: pointer; }
 .shipweb-canvas { display: block; width: 100%; height: 100%; border: 0; background: black; }
 /* Pinned EmulatorJS 4.2.3 selectors. Keep overrides scoped to presentation;
-   native input, saves, fullscreen and runtime sizing remain emulator-owned. */
+   native input, saves and runtime sizing remain emulator-owned. Fullscreen is
+   emulator-owned too, unless the portal's session shell is installed. */
 #game .ejs_start_button {
   position: absolute;
   bottom: auto !important;
@@ -49,6 +50,10 @@ body:not([data-playing]) #game.ejs_parent { background: transparent; }
 #game.ejs_parent, #game.ejs_parent * { font-family: var(--romd-font-display); }
 
 body:not([data-playing]) #game .ejs_menu_bar { visibility: hidden; }
+/* Session shell: the portal draws the menu, so the native toolbar and
+   right-click menu never show, and the portal decides when the cursor hides. */
+body[data-shell] #game :is(.ejs_menu_bar, .ejs_context_menu) { display: none !important; }
+.romd-cursor-hidden, .romd-cursor-hidden * { cursor: none !important; }
 
 /* Only the pinned Controls panel: other native dialogs keep their own layout. */
 #game .romd-controls {

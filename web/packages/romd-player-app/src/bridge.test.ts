@@ -117,6 +117,7 @@ describe('PlayerBridge', () => {
         type: 'hello',
         features: [
           'session-controls',
+          'session-shell',
         ],
         protocol: 2,
         emulatorJs: {
@@ -400,6 +401,111 @@ describe('PlayerBridge', () => {
     });
     bridge.dispose();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  function shellEmulator(): StubEmulator & {
+    gamepad: {
+      listeners: Record<string, () => void>;
+    };
+  } {
+    return Object.assign(new StubEmulator(), {
+      gamepad: {
+        listeners: {
+          buttondown: vi.fn(),
+          buttonup: vi.fn(),
+          axischanged: vi.fn(),
+        },
+      },
+    });
+  }
+
+  it('installs the shell only after opt-in, drives it from the portal and removes it on shutdown', () => {
+    const { bridge, port } = initializedBridge();
+    port.receive({
+      type: 'enable-controls',
+    });
+    port.receive({
+      type: 'enable-shell',
+    });
+    port.receive(validLoad());
+    window.EJS_emulator = shellEmulator();
+    window.EJS_ready?.();
+    window.EJS_onGameStart?.();
+    expect(port.messages).toContainEqual({
+      type: 'event',
+      event: 'shell-ready',
+    });
+    expect(document.body.dataset.shell).toBe('');
+
+    port.receive({
+      type: 'shell',
+      mode: 'play',
+      cursorHidden: true,
+    });
+    expect(document.documentElement.classList.contains('romd-cursor-hidden')).toBe(true);
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+      }),
+    );
+    expect(port.messages.at(-1)).toEqual({
+      type: 'event',
+      event: 'menu-requested',
+    });
+
+    port.receive({
+      type: 'shutdown',
+    });
+    expect(document.body.dataset.shell).toBeUndefined();
+    expect(document.documentElement.classList.contains('romd-cursor-hidden')).toBe(false);
+    bridge.dispose();
+  });
+
+  it('reports the shell unavailable without session controls or a matching runtime', () => {
+    const withoutControls = initializedBridge();
+    withoutControls.port.receive({
+      type: 'enable-shell',
+    });
+    withoutControls.port.receive(validLoad());
+    window.EJS_emulator = shellEmulator();
+    window.EJS_ready?.();
+    window.EJS_onGameStart?.();
+    expect(withoutControls.port.messages).toContainEqual({
+      type: 'event',
+      event: 'shell-unavailable',
+    });
+    expect(document.body.dataset.shell).toBeUndefined();
+    withoutControls.bridge.dispose();
+  });
+
+  it('keeps the shell and its events off for a portal that never asks for it', () => {
+    const { bridge, port } = initializedBridge();
+    port.receive({
+      type: 'enable-controls',
+    });
+    port.receive(validLoad());
+    window.EJS_emulator = shellEmulator();
+    window.EJS_ready?.();
+    window.EJS_onGameStart?.();
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+      }),
+    );
+    for (const event of [
+      'shell-ready',
+      'shell-unavailable',
+      'menu-requested',
+    ]) {
+      expect(port.messages).not.toContainEqual({
+        type: 'event',
+        event,
+      });
+    }
+    expect(document.body.dataset.shell).toBeUndefined();
+    bridge.dispose();
   });
 
   it('resolves a local dataPath against the player origin', async () => {

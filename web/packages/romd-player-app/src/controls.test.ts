@@ -42,7 +42,7 @@ describe('pinned session controls', () => {
   it('pauses before opening native settings and resumes with game focus', () => {
     const runtime = runtimeFixture();
     const paused = vi.fn();
-    const adapter = createSessionControls(runtime, '4.2.3', timers(), paused, vi.fn());
+    const adapter = createSessionControls(runtime, '4.2.3', timers(), paused, vi.fn(), vi.fn());
     adapter?.control('open-controls');
     expect(runtime.paused).toBe(true);
     expect(runtime.controlMenu.style.display).toBe('');
@@ -56,10 +56,31 @@ describe('pinned session controls', () => {
     adapter?.dispose();
   });
 
+  it('closes native settings without resuming, and reports a close made in the panel', () => {
+    const runtime = runtimeFixture();
+    const closed = vi.fn();
+    const adapter = createSessionControls(runtime, '4.2.3', timers(), vi.fn(), vi.fn(), closed);
+    adapter?.control('open-controls');
+    adapter?.control('close-controls');
+    expect(runtime.controlMenu.style.display).toBe('none');
+    expect(runtime.paused).toBe(true);
+    expect(closed).not.toHaveBeenCalled();
+
+    adapter?.control('open-controls');
+    const close = runtime.controlMenu.querySelector('button');
+    close?.addEventListener('click', () => {
+      runtime.controlMenu.style.display = 'none';
+    });
+    close?.click();
+    expect(closed).toHaveBeenCalledOnce();
+    expect(runtime.paused).toBe(true);
+    adapter?.dispose();
+  });
+
   it('observes native state changes, deduplicates them and stops observing on disposal', () => {
     const runtime = runtimeFixture();
     const paused = vi.fn();
-    const adapter = createSessionControls(runtime, '4.2.3', timers(), paused, vi.fn());
+    const adapter = createSessionControls(runtime, '4.2.3', timers(), paused, vi.fn(), vi.fn());
     runtime.pause();
     vi.advanceTimersByTime(600);
     expect(paused.mock.calls).toEqual([
@@ -90,14 +111,23 @@ describe('pinned session controls', () => {
   });
 
   it('fails closed for incompatible runtimes and disables only controls on command failure', () => {
-    expect(createSessionControls({}, '4.2.3', timers(), vi.fn(), vi.fn())).toBeNull();
-    expect(createSessionControls(runtimeFixture(), '4.3.0', timers(), vi.fn(), vi.fn())).toBeNull();
+    expect(createSessionControls({}, '4.2.3', timers(), vi.fn(), vi.fn(), vi.fn())).toBeNull();
+    expect(
+      createSessionControls(runtimeFixture(), '4.3.0', timers(), vi.fn(), vi.fn(), vi.fn()),
+    ).toBeNull();
     const runtime = runtimeFixture();
     runtime.pause = () => {
       throw new Error('runtime failure');
     };
     const unavailable = vi.fn();
-    const adapter = createSessionControls(runtime, '4.2.3', timers(), vi.fn(), unavailable);
+    const adapter = createSessionControls(
+      runtime,
+      '4.2.3',
+      timers(),
+      vi.fn(),
+      unavailable,
+      vi.fn(),
+    );
     adapter?.control('pause');
     adapter?.control('pause');
     expect(unavailable).toHaveBeenCalledOnce();

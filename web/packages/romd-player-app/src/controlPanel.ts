@@ -1,6 +1,10 @@
 /** Presentation/accessibility adapter for EmulatorJS 4.2.3's existing panel.
  * Preserve its handlers, including mousedown-based key capture. */
-export function enhanceControlPanel(panel: HTMLElement, trigger: HTMLElement): () => void {
+export function enhanceControlPanel(
+  panel: HTMLElement,
+  trigger: HTMLElement,
+  onClosed: () => void,
+): () => void {
   panel.classList.add('romd-controls');
   panel.setAttribute('role', 'region');
   panel.setAttribute('aria-label', 'Control Settings');
@@ -44,7 +48,10 @@ export function enhanceControlPanel(panel: HTMLElement, trigger: HTMLElement): (
   };
   const click = () => {
     syncTabs();
-    if (panel.style.display === 'none') trigger.focus();
+    if (panel.style.display === 'none') {
+      trigger.focus();
+      onClosed();
+    }
   };
   panel.addEventListener('keydown', keydown);
   panel.addEventListener('keyup', keydown);

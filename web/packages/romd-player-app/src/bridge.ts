@@ -15,8 +15,13 @@ import { createSessionControls } from './controls';
 import { repairGamepads } from './gamepads';
 import { prepareBrowserSaves } from './saveRecovery';
 import { browserSaveName, scopeBrowserSaveDatabase } from './saveStorage';
+import { installSessionShell, type SessionShell } from './shell';
 import { type ShipWebSession, startShipWeb } from './shipWeb';
-import { type EmulatorJsExitApi, EmulatorJsShutdownAdapter } from './shutdown';
+import {
+  type EmulatorJsExitApi,
+  EmulatorJsShutdownAdapter,
+  PINNED_SHUTDOWN_EMULATORJS_VERSION,
+} from './shutdown';
 
 export const ASSET_LOADING_TIMEOUT_MS = 20_000;
 export const CORE_LOADING_TIMEOUT_MS = 30_000;
@@ -77,6 +82,8 @@ export class PlayerBridge {
   private disposeGamepads: (() => void) | null = null;
   private controlsEnabled = false;
   private controls: ReturnType<typeof createSessionControls> = null;
+  private shellEnabled = false;
+  private shell: SessionShell | null = null;
   private readonly allowedParents: Set<string>;
   private readonly shutdownAdapter: EmulatorJsShutdownAdapter;
   private port: MessagePort | undefined;
@@ -130,6 +137,7 @@ export class PlayerBridge {
   dispose(): void {
     this.shipWebSession?.dispose();
     this.savePreparation.abort();
+    this.disposeShell();
     this.disposeGamepads?.();
     this.disposeGamepads = null;
     this.controls?.dispose();
@@ -169,6 +177,11 @@ export class PlayerBridge {
         ? []
         : [
             'session-controls',
+            ...(this.config.emulatorJs.version === PINNED_SHUTDOWN_EMULATORJS_VERSION
+              ? [
+                  'session-shell',
+                ]
+              : []),
           ],
       protocol: PLAYER_PROTOCOL_VERSION,
       emulatorJs: {
@@ -194,6 +207,14 @@ export class PlayerBridge {
       this.controlsEnabled = true;
       return;
     }
+    if (message.type === 'enable-shell') {
+      this.shellEnabled = true;
+      return;
+    }
+    if (message.type === 'shell') {
+      this.shell?.setMode(message.mode, message.cursorHidden);
+      return;
+    }
     if (message.type === 'control') {
       this.controls?.control(message.action);
       return;
@@ -205,6 +226,7 @@ export class PlayerBridge {
         return;
       }
       this.savePreparation.abort();
+      this.disposeShell();
       this.disposeGamepads?.();
       this.disposeGamepads = null;
       this.controls?.dispose();
@@ -429,9 +451,32 @@ export class PlayerBridge {
         this.config.emulatorJs.version,
         this.dependencies,
         (paused) => this.postEvent(paused ? 'paused' : 'resumed'),
-        () => this.postEvent('controls-unavailable'),
+        () => {
+          this.postEvent('controls-unavailable');
+          if (this.shell) {
+            this.disposeShell();
+            this.postEvent('shell-unavailable');
+          }
+        },
+        () => {
+          if (this.shell) this.postEvent('controls-closed');
+        },
       );
       if (this.controls) this.postEvent('controls-ready');
+    }
+    // The portal's menu pauses through the session controls, so the shell
+    // never takes the toolbar's place without them.
+    if (this.shellEnabled && !this.shell) {
+      this.shell = this.controls
+        ? installSessionShell(
+            this.dependencies.window.EJS_emulator,
+            this.config.emulatorJs.version,
+            this.dependencies.document,
+            this.dependencies,
+            (event) => this.postEvent(event),
+          )
+        : null;
+      this.postEvent(this.shell ? 'shell-ready' : 'shell-unavailable');
     }
   };
 
@@ -443,6 +488,7 @@ export class PlayerBridge {
   };
 
   private readonly handleEmulatorExit = (): void => {
+    this.disposeShell();
     this.disposeGamepads?.();
     this.disposeGamepads = null;
     this.controls?.dispose();
@@ -454,7 +500,13 @@ export class PlayerBridge {
     this.shutdownAdapter.observeExit(isEmulatorJsApi(emulator) ? emulator : undefined);
   };
 
+  private disposeShell(): void {
+    this.shell?.dispose();
+    this.shell = null;
+  }
+
   private failLoading(code: string, message: string): void {
+    this.disposeShell();
     this.disposeGamepads?.();
     this.disposeGamepads = null;
     this.controls?.dispose();
