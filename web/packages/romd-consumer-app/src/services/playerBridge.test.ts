@@ -547,6 +547,108 @@ describe('createPlayerBridge', () => {
   });
 
   it.each([
+    [
+      'the shell and sound',
+      [
+        'session-controls',
+        'session-shell',
+        'session-sound',
+      ],
+      true,
+    ],
+    [
+      'sound without the shell',
+      [
+        'session-controls',
+        'session-sound',
+      ],
+      false,
+    ],
+  ])('negotiates sound only alongside the shell (%s)', async (_name, features, supported) => {
+    const channel = installMessageChannel();
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const onEvent = vi.fn();
+    const bridge = createPlayerBridge(
+      frame,
+      {
+        playerOrigin: 'http://player.localhost:5175',
+        emulatorJs: {
+          version: '4.2.3',
+          source: 'cdn',
+          dataPath: 'https://example.test/data/',
+        },
+        cores: [
+          'snes9x',
+        ],
+      },
+      {
+        core: 'snes9x',
+        displayName: 'Game',
+        saveId: 'b'.repeat(64),
+        verifiedFile: {
+          relativePath: 'game.sfc',
+          sha256: 'a'.repeat(64),
+          blob: new Blob([
+            'x',
+          ]),
+        },
+      },
+      onEvent,
+    );
+    frame.dispatchEvent(new Event('load'));
+    channel.port1.receive({
+      type: 'hello',
+      protocol: 2,
+      emulatorJs: {
+        version: '4.2.3',
+        source: 'cdn',
+      },
+      cores: [
+        'snes9x',
+      ],
+      features,
+    });
+    channel.port1.receive({
+      type: 'event',
+      event: 'ready',
+    });
+    await bridge.ready;
+    const sent = () => channel.port1.postMessage.mock.calls.map(([message]) => message);
+    const enableSound = {
+      type: 'enable-sound',
+    };
+    if (supported) expect(sent()).toContainEqual(enableSound);
+    else expect(sent()).not.toContainEqual(enableSound);
+    channel.port1.postMessage.mockClear();
+
+    bridge.setSound(0.4, false);
+    expect(channel.port1.postMessage).not.toHaveBeenCalled();
+    const remembered = {
+      type: 'sound',
+      volume: 0.3,
+      muted: true,
+    };
+    channel.port1.receive(remembered);
+    if (supported) expect(onEvent).toHaveBeenLastCalledWith(remembered);
+    else expect(onEvent).not.toHaveBeenCalledWith(remembered);
+
+    bridge.setSound(0.4, false);
+    expect(sent()).toEqual(
+      supported
+        ? [
+            {
+              type: 'sound',
+              volume: 0.4,
+              muted: false,
+            },
+          ]
+        : [],
+    );
+    bridge.dispose();
+  });
+
+  it.each([
     'exit',
     'error',
     'timeout',
