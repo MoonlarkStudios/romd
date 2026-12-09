@@ -9,12 +9,14 @@ interface ArtworkFallbackProps {
  * The shared no-artwork treatment: a title-hash gradient plate with a faint
  * monogram, echoing the console's procedural cover plates. Use everywhere a
  * title or shelf has no artwork so fallbacks look identical across the app.
+ * It is decoration: the surrounding link or heading names the title.
  */
 export function ArtworkFallback({ name, fontSize = 52 }: ArtworkFallbackProps) {
   const hue = hueFromName(name);
 
   return (
     <Box
+      aria-hidden
       style={{
         display: 'grid',
         placeItems: 'center',

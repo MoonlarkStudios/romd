@@ -4,6 +4,7 @@ import romdLockupDark from '@romd/foundation/brand/romd-lockup-horizontal-dark.s
 import { useState } from 'react';
 import { Navigate, useLocation } from 'react-router';
 import { useAuth } from '../contexts/AuthContext';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 export function Login() {
   const { login, isAuthenticated, isLoading } = useAuth();
@@ -17,6 +18,7 @@ export function Login() {
       } | null
     )?.error ?? null;
   const error = redirectError ?? callbackError;
+  useDocumentTitle('Sign in');
 
   if (isLoading) {
     return (

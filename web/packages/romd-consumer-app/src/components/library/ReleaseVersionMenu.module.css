@@ -1,4 +1,15 @@
-.trigger { height: auto; min-height: 36px; max-width: 100%; padding-block: var(--mantine-spacing-xs); }
-.label { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.trigger {
+  flex: 0 0 44px;
+  height: auto;
+  min-height: 44px;
+  padding-inline: 0;
+}
+.trigger::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+}
 .dropdown { max-width: calc(100vw - 24px); }
 .dropdown button { overflow-wrap: anywhere; }

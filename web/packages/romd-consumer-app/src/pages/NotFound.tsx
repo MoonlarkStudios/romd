@@ -2,8 +2,10 @@ import { Button } from '@mantine/core';
 import { IconDeviceGamepad2 } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { StatusState } from '../components/status/StatusState';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 export function NotFound() {
+  useDocumentTitle('Page not found');
   return (
     <StatusState
       kind="empty"

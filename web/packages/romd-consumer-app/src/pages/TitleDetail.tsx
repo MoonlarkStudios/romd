@@ -2,34 +2,20 @@ import {
   GameDetailHero,
   GameMetadata,
   type GameMetadataProps,
-  PlatformMark,
+  TextSkeleton,
 } from '@romd/consumer-ui';
 import { consumerServerOrigin } from '../api/server';
 import '@romd/consumer-ui/styles.css';
-import {
-  Accordion,
-  AspectRatio,
-  Badge,
-  Button,
-  Group,
-  Image,
-  Modal,
-  SimpleGrid,
-  Stack,
-  Tabs,
-  Text,
-  Title,
-} from '@mantine/core';
+import { Accordion, Badge, Button, Group, Skeleton, Stack, Tabs, Text } from '@mantine/core';
 import { useReducedMotion } from '@mantine/hooks';
 import type {
-  ConsumerMediaRef,
   ConsumerRelease,
   ConsumerTitleCard,
   ConsumerTitleDetail,
 } from '@romd/consumer-api-client';
 import { SHIPWEB_RUNTIME } from '@romd/player-protocol';
-import { IconArrowLeft, IconDownload, IconPlayerPlayFilled } from '@tabler/icons-react';
-import { type ReactNode, useContext, useState } from 'react';
+import { IconArrowLeft, IconCheck, IconDownload, IconPlayerPlayFilled } from '@tabler/icons-react';
+import { type ReactNode, useContext, useId, useState } from 'react';
 import { Link, useLocation, useOutletContext, useParams, useSearchParams } from 'react-router';
 import { ArtworkFallback } from '../components/library/ArtworkFallback';
 import { ArtworkImage } from '../components/library/ArtworkImage';
@@ -37,16 +23,18 @@ import { DiscSetDownloads } from '../components/library/DiscSetDownloads';
 import { PlayLaterButton } from '../components/library/PlayLaterButton';
 import { ReleaseManifestPanel } from '../components/library/ReleaseManifestPanel';
 import { ReleaseVersionMenu } from '../components/library/ReleaseVersionMenu';
+import { TitleMediaGallery } from '../components/library/TitleMediaGallery';
 import {
   type FeaturedGameSelection,
   FeaturedGameTransition,
 } from '../components/navigation/FeaturedGameTransition';
-import { TitleCardTransitionContext } from '../components/navigation/TitleCardTransition';
+import { TitlePreviewContext } from '../components/navigation/TitleCardContext';
 import { TitleLink } from '../components/navigation/TitleLink';
 import { type ReturnContext, readReturnContext } from '../components/navigation/titleNavigation';
 import { StatusState } from '../components/status/StatusState';
 import { useBrowserPlaybackCapability } from '../hooks/useBrowserPlaybackCapability';
 import { useTitleDetail } from '../hooks/useConsumerLibrary';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { usePlayLaterMembership } from '../hooks/usePlayLater';
 import {
   type BrowserPlaybackPreflight,
@@ -58,8 +46,14 @@ import type { PlayerCapabilityResult } from '../services/playerBridge';
 import { canPlayWithShipWeb } from '../services/shipWebPlayback';
 import { artworkDeliveryUrl, selectArtwork, titleLogoWidth } from '../utils/artwork';
 import { formatBytes } from '../utils/format';
-import { formatList } from '../utils/library';
+import { releaseVersionCaption, releaseVersionName } from '../utils/library';
+import { buildTitleGallery } from '../utils/titleGallery';
 import classes from './TitleDetail.module.css';
+
+const releaseDateFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'long',
+  timeZone: 'UTC',
+});
 
 export function TitleDetail() {
   const { titleId } = useParams();
@@ -67,16 +61,7 @@ export function TitleDetail() {
   const capability = useBrowserPlaybackCapability();
   const location = useLocation();
   const returnTo = readReturnContext(location.state);
-  const cardTransition = useContext(TitleCardTransitionContext);
-  const cardSelection = cardTransition?.selection;
-  const cardMotion = Boolean(
-    cardTransition?.motionAllowed &&
-      returnTo.titleCard?.titleId === titleId &&
-      cardSelection?.title.id === titleId &&
-      cardSelection?.card.entryKey === returnTo.titleCard?.entryKey &&
-      cardSelection?.sourcePath === returnTo.href.split(/[?#]/)[0],
-  );
-  const cardCoverWidth = cardMotion ? cardSelection?.coverWidth : undefined;
+  const openedCard = useContext(TitlePreviewContext)?.title;
   const [featuredGame] = useOutletContext<FeaturedGameSelection | null>() ?? [];
   const featuredTitle =
     location.state?.featuredTitleId === titleId && featuredGame?.id === titleId
@@ -87,13 +72,11 @@ export function TitleDetail() {
   });
   const transitionEnabled =
     Boolean(featuredTitle) && !reducedMotion && typeof document.startViewTransition === 'function';
-  const transitionPreview = transitionEnabled
-    ? featuredTitle
-    : cardMotion
-      ? cardSelection?.title
-      : null;
+  // The opened card already holds the header's name, artwork and metadata.
+  const preview = featuredTitle ?? (openedCard && openedCard.id === titleId ? openedCard : null);
+  useDocumentTitle(titleQuery.data?.name ?? preview?.name);
   const [params, setParams] = useSearchParams();
-  const [activeMedia, setActiveMedia] = useState<ConsumerMediaRef | null>(null);
+  const [expandedRelease, setExpandedRelease] = useState<string | null>(null);
   const [downloadRelease, setDownloadRelease] = useState<string | null>(null);
   const title = titleQuery.data;
   const playLater = usePlayLaterMembership(
@@ -108,57 +91,53 @@ export function TitleDetail() {
       : [],
   );
   if (titleQuery.isLoading)
-    return transitionPreview ? (
+    return (
       <div className={classes.page}>
         <TitleOverview
-          title={transitionPreview}
+          title={preview}
           returnTo={returnTo}
           transitionEnabled={transitionEnabled}
-          cardMotion={cardMotion}
-          cardCoverWidth={cardCoverWidth}
+          actions={<HeroActionsSkeleton />}
         />
         <StatusState
           kind="loading"
           label="Loading game information"
+          skeleton={<TitleDetailsSkeleton />}
         />
       </div>
-    ) : (
-      <StatusState kind="loading" />
-    );
-  if (titleQuery.error instanceof ConsumerGameUnavailableError)
-    return (
-      <StatusState
-        kind="empty"
-        title="This game is no longer available in your library"
-        action={
-          <Button
-            component={Link}
-            to="/library"
-            variant="light"
-          >
-            Browse games
-          </Button>
-        }
-      />
     );
   if (titleQuery.isError || !title)
     return (
-      <StatusState
-        kind="error"
-        message="This title could not be loaded."
-        onRetry={() => void titleQuery.refetch()}
-        retrying={titleQuery.isRefetching}
-      />
+      <Stack gap="var(--romd-page-gap)">
+        <Group>
+          <TitleBackButton returnTo={returnTo} />
+        </Group>
+        {titleQuery.error instanceof ConsumerGameUnavailableError ? (
+          <StatusState
+            kind="empty"
+            title="This game is no longer available in your library"
+            action={
+              <Button
+                component={Link}
+                to="/library"
+                variant="light"
+              >
+                Browse games
+              </Button>
+            }
+          />
+        ) : (
+          <StatusState
+            kind="error"
+            message="This title could not be loaded."
+            onRetry={() => void titleQuery.refetch()}
+            retrying={titleQuery.isRefetching}
+          />
+        )}
+      </Stack>
     );
 
-  const media = title.media.filter(
-    (item) =>
-      ![
-        'video',
-        'background',
-        'logo',
-      ].includes(item.type.toLowerCase()),
-  );
+  const media = buildTitleGallery(title, consumerServerOrigin());
   const requestedTab = params.get('tab');
   const tab = [
     'details',
@@ -198,48 +177,12 @@ export function TitleDetail() {
     capability.data.capability.shipWeb &&
     !getDownloadVerificationUnavailableReason() &&
     canPlayWithShipWeb(title, selectedRelease);
-  const releasePlayUrl =
-    selectedRelease && `/titles/${title.id}/releases/${selectedRelease.id}/play`;
-  const releasePlayAction = releasePlayUrl && (
-    <>
-      {playback?.status === 'playable' && (
-        <Button
-          component={TitleLink}
-          to={releasePlayUrl}
-          leftSection={<IconPlayerPlayFilled size={16} />}
-        >
-          Play
-        </Button>
-      )}
-      {canPlayShipWeb && (
-        <Button
-          variant="default"
-          component={TitleLink}
-          to={`${releasePlayUrl}?runtime=${SHIPWEB_RUNTIME}`}
-        >
-          Play with Ship of Harkinian
-        </Button>
-      )}
-      {playback?.status !== 'playable' && !canPlayShipWeb && (
-        <Text
-          size="sm"
-          c="dimmed"
-        >
-          {capability.isLoading
-            ? 'Checking play availability…'
-            : 'Browser play is unavailable for this release.'}
-        </Text>
-      )}
-    </>
-  );
   return (
     <div className={classes.page}>
       <TitleOverview
         title={title}
         returnTo={returnTo}
         transitionEnabled={transitionEnabled}
-        cardMotion={cardMotion}
-        cardCoverWidth={cardCoverWidth}
         actions={
           <HeroActions
             titleId={title.id}
@@ -254,8 +197,13 @@ export function TitleDetail() {
                 membership={playLater.get(title.id)}
               />
             }
-            onSelectRelease={(id) => select('release', id)}
+            onSelectRelease={(id) => {
+              setExpandedRelease(null);
+              setDownloadRelease(null);
+              select('release', id);
+            }}
             onDownload={() => {
+              setExpandedRelease(selectedRelease?.id ?? null);
               setDownloadRelease(selectedRelease?.id ?? null);
               select('tab', 'releases');
             }}
@@ -264,7 +212,10 @@ export function TitleDetail() {
       />
       <Tabs
         value={tab}
-        onChange={(value) => select('tab', value ?? 'details')}
+        onChange={(value) => {
+          setDownloadRelease(null);
+          select('tab', value ?? 'details');
+        }}
         keepMounted={false}
         className={classes.tabs}
       >
@@ -287,8 +238,6 @@ export function TitleDetail() {
                   <ArtworkImage
                     artwork={title.artwork}
                     alt={`${title.name} box art`}
-                    titleCoverId={cardMotion ? title.id : undefined}
-                    transitionWidth={cardCoverWidth}
                     style={{
                       aspectRatio: '3 / 4',
                     }}
@@ -296,71 +245,43 @@ export function TitleDetail() {
                   />
                 </div>
               )}
-              <Stack
-                gap="md"
-                className={classes.summaryText}
+              <Text
+                component="div"
+                className={classes.description}
               >
-                <Title
-                  order={2}
-                  className="romd-section-heading"
-                >
-                  {title.name}
-                </Title>
-                <Text className={classes.description}>
-                  {title.description ?? 'A description has not been added yet.'}
-                </Text>
-              </Stack>
+                {descriptionParagraphs(
+                  title.description ?? 'A description has not been added yet.',
+                ).map(({ key, text }) => (
+                  <p key={key}>{text}</p>
+                ))}
+              </Text>
             </div>
-            <SimpleGrid
-              cols={{
-                base: 2,
-                sm: 3,
-              }}
-              spacing="xl"
-            >
-              {[
-                [
-                  'Developer',
-                  title.developer,
-                ],
-                [
-                  'Publisher',
-                  title.publisher,
-                ],
-                [
-                  'Released',
-                  title.releaseDate,
-                ],
-                [
-                  'Genre',
-                  title.genre,
-                ],
-                [
-                  'Players',
-                  title.players?.toString(),
-                ],
-              ].flatMap(([label, value]) =>
-                label && value
-                  ? [
-                      <InfoCell
-                        key={label}
-                        label={label}
-                        value={value}
-                      />,
-                    ]
-                  : [],
-              )}
-              <Stack gap={2}>
-                <Text className="romd-eyebrow">Platform</Text>
-                <Text
-                  component="div"
-                  size="sm"
-                  fw={600}
-                >
-                  <PlatformMark system={title.system} />
-                </Text>
-              </Stack>
-            </SimpleGrid>
+            {(title.developer || title.publisher || title.releaseDate) && (
+              <dl className={classes.credits}>
+                {title.developer && (
+                  <>
+                    <dt>Developer</dt>
+                    <dd>{title.developer}</dd>
+                  </>
+                )}
+                {title.publisher && (
+                  <>
+                    <dt>Publisher</dt>
+                    <dd>{title.publisher}</dd>
+                  </>
+                )}
+                {title.releaseDate && (
+                  <>
+                    <dt>Released</dt>
+                    <dd>
+                      <time dateTime={title.releaseDate}>
+                        {releaseDateFormat.format(new Date(title.releaseDate))}
+                      </time>
+                    </dd>
+                  </>
+                )}
+              </dl>
+            )}
           </div>
         </Tabs.Panel>
         <Tabs.Panel
@@ -374,75 +295,81 @@ export function TitleDetail() {
             <DiscSetDownloads titleId={title.id} />
             {title.releases.length === 0 ? (
               <Text>No release is available yet.</Text>
-            ) : title.releases.length === 1 ? (
-              <ReleaseManifestPanel
-                key={selectedRelease?.id}
-                release={selectedRelease}
-                autoDownload={downloadRelease === selectedRelease?.id}
-                onDownloadStarted={() => setDownloadRelease(null)}
-                playAction={releasePlayAction}
-              />
             ) : (
-              <Stack gap="md">
-                <Text c="dimmed">Choose the version you want to play or download.</Text>
-                <Accordion
-                  variant="separated"
-                  radius="md"
-                  value={selectedRelease?.id ?? null}
-                  onChange={(id) => {
-                    if (id) {
-                      setDownloadRelease(null);
-                      select('release', id);
-                    }
-                  }}
-                >
-                  {title.releases.map((release) => (
+              <Accordion
+                value={expandedRelease === selectedRelease?.id ? expandedRelease : null}
+                onChange={(id) => {
+                  setDownloadRelease(null);
+                  setExpandedRelease(id);
+                  if (id && id !== selectedRelease?.id) select('release', id);
+                }}
+              >
+                {title.releases.map((release) => {
+                  const selected = release.id === selectedRelease?.id;
+                  const showSelection = selected && title.releases.length > 1;
+                  return (
                     <Accordion.Item
                       key={release.id}
                       value={release.id}
                     >
-                      <Accordion.Control>
-                        <Stack gap="xs">
-                          <Group
-                            gap="sm"
-                            wrap="wrap"
-                          >
-                            <Text fw={600}>{formatList(release.regions, release.name)}</Text>
-                            {release.id === title.defaultReleaseId && (
-                              <Badge variant="light">Default</Badge>
+                      <Accordion.Control aria-current={showSelection || undefined}>
+                        <span className={classes.releaseRow}>
+                          <span className={classes.releaseIdentity}>
+                            <span className={classes.releaseName}>
+                              {releaseVersionName(release)}
+                            </span>
+                            {showSelection && (
+                              <IconCheck
+                                size={16}
+                                aria-label="Selected version"
+                                role="img"
+                              />
                             )}
-                            {!release.isComplete && <Badge color="bronze">Missing files</Badge>}
-                          </Group>
-                          <Text
-                            size="sm"
-                            c="dimmed"
-                          >
-                            {[
-                              formatList(release.languages, 'Language unspecified'),
-                              release.revision,
-                              formatBytes(release.sizeBytes),
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </Text>
-                        </Stack>
+                            {!release.isComplete && (
+                              <Badge
+                                component="span"
+                                size="sm"
+                                color="bronze"
+                              >
+                                Missing files
+                              </Badge>
+                            )}
+                            {release.languages.length > 0 && (
+                              <span className={classes.releaseLanguages}>
+                                {release.languages.join(', ')}
+                              </span>
+                            )}
+                          </span>
+                          <span className={classes.releaseSize}>
+                            {formatBytes(release.sizeBytes)}
+                          </span>
+                          <span>Files</span>
+                        </span>
                       </Accordion.Control>
                       <Accordion.Panel>
-                        {release.id === selectedRelease?.id && (
+                        {selected && expandedRelease === release.id && (
                           <ReleaseManifestPanel
                             key={release.id}
-                            showSummary={false}
                             release={release}
                             autoDownload={downloadRelease === release.id}
                             onDownloadStarted={() => setDownloadRelease(null)}
-                            playAction={releasePlayAction}
                           />
                         )}
                       </Accordion.Panel>
                     </Accordion.Item>
-                  ))}
-                </Accordion>
-              </Stack>
+                  );
+                })}
+              </Accordion>
+            )}
+            {canPlayShipWeb && selectedRelease && (
+              <Button
+                mt="sm"
+                variant="subtle"
+                component={TitleLink}
+                to={`/titles/${title.id}/releases/${selectedRelease.id}/play?runtime=${SHIPWEB_RUNTIME}`}
+              >
+                Play with Ship of Harkinian
+              </Button>
             )}
           </div>
         </Tabs.Panel>
@@ -450,55 +377,13 @@ export function TitleDetail() {
           value="media"
           className={classes.panel}
         >
-          {media.length ? (
-            <SimpleGrid
-              cols={{
-                base: 2,
-                sm: 3,
-                lg: 4,
-              }}
-            >
-              {media.map((item, index) => (
-                <AspectRatio
-                  key={item.id}
-                  ratio={4 / 3}
-                >
-                  <button
-                    className={classes.media}
-                    type="button"
-                    onClick={() => setActiveMedia(item)}
-                    aria-label={`View ${item.type} ${index + 1}`}
-                  >
-                    <img
-                      src={artworkDeliveryUrl(item.url, consumerServerOrigin()) ?? undefined}
-                      alt={`${title.name} — ${item.type}`}
-                      loading="lazy"
-                    />
-                  </button>
-                </AspectRatio>
-              ))}
-            </SimpleGrid>
-          ) : (
-            <Text>No media is available yet.</Text>
-          )}
+          <TitleMediaGallery
+            key={title.id}
+            name={title.name}
+            images={media}
+          />
         </Tabs.Panel>
       </Tabs>
-      <Modal
-        opened={activeMedia !== null}
-        onClose={() => setActiveMedia(null)}
-        size="xl"
-        title={activeMedia?.type ?? 'Media'}
-        centered
-      >
-        {activeMedia && (
-          <Image
-            src={artworkDeliveryUrl(activeMedia.url, consumerServerOrigin()) ?? undefined}
-            alt={`${title.name} — ${activeMedia.type}`}
-            fit="contain"
-            mah="75vh"
-          />
-        )}
-      </Modal>
     </div>
   );
 }
@@ -507,22 +392,18 @@ function TitleOverview({
   title,
   returnTo,
   transitionEnabled,
-  cardMotion,
-  cardCoverWidth,
   actions,
 }: {
-  title: Pick<ConsumerTitleCard, 'id' | 'name' | 'artwork'> & GameMetadataProps;
+  title: (Pick<ConsumerTitleCard, 'id' | 'name' | 'artwork'> & GameMetadataProps) | null;
   returnTo: ReturnContext;
   transitionEnabled: boolean;
-  cardMotion: boolean;
-  cardCoverWidth?: number;
   actions?: ReactNode;
 }) {
   const [failedBackdrop, setFailedBackdrop] = useState<string | null>(null);
-  const backdrop = title.artwork?.find(
+  const backdrop = title?.artwork?.find(
     (item) => item.role === 'Backdrop' && artworkDeliveryUrl(item.url, consumerServerOrigin()),
   );
-  const backdropKey = `${title.id}:${backdrop?.contentVersion}:${backdrop?.url}`;
+  const backdropKey = `${title?.id}:${backdrop?.contentVersion}:${backdrop?.url}`;
   const hasBackdrop = Boolean(backdrop && failedBackdrop !== backdropKey);
 
   return (
@@ -533,14 +414,20 @@ function TitleOverview({
       {/* Give the snapshot one host element, including the presentation provider's styles. */}
       <div>
         <GameDetailHero
-          name={title.name}
+          {...(title
+            ? {
+                name: title.name,
+              }
+            : {
+                loading: true,
+              })}
           backdrop={
-            hasBackdrop ? (
+            title && hasBackdrop ? (
               <ArtworkImage
                 artwork={title.artwork}
                 artworkRole="Backdrop"
                 priority
-                transitionWidth={transitionEnabled || cardMotion ? window.innerWidth : undefined}
+                transitionWidth={transitionEnabled ? window.innerWidth : undefined}
                 style={{
                   height: '100%',
                   aspectRatio: 'auto',
@@ -550,16 +437,16 @@ function TitleOverview({
             ) : undefined
           }
           poster={
-            <ArtworkImage
-              artwork={title.artwork}
-              priority
-              titleCoverId={cardMotion ? title.id : undefined}
-              transitionWidth={cardCoverWidth}
-              fallback={<ArtworkFallback name={title.name} />}
-            />
+            title && (
+              <ArtworkImage
+                artwork={title.artwork}
+                priority
+                fallback={<ArtworkFallback name={title.name} />}
+              />
+            )
           }
           logoUrl={artworkDeliveryUrl(
-            selectArtwork(title.artwork, 'Logo', titleLogoWidth, window.devicePixelRatio)?.url,
+            selectArtwork(title?.artwork, 'Logo', titleLogoWidth, window.devicePixelRatio)?.url,
             consumerServerOrigin(),
           )}
           wrapLogo={
@@ -574,26 +461,106 @@ function TitleOverview({
                 )
               : undefined
           }
-          metadata={<GameMetadata {...title} />}
-          backAction={
-            <Button
-              variant="subtle"
-              color="gray"
-              leftSection={<IconArrowLeft size={16} />}
-              component={Link}
-              to={returnTo.href}
-              viewTransition={cardMotion}
-              state={{
-                restoreTitleReturn: returnTo,
-              }}
-            >
-              {returnTo.label}
-            </Button>
-          }
+          metadata={title && <GameMetadata {...title} />}
+          backAction={<TitleBackButton returnTo={returnTo} />}
           actions={actions}
         />
       </div>
     </FeaturedGameTransition>
+  );
+}
+
+function TitleBackButton({ returnTo }: { returnTo: ReturnContext }) {
+  return (
+    <Button
+      variant="subtle"
+      color="gray"
+      leftSection={<IconArrowLeft size={16} />}
+      component={Link}
+      to={returnTo.href}
+      state={{
+        restoreTitleReturn: returnTo,
+      }}
+    >
+      {returnTo.label}
+    </Button>
+  );
+}
+
+/** The primary action above the Download and Play Later row. */
+function HeroActionsSkeleton() {
+  return (
+    <Stack
+      className={`${classes.heroActions} romd-loading-placeholder`}
+      gap={6}
+      aria-hidden
+    >
+      <Skeleton
+        height={44}
+        radius="sm"
+      />
+      <Group gap="xs">
+        <Skeleton
+          height={42}
+          width="7.5rem"
+          radius="sm"
+        />
+        <Skeleton
+          height={42}
+          width="8.5rem"
+          radius="sm"
+        />
+      </Group>
+    </Stack>
+  );
+}
+
+const TAB_PLACEHOLDER_WIDTHS = [
+  '4rem',
+  '4.5rem',
+  '3.5rem',
+];
+const DESCRIPTION_PLACEHOLDER_WIDTHS = [
+  '100%',
+  '96%',
+  '92%',
+  '58%',
+];
+
+/** The tab row and description while a game's details load. */
+function TitleDetailsSkeleton() {
+  return (
+    <div
+      className={`${classes.tabs} romd-loading-placeholder`}
+      aria-hidden
+    >
+      <Group
+        gap="lg"
+        py="lg"
+        wrap="nowrap"
+      >
+        {TAB_PLACEHOLDER_WIDTHS.map((width) => (
+          <TextSkeleton
+            key={width}
+            typeRole="romd-body"
+            width={width}
+          />
+        ))}
+      </Group>
+      <Stack
+        gap={0}
+        maw="64ch"
+        className={classes.panel}
+      >
+        {DESCRIPTION_PLACEHOLDER_WIDTHS.map((width) => (
+          <TextSkeleton
+            key={width}
+            typeRole="romd-body"
+            width={width}
+          />
+        ))}
+      </Stack>
+    </div>
   );
 }
 
@@ -648,6 +615,7 @@ function HeroActions({
   onSelectRelease,
   onDownload,
 }: HeroActionsProps) {
+  const captionId = useId();
   if (!selectedRelease) {
     return (
       <Group gap="sm">
@@ -663,63 +631,91 @@ function HeroActions({
   }
 
   const playable = playback?.status === 'playable';
+  const hasVersions = releases.length > 1;
+  const action = checking ? 'Checking play availability' : playable ? 'Play Now' : 'Download';
+  const primaryProps = {
+    size: 'md',
+    color: 'mint',
+    className: classes.primaryAction,
+    'aria-label': action,
+    'aria-describedby': hasVersions ? captionId : undefined,
+  };
+  const label = (
+    <span className={classes.actionLabel}>
+      <span>{action}</span>
+      {hasVersions && (
+        <span
+          id={captionId}
+          className={classes.versionCaption}
+        >
+          {releaseVersionCaption(selectedRelease, releases)}
+        </span>
+      )}
+    </span>
+  );
 
   return (
-    <Stack gap={6}>
-      <Group gap="sm">
+    <Stack
+      className={classes.heroActions}
+      gap={6}
+    >
+      <Button.Group
+        className={classes.primaryGroup}
+        data-split={hasVersions || undefined}
+      >
         {checking ? (
           <Button
+            {...primaryProps}
             loading
             disabled
           >
-            Checking play availability
+            {label}
           </Button>
         ) : playable ? (
           <Button
-            size="md"
+            {...primaryProps}
             component={TitleLink}
             to={`/titles/${titleId}/releases/${selectedRelease.id}/play`}
-            color="mint"
             leftSection={<IconPlayerPlayFilled size={18} />}
           >
-            Play Now
+            {label}
           </Button>
         ) : (
           <Button
-            size="md"
+            {...primaryProps}
             component="a"
             href="#release-download"
             onClick={onDownload}
-            color="mint"
             leftSection={<IconDownload size={18} />}
           >
-            Download
+            {label}
           </Button>
         )}
-
+        {hasVersions && (
+          <ReleaseVersionMenu
+            releases={releases}
+            selectedRelease={selectedRelease}
+            defaultReleaseId={defaultReleaseId}
+            captionId={captionId}
+            onSelectRelease={onSelectRelease}
+          />
+        )}
+      </Button.Group>
+      <Group gap="xs">
         {playable && (
           <Button
             size="md"
             component="a"
             href="#release-download"
             onClick={onDownload}
-            variant="default"
+            variant="subtle"
+            color="gray"
             leftSection={<IconDownload size={18} />}
           >
             Download
           </Button>
         )}
-
         {playLaterAction}
-
-        {releases.length > 1 && (
-          <ReleaseVersionMenu
-            releases={releases}
-            selectedRelease={selectedRelease}
-            defaultReleaseId={defaultReleaseId}
-            onSelectRelease={onSelectRelease}
-          />
-        )}
       </Group>
       {!checking && !playable && playback?.status === 'download-only' && (
         <Text
@@ -733,26 +729,19 @@ function HeroActions({
   );
 }
 
-interface InfoCellProps {
-  label: string;
-  value: string;
-  mono?: boolean;
-}
-
-function InfoCell({ label, value, mono }: InfoCellProps) {
-  return (
-    <Stack gap={2}>
-      <Text className="romd-eyebrow">{label}</Text>
-      <Text
-        fz={mono ? 12 : 'sm'}
-        fw={600}
-        ff={mono ? 'monospace' : undefined}
-        style={{
-          wordBreak: 'break-word',
-        }}
-      >
-        {value}
-      </Text>
-    </Stack>
-  );
+/** Blank lines separate paragraphs; a single line break stays inside its paragraph. */
+function descriptionParagraphs(description: string) {
+  const occurrences = new Map<string, number>();
+  return description
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean)
+    .map((text) => {
+      const occurrence = (occurrences.get(text) ?? 0) + 1;
+      occurrences.set(text, occurrence);
+      return {
+        key: `${occurrence}:${text}`,
+        text,
+      };
+    });
 }

@@ -1,16 +1,9 @@
+import { readFileSync } from 'node:fs';
 import type { ConsumerTitleCard } from '@romd/consumer-api-client';
-import { screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
 import { render } from '../../test/utils/render';
 import { PosterCard } from './PosterCard';
-
-vi.mock('../../hooks/useBrowserPlaybackCapability', () => ({
-  useBrowserPlaybackAvailability: vi.fn(() => ({
-    available: true,
-    reason: null,
-    loading: false,
-  })),
-}));
 
 describe('PosterCard', () => {
   it('renders server-resolved contained artwork instead of the compatibility cover URL', () => {
@@ -31,9 +24,15 @@ describe('PosterCard', () => {
         variants: [],
       },
     ];
-    const { container } = render(<PosterCard title={title} />, {
-      withAuth: false,
-    });
+    const { container } = render(
+      <PosterCard
+        title={title}
+        caption="below"
+      />,
+      {
+        withAuth: false,
+      },
+    );
     expect(container.querySelector('img')).toHaveAttribute(
       'src',
       `${window.location.origin}/media/selected`,
@@ -44,50 +43,110 @@ describe('PosterCard', () => {
     expect(container.innerHTML).not.toContain('/media/old-cover');
   });
 
-  it('renders a detail link and a play link as siblings, not nested anchors', () => {
-    render(<PosterCard title={createTitle()} />, {
-      withAuth: false,
+  it.each([
+    'reveal',
+    'below',
+  ] as const)('fits the full cover to the bottom of a %s card and labels failed artwork', async (caption) => {
+    const title = createTitle();
+    title.artwork = [
+      {
+        role: 'Poster',
+        url: '/media/landscape-box',
+        assetId: null,
+        fallbackReason: 'LegacyCover',
+        fit: 'Cover',
+        focalX: 0,
+        focalY: 0,
+        variants: [],
+        contentVersion: 'landscape-box',
+        width: 600,
+        height: 400,
+        originalWidth: 600,
+        originalHeight: 400,
+      },
+    ];
+    render(
+      <div>
+        <style>{readFileSync(`${import.meta.dirname}/../../styles/app.css`, 'utf8')}</style>
+        <PosterCard
+          title={title}
+          caption={caption}
+        />
+      </div>,
+      {
+        withAuth: false,
+      },
+    );
+    const card = within(
+      screen.getByRole('link', {
+        name: title.name,
+      }),
+    );
+    const cover = card.getByRole('presentation');
+    const monogram = card.getByText('CT');
+    expect(cover).toHaveStyle({
+      objectFit: 'contain',
+      objectPosition: 'center bottom',
     });
-
-    const detailLinks = screen.getAllByRole('link', {
-      name: 'Chrono Trigger',
-    });
-    expect(detailLinks.length).toBeGreaterThanOrEqual(1);
-    expect(detailLinks.every((link) => link.getAttribute('href') === '/titles/title-1')).toBe(true);
-
-    const playLink = screen.getByRole('link', {
-      name: 'Play Chrono Trigger',
-    });
-    expect(playLink).toHaveAttribute('href', '/titles/title-1/releases/release-1/play');
-
-    // The play link must not be a descendant of any detail link (nested <a> is invalid).
-    for (const detailLink of detailLinks) {
-      expect(
-        within(detailLink).queryByRole('link', {
-          name: 'Play Chrono Trigger',
-        }),
-      ).toBeNull();
+    expect(monogram).not.toBeVisible();
+    await act(async () => fireEvent.load(cover));
+    expect(monogram).not.toBeVisible();
+    if (caption === 'below') {
+      expect(card.getByText(title.name)).toBeVisible();
+      expect(card.getByText('SNES')).toBeVisible();
+    } else {
+      expect(card.getByText(title.name)).not.toBeVisible();
     }
+    fireEvent.error(cover);
+    expect(monogram).toBeVisible();
+    expect(card.getByText(title.name)).toBeVisible();
   });
 
-  it('omits the play link when no default Release is available', () => {
+  it('leaves the system out of the caption where every title shares one', () => {
     render(
       <PosterCard
-        title={{
-          ...createTitle(),
-          defaultReleaseId: null,
-        }}
+        title={createTitle()}
+        caption="below"
+        showSystem={false}
+      />,
+      {
+        withAuth: false,
+      },
+    );
+    const card = screen.getByRole('link', {
+      name: 'Chrono Trigger',
+    });
+    expect(within(card).getByText('Chrono Trigger')).toBeVisible();
+    expect(within(card).queryByText('SNES')).not.toBeInTheDocument();
+    expect(card).not.toHaveAccessibleDescription();
+  });
+
+  it('keeps the cover to one title link and the Play Later action outside it', () => {
+    render(
+      <PosterCard
+        title={createTitle()}
+        caption="below"
+        playLaterAction={<button type="button">Play Later for Chrono Trigger</button>}
       />,
       {
         withAuth: false,
       },
     );
 
+    const links = screen.getAllByRole('link');
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute('href', '/titles/title-1');
+    expect(screen.getByRole('listitem')).toContainElement(links[0]);
     expect(
-      screen.queryByRole('link', {
-        name: 'Play Chrono Trigger',
+      within(links[0]).queryByRole('button', {
+        name: 'Play Later for Chrono Trigger',
       }),
     ).toBeNull();
+    expect(
+      screen.getByRole('button', {
+        name: 'Play Later for Chrono Trigger',
+      }),
+    ).toBeInTheDocument();
   });
 });
 

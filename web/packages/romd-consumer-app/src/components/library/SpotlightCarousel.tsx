@@ -2,7 +2,7 @@ import { Carousel } from '@mantine/carousel';
 import { Box, Button, UnstyledButton, VisuallyHidden } from '@mantine/core';
 import { useReducedMotion } from '@mantine/hooks';
 import type { ConsumerTitleCard } from '@romd/consumer-api-client';
-import { GameSpotlight } from '@romd/consumer-ui';
+import { GameSpotlight, GameSpotlightSkeleton } from '@romd/consumer-ui';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import type { EmblaCarouselType } from 'embla-carousel';
 import { useState } from 'react';
@@ -32,16 +32,13 @@ export function SpotlightCarousel({ titles }: { titles: ConsumerTitleCard[] }) {
   });
   const multiple = titles.length > 1;
   return (
-    <Box
-      component="section"
-      className="romd-spotlight-carousel"
-      aria-label="Featured games"
-      aria-roledescription="carousel"
-      style={{
-        '--romd-spotlight-start-index': initialSlide,
-      }}
-    >
+    <Box className="romd-spotlight-carousel">
+      {/* Mantine's root is the carousel region; naming it makes it the one landmark for this block. */}
       <Carousel
+        aria-label="Featured games"
+        style={{
+          '--romd-spotlight-start-index': initialSlide,
+        }}
         initialSlide={initialSlide}
         getEmblaApi={setEmbla}
         onSlideChange={(index) => {
@@ -115,6 +112,15 @@ export function SpotlightCarousel({ titles }: { titles: ConsumerTitleCard[] }) {
       >
         {titles[active]?.name}, {active + 1} of {titles.length}
       </VisuallyHidden>
+    </Box>
+  );
+}
+
+/** The featured block's full-bleed frame while its games load. */
+export function SpotlightCarouselSkeleton() {
+  return (
+    <Box className="romd-spotlight-carousel">
+      <GameSpotlightSkeleton />
     </Box>
   );
 }

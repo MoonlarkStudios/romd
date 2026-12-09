@@ -104,6 +104,7 @@ paket-files/
 # Claude Code agent worktrees nested in the checkout
 /.claude/worktrees/
 /.claude/settings.local.json
+/.claude/launch.json
 
 ## ROMD specific
 *.db

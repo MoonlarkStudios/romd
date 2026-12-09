@@ -126,11 +126,19 @@ shared pieces; use them instead of inventing per-page variants:
 
 - `components/status/StatusState`: the single vocabulary for loading, error
   (with retry), and empty states. Do not add bare Loaders or ad-hoc error
-  Alerts at page level.
+  Alerts at page level. When the content's shape is known, pass a `skeleton`
+  (`TextSkeleton` lines, `PosterGridSkeleton`, `TitleRailSkeleton`, or the
+  `@romd/consumer-ui` hero and spotlight skeletons) so content replaces it in place.
+  Its loading message goes through `LoadingAnnouncement`, which mounts the
+  status region empty and fills it when placeholders reveal; use that for any
+  other page-level loading message rather than a `role="status"` mounted with its text.
 - `components/library/ArtworkFallback`: the one no-artwork treatment (hash
   gradient + monogram) for every title/shelf image fallback.
 - `components/library/PosterCard` (grid) and `TitleListRow` (list) are the
-  title-card family; the old `TitleCard` was removed.
+  title-card family; the old `TitleCard` was removed. They and `ConsoleCard`
+  render `<li>`: place them in a `ul` with the `romd-plain-list` class.
+- `hooks/useDocumentTitle`: every routed page names the browser tab with its
+  `h1` text; `AppLayout` moves focus to `<main>` on forward navigation.
 - `hooks/useHistoryBack`: back navigation that preserves browsing context,
   with a deep-link fallback route.
 - `styles/app.css` holds consumer-only composition (grain, rails, poster

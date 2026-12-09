@@ -6,10 +6,7 @@ import type {
 } from '@romd/consumer-api-client';
 import { GamePosterSurface } from '@romd/consumer-ui';
 import '@romd/consumer-ui/styles.css';
-import { IconPlayerPlayFilled } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
-import { useBrowserPlaybackAvailability } from '../../hooks/useBrowserPlaybackCapability';
-import { useTitleCardArtwork } from '../navigation/TitleCardTransition';
 import { TitleLink } from '../navigation/TitleLink';
 import { ArtworkFallback } from './ArtworkFallback';
 import { ArtworkImage } from './ArtworkImage';
@@ -18,33 +15,37 @@ type PosterTitle = ConsumerTitleCard | ConsumerCollectionTitle | RecentlyPlayedT
 
 interface PosterCardProps {
   title: PosterTitle;
+  /** Rails reveal the name on hover or focus; grids always show it below the cover. */
+  caption: 'reveal' | 'below';
+  /** Shown below the name in grids; leave it out where every title shares a system. */
+  showSystem?: boolean;
   matchedName?: string | null;
-  showPlayAction?: boolean;
   playLaterAction?: ReactNode;
-  showTitle?: boolean;
 }
 
 export function PosterCard({
   title,
+  caption,
+  showSystem = true,
   matchedName,
-  showPlayAction = true,
   playLaterAction,
-  showTitle = false,
 }: PosterCardProps) {
-  const defaultReleaseId = title.defaultReleaseId ?? null;
-  const playback = useBrowserPlaybackAvailability(title.system.key);
-  const showCaption = showTitle || Boolean(matchedName);
-  const cardArtwork = useTitleCardArtwork();
+  const reveal = caption === 'reveal';
 
   return (
-    <Box className="romd-poster">
+    <Box
+      component="li"
+      className="romd-poster"
+    >
       <Box
         component={TitleLink}
         to={`/titles/${title.id}`}
         cardLinkRole="cover"
         aria-label={title.name}
+        aria-description={!reveal && showSystem ? title.system.name : undefined}
+        className={reveal ? 'romd-shelf-cover' : undefined}
         style={{
-          display: 'block',
+          display: reveal ? 'grid' : 'block',
           color: 'inherit',
           textDecoration: 'none',
         }}
@@ -52,39 +53,46 @@ export function PosterCard({
         <GamePosterSurface>
           <ArtworkImage
             artwork={title.artwork}
-            {...cardArtwork}
+            fullImagePosition="center bottom"
             style={{
               aspectRatio: 'var(--romd-poster-aspect)',
             }}
             fallback={<ArtworkFallback name={title.name} />}
-            missingArtworkLabel={
-              showCaption ? null : (
-                <Text
-                  className="romd-card-title romd-poster-fallback-name"
-                  lineClamp={4}
-                  title={title.name}
-                >
-                  {title.name}
-                </Text>
-              )
-            }
           />
         </GamePosterSurface>
-        {showCaption && (
+        {reveal ? (
           <Text
-            className="romd-metadata romd-poster-caption"
-            lineClamp={1}
-            title={title.name}
+            className="romd-body romd-shelf-name"
+            aria-hidden
           >
             {title.name}
           </Text>
+        ) : (
+          <Box className="romd-poster-caption">
+            <Text
+              className="romd-card-title"
+              lineClamp={2}
+              title={title.name}
+            >
+              {title.name}
+            </Text>
+            {showSystem && (
+              <Text
+                className="romd-metadata"
+                c="dimmed"
+                lineClamp={1}
+                title={title.system.name}
+              >
+                {title.system.compactLabel}
+              </Text>
+            )}
+          </Box>
         )}
       </Box>
       {matchedName && (
         <Text
           className="romd-metadata"
           c="dimmed"
-          mx="xs"
           lineClamp={2}
           title={matchedName}
         >
@@ -93,30 +101,6 @@ export function PosterCard({
       )}
 
       {playLaterAction && <Box className="romd-poster-play-later">{playLaterAction}</Box>}
-
-      {showPlayAction && defaultReleaseId && playback.available && (
-        <Box
-          className="romd-poster-play"
-          component={TitleLink}
-          to={`/titles/${title.id}/releases/${defaultReleaseId}/play`}
-          aria-label={`Play ${title.name}`}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            margin: 'auto',
-            width: 52,
-            height: 52,
-            borderRadius: '50%',
-            display: 'grid',
-            placeItems: 'center',
-            color: 'var(--romd-on-accent)',
-            background: 'var(--romd-accent)',
-            boxShadow: '0 10px 30px -8px var(--romd-accent-glow)',
-          }}
-        >
-          <IconPlayerPlayFilled size={22} />
-        </Box>
-      )}
     </Box>
   );
 }

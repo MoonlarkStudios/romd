@@ -6,6 +6,7 @@ import { Link } from 'react-router';
 import { PlayLaterButton } from '../components/library/PlayLaterButton';
 import { PosterCard } from '../components/library/PosterCard';
 import { StatusState } from '../components/status/StatusState';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useChangePlayLater, usePlayLaterTitles } from '../hooks/usePlayLater';
 
 interface RecentRemoval {
@@ -89,6 +90,7 @@ function UndoRemoval({
 
 export function PlayLater() {
   const saved = usePlayLaterTitles();
+  useDocumentTitle('Play Later');
   const [notice, setNotice] = useState<{
     removal: RecentRemoval;
     restored?: boolean;
@@ -203,6 +205,8 @@ export function PlayLater() {
         />
       ) : (
         <SimpleGrid
+          component="ul"
+          className="romd-plain-list"
           cols={{
             base: 2,
             xs: 3,
@@ -215,8 +219,7 @@ export function PlayLater() {
             <PosterCard
               key={title.id}
               title={title}
-              showPlayAction={false}
-              showTitle
+              caption="below"
               playLaterAction={
                 <PlayLaterButton
                   title={title}

@@ -39,6 +39,7 @@ import { useWakeLock } from '../components/player/useWakeLock';
 import { StatusState } from '../components/status/StatusState';
 import { useAuth } from '../contexts/AuthContext';
 import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { putPlaySessionSnapshot } from '../hooks/usePlayActivity';
 import { createBrowserPlayActivity } from '../services/browserPlayActivity';
 import {
@@ -150,6 +151,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   });
   const issueManifest = useIssueReleaseManifest();
   const title = titleQuery.data;
+  useDocumentTitle(title?.name);
   const release = title?.releases.find((candidate) => candidate.id === releaseId) ?? null;
   const abortRef = useRef<AbortController | null>(null);
   const verifiedFileRef = useRef<VerifiedDownload | null>(null);

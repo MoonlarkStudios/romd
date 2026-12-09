@@ -1,7 +1,8 @@
-import { Tooltip, VisuallyHidden } from '@mantine/core';
+import { Skeleton, Tooltip, VisuallyHidden } from '@mantine/core';
 import { IconStar, IconUser, IconUsers } from '@tabler/icons-react';
 import { useState } from 'react';
 import { useAssetUrl } from '../../assetOrigin';
+import { TextSkeleton } from '../skeleton/TextSkeleton';
 import type { ReferenceIcon } from './ReferenceCatalog';
 
 export interface RatingPresentation {
@@ -171,6 +172,43 @@ export function GameMetadata({
           {genre && <li>{genre}</li>}
         </ul>
       )}
+    </div>
+  );
+}
+
+/** The badge and fact rows while a game loads: a rating mark, platform badge, and two text facts. */
+export function GameMetadataSkeleton() {
+  return (
+    <div
+      className="romd-game-metadata"
+      aria-hidden
+    >
+      <div className="romd-game-metadata-badges">
+        <Skeleton
+          width={25}
+          height={38}
+          radius="xs"
+        />
+        <Skeleton
+          width={64}
+          height={36}
+          radius="sm"
+        />
+        <TextSkeleton
+          typeRole="romd-body"
+          width="4.5rem"
+        />
+        <TextSkeleton
+          typeRole="romd-body"
+          width="4.5rem"
+        />
+      </div>
+      <div className="romd-game-metadata-facts">
+        <TextSkeleton
+          typeRole="romd-body"
+          width="7rem"
+        />
+      </div>
     </div>
   );
 }

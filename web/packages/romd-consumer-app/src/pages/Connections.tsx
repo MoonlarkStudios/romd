@@ -22,6 +22,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ConnectionCredentialDialog } from '../components/connections/ConnectionCredentialDialog';
 import { StatusState } from '../components/status/StatusState';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { collectConsumerPages } from '../services/collectConsumerPages';
 
 type Action =
@@ -38,6 +39,7 @@ const queryKey = [
 ] as const;
 
 export function Connections() {
+  useDocumentTitle('Connections');
   const queryClient = useQueryClient();
   const connections = useQuery({
     queryKey,

@@ -8,6 +8,6 @@ describe('consumer presentation scope', () => {
       styles.indexOf('.romd-consumer-presentation {'),
       styles.indexOf('}', styles.indexOf('.romd-consumer-presentation {')),
     );
-    expect(scope).toContain('--romd-poster-aspect: 3 / 4;');
+    expect(scope).toContain('--romd-poster-aspect: 2 / 3;');
   });
 });

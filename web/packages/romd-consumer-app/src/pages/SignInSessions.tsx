@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { StatusState } from '../components/status/StatusState';
 import { useAuth } from '../contexts/AuthContext';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { collectConsumerPages } from '../services/collectConsumerPages';
 
 const queryKey = [
@@ -16,6 +17,7 @@ const queryKey = [
 ] as const;
 
 export function SignInSessions() {
+  useDocumentTitle('Sign-in sessions');
   const { logout } = useAuth();
   const cache = useQueryClient();
   const [selected, setSelected] = useState<ConsumerSignInSession | null>(null);

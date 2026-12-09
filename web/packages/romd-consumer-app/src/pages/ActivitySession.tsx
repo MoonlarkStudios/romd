@@ -5,6 +5,7 @@ import { useNavigate, useParams } from 'react-router';
 import { TitleLink } from '../components/navigation/TitleLink';
 import { StatusState } from '../components/status/StatusState';
 import { useTitleDetail } from '../hooks/useConsumerLibrary';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useHistoryBack } from '../hooks/useHistoryBack';
 import { useDeletePlaySession, usePlaySession } from '../hooks/usePlayActivity';
 
@@ -14,6 +15,7 @@ export function ActivitySession() {
   const goBack = useHistoryBack('/activity');
   const sessionQuery = usePlaySession(sessionId);
   const titleQuery = useTitleDetail(sessionQuery.data?.titleId);
+  useDocumentTitle(titleQuery.data?.name ?? 'Play session');
   const deleteSession = useDeletePlaySession();
   const session = sessionQuery.data;
 

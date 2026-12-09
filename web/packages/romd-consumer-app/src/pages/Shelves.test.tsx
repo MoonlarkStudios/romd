@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../test/utils/render';
 import { Shelves } from './Shelves';
@@ -499,5 +499,60 @@ describe('Shelves', () => {
     expect(screen.queryByText(/nothing in progress yet/i)).not.toBeInTheDocument();
     expect(screen.queryByText('Soon')).not.toBeInTheDocument();
     expect(screen.queryByText(/unplayed/i)).not.toBeInTheDocument();
+  });
+
+  it('shows the featured game and holds both rails while the ready-to-play request is pending', async () => {
+    const loadedCatalog = vi.mocked(useCatalogSearch).getMockImplementation();
+    vi.mocked(useCatalogSearch).mockImplementation((params, options) =>
+      params.completeness === 'complete'
+        ? ({
+            isLoading: true,
+          } as ReturnType<typeof useCatalogSearch>)
+        : (loadedCatalog?.(params, options) as ReturnType<typeof useCatalogSearch>),
+    );
+    const { container } = render(<Shelves />);
+    expect(
+      screen.getByRole('heading', {
+        name: 'Chrono Trigger',
+      }),
+    ).toBeVisible();
+    // Top Rated leaves out the Explore titles, so it waits for them in place.
+    expect(container.querySelectorAll('.romd-loading-placeholder .romd-rail')).toHaveLength(2);
+    expect(await screen.findByText('Loading your games')).toHaveAttribute('role', 'status');
+  });
+
+  it('skips discovery placeholders once the library is known to be empty', () => {
+    vi.mocked(useCurrentLibrary).mockReturnValue({
+      data: {
+        counts: {
+          ownedTitleCount: 0,
+        },
+      },
+    } as ReturnType<typeof useCurrentLibrary>);
+    vi.mocked(useCatalogSearch).mockReturnValue({
+      isLoading: true,
+    } as ReturnType<typeof useCatalogSearch>);
+    const { container } = render(<Shelves />);
+    expect(screen.getByText('No games in your library yet')).toBeVisible();
+    expect(container.querySelector('.romd-loading-placeholder')).not.toBeInTheDocument();
+  });
+
+  it('draws the featured block and two rails while the library loads', async () => {
+    vi.mocked(useCurrentLibrary).mockReturnValue({
+      isLoading: true,
+      isError: false,
+    } as ReturnType<typeof useCurrentLibrary>);
+    const { container } = render(<Shelves />);
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Loading your games'));
+    expect(
+      container.querySelector('.romd-spotlight-carousel .romd-spotlight-surface'),
+    ).toHaveAttribute('aria-hidden', 'true');
+    expect(container.querySelectorAll('.romd-rail')).toHaveLength(2);
+    expect(
+      screen.getByRole('heading', {
+        level: 1,
+      }),
+    ).toHaveTextContent('Your games');
   });
 });

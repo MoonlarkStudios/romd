@@ -1,9 +1,9 @@
 import type { ConsumerTitleCard } from '@romd/consumer-api-client';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useBrowserPlaybackAvailability } from '../../hooks/useBrowserPlaybackCapability';
 import { render } from '../../test/utils/render';
-import { TitleListRow } from './TitleListRow';
+import { TitleListRow, TitleListSkeleton } from './TitleListRow';
 
 vi.mock('../../hooks/useBrowserPlaybackCapability', () => ({
   useBrowserPlaybackAvailability: vi.fn(),
@@ -63,10 +63,43 @@ describe('TitleListRow', () => {
     ).toHaveAttribute('href', '/titles/title-1');
   });
 
+  it('is one list item whose name link is the only way in for keyboards and screen readers', () => {
+    render(
+      <ul>
+        <TitleListRow title={title} />
+      </ul>,
+      {
+        withAuth: false,
+      },
+    );
+    const item = within(screen.getByRole('listitem'));
+    expect(
+      item.getAllByRole('link', {
+        name: 'Super Metroid',
+      }),
+    ).toHaveLength(1);
+    const cover = screen
+      .getAllByRole('link', {
+        hidden: true,
+      })
+      .find((link) => link.getAttribute('aria-hidden') === 'true');
+    expect(cover).toHaveAttribute('href', '/titles/title-1');
+    expect(cover).toHaveAttribute('tabindex', '-1');
+  });
+
   it('pluralizes the release badge', () => {
     render(<TitleListRow title={title} />, {
       withAuth: false,
     });
     expect(screen.getByText('1 Release')).toBeInTheDocument();
+  });
+
+  it('reserves the badge and action columns while results load', () => {
+    const { container } = render(<TitleListSkeleton />);
+    const rows = container.querySelectorAll('.mantine-Paper-root');
+    expect(rows).toHaveLength(6);
+    expect(rows[0]?.closest('[aria-hidden="true"]')).not.toBeNull();
+    // Cover, name, four badges and the primary action: phones stack the badges beside the actions.
+    expect(rows[0]?.querySelectorAll('.mantine-Skeleton-root')).toHaveLength(7);
   });
 });

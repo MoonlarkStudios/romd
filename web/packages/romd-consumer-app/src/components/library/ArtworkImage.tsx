@@ -19,10 +19,10 @@ interface ArtworkImageProps {
   artworkRole?: ArtworkRole;
   alt?: string;
   style?: CSSProperties;
+  fullImagePosition?: 'center' | 'center bottom';
   fallback?: ReactNode;
   missingArtworkLabel?: ReactNode;
   priority?: boolean;
-  titleCoverId?: string;
   /** Source width available before layout for artwork captured in a view transition. */
   transitionWidth?: number;
   onError?: () => void;
@@ -33,10 +33,10 @@ export function ArtworkImage({
   artworkRole: role = 'Poster',
   alt = '',
   style,
+  fullImagePosition,
   fallback,
   missingArtworkLabel,
   priority = false,
-  titleCoverId,
   transitionWidth,
   onError,
 }: ArtworkImageProps) {
@@ -173,6 +173,9 @@ export function ArtworkImage({
   const url = directFailed ? (cachedImage?.key === cacheKey ? cachedImage.url : null) : source;
   const ready = url !== null && loaded?.requestKey === requestKey && loaded?.url === url;
   const showImage = url !== null && (ready || showImmediately);
+  const missingArtwork = !source || (directFailed && !ready);
+  // A full cover loading behind a missing-artwork monogram reads as broken art, so it waits on a plain surface.
+  const fullImagePending = fullImagePosition !== undefined && !missingArtwork && !showImage;
   useEffect(() => {
     const target = image.current;
     if (!showImmediately || role === 'Backdrop' || !url || !target) return;
@@ -211,12 +214,13 @@ export function ArtworkImage({
   return (
     <div
       ref={element}
-      data-title-cover={titleCoverId}
+      data-artwork-missing={missingArtwork || undefined}
       style={{
         position: 'relative',
         width: '100%',
         aspectRatio: artworkAspectRatios[role],
         overflow: 'hidden',
+        backgroundColor: fullImagePending ? 'var(--romd-portal-surface)' : undefined,
         ...style,
       }}
     >
@@ -225,7 +229,10 @@ export function ArtworkImage({
           style={{
             position: role === 'Logo' ? 'relative' : 'absolute',
             minHeight: role === 'Logo' ? 'inherit' : undefined,
-            visibility: role === 'Logo' && showImage ? 'hidden' : undefined,
+            visibility:
+              ((role === 'Logo' || fullImagePosition) && showImage) || fullImagePending
+                ? 'hidden'
+                : undefined,
             inset: 0,
             display: 'grid',
             placeItems:
@@ -267,11 +274,16 @@ export function ArtworkImage({
             height: '100%',
             opacity: showImage ? 1 : 0,
             visibility: role === 'Logo' && !showImage ? 'hidden' : undefined,
-            ...artworkObjectStyle(role, selected),
+            ...(fullImagePosition
+              ? {
+                  objectFit: 'contain',
+                  objectPosition: fullImagePosition,
+                }
+              : artworkObjectStyle(role, selected)),
           }}
         />
       )}
-      {(!source || (directFailed && !ready)) && missingArtworkLabel}
+      {missingArtwork && missingArtworkLabel}
     </div>
   );
 }

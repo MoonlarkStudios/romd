@@ -1,8 +1,10 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Outlet, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { TitlePreviewContext } from '../components/navigation/TitleCardContext';
 import { useBrowserPlaybackCapability } from '../hooks/useBrowserPlaybackCapability';
 import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
+import { ConsumerGameUnavailableError } from '../services/libraryErrors';
 import { render } from '../test/utils/render';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
 import { TitleDetail } from './TitleDetail';
@@ -57,7 +59,7 @@ describe('TitleDetail', () => {
   it.each([
     false,
     true,
-  ])('only prepares the featured transition with motion enabled (%s reduced)', (reducedMotion) => {
+  ])('draws the featured header while the title loads (%s reduced)', (reducedMotion) => {
     const matchMedia = window.matchMedia;
     window.matchMedia = (query) => ({
       ...matchMedia(query),
@@ -106,12 +108,12 @@ describe('TitleDetail', () => {
           },
         },
       );
-      const hero = screen.queryByRole('heading', {
-        name: card.name,
-        level: 1,
-      });
-      if (reducedMotion) expect(hero).not.toBeInTheDocument();
-      else expect(hero).toBeVisible();
+      expect(
+        screen.getByRole('heading', {
+          name: card.name,
+          level: 1,
+        }),
+      ).toBeVisible();
     } finally {
       window.matchMedia = matchMedia;
       Reflect.deleteProperty(document, 'startViewTransition');
@@ -169,6 +171,170 @@ describe('TitleDetail', () => {
     ).toHaveAttribute('href', titleReturn.href);
   });
 
+  it('groups credits and a calendar date with the description', () => {
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: createTitle(),
+      isLoading: false,
+      isError: false,
+    } as ReturnType<typeof useTitleDetail>);
+    render(<TitleDetail />);
+    const details = within(
+      screen.getByRole('tabpanel', {
+        name: 'Details',
+      }),
+    );
+    expect(details.getByText('Explore planet Zebes.')).toBeVisible();
+    expect(details.getAllByRole('term').map((term) => term.textContent)).toEqual([
+      'Developer',
+      'Publisher',
+      'Released',
+    ]);
+    expect(details.getByText('Nintendo R&D1')).toBeVisible();
+    expect(details.getByText('Nintendo')).toBeVisible();
+    const date = details.getByRole('time');
+    expect(date).toHaveAttribute('datetime', '1994-03-19');
+    expect(date).toHaveTextContent(
+      new Intl.DateTimeFormat(undefined, {
+        dateStyle: 'long',
+        timeZone: 'UTC',
+      }).format(Date.UTC(1994, 2, 19)),
+    );
+  });
+
+  it('draws the opened card as the header while the title loads', async () => {
+    vi.mocked(useTitleDetail).mockReturnValue({
+      isLoading: true,
+    } as ReturnType<typeof useTitleDetail>);
+    const card = {
+      ...createTitle(),
+      releaseCount: 1,
+    };
+    const { container } = render(
+      <TitlePreviewContext
+        value={{
+          title: card,
+          show: vi.fn(),
+        }}
+      >
+        <Routes>
+          <Route
+            path="titles/:titleId"
+            element={<TitleDetail />}
+          />
+        </Routes>
+      </TitlePreviewContext>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/titles/title-1',
+          ],
+        },
+      },
+    );
+    expect(
+      screen.getByRole('heading', {
+        name: card.name,
+        level: 1,
+      }),
+    ).toBeVisible();
+    expect(await screen.findByText('Loading game information')).toHaveAttribute('role', 'status');
+    expect(container.querySelector('.romd-detail-actions [aria-hidden="true"]')).not.toBeNull();
+    expect(
+      screen.queryByRole('link', {
+        name: 'Play Now',
+      }),
+    ).not.toBeInTheDocument();
+    expect(document.title).toBe('Super Metroid · ROMD');
+  });
+
+  it('holds the header shape with a working back link when a direct link loads', async () => {
+    vi.mocked(useTitleDetail).mockReturnValue({
+      isLoading: true,
+    } as ReturnType<typeof useTitleDetail>);
+    const page = () => (
+      <Routes>
+        <Route
+          path="titles/:titleId"
+          element={<TitleDetail />}
+        />
+      </Routes>
+    );
+    const { container, rerender } = render(page(), {
+      routerOptions: {
+        initialEntries: [
+          '/titles/title-1',
+        ],
+      },
+    });
+    expect(
+      screen.getByRole('link', {
+        name: 'Browse',
+      }),
+    ).toHaveAttribute('href', '/library');
+    expect(await screen.findByText('Loading game information')).toHaveAttribute('role', 'status');
+    expect(container.querySelector('.romd-detail-identity')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    const back = screen.getByRole('link', {
+      name: 'Browse',
+    });
+    back.focus();
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: createTitle(),
+      isLoading: false,
+    } as ReturnType<typeof useTitleDetail>);
+    rerender(page());
+    expect(back).toHaveFocus();
+  });
+
+  it('keeps the back link when the game is unavailable or fails to load', () => {
+    vi.mocked(useTitleDetail).mockReturnValue({
+      isError: true,
+      error: new ConsumerGameUnavailableError(),
+    } as ReturnType<typeof useTitleDetail>);
+    const { rerender } = render(<TitleDetail />);
+    expect(screen.getByText('This game is no longer available in your library')).toBeVisible();
+    expect(
+      screen.getByRole('link', {
+        name: 'Browse',
+      }),
+    ).toHaveAttribute('href', '/library');
+
+    vi.mocked(useTitleDetail).mockReturnValue({
+      isError: true,
+      error: new Error('Server error'),
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useTitleDetail>);
+    rerender(<TitleDetail />);
+    expect(screen.getByText('This title could not be loaded.')).toBeVisible();
+    expect(
+      screen.getByRole('link', {
+        name: 'Browse',
+      }),
+    ).toHaveAttribute('href', '/library');
+  });
+
+  it('names the tab after the game and keeps description paragraphs apart', () => {
+    const title = createTitle();
+    title.description = 'Explore planet Zebes.\n\nFind the Metroid\nbefore the pirates do.';
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+      isLoading: false,
+      isError: false,
+    } as ReturnType<typeof useTitleDetail>);
+    render(<TitleDetail />);
+    const details = within(
+      screen.getByRole('tabpanel', {
+        name: 'Details',
+      }),
+    );
+    const first = details.getByText('Explore planet Zebes.');
+    const second = details.getByText('Find the Metroid before the pirates do.');
+    expect(first.tagName).toBe('P');
+    expect(second.tagName).toBe('P');
+    expect(second.parentElement).toBe(first.parentElement);
+    expect(document.title).toBe('Super Metroid · ROMD');
+  });
+
   it('renders a playable default Release with Play and Download actions', async () => {
     vi.mocked(useTitleDetail).mockReturnValue({
       data: createTitle(),
@@ -186,10 +352,9 @@ describe('TitleDetail', () => {
 
     expect(
       screen.getByRole('heading', {
-        level: 1,
         name: /super metroid/i,
       }),
-    ).toBeInTheDocument();
+    ).toHaveProperty('tagName', 'H1');
     expect(
       screen.queryByRole('heading', {
         name: 'Versions',
@@ -213,7 +378,7 @@ describe('TitleDetail', () => {
     expect(screen.queryByText(/your activity/i)).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', {
-        name: /version:/i,
+        name: 'Choose version',
       }),
     ).not.toBeInTheDocument();
     expect(
@@ -234,11 +399,16 @@ describe('TitleDetail', () => {
       }),
     ).toHaveAttribute('aria-selected', 'true');
     expect(
-      screen.getByRole('link', {
+      screen.queryByRole('link', {
         name: 'Play',
         exact: true,
       }),
-    ).toBeInTheDocument();
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', {
+        name: /USA.*Files/,
+      }),
+    ).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getAllByText(/USA/).length).toBeGreaterThanOrEqual(1);
   });
 
@@ -303,6 +473,7 @@ describe('TitleDetail', () => {
       'href',
       '/titles/title-1/releases/release-1/play?runtime=shipweb',
     );
+    expect(issueManifest).not.toHaveBeenCalled();
 
     fireEvent.click(
       screen.getByRole('button', {
@@ -311,12 +482,12 @@ describe('TitleDetail', () => {
     );
     expect(
       await screen.findByRole('link', {
-        name: 'Play',
+        name: 'Play Now',
         exact: true,
       }),
     ).toHaveAttribute('href', '/titles/title-1/releases/release-2/play');
     expect(screen.queryByRole('link', shipWebLink)).not.toBeInTheDocument();
-    expect(issueManifest).not.toHaveBeenCalled();
+    await waitFor(() => expect(issueManifest).toHaveBeenCalledWith('release-2'));
   });
 
   it('keeps unsupported platforms Download-only on detail actions', () => {
@@ -434,7 +605,7 @@ describe('TitleDetail', () => {
     ).toBeInTheDocument();
   });
 
-  it('expands the default release and updates Play when another version is selected', async () => {
+  it('marks the current version and only loads files when a release is opened', async () => {
     const title = createTitle();
     title.releases.push({
       ...title.releases[0],
@@ -455,29 +626,31 @@ describe('TitleDetail', () => {
         ],
       },
     });
-    expect(
-      screen.getByRole('link', {
-        name: 'Play',
-        exact: true,
-      }),
-    ).toHaveAttribute('href', '/titles/title-1/releases/release-1/play');
+    const usa = screen.getByRole('button', {
+      name: /USA.*Rev 1.*Files/,
+    });
+    expect(usa).toHaveAttribute('aria-current', 'true');
+    expect(usa).toHaveAttribute('aria-expanded', 'false');
+    expect(issueManifest).not.toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole('button', {
         name: /Europe/,
       }),
     );
     expect(
-      await screen.findByRole('link', {
-        name: 'Play',
-        exact: true,
-      }),
-    ).toHaveAttribute('href', '/titles/title-1/releases/release-2/play');
-    expect(
       screen.getByRole('link', {
         name: 'Play Now',
       }),
     ).toHaveAttribute('href', '/titles/title-1/releases/release-2/play');
-    expect(useIssueReleaseManifest().mutateAsync).not.toHaveBeenCalled();
+    const europe = screen.getByRole('button', {
+      name: /Europe.*Files/,
+    });
+    expect(europe).toHaveAttribute('aria-expanded', 'true');
+    expect(europe).toHaveAttribute('aria-current', 'true');
+    await waitFor(() => expect(issueManifest).toHaveBeenCalledWith('release-2'));
+    fireEvent.click(europe);
+    expect(europe).toHaveAttribute('aria-expanded', 'false');
+    expect(europe).toHaveAttribute('aria-current', 'true');
   });
 
   it('distinguishes same-region revisions and languages in the version menu', async () => {
@@ -512,7 +685,8 @@ describe('TitleDetail', () => {
     });
     fireEvent.click(
       screen.getByRole('button', {
-        name: /Version: USA · Rev 1 English/,
+        name: 'Choose version',
+        description: 'USA · Rev 1',
       }),
     );
     await waitFor(() =>
@@ -534,7 +708,8 @@ describe('TitleDetail', () => {
     );
     expect(
       await screen.findByRole('button', {
-        name: /Version: USA · Rev 2 French, Japanese/,
+        name: 'Choose version',
+        description: 'USA · Rev 2 · French, Japanese',
       }),
     ).toBeVisible();
     expect(
@@ -542,7 +717,147 @@ describe('TitleDetail', () => {
         name: 'Play Now',
       }),
     ).toHaveAttribute('href', '/titles/title-1/releases/release-3/play');
+    expect(
+      screen.getByRole('link', {
+        name: 'Play Now',
+      }),
+    ).toHaveAccessibleDescription('USA · Rev 2 · French, Japanese');
     expect(useIssueReleaseManifest().mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('opens artwork-only titles and browses unique images with buttons and arrow keys', async () => {
+    const title = createTitle();
+    const asset = {
+      role: 'Hero',
+      assetId: 'landscape',
+      contentVersion: 'scene-hash',
+      url: '/artwork/landscape/hero/scene-hash',
+      width: 960,
+      height: 540,
+      originalWidth: 960,
+      originalHeight: 540,
+      fit: 'Contain',
+      fallbackReason: 'None',
+      variants: [],
+    };
+    title.media = [];
+    title.artwork = [
+      asset,
+      {
+        ...asset,
+        role: 'Backdrop',
+        assetId: 'background',
+        url: '/artwork/background/large/scene-hash',
+      },
+      {
+        ...asset,
+        role: 'Logo',
+        assetId: 'mark',
+        contentVersion: 'logo-hash',
+        url: '/artwork/mark/logo/logo-hash',
+      },
+    ];
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+    } as ReturnType<typeof useTitleDetail>);
+    render(<TitleDetail />, {
+      routerOptions: {
+        initialEntries: [
+          '/titles/title-1?tab=media',
+        ],
+      },
+    });
+    const panel = within(
+      screen.getByRole('tabpanel', {
+        name: 'Media',
+      }),
+    );
+    expect(
+      panel.queryByRole('heading', {
+        name: 'Screenshots',
+      }),
+    ).not.toBeInTheDocument();
+    expect(panel.getAllByRole('button')).toHaveLength(2);
+    fireEvent.click(
+      panel.getByRole('button', {
+        name: /view banner/i,
+      }),
+    );
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Banner',
+    });
+    const next = within(dialog).getByRole('button', {
+      name: 'Next image',
+    });
+    fireEvent.click(next);
+    expect(dialog).toHaveAccessibleName('Logo');
+    fireEvent.keyDown(next, {
+      key: 'ArrowRight',
+    });
+    expect(dialog).toHaveAccessibleName('Banner');
+    fireEvent.keyDown(next, {
+      key: 'ArrowLeft',
+    });
+    expect(dialog).toHaveAccessibleName('Logo');
+    fireEvent.click(
+      within(dialog).getByRole('button', {
+        name: 'Previous image',
+      }),
+    );
+    expect(dialog).toHaveAccessibleName('Banner');
+  });
+
+  it('puts screenshots first, includes the legacy cover once and skips unsupported media', () => {
+    const title = createTitle();
+    title.artwork = [
+      {
+        role: 'Poster',
+        assetId: null,
+        contentVersion: 'media-cover',
+        url: '/media/cover',
+        width: null,
+        height: null,
+        originalWidth: null,
+        originalHeight: null,
+        fit: 'Contain',
+        fallbackReason: 'LegacyCover',
+        variants: [],
+      },
+    ];
+    title.media.push({
+      id: 'clip',
+      type: 'Video',
+      url: '/media/clip',
+      isPrimary: false,
+    });
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+    } as ReturnType<typeof useTitleDetail>);
+    render(<TitleDetail />, {
+      routerOptions: {
+        initialEntries: [
+          '/titles/title-1?tab=media',
+        ],
+      },
+    });
+    const panel = within(
+      screen.getByRole('tabpanel', {
+        name: 'Media',
+      }),
+    );
+    expect(panel.getAllByRole('heading').map((heading) => heading.textContent)).toEqual([
+      'Screenshots',
+      'Artwork',
+    ]);
+    expect(
+      panel.getAllByRole('region').map((region) => region.getAttribute('aria-labelledby')),
+    ).toEqual(panel.getAllByRole('heading').map((heading) => heading.id));
+    expect(panel.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(
+      [
+        'View screenshot',
+        'View cover',
+      ],
+    );
   });
 
   it('honors release deep links and safely defaults an unavailable media tab', () => {
