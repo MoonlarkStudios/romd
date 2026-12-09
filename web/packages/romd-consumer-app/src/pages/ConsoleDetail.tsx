@@ -1,70 +1,47 @@
-import { Button, Group, SimpleGrid, Stack, Text, Title } from '@mantine/core';
+import { Button, Group, SimpleGrid, Skeleton, Stack, Text, Title } from '@mantine/core';
 import type { ConsumerPlatformDetail } from '@romd/consumer-api-client';
+import { TextSkeleton } from '@romd/consumer-ui';
 import { IconArrowLeft } from '@tabler/icons-react';
 import { Link, useLocation, useParams } from 'react-router';
 import { PosterCard } from '../components/library/PosterCard';
+import { PosterGridSkeleton } from '../components/library/PosterGridSkeleton';
 import { readConsoleCardReturn } from '../components/navigation/consoleNavigation';
-import { TitleCardContext } from '../components/navigation/TitleCardTransition';
+import { TitleCardContext } from '../components/navigation/TitleCardContext';
 import { DestinationNavigationName } from '../components/navigation/titleNavigation';
 import { StatusState } from '../components/status/StatusState';
 import { useCatalogSearch, usePlatformDetail } from '../hooks/useConsumerLibrary';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { ConsoleLogo, useAvailableArtwork } from './ConsoleArtwork';
 import { ConsoleCard } from './ConsoleCard';
 import classes from './Consoles.module.css';
 
 function ConsoleHeader({ system }: { system: ConsumerPlatformDetail }) {
   const controller = useAvailableArtwork(system.controllerArtwork);
+  const generation = system.hardware?.generation;
   const facts = [
-    {
-      label: 'Manufacturer',
-      value: system.manufacturer,
-    },
-    {
-      label: 'First released',
-      value: system.hardware?.releaseYear,
-    },
-    {
-      label: 'Generation',
-      value: system.hardware?.generation,
-    },
-    {
-      label: 'Hardware',
-      value: system.hardware?.category?.replaceAll('-', ' '),
-    },
-  ];
+    system.manufacturer,
+    system.hardware?.releaseYear,
+    generation != null ? `Generation ${generation}` : null,
+  ].filter((value) => value != null && value !== '');
 
   return (
-    <header
-      className={classes.header}
-      data-has-artwork={!!controller.src || undefined}
-    >
-      <Stack
-        gap="md"
-        className={classes.headerCopy}
-      >
-        {controller.src && <ConsoleLogo icon={system.icon} />}
-        <Title
-          order={1}
-          className="romd-page-heading"
-        >
-          {system.name}
-        </Title>
-        {system.description && <Text className={classes.description}>{system.description}</Text>}
-        {facts.some(({ value }) => value != null) && (
-          <dl className={classes.facts}>
-            {facts.map(
-              ({ label, value }) =>
-                value != null && (
-                  <div key={label}>
-                    <dt>{label}</dt>
-                    <dd>{value}</dd>
-                  </div>
-                ),
-            )}
-          </dl>
+    <header className={classes.header}>
+      <div className={classes.headerCopy}>
+        <div className={classes.headerIdentity}>
+          {controller.src && <ConsoleLogo icon={system.icon} />}
+          <Title
+            order={1}
+            className="romd-page-heading"
+          >
+            {system.name}
+          </Title>
+          {facts.length > 0 && <p className="romd-metadata">{facts.join(' · ')}</p>}
+        </div>
+        {system.description && (
+          <p className={`romd-body ${classes.description}`}>{system.description}</p>
         )}
-      </Stack>
-      <div className={classes.artwork}>
+      </div>
+      <div className={`${classes.artwork} ${classes.headerArtwork}`}>
         {controller.src ? (
           <img
             {...controller}
@@ -83,12 +60,54 @@ function ConsoleHeader({ system }: { system: ConsumerPlatformDetail }) {
   );
 }
 
+function ConsoleHeaderSkeleton() {
+  return (
+    <div
+      className={`${classes.header} romd-loading-placeholder`}
+      aria-hidden
+    >
+      <div className={classes.headerCopy}>
+        <div className={classes.headerIdentity}>
+          <TextSkeleton
+            typeRole="romd-page-heading"
+            width="18rem"
+          />
+          <TextSkeleton
+            typeRole="romd-metadata"
+            width="14rem"
+          />
+        </div>
+        <Stack
+          gap={0}
+          className={classes.description}
+        >
+          <TextSkeleton
+            typeRole="romd-body"
+            width="36rem"
+          />
+          <TextSkeleton
+            typeRole="romd-body"
+            width="30rem"
+          />
+        </Stack>
+      </div>
+      <div className={`${classes.artwork} ${classes.headerArtwork}`}>
+        <Skeleton
+          height="100%"
+          radius={0}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function ConsoleDetail() {
   const { systemKey } = useParams();
   const location = useLocation();
   const cardReturn = readConsoleCardReturn(location.state?.consoleCardReturn);
   const detail = usePlatformDetail(systemKey);
   const system = detail.data;
+  useDocumentTitle(system?.name);
   const games = useCatalogSearch(
     {
       systemKey: system?.key,
@@ -117,27 +136,22 @@ export function ConsoleDetail() {
           Consoles
         </Button>
       </Group>
-      {detail.isLoading ? (
-        <StatusState
-          kind="loading"
-          label="Loading console"
-        />
-      ) : detail.isError ? (
+      {detail.isError ? (
         <StatusState
           kind="error"
           message="This console could not be loaded."
           onRetry={() => void detail.refetch()}
           retrying={detail.isRefetching}
         />
-      ) : !system ? (
+      ) : !detail.isLoading && !system ? (
         <StatusState
           kind="empty"
           title="Console unavailable"
           message="There are no games for this console in your library."
         />
       ) : (
-        <DestinationNavigationName value={system.shortName}>
-          <ConsoleHeader system={system} />
+        <DestinationNavigationName value={system?.shortName ?? null}>
+          {system ? <ConsoleHeader system={system} /> : <ConsoleHeaderSkeleton />}
           <Stack
             component="section"
             gap="lg"
@@ -153,15 +167,19 @@ export function ConsoleDetail() {
               >
                 Games
               </Title>
-              <Text
-                size="sm"
-                c="dimmed"
-              >
-                {system.titleCount}
-              </Text>
+              {system && (
+                <Text
+                  size="sm"
+                  c="dimmed"
+                >
+                  {system.titleCount}
+                </Text>
+              )}
             </Group>
             {titles.length > 0 && (
               <SimpleGrid
+                component="ul"
+                className="romd-plain-list"
                 cols={{
                   base: 2,
                   xs: 3,
@@ -175,15 +193,20 @@ export function ConsoleDetail() {
                     key={title.id}
                     value={title}
                   >
-                    <PosterCard title={title} />
+                    <PosterCard
+                      title={title}
+                      caption="below"
+                      showSystem={false}
+                    />
                   </TitleCardContext>
                 ))}
               </SimpleGrid>
             )}
-            {games.isLoading && (
+            {(detail.isLoading || games.isLoading) && (
               <StatusState
                 kind="loading"
-                label="Loading games"
+                label={detail.isLoading ? 'Loading console' : 'Loading games'}
+                skeleton={<PosterGridSkeleton showSystem={false} />}
               />
             )}
             {games.isError && !games.isFetchNextPageError && (
@@ -225,6 +248,8 @@ export function ConsoleDetail() {
                 Also from this era
               </Title>
               <SimpleGrid
+                component="ul"
+                className="romd-plain-list"
                 cols={{
                   base: 1,
                   xs: 2,
@@ -237,7 +262,7 @@ export function ConsoleDetail() {
                     key={peer.key}
                     system={peer}
                     headingLevel={3}
-                    showReleaseYear
+                    variant="era"
                   />
                 ))}
               </SimpleGrid>

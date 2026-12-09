@@ -222,6 +222,30 @@ describe('ArtworkImage', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
   });
 
+  it('holds a full cover on a plain surface until it loads and keeps the fallback for failures', async () => {
+    const { container } = render(
+      <ArtworkImage
+        artwork={[
+          artwork,
+        ]}
+        alt="Box art"
+        fullImagePosition="center bottom"
+        fallback={<span>Monogram</span>}
+      />,
+    );
+    const frame = container.firstChild;
+    const image = screen.getByAltText('Box art');
+    expect(screen.getByText('Monogram')).not.toBeVisible();
+    expect((frame as HTMLElement).style.backgroundColor).toBe('var(--romd-portal-surface)');
+    fireEvent.load(image);
+    expect(image).toBeVisible();
+    expect(screen.getByText('Monogram')).not.toBeVisible();
+    expect((frame as HTMLElement).style.backgroundColor).toBe('');
+    fireEvent.error(image);
+    expect(screen.getByText('Monogram')).toBeVisible();
+    await waitFor(() => expect(loadRecentArtwork).toHaveBeenCalled());
+  });
+
   it('renders contained box art in a 2:3 poster without stretching', async () => {
     const { container } = render(
       <ArtworkImage

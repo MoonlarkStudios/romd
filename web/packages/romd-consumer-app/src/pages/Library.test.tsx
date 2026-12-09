@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../test/utils/render';
@@ -84,7 +84,7 @@ describe('Library', () => {
                 id: 'title-1',
                 system: {
                   key: 'nes',
-                  name: 'NES',
+                  name: 'Nintendo Entertainment System',
                   compactLabel: 'NES',
                 },
                 name: 'Super Mario Bros.',
@@ -110,34 +110,135 @@ describe('Library', () => {
     } as ReturnType<typeof useCatalogSearch>);
   });
 
-  it('exposes filter and view controls through a labelled disclosure', () => {
+  it('uses rows and announces progress when the saved list layout loads', () => {
+    localStorage.setItem('romd.library.viewMode', 'list');
+    vi.mocked(useCatalogSearch).mockReturnValue({
+      isLoading: true,
+    } as ReturnType<typeof useCatalogSearch>);
+    const { container } = render(<Library />);
+    expect(screen.getByRole('status')).toHaveTextContent('Loading games');
+    expect(
+      container.querySelector('.romd-loading-placeholder .mantine-Paper-root'),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Grid view',
+      }),
+    );
+    expect(
+      container.querySelector('.romd-loading-placeholder.mantine-SimpleGrid-root'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows system, genre, sort, and both views directly on desktop', () => {
     render(<Library />);
-    const toggle = screen.getByRole('button', {
-      name: 'Filters & view',
-    });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(
       screen.queryByRole('button', {
-        name: 'List view',
+        name: /Filters/,
       }),
     ).not.toBeInTheDocument();
-
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByPlaceholderText('All systems')).toBeVisible();
+    expect(
+      screen.getByRole('combobox', {
+        name: 'Platform',
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('combobox', {
+        name: 'Genre',
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('combobox', {
+        name: 'Sort',
+      }),
+    ).toBeVisible();
     expect(
       screen.getByRole('button', {
         name: 'Grid view',
       }),
     ).toHaveAttribute('aria-pressed', 'true');
+    const listView = screen.getByRole('button', {
+      name: 'List view',
+    });
+    fireEvent.click(listView);
+    expect(listView).toHaveAttribute('aria-pressed', 'true');
+    expect(localStorage.getItem('romd.library.viewMode')).toBe('list');
+    expect(screen.queryByLabelText('Release completeness')).not.toBeInTheDocument();
+  });
 
-    fireEvent.click(toggle);
+  it('groups system and genre on mobile and keeps applied filters removable when closed', () => {
+    const matchMedia = window.matchMedia;
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      ...matchMedia(query),
+      matches: query === '(width < 48em)',
+    }));
+    render(<Library />, {
+      routerOptions: {
+        initialEntries: [
+          '/library?q=mario&systemKey=platform-1&genre=Platformer&sortBy=rating',
+        ],
+      },
+    });
+    const toggle = screen.getByRole('button', {
+      name: 'Filters (2)',
+    });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(
-      screen.queryByRole('button', {
+      screen.getByRole('combobox', {
+        name: 'Sort',
+      }),
+    ).toHaveValue('Rating');
+    expect(
+      screen.getByRole('button', {
         name: 'List view',
       }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('combobox', {
+        name: 'Platform',
+      }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('combobox', {
+        name: 'Genre',
+      }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const panel = document.getElementById(toggle.getAttribute('aria-controls') ?? '');
+    expect(panel).toContainElement(
+      screen.getByRole('combobox', {
+        name: 'Platform',
+      }),
+    );
+    expect(
+      screen.getByRole('combobox', {
+        name: 'Genre',
+      }),
+    ).toHaveValue('Platformer');
+    expect(
+      screen.queryByRole('button', {
+        name: 'Remove Platformer filter',
+      }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Remove Nintendo Entertainment System filter',
+      }),
+    );
+    expect(toggle).toHaveAccessibleName('Filters (1)');
+    expect(
+      screen.getByRole('button', {
+        name: 'Remove Platformer filter',
+      }),
+    ).toBeVisible();
+    expect(vi.mocked(useCatalogSearch).mock.calls.at(-1)?.[0]).toEqual({
+      systemKey: undefined,
+      genre: 'Platformer',
+      query: 'mario',
+      sortBy: 'rating',
+    });
   });
 
   it('renders the library context, filters, and title links without play overlays', () => {
@@ -156,11 +257,13 @@ describe('Library', () => {
     expect(screen.queryByText('Owned')).not.toBeInTheDocument();
     expect(screen.getByLabelText(/search/i)).toBeInTheDocument();
     expect(screen.getByPlaceholderText('All systems')).toBeInTheDocument();
-    expect(
-      screen.getByRole('link', {
-        name: 'Super Mario Bros.',
-      }),
-    ).toHaveAttribute('href', '/titles/title-1');
+    const card = screen.getByRole('link', {
+      name: 'Super Mario Bros.',
+    });
+    expect(card).toHaveAttribute('href', '/titles/title-1');
+    expect(within(card).getByText('Super Mario Bros.')).toBeVisible();
+    expect(within(card).getByText('NES')).toBeVisible();
+    expect(card).toHaveAccessibleDescription('Nintendo Entertainment System');
     expect(
       screen.queryByRole('link', {
         name: 'Play Super Mario Bros.',
@@ -168,7 +271,94 @@ describe('Library', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('passes URL filters to the backend-backed catalog search hook', () => {
+  it('keeps search controls in a search landmark and announces the result count', () => {
+    render(<Library />, {
+      routerOptions: {
+        initialEntries: [
+          '/library?q=mario',
+        ],
+      },
+    });
+    // Testing Library's role table predates <search>, so find the landmark by its element.
+    const landmark = document.querySelector('search');
+    if (!landmark) throw new Error('Missing search landmark');
+    const search = within(landmark);
+    expect(
+      search.getByRole('searchbox', {
+        name: 'Search',
+      }),
+    ).toHaveAttribute('enterkeyhint', 'search');
+    expect(
+      search.getByRole('combobox', {
+        name: 'Sort',
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('1 game');
+  });
+
+  it('keeps the previous results visible but busy while a changed search loads', () => {
+    vi.mocked(useCatalogSearch).mockReturnValue({
+      ...vi.mocked(useCatalogSearch)(
+        {},
+        {
+          limit: 36,
+        },
+      ),
+      isPlaceholderData: true,
+      hasNextPage: true,
+    } as ReturnType<typeof useCatalogSearch>);
+    render(<Library />, {
+      routerOptions: {
+        initialEntries: [
+          '/library?q=mario',
+        ],
+      },
+    });
+    const card = screen.getByRole('link', {
+      name: 'Super Mario Bros.',
+    });
+    expect(card.closest('ul')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Load more',
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the loading grid instead of an earlier empty result while a changed search loads', () => {
+    vi.mocked(useCatalogSearch).mockReturnValue({
+      data: {
+        pages: [
+          {
+            items: [],
+            nextCursor: null,
+            hasNextPage: false,
+          },
+        ],
+      },
+      isPlaceholderData: true,
+      isError: false,
+      isLoading: false,
+      hasNextPage: false,
+    } as ReturnType<typeof useCatalogSearch>);
+    render(<Library />, {
+      routerOptions: {
+        initialEntries: [
+          '/library?q=zelda',
+        ],
+      },
+    });
+    expect(screen.queryByText(/No results for/)).not.toBeInTheDocument();
+    expect(document.querySelector('.mantine-Skeleton-root')).toBeInTheDocument();
+  });
+
+  it('keeps the result status present but silent before anything is searched', () => {
+    render(<Library />);
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  it('applies current Browse filters and ignores completeness on older links', () => {
     render(<Library />, {
       routerOptions: {
         initialEntries: [
@@ -182,16 +372,30 @@ describe('Library', () => {
         query: 'mario',
         systemKey: 'platform-1',
         genre: 'Platformer',
-        completeness: 'complete',
         sortBy: 'rating',
       },
       {
         limit: 36,
         enabled: true,
+        keepPreviousResults: true,
       },
     );
-    expect(screen.getByText('Top rated first')).toBeInTheDocument();
-    expect(screen.getByText('"mario"')).toBeInTheDocument();
+    expect(
+      screen.getByRole('combobox', {
+        name: 'Sort',
+      }),
+    ).toHaveValue('Rating');
+    expect(
+      screen.getByRole('searchbox', {
+        name: 'Search',
+      }),
+    ).toHaveValue('mario');
+    expect(screen.queryByText('"mario"')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('combobox', {
+        name: 'Genre',
+      }),
+    ).toHaveValue('Platformer');
   });
 
   it.each([
@@ -239,10 +443,6 @@ describe('Library', () => {
       filter: 'genre',
       action: 'Search all genres',
     },
-    {
-      filter: 'completeness',
-      action: 'Clear release availability filter',
-    },
   ])('removes only $filter when a filtered search returns no results', ({ filter, action }) => {
     vi.mocked(useCatalogSearch).mockReturnValue({
       data: {
@@ -260,8 +460,7 @@ describe('Library', () => {
       isLoading: false,
       isError: false,
     } as ReturnType<typeof useCatalogSearch>);
-    const search =
-      '?q=mario&systemKey=platform-1&genre=Platformer&completeness=complete&sortBy=name';
+    const search = '?q=mario&systemKey=platform-1&genre=Platformer&sortBy=name';
     render(
       <>
         <Library />
@@ -399,5 +598,22 @@ describe('Library', () => {
       query: 'mario',
       systemKey: 'platform-1',
     });
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Clear search',
+      }),
+    );
+    expect(
+      screen.getByRole('searchbox', {
+        name: 'Search',
+      }),
+    ).toHaveFocus();
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(screen.getByLabelText('Current location')).toHaveTextContent(/^\?systemKey=platform-1$/);
+    expect(
+      screen.queryByRole('button', {
+        name: 'Clear all',
+      }),
+    ).not.toBeInTheDocument();
   });
 });

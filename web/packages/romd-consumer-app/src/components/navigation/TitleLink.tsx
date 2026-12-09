@@ -1,10 +1,6 @@
 import { forwardRef, useContext } from 'react';
 import { Link, type LinkProps, useLocation, useNavigate } from 'react-router';
-import {
-  TitleCardContext,
-  TitleCardTransitionContext,
-  visibleTitleCover,
-} from './TitleCardTransition';
+import { TitleCardContext, TitlePreviewContext } from './TitleCardContext';
 import {
   captureReturnScroll,
   DestinationNavigationName,
@@ -26,7 +22,7 @@ export const TitleLink = forwardRef<HTMLAnchorElement, TitleLinkProps>(function 
   const navigate = useNavigate();
   const name = useContext(DestinationNavigationName);
   const card = useContext(TitleCardContext);
-  const cardTransition = useContext(TitleCardTransitionContext);
+  const titlePreview = useContext(TitlePreviewContext);
   const titleCard = card && props.to === `/titles/${card.id}` ? card : null;
   const origin = titleOrigin(location, name);
   const navigationState = {
@@ -62,6 +58,7 @@ export const TitleLink = forwardRef<HTMLAnchorElement, TitleLinkProps>(function 
               scroll: captureReturnScroll(),
             }
           : origin;
+        if (titleCard) titlePreview?.show(titleCard);
         if (titleCard && isReturnPage) {
           titleReturn.titleCard = {
             titleId: titleCard.id,
@@ -69,15 +66,6 @@ export const TitleLink = forwardRef<HTMLAnchorElement, TitleLinkProps>(function 
             linkRole: cardLinkRole,
             railKey: titleRailKey(event.currentTarget),
           };
-          if (cardTransition?.motionAllowed) {
-            const cover = visibleTitleCover(titleCard.id, titleReturn.titleCard.railKey);
-            cardTransition.select({
-              title: titleCard,
-              sourcePath: location.pathname,
-              card: titleReturn.titleCard,
-              coverWidth: cover?.getBoundingClientRect().width,
-            });
-          }
         }
         void navigate(props.to, {
           state: {
@@ -86,8 +74,7 @@ export const TitleLink = forwardRef<HTMLAnchorElement, TitleLinkProps>(function 
           },
           replace: props.replace,
           preventScrollReset: props.preventScrollReset,
-          viewTransition:
-            props.viewTransition || Boolean(titleCard && cardTransition?.motionAllowed),
+          viewTransition: props.viewTransition,
         });
       }}
     />

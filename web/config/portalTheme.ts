@@ -28,3 +28,22 @@ export function portalTheme(palette?: 'admin') {
     },
   } satisfies Plugin;
 }
+
+/** Inline the shared sign-in card styles for markup that must render before the app bundle loads. */
+export function authCardStyles() {
+  const foundation = join(import.meta.dirname, '../packages/romd-foundation/src');
+
+  return {
+    name: 'romd-auth-card-styles',
+    transformIndexHtml: {
+      order: 'pre',
+      handler: () => [
+        {
+          tag: 'style',
+          children: readFileSync(join(foundation, 'auth.css'), 'utf8'),
+          injectTo: 'head',
+        },
+      ],
+    },
+  } satisfies Plugin;
+}

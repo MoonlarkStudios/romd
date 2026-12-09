@@ -31,7 +31,16 @@ export {
   ProfilePortrait,
   profileAccentStyle,
 } from './components/profile/ProfileArt';
-export { GameSpotlight, type GameSpotlightProps } from './components/spotlight/GameSpotlight';
-export { GameDetailHero, type GameDetailHeroProps } from './components/title-detail/GameDetailHero';
+export { TextSkeleton, type TextSkeletonRole } from './components/skeleton/TextSkeleton';
+export {
+  GameSpotlight,
+  type GameSpotlightProps,
+  GameSpotlightSkeleton,
+} from './components/spotlight/GameSpotlight';
+export {
+  GameDetailHero,
+  type GameDetailHeroProps,
+  GameDetailHeroSkeleton,
+} from './components/title-detail/GameDetailHero';
 export { GamePosterSurface } from './components/title-detail/GamePosterSurface';
 export { consumerTheme } from './theme/consumerTheme';

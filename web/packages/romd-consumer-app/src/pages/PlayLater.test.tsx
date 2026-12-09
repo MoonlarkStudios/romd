@@ -324,7 +324,6 @@ describe('Play Later', () => {
     ).toBeInTheDocument();
     expect(server.requests.filter(({ method }) => method === 'PUT')).toHaveLength(1);
 
-    await user.click(screen.getByText('Filters & view'));
     await user.click(
       screen.getByRole('button', {
         name: 'List view',

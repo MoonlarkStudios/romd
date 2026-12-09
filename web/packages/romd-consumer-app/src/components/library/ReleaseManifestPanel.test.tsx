@@ -128,11 +128,6 @@ describe('ReleaseManifestPanel', () => {
       withAuth: false,
     });
     await user.click(
-      screen.getByText('Files', {
-        exact: true,
-      }),
-    );
-    await user.click(
       await screen.findByRole('button', {
         name: 'Download generated CUE',
       }),
@@ -182,11 +177,6 @@ describe('ReleaseManifestPanel', () => {
       withAuth: false,
     });
     await user.click(
-      screen.getByText('Files', {
-        exact: true,
-      }),
-    );
-    await user.click(
       await screen.findByRole('button', {
         name: 'Download generated CUE',
       }),
@@ -201,16 +191,14 @@ describe('ReleaseManifestPanel', () => {
 
   it('hands a fresh signed URL to the browser without fetching bytes', async () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    const user = userEvent.setup();
-    render(<ReleaseManifestPanel release={release} />, {
-      withAuth: false,
-    });
-    expect(useIssueReleaseManifest().mutateAsync).not.toHaveBeenCalled();
-    await user.click(
-      screen.getByRole('button', {
-        name: 'Download',
-        exact: true,
-      }),
+    render(
+      <ReleaseManifestPanel
+        release={release}
+        autoDownload
+      />,
+      {
+        withAuth: false,
+      },
     );
     await waitFor(() => expect(click).toHaveBeenCalledOnce());
     expect(fetch).not.toHaveBeenCalled();
@@ -220,18 +208,39 @@ describe('ReleaseManifestPanel', () => {
 
   it('shows a recoverable preparation error', async () => {
     vi.mocked(useIssueReleaseManifest().mutateAsync).mockRejectedValue(new Error('offline'));
-    const user = userEvent.setup();
-    render(<ReleaseManifestPanel release={release} />, {
-      withAuth: false,
-    });
-    await user.click(
-      screen.getByRole('button', {
-        name: 'Download',
-        exact: true,
-      }),
+    render(
+      <ReleaseManifestPanel
+        release={release}
+        autoDownload
+      />,
+      {
+        withAuth: false,
+      },
     );
     expect(await screen.findByRole('alert')).toHaveTextContent('Try again');
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('retries loading the file list without downloading a file', async () => {
+    const issue = vi.mocked(useIssueReleaseManifest().mutateAsync);
+    issue.mockRejectedValueOnce(new Error('offline'));
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    render(<ReleaseManifestPanel release={release} />, {
+      withAuth: false,
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Files unavailable');
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Retry',
+      }),
+    );
+    expect(
+      await screen.findByRole('button', {
+        name: 'Download Original',
+      }),
+    ).toBeEnabled();
+    expect(issue).toHaveBeenCalledTimes(2);
+    expect(download).not.toHaveBeenCalled();
   });
 
   it('offers individual files for a multi-file release without downloading them automatically', async () => {
@@ -262,15 +271,14 @@ describe('ReleaseManifestPanel', () => {
         },
       ],
     });
-    const user = userEvent.setup();
-    render(<ReleaseManifestPanel release={release} />, {
-      withAuth: false,
-    });
-    await user.click(
-      screen.getByRole('button', {
-        name: 'Download',
-        exact: true,
-      }),
+    render(
+      <ReleaseManifestPanel
+        release={release}
+        autoDownload
+      />,
+      {
+        withAuth: false,
+      },
     );
     expect(await screen.findByText('missing.bin')).toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalled();
@@ -292,14 +300,14 @@ describe('ReleaseManifestPanel', () => {
           finish = resolve;
         }),
     );
-    const { unmount } = render(<ReleaseManifestPanel release={release} />, {
-      withAuth: false,
-    });
-    await userEvent.click(
-      screen.getByRole('button', {
-        name: 'Download',
-        exact: true,
-      }),
+    const { unmount } = render(
+      <ReleaseManifestPanel
+        release={release}
+        autoDownload
+      />,
+      {
+        withAuth: false,
+      },
     );
     unmount();
     finish(manifest);
@@ -407,7 +415,6 @@ describe('ReleaseManifestPanel', () => {
       },
     );
     const user = userEvent.setup();
-    await user.click(screen.getByText('Files'));
     const button = await screen.findByRole('button', {
       name: 'Download CHD',
     });
@@ -470,7 +477,6 @@ describe('ReleaseManifestPanel', () => {
       withAuth: false,
     });
     const user = userEvent.setup();
-    await user.click(screen.getByText('Files'));
     const button = await screen.findByRole('button', {
       name: 'Download CHD',
     });
@@ -549,7 +555,6 @@ describe('ReleaseManifestPanel', () => {
     render(<ReleaseManifestPanel release={release} />, {
       withAuth: false,
     });
-    await userEvent.click(screen.getByText('Files'));
     const button = await screen.findByRole('button', {
       name: 'Download CHD',
     });
@@ -583,7 +588,6 @@ describe('ReleaseManifestPanel', () => {
     render(<ReleaseManifestPanel release={release} />, {
       withAuth: false,
     });
-    await userEvent.click(screen.getByText('Files'));
     expect(
       await screen.findByRole('button', {
         name: `CHD ${state}`,
@@ -607,14 +611,14 @@ describe('ReleaseManifestPanel', () => {
         filename: this.download,
       });
     });
-    render(<ReleaseManifestPanel release={release} />, {
-      withAuth: false,
-    });
-    await userEvent.click(
-      screen.getByRole('button', {
-        name: 'Download',
-        exact: true,
-      }),
+    render(
+      <ReleaseManifestPanel
+        release={release}
+        autoDownload
+      />,
+      {
+        withAuth: false,
+      },
     );
     await waitFor(() =>
       expect(downloads).toEqual([
@@ -703,7 +707,6 @@ describe('ReleaseManifestPanel', () => {
       withAuth: false,
     });
     const user = userEvent.setup();
-    await user.click(screen.getByText('Files'));
     const button = await screen.findByRole('button', {
       name: 'Download RVZ',
     });
@@ -747,7 +750,6 @@ describe('ReleaseManifestPanel', () => {
       withAuth: false,
     });
     const user = userEvent.setup();
-    await user.click(screen.getByText('Files'));
     const button = await screen.findByRole('button', {
       name: 'Download RVZ',
     });
@@ -793,14 +795,14 @@ describe('ReleaseManifestPanel', () => {
         filename: this.download,
       });
     });
-    render(<ReleaseManifestPanel release={release} />, {
-      withAuth: false,
-    });
-    await userEvent.click(
-      screen.getByRole('button', {
-        name: 'Download',
-        exact: true,
-      }),
+    render(
+      <ReleaseManifestPanel
+        release={release}
+        autoDownload
+      />,
+      {
+        withAuth: false,
+      },
     );
     await waitFor(() =>
       expect(downloads).toEqual([
@@ -856,7 +858,6 @@ describe('ReleaseManifestPanel', () => {
       withAuth: false,
     });
     const user = userEvent.setup();
-    await user.click(screen.getByText('Files'));
     const unsupported = await screen.findByRole('button', {
       name: `${encoding.toUpperCase()} unsupported`,
     });
@@ -913,7 +914,6 @@ describe('ReleaseManifestPanel', () => {
     render(<ReleaseManifestPanel release={release} />, {
       withAuth: false,
     });
-    await userEvent.click(screen.getByText('Files'));
     expect(
       await screen.findByRole('button', {
         name: `RVZ ${state}`,
@@ -947,7 +947,6 @@ describe('ReleaseManifestPanel', () => {
     render(<ReleaseManifestPanel release={release} />, {
       withAuth: false,
     });
-    await userEvent.click(screen.getByText('Files'));
     expect(
       await screen.findByRole('button', {
         name: 'Download Plain image',
@@ -986,14 +985,14 @@ describe('ReleaseManifestPanel', () => {
       ],
     });
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    render(<ReleaseManifestPanel release={release} />, {
-      withAuth: false,
-    });
-    await userEvent.click(
-      screen.getByRole('button', {
-        name: 'Download',
-        exact: true,
-      }),
+    render(
+      <ReleaseManifestPanel
+        release={release}
+        autoDownload
+      />,
+      {
+        withAuth: false,
+      },
     );
     expect(await screen.findByRole('alert')).toHaveTextContent('Try again');
     expect(click).not.toHaveBeenCalled();

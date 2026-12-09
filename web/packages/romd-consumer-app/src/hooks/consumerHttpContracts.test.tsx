@@ -12,7 +12,12 @@ import { render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Connections } from '../pages/Connections';
-import { consumerQueryKeys, useCollections, useTitleDetail } from './useConsumerLibrary';
+import {
+  consumerQueryKeys,
+  useCatalogSearch,
+  useCollections,
+  useTitleDetail,
+} from './useConsumerLibrary';
 import { putPlaySessionSnapshot, useRecentlyPlayed } from './usePlayActivity';
 
 const originalConfig = client.getConfig();
@@ -262,6 +267,63 @@ describe('consumer collection HTTP traversal', () => {
       'cached',
     ]);
     expect(fetchRequest).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('consumer catalog search', () => {
+  it('keeps the previous results on request while a changed search loads', async () => {
+    let releaseSecond = () => {};
+    fetchRequest.mockImplementation((request) => {
+      const query = new URL(request.url).searchParams.get('query');
+      const body = json(
+        page([
+          {
+            id: query ?? 'all',
+            name: query ?? 'all',
+          },
+        ]),
+      );
+      return query === 'kart'
+        ? new Promise((resolve) => {
+            releaseSecond = () => resolve(body);
+          })
+        : Promise.resolve(body);
+    });
+    const { result, rerender } = renderHook(
+      ({ query, keep }) =>
+        useCatalogSearch(
+          {
+            query,
+          },
+          {
+            keepPreviousResults: keep,
+          },
+        ),
+      {
+        wrapper: harness().wrapper,
+        initialProps: {
+          query: 'mario',
+          keep: true,
+        },
+      },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    rerender({
+      query: 'kart',
+      keep: true,
+    });
+    expect(result.current.isPlaceholderData).toBe(true);
+    expect(result.current.data?.pages[0].items.map((item) => item.id)).toEqual([
+      'mario',
+    ]);
+
+    await waitFor(() => expect(fetchRequest).toHaveBeenCalledTimes(2));
+    releaseSecond();
+    await waitFor(() => expect(result.current.isPlaceholderData).toBe(false));
+    expect(result.current.data?.pages[0].items.map((item) => item.id)).toEqual([
+      'kart',
+    ]);
   });
 });
 

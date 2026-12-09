@@ -1,11 +1,14 @@
-import { Button, Loader, Stack, Text } from '@mantine/core';
+import { Button, Loader, Stack, Text, VisuallyHidden } from '@mantine/core';
+import { romdMotion } from '@romd/foundation';
 import { IconAlertCircle, IconRefresh } from '@tabler/icons-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 export type StatusStateProps =
   | {
       kind: 'loading';
       label?: string;
+      /** Content-shaped placeholder shown instead of the spinner; the label is then only announced. */
+      skeleton?: ReactNode;
     }
   | {
       kind: 'error';
@@ -30,15 +33,21 @@ export type StatusStateProps =
 export function StatusState(props: StatusStateProps) {
   if (props.kind === 'loading') {
     return (
-      <Stack
-        align="center"
-        gap="sm"
-        py={80}
-        role="status"
-      >
-        <Loader color="mint" />
-        {props.label && <Text className="romd-metadata">{props.label}</Text>}
-      </Stack>
+      <>
+        <LoadingAnnouncement label={props.label ?? 'Loading'} />
+        {props.skeleton ?? (
+          <Stack
+            align="center"
+            gap="sm"
+            py={80}
+            className="romd-loading-placeholder"
+            aria-hidden
+          >
+            <Loader color="mint" />
+            {props.label && <Text className="romd-metadata">{props.label}</Text>}
+          </Stack>
+        )}
+      </>
     );
   }
 
@@ -123,4 +132,20 @@ export function StatusState(props: StatusStateProps) {
       {props.action}
     </Stack>
   );
+}
+
+/**
+ * Screen readers skip a live region inserted together with its text, so the
+ * region mounts empty and the label arrives when loading placeholders reveal.
+ * A load that finishes sooner is neither drawn nor announced.
+ */
+export function LoadingAnnouncement({ label }: { label: string }) {
+  const [message, setMessage] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => setMessage(label), romdMotion.durationMs.enter);
+    return () => window.clearTimeout(timer);
+  }, [
+    label,
+  ]);
+  return <VisuallyHidden role="status">{message}</VisuallyHidden>;
 }

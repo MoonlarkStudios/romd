@@ -4,10 +4,92 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>ROMD Consumer</title>
+    <title>ROMD</title>
+    <!-- The fallback in #app shows only if the app has not replaced it after a few seconds.
+         The sign-in card styles it uses are inlined at build time, so it renders without the bundle. -->
+    <style>
+        .romd-boot-fallback {
+            visibility: hidden;
+            animation: romd-boot-fallback-reveal 0s 5s forwards;
+            /* Match Mantine's text rendering when its stylesheet has not loaded. */
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+        }
+
+        .romd-boot-fallback .romd-auth-card {
+            text-align: center;
+            text-wrap: balance;
+        }
+
+        .romd-boot-fallback .romd-auth-brand {
+            max-width: 220px;
+            margin-bottom: 28px;
+        }
+
+        .romd-boot-fallback h1 {
+            margin: 0 0 8px;
+            font-size: 20px;
+            font-weight: 600;
+            line-height: 1.3;
+        }
+
+        .romd-boot-fallback .romd-auth-description {
+            margin-bottom: 0;
+        }
+
+        .romd-boot-fallback .romd-auth-submit {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-decoration: none;
+        }
+
+        .romd-boot-fallback-hint {
+            margin: 16px 0 0;
+            color: var(--romd-portal-muted);
+            font-size: 13px;
+            line-height: 1.5;
+        }
+
+        @keyframes romd-boot-fallback-reveal {
+            to {
+                visibility: visible;
+            }
+        }
+    </style>
+    <noscript>
+        <style>
+            .romd-boot-fallback {
+                visibility: visible;
+                animation: none;
+            }
+
+            .romd-boot-fallback-loading {
+                display: none;
+            }
+        </style>
+    </noscript>
 </head>
 <body>
-<div id="app"></div>
+<div id="app">
+    <main class="romd-auth-shell romd-boot-fallback">
+        <div class="romd-auth-card">
+            <p class="romd-auth-brand">
+                <img src="/node_modules/@romd/foundation/src/brand/romd-lockup-horizontal-dark.svg" alt="ROMD" width="1280" height="340" />
+            </p>
+            <noscript>
+                <h1>ROMD needs JavaScript</h1>
+                <p class="romd-auth-description">Turn on JavaScript for this site, then reload the page.</p>
+            </noscript>
+            <div class="romd-boot-fallback-loading">
+                <h1>ROMD is taking a while to start</h1>
+                <p class="romd-auth-description">The app hasn't finished loading. Reloading the page usually fixes it.</p>
+            </div>
+            <a class="romd-auth-submit" href="">Reload page</a>
+            <p class="romd-boot-fallback-loading romd-boot-fallback-hint">Still stuck? Let whoever runs this server know.</p>
+        </div>
+    </main>
+</div>
 <script type="module" src="/src/main.tsx"></script>
 </body>
 </html>

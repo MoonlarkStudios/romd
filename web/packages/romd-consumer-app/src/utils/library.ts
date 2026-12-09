@@ -1,4 +1,4 @@
-import type { ConsumerMediaRef } from '@romd/consumer-api-client';
+import type { ConsumerMediaRef, ConsumerRelease } from '@romd/consumer-api-client';
 
 export function getMediaByType(media: ConsumerMediaRef[], types: string[]): ConsumerMediaRef[] {
   const normalizedTypes = types.map((type) => type.toLowerCase());
@@ -23,4 +23,24 @@ export function getPreferredMedia(
 
 export function formatList(values: readonly string[], fallback = 'Unspecified'): string {
   return values.length > 0 ? values.join(', ') : fallback;
+}
+
+export function releaseVersionName(release: ConsumerRelease): string {
+  return [
+    formatList(release.regions, release.name),
+    release.revision,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+export function releaseVersionCaption(
+  selected: ConsumerRelease,
+  releases: ConsumerRelease[],
+): string {
+  const name = releaseVersionName(selected);
+  const sharesName = releases.some(
+    (release) => release.id !== selected.id && releaseVersionName(release) === name,
+  );
+  return sharesName ? `${name} · ${formatList(selected.languages, 'Language unspecified')}` : name;
 }

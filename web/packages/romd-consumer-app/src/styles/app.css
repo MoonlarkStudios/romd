@@ -6,7 +6,7 @@
 /* Horizontal collection rail — hide the scrollbar, keep momentum scrolling. */
 .romd-rail {
   display: flex;
-  gap: 18px;
+  gap: 22px;
   overflow-x: auto;
   scroll-snap-type: x proximity;
   scroll-behavior: smooth;
@@ -16,14 +16,15 @@
   height: 0;
 }
 .romd-rail > * {
-  flex: 0 0 var(--romd-poster-w, 184px);
+  flex: 0 0 180px;
+  min-width: 0;
   scroll-snap-align: start;
 }
 
 /* Reveal decoded artwork in its reserved frame. */
 .romd-artwork-image { transition: opacity var(--romd-duration-focus) var(--romd-ease-standard); }
 
-/* Title cards crossfade the viewport and share a cover when both pages show one. */
+/* Only the featured hero and logo move between Home and a title; the rest of the page swaps at once. */
 ::view-transition { pointer-events: none; }
 ::view-transition-old(root) { display: none; }
 ::view-transition-new(root) { animation: none; }
@@ -34,34 +35,11 @@
 }
 ::view-transition-old(romd-featured-logo) { display: none; }
 ::view-transition-new(romd-featured-logo) { animation: none; mix-blend-mode: normal; }
-@media (prefers-reduced-motion: no-preference) {
-  :root:has([data-title-card-transition])::view-transition-old(root),
-  :root:has([data-title-card-transition])::view-transition-new(root),
-  ::view-transition-group(romd-title-cover) {
-    animation-duration: var(--romd-duration-screen);
-    animation-timing-function: var(--romd-ease-standard);
-    animation-fill-mode: both;
-  }
-  :root:has([data-title-card-transition])::view-transition-old(root) {
-    display: block;
-    animation-name: romd-title-fade-out;
-    mix-blend-mode: plus-lighter;
-  }
-  :root:has([data-title-card-transition])::view-transition-new(root) {
-    animation-name: romd-title-fade-in;
-    mix-blend-mode: plus-lighter;
-  }
-}
-@keyframes romd-title-fade-out { to { opacity: 0; } }
-@keyframes romd-title-fade-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(romd-featured-hero),
   ::view-transition-old(romd-featured-hero),
   ::view-transition-new(romd-featured-hero),
-  ::view-transition-group(romd-featured-logo),
-  ::view-transition-group(romd-title-cover),
-  ::view-transition-old(romd-title-cover),
-  ::view-transition-new(romd-title-cover) { animation: none; }
+  ::view-transition-group(romd-featured-logo) { animation: none; }
 }
 
 /* Keep the animated frame separate from the clipped artwork. */
@@ -71,27 +49,36 @@
   --romd-poster-radius: calc(var(--mantine-radius-md) + 4px);
   border-radius: var(--romd-poster-radius);
   transition: transform var(--romd-duration-screen) var(--romd-ease-standard);
-  outline: 1px solid var(--romd-border-subtle);
-  box-shadow: 0 20px 24px -8px color-mix(in srgb, var(--romd-surface-deepest) 80%, transparent);
 }
 .romd-poster > a:first-child {
   position: relative;
-  overflow: hidden;
   border-radius: inherit;
 }
 .romd-poster > a:first-child:focus-visible {
   outline: none; /* The enclosing frame supplies the visible focus indicator. */
 }
-.romd-poster-fallback-name {
-  position: absolute;
-  inset-inline: var(--mantine-spacing-md);
-  bottom: var(--mantine-spacing-md);
-  z-index: 1;
+.romd-poster-caption {
+  margin-block-start: var(--mantine-spacing-xs);
+}
+.romd-shelf-cover { overflow: hidden; }
+.romd-shelf-cover > * { grid-area: 1 / 1; }
+.romd-shelf-cover .romd-game-poster-surface { width: 100%; align-self: start; }
+.romd-shelf-name {
+  visibility: hidden;
+  align-self: end;
+  position: relative;
+  margin: 0;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  background: var(--romd-portal-surface);
   color: var(--romd-text-strong);
   overflow-wrap: anywhere;
 }
-.romd-poster-caption {
-  margin: var(--mantine-spacing-xs);
+.romd-shelf-cover:focus-visible .romd-shelf-name,
+.romd-shelf-cover:has([data-artwork-missing]) .romd-shelf-name {
+  visibility: visible;
+}
+@media (any-hover: hover) {
+  .romd-shelf-cover:hover .romd-shelf-name { visibility: visible; }
 }
 .romd-play-later-undo {
   position: fixed;
@@ -148,10 +135,6 @@
   .romd-poster:hover {
     transform: translateY(-3px);
   }
-  .romd-poster:hover .romd-poster-play {
-    opacity: 1;
-    transform: scale(1);
-  }
   .romd-poster-play-later .romd-play-later-icon {
     transition: opacity var(--romd-duration-focus) var(--romd-ease-standard);
   }
@@ -161,22 +144,6 @@
     pointer-events: none;
   }
 }
-.romd-poster .romd-poster-play {
-  opacity: 0;
-  transform: scale(0.7);
-  transition:
-    opacity var(--romd-duration-focus) var(--romd-ease-standard),
-    transform var(--romd-duration-enter) var(--romd-ease-emphasized);
-}
-.romd-poster:has(:focus-visible) .romd-poster-play {
-  opacity: 1;
-  transform: scale(1);
-}
-.romd-poster .romd-poster-play:focus-visible {
-  outline: 2px solid var(--romd-text-strong);
-  outline-offset: 3px;
-}
-
 /* Rail edge fade arrows. */
 .romd-rail-wrap {
   --romd-rail-inset: var(--mantine-spacing-xs);
@@ -198,11 +165,39 @@
   border-color: var(--romd-accent-line);
   box-shadow: 0 0 0 1px var(--romd-accent-line), 0 0 12px var(--romd-accent-glow);
 }
+/* Earlier results dim only if a new search takes longer than a beat to arrive. */
+.romd-browse-results { transition: opacity var(--romd-duration-focus) var(--romd-ease-standard); }
+.romd-browse-results[aria-busy='true'] { opacity: .55; transition-delay: var(--romd-duration-focus); }
+
+/* Browse draws its own clear control. */
+.romd-browse-search input::-webkit-search-cancel-button { appearance: none; }
+
+/* Lists keep their semantics while cards and nav links supply the visuals. */
+:where(.romd-plain-list) { list-style: none; margin: 0; padding: 0; }
+
+/* Off-screen until keyboard focus reaches it, then above the fixed header. */
+.romd-skip-link {
+  position: fixed;
+  inset-block-start: var(--mantine-spacing-xs);
+  inset-inline-start: var(--mantine-spacing-xs);
+  z-index: var(--mantine-z-index-max);
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+  border: 1px solid var(--romd-border-subtle);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--romd-portal-surface);
+  color: var(--romd-text-strong);
+  text-decoration: none;
+  translate: 0 calc(-100% - 2 * var(--mantine-spacing-xs));
+}
+.romd-skip-link:focus { translate: none; }
+.romd-skip-link:focus-visible { outline: 2px solid var(--romd-accent); outline-offset: 2px; }
+
+/* Main takes focus only as the reading start after navigation or the skip link. */
+.romd-consumer-shell main:focus { outline: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .romd-artwork-image,
   .romd-poster,
-  .romd-poster .romd-poster-play,
   .romd-poster-play-later .romd-play-later-icon,
   .romd-rail-arrow,
   .romd-version-row {
@@ -222,11 +217,6 @@
 
 .romd-primary-nav { position: relative; }
 .romd-primary-nav[aria-current='page']::after { content: ''; position: absolute; bottom: 0; left: var(--mantine-spacing-sm); right: var(--mantine-spacing-sm); height: 2px; background: var(--romd-accent); }
-.romd-rail { gap: 22px; padding-block: 12px 28px; }
-.romd-rail > * { flex-basis: clamp(190px, 18vw, 260px); }
-@media (hover: none), (any-pointer: coarse) {
-  .romd-poster .romd-poster-play { opacity: 1; transform: scale(.85); }
-}
 @media (max-width: 48em) {
   .romd-rail > * { flex-basis: 150px; }
 }
@@ -234,7 +224,6 @@
 
 /* Consumer composition uses the shared palette and type ramp with a quieter hierarchy. */
 body.romd-consumer {
-  --romd-poster-aspect: 3 / 4;
   --romd-bg: var(--romd-portal-bg);
   --romd-backdrop: none;
   --romd-page-gap: clamp(24px, 3vw, 40px);
@@ -251,12 +240,22 @@ body.romd-consumer {
 .romd-home .romd-rail { padding-inline-end: var(--romd-content-gutter); }
 .romd-consumer-shell summary:focus-visible { outline: 2px solid var(--romd-accent); outline-offset: 4px; }
 
-.romd-browse-search { flex: 1 1 220px; min-width: 0; }
-.romd-browse-sort { width: 10rem; }
+.romd-browse-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 16%) minmax(0, 15%) minmax(0, 10rem) auto;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+}
+.romd-browse-toolbar[data-compact] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--mantine-spacing-xs);
+}
+.romd-browse-toolbar[data-compact] .romd-browse-search { grid-column: 1 / -1; }
+@media (width < 21em) {
+  .romd-browse-heading { --romd-page-heading-size: var(--mantine-h2-font-size); }
+}
 @media (width < 48em) {
   body.romd-consumer { --romd-content-gutter: var(--mantine-spacing-md); }
-  .romd-browse-search { flex-basis: 100%; }
-  .romd-browse-sort { flex: 1 1 0; min-width: 0; }
 }
 
 /* Fade only the edges that have more content beyond them. Keep controls outside the mask. */

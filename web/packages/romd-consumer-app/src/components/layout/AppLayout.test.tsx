@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useLocation } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from '../../test/utils/render';
@@ -89,6 +89,69 @@ describe('AppLayout search', () => {
     ).toBe(true);
   });
 
+  it('lists the primary destinations in a labelled main navigation', () => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    render(<AppLayout />, {
+      withAuth: false,
+    });
+    for (const navigation of screen.getAllByRole('navigation', {
+      name: 'Main',
+      hidden: true,
+    })) {
+      expect(
+        within(navigation)
+          .getAllByRole('listitem', {
+            hidden: true,
+          })
+          .map((item) => item.textContent),
+      ).toEqual([
+        'Home',
+        'Browse',
+        'Consoles',
+      ]);
+    }
+  });
+
+  it('colors phone menu links as text instead of browser links', () => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    render(<AppLayout />, {
+      withAuth: false,
+    });
+    const phoneMenu = screen
+      .getAllByRole('navigation', {
+        name: 'Main',
+        hidden: true,
+      })
+      .find((navigation) => !navigation.closest('header'));
+    if (!phoneMenu) throw new Error('Missing phone menu');
+    for (const link of within(phoneMenu).getAllByRole('link', {
+      hidden: true,
+    })) {
+      expect(link.style.color).not.toBe('');
+    }
+  });
+
+  it('skips to the main content and starts each new page there', async () => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    render(<AppLayout />, {
+      withAuth: false,
+    });
+    const main = screen.getByRole('main');
+    fireEvent.click(
+      screen.getByRole('link', {
+        name: 'Skip to content',
+      }),
+    );
+    expect(main).toHaveFocus();
+
+    const consoles = screen.getAllByRole('link', {
+      name: 'Consoles',
+    })[0];
+    consoles.focus();
+    fireEvent.click(consoles);
+    await waitFor(() => expect(main).toHaveFocus());
+  });
+
   it('opens search, submits an encoded query, and leaves browsing with one search entry point', async () => {
     render(
       <>
@@ -100,7 +163,7 @@ describe('AppLayout search', () => {
       },
     );
     expect(
-      screen.queryByRole('textbox', {
+      screen.queryByRole('searchbox', {
         name: 'Search',
       }),
     ).not.toBeInTheDocument();
@@ -109,7 +172,7 @@ describe('AppLayout search', () => {
         name: 'Search games',
       }),
     );
-    const input = await screen.findByRole('textbox', {
+    const input = await screen.findByRole('searchbox', {
       name: 'Search',
     });
     fireEvent.change(input, {

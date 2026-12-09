@@ -3,9 +3,9 @@
    content inset together. Content stays in normal flow so long titles can grow the hero. */
 .romd-spotlight-surface { container: romd-spotlight / inline-size; }
 .romd-home-spotlight {
-  --romd-spotlight-min-height: clamp(380px, 36cqw, 560px);
+  --romd-spotlight-min-height: clamp(320px, min(36cqw, 44svh), 390px);
   --romd-spotlight-gutter: clamp(32px, 5cqw, 80px);
-  --romd-spotlight-bottom: clamp(48px, 6cqw, 80px);
+  --romd-spotlight-bottom: clamp(32px, 4svh, 40px);
   --romd-spotlight-content-width: 70%;
   position: relative;
   isolation: isolate;
@@ -26,8 +26,7 @@
 .romd-home-spotlight-content {
   width: var(--romd-spotlight-content-width);
   min-width: 0;
-  padding: var(--romd-spotlight-gutter);
-  padding-bottom: var(--romd-spotlight-bottom);
+  padding: var(--mantine-spacing-xl) var(--romd-spotlight-gutter) var(--romd-spotlight-bottom);
   display: flex;
   align-items: center;
   gap: var(--mantine-spacing-xl);
@@ -42,7 +41,7 @@
 .romd-home-spotlight-logo {
   width: 100%;
   max-width: 100%;
-  min-height: var(--romd-spotlight-logo-height, clamp(120px, 15cqw, 200px));
+  min-height: var(--romd-spotlight-logo-height, clamp(120px, 15cqw, 145px));
 }
 .romd-home-spotlight-content .romd-hero { width: 100%; max-width: 18ch; text-wrap: balance; overflow-wrap: anywhere; }
 .romd-home-spotlight-poster { width: clamp(120px, 15cqw, 210px); flex: none; transform: rotate(-5deg); box-shadow: 0 24px 60px var(--romd-surface-deepest); }
@@ -59,6 +58,7 @@
   }
   .romd-home-spotlight-art::after { background: linear-gradient(0deg, var(--romd-bg), color-mix(in srgb, var(--romd-bg) 88%, transparent) 35%, transparent); }
   .romd-home-spotlight-content {
+    padding-top: var(--romd-spotlight-gutter);
     flex-direction: column;
     text-align: center;
     --romd-logo-position: center;
