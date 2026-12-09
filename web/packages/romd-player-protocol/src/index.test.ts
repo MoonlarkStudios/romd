@@ -608,3 +608,65 @@ describe('optional session shell', () => {
     });
   });
 });
+
+describe('optional session sound', () => {
+  it('accepts the sound opt-in', () => {
+    expect(
+      parseParentToPlayerMessage({
+        type: 'enable-sound',
+      }),
+    ).toEqual({
+      type: 'enable-sound',
+    });
+  });
+
+  it('accepts a volume and mute state in both directions and drops unknown fields', () => {
+    const sound = {
+      type: 'sound',
+      volume: 0.35,
+      muted: true,
+    };
+    expect(
+      parseParentToPlayerMessage({
+        ...sound,
+        extra: 'ignored',
+      }),
+    ).toEqual(sound);
+    expect(
+      parsePlayerToParentMessage({
+        ...sound,
+        extra: 'ignored',
+      }),
+    ).toEqual(sound);
+  });
+
+  it.each([
+    {
+      type: 'sound',
+      volume: 1.5,
+      muted: false,
+    },
+    {
+      type: 'sound',
+      volume: -0.1,
+      muted: false,
+    },
+    {
+      type: 'sound',
+      volume: Number.NaN,
+      muted: false,
+    },
+    {
+      type: 'sound',
+      volume: '0.5',
+      muted: false,
+    },
+    {
+      type: 'sound',
+      volume: 0.5,
+    },
+  ])('rejects a malformed sound message %#', (message) => {
+    expect(parseParentToPlayerMessage(message)).toBeNull();
+    expect(parsePlayerToParentMessage(message)).toBeNull();
+  });
+});

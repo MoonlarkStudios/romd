@@ -77,10 +77,23 @@ export interface PlayerShellMessage {
   cursorHidden: boolean;
 }
 
+/** The game's volume, from 0 to 1, and whether it is muted. The parent sends
+ * it to change the sound; the player sends it once, at game start, to report
+ * what the player remembered. */
+export interface PlayerSoundMessage {
+  type: 'sound';
+  volume: number;
+  muted: boolean;
+}
+
 export type ParentToPlayerMessage =
   | PlayerLoadMessage
   | PlayerShutdownMessage
   | PlayerShellMessage
+  | PlayerSoundMessage
+  | {
+      type: 'enable-sound';
+    }
   | {
       type: 'enable-controls';
     }
@@ -116,7 +129,7 @@ export interface PlayerErrorEventMessage {
 }
 
 export type PlayerEventMessage = PlayerLifecycleEventMessage | PlayerErrorEventMessage;
-export type PlayerToParentMessage = PlayerHelloMessage | PlayerEventMessage;
+export type PlayerToParentMessage = PlayerHelloMessage | PlayerEventMessage | PlayerSoundMessage;
 
 const eventNames = new Set<string>(PLAYER_EVENT_NAMES);
 
@@ -143,6 +156,11 @@ export function parseParentToPlayerMessage(value: unknown): ParentToPlayerMessag
     return {
       type: 'enable-shell',
     };
+  if (value.type === 'enable-sound')
+    return {
+      type: 'enable-sound',
+    };
+  if (value.type === 'sound') return parseSoundMessage(value);
   if (value.type === 'control') {
     return isOneOf(PLAYER_CONTROL_ACTIONS, value.action)
       ? {
@@ -233,6 +251,8 @@ export function parsePlayerToParentMessage(value: unknown): PlayerToParentMessag
     };
   }
 
+  if (value.type === 'sound') return parseSoundMessage(value);
+
   if (value.type !== 'event' || typeof value.event !== 'string' || !eventNames.has(value.event)) {
     return null;
   }
@@ -260,6 +280,17 @@ export function parsePlayerToParentMessage(value: unknown): PlayerToParentMessag
 
 export function isPlayerProtocolVersion(value: unknown): value is typeof PLAYER_PROTOCOL_VERSION {
   return value === PLAYER_PROTOCOL_VERSION;
+}
+
+function parseSoundMessage(value: Record<string, unknown>): PlayerSoundMessage | null {
+  const { volume, muted } = value;
+  return typeof volume === 'number' && volume >= 0 && volume <= 1 && typeof muted === 'boolean'
+    ? {
+        type: 'sound',
+        volume,
+        muted,
+      }
+    : null;
 }
 
 function isCoreList(value: unknown): value is string[] {
