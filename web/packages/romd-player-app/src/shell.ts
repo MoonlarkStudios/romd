@@ -56,7 +56,12 @@ export function installSessionShell(
 
   let mode: PlayerShellMode = 'play';
   let activityTimer: number | undefined;
-  const pads = wrapGamepad(runtime.gamepad.listeners, timers, () => mode, post);
+  // Button numbers only mean Select, Start and Home on a pad the browser
+  // reports with the standard layout.
+  const isStandard = (pad: number) =>
+    typeof view.navigator.getGamepads === 'function' &&
+    view.navigator.getGamepads()[pad]?.mapping === 'standard';
+  const pads = wrapGamepad(runtime.gamepad.listeners, timers, () => mode, isStandard, post);
 
   const handleEscape = (event: KeyboardEvent) => {
     if (event.key !== 'Escape') return;
@@ -108,12 +113,14 @@ export function installSessionShell(
 
 /** Select+Start (either order) and Home ask for the menu. Start is held back
  * briefly so Start-then-Select never reaches the game; a lone tap or hold is
- * still delivered. Outside `play` the game receives nothing, and whatever it
- * was holding is released. */
+ * still delivered. A pad without the standard layout gets none of that: its
+ * buttons pass straight through. Outside `play` the game receives nothing,
+ * and whatever it was holding is released. */
 function wrapGamepad(
   listeners: ShellRuntime['gamepad']['listeners'],
   timers: ShellTimers,
   currentMode: () => PlayerShellMode,
+  isStandard: (pad: number) => boolean,
   post: (event: ShellEvent) => void,
 ): {
   releaseAll(): void;
@@ -179,6 +186,7 @@ function wrapGamepad(
     const mode = currentMode();
     if (mode === 'panel') return down(event);
     if (mode === 'menu') return;
+    if (!isStandard(pad)) return deliverDown(event);
     if (index === HOME_BUTTON) return post('menu-requested');
     if (index === SELECT_BUTTON || index === START_BUTTON) {
       if (chorded.has(pad)) return;

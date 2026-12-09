@@ -84,12 +84,25 @@ function key(type: 'keydown' | 'keyup', init: KeyboardEventInit = {}): KeyboardE
 }
 
 let active: SessionShell | null = null;
+let padMapping = 'standard';
 
 describe('installSessionShell', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    padMapping = 'standard';
+    Object.defineProperty(navigator, 'getGamepads', {
+      configurable: true,
+      value: () =>
+        [
+          0,
+          1,
+        ].map(() => ({
+          mapping: padMapping,
+        })),
+    });
   });
   afterEach(() => {
+    Reflect.deleteProperty(navigator, 'getGamepads');
     active?.dispose();
     active = null;
     document.body.replaceChildren();
@@ -264,6 +277,59 @@ describe('installSessionShell', () => {
     release(HOME);
     expect(post).toHaveBeenCalledWith('menu-requested');
     expect(game).not.toHaveBeenCalled();
+  });
+
+  it('passes a pad without the standard layout straight through, with no chord or Start delay', () => {
+    padMapping = '';
+    const { game, post, press, release, shell } = installed();
+    press(START);
+    press(SELECT);
+    press(HOME);
+    expect(post).not.toHaveBeenCalled();
+    expect(
+      game.mock.calls.map(([type, index]) => [
+        type,
+        index,
+      ]),
+    ).toEqual([
+      [
+        'down',
+        START,
+      ],
+      [
+        'down',
+        SELECT,
+      ],
+      [
+        'down',
+        HOME,
+      ],
+    ]);
+
+    game.mockClear();
+    shell.setMode('menu', false);
+    expect(
+      game.mock.calls.map(([type, index]) => [
+        type,
+        index,
+      ]),
+    ).toEqual([
+      [
+        'up',
+        START,
+      ],
+      [
+        'up',
+        SELECT,
+      ],
+      [
+        'up',
+        HOME,
+      ],
+    ]);
+    release(START);
+    press(START);
+    expect(game).toHaveBeenCalledTimes(3);
   });
 
   it('still delivers a Start tap, released a few frames later', () => {
