@@ -418,7 +418,7 @@ public sealed class RvzWiiEncoderTests
         int tableSize = checked((int)BinaryPrimitives.ReadUInt32BigEndian(artifact.AsSpan(0x48 + 208)));
         int groups = checked((int)BinaryPrimitives.ReadUInt32BigEndian(artifact.AsSpan(0x48 + 196)));
         byte[] table = new byte[checked(groups * 12)];
-        using var codec = RvzCodec.Create((uint)compression, ReadOnlySpan<byte>.Empty);
+        var codec = RvzCodec.Create((uint)compression, ReadOnlySpan<byte>.Empty);
         if (codec is null)
         {
             tableSize.ShouldBe(table.Length);

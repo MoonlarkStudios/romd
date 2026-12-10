@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="ZstdSharp.Port" />
     <ProjectReference Include="../../src/Romd.Storage/Romd.Storage.csproj" />
   </ItemGroup>
 </Project>

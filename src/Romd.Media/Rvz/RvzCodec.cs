@@ -1,9 +1,7 @@
 using System.Buffers.Binary;
-using System.Collections.Concurrent;
-using SharpCompress.Compressors;
 using SharpCompress.Compressors.BZip2;
 using SharpCompress.Compressors.LZMA;
-using ZstdSharp;
+using System.IO.Compression;
 
 namespace Romd.Media.Rvz;
 
@@ -11,7 +9,7 @@ namespace Romd.Media.Rvz;
 /// Decompression methods allowed in RVZ files. Every method decompresses a complete, independent
 /// stream into a caller-bounded destination and rejects output that would exceed it.
 /// </summary>
-internal abstract class RvzCodec : IDisposable
+internal abstract class RvzCodec
 {
     public const uint None = 0, Purge = 1, Bzip2 = 2, Lzma = 3, Lzma2 = 4, Zstd = 5;
     private const int MinDictionaryBytes = 1 << 12;
@@ -28,8 +26,6 @@ internal abstract class RvzCodec : IDisposable
     };
 
     public abstract int Decompress(byte[] source, int sourceLength, Span<byte> destination);
-
-    public virtual void Dispose() { }
 
     private static int ReadStream(Func<Stream> open, Span<byte> destination)
     {
@@ -64,7 +60,7 @@ internal abstract class RvzCodec : IDisposable
     {
         public override int Decompress(byte[] source, int sourceLength, Span<byte> destination) =>
             ReadStream(() => BZip2Stream.Create(new MemoryStream(source, 0, sourceLength, writable: false),
-                CompressionMode.Decompress, decompressConcatenated: false, leaveOpen: false, tolerateTruncatedStream: false), destination);
+                SharpCompress.Compressors.CompressionMode.Decompress, decompressConcatenated: false, leaveOpen: false, tolerateTruncatedStream: false), destination);
     }
 
     private sealed class LzmaCodec : RvzCodec
@@ -117,22 +113,11 @@ internal abstract class RvzCodec : IDisposable
 
     private sealed class ZstdCodec : RvzCodec
     {
-        private readonly ConcurrentBag<Decompressor> _decompressors = [];
-
         public override int Decompress(byte[] source, int sourceLength, Span<byte> destination)
         {
-            if (!_decompressors.TryTake(out var decompressor))
-                decompressor = new Decompressor();
-            try
-            { return decompressor.Unwrap(source.AsSpan(0, sourceLength), destination); }
-            catch (ZstdException error) { throw new InvalidDataException("Invalid compressed RVZ data.", error); }
-            finally { _decompressors.Add(decompressor); }
-        }
-
-        public override void Dispose()
-        {
-            while (_decompressors.TryTake(out var decompressor))
-                decompressor.Dispose();
+            if (!ZstandardDecoder.TryDecompress(source.AsSpan(0, sourceLength), destination, out int written))
+                throw new InvalidDataException("Invalid compressed RVZ data.");
+            return written;
         }
     }
 }

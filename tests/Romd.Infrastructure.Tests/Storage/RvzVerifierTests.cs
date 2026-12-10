@@ -78,8 +78,7 @@ public sealed class RvzVerifierTests
         result.Crc32.ShouldBe(Crc32.FromUInt32(System.IO.Hashing.Crc32.HashToUInt32(Disc.ExpectedDisc)));
         result.Profile.ShouldBe(RvzVerifier.Profile);
         result.DecoderBuild.ShouldStartWith("romd-media/mvid:");
-        result.DecoderBuild.ShouldContain(";zstdsharp/");
-        result.DecoderBuild.ShouldContain($";zstdsharp/mvid:{typeof(ZstdSharp.Decompressor).Module.ModuleVersionId}");
+        result.DecoderBuild.ShouldContain($";zstandard/mvid:{typeof(System.IO.Compression.ZstandardDecoder).Module.ModuleVersionId}");
         result.DecoderBuild.ShouldContain($";sharpcompress/mvid:{typeof(SharpCompress.Compressors.LZMA.LzmaStream).Module.ModuleVersionId}");
         result.VerifierBuild.ShouldStartWith("romd-media-worker/mvid:");
     }

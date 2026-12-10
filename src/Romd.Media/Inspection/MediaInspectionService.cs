@@ -14,7 +14,7 @@ public sealed record MediaInspectionOutcome(MediaWorkerStatus Status, MediaInspe
 public static class MediaInspectionService
 {
     public static string DecoderBuild => FormattableString.Invariant(
-        $"romd-media/mvid:{typeof(RvzImage).Module.ModuleVersionId};zstdsharp/mvid:{typeof(ZstdSharp.Decompressor).Module.ModuleVersionId};sharpcompress/mvid:{typeof(SharpCompress.Compressors.LZMA.LzmaStream).Module.ModuleVersionId}");
+        $"romd-media/mvid:{typeof(RvzImage).Module.ModuleVersionId};zstandard/mvid:{typeof(System.IO.Compression.ZstandardDecoder).Module.ModuleVersionId};sharpcompress/mvid:{typeof(SharpCompress.Compressors.LZMA.LzmaStream).Module.ModuleVersionId}");
 
     public static async Task<MediaInspectionOutcome> InspectIsoAsync(string path, long maxArtifactBytes,
         long maxLogicalBytes, CancellationToken ct)
