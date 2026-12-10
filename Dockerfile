@@ -3,18 +3,18 @@
 # Reader source remains at the reviewed companion revision. Service the compiler
 # patch independently; keep the build assertion and binary receipt in sync.
 # Build on the builder architecture; only the static target binary enters runtime.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS catalog-reader-build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS catalog-reader-build
 ARG TARGETARCH
 ENV GOTOOLCHAIN=local
 ENV CGO_ENABLED=0
 WORKDIR /reader
 ADD --checksum=sha256:e5100e3e06d96ccf7cb243934864a46ae2300dae0732b35891abc56acba1515e https://codeload.github.com/MoonlarkStudios/romd-dat-catalogs/tar.gz/35a3467262562969a47211be9b650c3481dbf2f8 /tmp/reader.tar.gz
 RUN tar -xzf /tmp/reader.tar.gz --strip-components=1 \
-    && test "$(go env GOVERSION)" = go1.27.4 \
+    && test "$(go env GOVERSION)" = go1.27.5 \
     && GOOS=linux GOARCH="$TARGETARCH" go build -trimpath -o /out/catalog-reader ./cmd/distribution \
     && echo '6ab3222d28db2d8750c85fab1bfd6583b0fd9649252e24764865057200df7459  trust/1.root.json' | sha256sum -c - \
     && cp trust/1.root.json /out/1.root.json \
-    && printf '{"schemaVersion":1,"module":"github.com/MoonlarkStudios/romd-dat-catalogs","sourceCommit":"35a3467262562969a47211be9b650c3481dbf2f8","binarySha256":"%s","goVersion":"go1.27.4"}\n' "$(sha256sum /out/catalog-reader | cut -d ' ' -f 1)" > /out/catalog-reader.json
+    && printf '{"schemaVersion":1,"module":"github.com/MoonlarkStudios/romd-dat-catalogs","sourceCommit":"35a3467262562969a47211be9b650c3481dbf2f8","binarySha256":"%s","goVersion":"go1.27.5"}\n' "$(sha256sum /out/catalog-reader | cut -d ' ' -f 1)" > /out/catalog-reader.json
 
 # Qualification-only scanner export; govulncheck never enters runtime images.
 # Its module checksums are verified by the Go checksum database and the pins
@@ -50,15 +50,15 @@ RUN case "$TARGETARCH" in amd64) rid=linux-x64 ;; arm64) rid=linux-arm64 ;; *) e
     && echo "$rid" > /opt/native-rid
 RUN case "$TARGETARCH" in \
       amd64) sdk=x64; cmake=x86_64; \
-        sdk_sha512=577d0eb17fec33d029104c5c63a1ab0accc3e28776274abef2218dbac5af18d2109b5406d26b31d76f5c245215e3ba0926a94c20246c672c41847c9e1eb1dc50; \
+        sdk_sha512=04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5; \
         cmake_sha256=0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c ;; \
       arm64) sdk=arm64; cmake=aarch64; \
-        sdk_sha512=3533a3869da219cac45c567aadac3d8e96cdf1c6a04fe1c1d5fdeefea5d45af8424488f0144730d11b4a751f7ad546fb11e4c2b2725cd8401efee726711f8f11; \
+        sdk_sha512=edd11c67120c01ca567547f5eaf018fbff6dad7f3bf09b2528b81f4e52c99aec931be3a486552578b988937ef3fabf7a097e9d9fdc91473c79503ae3cee8d7bb; \
         cmake_sha256=83f8fd91d2038a56556e1400390fcfe42f79602940c494f6c6f1cdae7f9e7f40 ;; \
       *) exit 1 ;; \
     esac \
     && curl --fail --location --proto '=https' --proto-redir '=https' --max-time 600 --output /tmp/sdk.tar.gz \
-      "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-linux-$sdk.tar.gz" \
+      "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-$sdk.tar.gz" \
     && echo "$sdk_sha512  /tmp/sdk.tar.gz" | sha512sum -c - \
     && curl --fail --location --proto '=https' --proto-redir '=https' --max-time 300 --output /tmp/cmake.tar.gz \
       "https://github.com/Kitware/CMake/releases/download/v3.31.12/cmake-3.31.12-linux-$cmake.tar.gz" \
@@ -167,7 +167,7 @@ RUN node /tmp/write-player-defaults.mjs \
     /web/tools/emulatorjs/pin.json \
     /tmp/player-defaults.env
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0.404-noble@sha256:fe0fd4e93bd2fbb47c883b7a6369e5c8d3db8bf01cdc5981f6ee35fbdf3ff4fb AS backend-build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS backend-build
 ARG TARGETARCH
 WORKDIR /src
 
@@ -257,7 +257,7 @@ COPY --from=chdman-license-texts /license/LICENSE.txt /native/chdman/notices/SDL
 COPY --from=native-builder /opt/rh/gcc-toolset-15/root/usr/share/doc/gcc-toolset-15-gcc/COPYING* /native/chdman/notices/runtime/gcc-toolset-15/
 COPY --from=native-builder /usr/share/licenses/glibc/ /native/chdman/notices/runtime/glibc-2.28/
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-noble@sha256:bfd912c83295ce66d4b706ebb8541b9f14259b0e76fbb88b2751f58ce2399d2e AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
 ARG ROMD_SOURCE_REVISION=development
 ARG ROMD_RELEASE_TAG=development
 LABEL org.opencontainers.image.revision=$ROMD_SOURCE_REVISION org.opencontainers.image.version=$ROMD_RELEASE_TAG \
@@ -272,7 +272,9 @@ WORKDIR /app
 ENV DOTNET_ENVIRONMENT=Production
 ENV ASPNETCORE_ENVIRONMENT=Production
 ENV Romd__DataDirectory=/var/lib/romd
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
+# The pinned base predates Ubuntu's glibc fix for CVE-2026-136270 (2.39-0ubuntu8.13), and no
+# official aspnet build has it yet. Drop libc6 and libc-bin here once a refreshed pin does.
+RUN apt-get update && apt-get install -y --no-install-recommends curl libc6 libc-bin \
     && rm -rf /var/lib/apt/lists/*
 # Native files must be root-owned and not group- or world-writable.
 RUN test -z "$(find /app/native \( ! -user root -o -perm /022 \) -print)" \

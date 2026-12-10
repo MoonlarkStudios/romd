@@ -126,8 +126,10 @@ class EfCli:
     def prepare(self, tree, release_source):
         self.run(tree, 'tool', 'restore')
         # A release's source is compiled only to load its migrations; analyzers newer than the release
-        # are not a finding, and no build server may outlive the disposable tree.
-        lenient = ['-p:TreatWarningsAsErrors=false', '--disable-build-servers'] if release_source else []
+        # are not a finding, and no build server may outlive the disposable tree. The current SDK's
+        # implicit packages can be newer than the ones the release locked, so its restore is not locked.
+        lenient = (['-p:TreatWarningsAsErrors=false', '-p:RestoreLockedMode=false', '--disable-build-servers']
+                   if release_source else [])
         self.run(tree, 'build', STARTUP, '--configuration', CONFIGURATION, '--nologo', '--verbosity', 'quiet',
                  *lenient)
 
