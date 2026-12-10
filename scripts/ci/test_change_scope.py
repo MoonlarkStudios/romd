@@ -29,6 +29,7 @@ class ChangeScopeTests(unittest.TestCase):
         selection = plan('pull_request', paths)
         self.assertEqual(set(ALWAYS_JOBS), {job for job, selected in selection['jobs'].items() if selected})
         self.assertEqual([], selection['drills'])
+        self.assertEqual(['romd-consumer-app', 'romd-player-app', 'romd-player-protocol'], selection['webPackages'])
         for path in ('web/packages/romd-admin-app/src/routes.tsx', 'web/pnpm-lock.yaml',
                      'web/packages/romd-consumer-app/package.json', 'src/Romd.Consumer.Host/Program.cs',
                      'web/schemas/consumer-v1.json', 'web/new-area/file.ts', 'web/../bad', 'unknown'):
@@ -36,6 +37,7 @@ class ChangeScopeTests(unittest.TestCase):
         for event, changed in (('pull_request', []), ('push', paths), ('workflow_call', paths)):
             selection = plan(event, changed)
             self.assertTrue(all(selection['jobs'].values()))
+            self.assertIsNone(selection['webPackages'])
             self.assertEqual(['packaged', 'chd'], selection['drills'])
 
     def test_build_inputs_keep_their_publication_and_contract_coverage(self):
@@ -46,6 +48,7 @@ class ChangeScopeTests(unittest.TestCase):
                      'web/packages/romd-player-app/vite.config.ts'):
             publish = plan('pull_request', [source, path])
             self.assertTrue(publish['publication'] and publish['jobs']['production-compose'])
+            self.assertIsNone(publish['webPackages'])
             self.assertFalse(publish['contracts'] or publish['jobs']['backend'])
         for path in ('web/schemas/consumer-v1.json', 'web/packages/romd-consumer-api-client/src/generated/api.ts',
                      'web/package.json', 'src/Romd.Consumer.Host/Program.cs', 'Dockerfile'):

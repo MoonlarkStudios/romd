@@ -696,14 +696,14 @@
         "web"
       ],
       "cwd": "web",
-      "prerequisites": [],
+      "prerequisites": ["CI uses the current web.build outputs and the catalog validation from web.lint"],
       "local": [
         "pnpm",
         "test"
       ],
       "ci": [
         "pnpm",
-        "test"
+        "test:ci"
       ],
       "ci_job": "web",
       "required_ci": true
