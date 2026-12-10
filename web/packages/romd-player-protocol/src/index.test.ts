@@ -670,3 +670,252 @@ describe('optional session sound', () => {
     expect(parsePlayerToParentMessage(message)).toBeNull();
   });
 });
+
+describe('optional session saves', () => {
+  const gameSave = {
+    exists: false,
+    backupSavedAt: null,
+  };
+  const file = new Blob([
+    'state',
+  ]);
+
+  it('accepts the saves opt-in', () => {
+    expect(
+      parseParentToPlayerMessage({
+        type: 'enable-saves',
+      }),
+    ).toEqual({
+      type: 'enable-saves',
+    });
+  });
+
+  it('accepts a request for a known action and slot and drops unknown fields', () => {
+    const request = {
+      type: 'saves-request',
+      id: 7,
+      action: 'save-state',
+      slot: 'quick',
+    };
+    expect(
+      parseParentToPlayerMessage({
+        ...request,
+        extra: 'ignored',
+      }),
+    ).toEqual(request);
+  });
+
+  it.each([
+    {
+      type: 'saves-request',
+      id: 1,
+      action: 'format-everything',
+      slot: 'quick',
+    },
+    {
+      type: 'saves-request',
+      id: 1,
+      action: 'load-state',
+      slot: '9',
+    },
+    {
+      type: 'saves-request',
+      id: -1,
+      action: 'load-state',
+      slot: '1',
+    },
+    {
+      type: 'saves-request',
+      id: 1.5,
+      action: 'load-state',
+      slot: '1',
+    },
+  ])('rejects a malformed saves request %#', (message) => {
+    expect(parseParentToPlayerMessage(message)).toBeNull();
+  });
+
+  it('accepts the saved states with and without a thumbnail', () => {
+    const thumbnail = new Blob([
+      'png',
+    ]);
+    const saves = {
+      type: 'saves',
+      states: [
+        {
+          slot: 'quick',
+          savedAt: 1_800_000_000_000,
+          thumbnail,
+        },
+        {
+          slot: 'earlier',
+          savedAt: null,
+        },
+      ],
+      gameSave: {
+        exists: true,
+        backupSavedAt: null,
+      },
+    };
+    expect(parsePlayerToParentMessage(saves)).toEqual(saves);
+  });
+
+  it.each([
+    {
+      type: 'saves',
+      gameSave,
+    },
+    {
+      type: 'saves',
+      states: [],
+    },
+    {
+      type: 'saves',
+      states: [],
+      gameSave: {
+        exists: true,
+        backupSavedAt: 'last week',
+      },
+    },
+    {
+      type: 'saves',
+      states: [
+        {
+          slot: '1',
+          savedAt: 1,
+        },
+        {
+          slot: '1',
+          savedAt: 2,
+        },
+      ],
+      gameSave,
+    },
+    {
+      type: 'saves',
+      states: [
+        {
+          slot: 'elsewhere',
+          savedAt: 1,
+        },
+      ],
+      gameSave,
+    },
+    {
+      type: 'saves',
+      states: [
+        {
+          slot: '1',
+          savedAt: 'yesterday',
+        },
+      ],
+      gameSave,
+    },
+    {
+      type: 'saves',
+      states: [
+        {
+          slot: '1',
+          savedAt: 1,
+          thumbnail: 'data:image/png;base64,AAAA',
+        },
+      ],
+      gameSave,
+    },
+    {
+      type: 'saves',
+      states: [
+        {
+          slot: '1',
+          savedAt: 1,
+          thumbnail: new Blob([
+            new Uint8Array(PLAYER_PROTOCOL_LIMITS.thumbnailBytes + 1),
+          ]),
+        },
+      ],
+      gameSave,
+    },
+  ])('rejects malformed saved states %#', (message) => {
+    expect(parsePlayerToParentMessage(message)).toBeNull();
+  });
+
+  it('accepts a file with the actions that carry one, and no slot with the game save', () => {
+    const load = {
+      type: 'saves-request',
+      id: 2,
+      action: 'import-state',
+      file,
+    };
+    expect(parseParentToPlayerMessage(load)).toEqual(load);
+    expect(
+      parseParentToPlayerMessage({
+        type: 'saves-request',
+        id: 3,
+        action: 'export-game-save',
+        slot: 'quick',
+      }),
+    ).toEqual({
+      type: 'saves-request',
+      id: 3,
+      action: 'export-game-save',
+    });
+  });
+
+  it.each([
+    {
+      type: 'saves-request',
+      id: 1,
+      action: 'insert-game-save',
+    },
+    {
+      type: 'saves-request',
+      id: 1,
+      action: 'import-state',
+      file: new Blob([]),
+    },
+    {
+      type: 'saves-request',
+      id: 1,
+      action: 'import-state',
+      file: 'state bytes',
+    },
+    {
+      type: 'saves-request',
+      id: 1,
+      action: 'export-state',
+    },
+  ])('rejects a request without what its action needs %#', (message) => {
+    expect(parseParentToPlayerMessage(message)).toBeNull();
+  });
+
+  it('accepts an exported file and its name, and rejects an unbounded name', () => {
+    const exported = {
+      type: 'saves-result',
+      id: 4,
+      ok: true,
+      file,
+      fileName: 'game.srm',
+    };
+    expect(parsePlayerToParentMessage(exported)).toEqual(exported);
+    expect(
+      parsePlayerToParentMessage({
+        ...exported,
+        fileName: 'a'.repeat(PLAYER_PROTOCOL_LIMITS.fileNameLength + 1),
+      }),
+    ).toBeNull();
+  });
+
+  it('accepts a result for a request and rejects one without an outcome', () => {
+    const result = {
+      type: 'saves-result',
+      id: 7,
+      ok: false,
+    };
+    expect(parsePlayerToParentMessage(result)).toEqual(result);
+    expect(
+      parsePlayerToParentMessage({
+        type: 'saves-result',
+        id: 7,
+      }),
+    ).toBeNull();
+  });
+});
