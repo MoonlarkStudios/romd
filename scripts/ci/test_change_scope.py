@@ -44,8 +44,12 @@ class ChangeScopeTests(unittest.TestCase):
         source = 'web/packages/romd-consumer-app/src/App.tsx'
         ui = plan('pull_request', [source])
         self.assertFalse(ui['contracts'] or ui['publication'])
+        badge = 'web/packages/romd-consumer-app/src/components/ChdBadge.tsx'
+        self.assertEqual(ui, plan('pull_request', [badge]))
+        self.assertEqual(['chd'], plan('pull_request', [badge, 'src/Romd.Media/DiscReader.cs'])['drills'])
         for path in ('web/packages/romd-consumer-app/index.html', 'web/packages/romd-admin-app/public/icon.svg',
-                     'web/packages/romd-player-app/vite.config.ts'):
+                     'web/packages/romd-player-app/vite.config.ts', 'web/packages/romd-player-app/src/main.ts',
+                     'web/packages/romd-consumer-app/src/main.tsx'):
             publish = plan('pull_request', [source, path])
             self.assertTrue(publish['publication'] and publish['jobs']['production-compose'])
             self.assertIsNone(publish['webPackages'])
