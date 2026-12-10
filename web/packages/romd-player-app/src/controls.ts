@@ -28,6 +28,7 @@ export function createSessionControls(
   timers: ControlTimers,
   onPaused: (paused: boolean) => void,
   onUnavailable: () => void,
+  onPanelClosed: () => void,
 ): {
   control(action: PlayerControlAction): void;
   dispose(): void;
@@ -36,6 +37,7 @@ export function createSessionControls(
   const cleanPanel = enhanceControlPanel(
     runtime.controlMenu,
     runtime.elements.bottomBar.gamepad[0],
+    onPanelClosed,
   );
   let disposed = false;
   let lastPaused = runtime.paused;
@@ -63,7 +65,9 @@ export function createSessionControls(
     control(action) {
       if (disposed) return;
       try {
-        if (action === 'resume') {
+        if (action === 'close-controls') {
+          runtime.controlMenu.style.display = 'none';
+        } else if (action === 'resume') {
           // Closing the native popup matches its own Close button, without
           // changing mappings or restoring defaults.
           runtime.controlMenu.style.display = 'none';

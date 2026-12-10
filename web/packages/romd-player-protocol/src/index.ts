@@ -20,6 +20,11 @@ export const PLAYER_EVENT_NAMES = [
   'controls-unavailable',
   'paused',
   'resumed',
+  'shell-ready',
+  'shell-unavailable',
+  'menu-requested',
+  'activity',
+  'controls-closed',
   'save-updated',
   'save-recovery-required',
   'save-recovery-complete',
@@ -50,12 +55,37 @@ export interface PlayerShutdownMessage {
   type: 'shutdown';
 }
 
-export type PlayerControlAction = 'pause' | 'resume' | 'open-controls';
+export const PLAYER_CONTROL_ACTIONS = [
+  'pause',
+  'resume',
+  'open-controls',
+  'close-controls',
+] as const;
+export const PLAYER_SHELL_MODES = [
+  'play',
+  'menu',
+  'panel',
+] as const;
+
+export type PlayerControlAction = (typeof PLAYER_CONTROL_ACTIONS)[number];
+/** Who owns input in the frame: the game, ROMD's menu, or an EmulatorJS panel. */
+export type PlayerShellMode = (typeof PLAYER_SHELL_MODES)[number];
+
+export interface PlayerShellMessage {
+  type: 'shell';
+  mode: PlayerShellMode;
+  cursorHidden: boolean;
+}
+
 export type ParentToPlayerMessage =
   | PlayerLoadMessage
   | PlayerShutdownMessage
+  | PlayerShellMessage
   | {
       type: 'enable-controls';
+    }
+  | {
+      type: 'enable-shell';
     }
   | {
       type: 'control';
@@ -109,11 +139,24 @@ export function parseParentToPlayerMessage(value: unknown): ParentToPlayerMessag
     return {
       type: 'enable-controls',
     };
+  if (value.type === 'enable-shell')
+    return {
+      type: 'enable-shell',
+    };
   if (value.type === 'control') {
-    return value.action === 'pause' || value.action === 'resume' || value.action === 'open-controls'
+    return isOneOf(PLAYER_CONTROL_ACTIONS, value.action)
       ? {
           type: 'control',
           action: value.action,
+        }
+      : null;
+  }
+  if (value.type === 'shell') {
+    return isOneOf(PLAYER_SHELL_MODES, value.mode) && typeof value.cursorHidden === 'boolean'
+      ? {
+          type: 'shell',
+          mode: value.mode,
+          cursorHidden: value.cursorHidden,
         }
       : null;
   }
@@ -231,6 +274,10 @@ function isCoreList(value: unknown): value is string[] {
 
 function isEmulatorJsSource(value: unknown): value is EmulatorJsSource {
   return value === 'cdn' || value === 'bundled';
+}
+
+function isOneOf<const T extends readonly string[]>(values: T, value: unknown): value is T[number] {
+  return typeof value === 'string' && values.includes(value);
 }
 
 function isSha256(value: unknown): value is string {

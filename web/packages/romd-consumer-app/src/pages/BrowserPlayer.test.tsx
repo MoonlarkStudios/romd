@@ -27,6 +27,7 @@ const bridgeHarness = vi.hoisted(() => ({
   shutdown: vi.fn<() => Promise<void>>(),
   dispose: vi.fn(),
   control: vi.fn(),
+  setShell: vi.fn(),
   saveWarning: undefined as string | undefined,
 }));
 const activityHarness = vi.hoisted(() => ({
@@ -102,6 +103,7 @@ describe('BrowserPlayer', () => {
     bridgeHarness.shutdown.mockReset();
     bridgeHarness.dispose.mockReset();
     bridgeHarness.control.mockReset();
+    bridgeHarness.setShell.mockReset();
     bridgeHarness.shutdown.mockResolvedValue();
     activityHarness.put.mockReset();
     activityHarness.put.mockResolvedValue(undefined);
@@ -120,6 +122,7 @@ describe('BrowserPlayer', () => {
       shutdown: bridgeHarness.shutdown,
       dispose: bridgeHarness.dispose,
       control: bridgeHarness.control,
+      setShell: bridgeHarness.setShell,
     });
     vi.stubGlobal('fetch', vi.fn());
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:verified');
@@ -886,6 +889,406 @@ describe('BrowserPlayer', () => {
       activeDurationSeconds: 7,
     });
     clock.mockRestore();
+  });
+
+  describe('session shell', () => {
+    async function startShellSession() {
+      preparePlayable();
+      renderPlayer();
+      const frame = await screen.findByTitle(/browser player/i);
+      await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledTimes(1));
+      const onEvent = bridgeHarness.create.mock.calls[0][3];
+      const emit = (event: string) =>
+        act(() =>
+          onEvent({
+            event,
+          }),
+        );
+      emit('game-started');
+      emit('controls-ready');
+      emit('shell-ready');
+      return {
+        frame,
+        emit,
+        stage: screen.getByTestId('player-stage'),
+      };
+    }
+    const pausedMenu = () =>
+      screen.getByRole('dialog', {
+        name: 'Paused',
+      });
+    const menuItem = (name: string) =>
+      within(pausedMenu()).getByRole('button', {
+        name,
+      });
+
+    it('replaces the header controls with a pause menu that Esc opens and closes', async () => {
+      const { frame, emit } = await startShellSession();
+      for (const name of [
+        'Pause',
+        'Controls',
+        'Quit',
+        'Full screen',
+      ]) {
+        expect(
+          screen.queryByRole('button', {
+            name,
+          }),
+        ).not.toBeInTheDocument();
+      }
+      expect(
+        screen.getByRole('button', {
+          name: 'Expand player',
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', {
+          name: 'Menu',
+        }),
+      ).toBeInTheDocument();
+      expect(bridgeHarness.setShell).toHaveBeenLastCalledWith('play', false);
+
+      emit('menu-requested');
+      expect(bridgeHarness.control).toHaveBeenLastCalledWith('pause');
+      expect(bridgeHarness.setShell).toHaveBeenLastCalledWith('menu', false);
+      expect(menuItem('Resume')).toHaveFocus();
+      expect(
+        within(pausedMenu()).queryByRole('button', {
+          name: 'Full screen',
+        }),
+      ).not.toBeInTheDocument();
+
+      fireEvent.keyDown(menuItem('Resume'), {
+        key: 'ArrowDown',
+      });
+      expect(menuItem('Controls')).toHaveFocus();
+      fireEvent.keyDown(menuItem('Controls'), {
+        key: 'ArrowUp',
+      });
+      fireEvent.keyDown(menuItem('Resume'), {
+        key: 'Tab',
+        shiftKey: true,
+      });
+      expect(menuItem('Quit game')).toHaveFocus();
+
+      fireEvent.keyDown(menuItem('Quit game'), {
+        key: 'Escape',
+      });
+      expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
+      expect(bridgeHarness.setShell).toHaveBeenLastCalledWith('play', false);
+      expect(
+        screen.queryByRole('dialog', {
+          name: 'Paused',
+        }),
+      ).not.toBeInTheDocument();
+      expect(frame).toHaveFocus();
+
+      emit('menu-requested');
+      emit('menu-requested');
+      expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
+    });
+
+    it('opens the menu from the top bar and from Esc on ROMD’s own controls', async () => {
+      await startShellSession();
+      const menuButton = screen.getByRole('button', {
+        name: 'Menu',
+      });
+      fireEvent.keyDown(menuButton, {
+        key: 'Escape',
+      });
+      expect(menuItem('Resume')).toHaveFocus();
+      fireEvent.click(menuItem('Resume'));
+      fireEvent.click(menuButton);
+      expect(pausedMenu()).toBeInTheDocument();
+      expect(bridgeHarness.control.mock.calls.map(([action]) => action)).toEqual([
+        'pause',
+        'resume',
+        'pause',
+      ]);
+    });
+
+    it('hands input to the controls panel and returns to the menu when it closes', async () => {
+      const { frame, emit } = await startShellSession();
+      emit('menu-requested');
+      fireEvent.click(menuItem('Controls'));
+      expect(bridgeHarness.control).toHaveBeenLastCalledWith('open-controls');
+      expect(bridgeHarness.setShell).toHaveBeenLastCalledWith('panel', false);
+      expect(frame).toHaveFocus();
+      expect(
+        screen.queryByRole('dialog', {
+          name: 'Paused',
+        }),
+      ).not.toBeInTheDocument();
+
+      emit('menu-requested');
+      expect(bridgeHarness.control).toHaveBeenLastCalledWith('close-controls');
+      expect(bridgeHarness.setShell).toHaveBeenLastCalledWith('menu', false);
+      expect(menuItem('Controls')).toHaveFocus();
+
+      fireEvent.click(menuItem('Controls'));
+      bridgeHarness.control.mockClear();
+      emit('controls-closed');
+      expect(menuItem('Controls')).toHaveFocus();
+      expect(bridgeHarness.control).not.toHaveBeenCalled();
+    });
+
+    it('confirms Quit over the menu and returns to it on Keep playing', async () => {
+      const { emit } = await startShellSession();
+      emit('menu-requested');
+      emit('paused');
+      fireEvent.click(menuItem('Quit game'));
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Leave this game?',
+      });
+      expect(
+        screen.queryByRole('dialog', {
+          name: 'Paused',
+        }),
+      ).not.toBeInTheDocument();
+      expect(bridgeHarness.setShell).toHaveBeenLastCalledWith('menu', false);
+
+      bridgeHarness.control.mockClear();
+      fireEvent.click(
+        within(dialog).getByRole('button', {
+          name: 'Keep playing',
+        }),
+      );
+      await waitFor(() => expect(menuItem('Quit game')).toHaveFocus());
+      expect(bridgeHarness.control).not.toHaveBeenCalled();
+
+      fireEvent.click(menuItem('Quit game'));
+      fireEvent.click(
+        within(
+          await screen.findByRole('dialog', {
+            name: 'Leave this game?',
+          }),
+        ).getByRole('button', {
+          name: 'Leave game',
+        }),
+      );
+      await waitFor(() => expect(bridgeHarness.shutdown).toHaveBeenCalledOnce());
+    });
+
+    it('hides the top bar and cursor when idle and brings them back on activity', async () => {
+      const { emit, stage } = await startShellSession();
+      const topBar = screen.getByRole('toolbar', {
+        name: 'Player',
+      });
+      vi.useFakeTimers();
+      try {
+        emit('activity');
+        act(() => {
+          vi.advanceTimersByTime(2499);
+        });
+        expect(topBar).not.toHaveAttribute('data-hidden');
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(topBar).toHaveAttribute('data-hidden', 'true');
+        expect(stage).toHaveAttribute('data-cursor-hidden', 'true');
+        expect(bridgeHarness.setShell).toHaveBeenLastCalledWith('play', true);
+
+        emit('activity');
+        expect(topBar).not.toHaveAttribute('data-hidden');
+        expect(bridgeHarness.setShell).toHaveBeenLastCalledWith('play', false);
+
+        fireEvent.focus(
+          screen.getByRole('button', {
+            name: 'Menu',
+          }),
+        );
+        act(() => {
+          vi.advanceTimersByTime(10_000);
+        });
+        expect(topBar).not.toHaveAttribute('data-hidden');
+
+        emit('menu-requested');
+        act(() => {
+          vi.advanceTimersByTime(10_000);
+        });
+        expect(bridgeHarness.setShell).toHaveBeenLastCalledWith('menu', false);
+        expect(topBar).toHaveAttribute('inert');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('puts the stage in fullscreen with Esc locked, and opens the menu when the browser leaves it', async () => {
+      const requestFullscreen = vi.fn().mockResolvedValue(undefined);
+      const keyboard = {
+        lock: vi.fn().mockResolvedValue(undefined),
+        unlock: vi.fn(),
+      };
+      let fullscreenElement: Element | null = null;
+      Object.defineProperty(document, 'fullscreenEnabled', {
+        configurable: true,
+        value: true,
+      });
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => fullscreenElement,
+      });
+      Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', {
+        configurable: true,
+        value: requestFullscreen,
+      });
+      Object.defineProperty(navigator, 'keyboard', {
+        configurable: true,
+        value: keyboard,
+      });
+      const changeFullscreen = (element: Element | null) =>
+        act(() => {
+          fullscreenElement = element;
+          document.dispatchEvent(new Event('fullscreenchange'));
+        });
+      try {
+        const { frame, stage } = await startShellSession();
+        fireEvent.click(
+          screen.getByRole('button', {
+            name: 'Full screen',
+          }),
+        );
+        expect(requestFullscreen.mock.contexts[0]).toBe(stage);
+        expect(requestFullscreen).toHaveBeenCalledWith({
+          navigationUI: 'hide',
+        });
+        expect(frame).toHaveFocus();
+        await waitFor(() =>
+          expect(keyboard.lock).toHaveBeenCalledWith([
+            'Escape',
+          ]),
+        );
+
+        changeFullscreen(stage);
+        expect(
+          screen.getByRole('button', {
+            name: 'Exit full screen',
+          }),
+        ).toBeInTheDocument();
+
+        changeFullscreen(null);
+        expect(keyboard.unlock).toHaveBeenCalledOnce();
+        expect(bridgeHarness.control).toHaveBeenLastCalledWith('pause');
+        expect(menuItem('Full screen')).toHaveFocus();
+      } finally {
+        Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen');
+        Reflect.deleteProperty(document, 'fullscreenEnabled');
+        Reflect.deleteProperty(document, 'fullscreenElement');
+        Reflect.deleteProperty(navigator, 'keyboard');
+      }
+    });
+
+    it('lets a controller move through the menu, answer the leave dialog and resume', async () => {
+      let pressed: number[] = [];
+      Object.defineProperty(navigator, 'getGamepads', {
+        configurable: true,
+        value: () => [
+          {
+            index: 0,
+            mapping: 'standard',
+            axes: [],
+            buttons: Array.from(
+              {
+                length: 17,
+              },
+              (_, index) => ({
+                pressed: pressed.includes(index),
+              }),
+            ),
+          },
+        ],
+      });
+      const frames = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+      const tap = async (index: number) => {
+        pressed = [
+          index,
+        ];
+        await frames();
+        pressed = [];
+        await frames();
+      };
+      try {
+        const { emit } = await startShellSession();
+        emit('menu-requested');
+        await frames();
+
+        await tap(12);
+        expect(menuItem('Quit game')).toHaveFocus();
+        expect(within(pausedMenu()).getByText('Bottom button')).toBeInTheDocument();
+        await tap(0);
+        const leaveDialog = await screen.findByRole('dialog', {
+          name: 'Leave this game?',
+        });
+        await waitFor(() =>
+          expect(
+            within(leaveDialog).getByRole('button', {
+              name: 'Keep playing',
+            }),
+          ).toHaveFocus(),
+        );
+        await tap(14);
+        expect(
+          within(leaveDialog).getByRole('button', {
+            name: 'Leave game',
+          }),
+        ).toHaveFocus();
+        await tap(1);
+        await waitFor(() => expect(menuItem('Quit game')).toHaveFocus());
+
+        await tap(9);
+        expect(
+          screen.queryByRole('dialog', {
+            name: 'Paused',
+          }),
+        ).not.toBeInTheDocument();
+        expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
+      } finally {
+        Reflect.deleteProperty(navigator, 'getGamepads');
+      }
+    });
+
+    it('says so when the browser refuses full screen', async () => {
+      Object.defineProperty(document, 'fullscreenEnabled', {
+        configurable: true,
+        value: true,
+      });
+      Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', {
+        configurable: true,
+        value: vi.fn().mockRejectedValue(new TypeError('needs a user gesture')),
+      });
+      try {
+        const { emit } = await startShellSession();
+        emit('menu-requested');
+        fireEvent.click(menuItem('Full screen'));
+        expect(await within(pausedMenu()).findByRole('status')).toHaveTextContent(
+          'needs a click or a key press',
+        );
+      } finally {
+        Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen');
+        Reflect.deleteProperty(document, 'fullscreenEnabled');
+      }
+    });
+
+    it('falls back to the header controls when the player withdraws the shell', async () => {
+      const { emit } = await startShellSession();
+      emit('menu-requested');
+      emit('shell-unavailable');
+      expect(
+        screen.queryByRole('dialog', {
+          name: 'Paused',
+        }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('toolbar', {
+          name: 'Player',
+        }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('button', {
+          name: 'Quit',
+        }),
+      ).toBeInTheDocument();
+    });
   });
 });
 

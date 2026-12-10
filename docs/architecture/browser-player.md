@@ -188,6 +188,56 @@ Sequence:
 6. Shutdown (see below): parent sends `shutdown`, waits for `exit`
    (bounded timeout), then removes the iframe.
 
+### Session controls and shell
+
+Two optional features extend protocol v2 without a version change. The player
+lists them in `hello.features`, the parent opts in before `load`, and the
+player sends the matching events only after that opt-in. A peer that lacks
+either feature keeps the behavior it had before.
+
+- **`session-controls`**: the parent sends `enable-controls`, then
+  `control { action }` with `pause`, `resume`, `open-controls` or
+  `close-controls`. The player reports `controls-ready` or
+  `controls-unavailable`, and `paused` / `resumed` as the runtime changes state.
+- **`session-shell`**: the parent sends `enable-shell`, then
+  `shell { mode, cursorHidden }`. The player reports `shell-ready` or
+  `shell-unavailable`, then `menu-requested`, `activity` and `controls-closed`.
+  EmulatorJS frames advertise it at the pinned version only, and the player
+  installs it only when session controls are available.
+
+With the shell installed, the consumer owns the pause menu, the top bar,
+fullscreen and cursor hiding, and EmulatorJS only emulates:
+
+- The frame hides the EmulatorJS toolbar and right-click menu.
+- Esc, Select+Start in either order and the Home button send `menu-requested`
+  instead of reaching the game. Start is held back for 120 ms so the chord never
+  delivers it; a Start tap or hold still reaches the game. The chord, Home and
+  the Start delay apply only to a pad the browser reports with
+  `mapping: "standard"`; any other pad passes straight through, because its
+  button numbers don't identify Select, Start or Home.
+- `mode` says who owns input. In `play` the game does. In `menu` the frame
+  releases every held button and sends the game nothing. In `panel` the
+  EmulatorJS Controls panel receives everything, so a mapping can capture any
+  button, and Esc is left to an open key capture.
+- The consumer puts the stage (the frame plus its own chrome) in fullscreen and,
+  where the browser has Keyboard Lock, locks Esc so it opens the menu instead of
+  leaving fullscreen. Every overlay shown during a session, the leave dialog
+  included, renders inside the stage, because fullscreen shows nothing else.
+- While its menu or leave dialog is open, the consumer polls
+  `navigator.getGamepads()` itself (`useMenuGamepad`), again for standard-layout
+  pads only. Presses are edge-triggered, and whatever is held when the menu
+  opens is ignored until released. Gamepad presses are not user activation, so a
+  fullscreen request chosen with a controller is refused and the menu says so.
+- Pointer movement in the frame arrives as throttled `activity` events. After
+  2.5 seconds without activity the consumer hides its top bar and asks the frame
+  to hide the cursor.
+
+The frame-side adapter (`romd-player-app/src/shell.ts`) depends on these pinned
+4.2.3 internals: the `gamepad.listeners` callbacks, `.ejs_menu_bar`,
+`.ejs_context_menu` and `.ejs_popup_container`. It refuses any other version, and
+the consumer then shows its header controls beside the EmulatorJS toolbar. Ship
+of Harkinian frames advertise neither feature.
+
 ## Shutdown and saves
 
 EmulatorJS 4.2.3 has no configuration-level exit API. The player uses a
@@ -319,5 +369,15 @@ outbound requests from the player origin.
   database redirect depend on the reviewed 4.2.3 runtime. The source browser
   regression covers isolation, recovery and restart; a pin change needs renewed
   storage review and browser qualification.
+- **Pinned shell adapter**: the session shell depends on the 4.2.3 gamepad
+  listeners and the toolbar, context-menu and key-capture selectors. A pin
+  change needs the adapter requalified; until then the player reports
+  `shell-unavailable` and the EmulatorJS toolbar returns.
+- **Non-standard controller layouts**: when a browser doesn't recognize a
+  controller's layout (seen with an 8BitDo Pro 2 in Firefox), the shell's
+  controller shortcuts and menu navigation are off for that pad. Esc and the
+  keyboard still reach the menu.
+- **Keyboard Lock is Chromium-only**: in Firefox and Safari Esc leaves
+  fullscreen, and the consumer opens its menu when that happens.
 - **Safari behaviors**: same-site placement avoids ITP partitioning, but
   the browser matrix below is the arbiter.

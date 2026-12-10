@@ -59,11 +59,31 @@ ROMD checks and prepares the game before showing **Start game**. Starting the
 game loads its emulator; supported systems, required firmware, browser
 capabilities and available files determine whether playback is offered.
 
-In EmulatorJS, move the pointer over the game or tap it to reveal its toolbar.
-Choose **Fullscreen** in that toolbar and press Esc to return to ROMD.
-**Expand player** in the ROMD toolbar fills the browser window and keeps the
-ROMD controls visible. Use the back control to return to game details, and save
-your progress before closing a session.
+While a game runs, press Esc to pause it and open the ROMD menu. On a
+controller, press Select and Start together, or the Home button. The menu has
+**Resume**, **Controls**, **Full screen** and **Quit game**; move through it
+with the arrow keys and Enter, and press Esc to resume. **Controls** opens the
+key and controller mappings. **Quit game** asks before it closes the session, so
+save your progress in the game first.
+
+A controller works in the menu too: the D-pad or left stick moves, the bottom
+face button selects, and the right face button or Start goes back. Browsers only
+change full screen after a click or a key press, so choose **Full screen** with
+the mouse or keyboard. The controller shortcuts and menu controls need a
+controller your browser recognizes with the standard button layout. If yours
+isn't recognized, it still plays the game; use Esc and the keyboard for the
+menu.
+
+Moving the pointer over the game shows a bar with the game's name, a **Menu**
+button and a full-screen button. The bar and the pointer hide again after a
+couple of seconds. In full screen, Esc opens the menu in Chrome and Edge; hold
+Esc to leave full screen. In Firefox and Safari, Esc leaves full screen and the
+menu opens. iPhone has no full-screen option. **Expand player** above the game
+fills the browser window instead.
+
+Ship of Harkinian, and any player that predates this menu, keeps the earlier
+controls: **Pause**, **Controls** and **Quit** above the game, and the
+emulator's own toolbar with its **Fullscreen** button over it.
 
 Browser saves and save states are separate for each account, server installation
 and game-file identity. They live in the browser's storage for the player

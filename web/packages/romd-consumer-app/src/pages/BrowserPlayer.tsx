@@ -31,6 +31,16 @@ import {
   useSearchParams,
 } from 'react-router';
 import { ArtworkImage } from '../components/library/ArtworkImage';
+import { PlayerMenu, type PlayerMenuItem } from '../components/player/PlayerMenu';
+import { PlayerTopBar } from '../components/player/PlayerTopBar';
+import { useIdleChrome } from '../components/player/useIdleChrome';
+import {
+  selectMenuFocus,
+  stepMenuFocus,
+  useMenuGamepad,
+} from '../components/player/useMenuGamepad';
+import { useStageFullscreen } from '../components/player/useStageFullscreen';
+import { useWakeLock } from '../components/player/useWakeLock';
 import { StatusState } from '../components/status/StatusState';
 import { useAuth } from '../contexts/AuthContext';
 import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
@@ -168,14 +178,76 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   });
   const [controlsAvailable, setControlsAvailable] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+  // The session shell: ROMD's own menu, top bar and fullscreen around the game.
+  const [shellAvailable, setShellAvailable] = useState(false);
+  const [overlay, setOverlay] = useState<'none' | 'menu' | 'controls'>('none');
+  const [menuFocus, setMenuFocus] = useState<PlayerMenuItem>('resume');
+  const [topBarHeld, setTopBarHeld] = useState(false);
+  const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const leaveIntentRef = useRef<{
     resume: boolean;
   } | null>(null);
   const [showLeaveDialog, setShowLeaveDialog] = useState(false);
+  const leaveActionsRef = useRef<HTMLDivElement | null>(null);
   const [isLeaving, setIsLeaving] = useState(false);
   const [playerSession, setPlayerSession] = useState<PlayerSession | null>(null);
 
   const [expanded, setExpanded] = useState(false);
+
+  const shellActive = shellAvailable && controlsAvailable && playerStatus.status === 'playing';
+  const shellMode =
+    overlay === 'controls' ? 'panel' : overlay === 'menu' || showLeaveDialog ? 'menu' : 'play';
+  const chrome = useIdleChrome(shellActive, topBarHeld || shellMode !== 'play');
+  const bumpChrome = chrome.bump;
+  const cursorHidden = shellActive && !chrome.visible;
+  useWakeLock(shellActive && !isPaused);
+  useEffect(() => {
+    if (shellActive) playerBridgeRef.current?.setShell(shellMode, cursorHidden);
+  }, [
+    shellActive,
+    shellMode,
+    cursorHidden,
+  ]);
+
+  const openMenu = (focus: PlayerMenuItem) => {
+    if (!shellActive || showLeaveDialog || isLeaving) return;
+    playerBridgeRef.current?.control(overlay === 'controls' ? 'close-controls' : 'pause');
+    setMenuFocus(focus);
+    setOverlay('menu');
+  };
+  const resumeGame = () => {
+    playerBridgeRef.current?.control('resume');
+    setOverlay('none');
+    bumpChrome();
+    playerFrameRef.current?.focus();
+  };
+  const openControls = () => {
+    playerBridgeRef.current?.control('open-controls');
+    setOverlay('controls');
+    playerFrameRef.current?.focus();
+  };
+  // Esc, Select+Start or Home in the game: open the menu, or step back to it.
+  const handleMenuRequested = () => {
+    if (overlay === 'menu') resumeGame();
+    else openMenu(overlay === 'controls' ? 'controls' : 'resume');
+  };
+  const shellEventsRef = useRef({
+    menuRequested: handleMenuRequested,
+  });
+  useEffect(() => {
+    shellEventsRef.current = {
+      menuRequested: handleMenuRequested,
+    };
+  });
+  // A controller reached the leave dialog through ROMD's menu, so it can answer it.
+  useMenuGamepad(shellActive && showLeaveDialog && !isLeaving, (input) => {
+    if (input === 'left' || input === 'up') stepMenuFocus(leaveActionsRef.current, -1);
+    if (input === 'right' || input === 'down') stepMenuFocus(leaveActionsRef.current, 1);
+    if (input === 'select') selectMenuFocus(leaveActionsRef.current);
+    if (input === 'back') keepPlaying();
+  });
+  // Where Esc leaves fullscreen (Firefox, Safari), land in the menu instead.
+  const fullscreen = useStageFullscreen(stage, () => openMenu('fullscreen'));
 
   function togglePlayerSize() {
     setExpanded((value) => !value);
@@ -313,6 +385,8 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       romdShutdownRef.current = false;
       playActivity.interrupt();
       setControlsAvailable(false);
+      setShellAvailable(false);
+      setOverlay('none');
       setIsPaused(false);
       clearVerifiedFile();
       playerBridgeRef.current?.dispose();
@@ -535,6 +609,17 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           });
         if (event.event === 'controls-ready') setControlsAvailable(true);
         if (event.event === 'controls-unavailable') setControlsAvailable(false);
+        if (event.event === 'shell-ready') setShellAvailable(true);
+        if (event.event === 'shell-unavailable') {
+          setShellAvailable(false);
+          setOverlay('none');
+        }
+        if (event.event === 'menu-requested') shellEventsRef.current.menuRequested();
+        if (event.event === 'activity') bumpChrome();
+        if (event.event === 'controls-closed') {
+          setMenuFocus('controls');
+          setOverlay((current) => (current === 'controls' ? 'menu' : current));
+        }
         if (event.event === 'paused') {
           setIsPaused(true);
           playActivity.pause();
@@ -621,6 +706,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       }
     };
   }, [
+    bumpChrome,
     clearVerifiedFile,
     navigate,
     navigationState,
@@ -648,7 +734,8 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     if (navigationBlocker.state === 'blocked') navigationBlocker.reset();
     setShowLeaveDialog(false);
     if (intent?.resume) playerBridgeRef.current?.control('resume');
-    playerFrameRef.current?.focus();
+    // With ROMD's menu open underneath, focus returns to the menu instead.
+    if (overlay !== 'menu') playerFrameRef.current?.focus();
   };
 
   const confirmLeave = async () => {
@@ -729,8 +816,16 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         onClose={keepPlaying}
         returnFocus={false}
         onExitTransitionEnd={() => {
-          if (!isLeaving) playerFrameRef.current?.focus();
+          if (!isLeaving && overlay !== 'menu') playerFrameRef.current?.focus();
         }}
+        // Fullscreen shows only the stage, so the dialog has to live inside it.
+        portalProps={
+          shellActive && stage
+            ? {
+                target: stage,
+              }
+            : undefined
+        }
         title="Leave this game?"
         centered
         size="sm"
@@ -740,7 +835,11 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       >
         <Stack gap="lg">
           <Text>Unsaved progress may be lost when you leave.</Text>
-          <Group justify="flex-end">
+          <Group
+            ref={leaveActionsRef}
+            className={classes.leaveActions}
+            justify="flex-end"
+          >
             <Button
               variant="subtle"
               color="gray"
@@ -858,7 +957,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                   </ActionIcon>
                 </Tooltip>
               )}
-              {isPlaying && (
+              {isPlaying && !shellActive && (
                 <>
                   {controlsAvailable && (
                     <>
@@ -962,9 +1061,18 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
             </Text>
           )}
         </div>
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: catches Esc and pointer activity bubbling from ROMD's own controls over the game */}
         <div
+          ref={setStage}
           className={classes.stage}
           data-testid="player-stage"
+          data-cursor-hidden={cursorHidden || undefined}
+          onPointerMove={shellActive ? bumpChrome : undefined}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !shellActive || shellMode !== 'play') return;
+            event.preventDefault();
+            openMenu('resume');
+          }}
         >
           {!isPlaying && (
             <div
@@ -1061,6 +1169,44 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
               </div>
             )}
           </div>
+          {shellActive && !isLeaving && (
+            <>
+              <PlayerTopBar
+                title={title.name}
+                detail={[
+                  title.system.name,
+                  region,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+                hidden={!chrome.visible}
+                inert={shellMode !== 'play'}
+                fullscreen={{
+                  ...fullscreen,
+                  toggle: () => {
+                    const entered = fullscreen.toggle();
+                    playerFrameRef.current?.focus();
+                    return entered;
+                  },
+                }}
+                onMenu={() => openMenu('resume')}
+                onHeldChange={setTopBarHeld}
+              />
+              {overlay === 'menu' && !showLeaveDialog && (
+                <PlayerMenu
+                  title={title.name}
+                  initialItem={menuFocus}
+                  fullscreen={fullscreen}
+                  onResume={resumeGame}
+                  onControls={openControls}
+                  onQuit={() => {
+                    setMenuFocus('quit');
+                    void quitGame();
+                  }}
+                />
+              )}
+            </>
+          )}
           {isLeaving && (
             <div className={classes.leaving}>
               <StatusState
