@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 import yaml
-from change_scope import SCOPES
+from change_scope import ALWAYS_JOBS, SCOPED_JOBS, job_condition
 from network_probes import PROBES
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -126,7 +126,7 @@ def network_probe_errors(text, name):
         return []
     try:
         job = yaml.load(text, Loader=UniqueLoader)['jobs']['integration']
-        if ('if' in job or job.get('continue-on-error', False) is not False
+        if (job.get('if') != job_condition('integration') or job.get('continue-on-error', False) is not False
                 or sorted(part['part'] for part in job['strategy']['matrix']['include']) != sorted(PROBES)):
             return ['ci.yml/integration: every network-probe partition must be required exactly once']
         commands = [step.get('run') for step in job['steps']
@@ -189,7 +189,7 @@ def concurrency_errors(text, name):
     return []
 
 
-GATE_CHECK = """jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null"""
+GATE_CHECK = 'python3 scripts/ci/change_scope.py --verify-gate'
 
 
 def gate_errors(text, name):
@@ -209,10 +209,10 @@ def gate_errors(text, name):
             errors.append('ci.yml/ci-gate: must run with if: ${{ always() }} and without continue-on-error')
         if set([needs] if isinstance(needs, str) else needs) != set(jobs) - {'ci-gate'}:
             errors.append('ci.yml/ci-gate: needs must list every other CI job')
-        if not any(step.get('env', {}).get('NEEDS') == '${{ toJSON(needs) }}' and GATE_CHECK in step.get('run', '')
+        if not any(step.get('env') == {'NEEDS': '${{ toJSON(needs) }}'} and step.get('run') == GATE_CHECK
                    and 'if' not in step and step.get('continue-on-error', False) is False
                    for step in gate.get('steps', [])):
-            errors.append('ci.yml/ci-gate: missing the all-success check over toJSON(needs)')
+            errors.append('ci.yml/ci-gate: missing the selection-aware check over toJSON(needs)')
         return errors
     except (yaml.YAMLError, ValueError, TypeError, AttributeError):
         return ['ci.yml: invalid ci-gate configuration']
@@ -304,10 +304,10 @@ def release_gate_errors(text, name):
     return []
 
 
-DRILL_EXPORT = "${{ needs.source-checks.outputs.packaged == 'true' || needs.source-checks.outputs.chd == 'true' }}"
-DRILL_SELECTED = "${{ needs.source-checks.outputs[matrix.drill] == 'true' }}"
-CHD_CONDITION = "${{ matrix.drill == 'chd' && needs.source-checks.outputs.chd == 'true' }}"
-PACKAGED_CONDITION = "${{ matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}"
+DRILL_EXPORT = job_condition('production-drills')
+DRILL_MATRIX = '${{ fromJSON(needs.source-checks.outputs.plan).drills }}'
+CHD_CONDITION = "${{ matrix.drill == 'chd' }}"
+PACKAGED_CONDITION = "${{ matrix.drill == 'packaged' }}"
 DRILL_ARTIFACT = 'production-drill-images-${{ github.run_id }}'
 BROWSER_MIRROR_SETUP = 'bash scripts/ci/use_ubuntu_https_archive.sh'
 READINESS_MIRROR_SETUP = 'git show "$GITHUB_WORKFLOW_SHA:scripts/ci/use_ubuntu_https_archive.sh" | bash'
@@ -362,21 +362,19 @@ def production_drill_errors(build, drills):
             != sorted(build['steps'].index(step) for step in (smoke, reclaim, export, upload))):
         errors.append('ci.yml/production-compose: source smoke must precede the scope-bound image handoff')
     if (set(drills.get('needs', [])) != {'source-checks', 'production-compose'}
-            or 'if' in drills or drills.get('continue-on-error', False) is not False
-            or drills.get('strategy') != {'fail-fast': False, 'matrix': {'drill': ['packaged', 'chd']}}):
+            or drills.get('if') != DRILL_EXPORT or drills.get('continue-on-error', False) is not False
+            or drills.get('strategy') != {'fail-fast': False, 'matrix': {'drill': DRILL_MATRIX}}):
         errors.append('ci.yml/production-drills: both drill branches must depend on source smoke and report to the gate')
     steps = drills['steps']
     named = {step.get('name'): step for step in steps}
-    selection = named['Verify production drill selection']
     download = named['Download the production drill images']
     load = named['Load and verify the production drill images']
     browser = named['Install the locked packaged rehearsal browser']
     packaged = named['Rehearse the extracted package before publication']
     chd = named['Synthetic PS2 DVD CHD end to end']
     node = next(step for step in steps if step.get('uses', '').startswith('actions/setup-node@'))
-    ordered = (selection, download, load, node, browser, packaged, chd)
-    if (not required_step(selection) or selection.get('env') != {'SELECTED': '${{ needs.source-checks.outputs[matrix.drill] }}'}
-            or not all(required_step(step, DRILL_SELECTED) for step in (download, load))
+    ordered = (download, load, node, browser, packaged, chd)
+    if (not all(required_step(step) for step in (download, load))
             or download['with'].get('name') != DRILL_ARTIFACT
             or load.get('run') != 'bash scripts/ci/drill_images.sh load'
             or load.get('env') != {'EXPECTED_IMAGE_IDS': '${{ needs.production-compose.outputs.image-ids }}'}
@@ -391,20 +389,20 @@ DIAGNOSTICS = ('${{ failure() }}', '${{ failure() || cancelled() }}')
 
 
 def scoped_job_errors(jobs):
-    """A path-scoped job always reports to the gate; only its own tested selection skips its work."""
     errors = []
-    selection = jobs['production-drills']['steps'][0]
-    for name in ('console', 'native'):
+    if set(jobs) != set(ALWAYS_JOBS + SCOPED_JOBS) | {'ci-gate'}:
+        errors.append('ci.yml: every job needs a selection policy')
+    for name in (*ALWAYS_JOBS, *SCOPED_JOBS):
         job = jobs[name]
-        verify, *work = job['steps']
-        selected = "${{ needs.source-checks.outputs.%s == 'true' }}" % name
-        diagnostics = [step for step in work if step.get('if') in DIAGNOSTICS]
-        if ('if' in job or job.get('continue-on-error', False) is not False
-                or not required_step(verify) or verify.get('run') != selection['run']
-                or verify.get('env') != {'SELECTED': '${{ needs.source-checks.outputs.%s }}' % name}
-                or not all(required_step(step, selected) for step in work if step not in diagnostics)
-                or not all(step.get('uses', '').startswith('actions/upload-artifact@') for step in diagnostics)):
-            errors.append(f'ci.yml/{name}: only the tested {name} selection may skip this job')
+        expected = job_condition(name) if name in SCOPED_JOBS else None
+        if job.get('if') != expected or job.get('continue-on-error', False) is not False:
+            errors.append(f'ci.yml/{name}: preserve its required selection')
+    for name in ('console', 'native'):
+        for step in jobs[name]['steps']:
+            if step.get('if') in DIAGNOSTICS and step.get('uses', '').startswith('actions/upload-artifact@'):
+                continue
+            if not required_step(step):
+                errors.append(f'ci.yml/{name}: selected work must run')
     return errors
 
 
@@ -417,9 +415,9 @@ def early_errors(text, name):
         errors = []
         if 'if' in source or source.get('continue-on-error', False) is not False:
             errors.append('ci.yml/source-checks: early checks cannot be optional')
-        if source.get('outputs') != {scope: '${{ steps.scope.outputs.%s }}' % scope for scope in SCOPES}:
+        if source.get('outputs') != {'plan': '${{ steps.scope.outputs.plan }}'}:
             errors.append('ci.yml/source-checks: missing exact scope selection outputs')
-        commands = {'python3 scripts/ci/change_scope.py',
+        commands = {'.artifacts/ci-python/bin/python scripts/agents/check.py', 'python3 scripts/ci/change_scope.py',
                     'python3 scripts/ci/secret_scan.py --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"',
                     'python3 scripts/ci/nuget_locks.py',
                     'python3 scripts/validation/run.py --ci --job source-checks --evidence-parent coverage/source-checks'}
