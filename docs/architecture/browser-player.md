@@ -190,7 +190,7 @@ Sequence:
 
 ### Session controls and shell
 
-Three optional features extend protocol v2 without a version change. The
+Four optional features extend protocol v2 without a version change. The
 player lists them in `hello.features`, the parent opts in before `load`, and
 the player sends the matching messages only after that opt-in. A peer that
 lacks a feature keeps the behavior it had before.
@@ -201,7 +201,8 @@ lacks a feature keeps the behavior it had before.
   `controls-unavailable`, and `paused` / `resumed` as the runtime changes state.
 - **`session-shell`**: the parent sends `enable-shell`, then
   `shell { mode, cursorHidden }`. The player reports `shell-ready` or
-  `shell-unavailable`, then `menu-requested`, `activity` and `controls-closed`.
+  `shell-unavailable`, then `menu-requested`, `quick-save-requested`,
+  `quick-load-requested`, `activity` and `controls-closed`.
   EmulatorJS frames advertise it at the pinned version only, and the player
   installs it only when session controls are available.
 - **`session-sound`**: the parent sends `enable-sound`. At game start the
@@ -210,17 +211,42 @@ lacks a feature keeps the behavior it had before.
   available. The parent then sends the same message to change them. The parent
   asks for it only alongside the shell, because the volume control lives in
   ROMD's menu.
+- **`session-saves`**: the parent sends `enable-saves`. At game start, and
+  after every change, the player sends `saves { states, gameSave }`: the filled
+  save state slots (slot, time and a PNG thumbnail) and whether the game itself
+  has saved and has an earlier copy. The first report is what tells the parent
+  saves are available; a core without save states never sends one. The parent
+  sends `saves-request { id, action }` with a `slot` (`save-state`,
+  `load-state`, `delete-state`, `export-state`), a `file` (`import-state`,
+  `insert-game-save`) or neither (`export-game-save`, `restore-game-save`), and
+  the player answers each with `saves-result { id, ok }`, carrying the `file`
+  and its emulator `fileName` for an export. It too is asked for only alongside
+  the shell.
 
 With the shell installed, the consumer owns the pause menu, the top bar,
 fullscreen and cursor hiding, and EmulatorJS only emulates:
 
 - The frame hides the EmulatorJS toolbar and right-click menu.
-- Esc, Select+Start in either order and the Home button send `menu-requested`
-  instead of reaching the game. Start is held back for 120 ms so the chord never
-  delivers it; a Start tap or hold still reaches the game. The chord, Home and
-  the Start delay apply only to a pad the browser reports with
-  `mapping: "standard"`; any other pad passes straight through, because its
-  button numbers don't identify Select, Start or Home.
+- Esc and the Home button send `menu-requested` instead of reaching the game.
+- The frame checks the current controller sample on each press. Select with
+  the top face button sends `menu-requested`. After the first `saves`
+  report, Select with the right or left shoulder sends `quick-save-requested`
+  or `quick-load-requested`. A direct chord consumes Select and its action
+  button and cancels that hold's hint timer. If Select arrives after the
+  game already holds exactly one enabled action button, the frame releases
+  that button and dispatches the shortcut. Unrelated game inputs continue.
+- Holding an unused Select for 300 ms shows the shortcut reference strip and
+  releases that pad's gameplay inputs. The strip sends no commands. The
+  same chord handler receives subsequent presses. The frame sends
+  `shortcuts-shown` when the first controller opens its hint and
+  `shortcuts-hidden` when the last one releases Select or disconnects.
+  Leaving `play` clears the hints and the consumer closes the strip.
+- `PLAYER_PAD_SHORTCUTS` in the protocol package is the one table of those
+  shortcuts: the frame detects from it and the consumer labels from it.
+- An unused short tap of Select is delivered on release. Start and every other button reach the
+  game at once. The layer and the Select delay apply only to a pad the browser
+  reports with `mapping: "standard"`; any other pad passes straight through,
+  because its button numbers don't identify Select, the shoulders or Home.
 - `mode` says who owns input. In `play` the game does. In `menu` the frame
   releases every held button and sends the game nothing. In `panel` the
   EmulatorJS Controls panel receives everything, so a mapping can capture any
@@ -245,11 +271,42 @@ localStorage entry; ROMD keeps no copy. 4.2.3's `setVolume` stores its settings
 before it updates `muted`, so the adapter stores them again or a mute would not
 survive a reload.
 
+Saves go through a third adapter (`romd-player-app/src/saves.ts`) over the
+runtime's `gameManager`. Two different things are kept apart:
+
+- **Save states** are emulator snapshots. ROMD keeps a quick slot and four
+  numbered slots in its own IndexedDB database on the player origin,
+  `romd-browser-states-v1-<saveId>` (`stateStorage.ts`), with the state bytes,
+  a thumbnail, the time, the core and the EmulatorJS version. It never writes
+  to `EmulatorJS-states`; the single state the EmulatorJS toolbar stored there
+  is listed as a load-only `earlier` slot. A state is exported as its raw
+  bytes. The 4.2.3 runtime does not report whether a load took, so a state
+  loaded from a file is refused unless it is exactly the size of the state the
+  running game would produce now.
+- **The game save** is what the game writes itself, persisted by the IDBFS
+  path described under [Shutdown and saves](#shutdown-and-saves). Export reads
+  it after a flush. Inserting one follows the native import (write the file,
+  `loadSaveFiles()`), then restarts the game so it reads the save as a console
+  reads a memory card at power-on.
+
+Loading a state rewinds the game's save memory with it, and inserting a save
+replaces it. Before either, the player stores the current game save as the one
+backup in the states database; `restore-game-save` swaps it back and keeps the
+replaced save as the new backup, so a restore can be undone.
+
+The thumbnail is the frame on screen when the menu opened. 4.2.3 writes a
+screenshot from the running game loop and waits for it without a limit, so with
+saves enabled the player delays a `pause` by up to 250 ms to take it, drops a
+late one, and never asks while paused. A later control message overrules the
+delayed pause. A quick save made while the game runs captures the state
+first and the frame after it, so the saved moment is the moment of the press
+and the thumbnail may be a few frames later, or missing.
+
 The frame-side adapter (`romd-player-app/src/shell.ts`) depends on these pinned
 4.2.3 internals: the `gamepad.listeners` callbacks, `.ejs_menu_bar`,
 `.ejs_context_menu` and `.ejs_popup_container`. It refuses any other version, and
 the consumer then shows its header controls beside the EmulatorJS toolbar. Ship
-of Harkinian frames advertise neither feature.
+of Harkinian frames advertise none of the shell, sound or saves features.
 
 ## Shutdown and saves
 
@@ -386,6 +443,13 @@ outbound requests from the player origin.
   listeners and the toolbar, context-menu and key-capture selectors. A pin
   change needs the adapter requalified; until then the player reports
   `shell-unavailable` and the EmulatorJS toolbar returns.
+- **Pinned saves adapter**: save states, thumbnails and game-save import
+  depend on the 4.2.3 `gameManager` (`getState`, `loadState`, `screenshot`,
+  `getSaveFile`, `getSaveFilePath`, `loadSaveFiles`, `restart` and `FS`). A
+  save state is only valid for the core build that made it, so a pin or core
+  change can strand stored slots; the slot records keep the core and version
+  for that review. The size check on imported states assumes a core's state
+  size is fixed for a game.
 - **Pinned sound adapter**: volume and mute depend on the 4.2.3 runtime's
   `volume`, `muted`, `setVolume` and `saveSettings`. On any other version the
   player never reports its sound and the menu shows no volume control, while
