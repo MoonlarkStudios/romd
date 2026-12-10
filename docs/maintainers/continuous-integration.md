@@ -204,8 +204,14 @@ the key in the same change that introduces it.
 
 ## Build web assets once
 
-The web job installs the frozen workspace and runs lint, tests and production
-builds. Changes that can affect the API regenerate the schemas and clients and
+The web job installs the frozen workspace and runs lint, the full production build
+and tests in order. Lint checks the generated catalog once. Tests use the current
+build outputs for workspace imports. On application source PRs, pnpm selects
+changed packages and their transitive dependents for Vitest. For example,
+consumer UI includes both portals, and player protocol includes consumer and
+player. Build configuration, shared foundation, dependency inputs, mixed unknown
+changes and main pushes run all test projects. The root Node and catalog tests
+run on every web job. Standalone local `pnpm test` still prepares its dependencies. Changes that can affect the API regenerate the schemas and clients and
 check for drift. When the plan selects publication, CI stages the fresh
 `dist` files into the two hosts. It builds the hosts
 without invoking another frontend build. `scripts/ci/frontend_assets.py`

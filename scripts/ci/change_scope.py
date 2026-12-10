@@ -101,7 +101,12 @@ def plan(event, paths):
     jobs['production-compose'] = publication or not web_only
     jobs.update(console='console' in required, native='native' in required)
     jobs['production-drills'] = bool(drills)
-    return {'jobs': jobs, 'drills': drills, 'contracts': not web_only, 'publication': jobs['production-compose']}
+    # Directory filters let pnpm resolve current package names and transitive dependents.
+    packages = None
+    if web_only and not publication:
+        packages = sorted({PurePosixPath(path).parts[2] for path in paths if WEB_SOURCE.fullmatch(path)})
+    return {'jobs': jobs, 'drills': drills, 'contracts': not web_only,
+            'publication': jobs['production-compose'], 'webPackages': packages}
 
 
 def verify_gate(needs, event):

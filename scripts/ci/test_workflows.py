@@ -106,6 +106,16 @@ class WorkflowPolicyTests(unittest.TestCase):
                 changed = text.replace(f'      - name: {label}\n', f'      - name: {label}\n' + control)
                 self.assertTrue(early_errors(changed, 'ci.yml'))
 
+    def test_web_tests_require_the_current_build_and_exact_project_selection(self):
+        text = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text()
+        workflow = yaml.safe_load(text)
+        steps = workflow['jobs']['web']['steps']
+        build = next(i for i, step in enumerate(steps) if step.get('name') == 'Build the web workspace')
+        test = next(i for i, step in enumerate(steps) if step.get('name') == 'Test the web workspace')
+        steps[test], steps[build] = steps[build], steps[test]
+        self.assertTrue(early_errors(yaml.safe_dump(workflow), 'ci.yml'))
+        self.assertTrue(early_errors(text.replace('outputs.plan).webPackages', 'outputs.plan).drills'), 'ci.yml'))
+
     def test_maintenance_is_scheduled_or_manual_with_only_sarif_write_access(self):
         text = (Path(__file__).resolve().parents[2] / '.github/workflows/security-maintenance.yml').read_text()
         self.assertEqual([], policy_errors(text, 'security-maintenance.yml'))
