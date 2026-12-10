@@ -243,5 +243,23 @@ class SdkHostTests(unittest.TestCase):
                     gate.sdk_host(root)
 
 
+class EfCliPrepareTests(unittest.TestCase):
+    def builds(self, release_source):
+        with mock.patch.object(gate, 'sdk_host', return_value=('dotnet', {})):
+            cli = gate.EfCli(Path('.'))
+        with mock.patch.object(cli, 'run') as run:
+            cli.prepare(Path('tree'), release_source)
+        return [call.args[1:] for call in run.call_args_list if call.args[1] == 'build']
+
+    def test_release_source_restores_without_locked_mode(self):
+        # The current SDK's implicit packages can be newer than the ones a release locked.
+        (build,) = self.builds(release_source=True)
+        self.assertIn('-p:RestoreLockedMode=false', build)
+
+    def test_working_tree_keeps_the_configured_restore_mode(self):
+        (build,) = self.builds(release_source=False)
+        self.assertFalse([argument for argument in build if 'RestoreLockedMode' in argument])
+
+
 if __name__ == '__main__':
     unittest.main()
