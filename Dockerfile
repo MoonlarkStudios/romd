@@ -272,7 +272,9 @@ WORKDIR /app
 ENV DOTNET_ENVIRONMENT=Production
 ENV ASPNETCORE_ENVIRONMENT=Production
 ENV Romd__DataDirectory=/var/lib/romd
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
+# The pinned base predates Ubuntu's glibc fix for CVE-2026-136270 (2.39-0ubuntu8.13), and no
+# official aspnet build has it yet. Drop libc6 and libc-bin here once a refreshed pin does.
+RUN apt-get update && apt-get install -y --no-install-recommends curl libc6 libc-bin \
     && rm -rf /var/lib/apt/lists/*
 # Native files must be root-owned and not group- or world-writable.
 RUN test -z "$(find /app/native \( ! -user root -o -perm /022 \) -print)" \
