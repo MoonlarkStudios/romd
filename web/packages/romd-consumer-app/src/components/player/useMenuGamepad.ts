@@ -55,7 +55,7 @@ function heldInputs(pad: Gamepad): Set<MenuPadInput> {
 
 /** Reports controller presses while one of ROMD's menus is open: once per
  * press, from the D-pad, the left stick, the two face buttons and Start.
- * Whatever is held when the menu opens, such as the chord that opened it, is
+ * Whatever is held when the menu opens, such as the shortcut that opened it, is
  * ignored until it is let go. Only pads with the standard layout count. */
 export function useMenuGamepad(active: boolean, onInput: (input: MenuPadInput) => void): void {
   const onInputRef = useRef(onInput);

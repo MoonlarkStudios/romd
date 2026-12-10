@@ -167,6 +167,95 @@
 .padGlyph { flex-shrink: 0; color: var(--romd-text-faint); }
 .padGlyph [data-lit] { color: var(--romd-text-strong); }
 
+/* The controller's shortcut layer: what each button does while Select is
+   held. It mirrors the top bar: a shade rising from the bottom edge, with a
+   dock of bindings in the middle. */
+.shortcuts {
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  padding: 72px var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  background: linear-gradient(0deg, color-mix(in srgb, var(--romd-bg) 88%, transparent), transparent);
+  pointer-events: none;
+  animation: shadeEnter var(--romd-duration-enter) var(--romd-ease-standard);
+}
+.shortcutsDock {
+  display: flex;
+  align-items: stretch;
+  max-width: 100%;
+  padding: 6px;
+  border: 1px solid var(--romd-border-subtle);
+  border-radius: var(--mantine-radius-lg);
+  background: color-mix(in srgb, var(--romd-surface-deep) 90%, transparent);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 40px color-mix(in srgb, var(--romd-bg) 60%, transparent);
+  animation: shortcutEnter var(--romd-duration-enter) var(--romd-ease-emphasized) both;
+}
+.shortcutsHold {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  padding: 0 var(--mantine-spacing-md) 0 6px;
+  border-right: 1px solid var(--romd-border-subtle);
+  color: var(--romd-text-muted);
+  font-size: var(--romd-metadata-size);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+/* The button itself, drawn in a well like a key cap. */
+.shortcutButton {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 36px;
+  border: 1px solid var(--romd-border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--romd-surface-raised);
+}
+.shortcutButton .padGlyph { width: auto; height: 22px; color: var(--romd-text-faint); }
+.shortcutButton .padGlyph [data-lit] { color: var(--romd-accent); }
+.shortcutsList { display: flex; gap: 2px; margin: 0; padding: 0 0 0 6px; list-style: none; }
+.shortcut {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  min-height: 48px;
+  padding: 0 var(--mantine-spacing-md) 0 6px;
+  border-radius: var(--mantine-radius-md);
+  color: var(--romd-text-strong);
+  font-family: var(--romd-font-display);
+  font-size: var(--romd-body-size);
+  font-weight: 600;
+  white-space: nowrap;
+  animation: shortcutEnter var(--romd-duration-enter) var(--romd-ease-emphasized) both;
+}
+.shortcut[data-fired] { animation: shortcutFired 600ms var(--romd-ease-standard); }
+.shortcut[data-fired] .shortcutButton { border-color: var(--romd-accent); }
+@keyframes shortcutEnter {
+  from { opacity: 0; transform: translateY(10px); }
+}
+@keyframes shortcutFired {
+  from { background: var(--romd-accent-soft); transform: scale(0.96); }
+}
+@media (max-width: 520px) {
+  .shortcutsHold { display: none; }
+  .shortcutsDock, .shortcutsList { flex: 1; }
+  .shortcutsList { padding: 0; }
+  .shortcut {
+    flex: 1;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px var(--mantine-spacing-xs);
+    font-size: var(--romd-metadata-size);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shortcuts, .shortcutsDock, .shortcut, .shortcut[data-fired] { animation: none; }
+}
+
 .menuPane {
   position: absolute;
   inset: 0 0 0 min(380px, 100%);
@@ -215,6 +304,45 @@ button.setting { cursor: pointer; }
 .settingHead { display: flex; align-items: center; justify-content: space-between; gap: var(--mantine-spacing-md); }
 .settingValue { color: var(--romd-text-muted); font-family: var(--romd-font-mono); font-size: var(--romd-body-size); font-weight: 500; font-variant-numeric: tabular-nums; }
 .setting:focus .settingValue, .setting:focus-within .settingValue { color: var(--romd-accent); }
+
+/* Saves: a slot is a row with the frame it was saved on; a filled slot opens
+   its actions beneath it. */
+.paneSection { margin: var(--mantine-spacing-sm) 0 0; padding: 0 var(--mantine-spacing-lg); color: var(--romd-text-muted); }
+.slot { display: flex; flex-direction: column; max-width: 520px; }
+.slotRow { flex-direction: row; align-items: center; gap: var(--mantine-spacing-md); padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm); }
+.slotThumb {
+  flex-shrink: 0;
+  display: block;
+  width: 64px;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: var(--mantine-radius-sm);
+  background: var(--romd-surface-highest);
+}
+.slotThumb[data-empty] { border: 1px dashed var(--romd-border); background: transparent; box-sizing: border-box; }
+.slotThumb img { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+.slotText { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.slotTime { color: var(--romd-text-muted); font-family: var(--romd-font-mono); font-size: var(--romd-metadata-size); font-weight: 500; font-variant-numeric: tabular-nums; }
+.slotActions { display: flex; flex-wrap: wrap; gap: var(--mantine-spacing-xs); max-width: 520px; padding: var(--mantine-spacing-xs) 0; }
+/* Under a slot, lined up with its name. */
+.slotActionsInset { padding-left: calc(64px + var(--mantine-spacing-sm) + var(--mantine-spacing-md)); }
+.slotConfirm { display: flex; flex-wrap: wrap; gap: var(--mantine-spacing-xs); box-sizing: border-box; max-width: 520px; padding: var(--mantine-spacing-md); border: 1px solid var(--romd-border); border-radius: var(--mantine-radius-md); background: color-mix(in srgb, var(--romd-surface-deep) 72%, transparent); }
+.slotConfirmText { flex-basis: 100%; margin: 0; color: var(--romd-text-body); font-size: var(--romd-body-size); }
+.slotAction {
+  min-height: 40px;
+  padding: 0 var(--mantine-spacing-md);
+  border: 1px solid var(--romd-border);
+  border-radius: var(--mantine-radius-sm);
+  background: transparent;
+  color: var(--romd-text-body);
+  font-family: var(--romd-font-display);
+  font-size: var(--romd-body-size);
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+}
+.slotAction:hover { color: var(--romd-text-strong); }
+.slotAction:focus { border-color: var(--romd-accent); background: var(--romd-accent-soft); color: var(--romd-text-strong); }
 
 /* The volume bar. `--fill` is the level, set inline. The handle only shows
    while the bar is in use, so at rest it reads as a meter. */
