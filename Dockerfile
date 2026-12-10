@@ -3,18 +3,18 @@
 # Reader source remains at the reviewed companion revision. Service the compiler
 # patch independently; keep the build assertion and binary receipt in sync.
 # Build on the builder architecture; only the static target binary enters runtime.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS catalog-reader-build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS catalog-reader-build
 ARG TARGETARCH
 ENV GOTOOLCHAIN=local
 ENV CGO_ENABLED=0
 WORKDIR /reader
 ADD --checksum=sha256:e5100e3e06d96ccf7cb243934864a46ae2300dae0732b35891abc56acba1515e https://codeload.github.com/MoonlarkStudios/romd-dat-catalogs/tar.gz/35a3467262562969a47211be9b650c3481dbf2f8 /tmp/reader.tar.gz
 RUN tar -xzf /tmp/reader.tar.gz --strip-components=1 \
-    && test "$(go env GOVERSION)" = go1.27.4 \
+    && test "$(go env GOVERSION)" = go1.27.5 \
     && GOOS=linux GOARCH="$TARGETARCH" go build -trimpath -o /out/catalog-reader ./cmd/distribution \
     && echo '6ab3222d28db2d8750c85fab1bfd6583b0fd9649252e24764865057200df7459  trust/1.root.json' | sha256sum -c - \
     && cp trust/1.root.json /out/1.root.json \
-    && printf '{"schemaVersion":1,"module":"github.com/MoonlarkStudios/romd-dat-catalogs","sourceCommit":"35a3467262562969a47211be9b650c3481dbf2f8","binarySha256":"%s","goVersion":"go1.27.4"}\n' "$(sha256sum /out/catalog-reader | cut -d ' ' -f 1)" > /out/catalog-reader.json
+    && printf '{"schemaVersion":1,"module":"github.com/MoonlarkStudios/romd-dat-catalogs","sourceCommit":"35a3467262562969a47211be9b650c3481dbf2f8","binarySha256":"%s","goVersion":"go1.27.5"}\n' "$(sha256sum /out/catalog-reader | cut -d ' ' -f 1)" > /out/catalog-reader.json
 
 # Qualification-only scanner export; govulncheck never enters runtime images.
 # Its module checksums are verified by the Go checksum database and the pins

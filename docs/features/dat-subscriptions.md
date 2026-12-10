@@ -53,7 +53,7 @@ introducing a second TUF implementation. The standard admin, admin-dev, and work
 targets include the reader built from
 [companion revision `35a3467`](https://github.com/MoonlarkStudios/romd-dat-catalogs/commit/35a3467262562969a47211be9b650c3481dbf2f8).
 The Go build image, source archive, and original public trust root are pinned by
-hash. ROMD builds the pinned source with the security-serviced Go 1.27.4
+hash. ROMD builds the pinned source with the security-serviced Go 1.27.5
 compiler; the pinned source revision and public trust root remain independent
 of that compiler patch. The build verifies the compiler version and records it
 with the resulting binary hash. Only the static binary
