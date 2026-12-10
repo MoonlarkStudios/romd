@@ -272,6 +272,9 @@ WORKDIR /app
 ENV DOTNET_ENVIRONMENT=Production
 ENV ASPNETCORE_ENVIRONMENT=Production
 ENV Romd__DataDirectory=/var/lib/romd
+# ROMD launches each host directly. Remove the base image's unused Pebble supervisor
+# so the catalog reader remains the sole Go program in the admin and worker images.
+RUN rm -f /usr/bin/pebble && rm -rf /var/lib/pebble
 # The pinned base predates Resolute's glibc fix for CVE-2026-136270 (2.43-2ubuntu2.8), and no
 # official aspnet build has it yet. Drop libc6 and libc-bin here once a refreshed pin does.
 RUN apt-get update && apt-get install -y --no-install-recommends curl libc6 libc-bin \
