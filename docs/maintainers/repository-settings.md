@@ -37,7 +37,7 @@ the harmless reporting test below.
   request before merging. `.github/workflows/ci.yml` runs on `push` to `main`
   and on every `pull_request`. Require only its **CI gate** job as a status
   check. The gate needs every other
-  CI job and fails unless each one succeeded, so adding, renaming or splitting
+  CI job and verifies its result against the selected scope, so adding, renaming or splitting
   a job does not change the branch rule; `scripts/ci/lint_workflows.py` rejects
   a gate that omits a job. Also require **Dependency advisories** from
   `.github/workflows/dependencies.yml`; it is a separate PR/main/daily workflow,

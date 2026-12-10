@@ -72,6 +72,57 @@ def required_scopes(event, paths):
     return set().union(*(scopes(path) for path in paths))
 
 
+# Only reviewed application source can take the short route. Build inputs and unknown
+# files keep the existing qualification, including both paths of a rename.
+WEB_SOURCE = re.compile(r'web/packages/romd-(admin-app|consumer-app|consumer-ui|player-app|player-protocol)/(src|tests)/.+\.(?:ts|tsx|css)$')
+WEB_DOC = re.compile(r'docs/(?:features|architecture)/[^/]+\.md$')
+HOST_INPUTS = {'web/packages/romd-admin-app/src/routes.tsx'}
+SYSTEM_JOBS = ('agent-infrastructure', 'native-artifact', 'backend', 'infrastructure',
+               'integration', 'production-compose')
+ALWAYS_JOBS = ('source-checks', 'web')
+SCOPED_JOBS = (*SYSTEM_JOBS, 'native', 'console', 'production-drills')
+
+
+def job_condition(job):
+    return "${{ fromJSON(needs.source-checks.outputs.plan).jobs['%s'] }}" % job
+
+
+def plan(event, paths):
+    required = required_scopes(event, paths)
+    source_only = (event == 'pull_request' and not required and paths
+                   and any(WEB_SOURCE.fullmatch(path) for path in paths)
+                   and all((WEB_SOURCE.fullmatch(path) or WEB_DOC.fullmatch(path))
+                           and path not in HOST_INPUTS for path in paths))
+    drills = [scope for scope in ('packaged', 'chd') if scope in required]
+    jobs = {job: True for job in ALWAYS_JOBS}
+    jobs.update({job: not source_only for job in SYSTEM_JOBS})
+    jobs.update(console='console' in required, native='native' in required)
+    jobs['production-drills'] = bool(drills)
+    return {'jobs': jobs, 'drills': drills}
+
+
+def verify_gate(needs, event):
+    selection = json.loads(needs['source-checks']['outputs']['plan'])
+    jobs, drills = selection['jobs'], selection['drills']
+    if (set(jobs) != set(needs) or set(jobs) != set(ALWAYS_JOBS + SCOPED_JOBS)
+            or any(type(value) is not bool for value in jobs.values())
+            or not all(jobs[job] for job in ALWAYS_JOBS)
+            or drills not in ([], ['packaged'], ['chd'], ['packaged', 'chd'])
+            or jobs['production-drills'] != bool(drills)
+            or (drills and not jobs['production-compose'])
+            or (event != 'pull_request' and (not all(jobs.values()) or len(drills) != 2))):
+        raise ValueError('Invalid CI job selection')
+    errors = []
+    for job, selected in jobs.items():
+        expected = 'success' if selected else 'skipped'
+        actual = needs[job]['result']
+        print(f'{job}: {actual} (expected {expected})')
+        if actual != expected:
+            errors.append(job)
+    if errors:
+        raise ValueError('Unexpected CI results: ' + ', '.join(errors))
+
+
 def changed_paths(root, base):
     if not OID.fullmatch(base):
         raise ValueError('PR scope requires a full base commit')
@@ -86,14 +137,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--event', default=os.environ.get('ROMD_CI_EVENT', ''))
     parser.add_argument('--base', default=os.environ.get('ROMD_CI_BASE', ''))
+    parser.add_argument('--verify-gate', action='store_true')
     args = parser.parse_args()
+    if args.verify_gate:
+        verify_gate(json.loads(os.environ['NEEDS']), os.environ['GITHUB_EVENT_NAME'])
+        return
     paths = changed_paths(ROOT, args.base) if args.event == 'pull_request' else []
-    required = required_scopes(args.event, paths)
+    selection = plan(args.event, paths)
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-            output.write(''.join(f'{scope}={str(scope in required).lower()}\n' for scope in SCOPES))
-    print(json.dumps({**{f'{scope}Required': scope in required for scope in SCOPES},
-                      'event': args.event, 'changedPaths': paths}))
+            print('plan=' + json.dumps(selection, separators=(',', ':')), file=output)
+    print(json.dumps({'event': args.event, 'changedPaths': paths, **selection}))
+
 
 if __name__ == '__main__':
     main()

@@ -26,12 +26,19 @@ Checks are displayed as `Area / what`, for example `Backend / integration
 and these documents refer to jobs by id. **CI gate** is the one display name
 that cannot change, because branch protection and release verification match it.
 
-The guidance, console, native, backend, infrastructure/integration partitions,
-web/OpenAPI and deployment contract suites remain required. The gate requires
-every job to succeed. A drill, or the console or native job, outside the
-selected scope records that decision without checking out the repository,
-loading images or installing tools. A failed or skipped job cannot produce a
-passing gate.
+The selector publishes a job plan from the PR merge commit and its base. PRs
+confined to TypeScript, TSX and CSS source or tests in the consumer, admin,
+player, consumer UI and player protocol packages run early source checks
+(including agent and documentation lint), web validation and dependency advisories.
+Accompanying feature and architecture Markdown is allowed. The admin routes
+file has a .NET hosting contract test and selects backend validation. Other
+inputs, including unknown paths and build configuration, retain broader coverage.
+
+GitHub allocates runners only for selected jobs and drills. **CI gate** compares
+every job result with the plan. It requires success for selected jobs and a
+skipped result for each unselected job. A missing plan, failure, cancellation
+or unexpected skip blocks merging. Main pushes and reusable CI runs select
+every job and both production drills.
 
 ## Backend test partitions
 
@@ -67,8 +74,7 @@ The direct download host returned HTTP 403 to hosted runners during qualificatio
 Tool paths are exported only to those jobs. No runner, external service or
 additional artifact retention is added.
 
-Eight previously optional probes now run on every PR, main push and reusable
-release verification:
+Eight probes run whenever CI selects the integration suite:
 
 - Two real nginx streaming probes exercise both shipped ingress templates:
   bounded backpressure, no VFS, grant-download, ticket-download or CD-archive
@@ -142,7 +148,7 @@ Main pushes always run both drills, so a change that skipped one on its pull
 request is verified on `main`. The release workflow does not repeat CI: it
 requires the successful `main` push run for the tagged commit. The image build
 and source deployment drill, and the deployment, ingress and CHD harness
-contract tests, run on every pull request. The source drill checks that the
+contract tests, run whenever CI selects production Compose. The source drill checks that the
 slashless download-ticket POST reaches the admin host. Extend the path lists
 only with regression tests.
 
@@ -165,8 +171,7 @@ and `native` jobs:
 - The **console** job runs when the pull request changes
   `clients/romd_console/`, `brand/`, `reference-data/`, `scripts/presentation/`
   or `tools/Romd.ReferenceData.Tool/`. The backend job runs the same reference
-  catalog and presentation checks from the repository root on every pull
-  request.
+  catalog and presentation checks from the repository root whenever backend tests run.
 - The **native** job runs when it changes `native/`, `build/`,
   `scripts/native/`, `scripts/containers/`, a `Moonlark.*` project,
   `.gitmodules`, `.editorconfig`, `Directory.Packages.props` or `global.json`.
@@ -174,11 +179,8 @@ and `native` jobs:
   select it.
 - The paths that select both drills select both jobs.
 
-A job outside the scope still starts, prints `Selected: false` and succeeds, so
-the gate receives a result for it. The workflow policy accepts only that exact
-condition on each step, and validation routing accepts it only for the checks
-registered to those two jobs. Main pushes and release verification always run
-both jobs.
+The workflow policy checks each job condition against its selector and
+requires the planned tests to run once the job starts.
 
 ## Native build for backend tests
 

@@ -3,7 +3,11 @@ import json
 from pathlib import Path
 import re
 import shlex
+import sys
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ci'))
+from change_scope import SCOPED_JOBS, job_condition
 
 PROCESS = {
     'media.staging': ['dotnet', '{probe}', '--staging-probe', '{evidence}/staging.json'],
@@ -49,7 +53,7 @@ CI_ONLY_STEPS = {
         dict(command='curl --fail', reason='downloads hash-pinned oasdiff for the consumer compatibility gate; local contracts:check uses mise pin'),
     ('agent-infrastructure', 'Prepare hash-locked workflow parser'):
         dict(command='python3 scripts/ci/prepare.py', local='agents:lint'),
-    ('agent-infrastructure', 'Check agent infrastructure'):
+    ('source-checks', 'Check agent infrastructure'):
         dict(command='.artifacts/ci-python/bin/python scripts/agents/check.py', local='agents:lint'),
     ('agent-infrastructure', 'Test infrastructure checker'):
         dict(command='.artifacts/ci-python/bin/python -B -m unittest discover -s scripts/agents', local='agents:lint'),
@@ -120,18 +124,12 @@ CI_ONLY_STEPS = {
              reason='disposable GitHub-hosted builder cache only; local/self-hosted cleanup is forbidden'),
     ('production-compose', 'Export the verified source drill images'):
         dict(command='bash scripts/ci/drill_images.sh save', reason='same-run image handoff after source smoke'),
-    ('production-drills', 'Verify production drill selection'):
-        dict(command='case "$SELECTED" in', reason='fail on missing or invalid upstream scope selection'),
-    ('console', 'Verify console job selection'):
-        dict(command='case "$SELECTED" in', reason='fail on missing or invalid upstream scope selection'),
-    ('native', 'Verify native job selection'):
-        dict(command='case "$SELECTED" in', reason='fail on missing or invalid upstream scope selection'),
     ('production-drills', 'Load and verify the production drill images'):
         dict(command='bash scripts/ci/drill_images.sh load', reason='verify the source images before the selected drill'),
     ('production-drills', 'Synthetic PS2 DVD CHD end to end'):
         dict(command='python3 scripts/e2e/chd.py --synthetic', local='e2e:chd:synthetic'),
-    ('ci-gate', 'Require every CI job to succeed'):
-        dict(command="jq -r 'to_entries[]", reason='aggregates the other job results into one required status check'),
+    ('ci-gate', 'Verify every CI job result against the selection'):
+        dict(command='python3 scripts/ci/change_scope.py --verify-gate', reason='compares every result with the declared plan'),
 }
 
 
@@ -211,16 +209,9 @@ def execution_route(command, check):
 # Required checks that a pull request may skip only under the exact condition
 # scripts/ci/change_scope.py computes; main and reusable runs always execute them.
 SCOPED_ROUTES = {
-    'deployment.packaged-rehearsal': "${{ matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}",
-    'deployment.upgrade-rehearsal': "${{ matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}",
+    'deployment.packaged-rehearsal': "${{ matrix.drill == 'packaged' }}",
+    'deployment.upgrade-rehearsal': "${{ matrix.drill == 'packaged' }}",
 }
-# The same, for every required check routed to a job that only its own area's changes select.
-SCOPED_JOBS = {
-    'console': "${{ needs.source-checks.outputs.console == 'true' }}",
-    'native': "${{ needs.source-checks.outputs.native == 'true' }}",
-}
-
-
 def workflow_routes(text, check):
     # Parse YAML so alternate indentation, flow mappings and step/job conditions
     # cannot turn a required check into an inventory-only or skipped route.
@@ -228,10 +219,11 @@ def workflow_routes(text, check):
         if not isinstance(workflow, dict):
             continue
         job = workflow.get('jobs', {}).get(check['ci_job'], {})
-        if 'if' in job or job.get('continue-on-error', False) is not False:
+        scope = job_condition(check['ci_job']) if check['ci_job'] in SCOPED_JOBS else None
+        if job.get('if') != scope or job.get('continue-on-error', False) is not False:
             continue
         for step in job.get('steps', []):
-            scoped = step.get('if') in {SCOPED_ROUTES.get(check['id']), SCOPED_JOBS.get(check['ci_job'])} - {None}
+            scoped = step.get('if') == SCOPED_ROUTES.get(check['id'])
             if ('if' not in step or scoped) and step.get('continue-on-error', False) is False:
                 if execution_route(step.get('run', ''), check):
                     return True
