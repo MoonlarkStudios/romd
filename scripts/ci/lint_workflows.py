@@ -418,13 +418,23 @@ def early_errors(text, name):
         if source.get('outputs') != {'plan': '${{ steps.scope.outputs.plan }}'}:
             errors.append('ci.yml/source-checks: missing exact scope selection outputs')
         commands = {'.artifacts/ci-python/bin/python scripts/agents/check.py', 'python3 scripts/ci/change_scope.py',
-                    'python3 scripts/ci/secret_scan.py --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"',
-                    'python3 scripts/ci/nuget_locks.py',
-                    'python3 scripts/validation/run.py --ci --job source-checks --evidence-parent coverage/source-checks'}
+                    'python3 scripts/ci/secret_scan.py --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"'}
         present = {step.get('run') for step in source.get('steps', [])
                    if 'if' not in step and step.get('continue-on-error', False) is False}
         if not commands <= present:
-            errors.append('ci.yml/source-checks: scope, secret, complete lock and registered style checks must execute')
+            errors.append('ci.yml/source-checks: scope selection, secret scanning and repository lint must execute')
+        contract_guard = '${{ fromJSON(steps.scope.outputs.plan).contracts }}'
+        for command in ('python3 scripts/ci/nuget_locks.py',
+                        'python3 scripts/validation/run.py --ci --job source-checks --evidence-parent coverage/source-checks'):
+            if not any(step.get('run') == command and required_step(step, contract_guard) for step in source['steps']):
+                errors.append(f'ci.yml/source-checks: required contracts route missing for {command}')
+        web_steps = jobs['web']['steps']
+        publication_guard = '${{ fromJSON(needs.source-checks.outputs.plan).publication }}'
+        for command in ('python3 scripts/ci/frontend_assets.py --stage', 'dotnet build -c Release -m:1',
+                        'python3 scripts/ci/frontend_assets.py'):
+            if not any(step.get('run') == command and required_step(step, publication_guard)
+                       for step in web_steps):
+                errors.append(f'ci.yml/web: required publication step missing for {command}')
         if not any(step.get('id') == 'scope' and step.get('run') == 'python3 scripts/ci/change_scope.py'
                    for step in source.get('steps', [])):
             errors.append('ci.yml/source-checks: scope outputs must come from the tested scope selector')

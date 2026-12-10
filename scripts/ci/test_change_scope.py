@@ -30,13 +30,27 @@ class ChangeScopeTests(unittest.TestCase):
         self.assertEqual(set(ALWAYS_JOBS), {job for job, selected in selection['jobs'].items() if selected})
         self.assertEqual([], selection['drills'])
         for path in ('web/packages/romd-admin-app/src/routes.tsx', 'web/pnpm-lock.yaml',
-                     'web/packages/romd-consumer-app/vite.config.ts', 'src/Romd.Consumer.Host/Program.cs',
+                     'web/packages/romd-consumer-app/package.json', 'src/Romd.Consumer.Host/Program.cs',
                      'web/schemas/consumer-v1.json', 'web/new-area/file.ts', 'web/../bad', 'unknown'):
             self.assertTrue(plan('pull_request', paths + [path])['jobs']['backend'], path)
         for event, changed in (('pull_request', []), ('push', paths), ('workflow_call', paths)):
             selection = plan(event, changed)
             self.assertTrue(all(selection['jobs'].values()))
             self.assertEqual(['packaged', 'chd'], selection['drills'])
+
+    def test_build_inputs_keep_their_publication_and_contract_coverage(self):
+        source = 'web/packages/romd-consumer-app/src/App.tsx'
+        ui = plan('pull_request', [source])
+        self.assertFalse(ui['contracts'] or ui['publication'])
+        for path in ('web/packages/romd-consumer-app/index.html', 'web/packages/romd-admin-app/public/icon.svg',
+                     'web/packages/romd-player-app/vite.config.ts'):
+            publish = plan('pull_request', [source, path])
+            self.assertTrue(publish['publication'] and publish['jobs']['production-compose'])
+            self.assertFalse(publish['contracts'] or publish['jobs']['backend'])
+        for path in ('web/schemas/consumer-v1.json', 'web/packages/romd-consumer-api-client/src/generated/api.ts',
+                     'web/package.json', 'src/Romd.Consumer.Host/Program.cs', 'Dockerfile'):
+            broad = plan('pull_request', [source, path])
+            self.assertTrue(broad['contracts'] and broad['publication'] and broad['jobs']['backend'], path)
 
     def test_required_gate_checks_every_planned_result(self):
         selection = plan('pull_request', ['web/packages/romd-consumer-app/src/App.tsx'])

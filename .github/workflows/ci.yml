@@ -37,7 +37,11 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: '3.13'
+      - name: Select drills and area jobs
+        id: scope
+        run: python3 scripts/ci/change_scope.py
       - name: Setup .NET
+        if: ${{ fromJSON(steps.scope.outputs.plan).contracts }}
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
@@ -55,9 +59,6 @@ jobs:
         run: python3 scripts/ci/secret_scan.py --gitleaks "$RUNNER_TEMP/gitleaks/gitleaks"
       - name: Check agent infrastructure
         run: .artifacts/ci-python/bin/python scripts/agents/check.py
-      - name: Select drills and area jobs
-        id: scope
-        run: python3 scripts/ci/change_scope.py
       - name: Lint workflows
         run: |
           curl --fail --location --proto '=https' --proto-redir '=https' -o /tmp/actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
@@ -65,6 +66,7 @@ jobs:
           tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
           /tmp/actionlint
       - name: Cache NuGet packages
+        if: ${{ fromJSON(steps.scope.outputs.plan).contracts }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nuget/packages
@@ -72,8 +74,10 @@ jobs:
           restore-keys: |
             nuget-${{ runner.os }}-
       - name: Verify portable and Linux image dependency locks
+        if: ${{ fromJSON(steps.scope.outputs.plan).contracts }}
         run: python3 scripts/ci/nuget_locks.py
       - name: Install pinned oasdiff
+        if: ${{ fromJSON(steps.scope.outputs.plan).contracts }}
         run: |
           curl --fail --location --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors -o /tmp/oasdiff.tar.gz https://github.com/oasdiff/oasdiff/releases/download/v1.41.0/oasdiff_1.41.0_linux_amd64.tar.gz
           echo "96365453163118e6503eb71742643d9ee67f91aedbaadd1a1ce9c6213e3b71c7  /tmp/oasdiff.tar.gz" | sha256sum --check --strict -
@@ -81,6 +85,7 @@ jobs:
           tar -xzf /tmp/oasdiff.tar.gz -C "$RUNNER_TEMP/oasdiff" oasdiff
           echo "$RUNNER_TEMP/oasdiff" >> "$GITHUB_PATH"
       - name: Run registered early source checks
+        if: ${{ fromJSON(steps.scope.outputs.plan).contracts }}
         run: python3 scripts/validation/run.py --ci --job source-checks --evidence-parent coverage/source-checks
       - name: Retain early source receipts
         if: ${{ always() }}
@@ -503,7 +508,7 @@ jobs:
 
   web:
     needs: source-checks
-    name: Web / lint, test, build, OpenAPI drift
+    name: Web / lint, test, build and selected contracts
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -541,18 +546,26 @@ jobs:
         working-directory: web
         run: pnpm install --frozen-lockfile
 
-      # Lint, tests, build, then OpenAPI schema and client regeneration with a drift check.
-      - name: Run registered web checks
-        id: web-checks
-        run: python3 scripts/validation/run.py --ci --job web --evidence-parent coverage/web
+      - name: Lint the web workspace
+        run: python3 scripts/validation/run.py --ci --id web.lint --evidence-parent coverage/web
+      - name: Test the web workspace
+        run: python3 scripts/validation/run.py --ci --id web.test --evidence-parent coverage/web
+      - name: Build the web workspace
+        run: python3 scripts/validation/run.py --ci --id web.build --evidence-parent coverage/web
+      - name: Check OpenAPI schema and generated client drift
+        if: ${{ fromJSON(needs.source-checks.outputs.plan).contracts }}
+        run: python3 scripts/validation/run.py --ci --id openapi.drift --evidence-parent coverage/web
 
       - name: Stage the once-built frontend assets
+        if: ${{ fromJSON(needs.source-checks.outputs.plan).publication }}
         run: python3 scripts/ci/frontend_assets.py --stage
       - name: Build production hosts with staged frontend
+        if: ${{ fromJSON(needs.source-checks.outputs.plan).publication }}
         env:
           CI: "true"
         run: dotnet build -c Release -m:1
       - name: Verify current frontend publication bindings
+        if: ${{ fromJSON(needs.source-checks.outputs.plan).publication }}
         run: python3 scripts/ci/frontend_assets.py
 
       - name: Upload web check evidence and regenerated clients
