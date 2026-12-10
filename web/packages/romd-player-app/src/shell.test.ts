@@ -3,15 +3,18 @@ import {
   ACTIVITY_INTERVAL_MS,
   installSessionShell,
   type SessionShell,
-  START_HOLD_MS,
+  SHORTCUT_HOLD_MS,
   TAP_RELEASE_MS,
 } from './shell';
 
 const SELECT = 8;
 const START = 9;
 const HOME = 16;
+const TOP = 3;
+const LEFT_SHOULDER = 4;
+const RIGHT_SHOULDER = 5;
 
-function fixture(version = '4.2.3') {
+function fixture(version = '4.2.3', quickSaves = true) {
   const game = vi.fn();
   const forward = (type: string) => (event: Record<string, unknown>) =>
     game(type, event.index ?? event.axis, event.value, event.type);
@@ -20,27 +23,35 @@ function fixture(version = '4.2.3') {
     buttonup: forward('up'),
     axischanged: forward('axis'),
   };
+  const disconnected = vi.fn();
   const runtime = {
+    disconnected,
     gamepad: {
       listeners: {
         ...originals,
+        disconnected: disconnected as (event: { gamepadIndex: number }) => void,
       },
     },
   };
   const post = vi.fn();
-  const shell = installSessionShell(runtime, version, document, window, post);
-  const press = (index: number, pad = 0) =>
+  const shell = installSessionShell(runtime, version, document, window, post, () => quickSaves);
+  const press = (index: number, pad = 0) => {
+    sampled[pad] ??= [];
+    if (!sampled[pad].includes(index)) sampled[pad].push(index);
     runtime.gamepad.listeners.buttondown({
       gamepadIndex: pad,
       index,
       type: 'buttondown',
     });
-  const release = (index: number, pad = 0) =>
+  };
+  const release = (index: number, pad = 0) => {
+    sampled[pad] = sampled[pad]?.filter((button) => button !== index) ?? [];
     runtime.gamepad.listeners.buttonup({
       gamepadIndex: pad,
       index,
       type: 'buttonup',
     });
+  };
   const tilt = (value: number) =>
     runtime.gamepad.listeners.axischanged({
       gamepadIndex: 0,
@@ -60,10 +71,10 @@ function fixture(version = '4.2.3') {
   };
 }
 
-function installed(): ReturnType<typeof fixture> & {
+function installed(quickSaves = true): ReturnType<typeof fixture> & {
   shell: SessionShell;
 } {
-  const result = fixture();
+  const result = fixture('4.2.3', quickSaves);
   if (!result.shell) throw new Error('The shell did not install.');
   active = result.shell;
   return {
@@ -85,19 +96,30 @@ function key(type: 'keydown' | 'keyup', init: KeyboardEventInit = {}): KeyboardE
 
 let active: SessionShell | null = null;
 let padMapping = 'standard';
+// Buttons the browser's own controller sample reports down, by pad.
+let sampled: Record<number, number[]> = {};
 
 describe('installSessionShell', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     padMapping = 'standard';
+    sampled = {};
     Object.defineProperty(navigator, 'getGamepads', {
       configurable: true,
       value: () =>
         [
           0,
           1,
-        ].map(() => ({
+        ].map((pad) => ({
           mapping: padMapping,
+          buttons: Array.from(
+            {
+              length: 17,
+            },
+            (_, button) => ({
+              pressed: sampled[pad]?.includes(button) ?? false,
+            }),
+          ),
         })),
     });
   });
@@ -126,7 +148,8 @@ describe('installSessionShell', () => {
     shell.dispose();
     expect(document.body.dataset.shell).toBeUndefined();
     expect(document.documentElement.classList.contains('romd-cursor-hidden')).toBe(false);
-    expect(runtime.gamepad.listeners).toEqual(originals);
+    expect(runtime.gamepad.listeners).toMatchObject(originals);
+    expect(runtime.gamepad.listeners.disconnected).toBe(runtime.disconnected);
     key('keydown');
     expect(post).not.toHaveBeenCalled();
   });
@@ -220,55 +243,515 @@ describe('installSessionShell', () => {
     ]);
   });
 
+  const sent = (game: ReturnType<typeof fixture>['game']) =>
+    game.mock.calls.map(([type, index]) => [
+      type,
+      index,
+    ]);
+
+  it('opens the shortcut layer once Select has been held, and closes it on release', () => {
+    const { game, post, press, release } = installed();
+    press(SELECT);
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS - 1);
+    expect(post).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(post.mock.calls).toEqual([
+      [
+        'shortcuts-shown',
+      ],
+    ]);
+
+    release(SELECT);
+    vi.advanceTimersByTime(TAP_RELEASE_MS);
+    expect(post.mock.calls).toEqual([
+      [
+        'shortcuts-shown',
+      ],
+      [
+        'shortcuts-hidden',
+      ],
+    ]);
+    expect(game).not.toHaveBeenCalled();
+  });
+
   it.each([
     [
-      'Select then Start',
-      SELECT,
-      START,
+      'the top face button',
+      TOP,
+      'menu-requested',
     ],
     [
-      'Start then Select',
-      START,
-      SELECT,
+      'the right shoulder',
+      RIGHT_SHOULDER,
+      'quick-save-requested',
     ],
-  ])('opens the menu on %s without sending Start to the game', (_name, first, second) => {
+    [
+      'the left shoulder',
+      LEFT_SHOULDER,
+      'quick-load-requested',
+    ],
+  ])('asks for a shortcut on %s in the open layer, and sends the game nothing', (_name, button, event) => {
     const { game, post, press, release } = installed();
-    press(first);
-    press(second);
-    vi.advanceTimersByTime(START_HOLD_MS + TAP_RELEASE_MS);
-    release(first);
-    release(second);
+    press(SELECT);
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS);
+    press(button);
+    release(button);
+    release(SELECT);
+    vi.advanceTimersByTime(TAP_RELEASE_MS);
 
+    expect(post.mock.calls).toEqual([
+      [
+        'shortcuts-shown',
+      ],
+      [
+        event,
+      ],
+      [
+        'shortcuts-hidden',
+      ],
+    ]);
+    expect(game).not.toHaveBeenCalled();
+  });
+
+  it('dispatches a quick chord immediately and never shows a hint for that hold', () => {
+    const { game, post, press, release } = installed();
+    press(SELECT);
+    press(RIGHT_SHOULDER);
+    expect(post.mock.calls).toEqual([
+      [
+        'quick-save-requested',
+      ],
+    ]);
+
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS);
+    release(RIGHT_SHOULDER);
+    release(SELECT);
+    vi.advanceTimersByTime(TAP_RELEASE_MS);
+    expect(post.mock.calls).toEqual([
+      [
+        'quick-save-requested',
+      ],
+    ]);
+    expect(game).not.toHaveBeenCalled();
+  });
+
+  it('keeps unrelated gameplay inputs responsive across a direct quick save', () => {
+    const { game, post, press, release, tilt } = installed();
+    press(0);
+    tilt(0.8);
+    game.mockClear();
+    press(SELECT);
+    press(RIGHT_SHOULDER);
+    press(START);
+    release(START);
+    vi.advanceTimersByTime(3000);
+    tilt(0);
+    release(RIGHT_SHOULDER);
+    release(SELECT);
+    release(0);
+    expect(post.mock.calls.flat()).toEqual([
+      'quick-save-requested',
+    ]);
+    expect(sent(game)).toEqual([
+      [
+        'down',
+        START,
+      ],
+      [
+        'up',
+        START,
+      ],
+      [
+        'axis',
+        'LEFT_STICK_X',
+      ],
+      [
+        'up',
+        0,
+      ],
+    ]);
+  });
+
+  // 4.2.3 reports the buttons that changed in one poll in numerical order, so
+  // a shortcut button pressed together with Select arrives before it.
+  it.each([
+    [
+      'the top face button',
+      TOP,
+      'menu-requested',
+    ],
+    [
+      'the right shoulder',
+      RIGHT_SHOULDER,
+      'quick-save-requested',
+    ],
+    [
+      'the left shoulder',
+      LEFT_SHOULDER,
+      'quick-load-requested',
+    ],
+  ])('counts %s landing in the same poll as Select, ahead of it', (_name, button, event) => {
+    const { game, post, press, release } = installed();
+    sampled[0] = [
+      button,
+      SELECT,
+    ];
+    press(button);
+    press(SELECT);
+    expect(post.mock.calls).toEqual([
+      [
+        event,
+      ],
+    ]);
+
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS);
+    sampled[0] = [];
+    release(button);
+    release(SELECT);
+    vi.advanceTimersByTime(TAP_RELEASE_MS);
+    expect(post.mock.calls).toEqual([
+      [
+        event,
+      ],
+    ]);
+    expect(game).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      TOP,
+      'menu-requested',
+    ],
+    [
+      RIGHT_SHOULDER,
+      'quick-save-requested',
+    ],
+    [
+      LEFT_SHOULDER,
+      'quick-load-requested',
+    ],
+  ] as const)('recognizes held button %i as soon as Select arrives in a later poll', (button, action) => {
+    const { game, post, press, release } = installed();
+    press(button);
+    vi.advanceTimersByTime(323);
+    expect(sent(game)).toEqual([
+      [
+        'down',
+        button,
+      ],
+    ]);
+    expect(post).not.toHaveBeenCalled();
+
+    press(SELECT);
+    expect(post.mock.calls.flat()).toEqual([
+      action,
+    ]);
+    expect(sent(game)).toEqual([
+      [
+        'down',
+        button,
+      ],
+      [
+        'up',
+        button,
+      ],
+    ]);
+    vi.advanceTimersByTime(1912);
+    release(button);
+    vi.advanceTimersByTime(527);
+    release(SELECT);
+    expect(post.mock.calls.flat()).toEqual([
+      action,
+    ]);
+    expect(game).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a completed top-button tap separate from Select arriving 54 ms later', () => {
+    const { post, press, release } = installed();
+    press(TOP);
+    release(TOP);
+    vi.advanceTimersByTime(54);
+    press(SELECT);
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS);
+    expect(post.mock.calls.flat()).toEqual([
+      'shortcuts-shown',
+    ]);
+  });
+
+  it('uses the current Select state when its release and a shoulder press share a poll', () => {
+    const { game, post, press, release } = installed();
+    press(SELECT);
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS);
+    sampled[0] = [
+      RIGHT_SHOULDER,
+    ];
+    press(RIGHT_SHOULDER);
+    release(SELECT);
+    release(RIGHT_SHOULDER);
+    expect(post.mock.calls.flat()).toEqual([
+      'shortcuts-shown',
+      'shortcuts-hidden',
+    ]);
+    expect(sent(game)).toEqual([
+      [
+        'down',
+        RIGHT_SHOULDER,
+      ],
+      [
+        'up',
+        RIGHT_SHOULDER,
+      ],
+    ]);
+  });
+
+  it('waits for a choice when both save shoulders are already down at Select press', () => {
+    const { press, post, release } = installed();
+    press(LEFT_SHOULDER);
+    press(RIGHT_SHOULDER);
+    press(SELECT);
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS);
+    expect(post.mock.calls.flat()).toEqual([
+      'shortcuts-shown',
+    ]);
+    release(LEFT_SHOULDER);
+    release(RIGHT_SHOULDER);
+    press(RIGHT_SHOULDER);
+    expect(post.mock.calls.flat()).toEqual([
+      'shortcuts-shown',
+      'quick-save-requested',
+    ]);
+  });
+
+  it('counts a shortcut when Select was already down before the shell was installed', () => {
+    const { game, post, press, release } = installed();
+    sampled[0] = [
+      SELECT,
+      RIGHT_SHOULDER,
+    ];
+    press(RIGHT_SHOULDER);
+    release(RIGHT_SHOULDER);
+    release(SELECT);
+    expect(post.mock.calls).toEqual([
+      [
+        'quick-save-requested',
+      ],
+    ]);
+    expect(game).not.toHaveBeenCalled();
+  });
+
+  it('leaves a second controller playing while the first holds the layer open', () => {
+    const { game, post, press, release } = installed();
+    press(0, 1);
+    press(SELECT, 0);
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS);
+    press(RIGHT_SHOULDER, 0);
+    press(1, 1);
+    release(SELECT, 0);
+    release(0, 1);
+    expect(post.mock.calls.map(([event]) => event)).toEqual([
+      'shortcuts-shown',
+      'quick-save-requested',
+      'shortcuts-hidden',
+    ]);
+    expect(sent(game)).toEqual([
+      [
+        'down',
+        0,
+      ],
+      [
+        'down',
+        1,
+      ],
+      [
+        'up',
+        0,
+      ],
+    ]);
+  });
+
+  it('closes the layer and lets go of the buttons of a controller that disconnects', () => {
+    const { game, post, press, runtime } = installed();
+    press(0);
+    press(0, 1);
+    game.mockClear();
+    runtime.gamepad.listeners.disconnected({
+      gamepadIndex: 0,
+    });
+    expect(sent(game)).toEqual([
+      [
+        'up',
+        0,
+      ],
+    ]);
+
+    press(SELECT, 1);
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS);
+    runtime.gamepad.listeners.disconnected({
+      gamepadIndex: 1,
+    });
+    expect(post.mock.calls).toEqual([
+      [
+        'shortcuts-shown',
+      ],
+      [
+        'shortcuts-hidden',
+      ],
+    ]);
+    expect(runtime.disconnected).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the shared hint visible until the last controller releases Select', () => {
+    const { post, press, release } = installed();
+    press(SELECT, 0);
+    press(SELECT, 1);
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS);
+    release(SELECT, 0);
+    expect(post.mock.calls.flat()).toEqual([
+      'shortcuts-shown',
+    ]);
+    press(RIGHT_SHOULDER, 1);
+    release(SELECT, 1);
+    expect(post.mock.calls.flat()).toEqual([
+      'shortcuts-shown',
+      'quick-save-requested',
+      'shortcuts-hidden',
+    ]);
+  });
+
+  it('asks again each time the button is pressed while Select stays down', () => {
+    const { post, press, release } = installed();
+    press(SELECT);
+    press(RIGHT_SHOULDER);
+    release(RIGHT_SHOULDER);
+    press(RIGHT_SHOULDER);
+    expect(post.mock.calls.filter(([event]) => event === 'quick-save-requested')).toHaveLength(2);
+    expect(post.mock.calls.filter(([event]) => event === 'shortcuts-shown')).toHaveLength(0);
+  });
+
+  it('releases what the game holds when the layer opens, and sends it nothing while open', () => {
+    const { game, press, release, tilt } = installed();
+    press(0);
+    tilt(0.8);
+    press(SELECT);
+    game.mockClear();
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS);
+    expect(game.mock.calls).toEqual([
+      [
+        'up',
+        0,
+        undefined,
+        'buttonup',
+      ],
+      [
+        'axis',
+        'LEFT_STICK_X',
+        0,
+        'axischanged',
+      ],
+    ]);
+
+    game.mockClear();
+    press(START);
+    release(START);
+    press(1);
+    tilt(1);
+    release(0);
+    expect(game).not.toHaveBeenCalled();
+
+    // A button swallowed by the layer stays the layer's after it closes.
+    release(SELECT);
+    release(1);
+    expect(game).not.toHaveBeenCalled();
+    press(1);
+    expect(sent(game)).toEqual([
+      [
+        'down',
+        1,
+      ],
+    ]);
+  });
+
+  it('leaves the shoulder buttons out of the layer when quick saves are off', () => {
+    const { game, post, press } = installed(false);
+    press(SELECT);
+    press(RIGHT_SHOULDER);
+    expect(post).not.toHaveBeenCalled();
+    expect(sent(game)).toEqual([
+      [
+        'down',
+        RIGHT_SHOULDER,
+      ],
+    ]);
+    press(TOP);
     expect(post.mock.calls).toEqual([
       [
         'menu-requested',
       ],
     ]);
-    const starts = game.mock.calls.filter(([, index]) => index === START);
-    expect(starts).toEqual([]);
-    const selects = game.mock.calls.filter(([, index]) => index === SELECT);
-    expect(selects.map(([type]) => type)).toEqual(
-      first === SELECT
-        ? [
-            'down',
-            'up',
-          ]
-        : [],
-    );
   });
 
-  it('asks only once while the chord stays held', () => {
-    const { post, press, release } = installed();
+  it('sends Start to the game at once, even just after Select goes down', () => {
+    const { game, post, press } = installed();
+    press(START);
     press(SELECT);
     press(START);
-    release(START);
-    press(START);
-    expect(post).toHaveBeenCalledTimes(1);
-    release(START);
+    expect(post).not.toHaveBeenCalled();
+    expect(sent(game)).toEqual([
+      [
+        'down',
+        START,
+      ],
+      [
+        'down',
+        START,
+      ],
+    ]);
+  });
+
+  it('closes the layer without a word when the menu takes over', () => {
+    const { game, post, press, release, shell } = installed();
+    press(SELECT);
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS);
+    press(TOP);
+    shell.setMode('menu', false);
+    release(TOP);
     release(SELECT);
-    press(SELECT);
-    press(START);
-    expect(post).toHaveBeenCalledTimes(2);
+    shell.setMode('play', false);
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS + TAP_RELEASE_MS);
+    expect(post.mock.calls).toEqual([
+      [
+        'shortcuts-shown',
+      ],
+      [
+        'menu-requested',
+      ],
+    ]);
+
+    press(0);
+    expect(sent(game)).toEqual([
+      [
+        'down',
+        0,
+      ],
+    ]);
+  });
+
+  it('keeps the layer separate for each controller', () => {
+    const { game, post, press } = installed();
+    press(SELECT, 0);
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS);
+    press(TOP, 1);
+    expect(post.mock.calls).toEqual([
+      [
+        'shortcuts-shown',
+      ],
+    ]);
+    expect(sent(game)).toEqual([
+      [
+        'down',
+        TOP,
+      ],
+    ]);
   });
 
   it('opens the menu on Home without passing it to the game', () => {
@@ -332,11 +815,30 @@ describe('installSessionShell', () => {
     expect(game).toHaveBeenCalledTimes(3);
   });
 
-  it('still delivers a Start tap, released a few frames later', () => {
+  it('forwards the release of button 8 on a nonstandard controller', () => {
+    padMapping = '';
+    const { game, press, release, post } = installed();
+    press(SELECT);
+    release(SELECT);
+    expect(sent(game)).toEqual([
+      [
+        'down',
+        SELECT,
+      ],
+      [
+        'up',
+        SELECT,
+      ],
+    ]);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('still delivers a Select tap when it is released, let go a few frames later', () => {
     const { game, post, press, release } = installed();
-    press(START);
+    press(SELECT);
     vi.advanceTimersByTime(40);
-    release(START);
+    expect(game).not.toHaveBeenCalled();
+    release(SELECT);
     expect(game.mock.calls.map(([type]) => type)).toEqual([
       'down',
     ]);
@@ -356,26 +858,6 @@ describe('installSessionShell', () => {
         'buttonup',
       ],
     ]);
-    expect(post).not.toHaveBeenCalled();
-  });
-
-  it('still delivers a held Start after the buffer', () => {
-    const { game, press, release } = installed();
-    press(START);
-    expect(game).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(START_HOLD_MS);
-    expect(game).toHaveBeenCalledTimes(1);
-    release(START);
-    expect(game.mock.calls.map(([type]) => type)).toEqual([
-      'down',
-      'up',
-    ]);
-  });
-
-  it('keeps chords separate for each controller', () => {
-    const { post, press } = installed();
-    press(SELECT, 0);
-    press(START, 1);
     expect(post).not.toHaveBeenCalled();
   });
 
@@ -407,11 +889,12 @@ describe('installSessionShell', () => {
     const { game, post, press, release, shell, tilt } = installed();
     shell.setMode('menu', false);
     press(0);
-    press(START);
+    press(SELECT);
+    press(TOP);
     press(HOME);
     tilt(1);
-    vi.advanceTimersByTime(START_HOLD_MS);
-    release(START);
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS);
+    release(SELECT);
     expect(game).not.toHaveBeenCalled();
     expect(post).not.toHaveBeenCalled();
   });
@@ -427,11 +910,11 @@ describe('installSessionShell', () => {
     expect(game).toHaveBeenCalledTimes(1);
   });
 
-  it('drops a buffered Start when the menu opens', () => {
+  it('drops a buffered Select when the menu opens', () => {
     const { game, press, shell } = installed();
-    press(START);
+    press(SELECT);
     shell.setMode('menu', false);
-    vi.advanceTimersByTime(START_HOLD_MS);
+    vi.advanceTimersByTime(SHORTCUT_HOLD_MS);
     expect(game).not.toHaveBeenCalled();
   });
 

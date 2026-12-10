@@ -1,12 +1,16 @@
-import type { PlayerShellMode } from '@romd/player-protocol';
+import {
+  PLAYER_PAD_SHORTCUT_MODIFIER,
+  PLAYER_PAD_SHORTCUTS,
+  type PlayerShellMode,
+} from '@romd/player-protocol';
 import { PINNED_SHUTDOWN_EMULATORJS_VERSION } from './shutdown';
 
-export const START_HOLD_MS = 120;
+/** Hold time for the shortcut hint. Button chords dispatch on press. */
+export const SHORTCUT_HOLD_MS = 300;
 export const TAP_RELEASE_MS = 50;
 export const ACTIVITY_INTERVAL_MS = 200;
 
-const SELECT_BUTTON = 8;
-const START_BUTTON = 9;
+const SELECT_BUTTON = PLAYER_PAD_SHORTCUT_MODIFIER;
 const HOME_BUTTON = 16;
 const KEY_CAPTURE_SELECTOR = '.ejs_popup_container:not([hidden])';
 const CURSOR_HIDDEN_CLASS = 'romd-cursor-hidden';
@@ -22,7 +26,9 @@ interface PadEvent {
 type PadListener = (event: PadEvent) => void;
 interface ShellRuntime {
   gamepad: {
-    listeners: Record<'buttondown' | 'buttonup' | 'axischanged', PadListener>;
+    listeners: Record<'buttondown' | 'buttonup' | 'axischanged', PadListener> & {
+      disconnected?: PadListener;
+    };
   };
 }
 
@@ -31,7 +37,13 @@ interface ShellTimers {
   clearTimeout: typeof window.clearTimeout;
 }
 
-export type ShellEvent = 'menu-requested' | 'activity';
+export type ShellEvent =
+  | (typeof PLAYER_PAD_SHORTCUTS)[number]['event']
+  | 'shortcuts-shown'
+  | 'shortcuts-hidden'
+  | 'activity';
+
+type PadShortcut = (typeof PLAYER_PAD_SHORTCUTS)[number];
 
 export interface SessionShell {
   setMode(mode: PlayerShellMode, cursorHidden: boolean): void;
@@ -39,15 +51,18 @@ export interface SessionShell {
 }
 
 /** Adapter for the pinned 4.2.3 runtime. Hands the pause menu, the toolbar's
- * place and the cursor to the portal: Esc and the controller chords ask the
- * portal for its menu instead of reaching the game. Install after
- * `repairGamepads`, and dispose before it, so the wrapped listeners nest. */
+ * place and the cursor to the portal: Esc and the controller shortcuts ask the
+ * portal for its menu instead of reaching the game. `quickSaves` says whether
+ * the quick save and load shortcuts are on; off, those buttons stay the
+ * game's. Install after `repairGamepads`, and dispose before it, so the
+ * wrapped listeners nest. */
 export function installSessionShell(
   runtime: unknown,
   version: string,
   document: Document,
   timers: ShellTimers,
   post: (event: ShellEvent) => void,
+  quickSaves: () => boolean = () => false,
 ): SessionShell | null {
   const view = document.defaultView;
   if (version !== PINNED_SHUTDOWN_EMULATORJS_VERSION || !isShellRuntime(runtime) || !view) {
@@ -56,12 +71,11 @@ export function installSessionShell(
 
   let mode: PlayerShellMode = 'play';
   let activityTimer: number | undefined;
-  // Button numbers only mean Select, Start and Home on a pad the browser
-  // reports with the standard layout.
-  const isStandard = (pad: number) =>
-    typeof view.navigator.getGamepads === 'function' &&
-    view.navigator.getGamepads()[pad]?.mapping === 'standard';
-  const pads = wrapGamepad(runtime.gamepad.listeners, timers, () => mode, isStandard, post);
+  // The browser's own sample of a pad: the whole of it, where the runtime
+  // reports one changed button at a time.
+  const sample = (pad: number) =>
+    typeof view.navigator.getGamepads === 'function' ? view.navigator.getGamepads()[pad] : null;
+  const pads = wrapGamepad(runtime.gamepad.listeners, timers, () => mode, sample, quickSaves, post);
 
   const handleEscape = (event: KeyboardEvent) => {
     if (event.key !== 'Escape') return;
@@ -111,27 +125,26 @@ export function installSessionShell(
   };
 }
 
-/** Select+Start (either order) and Home ask for the menu. Start is held back
- * briefly so Start-then-Select never reaches the game; a lone tap or hold is
- * still delivered. A pad without the standard layout gets none of that: its
- * buttons pass straight through. Outside `play` the game receives nothing,
- * and whatever it was holding is released. */
+/** Dispatch standard-pad shortcuts on overlapping presses in either order.
+ * Holding an unused Select shows the reference strip and takes over that pad
+ * until release. An unused short tap of Select goes to the game on release. */
 function wrapGamepad(
   listeners: ShellRuntime['gamepad']['listeners'],
   timers: ShellTimers,
   currentMode: () => PlayerShellMode,
-  isStandard: (pad: number) => boolean,
+  sample: (pad: number) => Gamepad | null | undefined,
+  quickSaves: () => boolean,
   post: (event: ShellEvent) => void,
 ): {
   releaseAll(): void;
   dispose(): void;
 } {
-  const { buttondown: down, buttonup: up, axischanged: axis } = listeners;
-  const held = new Set<string>();
-  const chorded = new Set<number>();
+  const { buttondown: down, buttonup: up, axischanged: axis, disconnected } = listeners;
+  const usedShortcut = new Set<number>();
+  const showingHint = new Set<number>();
   const delivered = new Map<string, PadEvent>();
   const tilted = new Map<string, PadEvent>();
-  const pendingStart = new Map<
+  const pendingSelect = new Map<
     number,
     {
       timer: number;
@@ -140,6 +153,7 @@ function wrapGamepad(
   >();
   const tapReleases = new Set<number>();
   const key = (pad: number, input: number | string) => `${pad}:${input}`;
+  const enabled = (shortcut: PadShortcut) => shortcut.event === 'menu-requested' || quickSaves();
 
   const deliverDown = (event: PadEvent) => {
     delivered.set(key(event.gamepadIndex, event.index ?? ''), event);
@@ -156,58 +170,83 @@ function wrapGamepad(
       type: 'buttonup',
     });
   };
-  const cancelPendingStart = (pad: number) => {
-    const pending = pendingStart.get(pad);
+  const cancelPendingSelect = (pad: number) => {
+    const pending = pendingSelect.get(pad);
     if (pending) timers.clearTimeout(pending.timer);
-    pendingStart.delete(pad);
+    pendingSelect.delete(pad);
   };
-  const releaseAll = () => {
+  /** Lets go of what the game holds from one pad, or from every pad. */
+  const releaseHeld = (only?: number) => {
+    const mine = (pad: number) => only === undefined || pad === only;
     for (const pad of [
-      ...pendingStart.keys(),
-    ])
-      cancelPendingStart(pad);
+      ...pendingSelect.keys(),
+    ].filter(mine))
+      cancelPendingSelect(pad);
     for (const pressed of [
       ...delivered.values(),
-    ])
+    ].filter((event) => mine(event.gamepadIndex)))
       deliverUp(pressed.gamepadIndex, pressed.index ?? -1);
-    for (const moved of tilted.values())
+    for (const [id, moved] of [
+      ...tilted,
+    ].filter(([, event]) => mine(event.gamepadIndex))) {
+      tilted.delete(id);
       axis({
         ...moved,
         value: 0,
         label: null,
       });
-    tilted.clear();
+    }
+  };
+  const showHint = (pad: number) => {
+    releaseHeld(pad);
+    showingHint.add(pad);
+    if (showingHint.size === 1) post('shortcuts-shown');
+  };
+  const endSelect = (pad: number) => {
+    cancelPendingSelect(pad);
+    usedShortcut.delete(pad);
+    if (showingHint.delete(pad) && showingHint.size === 0) post('shortcuts-hidden');
+  };
+  const activate = (pad: number, shortcut: PadShortcut) => {
+    usedShortcut.add(pad);
+    cancelPendingSelect(pad);
+    // The action button may have reached the game in an earlier poll.
+    deliverUp(pad, shortcut.button);
+    post(shortcut.event);
   };
 
   listeners.buttondown = (event) => {
     const { gamepadIndex: pad, index } = event;
     if (index === undefined) return down(event);
-    held.add(key(pad, index));
     const mode = currentMode();
     if (mode === 'panel') return down(event);
     if (mode === 'menu') return;
-    if (!isStandard(pad)) return deliverDown(event);
+    const controller = sample(pad);
+    if (controller?.mapping !== 'standard') return deliverDown(event);
     if (index === HOME_BUTTON) return post('menu-requested');
-    if (index === SELECT_BUTTON || index === START_BUTTON) {
-      if (chorded.has(pad)) return;
-      const partner = index === SELECT_BUTTON ? START_BUTTON : SELECT_BUTTON;
-      if (held.has(key(pad, partner))) {
-        chorded.add(pad);
-        cancelPendingStart(pad);
-        deliverUp(pad, partner);
-        return post('menu-requested');
-      }
-      if (index === START_BUTTON) {
-        const timer = timers.setTimeout(() => {
-          pendingStart.delete(pad);
-          deliverDown(event);
-        }, START_HOLD_MS);
-        pendingStart.set(pad, {
-          timer,
-          event,
-        });
-        return;
-      }
+    if (index === SELECT_BUTTON) {
+      // A lower-numbered button may have already handled this same poll.
+      if (usedShortcut.has(pad)) return;
+      // Only take over a press the game still owns. A button held across a
+      // menu transition or a previous shortcut must be pressed again.
+      const candidates = PLAYER_PAD_SHORTCUTS.filter(
+        (shortcut) =>
+          controller.buttons[shortcut.button]?.pressed &&
+          delivered.has(key(pad, shortcut.button)) &&
+          enabled(shortcut),
+      );
+      if (candidates.length === 1) return activate(pad, candidates[0]);
+      const timer = timers.setTimeout(() => showHint(pad), SHORTCUT_HOLD_MS);
+      pendingSelect.set(pad, {
+        timer,
+        event,
+      });
+      return;
+    }
+    if (controller.buttons[SELECT_BUTTON]?.pressed) {
+      const shortcut = PLAYER_PAD_SHORTCUTS.find((entry) => entry.button === index);
+      if (shortcut && enabled(shortcut)) return activate(pad, shortcut);
+      if (showingHint.has(pad)) return;
     }
     deliverDown(event);
   };
@@ -215,14 +254,11 @@ function wrapGamepad(
   listeners.buttonup = (event) => {
     const { gamepadIndex: pad, index } = event;
     if (index === undefined) return up(event);
-    held.delete(key(pad, index));
-    if (!held.has(key(pad, SELECT_BUTTON)) && !held.has(key(pad, START_BUTTON))) {
-      chorded.delete(pad);
-    }
     if (currentMode() === 'panel') return up(event);
-    const pending = pendingStart.get(pad);
-    if (index === START_BUTTON && pending) {
-      cancelPendingStart(pad);
+    if (index === SELECT_BUTTON) {
+      const pending = pendingSelect.get(pad);
+      endSelect(pad);
+      if (!pending) return deliverUp(pad, index);
       deliverDown(pending.event);
       const timer = timers.setTimeout(() => {
         tapReleases.delete(timer);
@@ -237,6 +273,7 @@ function wrapGamepad(
   listeners.axischanged = (event) => {
     const mode = currentMode();
     if (mode === 'menu') return;
+    if (mode === 'play' && showingHint.has(event.gamepadIndex)) return;
     if (mode === 'play' && event.axis !== undefined) {
       const id = key(event.gamepadIndex, event.axis);
       if (event.value) tilted.set(id, event);
@@ -245,17 +282,31 @@ function wrapGamepad(
     axis(event);
   };
 
+  if (disconnected)
+    listeners.disconnected = (event) => {
+      const pad = event.gamepadIndex;
+      releaseHeld(pad);
+      endSelect(pad);
+      disconnected(event);
+    };
+
   return {
-    releaseAll,
+    // The portal's menu takes over: its own state says the layer is gone.
+    releaseAll() {
+      usedShortcut.clear();
+      showingHint.clear();
+      releaseHeld();
+    },
     dispose() {
       for (const pad of [
-        ...pendingStart.keys(),
+        ...pendingSelect.keys(),
       ])
-        cancelPendingStart(pad);
+        cancelPendingSelect(pad);
       for (const timer of tapReleases) timers.clearTimeout(timer);
       listeners.buttondown = down;
       listeners.buttonup = up;
       listeners.axischanged = axis;
+      if (disconnected) listeners.disconnected = disconnected;
     },
   };
 }
