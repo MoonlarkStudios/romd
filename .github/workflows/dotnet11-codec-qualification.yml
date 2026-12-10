@@ -1,0 +1,56 @@
+name: .NET 11 Zstandard Linux x64 comparison
+on:
+  push:
+    branches: [codex/qualify-dotnet11-zstandard-x64]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+      - name: Build both reviewed revisions
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/managed" 5cd72d7195bdddc526832c606f75edcbe0514695
+          git worktree add --detach "$RUNNER_TEMP/framework" 33780788e8345aac94942537b43b0e4bfb0d022f
+          for variant in managed framework; do
+            (cd "$RUNNER_TEMP/$variant" && dotnet build tools/Romd.Storage.Benchmarks -c Release -p:RestoreLockedMode=true -warnaserror)
+          done
+      - name: Compare alternating warm-cache runs
+        run: |
+          mkdir measurements
+          lscpu > measurements/cpu.txt
+          dotnet --info > measurements/dotnet.txt
+          for round in {0..8}; do
+            if (( round % 2 )); then order="managed framework"; else order="framework managed"; fi
+            for variant in $order; do
+              dotnet "$RUNNER_TEMP/$variant/tools/Romd.Storage.Benchmarks/bin/Release/net11.0/Romd.Storage.Benchmarks.dll" > "measurements/$round-$variant.json"
+            done
+          done
+          python3 - <<'PY'
+          import json, os, statistics
+          from pathlib import Path
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
+              output.write('| Codec | Data | Store ms | Read p95 µs | Sequential MiB/s | GC bytes per 500 reads | Stored bytes |\n')
+              output.write('| --- | --- | ---: | ---: | ---: | ---: | ---: |\n')
+              for variant in ('managed', 'framework'):
+                  docs = [json.loads(Path(f'measurements/{n}-{variant}.json').read_text()) for n in range(1, 9)]
+                  assert all(d['architecture'] == 'X64' and d['runtime'] == '.NET 11.0.1' for d in docs)
+                  for rows in zip(*(d['results'] for d in docs), strict=True):
+                      if rows[0]['frameKiB'] == 256:
+                          fields = ('storeMs', 'random4KiBP95Us', 'sequentialMiBs', 'randomReadAllocatedBytes', 'storedBytes')
+                          values = [statistics.median(r[k] for r in rows) for k in fields]
+                          output.write(f"| {variant} | {rows[0]['dataset']} | " + ' | '.join(f'{v:.2f}' for v in values) + ' |\n')
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codec-linux-x64
+          path: measurements/
+          retention-days: 7
