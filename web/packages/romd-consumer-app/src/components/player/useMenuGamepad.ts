@@ -85,15 +85,17 @@ export function useMenuGamepad(active: boolean, onInput: (input: MenuPadInput) =
   ]);
 }
 
-/** Moves keyboard focus to the next or previous button inside a menu, wrapping
- * at the ends. */
+/** Moves keyboard focus to the next or previous control inside a menu,
+ * wrapping at the ends. */
 export function stepMenuFocus(menu: HTMLElement | null, step: 1 | -1): void {
-  const buttons = Array.from(menu?.querySelectorAll<HTMLButtonElement>('button') ?? []);
-  const current = buttons.findIndex((button) => button.matches(':focus'));
-  buttons[(current + step + buttons.length) % buttons.length]?.focus();
+  const controls = Array.from(menu?.querySelectorAll<HTMLElement>('button, input') ?? []);
+  const focused = document.activeElement;
+  const current = focused instanceof HTMLElement ? controls.indexOf(focused) : -1;
+  controls[(current + step + controls.length) % controls.length]?.focus();
 }
 
 /** Presses whichever of the menu's buttons has focus. */
 export function selectMenuFocus(menu: HTMLElement | null): void {
-  menu?.querySelector<HTMLButtonElement>('button:focus')?.click();
+  const focused = document.activeElement;
+  if (focused instanceof HTMLButtonElement && menu?.contains(focused)) focused.click();
 }

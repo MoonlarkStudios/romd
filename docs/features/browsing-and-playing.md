@@ -60,14 +60,22 @@ game loads its emulator; supported systems, required firmware, browser
 capabilities and available files determine whether playback is offered.
 
 While a game runs, press Esc to pause it and open the ROMD menu. On a
-controller, press Select and Start together, or the Home button. The menu has
-**Resume**, **Controls**, **Full screen** and **Quit game**; move through it
-with the arrow keys and Enter, and press Esc to resume. **Controls** opens the
-key and controller mappings. **Quit game** asks before it closes the session, so
-save your progress in the game first.
+controller, press Select and Start together, or the Home button. The game
+blurs behind the menu, which has **Resume**, **Controls**, **Audio**,
+**Full screen** and **Quit game**; move through it with the arrow keys and
+Enter, and press Esc to resume. **Controls** opens the key and controller
+mappings. **Quit game** asks before it closes the session, so save your
+progress in the game first.
+
+**Audio** shows the current volume and opens a pane beside the menu with
+**Volume** and **Mute**. Press Enter or the right arrow to go in, the left and
+right arrows to change the volume, and Esc to step back to the menu. Your
+browser remembers both settings for every game you play in it.
 
 A controller works in the menu too: the D-pad or left stick moves, the bottom
-face button selects, and the right face button or Start goes back. Browsers only
+face button selects, and the right face button goes back one step. Right
+opens **Audio**, left and right change the volume there, and Start resumes the
+game from anywhere. Browsers only
 change full screen after a click or a key press, so choose **Full screen** with
 the mouse or keyboard. The controller shortcuts and menu controls need a
 controller your browser recognizes with the standard button layout. If yours

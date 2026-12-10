@@ -28,6 +28,7 @@ const bridgeHarness = vi.hoisted(() => ({
   dispose: vi.fn(),
   control: vi.fn(),
   setShell: vi.fn(),
+  setSound: vi.fn(),
   saveWarning: undefined as string | undefined,
 }));
 const activityHarness = vi.hoisted(() => ({
@@ -104,6 +105,7 @@ describe('BrowserPlayer', () => {
     bridgeHarness.dispose.mockReset();
     bridgeHarness.control.mockReset();
     bridgeHarness.setShell.mockReset();
+    bridgeHarness.setSound.mockReset();
     bridgeHarness.shutdown.mockResolvedValue();
     activityHarness.put.mockReset();
     activityHarness.put.mockResolvedValue(undefined);
@@ -123,6 +125,7 @@ describe('BrowserPlayer', () => {
       dispose: bridgeHarness.dispose,
       control: bridgeHarness.control,
       setShell: bridgeHarness.setShell,
+      setSound: bridgeHarness.setSound,
     });
     vi.stubGlobal('fetch', vi.fn());
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:verified');
@@ -917,7 +920,7 @@ describe('BrowserPlayer', () => {
       screen.getByRole('dialog', {
         name: 'Paused',
       });
-    const menuItem = (name: string) =>
+    const menuItem = (name: string | RegExp) =>
       within(pausedMenu()).getByRole('button', {
         name,
       });
@@ -1178,7 +1181,7 @@ describe('BrowserPlayer', () => {
       }
     });
 
-    it('lets a controller move through the menu, answer the leave dialog and resume', async () => {
+    function connectPad() {
       let pressed: number[] = [];
       Object.defineProperty(navigator, 'getGamepads', {
         configurable: true,
@@ -1199,14 +1202,21 @@ describe('BrowserPlayer', () => {
         ],
       });
       const frames = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
-      const tap = async (index: number) => {
-        pressed = [
-          index,
-        ];
-        await frames();
-        pressed = [];
-        await frames();
+      return {
+        frames,
+        async tap(index: number) {
+          pressed = [
+            index,
+          ];
+          await frames();
+          pressed = [];
+          await frames();
+        },
       };
+    }
+
+    it('lets a controller move through the menu, answer the leave dialog and resume', async () => {
+      const { frames, tap } = connectPad();
       try {
         const { emit } = await startShellSession();
         emit('menu-requested');
@@ -1214,7 +1224,8 @@ describe('BrowserPlayer', () => {
 
         await tap(12);
         expect(menuItem('Quit game')).toHaveFocus();
-        expect(within(pausedMenu()).getByText('Bottom button')).toBeInTheDocument();
+        // The hints switch from key names to controller glyphs.
+        expect(within(pausedMenu()).queryByText('Enter')).not.toBeInTheDocument();
         await tap(0);
         const leaveDialog = await screen.findByRole('dialog', {
           name: 'Leave this game?',
@@ -1242,6 +1253,137 @@ describe('BrowserPlayer', () => {
           }),
         ).not.toBeInTheDocument();
         expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
+      } finally {
+        Reflect.deleteProperty(navigator, 'getGamepads');
+      }
+    });
+
+    const reportSound = (volume: number, muted: boolean) =>
+      act(() =>
+        bridgeHarness.create.mock.calls[0][3]({
+          type: 'sound',
+          volume,
+          muted,
+        }),
+      );
+    const audioPane = () =>
+      screen.getByRole('region', {
+        name: 'Audio',
+      });
+    const volumeBar = () =>
+      within(audioPane()).getByRole('slider', {
+        name: 'Volume',
+      });
+    const muteSwitch = () =>
+      within(audioPane()).getByRole('switch', {
+        name: 'Mute',
+      });
+
+    it('offers Audio once the player reports its sound, and steps back out of its pane before resuming', async () => {
+      const { emit } = await startShellSession();
+      emit('menu-requested');
+      expect(
+        within(pausedMenu()).queryByRole('button', {
+          name: /^Audio/,
+        }),
+      ).not.toBeInTheDocument();
+
+      reportSound(0.6, false);
+      expect(menuItem(/^Audio/)).toHaveTextContent('60%');
+      expect(menuItem(/^Audio/)).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(menuItem(/^Audio/));
+      expect(menuItem(/^Audio/)).toHaveAttribute('aria-expanded', 'true');
+      expect(volumeBar()).toHaveFocus();
+      expect(volumeBar()).toHaveValue('60');
+      expect(within(audioPane()).getByText('60%')).toBeInTheDocument();
+      expect(within(pausedMenu()).getByText('Adjust')).toBeInTheDocument();
+
+      fireEvent.keyDown(volumeBar(), {
+        key: 'ArrowDown',
+      });
+      expect(muteSwitch()).toHaveFocus();
+      fireEvent.keyDown(muteSwitch(), {
+        key: 'ArrowLeft',
+      });
+      expect(
+        screen.queryByRole('region', {
+          name: 'Audio',
+        }),
+      ).not.toBeInTheDocument();
+      expect(menuItem(/^Audio/)).toHaveFocus();
+
+      fireEvent.keyDown(menuItem(/^Audio/), {
+        key: 'ArrowRight',
+      });
+      expect(volumeBar()).toHaveFocus();
+      fireEvent.keyDown(volumeBar(), {
+        key: 'Escape',
+      });
+      expect(menuItem(/^Audio/)).toHaveFocus();
+      expect(bridgeHarness.control).not.toHaveBeenCalledWith('resume');
+      fireEvent.keyDown(menuItem(/^Audio/), {
+        key: 'Escape',
+      });
+      expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
+    });
+
+    it('sends volume and mute changes to the player', async () => {
+      const { emit } = await startShellSession();
+      emit('menu-requested');
+      reportSound(0.6, false);
+      fireEvent.click(menuItem(/^Audio/));
+
+      fireEvent.click(muteSwitch());
+      expect(bridgeHarness.setSound).toHaveBeenLastCalledWith(0.6, true);
+      expect(muteSwitch()).toBeChecked();
+      // The bar keeps the level an unmute will restore.
+      expect(volumeBar()).toHaveValue('60');
+      expect(menuItem(/^Audio/)).toHaveTextContent('Muted');
+      expect(within(audioPane()).getByText('Muted')).toBeInTheDocument();
+      fireEvent.click(muteSwitch());
+      expect(bridgeHarness.setSound).toHaveBeenLastCalledWith(0.6, false);
+
+      fireEvent.change(volumeBar(), {
+        target: {
+          value: '25',
+        },
+      });
+      expect(bridgeHarness.setSound).toHaveBeenLastCalledWith(0.25, false);
+      fireEvent.change(volumeBar(), {
+        target: {
+          value: '0',
+        },
+      });
+      expect(bridgeHarness.setSound).toHaveBeenLastCalledWith(0, true);
+      // Unmuting a level of zero has to land somewhere audible.
+      fireEvent.click(muteSwitch());
+      expect(bridgeHarness.setSound).toHaveBeenLastCalledWith(0.5, false);
+    });
+
+    it('opens Audio, changes the volume and backs out with a controller', async () => {
+      const { frames, tap } = connectPad();
+      try {
+        const { emit } = await startShellSession();
+        emit('menu-requested');
+        reportSound(0.5, false);
+        await frames();
+
+        menuItem(/^Audio/).focus();
+        await tap(15);
+        expect(volumeBar()).toHaveFocus();
+        await tap(15);
+        expect(bridgeHarness.setSound).toHaveBeenLastCalledWith(0.6, false);
+        await tap(14);
+        await tap(14);
+        expect(bridgeHarness.setSound).toHaveBeenLastCalledWith(0.4, false);
+
+        await tap(13);
+        expect(muteSwitch()).toHaveFocus();
+        await tap(0);
+        expect(bridgeHarness.setSound).toHaveBeenLastCalledWith(0.4, true);
+        await tap(1);
+        expect(menuItem(/^Audio/)).toHaveFocus();
+        expect(bridgeHarness.control).not.toHaveBeenCalledWith('resume');
       } finally {
         Reflect.deleteProperty(navigator, 'getGamepads');
       }

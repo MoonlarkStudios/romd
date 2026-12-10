@@ -31,7 +31,7 @@ import {
   useSearchParams,
 } from 'react-router';
 import { ArtworkImage } from '../components/library/ArtworkImage';
-import { PlayerMenu, type PlayerMenuItem } from '../components/player/PlayerMenu';
+import { PlayerMenu, type PlayerMenuItem, type PlayerSound } from '../components/player/PlayerMenu';
 import { PlayerTopBar } from '../components/player/PlayerTopBar';
 import { useIdleChrome } from '../components/player/useIdleChrome';
 import {
@@ -183,6 +183,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const [overlay, setOverlay] = useState<'none' | 'menu' | 'controls'>('none');
   const [menuFocus, setMenuFocus] = useState<PlayerMenuItem>('resume');
   const [topBarHeld, setTopBarHeld] = useState(false);
+  const [sound, setSound] = useState<PlayerSound | null>(null);
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const leaveIntentRef = useRef<{
     resume: boolean;
@@ -386,6 +387,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       playActivity.interrupt();
       setControlsAvailable(false);
       setShellAvailable(false);
+      setSound(null);
       setOverlay('none');
       setIsPaused(false);
       clearVerifiedFile();
@@ -595,6 +597,13 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       },
       (event) => {
         if (!active) return;
+        if (event.type === 'sound') {
+          setSound({
+            volume: event.volume,
+            muted: event.muted,
+          });
+          return;
+        }
         if (event.event === 'save-recovery-required')
           setPlayerStatus({
             status: 'recovering-saves',
@@ -792,6 +801,12 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   }
 
   const region = release.regions[0];
+  const gameDetail = [
+    title.system.name,
+    region,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const isPlaying = playerStatus.status === 'playing';
   const isReady = playerStatus.status === 'awaiting-start';
   const isRecovering = playerStatus.status === 'recovering-saves';
@@ -1067,6 +1082,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           className={classes.stage}
           data-testid="player-stage"
           data-cursor-hidden={cursorHidden || undefined}
+          data-menu-open={(shellActive && shellMode === 'menu') || undefined}
           onPointerMove={shellActive ? bumpChrome : undefined}
           onKeyDown={(event) => {
             if (event.key !== 'Escape' || !shellActive || shellMode !== 'play') return;
@@ -1173,13 +1189,8 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
             <>
               <PlayerTopBar
                 title={title.name}
-                detail={[
-                  title.system.name,
-                  region,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-                hidden={!chrome.visible}
+                detail={gameDetail}
+                hidden={!chrome.visible || shellMode !== 'play'}
                 inert={shellMode !== 'play'}
                 fullscreen={{
                   ...fullscreen,
@@ -1195,8 +1206,20 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
               {overlay === 'menu' && !showLeaveDialog && (
                 <PlayerMenu
                   title={title.name}
+                  detail={gameDetail}
+                  cover={
+                    <ArtworkImage
+                      artwork={title.artwork}
+                      artworkRole="Poster"
+                    />
+                  }
                   initialItem={menuFocus}
                   fullscreen={fullscreen}
+                  sound={sound}
+                  onSoundChange={(next) => {
+                    setSound(next);
+                    playerBridgeRef.current?.setSound(next.volume, next.muted);
+                  }}
                   onResume={resumeGame}
                   onControls={openControls}
                   onQuit={() => {

@@ -5,6 +5,7 @@ import {
   type PlayerEventMessage,
   type PlayerHelloMessage,
   type PlayerShellMode,
+  type PlayerSoundMessage,
   parsePlayerToParentMessage,
   SHIPWEB_RUNTIME,
 } from '@romd/player-protocol';
@@ -52,6 +53,9 @@ export interface PlayerBridge {
   /** Tells the player who owns input and whether to hide its cursor. A no-op
    * until the player reports `shell-ready`. */
   setShell: (mode: PlayerShellMode, cursorHidden: boolean) => void;
+  /** Sets the game's volume (0 to 1) and mute. A no-op until the player has
+   * reported its sound. */
+  setSound: (volume: number, muted: boolean) => void;
   ready: Promise<PlayerHelloMessage>;
   shutdown: () => Promise<void>;
   dispose: () => void;
@@ -156,7 +160,7 @@ export function createPlayerBridge(
   frame: HTMLIFrameElement,
   capability: PlayerCapability,
   load: PlayerBridgeLoad,
-  onEvent: (event: PlayerEventMessage) => void,
+  onEvent: (event: PlayerEventMessage | PlayerSoundMessage) => void,
 ): PlayerBridge {
   if (new URL(capability.playerOrigin).origin === window.location.origin) {
     throw new PlayerBridgeError(
@@ -174,6 +178,8 @@ export function createPlayerBridge(
   let controlsNegotiated = false;
   let shellReady = false;
   let shellNegotiated = false;
+  let soundReady = false;
+  let soundNegotiated = false;
   let shutdownResolve: (() => void) | null = null;
   let shutdownReject: ((error: Error) => void) | null = null;
   let frameTimer: ReturnType<typeof setTimeout> | null = null;
@@ -263,6 +269,12 @@ export function createPlayerBridge(
         port?.postMessage({
           type: 'enable-shell',
         });
+      // Volume lives in ROMD's menu, so it is only useful with the shell.
+      soundNegotiated = shellNegotiated && message.features?.includes('session-sound') === true;
+      if (soundNegotiated)
+        port?.postMessage({
+          type: 'enable-sound',
+        });
       const { blob, sha256, relativePath } = load.verifiedFile;
       port?.postMessage({
         type: 'load',
@@ -286,6 +298,15 @@ export function createPlayerBridge(
       return;
     }
 
+    if (message.type === 'sound') {
+      // Only a player that was asked for its sound may report it.
+      if (soundNegotiated && !exited) {
+        soundReady = true;
+        onEvent(message);
+      }
+      return;
+    }
+
     if (message.event === 'save-recovery-required') clearTimer(emulatorTimer);
     if (message.event === 'save-recovery-complete') {
       clearTimer(emulatorTimer);
@@ -304,6 +325,7 @@ export function createPlayerBridge(
     if (message.event === 'controls-unavailable' || message.event === 'exit') controlsReady = false;
     if (message.event === 'shell-ready') shellReady = shellNegotiated;
     if (message.event === 'shell-unavailable' || message.event === 'exit') shellReady = false;
+    if (message.event === 'exit') soundReady = false;
     if (message.event === 'exit') {
       exited = true;
       shutdownResolve?.();
@@ -439,12 +461,21 @@ export function createPlayerBridge(
         cursorHidden,
       });
   };
+  const setSound = (volume: number, muted: boolean) => {
+    if (!disposed && !exited && soundReady)
+      port?.postMessage({
+        type: 'sound',
+        volume,
+        muted,
+      });
+  };
   return {
     ready,
     shutdown,
     dispose,
     control,
     setShell,
+    setSound,
   };
 }
 

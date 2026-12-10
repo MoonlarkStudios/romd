@@ -40,6 +40,12 @@
 /* A controller can answer the leave dialog, and it moves focus without a key
    press, so :focus-visible alone would leave the choice unmarked. */
 .leaveActions button:focus { outline: 2px solid var(--romd-accent); outline-offset: 2px; }
+/* The game steps back while ROMD's menu is up. */
+.frame { transition: filter var(--romd-duration-enter) var(--romd-ease-standard); }
+.stage[data-menu-open] .frame { filter: blur(10px) brightness(0.45) saturate(0.8); }
+@media (prefers-reduced-motion: reduce) {
+  .frame { transition: none; }
+}
 /* The session shell hides the cursor with its chrome while the game is idle. */
 .stage[data-cursor-hidden], .stage[data-cursor-hidden] * { cursor: none; }
 .backdrop { position: absolute; inset: 0; z-index: -1; background: var(--romd-brand-gradient); }

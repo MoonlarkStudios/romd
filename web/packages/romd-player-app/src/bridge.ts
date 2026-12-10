@@ -22,6 +22,7 @@ import {
   EmulatorJsShutdownAdapter,
   PINNED_SHUTDOWN_EMULATORJS_VERSION,
 } from './shutdown';
+import { createSessionSound, type SessionSound } from './sound';
 
 export const ASSET_LOADING_TIMEOUT_MS = 20_000;
 export const CORE_LOADING_TIMEOUT_MS = 30_000;
@@ -84,6 +85,8 @@ export class PlayerBridge {
   private controls: ReturnType<typeof createSessionControls> = null;
   private shellEnabled = false;
   private shell: SessionShell | null = null;
+  private soundEnabled = false;
+  private sound: SessionSound | null = null;
   private readonly allowedParents: Set<string>;
   private readonly shutdownAdapter: EmulatorJsShutdownAdapter;
   private port: MessagePort | undefined;
@@ -180,6 +183,7 @@ export class PlayerBridge {
             ...(this.config.emulatorJs.version === PINNED_SHUTDOWN_EMULATORJS_VERSION
               ? [
                   'session-shell',
+                  'session-sound',
                 ]
               : []),
           ],
@@ -209,6 +213,18 @@ export class PlayerBridge {
     }
     if (message.type === 'enable-shell') {
       this.shellEnabled = true;
+      return;
+    }
+    if (message.type === 'enable-sound') {
+      this.soundEnabled = true;
+      return;
+    }
+    if (message.type === 'sound') {
+      try {
+        this.sound?.set(message.volume, message.muted);
+      } catch {
+        this.sound = null;
+      }
       return;
     }
     if (message.type === 'shell') {
@@ -478,6 +494,19 @@ export class PlayerBridge {
         : null;
       this.postEvent(this.shell ? 'shell-ready' : 'shell-unavailable');
     }
+    if (this.soundEnabled && !this.sound) {
+      this.sound = createSessionSound(
+        this.dependencies.window.EJS_emulator,
+        this.config.emulatorJs.version,
+      );
+      // The report doubles as "sound is available": without it the portal
+      // offers no volume control.
+      if (this.sound)
+        this.post({
+          type: 'sound',
+          ...this.sound.state(),
+        });
+    }
   };
 
   private readonly handleSaveUpdated = (): void => {
@@ -488,6 +517,7 @@ export class PlayerBridge {
   };
 
   private readonly handleEmulatorExit = (): void => {
+    this.sound = null;
     this.disposeShell();
     this.disposeGamepads?.();
     this.disposeGamepads = null;
