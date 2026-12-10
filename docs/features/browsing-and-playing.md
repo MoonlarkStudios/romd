@@ -60,9 +60,10 @@ game loads its emulator; supported systems, required firmware, browser
 capabilities and available files determine whether playback is offered.
 
 While a game runs, press Esc to pause it and open the ROMD menu. On a
-controller, press Select and Start together, or the Home button. The game
+controller, press Select and the top face button together, or press the Home
+button. The game
 blurs behind the menu, which has **Resume**, **Controls**, **Audio**,
-**Full screen** and **Quit game**; move through it with the arrow keys and
+**Saves**, **Full screen** and **Quit game**; move through it with the arrow keys and
 Enter, and press Esc to resume. **Controls** opens the key and controller
 mappings. **Quit game** asks before it closes the session, so save your
 progress in the game first.
@@ -71,6 +72,37 @@ progress in the game first.
 **Volume** and **Mute**. Press Enter or the right arrow to go in, the left and
 right arrows to change the volume, and Esc to step back to the menu. Your
 browser remembers both settings for every game you play in it.
+
+**Saves** keeps two different things apart:
+
+- **Save states** are snapshots of the exact moment you paused. There is a
+  quick slot and four numbered slots, each showing the picture and time it was
+  saved. Choosing an empty slot saves to it. Choosing a filled one offers
+  **Load**, **Overwrite**, **Download** and **Delete**; loading resumes the
+  game at that moment. **Download** gives you a `.state` file, and **Load from
+  file** loads one, so you can carry on in another browser. A state only loads
+  for the same game on the same emulator version.
+- **Game save** is what the game itself saves, like a memory card. It is kept
+  automatically. **Download** gives you a file other emulators can use.
+  **Insert save file** replaces it with a file of yours and restarts the game,
+  as swapping a memory card would. Loading a save state also takes the game's
+  own save back to that moment, so each time one is loaded or replaced the
+  previous game save is kept, and **Restore previous** puts it back.
+
+Press Select together with the top face button for Menu, the right shoulder
+for Quick save, or the left shoulder for Quick load. The shortcut runs as
+soon as the buttons overlap. If the browser reports the face or shoulder
+button first, the game receives that button until Select takes over. A brief
+notice confirms a save or load.
+
+To see the bindings, hold Select for 300 ms without using a shortcut.
+While the strip is open it takes over that controller. Release Select to
+close it. Tapping Select on its own sends a Select press to the game on release.
+
+A save state made with the emulator's old toolbar appears as **Earlier save
+state** and can be loaded or downloaded. The file picker needs a click or a
+key press, so choose **Load from file** and **Insert save file** with the
+mouse or keyboard.
 
 A controller works in the menu too: the D-pad or left stick moves, the bottom
 face button selects, and the right face button goes back one step. Right
@@ -96,8 +128,8 @@ emulator's own toolbar with its **Fullscreen** button over it.
 Browser saves and save states are separate for each account, server installation
 and game-file identity. They live in the browser's storage for the player
 origin. Another browser, device or player hostname has separate storage.
-Export saves you want to keep before clearing site data or moving to another
-browser. Server backups do not capture a household browser's local storage.
+Download the saves you want to keep from **Saves** before clearing site data or
+moving to another browser. Server backups do not capture a household browser's local storage.
 
 If this browser has saves from before account isolation, ROMD offers **Older
 shared saves found** before starting the emulator. Those older saves have no

@@ -29,6 +29,14 @@ const bridgeHarness = vi.hoisted(() => ({
   control: vi.fn(),
   setShell: vi.fn(),
   setSound: vi.fn(),
+  requestSaves:
+    vi.fn<
+      () => Promise<{
+        ok: boolean;
+        file?: Blob;
+        fileName?: string;
+      }>
+    >(),
   saveWarning: undefined as string | undefined,
 }));
 const activityHarness = vi.hoisted(() => ({
@@ -106,6 +114,7 @@ describe('BrowserPlayer', () => {
     bridgeHarness.control.mockReset();
     bridgeHarness.setShell.mockReset();
     bridgeHarness.setSound.mockReset();
+    bridgeHarness.requestSaves.mockReset();
     bridgeHarness.shutdown.mockResolvedValue();
     activityHarness.put.mockReset();
     activityHarness.put.mockResolvedValue(undefined);
@@ -126,6 +135,7 @@ describe('BrowserPlayer', () => {
       control: bridgeHarness.control,
       setShell: bridgeHarness.setShell,
       setSound: bridgeHarness.setSound,
+      requestSaves: bridgeHarness.requestSaves,
     });
     vi.stubGlobal('fetch', vi.fn());
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:verified');
@@ -1387,6 +1397,487 @@ describe('BrowserPlayer', () => {
       } finally {
         Reflect.deleteProperty(navigator, 'getGamepads');
       }
+    });
+
+    const reportSaves = (
+      states: Array<{
+        slot: string;
+        savedAt: number | null;
+      }>,
+      gameSave = {
+        exists: false,
+        backupSavedAt: null as number | null,
+      },
+    ) =>
+      act(() =>
+        bridgeHarness.create.mock.calls[0][3]({
+          type: 'saves',
+          states,
+          gameSave,
+        }),
+      );
+    const savesSucceed = (result = {}) =>
+      bridgeHarness.requestSaves.mockResolvedValue({
+        ok: true,
+        ...result,
+      });
+    const savesPane = () =>
+      screen.getByRole('region', {
+        name: 'Saves',
+      });
+    const slotRow = (name: RegExp) =>
+      within(savesPane()).getByRole('button', {
+        name,
+      });
+    const slotAction = (name: string) =>
+      within(savesPane()).getByRole('button', {
+        name,
+      });
+
+    it('offers Saves once the player reports its states, and saves to an empty slot at once', async () => {
+      savesSucceed();
+      const { emit } = await startShellSession();
+      emit('menu-requested');
+      expect(
+        within(pausedMenu()).queryByRole('button', {
+          name: 'Saves',
+        }),
+      ).not.toBeInTheDocument();
+
+      reportSaves([]);
+      fireEvent.click(menuItem('Saves'));
+      expect(slotRow(/^Quick save/)).toHaveFocus();
+      expect(slotRow(/^Quick save/)).toHaveTextContent('Empty');
+      expect(
+        within(savesPane()).getByRole('heading', {
+          name: 'Game save',
+        }),
+      ).toBeInTheDocument();
+      expect(
+        within(savesPane()).queryByRole('button', {
+          name: /^Earlier save state/,
+        }),
+      ).not.toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(slotRow(/^Slot 2/));
+      });
+      expect(bridgeHarness.requestSaves).toHaveBeenLastCalledWith({
+        action: 'save-state',
+        slot: '2',
+      });
+      expect(within(savesPane()).getByText('Saved to Slot 2.')).toBeInTheDocument();
+      expect(bridgeHarness.control).not.toHaveBeenCalledWith('resume');
+    });
+
+    it('opens a filled slot into Load, Overwrite and Delete, and resumes after loading', async () => {
+      savesSucceed();
+      const { emit } = await startShellSession();
+      emit('menu-requested');
+      reportSaves([
+        {
+          slot: '1',
+          savedAt: Date.UTC(2026, 11, 9, 12),
+        },
+        {
+          slot: 'earlier',
+          savedAt: null,
+        },
+      ]);
+      fireEvent.click(menuItem('Saves'));
+      expect(slotRow(/^Slot 1/)).toHaveTextContent('2026');
+      fireEvent.click(slotRow(/^Slot 1/));
+      expect(bridgeHarness.requestSaves).not.toHaveBeenCalled();
+      expect(slotRow(/^Slot 1/)).toHaveAttribute('aria-expanded', 'true');
+      expect(slotAction('Load')).toHaveFocus();
+
+      // Left and Right move along the actions; Up and Down leave the row.
+      fireEvent.keyDown(slotAction('Load'), {
+        key: 'ArrowRight',
+      });
+      expect(slotAction('Overwrite')).toHaveFocus();
+      fireEvent.keyDown(slotAction('Overwrite'), {
+        key: 'ArrowDown',
+      });
+      expect(slotRow(/^Slot 2/)).toHaveFocus();
+      fireEvent.keyDown(slotRow(/^Slot 2/), {
+        key: 'ArrowUp',
+      });
+      expect(slotAction('Delete')).toHaveFocus();
+      fireEvent.keyDown(slotAction('Delete'), {
+        key: 'ArrowLeft',
+      });
+      expect(slotAction('Download')).toHaveFocus();
+      fireEvent.keyDown(slotAction('Download'), {
+        key: 'ArrowUp',
+      });
+      expect(slotRow(/^Slot 1/)).toHaveFocus();
+
+      // Esc closes the actions, then the pane, before it resumes the game.
+      fireEvent.click(slotRow(/^Slot 1/));
+      fireEvent.click(slotRow(/^Slot 1/));
+      fireEvent.keyDown(slotAction('Load'), {
+        key: 'Escape',
+      });
+      expect(slotRow(/^Slot 1/)).toHaveFocus();
+      expect(slotRow(/^Slot 1/)).toHaveAttribute('aria-expanded', 'false');
+
+      // The state the old toolbar made can only be loaded.
+      fireEvent.click(slotRow(/^Earlier save state/));
+      expect(slotAction('Load')).toHaveFocus();
+      expect(
+        within(savesPane()).queryByRole('button', {
+          name: 'Overwrite',
+        }),
+      ).not.toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(slotAction('Load'));
+      });
+      expect(bridgeHarness.requestSaves).toHaveBeenLastCalledWith({
+        action: 'load-state',
+        slot: 'earlier',
+      });
+      expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
+    });
+
+    it('says so and stays paused when a state cannot be loaded', async () => {
+      bridgeHarness.requestSaves.mockResolvedValue({
+        ok: false,
+      });
+      const { emit } = await startShellSession();
+      emit('menu-requested');
+      reportSaves([
+        {
+          slot: 'quick',
+          savedAt: 1,
+        },
+      ]);
+      fireEvent.click(menuItem('Saves'));
+      fireEvent.click(slotRow(/^Quick save/));
+      await act(async () => {
+        fireEvent.click(slotAction('Load'));
+      });
+      expect(within(savesPane()).getByText("Couldn't load Quick save.")).toBeInTheDocument();
+      expect(bridgeHarness.control).not.toHaveBeenCalledWith('resume');
+      expect(slotRow(/^Quick save/)).toHaveFocus();
+    });
+
+    it('saves, overwrites and backs out of Saves with a controller', async () => {
+      savesSucceed();
+      const { frames, tap } = connectPad();
+      try {
+        const { emit } = await startShellSession();
+        emit('menu-requested');
+        reportSaves([
+          {
+            slot: 'quick',
+            savedAt: 1,
+          },
+        ]);
+        await frames();
+
+        menuItem('Saves').focus();
+        await tap(15);
+        expect(slotRow(/^Quick save/)).toHaveFocus();
+        await tap(0);
+        expect(slotAction('Load')).toHaveFocus();
+        await tap(15);
+        await tap(0);
+        expect(bridgeHarness.requestSaves).toHaveBeenLastCalledWith({
+          action: 'save-state',
+          slot: 'quick',
+        });
+        expect(slotRow(/^Quick save/)).toHaveFocus();
+
+        await tap(13);
+        await tap(0);
+        expect(bridgeHarness.requestSaves).toHaveBeenLastCalledWith({
+          action: 'save-state',
+          slot: '1',
+        });
+        await tap(1);
+        expect(menuItem('Saves')).toHaveFocus();
+        expect(bridgeHarness.control).not.toHaveBeenCalledWith('resume');
+      } finally {
+        Reflect.deleteProperty(navigator, 'getGamepads');
+      }
+    });
+
+    /** Stands in for the browser's file picker, which a test cannot open. */
+    function pickingFile(file: File) {
+      return vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (
+        this: HTMLInputElement,
+      ) {
+        Object.defineProperty(this, 'files', {
+          value: [
+            file,
+          ],
+        });
+        this.dispatchEvent(new Event('change'));
+      });
+    }
+    /** Captures the name a download is saved under. */
+    function downloads() {
+      const names: string[] = [];
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        names.push(this.download);
+      });
+      return names;
+    }
+
+    it('downloads a save state under the game and slot name, and loads one from a file', async () => {
+      const names = downloads();
+      const { emit } = await startShellSession();
+      emit('menu-requested');
+      reportSaves([
+        {
+          slot: '1',
+          savedAt: 1,
+        },
+      ]);
+      fireEvent.click(menuItem('Saves'));
+      fireEvent.click(slotRow(/^Slot 1/));
+      savesSucceed({
+        file: new Blob([
+          'state',
+        ]),
+      });
+      await act(async () => {
+        fireEvent.click(slotAction('Download'));
+      });
+      expect(bridgeHarness.requestSaves).toHaveBeenLastCalledWith({
+        action: 'export-state',
+        slot: '1',
+      });
+      expect(names).toEqual([
+        'Super Metroid - Slot 1.state',
+      ]);
+      expect(bridgeHarness.control).not.toHaveBeenCalledWith('resume');
+
+      const file = new File(
+        [
+          'state',
+        ],
+        'elsewhere.state',
+      );
+      pickingFile(file);
+      await act(async () => {
+        fireEvent.click(slotAction('Load from file'));
+      });
+      expect(bridgeHarness.requestSaves).toHaveBeenLastCalledWith({
+        action: 'import-state',
+        file,
+      });
+      expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
+    });
+
+    it('says so when a file is not a save state for this game', async () => {
+      bridgeHarness.requestSaves.mockResolvedValue({
+        ok: false,
+      });
+      const { emit } = await startShellSession();
+      emit('menu-requested');
+      reportSaves([]);
+      fireEvent.click(menuItem('Saves'));
+      pickingFile(
+        new File(
+          [
+            'not a state',
+          ],
+          'notes.txt',
+        ),
+      );
+      await act(async () => {
+        fireEvent.click(slotAction('Load from file'));
+      });
+      expect(
+        within(savesPane()).getByText("That file isn't a save state for this game."),
+      ).toBeInTheDocument();
+      expect(bridgeHarness.control).not.toHaveBeenCalledWith('resume');
+      expect(slotAction('Load from file')).toHaveFocus();
+    });
+
+    it('keeps the game save apart: downloads it, and asks before replacing it from a file', async () => {
+      const names = downloads();
+      const { emit } = await startShellSession();
+      emit('menu-requested');
+      reportSaves([]);
+      fireEvent.click(menuItem('Saves'));
+      expect(within(savesPane()).getByText(/hasn't saved yet/)).toBeInTheDocument();
+      expect(
+        within(savesPane()).queryByRole('button', {
+          name: 'Download',
+        }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(savesPane()).queryByRole('button', {
+          name: 'Restore previous',
+        }),
+      ).not.toBeInTheDocument();
+
+      reportSaves([], {
+        exists: true,
+        backupSavedAt: null,
+      });
+      savesSucceed({
+        file: new Blob([
+          'save',
+        ]),
+        fileName: 'romd-v2-abc.srm',
+      });
+      await act(async () => {
+        fireEvent.click(slotAction('Download'));
+      });
+      expect(bridgeHarness.requestSaves).toHaveBeenLastCalledWith({
+        action: 'export-game-save',
+      });
+      expect(names).toEqual([
+        'Super Metroid.srm',
+      ]);
+
+      const file = new File(
+        [
+          'save',
+        ],
+        'card.srm',
+      );
+      pickingFile(file);
+      bridgeHarness.requestSaves.mockClear();
+      fireEvent.click(slotAction('Insert save file'));
+      expect(within(savesPane()).getByText(/Replace the game save with card\.srm\?/)).toBeVisible();
+      expect(slotAction('Replace and restart')).toHaveFocus();
+      expect(bridgeHarness.requestSaves).not.toHaveBeenCalled();
+
+      fireEvent.click(slotAction('Cancel'));
+      expect(slotAction('Insert save file')).toHaveFocus();
+      expect(bridgeHarness.requestSaves).not.toHaveBeenCalled();
+
+      fireEvent.click(slotAction('Insert save file'));
+      await act(async () => {
+        fireEvent.click(slotAction('Replace and restart'));
+      });
+      expect(bridgeHarness.requestSaves).toHaveBeenLastCalledWith({
+        action: 'insert-game-save',
+        file,
+      });
+      expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
+    });
+
+    it('offers to put the previous game save back once there is one', async () => {
+      savesSucceed();
+      const { emit } = await startShellSession();
+      emit('menu-requested');
+      reportSaves([], {
+        exists: true,
+        backupSavedAt: Date.UTC(2026, 11, 9, 12),
+      });
+      fireEvent.click(menuItem('Saves'));
+      fireEvent.click(slotAction('Restore previous'));
+      expect(within(savesPane()).getByText(/Put back the game save from .*2026/)).toBeVisible();
+      await act(async () => {
+        fireEvent.click(slotAction('Replace and restart'));
+      });
+      expect(bridgeHarness.requestSaves).toHaveBeenLastCalledWith({
+        action: 'restore-game-save',
+      });
+      expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
+    });
+
+    it('quick saves and quick loads from a controller shortcut while the game runs', async () => {
+      savesSucceed();
+      const { emit } = await startShellSession();
+      // Without save states the shortcut does nothing.
+      emit('quick-save-requested');
+      expect(bridgeHarness.requestSaves).not.toHaveBeenCalled();
+
+      reportSaves([]);
+      emit('quick-load-requested');
+      expect(screen.getByText('No quick save yet')).toBeInTheDocument();
+      expect(bridgeHarness.requestSaves).not.toHaveBeenCalled();
+
+      await act(async () => {
+        emit('quick-save-requested');
+      });
+      expect(bridgeHarness.requestSaves).toHaveBeenLastCalledWith({
+        action: 'save-state',
+        slot: 'quick',
+      });
+      expect(screen.getByText('Quick saved')).toBeInTheDocument();
+
+      reportSaves([
+        {
+          slot: 'quick',
+          savedAt: 1,
+        },
+      ]);
+      await act(async () => {
+        emit('quick-load-requested');
+      });
+      expect(bridgeHarness.requestSaves).toHaveBeenLastCalledWith({
+        action: 'load-state',
+        slot: 'quick',
+      });
+      expect(screen.getByText('Quick save loaded')).toBeInTheDocument();
+      expect(bridgeHarness.control).not.toHaveBeenCalled();
+
+      // Not while the menu is open: the menu has its own Saves pane.
+      bridgeHarness.requestSaves.mockClear();
+      emit('menu-requested');
+      emit('quick-save-requested');
+      expect(bridgeHarness.requestSaves).not.toHaveBeenCalled();
+    });
+
+    it('shows the controller shortcuts while the player holds its shortcut layer open', async () => {
+      const { emit } = await startShellSession();
+      const strip = () =>
+        screen.queryByRole('list', {
+          name: 'Controller shortcuts',
+        });
+      expect(strip()).not.toBeInTheDocument();
+
+      // Without save states only the menu shortcut is on.
+      emit('shortcuts-shown');
+      const bindings = () =>
+        within(strip() as HTMLElement)
+          .getAllByRole('listitem')
+          .map((item) => item.getAttribute('aria-label'));
+      expect(bindings()).toEqual([
+        'Top button: Menu',
+      ]);
+
+      reportSaves([]);
+      expect(bindings()).toEqual([
+        'Top button: Menu',
+        'Right shoulder: Quick save',
+        'Left shoulder: Quick load',
+      ]);
+
+      // The binding that was just used lights up.
+      savesSucceed();
+      await act(async () => {
+        emit('quick-save-requested');
+      });
+      expect(
+        within(strip() as HTMLElement)
+          .getAllByRole('listitem')
+          .map((item) => item.hasAttribute('data-fired')),
+      ).toEqual([
+        false,
+        true,
+        false,
+      ]);
+
+      emit('shortcuts-hidden');
+      expect(strip()).not.toBeInTheDocument();
+
+      // The menu takes the layer's place.
+      emit('shortcuts-shown');
+      emit('menu-requested');
+      expect(strip()).not.toBeInTheDocument();
+      emit('menu-requested');
+      expect(strip()).not.toBeInTheDocument();
     });
 
     it('says so when the browser refuses full screen', async () => {

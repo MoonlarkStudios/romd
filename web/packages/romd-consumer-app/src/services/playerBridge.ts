@@ -1,9 +1,13 @@
 import { getConsumerPlaybackConfig } from '@romd/consumer-api-client';
 import {
+  PLAYER_PROTOCOL_LIMITS,
   PLAYER_PROTOCOL_VERSION,
   type PlayerControlAction,
   type PlayerEventMessage,
   type PlayerHelloMessage,
+  type PlayerSavesMessage,
+  type PlayerSavesRequestMessage,
+  type PlayerSavesResultMessage,
   type PlayerShellMode,
   type PlayerSoundMessage,
   parsePlayerToParentMessage,
@@ -48,6 +52,15 @@ export interface PlayerBridgeLoad {
   recoverOlderSaves?: boolean;
 }
 
+/** One change to the saves: an action with the slot or file it needs. */
+export type PlayerSavesRequest = PlayerSavesRequestMessage extends infer Request
+  ? Request extends unknown
+    ? Omit<Request, 'type' | 'id'>
+    : never
+  : never;
+/** Whether it worked, with the file when the request was an export. */
+export type PlayerSavesResult = Omit<PlayerSavesResultMessage, 'type' | 'id'>;
+
 export interface PlayerBridge {
   control: (action: PlayerControlAction) => void;
   /** Tells the player who owns input and whether to hide its cursor. A no-op
@@ -56,6 +69,9 @@ export interface PlayerBridge {
   /** Sets the game's volume (0 to 1) and mute. A no-op until the player has
    * reported its sound. */
   setSound: (volume: number, muted: boolean) => void;
+  /** Changes the saves and settles with the outcome. It fails until the
+   * player has reported its saves, and for a file the player would refuse. */
+  requestSaves: (request: PlayerSavesRequest) => Promise<PlayerSavesResult>;
   ready: Promise<PlayerHelloMessage>;
   shutdown: () => Promise<void>;
   dispose: () => void;
@@ -160,7 +176,7 @@ export function createPlayerBridge(
   frame: HTMLIFrameElement,
   capability: PlayerCapability,
   load: PlayerBridgeLoad,
-  onEvent: (event: PlayerEventMessage | PlayerSoundMessage) => void,
+  onEvent: (event: PlayerEventMessage | PlayerSoundMessage | PlayerSavesMessage) => void,
 ): PlayerBridge {
   if (new URL(capability.playerOrigin).origin === window.location.origin) {
     throw new PlayerBridgeError(
@@ -180,6 +196,17 @@ export function createPlayerBridge(
   let shellNegotiated = false;
   let soundReady = false;
   let soundNegotiated = false;
+  let savesReady = false;
+  let savesNegotiated = false;
+  let savesRequests = 0;
+  const savesPending = new Map<number, (result: PlayerSavesResult) => void>();
+  const failSavesRequests = () => {
+    for (const settle of savesPending.values())
+      settle({
+        ok: false,
+      });
+    savesPending.clear();
+  };
   let shutdownResolve: (() => void) | null = null;
   let shutdownReject: ((error: Error) => void) | null = null;
   let frameTimer: ReturnType<typeof setTimeout> | null = null;
@@ -275,6 +302,12 @@ export function createPlayerBridge(
         port?.postMessage({
           type: 'enable-sound',
         });
+      // Save states are managed from ROMD's menu, so they follow the shell too.
+      savesNegotiated = shellNegotiated && message.features?.includes('session-saves') === true;
+      if (savesNegotiated)
+        port?.postMessage({
+          type: 'enable-saves',
+        });
       const { blob, sha256, relativePath } = load.verifiedFile;
       port?.postMessage({
         type: 'load',
@@ -307,6 +340,21 @@ export function createPlayerBridge(
       return;
     }
 
+    if (message.type === 'saves') {
+      if (savesNegotiated && !exited) {
+        savesReady = true;
+        onEvent(message);
+      }
+      return;
+    }
+
+    if (message.type === 'saves-result') {
+      const { type: _type, id, ...result } = message;
+      savesPending.get(id)?.(result);
+      savesPending.delete(id);
+      return;
+    }
+
     if (message.event === 'save-recovery-required') clearTimer(emulatorTimer);
     if (message.event === 'save-recovery-complete') {
       clearTimer(emulatorTimer);
@@ -326,6 +374,10 @@ export function createPlayerBridge(
     if (message.event === 'shell-ready') shellReady = shellNegotiated;
     if (message.event === 'shell-unavailable' || message.event === 'exit') shellReady = false;
     if (message.event === 'exit') soundReady = false;
+    if (message.event === 'exit') {
+      savesReady = false;
+      failSavesRequests();
+    }
     if (message.event === 'exit') {
       exited = true;
       shutdownResolve?.();
@@ -401,6 +453,7 @@ export function createPlayerBridge(
     clearTimer(shutdownTimer);
     port?.close();
     port = null;
+    failSavesRequests();
   }
 
   const shutdown = async () => {
@@ -469,6 +522,22 @@ export function createPlayerBridge(
         muted,
       });
   };
+  const requestSaves = (request: PlayerSavesRequest) => {
+    const fileRefused =
+      'file' in request &&
+      (request.file.size === 0 || request.file.size > PLAYER_PROTOCOL_LIMITS.saveFileBytes);
+    if (disposed || exited || !savesReady || !port || fileRefused)
+      return Promise.resolve({
+        ok: false,
+      });
+    const id = savesRequests++;
+    port.postMessage({
+      type: 'saves-request',
+      id,
+      ...request,
+    });
+    return new Promise<PlayerSavesResult>((resolve) => savesPending.set(id, resolve));
+  };
   return {
     ready,
     shutdown,
@@ -476,6 +545,7 @@ export function createPlayerBridge(
     control,
     setShell,
     setSound,
+    requestSaves,
   };
 }
 

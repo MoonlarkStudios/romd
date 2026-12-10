@@ -160,6 +160,42 @@ export async function inspectOlderSaves(
   return result;
 }
 
+/** The single state EmulatorJS's own toolbar stored for this save identity,
+ * read without changing it. */
+export async function readNativeState(
+  factory: IDBFactory,
+  saveId: string,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  const value = await nativeState(factory, saveId, (store, key) => store.get(key));
+  return value === undefined ? null : saveBytes(value);
+}
+
+export async function hasNativeState(factory: IDBFactory, saveId: string): Promise<boolean> {
+  return (await nativeState(factory, saveId, (store, key) => store.getKey(key))) !== undefined;
+}
+
+async function nativeState<T>(
+  factory: IDBFactory,
+  saveId: string,
+  request: (store: IDBObjectStore, key: string) => IDBRequest<T>,
+): Promise<T | undefined> {
+  const db = await openExisting(factory, stateDatabase);
+  if (!db) return undefined;
+  try {
+    if (!db.objectStoreNames.contains(stateStore)) return undefined;
+    const transaction = db.transaction(stateStore, 'readonly');
+    const completed = transactionComplete(transaction);
+    const pending = request(
+      transaction.objectStore(stateStore),
+      `${browserSaveName(saveId)}.state`,
+    );
+    await completed;
+    return pending.result;
+  } finally {
+    db.close();
+  }
+}
+
 /** Copy only on an explicit choice. add(), rather than put(), prevents lost updates. */
 export async function copyOlderSaves(factory: IDBFactory, recovery: SaveRecovery): Promise<void> {
   if (recovery.hasCurrentSaves)

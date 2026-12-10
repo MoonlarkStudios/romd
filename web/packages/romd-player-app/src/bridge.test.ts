@@ -1,6 +1,18 @@
+import { IDBFactory } from 'fake-indexeddb';
 import { PlayerBridge } from './bridge';
 import type { PlayerRuntimeConfig } from './config';
+import { FRAME_CAPTURE_TIMEOUT_MS } from './saves';
 import { SAVE_FLUSH_GRACE_MS } from './shutdown';
+
+// jsdom's Blob cannot be read as bytes; browsers' can.
+Blob.prototype.arrayBuffer ??= function arrayBuffer(this: Blob) {
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(this);
+  });
+};
 
 class StubMessagePort {
   readonly messages: unknown[] = [];
@@ -119,6 +131,7 @@ describe('PlayerBridge', () => {
           'session-controls',
           'session-shell',
           'session-sound',
+          'session-saves',
         ],
         protocol: 2,
         emulatorJs: {
@@ -567,6 +580,530 @@ describe('PlayerBridge', () => {
       }),
     );
     unasked.bridge.dispose();
+  });
+
+  function savesEmulator() {
+    const savePath = '/data/saves/Snes9x/game.srm';
+    const files = new Map<string, Uint8Array>();
+    const folders = new Set<string>();
+    let deliver: (png: Uint8Array) => void = () => undefined;
+    const emulator = Object.assign(shellEmulator(), {
+      gameManager: {
+        supportsStates: () => true,
+        getState: vi.fn(
+          () =>
+            new Uint8Array([
+              4,
+              8,
+              15,
+            ]),
+        ),
+        loadState: vi.fn(),
+        screenshot: vi.fn(
+          () =>
+            new Promise<Uint8Array>((resolve) => {
+              deliver = resolve;
+            }),
+        ),
+        getSaveFile: vi.fn((): Uint8Array | null => files.get(savePath) ?? null),
+        getSaveFilePath: () => savePath,
+        loadSaveFiles: vi.fn(),
+        restart: vi.fn(),
+        FS: {
+          analyzePath: (path: string) => ({
+            exists: files.has(path) || folders.has(path),
+          }),
+          mkdir: (path: string) => {
+            folders.add(path);
+          },
+          unlink: (path: string) => {
+            files.delete(path);
+          },
+          writeFile: (path: string, data: Uint8Array) => {
+            files.set(path, data);
+          },
+        },
+      },
+    });
+    return {
+      emulator,
+      files,
+      savePath,
+      deliverFrame: () =>
+        deliver(
+          new Uint8Array([
+            137,
+            80,
+          ]),
+        ),
+    };
+  }
+
+  function startWithSaves(port: StubMessagePort) {
+    Object.defineProperty(window, 'indexedDB', {
+      configurable: true,
+      value: new IDBFactory(),
+    });
+    for (const type of [
+      'enable-controls',
+      'enable-shell',
+      'enable-saves',
+    ])
+      port.receive({
+        type,
+      });
+    port.receive(validLoad());
+    const runtime = savesEmulator();
+    window.EJS_emulator = runtime.emulator;
+    window.EJS_ready?.();
+    window.EJS_onGameStart?.();
+    return runtime;
+  }
+
+  const savesReports = (port: StubMessagePort) =>
+    port.messages.filter(
+      (
+        message,
+      ): message is {
+        type: 'saves';
+        states: Array<{
+          slot: string;
+          savedAt: number | null;
+          thumbnail?: Blob;
+        }>;
+        gameSave: {
+          exists: boolean;
+          backupSavedAt: number | null;
+        };
+      } =>
+        (
+          message as {
+            type?: string;
+          }
+        ).type === 'saves',
+    );
+
+  it('reports no states at first, then saves, loads and deletes a slot on request', async () => {
+    const { bridge, port } = initializedBridge();
+    const { emulator, deliverFrame } = startWithSaves(port);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(savesReports(port)).toEqual([
+      {
+        type: 'saves',
+        states: [],
+        gameSave: {
+          exists: false,
+          backupSavedAt: null,
+        },
+      },
+    ]);
+
+    port.receive({
+      type: 'control',
+      action: 'pause',
+    });
+    deliverFrame();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(emulator.paused).toBe(true);
+
+    port.receive({
+      type: 'saves-request',
+      id: 1,
+      action: 'save-state',
+      slot: 'quick',
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(port.messages).toContainEqual({
+      type: 'saves-result',
+      id: 1,
+      ok: true,
+    });
+    const saved = savesReports(port).at(-1)?.states;
+    expect(saved).toHaveLength(1);
+    expect(saved?.[0]).toMatchObject({
+      slot: 'quick',
+      savedAt: expect.any(Number),
+    });
+    expect(saved?.[0].thumbnail?.size).toBe(2);
+
+    port.receive({
+      type: 'saves-request',
+      id: 2,
+      action: 'load-state',
+      slot: 'quick',
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect([
+      ...(emulator.gameManager.loadState.mock.calls[0][0] as Uint8Array),
+    ]).toEqual([
+      4,
+      8,
+      15,
+    ]);
+
+    port.receive({
+      type: 'saves-request',
+      id: 3,
+      action: 'delete-state',
+      slot: 'quick',
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(savesReports(port).at(-1)?.states).toEqual([]);
+    bridge.dispose();
+  });
+
+  const resultFor = (port: StubMessagePort, id: number) =>
+    port.messages.find(
+      (message) =>
+        (
+          message as {
+            type?: string;
+          }
+        ).type === 'saves-result' &&
+        (
+          message as {
+            id?: number;
+          }
+        ).id === id,
+    ) as
+      | {
+          ok: boolean;
+          file?: Blob;
+          fileName?: string;
+        }
+      | undefined;
+  // jsdom reads a Blob on a timer, which these tests fake.
+  const bytesOf = async (blob: Blob | undefined) => {
+    const read = blob?.arrayBuffer() ?? Promise.resolve(new ArrayBuffer(0));
+    await vi.advanceTimersByTimeAsync(50);
+    return [
+      ...new Uint8Array(await read),
+    ];
+  };
+
+  it('exports a slot, and loads a state file only when it is the size this game makes', async () => {
+    const { bridge, port } = initializedBridge();
+    const { emulator } = startWithSaves(port);
+    port.receive({
+      type: 'saves-request',
+      id: 1,
+      action: 'save-state',
+      slot: '1',
+    });
+    port.receive({
+      type: 'saves-request',
+      id: 2,
+      action: 'export-state',
+      slot: '1',
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await bytesOf(resultFor(port, 2)?.file)).toEqual([
+      4,
+      8,
+      15,
+    ]);
+
+    port.receive({
+      type: 'saves-request',
+      id: 3,
+      action: 'import-state',
+      file: new Blob([
+        new Uint8Array([
+          1,
+          2,
+        ]),
+      ]),
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(resultFor(port, 3)?.ok).toBe(false);
+    expect(emulator.gameManager.loadState).not.toHaveBeenCalled();
+
+    port.receive({
+      type: 'saves-request',
+      id: 4,
+      action: 'import-state',
+      file: new Blob([
+        new Uint8Array([
+          7,
+          7,
+          7,
+        ]),
+      ]),
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(resultFor(port, 4)?.ok).toBe(true);
+    expect([
+      ...(emulator.gameManager.loadState.mock.calls[0][0] as Uint8Array),
+    ]).toEqual([
+      7,
+      7,
+      7,
+    ]);
+    bridge.dispose();
+  });
+
+  it('exports the game save, replaces it from a file and can put the earlier one back', async () => {
+    const { bridge, port } = initializedBridge();
+    const { emulator, files, savePath } = startWithSaves(port);
+    files.set(
+      savePath,
+      new Uint8Array([
+        1,
+      ]),
+    );
+    port.receive({
+      type: 'saves-request',
+      id: 1,
+      action: 'export-game-save',
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(resultFor(port, 1)?.fileName).toBe('game.srm');
+    expect(await bytesOf(resultFor(port, 1)?.file)).toEqual([
+      1,
+    ]);
+    expect(savesReports(port).at(-1)?.gameSave).toEqual({
+      exists: true,
+      backupSavedAt: null,
+    });
+
+    port.receive({
+      type: 'saves-request',
+      id: 2,
+      action: 'insert-game-save',
+      file: new Blob([
+        new Uint8Array([
+          2,
+        ]),
+      ]),
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(resultFor(port, 2)?.ok).toBe(true);
+    expect([
+      ...(files.get(savePath) ?? []),
+    ]).toEqual([
+      2,
+    ]);
+    expect(emulator.gameManager.restart).toHaveBeenCalledTimes(1);
+    expect(savesReports(port).at(-1)?.gameSave.backupSavedAt).toEqual(expect.any(Number));
+
+    port.receive({
+      type: 'saves-request',
+      id: 3,
+      action: 'restore-game-save',
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(resultFor(port, 3)?.ok).toBe(true);
+    expect([
+      ...(files.get(savePath) ?? []),
+    ]).toEqual([
+      1,
+    ]);
+    expect(emulator.gameManager.restart).toHaveBeenCalledTimes(2);
+    bridge.dispose();
+  });
+
+  it('keeps the game save before a state load rewinds it, and has nothing to restore before that', async () => {
+    const { bridge, port } = initializedBridge();
+    const { files, savePath } = startWithSaves(port);
+    port.receive({
+      type: 'saves-request',
+      id: 1,
+      action: 'restore-game-save',
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(resultFor(port, 1)?.ok).toBe(false);
+
+    files.set(
+      savePath,
+      new Uint8Array([
+        1,
+      ]),
+    );
+    port.receive({
+      type: 'saves-request',
+      id: 2,
+      action: 'save-state',
+      slot: 'quick',
+    });
+    port.receive({
+      type: 'saves-request',
+      id: 3,
+      action: 'load-state',
+      slot: 'quick',
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(savesReports(port).at(-1)?.gameSave.backupSavedAt).toEqual(expect.any(Number));
+    bridge.dispose();
+  });
+
+  it('refuses to load an empty slot or to overwrite the earlier state', async () => {
+    const { bridge, port } = initializedBridge();
+    const { emulator } = startWithSaves(port);
+    port.receive({
+      type: 'saves-request',
+      id: 1,
+      action: 'load-state',
+      slot: '3',
+    });
+    port.receive({
+      type: 'saves-request',
+      id: 2,
+      action: 'save-state',
+      slot: 'earlier',
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(port.messages).toContainEqual({
+      type: 'saves-result',
+      id: 1,
+      ok: false,
+    });
+    expect(port.messages).toContainEqual({
+      type: 'saves-result',
+      id: 2,
+      ok: false,
+    });
+    expect(emulator.gameManager.loadState).not.toHaveBeenCalled();
+    bridge.dispose();
+  });
+
+  it('pauses without a thumbnail when the frame is late, and not at all once resumed', async () => {
+    const { bridge, port } = initializedBridge();
+    const { emulator } = startWithSaves(port);
+    port.receive({
+      type: 'control',
+      action: 'pause',
+    });
+    expect(emulator.paused).toBe(false);
+    await vi.advanceTimersByTimeAsync(FRAME_CAPTURE_TIMEOUT_MS);
+    expect(emulator.paused).toBe(true);
+
+    emulator.play();
+    emulator.gameManager.screenshot.mockResolvedValueOnce(new Uint8Array());
+    port.receive({
+      type: 'control',
+      action: 'pause',
+    });
+    port.receive({
+      type: 'control',
+      action: 'resume',
+    });
+    await vi.advanceTimersByTimeAsync(FRAME_CAPTURE_TIMEOUT_MS);
+    expect(emulator.paused).toBe(false);
+    bridge.dispose();
+  });
+
+  it('captures a running game at the moment of the save, before its thumbnail', async () => {
+    const { bridge, port } = initializedBridge();
+    const { emulator } = startWithSaves(port);
+    await vi.advanceTimersByTimeAsync(500);
+
+    port.receive({
+      type: 'saves-request',
+      id: 1,
+      action: 'save-state',
+      slot: 'quick',
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(emulator.gameManager.getState).toHaveBeenCalledTimes(1);
+    expect(port.messages).not.toContainEqual(
+      expect.objectContaining({
+        type: 'saves-result',
+      }),
+    );
+
+    await vi.advanceTimersByTimeAsync(FRAME_CAPTURE_TIMEOUT_MS + 500);
+    expect(port.messages).toContainEqual({
+      type: 'saves-result',
+      id: 1,
+      ok: true,
+    });
+    bridge.dispose();
+  });
+
+  it('turns the quick save shortcuts on only once the portal has the saves', async () => {
+    const buttons = Array.from(
+      {
+        length: 17,
+      },
+      () => ({
+        pressed: false,
+      }),
+    );
+    Object.defineProperty(navigator, 'getGamepads', {
+      configurable: true,
+      value: () => [
+        {
+          mapping: 'standard',
+          buttons,
+        },
+      ],
+    });
+    try {
+      const { bridge, port } = initializedBridge();
+      const { emulator } = startWithSaves(port);
+      const press = (type: 'buttondown' | 'buttonup', index: number) => {
+        buttons[index].pressed = type === 'buttondown';
+        (emulator.gamepad.listeners[type] as (event: object) => void)({
+          gamepadIndex: 0,
+          index,
+          type,
+        });
+      };
+      const quickSave = {
+        type: 'event',
+        event: 'quick-save-requested',
+      };
+      press('buttondown', 8);
+      press('buttondown', 5);
+      press('buttonup', 5);
+      expect(port.messages).not.toContainEqual(quickSave);
+
+      await vi.advanceTimersByTimeAsync(500);
+      press('buttondown', 5);
+      const sent = port.messages.map((message) => JSON.stringify(message));
+      expect(sent.indexOf(JSON.stringify(quickSave))).toBeGreaterThan(
+        sent.findIndex((message) => message.includes('"type":"saves"')),
+      );
+      bridge.dispose();
+    } finally {
+      Reflect.deleteProperty(navigator, 'getGamepads');
+    }
+  });
+
+  it('keeps save states from a portal that never asks', async () => {
+    const { bridge, port } = initializedBridge();
+    for (const type of [
+      'enable-controls',
+      'enable-shell',
+    ])
+      port.receive({
+        type,
+      });
+    port.receive(validLoad());
+    const { emulator } = savesEmulator();
+    window.EJS_emulator = emulator;
+    window.EJS_ready?.();
+    window.EJS_onGameStart?.();
+    port.receive({
+      type: 'control',
+      action: 'pause',
+    });
+    expect(emulator.paused).toBe(true);
+    port.receive({
+      type: 'saves-request',
+      id: 1,
+      action: 'save-state',
+      slot: 'quick',
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(emulator.gameManager.getState).not.toHaveBeenCalled();
+    expect(savesReports(port)).toEqual([]);
+    expect(port.messages).toContainEqual({
+      type: 'saves-result',
+      id: 1,
+      ok: false,
+    });
+    bridge.dispose();
   });
 
   it('resolves a local dataPath against the player origin', async () => {
