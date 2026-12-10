@@ -75,6 +75,7 @@ def required_scopes(event, paths):
 # Only reviewed application source can take the short route. Build inputs and unknown
 # files keep the existing qualification, including both paths of a rename.
 WEB_SOURCE = re.compile(r'web/packages/romd-(admin-app|consumer-app|consumer-ui|player-app|player-protocol)/(src|tests)/.+\.(?:ts|tsx|css)$')
+WEB_PUBLICATION = re.compile(r'web/packages/romd-(?:admin-app|consumer-app|player-app)/(?:index\.html|vite\.config\.ts|tsconfig\.json|public/.+)')
 WEB_DOC = re.compile(r'docs/(?:features|architecture)/[^/]+\.md$')
 HOST_INPUTS = {'web/packages/romd-admin-app/src/routes.tsx'}
 SYSTEM_JOBS = ('agent-infrastructure', 'native-artifact', 'backend', 'infrastructure',
@@ -89,28 +90,31 @@ def job_condition(job):
 
 def plan(event, paths):
     required = required_scopes(event, paths)
-    source_only = (event == 'pull_request' and not required and paths
-                   and any(WEB_SOURCE.fullmatch(path) for path in paths)
-                   and all((WEB_SOURCE.fullmatch(path) or WEB_DOC.fullmatch(path))
-                           and path not in HOST_INPUTS for path in paths))
+    publication = any(WEB_PUBLICATION.fullmatch(path) for path in paths)
+    web_only = (event == 'pull_request' and not required
+                and (publication or any(WEB_SOURCE.fullmatch(path) for path in paths))
+                and all((WEB_SOURCE.fullmatch(path) or WEB_PUBLICATION.fullmatch(path) or WEB_DOC.fullmatch(path))
+                        and path not in HOST_INPUTS for path in paths))
     drills = [scope for scope in ('packaged', 'chd') if scope in required]
     jobs = {job: True for job in ALWAYS_JOBS}
-    jobs.update({job: not source_only for job in SYSTEM_JOBS})
+    jobs.update({job: not web_only for job in SYSTEM_JOBS})
+    jobs['production-compose'] = publication or not web_only
     jobs.update(console='console' in required, native='native' in required)
     jobs['production-drills'] = bool(drills)
-    return {'jobs': jobs, 'drills': drills}
+    return {'jobs': jobs, 'drills': drills, 'contracts': not web_only, 'publication': jobs['production-compose']}
 
 
 def verify_gate(needs, event):
     selection = json.loads(needs['source-checks']['outputs']['plan'])
     jobs, drills = selection['jobs'], selection['drills']
     if (set(jobs) != set(needs) or set(jobs) != set(ALWAYS_JOBS + SCOPED_JOBS)
-            or any(type(value) is not bool for value in jobs.values())
+            or any(type(value) is not bool for value in (*jobs.values(), selection['contracts'], selection['publication']))
+            or selection['publication'] != jobs['production-compose']
             or not all(jobs[job] for job in ALWAYS_JOBS)
             or drills not in ([], ['packaged'], ['chd'], ['packaged', 'chd'])
             or jobs['production-drills'] != bool(drills)
             or (drills and not jobs['production-compose'])
-            or (event != 'pull_request' and (not all(jobs.values()) or len(drills) != 2))):
+            or (event != 'pull_request' and (not all(jobs.values()) or len(drills) != 2 or not selection['contracts']))):
         raise ValueError('Invalid CI job selection')
     errors = []
     for job, selected in jobs.items():
