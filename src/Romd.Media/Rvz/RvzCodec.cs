@@ -1,7 +1,8 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
 using SharpCompress.Compressors.BZip2;
 using SharpCompress.Compressors.LZMA;
-using System.IO.Compression;
 
 namespace Romd.Media.Rvz;
 
@@ -12,6 +13,9 @@ namespace Romd.Media.Rvz;
 internal abstract class RvzCodec
 {
     public const uint None = 0, Purge = 1, Bzip2 = 2, Lzma = 3, Lzma2 = 4, Zstd = 5;
+    // The framework codec ships a native implementation for each runtime and platform.
+    internal static string ZstandardBuild { get; } =
+        $"zstandard/mvid:{typeof(ZstandardDecoder).Module.ModuleVersionId};runtime:{Environment.Version}/{RuntimeInformation.RuntimeIdentifier}";
     private const int MinDictionaryBytes = 1 << 12;
 
     public static RvzCodec? Create(uint method, ReadOnlySpan<byte> properties) => method switch

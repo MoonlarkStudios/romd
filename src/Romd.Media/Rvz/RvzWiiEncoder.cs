@@ -22,7 +22,7 @@ public sealed class RvzWiiEncoder
 
     private const int HeadBytes = 0x48, DiscBytes = 0xDC, HeaderBytes = HeadBytes + DiscBytes;
     public static string EncoderBuild { get; } = "romd-media-encoder/wii;mvid:" + typeof(RvzWiiEncoder).Module.ModuleVersionId +
-        ";zstandard/mvid:" + typeof(System.IO.Compression.ZstandardEncoder).Module.ModuleVersionId;
+        ";" + RvzCodec.ZstandardBuild;
 
     public async Task<RvzEncodeResult> EncodeAsync(IRandomAccessContent source, Stream destination,
         RvzEncodeOptions options, CancellationToken ct = default)

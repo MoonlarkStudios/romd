@@ -16,7 +16,7 @@ public sealed class RvzEncoder
     private const int HeadBytes = 0x48, DiscBytes = 0xDC, HeaderBytes = HeadBytes + DiscBytes;
     private const uint Version = 0x01000000;
     public static string EncoderBuild { get; } = "romd-media-encoder/mvid:" + typeof(RvzEncoder).Module.ModuleVersionId +
-        ";zstandard/mvid:" + typeof(System.IO.Compression.ZstandardEncoder).Module.ModuleVersionId;
+        ";" + RvzCodec.ZstandardBuild;
 
     /// <summary>Requires an empty, seekable output; clears it on failure or cancellation.</summary>
     public async Task<RvzEncodeResult> EncodeGameCubeAsync(IRandomAccessContent source, Stream destination,
