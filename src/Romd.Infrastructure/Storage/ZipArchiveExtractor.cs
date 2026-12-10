@@ -175,7 +175,15 @@ public sealed class ZipArchiveExtractor : IArchiveExtractor
                 long remaining = entry.Length - written;
                 // Probe one byte beyond the declared length, rejecting excess before writing it.
                 int request = remaining < 64 * 1024 ? (int)remaining + 1 : 64 * 1024;
-                int count = await input.ReadAsync(buffer.AsMemory(0, request), ct);
+                int count;
+                try
+                {
+                    count = await input.ReadAsync(buffer.AsMemory(0, request), ct);
+                }
+                catch (InvalidDataException error)
+                {
+                    throw new InvalidDataException("Corrupt ZIP entry.", error);
+                }
                 if (count == 0)
                     break;
                 if (count > remaining)

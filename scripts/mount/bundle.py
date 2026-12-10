@@ -134,7 +134,7 @@ backend prerequisites, authentication, mount lifecycle and remaining limitations
 `python3 source/scripts/mount/bundle.py --verify .`. This detects changes relative
 to the manifest; it is not an authenticated signature. Source is under source/;
 ROMD's license is LICENSE; bundled runtime and rclone notices are under notices/.
-Rebuild with .NET 10 and Python 3.11+ using the included bundle script.
+Rebuild with .NET 11 and Python 3.11+ using the included bundle script.
 ''')
         files = {p.relative_to(package).as_posix(): {'sha256': digest(p), 'executable': bool(p.stat().st_mode & 0o111)}
                  for p in sorted(package.rglob('*')) if p.is_file()}

@@ -1,6 +1,6 @@
 # AGENTS.md - ROMD
 
-ROM management platform: .NET 10, React 19 + Mantine 9, Flutter console,
+ROM management platform: .NET 11, React 19 + Mantine 9, Flutter console,
 PostgreSQL 18, Hangfire, and IGDB enrichment. Admin, consumer, and worker hosts
 have separate contracts.
 

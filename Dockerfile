@@ -50,15 +50,15 @@ RUN case "$TARGETARCH" in amd64) rid=linux-x64 ;; arm64) rid=linux-arm64 ;; *) e
     && echo "$rid" > /opt/native-rid
 RUN case "$TARGETARCH" in \
       amd64) sdk=x64; cmake=x86_64; \
-        sdk_sha512=04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5; \
+        sdk_sha512=295c0ef8402bc44557afca3ec502aae5cff0fd3b0311e3aa617b15b04d5346bec039012c109fc27f116ab4db2b96f3af0846d72b38dfc5fd7d1aa2c0fc2d6c06; \
         cmake_sha256=0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c ;; \
       arm64) sdk=arm64; cmake=aarch64; \
-        sdk_sha512=edd11c67120c01ca567547f5eaf018fbff6dad7f3bf09b2528b81f4e52c99aec931be3a486552578b988937ef3fabf7a097e9d9fdc91473c79503ae3cee8d7bb; \
+        sdk_sha512=cb8d2352cd729ecfdbf77df0f4fcd35304913bf4a6ad446c07a83b88190a51ec95a643372deca51e5d5ae24a7e539f347daefb7f8b3a20daf7c84d7d6847de7e; \
         cmake_sha256=83f8fd91d2038a56556e1400390fcfe42f79602940c494f6c6f1cdae7f9e7f40 ;; \
       *) exit 1 ;; \
     esac \
     && curl --fail --location --proto '=https' --proto-redir '=https' --max-time 600 --output /tmp/sdk.tar.gz \
-      "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-$sdk.tar.gz" \
+      "https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-linux-$sdk.tar.gz" \
     && echo "$sdk_sha512  /tmp/sdk.tar.gz" | sha512sum -c - \
     && curl --fail --location --proto '=https' --proto-redir '=https' --max-time 300 --output /tmp/cmake.tar.gz \
       "https://github.com/Kitware/CMake/releases/download/v3.31.12/cmake-3.31.12-linux-$cmake.tar.gz" \
@@ -75,7 +75,7 @@ COPY tools/Moonlark.Native.Engineering/ tools/Moonlark.Native.Engineering/
 # Cold SDK startup needs its shared mutex directory on rootless overlay storage.
 RUN install -d -m 1777 /tmp/.dotnet \
     && dotnet build tools/Moonlark.Native.Engineering -c Release -nologo -p:RestoreLockedMode=true \
-    && ln -s /src/tools/Moonlark.Native.Engineering/bin/Release/net10.0/Moonlark.Native.Engineering.dll /opt/native-cli.dll
+    && ln -s /src/tools/Moonlark.Native.Engineering/bin/Release/net11.0/Moonlark.Native.Engineering.dll /opt/native-cli.dll
 
 # libchdr from the pinned submodule commit. The build verifies that source's git
 # identity, so the stage clones the exact pinned commit instead of copying it.
@@ -167,7 +167,7 @@ RUN node /tmp/write-player-defaults.mjs \
     /web/tools/emulatorjs/pin.json \
     /tmp/player-defaults.env
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS backend-build
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d AS backend-build
 ARG TARGETARCH
 WORKDIR /src
 
@@ -257,7 +257,7 @@ COPY --from=chdman-license-texts /license/LICENSE.txt /native/chdman/notices/SDL
 COPY --from=native-builder /opt/rh/gcc-toolset-15/root/usr/share/doc/gcc-toolset-15-gcc/COPYING* /native/chdman/notices/runtime/gcc-toolset-15/
 COPY --from=native-builder /usr/share/licenses/glibc/ /native/chdman/notices/runtime/glibc-2.28/
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0.1-resolute@sha256:ec42ae2b180bd5ac1bb71d9aa746edacde13428a75ebc4d859917742a63edc30 AS runtime
 ARG ROMD_SOURCE_REVISION=development
 ARG ROMD_RELEASE_TAG=development
 LABEL org.opencontainers.image.revision=$ROMD_SOURCE_REVISION org.opencontainers.image.version=$ROMD_RELEASE_TAG \
@@ -272,7 +272,7 @@ WORKDIR /app
 ENV DOTNET_ENVIRONMENT=Production
 ENV ASPNETCORE_ENVIRONMENT=Production
 ENV Romd__DataDirectory=/var/lib/romd
-# The pinned base predates Ubuntu's glibc fix for CVE-2026-136270 (2.39-0ubuntu8.13), and no
+# The pinned base predates Resolute's glibc fix for CVE-2026-136270 (2.43-2ubuntu2.8), and no
 # official aspnet build has it yet. Drop libc6 and libc-bin here once a refreshed pin does.
 RUN apt-get update && apt-get install -y --no-install-recommends curl libc6 libc-bin \
     && rm -rf /var/lib/apt/lists/*

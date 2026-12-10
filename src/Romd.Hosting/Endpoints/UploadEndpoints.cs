@@ -153,8 +153,8 @@ public static class UploadEndpoints
         builder.Accepts<IFormFile>("multipart/form-data").AddOpenApiOperationTransformer((operation, _, _) =>
         {
             if (operation.RequestBody?.Content?.TryGetValue("multipart/form-data", out var media) == true
-                && media.Schema is { } file)
-                media.Schema = new OpenApiSchema
+                && media is OpenApiMediaType { Schema: { } file } concrete)
+                concrete.Schema = new OpenApiSchema
                 {
                     Type = JsonSchemaType.Object,
                     Properties = new Dictionary<string, IOpenApiSchema> { ["file"] = file }
