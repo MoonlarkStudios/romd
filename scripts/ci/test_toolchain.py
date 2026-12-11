@@ -25,6 +25,13 @@ class ToolchainTests(unittest.TestCase):
     def test_declared_toolchains_agree(self):
         self.assertEqual([], check(self.root, runtime=False))
 
+    def test_release_runtime_selector_is_exclusive_to_backend(self):
+        workflow = self.root / '.github/workflows/ci.yml'
+        selector = 'global-json-file: .artifacts/upgrade-baseline/global.json'
+        workflow.write_text(workflow.read_text().replace('global-json-file: global.json', selector, 1))
+        self.assertIn('Only the backend migration comparison must install the released worker runtime',
+                      check(self.root, runtime=False))
+
     def test_maintenance_sdk_must_match_the_strict_pin(self):
         workflow = self.root / '.github/workflows/security-maintenance.yml'
         workflow.write_text(workflow.read_text().replace('global-json-file: global.json', 'dotnet-version: 0.0.1'))

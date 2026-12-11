@@ -65,7 +65,6 @@ public sealed class RvzImage : IRandomAccessContent
     public static async Task<RvzImage> OpenAsync(IRandomAccessContent artifact, RvzReadOptions options,
         MediaBlockCache cache, string? cacheIdentity = null, CancellationToken ct = default)
     {
-        RvzCodec? codec = null;
         try
         {
             options.Validated();
@@ -93,7 +92,7 @@ public sealed class RvzImage : IRandomAccessContent
             int propertyLength = disc[212];
             if (propertyLength > 7)
                 throw new InvalidDataException("Invalid RVZ compression properties.");
-            codec = RvzCodec.Create(compression, disc.AsSpan(213, propertyLength));
+            var codec = RvzCodec.Create(compression, disc.AsSpan(213, propertyLength));
             if (chunk < 0x8000 || chunk > options.MaxChunkBytes ||
                 (chunk < WiiGroupSize ? (chunk & (chunk - 1)) != 0 : chunk % WiiGroupSize != 0))
                 throw new InvalidDataException("Invalid RVZ chunk size.");
@@ -169,7 +168,6 @@ public sealed class RvzImage : IRandomAccessContent
         }
         catch
         {
-            codec?.Dispose();
             await artifact.DisposeAsync();
             throw;
         }
@@ -551,7 +549,6 @@ public sealed class RvzImage : IRandomAccessContent
         await _decodesDrained.Task;
         if (_privateOwner)
             _cache.Evict(_owner);
-        _codec?.Dispose();
         await _artifact.DisposeAsync();
     }
 }

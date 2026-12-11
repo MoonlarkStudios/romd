@@ -34,7 +34,7 @@ public static class ReferenceCatalogEndpoints
                     operation.RequestBody = new OpenApiRequestBody
                     {
                         Required = true,
-                        Content = new Dictionary<string, OpenApiMediaType> { ["image/png"] = raster, ["image/webp"] = raster }
+                        Content = new Dictionary<string, IOpenApiMediaType> { ["image/png"] = raster, ["image/webp"] = raster }
                     };
                     return Task.CompletedTask;
                 });

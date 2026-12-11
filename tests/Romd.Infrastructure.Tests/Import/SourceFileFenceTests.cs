@@ -26,6 +26,17 @@ public sealed class SourceFileFenceTests : IDisposable
     }
 
     [Fact]
+    public void OpenRegularFile_RepeatedPositionalReadsHonorOffset()
+    {
+        using var stream = SourceFileIdentity.OpenRegularFile(OriginalPath);
+        var buffer = new byte[Original.Length];
+
+        RandomAccess.Read(stream.SafeFileHandle, buffer.AsSpan(0, 2), 0).ShouldBe(2);
+        RandomAccess.Read(stream.SafeFileHandle, buffer, 0).ShouldBe(Original.Length);
+        buffer.ShouldBe(Original);
+    }
+
+    [Fact]
     public void Identity_MatchesFileInfoAndCarriesInodeAndChangeTimeWhereReported()
     {
         var identity = SourceFileIdentity.Of(OriginalPath);

@@ -80,11 +80,22 @@ internal sealed class NativeFileLease : SafeHandle
                 : BitConverter.ToUInt32(stat, architecture == Architecture.Arm64 ? 16 : 24);
             if ((mode & 0xf000) != 0x8000)
                 throw new InvalidDataException("The held input is not a regular file.");
+            EnableRegularFilePositioning(descriptor);
             var owner = new SafeFileHandle(descriptor, ownsHandle: true);
             descriptor = -1;
             return owner;
         }
         finally { if (descriptor >= 0) Close(descriptor); }
+    }
+
+    internal static void EnableRegularFilePositioning(int descriptor)
+    {
+        // Nonblocking protects open() from waiting on a FIFO. Once fstat has established a regular
+        // file, clear only O_NONBLOCK so .NET RandomAccess honors explicit offsets on this handle.
+        int fileFlags = Fcntl(descriptor, 3, 0); // F_GETFL
+        int nonblocking = OperatingSystem.IsMacOS() ? 0x4 : 0x800;
+        if (fileFlags < 0 || Fcntl(descriptor, 4, fileFlags & ~nonblocking) < 0) // F_SETFL
+            throw new IOException("Could not enable positional reads on the regular file.", new Win32Exception(Marshal.GetLastPInvokeError()));
     }
 
     internal void Bind(string nonce)

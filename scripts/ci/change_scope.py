@@ -130,6 +130,9 @@ def verify_gate(needs, event):
     if (set(jobs) != set(needs) or set(jobs) != set(ALWAYS_JOBS + SCOPED_JOBS)
             or any(type(value) is not bool for value in (*jobs.values(), selection['contracts'], selection['publication']))
             or selection['publication'] != jobs['production-compose']
+            or any(jobs[job] != selection['contracts'] for job in SYSTEM_JOBS if job != 'production-compose')
+            or (selection['contracts'] and not selection['publication'])
+            or (not selection['contracts'] and any(jobs[job] for job in ('console', 'native', 'production-drills')))
             or not all(jobs[job] for job in ALWAYS_JOBS)
             or drills not in ([], ['packaged'], ['chd'], ['packaged', 'chd'])
             or jobs['production-drills'] != bool(drills)
