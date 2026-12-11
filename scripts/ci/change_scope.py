@@ -118,14 +118,6 @@ def plan(event, paths):
 
 def verify_gate(needs, event):
     selection = json.loads(needs['source-checks']['outputs']['plan'])
-    packages = selection['webPackages']
-    if event == 'pull_request' and selection['contracts'] is False and selection['publication'] is False:
-        if (not isinstance(packages, list) or not packages
-                or any(name not in WEB_SOURCE_PACKAGES for name in packages)
-                or len(set(packages)) != len(packages)):
-            raise ValueError('Invalid CI web package selection')
-    elif packages is not None:
-        raise ValueError('Full CI web test coverage required')
     jobs, drills = selection['jobs'], selection['drills']
     if (set(jobs) != set(needs) or set(jobs) != set(ALWAYS_JOBS + SCOPED_JOBS)
             or any(type(value) is not bool for value in (*jobs.values(), selection['contracts'], selection['publication']))
@@ -139,6 +131,14 @@ def verify_gate(needs, event):
             or (drills and not jobs['production-compose'])
             or (event != 'pull_request' and (not all(jobs.values()) or len(drills) != 2 or not selection['contracts']))):
         raise ValueError('Invalid CI job selection')
+    packages = selection['webPackages']
+    if not selection['contracts'] and not selection['publication']:
+        if (not isinstance(packages, list) or not packages
+                or any(name not in WEB_SOURCE_PACKAGES for name in packages)
+                or len(set(packages)) != len(packages)):
+            raise ValueError('Invalid CI web package selection')
+    elif packages is not None:
+        raise ValueError('Full CI web test coverage required')
     errors = []
     for job, selected in jobs.items():
         expected = 'success' if selected else 'skipped'
