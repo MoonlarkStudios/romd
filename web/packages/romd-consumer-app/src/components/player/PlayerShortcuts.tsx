@@ -1,4 +1,8 @@
-import { PLAYER_PAD_SHORTCUTS, type PlayerEventName } from '@romd/player-protocol';
+import {
+  isPadShortcutEnabled,
+  PLAYER_PAD_SHORTCUTS,
+  type PlayerEventName,
+} from '@romd/player-protocol';
 import { Fragment, type ReactNode } from 'react';
 import { FaceButtonGlyph, ShoulderGlyph } from './PadGlyphs';
 import classes from './PlayerShell.module.css';
@@ -10,11 +14,15 @@ const glyphs: Record<PadShortcut['button'], ReactNode> = {
   3: <FaceButtonGlyph lit="top" />,
   4: <ShoulderGlyph side="left" />,
   5: <ShoulderGlyph side="right" />,
+  6: <kbd className={classes.key}>LT</kbd>,
+  7: <kbd className={classes.key}>RT</kbd>,
 };
 
 interface PlayerShortcutsProps {
   /** Whether quick save and quick load are on. */
   quickSaves: boolean;
+  rewind: boolean;
+  fastForward: boolean;
   /** The shortcut that was last used while the helper was visible. */
   fired: {
     event: PlayerEventName;
@@ -22,14 +30,14 @@ interface PlayerShortcutsProps {
   } | null;
 }
 
-export function PlayerShortcuts({ quickSaves, fired }: PlayerShortcutsProps) {
+export function PlayerShortcuts({ quickSaves, rewind, fastForward, fired }: PlayerShortcutsProps) {
   return (
     <ul
       className={classes.shortcuts}
       aria-label="Controller shortcuts"
     >
-      {PLAYER_PAD_SHORTCUTS.filter(
-        (shortcut) => shortcut.event === 'menu-requested' || quickSaves,
+      {PLAYER_PAD_SHORTCUTS.filter((shortcut) =>
+        isPadShortcutEnabled(shortcut.event, quickSaves, rewind, fastForward),
       ).map((shortcut) => (
         <li
           key={shortcut.event}

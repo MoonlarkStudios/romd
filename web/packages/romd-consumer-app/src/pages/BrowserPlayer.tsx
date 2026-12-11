@@ -10,7 +10,13 @@ import {
   Text,
   Tooltip,
 } from '@mantine/core';
-import { type PlayerEventName, SHIPWEB_PLAYER_PATH, SHIPWEB_RUNTIME } from '@romd/player-protocol';
+import {
+  type PlayerEventName,
+  type PlayerTransportMessage,
+  SHIPWEB_PLAYER_PATH,
+  SHIPWEB_RUNTIME,
+  type TimelineMoment,
+} from '@romd/player-protocol';
 import {
   IconArrowLeft,
   IconDeviceGamepad2,
@@ -18,6 +24,7 @@ import {
   IconMinimize,
   IconPlayerPause,
   IconPlayerPlayFilled,
+  IconPlayerTrackNextFilled,
   IconPower,
 } from '@tabler/icons-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
@@ -38,6 +45,7 @@ import {
   type PlayerSound,
 } from '../components/player/PlayerMenu';
 import { PlayerShortcuts } from '../components/player/PlayerShortcuts';
+import { PlayerTimeline } from '../components/player/PlayerTimeline';
 import { PlayerTopBar } from '../components/player/PlayerTopBar';
 import { useIdleChrome } from '../components/player/useIdleChrome';
 import {
@@ -186,7 +194,15 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const [isPaused, setIsPaused] = useState(false);
   // The session shell: ROMD's own menu, top bar and fullscreen around the game.
   const [shellAvailable, setShellAvailable] = useState(false);
-  const [overlay, setOverlay] = useState<'none' | 'menu' | 'controls'>('none');
+  const [overlay, setOverlay] = useState<'none' | 'menu' | 'controls' | 'timeline'>('none');
+  const [transport, setTransport] = useState<PlayerTransportMessage | null>(null);
+  const [moments, setMoments] = useState<TimelineMoment[]>([]);
+  const [timelineBusy, setTimelineBusy] = useState(false);
+  const [timelineError, setTimelineError] = useState<string | null>(null);
+  const finishPending = useRef(false);
+  // Where a cancelled rewind goes back to, and whether the last finish was one.
+  const timelineFromMenu = useRef(false);
+  const timelineCancelled = useRef(false);
   const [menuFocus, setMenuFocus] = useState<PlayerMenuItem>('resume');
   const [topBarHeld, setTopBarHeld] = useState(false);
   const [sound, setSound] = useState<PlayerSound | null>(null);
@@ -214,7 +230,11 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
 
   const shellActive = shellAvailable && controlsAvailable && playerStatus.status === 'playing';
   const shellMode =
-    overlay === 'controls' ? 'panel' : overlay === 'menu' || showLeaveDialog ? 'menu' : 'play';
+    overlay === 'controls'
+      ? 'panel'
+      : overlay === 'menu' || overlay === 'timeline' || showLeaveDialog
+        ? 'menu'
+        : 'play';
   const chrome = useIdleChrome(shellActive, topBarHeld || shellMode !== 'play');
   // The player drops its shortcut layer without a word once the game loses the pad.
   useEffect(() => {
@@ -224,6 +244,18 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   ]);
   const bumpChrome = chrome.bump;
   const cursorHidden = shellActive && !chrome.visible;
+  useEffect(() => {
+    if (!transport?.speeding) return;
+    const release = () =>
+      playerBridgeRef.current?.transport({
+        type: 'fast-forward',
+        held: false,
+      });
+    window.addEventListener('blur', release);
+    return () => window.removeEventListener('blur', release);
+  }, [
+    transport?.speeding,
+  ]);
   useWakeLock(shellActive && !isPaused);
   useEffect(() => {
     if (shellActive) playerBridgeRef.current?.setShell(shellMode, cursorHidden);
@@ -234,7 +266,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   ]);
 
   const openMenu = (focus: PlayerMenuItem) => {
-    if (!shellActive || showLeaveDialog || isLeaving) return;
+    if (!shellActive || overlay === 'timeline' || showLeaveDialog || isLeaving) return;
     playerBridgeRef.current?.control(overlay === 'controls' ? 'close-controls' : 'pause');
     setMenuFocus(focus);
     setOverlay('menu');
@@ -250,9 +282,35 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     setOverlay('controls');
     playerFrameRef.current?.focus();
   };
+  const openTimeline = () => {
+    if (
+      shellActive &&
+      transport?.rewind &&
+      !showLeaveDialog &&
+      !isLeaving &&
+      (overlay === 'menu' || overlay === 'none')
+    ) {
+      timelineFromMenu.current = overlay === 'menu';
+      playerBridgeRef.current?.transport({
+        type: 'open-timeline',
+      });
+    }
+  };
+  const finishTimeline = (index: number | null) => {
+    if (finishPending.current || overlay !== 'timeline') return;
+    finishPending.current = true;
+    timelineCancelled.current = index === null;
+    setTimelineError(null);
+    setTimelineBusy(true);
+    playerBridgeRef.current?.transport({
+      type: 'finish-timeline',
+      index,
+    });
+  };
   // Esc, Home or Select with the top face button: open the menu, or step back to it.
   const handleMenuRequested = () => {
-    if (overlay === 'menu') resumeGame();
+    if (overlay === 'timeline') finishTimeline(null);
+    else if (overlay === 'menu') resumeGame();
     else openMenu(overlay === 'controls' ? 'controls' : 'resume');
   };
   // Quick save and load, asked for with a controller shortcut while playing.
@@ -287,6 +345,33 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   };
   const shellEvents = {
     menuRequested: handleMenuRequested,
+    openTimeline,
+    closeTimeline: () => {
+      if (overlay !== 'timeline') return;
+      finishPending.current = false;
+      setTimelineBusy(false);
+      setTimelineError(null);
+      setMoments([]);
+      if (showLeaveDialog) {
+        setOverlay('none');
+        if (leaveIntentRef.current) leaveIntentRef.current.resume = true;
+      } else if (timelineCancelled.current && timelineFromMenu.current) {
+        // Still paused: the menu the player came from takes over again.
+        setMenuFocus('rewind');
+        setOverlay('menu');
+      } else resumeGame();
+    },
+    failTimeline: () => {
+      finishPending.current = false;
+      setTimelineBusy(false);
+      if (overlay === 'timeline')
+        setTimelineError("Couldn't back up your game save. Nothing was changed.");
+      else
+        setStageNotice({
+          text: 'Nothing to rewind to yet',
+          at: Date.now(),
+        });
+    },
     quickSave: () => quickState('save-state'),
     quickLoad: () => quickState('load-state'),
   };
@@ -449,6 +534,11 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       setControlsAvailable(false);
       setShellAvailable(false);
       setSound(null);
+      setTransport(null);
+      setMoments([]);
+      finishPending.current = false;
+      setTimelineBusy(false);
+      setTimelineError(null);
       setSaves(null);
       setShortcutsShown(false);
       setOverlay('none');
@@ -660,6 +750,16 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       },
       (event) => {
         if (!active) return;
+        if (event.type === 'transport') {
+          setTransport(event);
+          return;
+        }
+        if (event.type === 'timeline') {
+          setTimelineError(null);
+          setMoments(event.moments);
+          setOverlay('timeline');
+          return;
+        }
         if (event.type === 'saves') {
           setSaves({
             states: event.states,
@@ -693,6 +793,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           setShellAvailable(false);
           setOverlay('none');
         }
+        if (event.event === 'timeline-requested') shellEventsRef.current.openTimeline();
+        if (event.event === 'timeline-closed') shellEventsRef.current.closeTimeline();
+        if (event.event === 'timeline-failed') shellEventsRef.current.failTimeline();
         if (event.event === 'menu-requested') shellEventsRef.current.menuRequested();
         if (event.event === 'quick-save-requested') shellEventsRef.current.quickSave();
         if (event.event === 'quick-load-requested') shellEventsRef.current.quickLoad();
@@ -826,7 +929,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     setShowLeaveDialog(false);
     if (intent?.resume) playerBridgeRef.current?.control('resume');
     // With ROMD's menu open underneath, focus returns to the menu instead.
-    if (overlay !== 'menu') playerFrameRef.current?.focus();
+    if (overlay === 'none' || overlay === 'controls') playerFrameRef.current?.focus();
   };
 
   const confirmLeave = async () => {
@@ -913,7 +1016,8 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         onClose={keepPlaying}
         returnFocus={false}
         onExitTransitionEnd={() => {
-          if (!isLeaving && overlay !== 'menu') playerFrameRef.current?.focus();
+          if (!isLeaving && (overlay === 'none' || overlay === 'controls'))
+            playerFrameRef.current?.focus();
         }}
         // Fullscreen shows only the stage, so the dialog has to live inside it.
         portalProps={
@@ -1164,7 +1268,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           className={classes.stage}
           data-testid="player-stage"
           data-cursor-hidden={cursorHidden || undefined}
-          data-menu-open={(shellActive && shellMode === 'menu') || undefined}
+          data-menu-open={(shellActive && (overlay === 'menu' || showLeaveDialog)) || undefined}
           onPointerMove={shellActive ? bumpChrome : undefined}
           onKeyDown={(event) => {
             if (event.key !== 'Escape' || !shellActive || shellMode !== 'play') return;
@@ -1277,9 +1381,32 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                   {stageNotice.text}
                 </output>
               )}
+              {transport?.speeding && shellMode === 'play' && (
+                <output
+                  className={classes.speedBadge}
+                  aria-label="Fast-forward"
+                >
+                  <IconPlayerTrackNextFilled
+                    size={16}
+                    aria-hidden="true"
+                  />
+                  2×
+                </output>
+              )}
+              {overlay === 'timeline' && moments.length > 0 && (
+                <PlayerTimeline
+                  moments={moments}
+                  busy={timelineBusy}
+                  error={timelineError}
+                  active={!showLeaveDialog}
+                  onFinish={finishTimeline}
+                />
+              )}
               {shortcutsShown && shellMode === 'play' && (
                 <PlayerShortcuts
                   quickSaves={saves !== null}
+                  rewind={transport?.rewind === true}
+                  fastForward={transport?.fastForward === true}
                   fired={shortcutFired}
                 />
               )}
@@ -1296,6 +1423,16 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                     return entered;
                   },
                 }}
+                speeding={transport?.speeding === true}
+                onSpeed={
+                  transport?.fastForward
+                    ? (held) =>
+                        playerBridgeRef.current?.transport({
+                          type: 'fast-forward',
+                          held,
+                        })
+                    : undefined
+                }
                 onMenu={() => openMenu('resume')}
                 onHeldChange={setTopBarHeld}
               />
@@ -1321,6 +1458,23 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                     playerBridgeRef.current?.requestSaves(request) ??
                     Promise.resolve({
                       ok: false,
+                    })
+                  }
+                  onRewind={transport ? openTimeline : undefined}
+                  rewindUnavailable={
+                    transport?.rewind
+                      ? undefined
+                      : transport?.rewindMode === 'auto'
+                        ? 'Nothing recorded yet'
+                        : transport?.rewindMode === 'off'
+                          ? 'Recording is off'
+                          : 'Not available'
+                  }
+                  rewindMode={transport?.rewindMode}
+                  onRewindChange={(mode) =>
+                    playerBridgeRef.current?.transport({
+                      type: 'set-rewind',
+                      mode,
                     })
                   }
                   onResume={resumeGame}

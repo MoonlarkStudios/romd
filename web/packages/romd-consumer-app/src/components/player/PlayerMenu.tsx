@@ -1,4 +1,4 @@
-import type { PlayerSaveSlot, PlayerSavesMessage } from '@romd/player-protocol';
+import type { PlayerSaveSlot, PlayerSavesMessage, RewindMode } from '@romd/player-protocol';
 import {
   IconChevronRight,
   IconDeviceFloppy,
@@ -7,7 +7,9 @@ import {
   IconMinimize,
   IconPlayerPauseFilled,
   IconPlayerPlayFilled,
+  IconPlayerTrackPrev,
   IconPower,
+  IconSettings,
   IconVolume,
   IconVolumeOff,
 } from '@tabler/icons-react';
@@ -26,7 +28,15 @@ import classes from './PlayerShell.module.css';
 import { selectMenuFocus, stepMenuFocus, useMenuGamepad } from './useMenuGamepad';
 import type { StageFullscreen } from './useStageFullscreen';
 
-export type PlayerMenuItem = 'resume' | 'controls' | 'audio' | 'saves' | 'fullscreen' | 'quit';
+export type PlayerMenuItem =
+  | 'resume'
+  | 'rewind'
+  | 'controls'
+  | 'audio'
+  | 'saves'
+  | 'settings'
+  | 'fullscreen'
+  | 'quit';
 
 /** The game's volume, from 0 to 1, and whether it is muted. */
 export interface PlayerSound {
@@ -97,6 +107,13 @@ interface PlayerMenuProps {
   saves: PlayerSaves | null;
   /** Changes the saves and settles with the outcome. */
   onSavesRequest: (request: PlayerSavesRequest) => Promise<PlayerSavesResult>;
+  /** Opens the rewind timeline. Absent when the player has no transport. */
+  onRewind?: () => void;
+  /** Why there is nothing to rewind to just now, shown in place of the action. */
+  rewindUnavailable?: string;
+  /** Absent when this game's recent play cannot be recorded. */
+  rewindMode?: RewindMode;
+  onRewindChange?: (mode: RewindMode) => void;
   onResume: () => void;
   onControls: () => void;
   onQuit: () => void;
@@ -145,6 +162,10 @@ export function PlayerMenu({
   onSoundChange,
   saves,
   onSavesRequest,
+  onRewind,
+  rewindUnavailable,
+  rewindMode,
+  onRewindChange,
   onResume,
   onControls,
   onQuit,
@@ -154,7 +175,7 @@ export function PlayerMenu({
   const volumeRef = useRef<HTMLInputElement | null>(null);
   const listFocusRef = useRef<PlayerMenuItem>(initialItem);
   const volumeId = useId();
-  const [pane, setPane] = useState<'audio' | 'saves' | null>(null);
+  const [pane, setPane] = useState<'audio' | 'saves' | 'settings' | null>(null);
   // The row whose actions are showing: a filled slot's Load, Overwrite and
   // Delete, or the question before the game save is replaced.
   const [openActions, setOpenActions] = useState<PlayerSaveSlot | 'insert' | 'restore' | null>(
@@ -175,9 +196,17 @@ export function PlayerMenu({
   // The hints change on the volume bar, where left and right adjust it.
   const [onVolumeBar, setOnVolumeBar] = useState(false);
   const [fullscreenRefused, setFullscreenRefused] = useState(false);
-  const openPane = pane === 'audio' && sound ? 'audio' : pane === 'saves' && saves ? 'saves' : null;
+  const recording = rewindMode && onRewindChange ? rewindMode : null;
+  const openPane =
+    pane === 'audio' && sound
+      ? 'audio'
+      : pane === 'saves' && saves
+        ? 'saves'
+        : pane === 'settings' && recording
+          ? 'settings'
+          : null;
   const focusPane = () => paneRef.current?.querySelector<HTMLElement>('button, input')?.focus();
-  const showPane = (id: 'audio' | 'saves') => {
+  const showPane = (id: 'audio' | 'saves' | 'settings') => {
     listFocusRef.current = id;
     setPane(id);
     // Already open: selecting it again still moves into the pane.
@@ -198,6 +227,8 @@ export function PlayerMenu({
     /** What the item is set to, shown beside it. */
     value?: string;
     opensPane?: boolean;
+    /** Kept in its place, with `value` saying why it does nothing. */
+    unavailable?: boolean;
   }> = [
     {
       id: 'resume',
@@ -205,6 +236,20 @@ export function PlayerMenu({
       Icon: IconPlayerPlayFilled,
       onSelect: onResume,
     },
+    ...(onRewind
+      ? [
+          {
+            id: 'rewind' as const,
+            label: 'Rewind',
+            Icon: IconPlayerTrackPrev,
+            value: rewindUnavailable,
+            unavailable: rewindUnavailable !== undefined,
+            onSelect: () => {
+              if (rewindUnavailable === undefined) onRewind();
+            },
+          },
+        ]
+      : []),
     {
       id: 'controls',
       label: 'Controls',
@@ -230,6 +275,17 @@ export function PlayerMenu({
             label: 'Saves',
             Icon: IconDeviceFloppy,
             onSelect: () => showPane('saves'),
+            opensPane: true,
+          },
+        ]
+      : []),
+    ...(recording
+      ? [
+          {
+            id: 'settings' as const,
+            label: 'Settings',
+            Icon: IconSettings,
+            onSelect: () => showPane('settings'),
             opensPane: true,
           },
         ]
@@ -452,7 +508,7 @@ export function PlayerMenu({
             {detail && <span className="romd-metadata">{detail}</span>}
           </div>
         </div>
-        {items.map(({ id, label, Icon, onSelect, value, opensPane }, order) => (
+        {items.map(({ id, label, Icon, onSelect, value, opensPane, unavailable }, order) => (
           <button
             key={id}
             type="button"
@@ -466,6 +522,7 @@ export function PlayerMenu({
             data-opens-pane={opensPane || undefined}
             data-active={(opensPane && openPane === id) || undefined}
             aria-expanded={opensPane ? openPane === id : undefined}
+            aria-disabled={unavailable || undefined}
             onClick={onSelect}
           >
             <Icon
@@ -566,6 +623,32 @@ export function PlayerMenu({
             <span className={classes.settingHead}>
               <span>Mute</span>
               <span className={classes.switch} />
+            </span>
+          </button>
+        </section>
+      )}
+      {openPane === 'settings' && recording && onRewindChange && (
+        <section
+          ref={paneRef}
+          className={classes.menuPane}
+          aria-label="Settings"
+        >
+          <h2 className={`romd-page-heading ${classes.paneHeading}`}>Settings</h2>
+          <p className={classes.paneIntro}>Applies to every game you play in this browser.</p>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={recording === 'auto'}
+            aria-label="Rewind recording"
+            className={classes.setting}
+            onClick={() => onRewindChange(recording === 'auto' ? 'off' : 'auto')}
+          >
+            <span className={classes.settingHead}>
+              <span>Rewind recording</span>
+              <span className={classes.switch} />
+            </span>
+            <span className={classes.settingNote}>
+              Keeps the last 30 seconds of play so you can step back to an earlier moment.
             </span>
           </button>
         </section>

@@ -10,8 +10,11 @@ import {
   type PlayerSavesResultMessage,
   type PlayerShellMode,
   type PlayerSoundMessage,
+  type PlayerTimelineMessage,
+  type PlayerTransportMessage,
   parsePlayerToParentMessage,
   SHIPWEB_RUNTIME,
+  type TransportCommand,
 } from '@romd/player-protocol';
 import { consumerServerOrigin } from '../api/server';
 import type { BrowserPlaybackRuntime } from './browserPlayback';
@@ -62,6 +65,7 @@ export type PlayerSavesRequest = PlayerSavesRequestMessage extends infer Request
 export type PlayerSavesResult = Omit<PlayerSavesResultMessage, 'type' | 'id'>;
 
 export interface PlayerBridge {
+  transport: (command: TransportCommand) => void;
   control: (action: PlayerControlAction) => void;
   /** Tells the player who owns input and whether to hide its cursor. A no-op
    * until the player reports `shell-ready`. */
@@ -176,7 +180,14 @@ export function createPlayerBridge(
   frame: HTMLIFrameElement,
   capability: PlayerCapability,
   load: PlayerBridgeLoad,
-  onEvent: (event: PlayerEventMessage | PlayerSoundMessage | PlayerSavesMessage) => void,
+  onEvent: (
+    event:
+      | PlayerEventMessage
+      | PlayerSoundMessage
+      | PlayerSavesMessage
+      | PlayerTimelineMessage
+      | PlayerTransportMessage,
+  ) => void,
 ): PlayerBridge {
   if (new URL(capability.playerOrigin).origin === window.location.origin) {
     throw new PlayerBridgeError(
@@ -198,6 +209,7 @@ export function createPlayerBridge(
   let soundNegotiated = false;
   let savesReady = false;
   let savesNegotiated = false;
+  let transportNegotiated = false;
   let savesRequests = 0;
   const savesPending = new Map<number, (result: PlayerSavesResult) => void>();
   const failSavesRequests = () => {
@@ -308,6 +320,24 @@ export function createPlayerBridge(
         port?.postMessage({
           type: 'enable-saves',
         });
+      transportNegotiated =
+        shellNegotiated && message.features?.includes('session-transport') === true;
+      if (transportNegotiated) {
+        let off = false;
+        try {
+          off = window.localStorage.getItem('romd.player.rewind') === 'off';
+        } catch {
+          /* Storage may be unavailable in a private session. */
+        }
+        port?.postMessage({
+          ...(off
+            ? {
+                mode: 'off',
+              }
+            : {}),
+          type: 'enable-transport',
+        });
+      }
       const { blob, sha256, relativePath } = load.verifiedFile;
       port?.postMessage({
         type: 'load',
@@ -331,6 +361,10 @@ export function createPlayerBridge(
       return;
     }
 
+    if (message.type === 'transport' || message.type === 'timeline') {
+      if (transportNegotiated && shellReady && !exited) onEvent(message);
+      return;
+    }
     if (message.type === 'sound') {
       // Only a player that was asked for its sound may report it.
       if (soundNegotiated && !exited) {
@@ -546,6 +580,17 @@ export function createPlayerBridge(
     setShell,
     setSound,
     requestSaves,
+    transport(command) {
+      if (!transportNegotiated || !shellReady || exited || disposed) return;
+      if (command.type === 'set-rewind') {
+        try {
+          window.localStorage.setItem('romd.player.rewind', command.mode);
+        } catch {
+          /* The setting still applies to the current session. */
+        }
+      }
+      port?.postMessage(command);
+    },
   };
 }
 
