@@ -112,7 +112,7 @@ public static class ExportEndpoints
             if (status is "200" or "206")
             {
                 var file = new OpenApiMediaType { Schema = new OpenApiSchema { Type = JsonSchemaType.String, Format = "binary" } };
-                response.Content = new Dictionary<string, OpenApiMediaType> { ["application/zip"] = file };
+                response.Content = new Dictionary<string, IOpenApiMediaType> { ["application/zip"] = file };
                 if (status == "200")
                     response.Content["application/octet-stream"] = file;
             }

@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Romd.Media.Nintendo;
 using Romd.Storage;
-using ZstdSharp;
+using Romd.Storage.Compression;
 
 namespace Romd.Media.Rvz;
 
@@ -22,7 +22,7 @@ public sealed class RvzWiiEncoder
 
     private const int HeadBytes = 0x48, DiscBytes = 0xDC, HeaderBytes = HeadBytes + DiscBytes;
     public static string EncoderBuild { get; } = "romd-media-encoder/wii;mvid:" + typeof(RvzWiiEncoder).Module.ModuleVersionId +
-        ";zstdsharp/mvid:" + typeof(Compressor).Module.ModuleVersionId;
+        ";" + RvzCodec.ZstandardBuild;
 
     public async Task<RvzEncodeResult> EncodeAsync(IRandomAccessContent source, Stream destination,
         RvzEncodeOptions options, CancellationToken ct = default)
@@ -260,7 +260,7 @@ public sealed class RvzWiiEncoder
         private readonly Stream _output;
         private readonly RvzEncodeOptions _options;
         private readonly byte[] _table, _alignment = new byte[3];
-        private readonly Compressor? _compressor;
+        private readonly ZstandardFrameEncoder? _compressor;
         private readonly byte[]? _compressed;
         public int Groups { get; private set; }
         public int PackedGroups { get; private set; }
@@ -274,9 +274,9 @@ public sealed class RvzWiiEncoder
             _table = table;
             if (options.Compression == RvzEncodeCompression.Zstandard)
             {
-                _compressor = new Compressor(options.CompressionLevel);
+                _compressor = new ZstandardFrameEncoder(options.CompressionLevel);
                 try
-                { _compressed = ArrayPool<byte>.Shared.Rent(Compressor.GetCompressBound(inputBound)); }
+                { _compressed = ArrayPool<byte>.Shared.Rent(ZstandardFrameEncoder.GetMaxCompressedLength(inputBound)); }
                 catch { _compressor.Dispose(); throw; }
             }
         }
@@ -291,7 +291,7 @@ public sealed class RvzWiiEncoder
             int size = input.Length;
             if (_compressor is not null)
             {
-                int encoded = _compressor.Wrap(input.Span, _compressed!);
+                int encoded = _compressor.Compress(input.Span, _compressed!);
                 ct.ThrowIfCancellationRequested();
                 if (encoded < size)
                 { compressed = true; size = encoded; }
@@ -332,7 +332,7 @@ public sealed class RvzWiiEncoder
             ct.ThrowIfCancellationRequested();
             if (_compressor is null)
                 return await WriteBytesAsync(bytes, ct) ? bytes.Length : -1;
-            int encoded = _compressor.Wrap(bytes.Span, _compressed!);
+            int encoded = _compressor.Compress(bytes.Span, _compressed!);
             ct.ThrowIfCancellationRequested();
             return await WriteBytesAsync(_compressed!.AsMemory(0, encoded), ct) ? encoded : -1;
         }

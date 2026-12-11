@@ -72,7 +72,8 @@ writes, so changing them never makes an existing object unreadable. The table
 streams through a pooled buffer; the retained index costs 12 bytes per frame, about
 3 MiB for 64 GiB at 256 KiB frames. Frame buffers use the array pool, whose bucket
 rounding can retain up to 1 MiB decoded plus 2 MiB compressed at the maximum frame
-size, excluding decoder state. Aggregate reader memory scales with active readers;
+size. Each cache miss uses the framework Zstandard decoder with these buffers.
+The reader retains no decoder context between calls. Aggregate reader memory scales with active readers;
 delivery adapters must bound admission using their deployment budget. The CAS does
 not impose a global reader limit. Unsupported table flags fail closed.
 

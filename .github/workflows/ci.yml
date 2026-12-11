@@ -190,6 +190,16 @@ jobs:
         with:
           node-version: "24.22.0"
 
+      - name: Read the released worker's toolchain pin for migration comparison
+        run: |
+          mkdir -p .artifacts/upgrade-baseline
+          revision=$(jq -er '.sourceCommit' scripts/release/upgrade-baseline.json)
+          git show "$revision:global.json" > .artifacts/upgrade-baseline/global.json
+      - name: Install the released worker runtime for migration comparison
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: .artifacts/upgrade-baseline/global.json
+
       - name: Setup .NET
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:

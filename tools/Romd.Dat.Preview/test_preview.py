@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 
-TOOL = Path(__file__).parent / "bin/Debug/net10.0/Romd.Dat.Preview.dll"
+TOOL = Path(__file__).parent / "bin/Debug/net11.0/Romd.Dat.Preview.dll"
 
 
 def xml_dat(*names):

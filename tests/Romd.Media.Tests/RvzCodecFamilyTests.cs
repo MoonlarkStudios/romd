@@ -29,6 +29,7 @@ public sealed class RvzCodecFamilyTests
         var result = await family.EncodeAsync(source, actual, 8L << 20, bound.MaximumOutputBytes);
 
         var encoded = result.ShouldBeOfType<RvzEncodeResult.Success>();
+        encoded.EncoderBuild.ShouldContain($";runtime:{Environment.Version}/{System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier}");
         encoded.EncoderBuild.ShouldBe(direct.ShouldBeOfType<RvzEncodeResult.Success>().EncoderBuild);
         actual.ToArray().ShouldBe(expected.ToArray());
         await using var decoded = await RvzImage.OpenAsync(new MemoryContent(actual.ToArray()), new(), new MediaBlockCache(0), null);

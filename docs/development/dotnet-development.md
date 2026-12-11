@@ -300,6 +300,9 @@ EF CLI. Every migration EF lists must appear in the generated SQL in order. The
 check requires identical SQL for each shipped migration and later IDs for new
 migrations. This covers embedded resources and shared members that migrations
 read. Keep a frozen copy of any startup grants that a migration applies.
+Install the released worker's ASP.NET Core runtime alongside the current SDK when
+the release targets an older major version. CI installs it from that release's
+`global.json` before running the comparison.
 `python3 scripts/validation/shipped_migrations.py --tag <tag>` audits another tag.
 
 Only the worker provisions: `PostgreSqlSchemaProvisioner` (or

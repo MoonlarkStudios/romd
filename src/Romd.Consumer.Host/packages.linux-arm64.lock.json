@@ -1,12 +1,12 @@
 {
   "version": 2,
   "dependencies": {
-    "net10.0": {
+    "net11.0": {
       "Microsoft.Extensions.ApiDescription.Server": {
         "type": "Direct",
-        "requested": "[10.0.16, )",
-        "resolved": "10.0.16",
-        "contentHash": "4uZu3TXool55QZjm/9rJz9tSNsMnAphmWKVnj9/hOLyDvC/RZwZGF3k4SS/wSuwo2PEKvERyGvNqhpK/5l2vAg=="
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "l5v0D3yguQYvE/6m6Y92PE8BlQIrXeL1iG1gIMWtTOySzNf3s67twnbecf6RYfnE8et5rT8Eppk1nPRecyLrEg=="
       },
       "Serilog.AspNetCore": {
         "type": "Direct",
@@ -165,8 +165,8 @@
       },
       "Microsoft.OpenApi": {
         "type": "Transitive",
-        "resolved": "2.13.0",
-        "contentHash": "wavlgBYnn7uU/ZGhFHNl0UlDOlwz+6KRduKkqdCCbfxxANaQ1rmBpETVGdwXanAM6twQOxsvI3CBEGF4OScbeQ=="
+        "resolved": "3.11.0",
+        "contentHash": "kvQz+mL/fnDw2VaE8zMyQhbMv7FmOYUydIhCVNKxQdrLu9XiMT/07DHwJ5YkRO2uzcxTFvMAKFKKywxoyLKHcA=="
       },
       "OpenIddict": {
         "type": "Transitive",
@@ -487,7 +487,7 @@
           "Hangfire.AspNetCore": "[1.8.25, )",
           "Hangfire.PostgreSql": "[1.21.1, )",
           "Microsoft.AspNetCore.Authentication.JwtBearer": "[10.0.16, )",
-          "Microsoft.AspNetCore.OpenApi": "[10.0.16, )",
+          "Microsoft.AspNetCore.OpenApi": "[11.0.1, )",
           "Microsoft.IdentityModel.Protocols.OpenIdConnect": "[8.23.0, )",
           "OpenIddict.AspNetCore": "[7.7.2, )",
           "Romd.Admin.Application": "[1.0.0, )",
@@ -532,8 +532,7 @@
         "dependencies": {
           "Moonlark.Libchdr": "[1.0.0-preview.1, )",
           "Romd.Storage": "[1.0.0, )",
-          "SharpCompress": "[0.50.6, )",
-          "ZstdSharp.Port": "[0.8.8, )"
+          "SharpCompress": "[0.50.6, )"
         }
       },
       "romd.persistence": {
@@ -555,8 +554,7 @@
         "type": "Project",
         "dependencies": {
           "Romd.Domain": "[1.0.0, )",
-          "System.IO.Hashing": "[10.0.16, )",
-          "ZstdSharp.Port": "[0.8.8, )"
+          "System.IO.Hashing": "[10.0.16, )"
         }
       },
       "ErrorOr": {
@@ -630,11 +628,11 @@
       },
       "Microsoft.AspNetCore.OpenApi": {
         "type": "CentralTransitive",
-        "requested": "[10.0.16, )",
-        "resolved": "10.0.16",
-        "contentHash": "NPHf2gF36awdM8oW1bDNGTuHaDCSoI1ir51LTHdbHDq4pk3T4tEtKXc17cFFmvMnZQNZZ6ZHIYKGj9120ILTbA==",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "irgiFC7FDQQ9vCesP2UCAeg1KnaPEzLxiQEvKhMUAAwVvac6DEewMzMegTIzspRn0GntGTBg8TSXb+dwzDOWnw==",
         "dependencies": {
-          "Microsoft.OpenApi": "[2.13.0, 3.0.0)"
+          "Microsoft.OpenApi": "[3.11.0, 4.0.0)"
         }
       },
       "Microsoft.Bcl.Cryptography": {
@@ -826,15 +824,9 @@
         "dependencies": {
           "Testably.Abstractions.FileSystem.Interface": "10.4.0"
         }
-      },
-      "ZstdSharp.Port": {
-        "type": "CentralTransitive",
-        "requested": "[0.8.8, )",
-        "resolved": "0.8.8",
-        "contentHash": "UIDFkA5DC3en3tOJ3Mof11yBx9kUQLsaeo/oFdvN6Bbkr9E9+VCqfIadHci8cu+I51K2Sl7XYWVl2R/mA75NBQ=="
       }
     },
-    "net10.0/linux-arm64": {
+    "net11.0/linux-arm64": {
       "SkiaSharp.NativeAssets.macOS": {
         "type": "Transitive",
         "resolved": "4.153.1",

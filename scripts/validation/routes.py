@@ -35,6 +35,9 @@ UPGRADE = ['python3', 'scripts/release/upgrade.py', '--output', '{evidence}/upgr
 # repurposed silently. `local` names a .mise.toml task whose single command must equal (or
 # token-prefix) the CI command; entries without one have no local route and say why.
 CI_ONLY_STEPS = {
+    ('backend', "Read the released worker's toolchain pin for migration comparison"):
+        dict(command='mkdir -p .artifacts/upgrade-baseline',
+             reason='hosted setup-dotnet input from the pinned release for the shipped SQL comparison'),
     ('source-checks', 'Prepare hash-locked workflow parser'):
         dict(command='python3 scripts/ci/prepare.py', local='workflows:lint'),
     ('source-checks', 'Enforce workflow security policy'):

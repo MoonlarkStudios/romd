@@ -31,7 +31,7 @@ public sealed partial class MediaWorkerUploadRecoveryTests
         string directory = CreateDataDirectory("romd-media-worker-recovery");
         string marker = Path.Combine(directory, "worker.ready");
         string workerPath = Path.Combine(RepositoryRoot, "src", "Romd.Worker.Host", "bin", BuildConfiguration,
-            "net10.0", "media-worker", "Romd.Media.Worker.dll");
+            "net11.0", "media-worker", "Romd.Media.Worker.dll");
         using var budget = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var options = DatabaseOptions(postgres.WorkerConnectionString);
         using Process worker = StartWorker(directory, postgres.WorkerConnectionString, postgres.ProvisionerConnectionString,
@@ -175,7 +175,7 @@ public sealed partial class MediaWorkerUploadRecoveryTests
         string directory = CreateDataDirectory("romd-media-worker-chd-recovery");
         string marker = Path.Combine(directory, "worker.ready");
         string workerPath = Path.Combine(RepositoryRoot, "src", "Romd.Worker.Host", "bin", BuildConfiguration,
-            "net10.0", "media-worker", "Romd.Media.Worker.dll");
+            "net11.0", "media-worker", "Romd.Media.Worker.dll");
         // A chdman-made singleton DVD CHD; its stored raw and overall SHA-1 let the child prove decoded integrity.
         byte[] sibling = await File.ReadAllBytesAsync(NativeTestBuilds.LibchdrFixture("dvd-zlib.chd"));
         byte[] logical = await File.ReadAllBytesAsync(NativeTestBuilds.LibchdrFixture("dvd-zlib.logical"));

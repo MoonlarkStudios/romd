@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Romd.Media.Nintendo;
 using Romd.Storage;
-using ZstdSharp;
+using Romd.Storage.Compression;
 
 namespace Romd.Media.Rvz;
 
@@ -16,7 +16,7 @@ public sealed class RvzEncoder
     private const int HeadBytes = 0x48, DiscBytes = 0xDC, HeaderBytes = HeadBytes + DiscBytes;
     private const uint Version = 0x01000000;
     public static string EncoderBuild { get; } = "romd-media-encoder/mvid:" + typeof(RvzEncoder).Module.ModuleVersionId +
-        ";zstdsharp/mvid:" + typeof(Compressor).Module.ModuleVersionId;
+        ";" + RvzCodec.ZstandardBuild;
 
     /// <summary>Requires an empty, seekable output; clears it on failure or cancellation.</summary>
     public async Task<RvzEncodeResult> EncodeGameCubeAsync(IRandomAccessContent source, Stream destination,
@@ -55,9 +55,9 @@ public sealed class RvzEncoder
                 packed = ArrayPool<byte>.Shared.Rent(options.ChunkBytes);
             // Table compression is independent too. Include its input/output and codec workspace
             // in the bound: inputs never exceed max(chunk size, 12*ceil(logical limit/chunk size)).
-            using var compressor = options.Compression == RvzEncodeCompression.Zstandard ? new Compressor(options.CompressionLevel) : null;
+            using var compressor = options.Compression == RvzEncodeCompression.Zstandard ? new ZstandardFrameEncoder(options.CompressionLevel) : null;
             if (compressor is not null)
-                compressed = ArrayPool<byte>.Shared.Rent(Compressor.GetCompressBound(Math.Max(options.ChunkBytes, tableBytes)));
+                compressed = ArrayPool<byte>.Shared.Rent(ZstandardFrameEncoder.GetMaxCompressedLength(Math.Max(options.ChunkBytes, tableBytes)));
             var packing = options.PackJunk ? new RvzPackingEncoder() : null;
             byte[] header = new byte[HeaderBytes], alignment = new byte[3];
             if (!await WriteAsync(destination, header, options.MaxOutputBytes, ct))
@@ -86,7 +86,7 @@ public sealed class RvzEncoder
                 if (compressor is not null)
                 {
                     ct.ThrowIfCancellationRequested();
-                    int encoded = compressor.Wrap(payload.Span, compressed!);
+                    int encoded = compressor.Compress(payload.Span, compressed!);
                     ct.ThrowIfCancellationRequested();
                     if (encoded < storedBytes)
                     {
@@ -117,14 +117,14 @@ public sealed class RvzEncoder
             BinaryPrimitives.WriteUInt32BigEndian(rawTable.AsSpan(20), (uint)groups);
             long rawOffset = destination.Position;
             ct.ThrowIfCancellationRequested();
-            int rawStored = compressor?.Wrap(rawTable, compressed!) ?? rawTable.Length;
+            int rawStored = compressor?.Compress(rawTable, compressed!) ?? rawTable.Length;
             ct.ThrowIfCancellationRequested();
             if (!await WriteAsync(destination, compressor is null ? rawTable : compressed!.AsMemory(0, rawStored),
                 options.MaxOutputBytes, ct))
                 return OutputLimit();
             long tableOffset = destination.Position;
             ct.ThrowIfCancellationRequested();
-            int tableStored = compressor?.Wrap(table, compressed!) ?? table.Length;
+            int tableStored = compressor?.Compress(table, compressed!) ?? table.Length;
             ct.ThrowIfCancellationRequested();
             if (!await WriteAsync(destination, compressor is null ? table : compressed!.AsMemory(0, tableStored),
                 options.MaxOutputBytes, ct))

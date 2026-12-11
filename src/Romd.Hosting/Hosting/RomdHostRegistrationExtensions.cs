@@ -474,6 +474,7 @@ public static class RomdHostRegistrationExtensions
             _developmentAdminCorsOrigins);
         services.AddOpenApi(openApiDocumentName, options =>
         {
+            options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1;
             options.AddSchemaTransformer(ApplyOpaquePublicIdSchemaAsync);
             options.AddSchemaTransformer(ApplyReferencePatchSchemaAsync);
             options.AddSchemaTransformer(ApplyReferenceRelationshipSchemaAsync);
@@ -851,6 +852,7 @@ public static class RomdHostRegistrationExtensions
         services.Replace(ServiceDescriptor.Transient<ICorsPolicyProvider, ConsumerWebAppCorsPolicyProvider>());
         services.AddOpenApi(openApiDocumentName, options =>
         {
+            options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1;
             options.AddSchemaTransformer(ApplyOpaquePublicIdSchemaAsync);
             options.AddSchemaTransformer(ApplyReferencePatchSchemaAsync);
             options.AddSchemaTransformer(ApplyReferenceRelationshipSchemaAsync);
