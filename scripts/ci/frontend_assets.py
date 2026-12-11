@@ -52,7 +52,7 @@ def assets(root, stage=False):
         if inventory(target) != expected:
             raise ValueError('Host assets differ from the current frontend build')
         if not stage:
-            manifest_path = host / 'obj/Release/net10.0/staticwebassets.build.json'
+            manifest_path = host / 'obj/Release/net11.0/staticwebassets.build.json'
             contained(root, manifest_path)
             manifest = json.loads(manifest_path.read_text())
             primary = {Path(item['Identity']).resolve(): item for item in manifest['Assets']

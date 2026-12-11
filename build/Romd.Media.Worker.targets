@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <RomdMediaWorkerProject>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../src/Romd.Media.Worker/Romd.Media.Worker.csproj'))</RomdMediaWorkerProject>
-    <RomdMediaWorkerBuildDirectory>$([System.IO.Path]::GetDirectoryName('$(RomdMediaWorkerProject)'))/bin/$(Configuration)/net10.0/</RomdMediaWorkerBuildDirectory>
+    <RomdMediaWorkerBuildDirectory>$([System.IO.Path]::GetDirectoryName('$(RomdMediaWorkerProject)'))/bin/$(Configuration)/net11.0/</RomdMediaWorkerBuildDirectory>
   </PropertyGroup>
 
   <ItemGroup>

@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using Romd.Media.Processes;
 
 namespace Romd.Infrastructure.Import;
 
@@ -195,6 +196,7 @@ public sealed record SourceFileIdentity(
         {
             if (!IsRegular(StatHandle(handle)))
                 throw NotRegular();
+            NativeFileLease.EnableRegularFilePositioning(descriptor);
             return new FileStream(handle, FileAccess.Read);
         }
         catch

@@ -50,6 +50,12 @@ def check(root, runtime=True):
         errors.append('mise pnpm must match web/package.json packageManager')
     workflow = (root / '.github/workflows/ci.yml').read_text()
     workflows = '\n'.join(path.read_text() for path in sorted((root / '.github/workflows').glob('*.y*ml')))
+    # Only the backend migration comparison also executes the released worker.
+    baseline_selector = 'global-json-file: .artifacts/upgrade-baseline/global.json'
+    backend = workflow.partition('\n  backend:\n')[2].split('\n  infrastructure:\n', 1)[0]
+    if backend.count(baseline_selector) != 1 or workflows.count(baseline_selector) != 1:
+        errors.append('Only the backend migration comparison must install the released worker runtime')
+    workflows = workflows.replace(baseline_selector, 'global-json-file: global.json', 1)
     setups = len(re.findall(r'uses:\s*actions/setup-dotnet@', workflows))
     selectors = re.findall(r'^\s*global-json-file:\s*(.+)$', workflows, re.MULTILINE)
     if (not setups or len(selectors) != setups or set(selectors) != {'global.json'}

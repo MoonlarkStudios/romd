@@ -60,7 +60,7 @@ largest input and up to 600 seconds of CPU and wall time per inspection.
   for supported CHD geometry. Measures container/track bytes only.
 
 ```bash
-mise exec -- dotnet tools/Romd.Media.Probe/bin/Release/net10.0/Romd.Media.Probe.dll \
+mise exec -- dotnet tools/Romd.Media.Probe/bin/Release/net11.0/Romd.Media.Probe.dll \
   --chd-cd-inspection-probe /absolute/configuration.json /absolute/new-report.json
 ```
 
@@ -172,7 +172,7 @@ measured.
   originals are never modified.
 
 ```bash
-mise exec -- dotnet tools/Romd.Media.Probe/bin/Release/net10.0/Romd.Media.Probe.dll \
+mise exec -- dotnet tools/Romd.Media.Probe/bin/Release/net11.0/Romd.Media.Probe.dll \
   --chd-cd-qualification-probe /absolute/configuration.json /absolute/new-report.json
 ```
 
@@ -259,7 +259,7 @@ never patch retained CAS bytes or apply that workaround to other writers.)*
 Run from the repository root and write the report to a scratch directory.
 
 ```sh
-mise exec -- dotnet tools/Romd.Media.Probe/bin/Release/net10.0/Romd.Media.Probe.dll \
+mise exec -- dotnet tools/Romd.Media.Probe/bin/Release/net11.0/Romd.Media.Probe.dll \
   /absolute/path/fixtures.json /absolute/path/results.json
 ```
 
@@ -325,7 +325,7 @@ chunk boundaries, `EOF`) via both the decoder and VFS TestServer.
 
   ```sh
   python3 tools/Romd.Media.Probe/test-recipe-reports.py \
-    /absolute/repo/tools/Romd.Media.Probe/bin/Release/net10.0/Romd.Media.Probe.dll \
+    /absolute/repo/tools/Romd.Media.Probe/bin/Release/net11.0/Romd.Media.Probe.dll \
     /absolute/path/new-safety-evidence
   ```
 
@@ -402,7 +402,7 @@ Hash the completed receipt and put that digest in `EncodeReceiptSha256`.
 Run from the repository root after building the probe.
 
 ```sh
-mise exec -- dotnet tools/Romd.Media.Probe/bin/Release/net10.0/Romd.Media.Probe.dll \
+mise exec -- dotnet tools/Romd.Media.Probe/bin/Release/net11.0/Romd.Media.Probe.dll \
   --chd-recipe-probe /absolute/spec.json /absolute/new-report.json
 ```
 
