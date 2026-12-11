@@ -21,8 +21,7 @@
         "dependencies": {
           "Moonlark.Libchdr": "[1.0.0-preview.1, )",
           "Romd.Storage": "[1.0.0, )",
-          "SharpCompress": "[0.50.6, )",
-          "ZstdSharp.Port": "[0.8.8, )"
+          "SharpCompress": "[0.50.6, )"
         }
       },
       "romd.storage": {
@@ -34,8 +33,7 @@
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.16, )",
           "Microsoft.Extensions.Options.DataAnnotations": "[10.0.16, )",
           "Romd.Domain": "[1.0.0, )",
-          "System.IO.Hashing": "[10.0.16, )",
-          "ZstdSharp.Port": "[0.8.8, )"
+          "System.IO.Hashing": "[10.0.16, )"
         }
       },
       "Microsoft.Extensions.Configuration": {
@@ -82,12 +80,6 @@
         "requested": "[10.0.16, )",
         "resolved": "10.0.16",
         "contentHash": "bu1jJucgnXHL1SYdQhNoIc996eWpeq8VibqDpXvd2k31/jpSpBCJHk+ABh78tI0OuUcPtMv0ZX9apZS0h70P8w=="
-      },
-      "ZstdSharp.Port": {
-        "type": "CentralTransitive",
-        "requested": "[0.8.8, )",
-        "resolved": "0.8.8",
-        "contentHash": "UIDFkA5DC3en3tOJ3Mof11yBx9kUQLsaeo/oFdvN6Bbkr9E9+VCqfIadHci8cu+I51K2Sl7XYWVl2R/mA75NBQ=="
       }
     }
   }

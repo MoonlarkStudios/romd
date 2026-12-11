@@ -1,4 +1,4 @@
-using ZstdSharp;
+using Romd.Storage.Compression;
 
 namespace Romd.Media.Rvz;
 
@@ -28,7 +28,7 @@ public static class RvzCanonicalBounds
         // Each stored group may need three alignment bytes. Both descriptor tables are
         // always compressed, so their codec expansion bounds belong in the reservation.
         long maximumOutputBytes = checked(HeaderBytes + logicalBytes + 3L * groups +
-            Compressor.GetCompressBound(RawTableBytes) + Compressor.GetCompressBound(tableBytes));
+            ZstandardFrameEncoder.GetMaxCompressedLength(RawTableBytes) + ZstandardFrameEncoder.GetMaxCompressedLength(tableBytes));
         ct.ThrowIfCancellationRequested();
         return new RvzCanonicalOutputBound.Success(maximumOutputBytes);
     }
@@ -56,8 +56,8 @@ public static class RvzCanonicalBounds
         // encrypted chunks; up to 65 raw areas split raw chunks. Alignment, the
         // 64*48 partition table and both compressed tables remain separate costs.
         long maximumOutputBytes = checked(HeaderBytes + logicalBytes + 120 * sectors + 5 * partitionGroups +
-            3 * groups + 3072 + Compressor.GetCompressBound(1560) +
-            Compressor.GetCompressBound(checked((int)(GroupEntryBytes * groups))));
+            3 * groups + 3072 + ZstandardFrameEncoder.GetMaxCompressedLength(1560) +
+            ZstandardFrameEncoder.GetMaxCompressedLength(checked((int)(GroupEntryBytes * groups))));
         ct.ThrowIfCancellationRequested();
         return new RvzCanonicalOutputBound.Success(maximumOutputBytes);
     }

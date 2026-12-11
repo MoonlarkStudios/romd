@@ -324,6 +324,27 @@ public sealed class RandomAccessContentTests : IAsyncLifetime
         encoded[..length].ShouldBe(streamed.ToArray());
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(19)]
+    [InlineData(22)]
+    public async Task WriteAsync_IndependentZstandardReaderCanReadFramesAndSeekTable(int level)
+    {
+        byte[] bytes = Content();
+        var key = StorageKey.FromHash(Sha256.FromSpan(SHA256.HashData(bytes)));
+        using var file = new MemoryStream();
+        await SeekableZstandard.WriteAsync(new MemoryStream(bytes), file, FrameSize, level,
+            bytes.Length, key, null, bytes.Length, CancellationToken.None);
+        file.Position = 0;
+
+        using var decoder = new DecompressionStream(file);
+        using var original = new MemoryStream();
+        await decoder.CopyToAsync(original);
+
+        original.ToArray().ShouldBe(bytes);
+    }
+
     [Fact]
     public async Task RetrieveAsync_FrameDecodingPastItsIndexedSize_IsRejected()
     {

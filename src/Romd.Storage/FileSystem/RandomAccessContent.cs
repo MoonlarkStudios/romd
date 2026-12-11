@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.IO.Hashing;
 using Microsoft.Win32.SafeHandles;
-using ZstdSharp;
+using System.IO.Compression;
 
 namespace Romd.Storage.FileSystem;
 
@@ -16,7 +16,6 @@ internal sealed class RandomAccessContent : IRandomAccessContent
     private readonly SafeFileHandle _handle;
     private readonly SeekableZstandard.Index? _index;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly Decompressor? _decompressor;
     private byte[]? _decoded;
     private byte[]? _compressed;
     private int _cachedFrame = -1;
@@ -27,8 +26,6 @@ internal sealed class RandomAccessContent : IRandomAccessContent
         _handle = handle;
         _index = index;
         Length = index?.Length ?? RandomAccess.GetLength(handle);
-        if (index is not null)
-            _decompressor = new Decompressor();
         ContentStoreDiagnostics.Readers.Add(1);
     }
 
@@ -70,16 +67,9 @@ internal sealed class RandomAccessContent : IRandomAccessContent
                     await SeekableZstandard.ReadExactlyAsync(_handle, _compressed.AsMemory(0, frame.StoredSize),
                         frame.Offset, ct).ConfigureAwait(false);
                     ContentStoreDiagnostics.StoredBytesRead.Add(frame.StoredSize);
-                    int decoded;
-                    try
-                    {
-                        decoded = _decompressor!.Unwrap(_compressed.AsSpan(0, frame.StoredSize),
-                            _decoded.AsSpan(0, frame.Size));
-                    }
-                    catch (ZstdException ex)
-                    {
-                        throw new InvalidDataException("Invalid compressed CAS frame.", ex);
-                    }
+                    if (!ZstandardDecoder.TryDecompress(_compressed.AsSpan(0, frame.StoredSize),
+                        _decoded.AsSpan(0, frame.Size), out int decoded))
+                        throw new InvalidDataException("Invalid compressed CAS frame.");
                     if (decoded != frame.Size ||
                         (uint)XxHash64.HashToUInt64(_decoded.AsSpan(0, decoded)) != frame.Checksum)
                         throw new InvalidDataException("CAS frame checksum or length mismatch.");
@@ -131,7 +121,6 @@ internal sealed class RandomAccessContent : IRandomAccessContent
             _disposed = true;
             ContentStoreDiagnostics.Readers.Add(-1);
             _handle.Dispose();
-            _decompressor?.Dispose();
             if (_decoded is not null)
                 ArrayPool<byte>.Shared.Return(_decoded);
             if (_compressed is not null)
