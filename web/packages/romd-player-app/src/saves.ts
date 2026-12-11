@@ -6,10 +6,10 @@ interface SavesRuntime {
   paused: boolean;
   gameManager: {
     supportsStates(): boolean;
-    getState(): Uint8Array;
+    getState(): Uint8Array<ArrayBuffer>;
     loadState(state: Uint8Array): void;
-    screenshot(): Promise<Uint8Array>;
-    getSaveFile(flush?: boolean): Uint8Array | null;
+    screenshot(): Promise<Uint8Array<ArrayBuffer>>;
+    getSaveFile(flush?: boolean): Uint8Array<ArrayBuffer> | null;
     getSaveFilePath(): string;
     loadSaveFiles(): void;
     restart(): void;
@@ -47,6 +47,32 @@ export interface SessionSaves {
   insertGameSave(save: Uint8Array): void;
 }
 
+/** Loads a checkpoint, which takes the game's own save back with it. The
+ * save is only kept when the load changes it, so a rewind across no in-game
+ * save leaves the earlier backup alone. A save that cannot be kept undoes the
+ * load. */
+export async function rewindKeepingGameSave(
+  saves: Pick<SessionSaves, 'readGameSave' | 'captureState' | 'loadState'>,
+  checkpoint: Uint8Array<ArrayBuffer>,
+  keep: (save: Uint8Array<ArrayBuffer>) => Promise<void>,
+): Promise<void> {
+  const before = saves.readGameSave(true);
+  const current = saves.captureState();
+  saves.loadState(checkpoint);
+  const after = saves.readGameSave(true);
+  if (
+    !before ||
+    (after?.length === before.length && before.every((byte, index) => byte === after[index]))
+  )
+    return;
+  try {
+    await keep(before);
+  } catch (error) {
+    saves.loadState(current);
+    throw error;
+  }
+}
+
 /** Adapter for the pinned 4.2.3 runtime. Its screenshot is written by the
  * running game loop and waited for without a limit, so one is only asked for
  * while the game runs, never while another is outstanding, and a late one is
@@ -65,37 +91,37 @@ export function createSessionSaves(
   const { gameManager } = runtime;
   let frame: Uint8Array<ArrayBuffer> | null = null;
   let outstanding = false;
-  return {
-    captureFrame() {
-      if (runtime.paused || outstanding) return Promise.resolve();
-      frame = null;
-      outstanding = true;
-      return new Promise((resolve) => {
-        let waiting = true;
-        const settle = () => {
-          waiting = false;
+  let pending: Promise<Uint8Array<ArrayBuffer> | null> | undefined;
+  const takeFrame = (): Promise<Uint8Array<ArrayBuffer> | null> => {
+    if (pending) return pending;
+    if (runtime.paused || outstanding) return Promise.resolve(null);
+    outstanding = true;
+    pending = new Promise<Uint8Array<ArrayBuffer> | null>((resolve) => {
+      const timer = timers.setTimeout(() => resolve(null), FRAME_CAPTURE_TIMEOUT_MS);
+      new Promise<Uint8Array<ArrayBuffer>>((taken) => taken(gameManager.screenshot()))
+        .then(
+          (png) => resolve(png.byteLength ? png : null),
+          () => resolve(null),
+        )
+        .finally(() => {
           timers.clearTimeout(timer);
-          resolve();
-        };
-        const timer = timers.setTimeout(settle, FRAME_CAPTURE_TIMEOUT_MS);
-        new Promise<Uint8Array>((taken) => taken(gameManager.screenshot()))
-          .then((png) => {
-            if (waiting && png.byteLength > 0) frame = new Uint8Array(png);
-          })
-          .catch(() => undefined)
-          .finally(() => {
-            outstanding = false;
-            if (waiting) settle();
-          });
-      });
+          outstanding = false;
+        });
+    }).finally(() => {
+      pending = undefined;
+    });
+    return pending;
+  };
+  return {
+    async captureFrame() {
+      if (!runtime.paused) frame = await takeFrame();
     },
     frame: () => frame,
-    captureState: () => new Uint8Array(gameManager.getState()),
+    // 4.2.3 getState copies the WASM heap view into an owned Uint8Array.
+    captureState: () => gameManager.getState(),
     loadState: (state) => gameManager.loadState(state),
-    readGameSave(flush) {
-      const save = gameManager.getSaveFile(flush);
-      return save ? new Uint8Array(save) : null;
-    },
+    // Both file reads in the pinned runtime return owned FS.readFile bytes.
+    readGameSave: (flush) => gameManager.getSaveFile(flush),
     gameSaveName: () => gameManager.getSaveFilePath().split('/').pop() ?? '',
     insertGameSave(save) {
       // The same steps as the native "import save file" button.

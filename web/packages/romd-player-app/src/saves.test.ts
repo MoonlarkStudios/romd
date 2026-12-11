@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createSessionSaves, FRAME_CAPTURE_TIMEOUT_MS } from './saves';
+import { createSessionSaves, FRAME_CAPTURE_TIMEOUT_MS, rewindKeepingGameSave } from './saves';
 
 function runtime(supportsStates = true) {
   const savePath = '/data/saves/Snes9x/game.srm';
@@ -152,5 +152,55 @@ describe('createSessionSaves', () => {
     const saves = createSessionSaves(emulator, '4.2.3', window);
     await saves?.captureFrame();
     expect(emulator.gameManager.screenshot).not.toHaveBeenCalled();
+  });
+});
+
+describe('rewinding to a checkpoint', () => {
+  function session(savedByCheckpoint: number | null, savedNow: number | null = 2) {
+    let save = savedNow;
+    const saves = {
+      readGameSave: () => (save === null ? null : Uint8Array.of(save)),
+      captureState: () => Uint8Array.of(9),
+      loadState: vi.fn((state: Uint8Array) => {
+        if (state[0] === 7) save = savedByCheckpoint;
+        if (state[0] === 9) save = savedNow;
+      }),
+    };
+    return saves;
+  }
+  const checkpoint = Uint8Array.of(7);
+
+  it('keeps the game save the load takes back', async () => {
+    const saves = session(1);
+    const keep = vi.fn(async () => {});
+    await rewindKeepingGameSave(saves, checkpoint, keep);
+    expect(saves.loadState).toHaveBeenCalledExactlyOnceWith(checkpoint);
+    expect(keep).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(2));
+  });
+
+  it('leaves the earlier backup alone when the load does not change the game save', async () => {
+    const saves = session(2);
+    const keep = vi.fn(async () => {});
+    await rewindKeepingGameSave(saves, checkpoint, keep);
+    expect(saves.loadState).toHaveBeenCalledExactlyOnceWith(checkpoint);
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it('has nothing to keep before the game has saved', async () => {
+    const saves = session(null, null);
+    const keep = vi.fn(async () => {});
+    await rewindKeepingGameSave(saves, checkpoint, keep);
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it('puts the game back where it was when the save cannot be kept', async () => {
+    const saves = session(1);
+    await expect(
+      rewindKeepingGameSave(saves, checkpoint, async () => {
+        throw new Error('storage full');
+      }),
+    ).rejects.toThrow('storage full');
+    expect(saves.loadState).toHaveBeenLastCalledWith(Uint8Array.of(9));
+    expect(saves.readGameSave()).toEqual(Uint8Array.of(2));
   });
 });

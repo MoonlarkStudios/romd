@@ -14,7 +14,11 @@ const TOP = 3;
 const LEFT_SHOULDER = 4;
 const RIGHT_SHOULDER = 5;
 
-function fixture(version = '4.2.3', quickSaves = true) {
+function fixture(
+  version = '4.2.3',
+  quickSaves = true,
+  transport?: Parameters<typeof installSessionShell>[6],
+) {
   const game = vi.fn();
   const forward = (type: string) => (event: Record<string, unknown>) =>
     game(type, event.index ?? event.axis, event.value, event.type);
@@ -34,7 +38,15 @@ function fixture(version = '4.2.3', quickSaves = true) {
     },
   };
   const post = vi.fn();
-  const shell = installSessionShell(runtime, version, document, window, post, () => quickSaves);
+  const shell = installSessionShell(
+    runtime,
+    version,
+    document,
+    window,
+    post,
+    () => quickSaves,
+    transport,
+  );
   const press = (index: number, pad = 0) => {
     sampled[pad] ??= [];
     if (!sampled[pad].includes(index)) sampled[pad].push(index);
@@ -129,6 +141,47 @@ describe('installSessionShell', () => {
     active = null;
     document.body.replaceChildren();
     vi.useRealTimers();
+  });
+
+  it('takes trigger chords in either order and releases speed on either release, disconnect or menu', () => {
+    const setSpeed = vi.fn();
+    const { press, release, shell, runtime, game, post } = fixture('4.2.3', false, {
+      rewind: () => true,
+      fastForward: () => true,
+      setSpeed,
+    });
+    active = shell;
+    press(6);
+    press(SELECT);
+    expect(post).toHaveBeenCalledWith('timeline-requested');
+    expect(game).toHaveBeenCalledWith('up', 6, undefined, 'buttonup');
+    release(6);
+    release(SELECT);
+    game.mockClear();
+    for (const firstUp of [
+      SELECT,
+      7,
+    ]) {
+      press(SELECT);
+      press(7);
+      expect(setSpeed).toHaveBeenLastCalledWith(true);
+      release(firstUp);
+      expect(setSpeed).toHaveBeenLastCalledWith(false);
+      release(firstUp === 7 ? SELECT : 7);
+    }
+    expect(game).not.toHaveBeenCalled();
+    press(7);
+    press(SELECT);
+    runtime.gamepad.listeners.disconnected({
+      gamepadIndex: 0,
+    });
+    expect(setSpeed).toHaveBeenLastCalledWith(false);
+    release(7);
+    release(SELECT);
+    press(SELECT);
+    press(7);
+    shell?.setMode('menu', false);
+    expect(setSpeed).toHaveBeenLastCalledWith(false);
   });
 
   it('leaves unsupported versions and runtime shapes untouched', () => {
