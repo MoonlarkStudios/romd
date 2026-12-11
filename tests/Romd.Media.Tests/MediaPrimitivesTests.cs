@@ -42,7 +42,7 @@ public sealed class MediaPrimitivesTests
             encoder.Write(data);
         }
         byte[] stored = compressed.ToArray();
-        using var codec = RvzCodec.Create(RvzCodec.Lzma, properties)!;
+        var codec = RvzCodec.Create(RvzCodec.Lzma, properties)!;
         byte[] output = new byte[0x30000];
         codec.Decompress(stored, stored.Length, output); // warm up JIT-time allocations
 

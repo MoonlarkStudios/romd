@@ -15,7 +15,7 @@ request the advisory check blocks only on advisories the change adds; see
 
 The early `source-checks` job verifies workflow policy, the checksum-pinned
 Gitleaks installation and its positive/negative controls, new commit secrets,
-portable and both Linux NuGet graphs, registered C# style checks, and the
+and checked-in guidance. When the plan selects contracts it also verifies the portable and both Linux NuGet graphs, registered C# style checks, and the
 [consumer API compatibility gate](../decisions/consumer-api-stability.md#guardrails)
 with checksum-pinned `oasdiff`. Builds wait for this job. Each backend runner still restores its own portable locked
 assets before building. NuGet cache keys include the SDK, package/project inputs
@@ -26,12 +26,22 @@ Checks are displayed as `Area / what`, for example `Backend / integration
 and these documents refer to jobs by id. **CI gate** is the one display name
 that cannot change, because branch protection and release verification match it.
 
-The guidance, console, native, backend, infrastructure/integration partitions,
-web/OpenAPI and deployment contract suites remain required. The gate requires
-every job to succeed. A drill, or the console or native job, outside the
-selected scope records that decision without checking out the repository,
-loading images or installing tools. A failed or skipped job cannot produce a
-passing gate.
+The selector publishes a job plan from the PR merge commit and its base. PRs
+confined to TypeScript, TSX and CSS source or tests in the consumer, admin,
+player, consumer UI and player protocol packages run early source checks
+(including agent and documentation lint), web validation and dependency advisories.
+Accompanying feature and architecture Markdown is allowed. The admin routes
+file has a .NET hosting contract test and selects backend validation. Changes to
+app entry HTML or module, public assets, TypeScript configuration or Vite configuration
+also run host publication checks and the production Compose smoke. Schema,
+generated client, dependency, host, CI and unknown inputs select the broader
+contract, backend and web checks.
+
+GitHub allocates runners only for selected jobs and drills. **CI gate** compares
+every job result with the plan. It requires success for selected jobs and a
+skipped result for each unselected job. A missing plan, failure, cancellation
+or unexpected skip blocks merging. Main pushes and reusable CI runs select
+every job and both production drills.
 
 ## Backend test partitions
 
@@ -67,8 +77,7 @@ The direct download host returned HTTP 403 to hosted runners during qualificatio
 Tool paths are exported only to those jobs. No runner, external service or
 additional artifact retention is added.
 
-Eight previously optional probes now run on every PR, main push and reusable
-release verification:
+Eight probes run whenever CI selects the integration suite:
 
 - Two real nginx streaming probes exercise both shipped ingress templates:
   bounded backpressure, no VFS, grant-download, ticket-download or CD-archive
@@ -129,8 +138,8 @@ for a pull request from its changed-path inventory:
   explicit list excludes files used only by the separate source advisory gate.
   Shared security policy and image/SBOM tools still select the rehearsal.
 - The **CHD drill** runs when it changes a shipped ingress template, `native/`,
-  `scripts/e2e/`, a `Romd.Media*` or `Moonlark.*` project, or any path containing
-  `chd`. The drill creates and redeems download tickets through ingress.
+  `scripts/e2e/`, a `Romd.Media*` or `Moonlark.*` project, or another path containing
+  `chd` outside the explicitly classified web sources and publication inputs. The drill creates and redeems download tickets through ingress.
 - `Dockerfile`, `.dockerignore`, `compose.yaml`, workflows, `scripts/ci/` and
   `scripts/validation/` select both.
 
@@ -142,7 +151,7 @@ Main pushes always run both drills, so a change that skipped one on its pull
 request is verified on `main`. The release workflow does not repeat CI: it
 requires the successful `main` push run for the tagged commit. The image build
 and source deployment drill, and the deployment, ingress and CHD harness
-contract tests, run on every pull request. The source drill checks that the
+contract tests, run whenever CI selects production Compose. The source drill checks that the
 slashless download-ticket POST reaches the admin host. Extend the path lists
 only with regression tests.
 
@@ -165,8 +174,7 @@ and `native` jobs:
 - The **console** job runs when the pull request changes
   `clients/romd_console/`, `brand/`, `reference-data/`, `scripts/presentation/`
   or `tools/Romd.ReferenceData.Tool/`. The backend job runs the same reference
-  catalog and presentation checks from the repository root on every pull
-  request.
+  catalog and presentation checks from the repository root whenever backend tests run.
 - The **native** job runs when it changes `native/`, `build/`,
   `scripts/native/`, `scripts/containers/`, a `Moonlark.*` project,
   `.gitmodules`, `.editorconfig`, `Directory.Packages.props` or `global.json`.
@@ -174,11 +182,8 @@ and `native` jobs:
   select it.
 - The paths that select both drills select both jobs.
 
-A job outside the scope still starts, prints `Selected: false` and succeeds, so
-the gate receives a result for it. The workflow policy accepts only that exact
-condition on each step, and validation routing accepts it only for the checks
-registered to those two jobs. Main pushes and release verification always run
-both jobs.
+The workflow policy checks each job condition against its selector and
+requires the planned tests to run once the job starts.
 
 ## Native build for backend tests
 
@@ -199,8 +204,16 @@ the key in the same change that introduces it.
 
 ## Build web assets once
 
-The web job installs the frozen workspace, runs lint/tests/build/OpenAPI drift,
-then stages those fresh `dist` files into the two hosts. It builds the hosts
+The web job installs the frozen workspace and runs lint, the full production build
+and tests in order. Lint checks the generated catalog once. Tests use the current
+build outputs for workspace imports. On application source PRs, pnpm selects
+changed packages and their transitive dependents for Vitest. For example,
+consumer UI includes both portals, and player protocol includes consumer and
+player. Build configuration, shared foundation, dependency inputs, mixed unknown
+changes and main pushes run all test projects. The root Node and catalog tests
+run on every web job. Standalone local `pnpm test` still prepares its dependencies. Changes that can affect the API regenerate the schemas and clients and
+check for drift. When the plan selects publication, CI stages the fresh
+`dist` files into the two hosts. It builds the hosts
 without invoking another frontend build. `scripts/ci/frontend_assets.py`
 rejects missing entry points and links, compares every staged file with the web
 output, and verifies matching SHA-256 integrity and publication settings in

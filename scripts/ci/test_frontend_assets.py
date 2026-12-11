@@ -23,7 +23,7 @@ class FrontendAssetTests(unittest.TestCase):
     def manifests(self):
         for host in HOSTS.values():
             directory = self.root / 'src' / host
-            manifest = directory / 'obj/Release/net10.0/staticwebassets.build.json'
+            manifest = directory / 'obj/Release/net11.0/staticwebassets.build.json'
             manifest.parent.mkdir(parents=True, exist_ok=True)
             manifest.write_text(json.dumps({'Assets': [
                 {'Identity': str(path), 'AssetRole': 'Primary', 'CopyToPublishDirectory': 'PreserveNewest',
@@ -57,7 +57,7 @@ class FrontendAssetTests(unittest.TestCase):
     def test_missing_manifest_asset_wrong_integrity_or_unpublished_asset_fails(self):
         assets(self.root, stage=True)
         self.manifests()
-        path = self.root / 'src/Romd.Admin.Host/obj/Release/net10.0/staticwebassets.build.json'
+        path = self.root / 'src/Romd.Admin.Host/obj/Release/net11.0/staticwebassets.build.json'
         original = json.loads(path.read_text())
         for key, value in [('Integrity', 'wrong'), ('CopyToPublishDirectory', 'Never')]:
             modified = json.loads(json.dumps(original)); modified['Assets'][0][key] = value

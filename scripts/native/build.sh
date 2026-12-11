@@ -23,7 +23,7 @@ engineering=tools/Moonlark.Native.Engineering
 cli() {
   local name clear=()
   for name in $(compgen -e); do [[ "$name" == GIT_* && "$name" != GIT_PAGER ]] && clear+=(-u "$name"); done
-  env ${clear[@]+"${clear[@]}"} dotnet "$engineering/bin/Release/net10.0/Moonlark.Native.Engineering.dll" "$@"
+  env ${clear[@]+"${clear[@]}"} dotnet "$engineering/bin/Release/net11.0/Moonlark.Native.Engineering.dll" "$@"
 }
 build_cli() { dotnet build "$engineering" -c Release -nologo -v quiet; }
 

@@ -126,7 +126,7 @@ def execute(checks, root, evidence, ci=False, filter_value=None, keep_going=Fals
               'environment': {'platform': platform.platform(), 'mode': 'ci' if ci else 'local'},
               'started': _now(), 'finished': None, 'durationSeconds': None, 'checks': [], 'notRun': []}
     values = dict(probe=str(root / 'tools/Romd.Media.Probe/bin' /
-                            ('Release' if ci else 'Debug') / 'net10.0/Romd.Media.Probe.dll'),
+                            ('Release' if ci else 'Debug') / 'net11.0/Romd.Media.Probe.dll'),
                   evidence=str(evidence), filter=filter_value)
     for check in checks:
         template = check['ci' if ci else 'local']

@@ -5,11 +5,11 @@ The tool uses ROMD's Logiqx XML and ClrMamePro readers and the same parser teste
 in `Romd.Dat.Tests`. It opens no database, host configuration or CAS and
 does not change input DATs or catalog relationships. CHDs and ZIPs are not inputs.
 
-Run from the repository root with the configured .NET 10 SDK:
+Run from the repository root with the configured .NET 11 SDK:
 
 ```sh
 mise exec -- dotnet build tools/Romd.Dat.Preview/Romd.Dat.Preview.csproj -warnaserror
-mise exec -- dotnet tools/Romd.Dat.Preview/bin/Debug/net10.0/Romd.Dat.Preview.dll \
+mise exec -- dotnet tools/Romd.Dat.Preview/bin/Debug/net11.0/Romd.Dat.Preview.dll \
   tests/Romd.Dat.Tests/Resources/redump_sony_ps1.dat \
   tests/Romd.Dat.Tests/Resources/nointro_nintendo_n64.dat \
   > /private/tmp/dat-disc-preview.json

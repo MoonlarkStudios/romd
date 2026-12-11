@@ -179,7 +179,7 @@ internal static class RomdHostProcesses
     }
 
     private static string HostAssembly(string project, string assembly) =>
-        Path.Combine(RepositoryRoot, "src", project, "bin", BuildConfiguration, "net10.0", assembly);
+        Path.Combine(RepositoryRoot, "src", project, "bin", BuildConfiguration, "net11.0", assembly);
 
     public static string RequestBufferDirectory(string dataDirectory) =>
         Path.Combine(dataDirectory, "temp", "requests");

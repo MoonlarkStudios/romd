@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 using Romd.Domain.Hashing;
 using Romd.Storage.Exceptions;
 using Microsoft.Win32.SafeHandles;
-using ZstdSharp;
+using Romd.Storage.Compression;
 
 namespace Romd.Storage.FileSystem;
 
@@ -50,10 +50,10 @@ internal static class SeekableZstandard
     internal static async Task<long> WriteAsync(Stream source, Stream destination, int frameSize,
         int level, long maxSize, StorageKey key, IProgress<StoreProgress>? progress, long? totalSize, CancellationToken ct)
     {
-        using var compressor = new Compressor(level);
+        using var compressor = new ZstandardFrameEncoder(level);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] input = ArrayPool<byte>.Shared.Rent(frameSize);
-        byte[] output = ArrayPool<byte>.Shared.Rent(Compressor.GetCompressBound(frameSize));
+        byte[] output = ArrayPool<byte>.Shared.Rent(ZstandardFrameEncoder.GetMaxCompressedLength(frameSize));
         var entries = new List<(int Stored, int Size, uint Checksum)>();
         long total = 0;
         try
@@ -67,7 +67,7 @@ internal static class SeekableZstandard
                 if (size > maxSize - total || entries.Count == MaximumFrameCount)
                     throw new InvalidOperationException("Content exceeds seekable storage limits.");
                 hash.AppendData(input.AsSpan(0, size));
-                int stored = compressor.Wrap(input.AsSpan(0, size), output);
+                int stored = compressor.Compress(input.AsSpan(0, size), output);
                 await destination.WriteAsync(output.AsMemory(0, stored), ct).ConfigureAwait(false);
                 entries.Add((stored, size, (uint)XxHash64.HashToUInt64(input.AsSpan(0, size))));
                 total += size;
@@ -103,8 +103,8 @@ internal static class SeekableZstandard
     internal static int EncodedBound(int length, int frameSize)
     {
         int remainder = length % frameSize;
-        return checked(length / frameSize * Compressor.GetCompressBound(frameSize) +
-                       (remainder > 0 ? Compressor.GetCompressBound(remainder) : 0) +
+        return checked(length / frameSize * ZstandardFrameEncoder.GetMaxCompressedLength(frameSize) +
+                       (remainder > 0 ? ZstandardFrameEncoder.GetMaxCompressedLength(remainder) : 0) +
                        TableSize(FrameCount(length, frameSize)));
     }
 
@@ -122,13 +122,13 @@ internal static class SeekableZstandard
         if (actual != key.Hash)
             throw new ContentCorruptedException(key, key.Hash, actual);
 
-        using var compressor = new Compressor(level);
+        using var compressor = new ZstandardFrameEncoder(level);
         var entries = new (int Stored, int Size, uint Checksum)[FrameCount(content.Length, frameSize)];
         int written = 0;
         for (int i = 0; i < entries.Length; i++)
         {
             var frame = content.Slice(i * frameSize, Math.Min(frameSize, content.Length - i * frameSize));
-            int stored = compressor.Wrap(frame, destination[written..]);
+            int stored = compressor.Compress(frame, destination[written..]);
             entries[i] = (stored, frame.Length, (uint)XxHash64.HashToUInt64(frame));
             written += stored;
         }
@@ -165,9 +165,9 @@ internal static class SeekableZstandard
     internal static async Task<double> SampleRatioAsync(Stream source, int frameSize, int level, int frames,
         CancellationToken ct)
     {
-        using var compressor = new Compressor(level);
+        using var compressor = new ZstandardFrameEncoder(level);
         byte[] input = ArrayPool<byte>.Shared.Rent(frameSize);
-        byte[] output = ArrayPool<byte>.Shared.Rent(Compressor.GetCompressBound(frameSize));
+        byte[] output = ArrayPool<byte>.Shared.Rent(ZstandardFrameEncoder.GetMaxCompressedLength(frameSize));
         long stored = 0, total = 0;
         try
         {
@@ -177,7 +177,7 @@ internal static class SeekableZstandard
                 int size = await ReadFrameAsync(source, input.AsMemory(0, frameSize), ct).ConfigureAwait(false);
                 if (size == 0)
                     break;
-                stored += compressor.Wrap(input.AsSpan(0, size), output);
+                stored += compressor.Compress(input.AsSpan(0, size), output);
                 total += size;
                 if (size < frameSize)
                     break;
@@ -253,7 +253,7 @@ internal static class SeekableZstandard
                         frameSize = (int)size;
                     }
                     if (size == 0 || (last ? size > frameSize : size != frameSize) || stored == 0 ||
-                        stored > Compressor.GetCompressBound((int)size) || stored > tableOffset - storedOffset)
+                        stored > ZstandardFrameEncoder.GetMaxCompressedLength((int)size) || stored > tableOffset - storedOffset)
                         throw InvalidIndex();
                     offsets[frame] = storedOffset;
                     checksums[frame] = BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]);

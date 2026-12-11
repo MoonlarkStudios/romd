@@ -82,7 +82,7 @@
       ],
       "cwd": ".",
       "prerequisites": [
-        "Release tags (full-history checkout)"
+        "Release tags (full-history checkout) and the baseline worker runtime alongside the current SDK"
       ],
       "local": [
         "python3",
@@ -371,7 +371,7 @@
         "python3",
         "tools/Romd.Dat.Preview/test_preview.py",
         "--tool",
-        "tools/Romd.Dat.Preview/bin/Release/net10.0/Romd.Dat.Preview.dll"
+        "tools/Romd.Dat.Preview/bin/Release/net11.0/Romd.Dat.Preview.dll"
       ],
       "ci_job": "backend",
       "required_ci": true
@@ -696,14 +696,14 @@
         "web"
       ],
       "cwd": "web",
-      "prerequisites": [],
+      "prerequisites": ["CI uses the current web.build outputs and the catalog validation from web.lint"],
       "local": [
         "pnpm",
         "test"
       ],
       "ci": [
         "pnpm",
-        "test"
+        "test:ci"
       ],
       "ci_job": "web",
       "required_ci": true
