@@ -28,6 +28,10 @@ export const PLAYER_EVENT_NAMES = [
   'menu-requested',
   'quick-save-requested',
   'quick-load-requested',
+  'timeline-requested',
+  'timeline-closed',
+  'timeline-failed',
+  'fast-forward-requested',
   'shortcuts-shown',
   'shortcuts-hidden',
   'activity',
@@ -61,7 +65,30 @@ export const PLAYER_PAD_SHORTCUTS = [
     event: 'quick-load-requested',
     label: 'Quick load',
   },
+  {
+    button: 6,
+    control: 'Left trigger',
+    event: 'timeline-requested',
+    label: 'Rewind',
+  },
+  {
+    button: 7,
+    control: 'Right trigger',
+    event: 'fast-forward-requested',
+    label: 'Fast-forward',
+  },
 ] as const;
+
+export function isPadShortcutEnabled(
+  event: (typeof PLAYER_PAD_SHORTCUTS)[number]['event'],
+  quickSaves: boolean,
+  rewind: boolean,
+  fastForward: boolean,
+) {
+  if (event === 'timeline-requested') return rewind;
+  if (event === 'fast-forward-requested') return fastForward;
+  return event === 'menu-requested' || quickSaves;
+}
 
 export type PlayerEventName = (typeof PLAYER_EVENT_NAMES)[number];
 export type EmulatorJsSource = 'cdn' | 'bundled';
@@ -201,7 +228,53 @@ export interface PlayerSavesResultMessage {
   fileName?: string;
 }
 
+export const TIMELINE_WINDOW_MS = 30_000;
+export const TIMELINE_CHECKPOINTS = 60;
+export const TIMELINE_BYTES = 24 * 1024 * 1024;
+
+export type RewindMode = 'auto' | 'off';
+
+export interface PlayerTransportMessage {
+  rewindMode?: RewindMode;
+  type: 'transport';
+  rewind: boolean;
+  fastForward: boolean;
+  speeding: boolean;
+}
+
+export interface TimelineMoment {
+  agoMs: number;
+  image: Blob;
+}
+
+export interface PlayerTimelineMessage {
+  type: 'timeline';
+  moments: TimelineMoment[];
+}
+
+export type TransportCommand =
+  | {
+      type: 'set-rewind';
+      mode: RewindMode;
+    }
+  | {
+      type: 'open-timeline';
+    }
+  | {
+      type: 'finish-timeline';
+      index: number | null;
+    }
+  | {
+      type: 'fast-forward';
+      held: boolean;
+    };
+
 export type ParentToPlayerMessage =
+  | TransportCommand
+  | {
+      type: 'enable-transport';
+      mode?: RewindMode;
+    }
   | PlayerLoadMessage
   | PlayerShutdownMessage
   | PlayerShellMessage
@@ -249,6 +322,8 @@ export interface PlayerErrorEventMessage {
 
 export type PlayerEventMessage = PlayerLifecycleEventMessage | PlayerErrorEventMessage;
 export type PlayerToParentMessage =
+  | PlayerTransportMessage
+  | PlayerTimelineMessage
   | PlayerHelloMessage
   | PlayerEventMessage
   | PlayerSoundMessage
@@ -272,6 +347,34 @@ export function parseParentToPlayerMessage(value: unknown): ParentToPlayerMessag
     return null;
   }
 
+  if (
+    value.type === 'set-rewind' ||
+    (value.type === 'enable-transport' && value.mode !== undefined)
+  )
+    return value.mode === 'auto' || value.mode === 'off'
+      ? {
+          type: value.type,
+          mode: value.mode,
+        }
+      : null;
+  if (value.type === 'enable-transport' || value.type === 'open-timeline')
+    return {
+      type: value.type,
+    };
+  if (value.type === 'finish-timeline')
+    return value.index === null || (isRequestId(value.index) && value.index < TIMELINE_CHECKPOINTS)
+      ? {
+          type: value.type,
+          index: value.index,
+        }
+      : null;
+  if (value.type === 'fast-forward')
+    return typeof value.held === 'boolean'
+      ? {
+          type: value.type,
+          held: value.held,
+        }
+      : null;
   if (value.type === 'enable-controls')
     return {
       type: 'enable-controls',
@@ -371,6 +474,62 @@ export function parseParentToPlayerMessage(value: unknown): ParentToPlayerMessag
 export function parsePlayerToParentMessage(value: unknown): PlayerToParentMessage | null {
   if (!isRecord(value) || typeof value.type !== 'string') {
     return null;
+  }
+
+  if (value.type === 'transport') {
+    const { rewind, fastForward, speeding, rewindMode } = value;
+    return (rewindMode === undefined || rewindMode === 'auto' || rewindMode === 'off') &&
+      typeof rewind === 'boolean' &&
+      typeof fastForward === 'boolean' &&
+      typeof speeding === 'boolean' &&
+      (!speeding || fastForward)
+      ? {
+          type: value.type,
+          rewind,
+          ...(rewindMode
+            ? {
+                rewindMode,
+              }
+            : {}),
+          fastForward,
+          speeding,
+        }
+      : null;
+  }
+  if (value.type === 'timeline') {
+    if (
+      !Array.isArray(value.moments) ||
+      !value.moments.length ||
+      value.moments.length > TIMELINE_CHECKPOINTS
+    )
+      return null;
+    const moments: TimelineMoment[] = [];
+    let previous = TIMELINE_WINDOW_MS + 1;
+    let bytes = 0;
+    for (const entry of value.moments) {
+      if (
+        !isRecord(entry) ||
+        !isRequestId(entry.agoMs) ||
+        entry.agoMs === 0 ||
+        entry.agoMs >= previous ||
+        !(entry.image instanceof Blob) ||
+        entry.image.type !== 'image/png' ||
+        entry.image.size === 0 ||
+        entry.image.size > PLAYER_PROTOCOL_LIMITS.thumbnailBytes
+      )
+        return null;
+      bytes += entry.image.size;
+      if (bytes > TIMELINE_BYTES) return null;
+      previous = entry.agoMs;
+      moments.push({
+        agoMs: entry.agoMs,
+        image: entry.image,
+      });
+    }
+    return {
+      type: value.type,
+      moments,
+    };
   }
 
   if (value.type === 'hello') {
