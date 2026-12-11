@@ -29,6 +29,7 @@ const bridgeHarness = vi.hoisted(() => ({
   control: vi.fn(),
   setShell: vi.fn(),
   setSound: vi.fn(),
+  transport: vi.fn(),
   requestSaves:
     vi.fn<
       () => Promise<{
@@ -114,6 +115,7 @@ describe('BrowserPlayer', () => {
     bridgeHarness.control.mockReset();
     bridgeHarness.setShell.mockReset();
     bridgeHarness.setSound.mockReset();
+    bridgeHarness.transport.mockReset();
     bridgeHarness.requestSaves.mockReset();
     bridgeHarness.shutdown.mockResolvedValue();
     activityHarness.put.mockReset();
@@ -135,6 +137,7 @@ describe('BrowserPlayer', () => {
       control: bridgeHarness.control,
       setShell: bridgeHarness.setShell,
       setSound: bridgeHarness.setSound,
+      transport: bridgeHarness.transport,
       requestSaves: bridgeHarness.requestSaves,
     });
     vi.stubGlobal('fetch', vi.fn());
@@ -1191,30 +1194,34 @@ describe('BrowserPlayer', () => {
       }
     });
 
-    function connectPad() {
+    function connectPad(visible = true) {
       let pressed: number[] = [];
       Object.defineProperty(navigator, 'getGamepads', {
         configurable: true,
-        value: () => [
-          {
-            index: 0,
-            mapping: 'standard',
-            axes: [],
-            buttons: Array.from(
-              {
-                length: 17,
-              },
-              (_, index) => ({
-                pressed: pressed.includes(index),
-              }),
-            ),
-          },
-        ],
+        value: () =>
+          visible
+            ? [
+                {
+                  index: 0,
+                  mapping: 'standard',
+                  axes: [],
+                  buttons: Array.from(
+                    {
+                      length: 17,
+                    },
+                    (_, index) => ({
+                      pressed: pressed.includes(index),
+                    }),
+                  ),
+                },
+              ]
+            : [],
       });
       const frames = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
       return {
         frames,
         async tap(index: number) {
+          visible = true;
           pressed = [
             index,
           ];
@@ -1226,7 +1233,7 @@ describe('BrowserPlayer', () => {
     }
 
     it('lets a controller move through the menu, answer the leave dialog and resume', async () => {
-      const { frames, tap } = connectPad();
+      const { frames, tap } = connectPad(false);
       try {
         const { emit } = await startShellSession();
         emit('menu-requested');
@@ -1827,6 +1834,235 @@ describe('BrowserPlayer', () => {
       emit('menu-requested');
       emit('quick-save-requested');
       expect(bridgeHarness.requestSaves).not.toHaveBeenCalled();
+    });
+
+    it('scrubs one checkpoint with the first D-pad Left press and jumps with a shoulder', async () => {
+      const { frames, tap } = connectPad(false);
+      try {
+        await startShellSession();
+        const image = new Blob(
+          [
+            'preview',
+          ],
+          {
+            type: 'image/png',
+          },
+        );
+        act(() =>
+          bridgeHarness.create.mock.calls[0][3]({
+            type: 'timeline',
+            moments: [
+              8000,
+              5700,
+              1100,
+            ].map((agoMs) => ({
+              agoMs,
+              image,
+            })),
+          }),
+        );
+        await frames();
+        const rail = screen.getByRole('slider', {
+          name: 'Recent gameplay',
+        });
+        await tap(14);
+        expect(rail).toHaveAttribute('aria-valuetext', '1 second ago, moment 3 of 3');
+        await tap(4);
+        expect(rail).toHaveAttribute('aria-valuetext', '6 seconds ago, moment 2 of 3');
+        await tap(15);
+        expect(rail).toHaveAttribute('aria-valuetext', '1 second ago, moment 3 of 3');
+      } finally {
+        Reflect.deleteProperty(navigator, 'getGamepads');
+      }
+    });
+
+    it('opens the timeline from the menu, previews with the keyboard, cancels and resumes a selected point', async () => {
+      const { emit, frame } = await startShellSession();
+      const report = (data: unknown) => act(() => bridgeHarness.create.mock.calls[0][3](data));
+      report({
+        type: 'transport',
+        rewindMode: 'auto',
+        rewind: true,
+        fastForward: true,
+        speeding: false,
+      });
+      emit('menu-requested');
+      fireEvent.click(menuItem(/Settings/));
+      const recording = () =>
+        screen.getByRole('switch', {
+          name: 'Rewind recording',
+        });
+      expect(recording()).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(recording());
+      expect(bridgeHarness.transport).toHaveBeenLastCalledWith({
+        type: 'set-rewind',
+        mode: 'off',
+      });
+      report({
+        type: 'transport',
+        rewindMode: 'off',
+        rewind: false,
+        fastForward: true,
+        speeding: false,
+      });
+      // The action keeps its place and says why it has nothing to offer.
+      expect(menuItem(/Rewind.*Recording is off/)).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(menuItem(/Rewind.*Recording is off/));
+      expect(bridgeHarness.transport).toHaveBeenLastCalledWith({
+        type: 'set-rewind',
+        mode: 'off',
+      });
+      expect(recording()).toHaveAttribute('aria-checked', 'false');
+      fireEvent.click(recording());
+      expect(bridgeHarness.transport).toHaveBeenLastCalledWith({
+        type: 'set-rewind',
+        mode: 'auto',
+      });
+      report({
+        type: 'transport',
+        rewindMode: 'auto',
+        rewind: false,
+        fastForward: true,
+        speeding: false,
+      });
+      expect(menuItem(/Rewind.*Nothing recorded yet/)).toHaveAttribute('aria-disabled', 'true');
+      report({
+        type: 'transport',
+        rewind: false,
+        fastForward: true,
+        speeding: false,
+      });
+      expect(menuItem(/Rewind.*Not available/)).toHaveAttribute('aria-disabled', 'true');
+      expect(
+        screen.queryByRole('button', {
+          name: /Settings/,
+        }),
+      ).not.toBeInTheDocument();
+      report({
+        type: 'transport',
+        rewindMode: 'auto',
+        rewind: true,
+        fastForward: true,
+        speeding: false,
+      });
+      expect(menuItem('Rewind')).not.toHaveAttribute('aria-disabled');
+      fireEvent.click(menuItem('Rewind'));
+      expect(bridgeHarness.transport).toHaveBeenLastCalledWith({
+        type: 'open-timeline',
+      });
+      const image = new Blob(
+        [
+          'png',
+        ],
+        {
+          type: 'image/png',
+        },
+      );
+      const opened = {
+        type: 'timeline',
+        moments: [
+          {
+            agoMs: 17000,
+            image,
+          },
+          {
+            agoMs: 2000,
+            image,
+          },
+        ],
+      };
+      report(opened);
+      const rail = screen.getByRole('slider', {
+        name: 'Recent gameplay',
+      });
+      expect(rail).toHaveFocus();
+      fireEvent.keyDown(rail, {
+        key: 'ArrowLeft',
+      });
+      expect(rail).toHaveAttribute('aria-valuetext', '2 seconds ago, moment 2 of 2');
+      expect(
+        within(
+          screen.getByRole('dialog', {
+            name: 'Rewind',
+          }),
+        ).getByRole('presentation'),
+      ).toBeVisible();
+      fireEvent.keyDown(rail, {
+        key: 'Escape',
+      });
+      expect(bridgeHarness.transport).toHaveBeenLastCalledWith({
+        type: 'finish-timeline',
+        index: null,
+      });
+      // Cancelling goes back to where the player came from: the menu.
+      bridgeHarness.control.mockClear();
+      emit('timeline-closed');
+      expect(menuItem('Rewind')).toHaveFocus();
+      expect(bridgeHarness.control).not.toHaveBeenCalled();
+      emit('menu-requested');
+      expect(frame).toHaveFocus();
+      // Opened with the controller shortcut, it goes back to the game.
+      emit('timeline-requested');
+      report(opened);
+      fireEvent.keyDown(screen.getByRole('slider'), {
+        key: 'Escape',
+      });
+      emit('timeline-closed');
+      expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
+      expect(frame).toHaveFocus();
+      emit('timeline-requested');
+      report(opened);
+      expect(
+        screen.getByRole('button', {
+          name: 'Resume',
+        }),
+      ).toBeVisible();
+      fireEvent.keyDown(screen.getByRole('slider'), {
+        key: 'PageDown',
+      });
+      expect(screen.getByRole('slider')).toHaveAttribute(
+        'aria-valuetext',
+        '2 seconds ago, moment 2 of 2',
+      );
+      fireEvent.keyDown(screen.getByRole('slider'), {
+        key: 'PageDown',
+      });
+      expect(screen.getByRole('slider')).toHaveAttribute(
+        'aria-valuetext',
+        '17 seconds ago, moment 1 of 2',
+      );
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Rewind 17 s',
+        }),
+      );
+      const rewind = within(
+        screen.getByRole('dialog', {
+          name: 'Rewind',
+        }),
+      );
+      expect(rewind.getByRole('status')).toHaveTextContent('Rewinding…');
+      expect(bridgeHarness.transport).toHaveBeenLastCalledWith({
+        type: 'finish-timeline',
+        index: 0,
+      });
+      emit('timeline-failed');
+      expect(rewind.getByRole('alert')).toHaveTextContent(
+        "Couldn't back up your game save. Nothing was changed.",
+      );
+      expect(
+        screen.getByRole('button', {
+          name: 'Cancel',
+        }),
+      ).toBeEnabled();
+      report({
+        type: 'transport',
+        rewind: true,
+        fastForward: true,
+        speeding: true,
+      });
+      emit('timeline-closed');
+      expect(screen.getByLabelText('Fast-forward')).toHaveTextContent('2×');
     });
 
     it('shows the controller shortcuts while the player holds its shortcut layer open', async () => {

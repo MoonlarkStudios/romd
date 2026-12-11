@@ -1,6 +1,15 @@
 import { useEffect, useRef } from 'react';
 
-export type MenuPadInput = 'up' | 'down' | 'left' | 'right' | 'select' | 'back' | 'start';
+export type MenuPadInput =
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'select'
+  | 'back'
+  | 'start'
+  | 'earlier'
+  | 'later';
 
 const STICK_THRESHOLD = 0.5;
 // Standard gamepad layout: the bottom face button selects and the right one
@@ -19,6 +28,14 @@ const BUTTON_INPUTS: ReadonlyArray<
   [
     1,
     'back',
+  ],
+  [
+    4,
+    'earlier',
+  ],
+  [
+    5,
+    'later',
   ],
   [
     9,
@@ -42,22 +59,33 @@ const BUTTON_INPUTS: ReadonlyArray<
   ],
 ];
 
-function heldInputs(pad: Gamepad): Set<MenuPadInput> {
-  const held = new Set<MenuPadInput>();
-  for (const [index, input] of BUTTON_INPUTS) if (pad.buttons[index]?.pressed) held.add(input);
+function readPad(pad: Gamepad) {
+  const buttons = new Set<MenuPadInput>();
+  for (const [index, input] of BUTTON_INPUTS) {
+    const button = pad.buttons[index];
+    if (button?.pressed || button?.value >= 0.5) buttons.add(input);
+  }
   const [x = 0, y = 0] = pad.axes;
-  if (y < -STICK_THRESHOLD) held.add('up');
-  if (y > STICK_THRESHOLD) held.add('down');
-  if (x < -STICK_THRESHOLD) held.add('left');
-  if (x > STICK_THRESHOLD) held.add('right');
-  return held;
+  const stick = new Set<MenuPadInput>();
+  if (y < -STICK_THRESHOLD) stick.add('up');
+  if (y > STICK_THRESHOLD) stick.add('down');
+  if (x < -STICK_THRESHOLD) stick.add('left');
+  if (x > STICK_THRESHOLD) stick.add('right');
+  return {
+    buttons,
+    stick,
+  };
 }
 
 /** Reports controller presses while one of ROMD's menus is open: once per
  * press, from the D-pad, the left stick, the two face buttons and Start.
  * Whatever is held when the menu opens, such as the shortcut that opened it, is
  * ignored until it is let go. Only pads with the standard layout count. */
-export function useMenuGamepad(active: boolean, onInput: (input: MenuPadInput) => void): void {
+export function useMenuGamepad(
+  active: boolean,
+  onInput: (input: MenuPadInput) => void,
+  repeatHorizontal = false,
+): void {
   const onInputRef = useRef(onInput);
   useEffect(() => {
     onInputRef.current = onInput;
@@ -65,23 +93,76 @@ export function useMenuGamepad(active: boolean, onInput: (input: MenuPadInput) =
 
   useEffect(() => {
     if (!active || typeof navigator.getGamepads !== 'function') return;
-    const previous = new Map<number, Set<MenuPadInput>>();
+    const previous = new Map<number, ReturnType<typeof readPad>>();
+    const repeats = new Map<
+      number,
+      Map<
+        MenuPadInput,
+        {
+          since: number;
+          next: number;
+        }
+      >
+    >();
     let frame = 0;
-    const poll = () => {
+    let opening = true;
+    const poll = (now = 0) => {
+      const connected = new Set<number>();
       for (const pad of navigator.getGamepads()) {
         if (pad?.mapping !== 'standard') continue;
-        const held = heldInputs(pad);
+        connected.add(pad.index);
+        const held = readPad(pad);
         const before = previous.get(pad.index);
         previous.set(pad.index, held);
-        if (!before) continue;
-        for (const input of held) if (!before.has(input)) onInputRef.current(input);
+        if (!before) {
+          repeats.set(pad.index, new Map());
+          if (opening) continue;
+        }
+        const due = repeats.get(pad.index);
+        const horizontalPad = held.buttons.has('left') || held.buttons.has('right');
+        const verticalPad = held.buttons.has('up') || held.buttons.has('down');
+        for (const [, input] of BUTTON_INPUTS) {
+          const horizontal = input === 'left' || input === 'right';
+          // Chrome can expose a pad to the portal on its first press. That
+          // direction is new input; a held action must not activate the menu.
+          if (!before && !horizontal && input !== 'up' && input !== 'down') continue;
+          const button = held.buttons.has(input);
+          const stick = held.stick.has(input) && !(horizontal ? horizontalPad : verticalPad);
+          // Track physical sources separately: a held stick must never mask
+          // a fresh D-pad press. Releasing the D-pad must not re-arm that stick.
+          if ((button && !before?.buttons.has(input)) || (stick && !before?.stick.has(input))) {
+            onInputRef.current(input);
+            if (repeatHorizontal && horizontal)
+              due?.set(input, {
+                since: now,
+                next: now + 350,
+              });
+          } else if (!button && (!stick || before?.buttons.has(input))) {
+            due?.delete(input);
+          } else {
+            const repeat = due?.get(input);
+            if (repeat && now >= repeat.next) {
+              onInputRef.current(input);
+              // A long hold is crossing the list, so it picks up speed.
+              repeat.next = now + (now - repeat.since > 1200 ? 45 : 90);
+            }
+          }
+        }
+      }
+      for (const index of previous.keys()) {
+        if (!connected.has(index)) {
+          previous.delete(index);
+          repeats.delete(index);
+        }
       }
       frame = window.requestAnimationFrame(poll);
     };
     poll();
+    opening = false;
     return () => window.cancelAnimationFrame(frame);
   }, [
     active,
+    repeatHorizontal,
   ]);
 }
 

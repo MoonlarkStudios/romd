@@ -10,6 +10,7 @@ import {
   type PlayerToParentMessage,
   parseParentToPlayerMessage,
   parsePlayerInitMessage,
+  type RewindMode,
   SHIPWEB_PLAYER_PATH,
   SHIPWEB_RUNTIME,
 } from '@romd/player-protocol';
@@ -23,7 +24,7 @@ import {
   readNativeState,
   scopeBrowserSaveDatabase,
 } from './saveStorage';
-import { createSessionSaves, type SessionSaves } from './saves';
+import { createSessionSaves, rewindKeepingGameSave, type SessionSaves } from './saves';
 import { installSessionShell, type SessionShell } from './shell';
 import { type ShipWebSession, startShipWeb } from './shipWeb';
 import {
@@ -33,6 +34,7 @@ import {
 } from './shutdown';
 import { createSessionSound, type SessionSound } from './sound';
 import { openStateStorage, type StateStorage } from './stateStorage';
+import { SessionTransport } from './transport';
 
 export const ASSET_LOADING_TIMEOUT_MS = 20_000;
 export const CORE_LOADING_TIMEOUT_MS = 30_000;
@@ -97,6 +99,9 @@ export class PlayerBridge {
   private shell: SessionShell | null = null;
   private soundEnabled = false;
   private sound: SessionSound | null = null;
+  private transportEnabled = false;
+  private rewindMode: RewindMode = 'auto';
+  private transport: SessionTransport | null = null;
   private savesEnabled = false;
   // The portal has been sent the saves, so it can act on a quick save or load.
   private gameSaveExists: boolean | undefined;
@@ -204,6 +209,7 @@ export class PlayerBridge {
                   'session-shell',
                   'session-sound',
                   'session-saves',
+                  'session-transport',
                 ]
               : []),
           ],
@@ -227,6 +233,58 @@ export class PlayerBridge {
       return;
     }
 
+    if (message.type === 'enable-transport') {
+      this.transportEnabled = true;
+      this.rewindMode = message.mode ?? 'auto';
+      return;
+    }
+    if (message.type === 'set-rewind') {
+      this.rewindMode = message.mode;
+      this.transport?.setRewind(this.rewindMode);
+      return;
+    }
+    if (message.type === 'fast-forward') {
+      this.transport?.setSpeed(message.held, 'parent');
+      return;
+    }
+    if (message.type === 'open-timeline') {
+      this.queueSavesWork(async () => {
+        if (!this.transport || !this.controls || this.transport.browsing) return;
+        const moments = this.transport.open();
+        if (!moments.length) {
+          this.postEvent('timeline-failed');
+          return;
+        }
+        ++this.controlRequests;
+        this.shell?.setMode('menu', false);
+        this.controls.control('pause');
+        if (this.transport)
+          this.post({
+            type: 'timeline',
+            moments,
+          });
+      });
+      return;
+    }
+    if (message.type === 'finish-timeline') {
+      this.queueSavesWork(async () => {
+        const transport = this.transport;
+        if (!transport?.browsing) {
+          // Nothing is open to finish, so only a cancel can be honoured.
+          this.postEvent(message.index === null ? 'timeline-closed' : 'timeline-failed');
+          return;
+        }
+        let ok = false;
+        try {
+          ok = await transport.finish(message.index, (state) => this.rewindTo(state));
+        } finally {
+          if (transport === this.transport)
+            this.postEvent(ok ? 'timeline-closed' : 'timeline-failed');
+        }
+        if (ok && message.index !== null && this.savesEnabled) await this.reportSaves();
+      });
+      return;
+    }
     if (message.type === 'enable-controls') {
       this.controlsEnabled = true;
       return;
@@ -256,10 +314,12 @@ export class PlayerBridge {
       return;
     }
     if (message.type === 'shell') {
-      this.shell?.setMode(message.mode, message.cursorHidden);
+      if (message.mode !== 'play') this.transport?.stopSpeed();
+      this.shell?.setMode(this.transport?.browsing ? 'menu' : message.mode, message.cursorHidden);
       return;
     }
     if (message.type === 'control') {
+      if (this.transport?.browsing) return;
       const request = ++this.controlRequests;
       if (message.action === 'pause' && this.saves) {
         // The frame for a save's thumbnail can only be taken while the game
@@ -509,7 +569,10 @@ export class PlayerBridge {
         this.dependencies.window.EJS_emulator,
         this.config.emulatorJs.version,
         this.dependencies,
-        (paused) => this.postEvent(paused ? 'paused' : 'resumed'),
+        (paused) => {
+          this.transport?.setPaused(paused);
+          this.postEvent(paused ? 'paused' : 'resumed');
+        },
         () => {
           this.postEvent('controls-unavailable');
           if (this.shell) {
@@ -534,6 +597,11 @@ export class PlayerBridge {
             this.dependencies,
             (event) => this.postEvent(event),
             () => this.saves !== null && this.gameSaveExists !== undefined,
+            {
+              rewind: () => this.transport?.available === true,
+              fastForward: () => this.transport?.canSpeed === true,
+              setSpeed: (held) => this.transport?.setSpeed(held, 'pad'),
+            },
           )
         : null;
       this.postEvent(this.shell ? 'shell-ready' : 'shell-unavailable');
@@ -552,14 +620,24 @@ export class PlayerBridge {
         });
     }
     // Save states are reached from ROMD's menu, so they follow the shell.
-    if (this.savesEnabled && this.shell && !this.saves) {
+    if ((this.savesEnabled || this.transportEnabled) && this.shell && !this.saves) {
       this.saves = createSessionSaves(
         this.dependencies.window.EJS_emulator,
         this.config.emulatorJs.version,
         this.dependencies,
       );
       // The report doubles as "save states are available".
-      if (this.saves) this.queueSavesWork(() => this.reportSaves());
+      if (this.saves && this.savesEnabled) this.queueSavesWork(() => this.reportSaves());
+    }
+    if (this.transportEnabled && this.shell && !this.transport && this.loaded) {
+      this.transport = new SessionTransport(
+        this.dependencies.window.EJS_emulator,
+        this.loaded.core,
+        this.saves,
+        this.dependencies.window,
+        (message) => this.post(message),
+        this.rewindMode,
+      );
     }
   };
 
@@ -587,21 +665,33 @@ export class PlayerBridge {
     await this.reportSaves();
   }
 
+  private async backUpGameSave(saveId: string, save: Uint8Array<ArrayBuffer>) {
+    const storage = await this.states(saveId);
+    await storage.writeBackup({
+      savedAt: Date.now(),
+      save,
+    });
+  }
+
+  private async keepGameSave() {
+    if (!this.saves || !this.loaded) throw new Error('Save session has ended');
+    const save = this.saves.readGameSave(true);
+    if (save) await this.backUpGameSave(this.loaded.saveId, save);
+  }
+
+  private async rewindTo(checkpoint: Uint8Array<ArrayBuffer>) {
+    if (!this.saves || !this.loaded) throw new Error('Save session has ended');
+    const { saveId } = this.loaded;
+    await rewindKeepingGameSave(this.saves, checkpoint, (save) =>
+      this.backUpGameSave(saveId, save),
+    );
+  }
+
   private async changeSaves(message: PlayerSavesRequestMessage): Promise<SavesOutcome> {
     const saves = this.saves;
     const loaded = this.loaded;
-    if (!saves || !loaded) return failedSaves;
+    if (!saves || !loaded || !this.savesEnabled || this.transport?.browsing) return failedSaves;
     const storage = await this.states(loaded.saveId);
-    // A load rewinds what the game has saved as well, and an inserted save
-    // replaces it, so the save as it stands is kept first.
-    const keepGameSave = async () => {
-      const save = saves.readGameSave(true);
-      if (save)
-        await storage.writeBackup({
-          savedAt: Date.now(),
-          save,
-        });
-    };
     const done = (ok: boolean): SavesOutcome => ({
       ok: ok && this.saves === saves,
     });
@@ -632,9 +722,10 @@ export class PlayerBridge {
                 emulatorJs: this.config.emulatorJs.version,
               });
         if (!state || this.saves !== saves) return failedSaves;
-        await keepGameSave();
+        await this.keepGameSave();
         if (this.saves !== saves) return failedSaves;
         saves.loadState(state);
+        this.transport?.reset();
         return done(true);
       }
       case 'export-state':
@@ -664,9 +755,10 @@ export class PlayerBridge {
         // by this core for this game is the size of the one it would make now.
         if (state.byteLength !== saves.captureState().byteLength || this.saves !== saves)
           return failedSaves;
-        await keepGameSave();
+        await this.keepGameSave();
         if (this.saves !== saves) return failedSaves;
         saves.loadState(state);
+        this.transport?.reset();
         return done(true);
       }
       case 'export-game-save':
@@ -674,18 +766,20 @@ export class PlayerBridge {
       case 'insert-game-save': {
         const save = new Uint8Array(await message.file.arrayBuffer());
         if (this.saves !== saves) return failedSaves;
-        await keepGameSave();
+        await this.keepGameSave();
         if (this.saves !== saves) return failedSaves;
         saves.insertGameSave(save);
+        this.transport?.reset();
         return done(true);
       }
       case 'restore-game-save': {
         const backup = await storage.readBackup();
         if (!backup || this.saves !== saves) return failedSaves;
         // Keeping the current save in its place makes a restore undoable.
-        await keepGameSave();
+        await this.keepGameSave();
         if (this.saves !== saves) return failedSaves;
         saves.insertGameSave(backup.save);
+        this.transport?.reset();
         return done(true);
       }
     }
@@ -767,6 +861,8 @@ export class PlayerBridge {
   };
 
   private disposeShell(): void {
+    this.transport?.dispose();
+    this.transport = null;
     this.shell?.dispose();
     this.shell = null;
   }

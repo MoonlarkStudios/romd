@@ -11,10 +11,10 @@ interface FakePad {
 
 let pads: FakePad[] = [];
 let frames: FrameRequestCallback[] = [];
-const nextFrame = () => {
+const nextFrame = (now = 0) => {
   const due = frames;
   frames = [];
-  for (const frame of due) frame(0);
+  for (const frame of due) frame(now);
 };
 
 describe('useMenuGamepad', () => {
@@ -111,6 +111,61 @@ describe('useMenuGamepad', () => {
     nextFrame();
     expect(onInput).toHaveBeenLastCalledWith('down');
     expect(onInput).toHaveBeenCalledTimes(8);
+  });
+
+  it('reads D-pad edges independently from a held stick and stops repeating on release', () => {
+    pads[0].axes = [
+      -0.8,
+      -0.8,
+    ];
+    const onInput = vi.fn();
+    renderHook(() => useMenuGamepad(true, onInput, true));
+    pads[0].pressed = [
+      12,
+    ];
+    nextFrame(10);
+    pads[0].pressed = [];
+    nextFrame(20);
+    pads[0].pressed = [
+      14,
+    ];
+    nextFrame(30);
+    nextFrame(370);
+    nextFrame(390);
+    pads[0].pressed = [];
+    nextFrame(500);
+    nextFrame(1000);
+    expect(onInput.mock.calls.flat()).toEqual([
+      'up',
+      'left',
+      'left',
+    ]);
+  });
+
+  it('repeats a held direction faster once it has been held for a while', () => {
+    const onInput = vi.fn();
+    renderHook(() => useMenuGamepad(true, onInput, true));
+    pads[0].pressed = [
+      14,
+    ];
+    for (const at of [
+      10,
+      360,
+      450,
+      540,
+      630,
+      720,
+      810,
+      900,
+      990,
+      1080,
+      1170,
+      1260,
+      1305,
+      1350,
+    ])
+      nextFrame(at);
+    expect(onInput).toHaveBeenCalledTimes(14);
   });
 
   it('ignores what was already held when the menu opened until it is pressed again', () => {

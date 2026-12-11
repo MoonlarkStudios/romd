@@ -919,3 +919,145 @@ describe('optional session saves', () => {
     ).toBeNull();
   });
 });
+
+describe('timeline messages', () => {
+  const image = new Blob(
+    [
+      'png',
+    ],
+    {
+      type: 'image/png',
+    },
+  );
+  it('accepts only known rewind modes across the frame boundary', () => {
+    for (const type of [
+      'set-rewind',
+      'enable-transport',
+    ]) {
+      for (const mode of [
+        'auto',
+        'off',
+      ]) {
+        expect(
+          parseParentToPlayerMessage({
+            type,
+            mode,
+          }),
+        ).toEqual({
+          type,
+          mode,
+        });
+      }
+      expect(
+        parseParentToPlayerMessage({
+          type,
+          mode: 'always',
+        }),
+      ).toBeNull();
+    }
+    expect(
+      parseParentToPlayerMessage({
+        type: 'set-rewind',
+      }),
+    ).toBeNull();
+    expect(
+      parsePlayerToParentMessage({
+        type: 'transport',
+        rewind: false,
+        fastForward: true,
+        speeding: false,
+        rewindMode: 'sometimes',
+      }),
+    ).toBeNull();
+  });
+
+  const timeline = (ages: number[]) => ({
+    type: 'timeline',
+    moments: ages.map((agoMs) => ({
+      agoMs,
+      image,
+    })),
+  });
+  it('accepts bounded decreasing ages and a distinct live endpoint', () => {
+    expect(
+      parsePlayerToParentMessage(
+        timeline([
+          30000,
+          1200,
+          1,
+        ]),
+      ),
+    ).toEqual(
+      timeline([
+        30000,
+        1200,
+        1,
+      ]),
+    );
+    for (const ages of [
+      [],
+      [
+        0,
+      ],
+      [
+        30001,
+      ],
+      [
+        1,
+        2,
+      ],
+      [
+        5,
+        5,
+      ],
+      [
+        NaN,
+      ],
+    ])
+      expect(parsePlayerToParentMessage(timeline(ages))).toBeNull();
+    expect(
+      parsePlayerToParentMessage({
+        type: 'timeline',
+        moments: [
+          {
+            agoMs: 10,
+            image: new Blob(
+              [
+                'x',
+              ],
+              {
+                type: 'text/html',
+              },
+            ),
+          },
+        ],
+      }),
+    ).toBeNull();
+    for (const index of [
+      null,
+      0,
+      59,
+    ])
+      expect(
+        parseParentToPlayerMessage({
+          type: 'finish-timeline',
+          index,
+        }),
+      ).toEqual({
+        type: 'finish-timeline',
+        index,
+      });
+    for (const index of [
+      -1,
+      60,
+      1.5,
+      '0',
+    ])
+      expect(
+        parseParentToPlayerMessage({
+          type: 'finish-timeline',
+          index,
+        }),
+      ).toBeNull();
+  });
+});

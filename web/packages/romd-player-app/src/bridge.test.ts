@@ -1,4 +1,4 @@
-import { IDBFactory } from 'fake-indexeddb';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { PlayerBridge } from './bridge';
 import type { PlayerRuntimeConfig } from './config';
 import { FRAME_CAPTURE_TIMEOUT_MS } from './saves';
@@ -94,6 +94,18 @@ const contentSha256 = 'a'.repeat(64);
 const saveId = 'b'.repeat(64);
 const saveName = `romd-v2-${saveId}`;
 
+// jsdom has no canvas to draw, so every checkpoint gets a stand-in picture.
+vi.mock('./timelinePreview', async (original) => ({
+  ...(await original<typeof import('./timelinePreview')>()),
+  createTimelinePreview: () => ({
+    capture: async () =>
+      new Blob([
+        'png',
+      ]),
+    dispose: () => undefined,
+  }),
+}));
+
 describe('PlayerBridge', () => {
   const createObjectURL = vi.fn(() => 'blob:https://play.romd.example/player-rom');
   const revokeObjectURL = vi.fn();
@@ -133,6 +145,7 @@ describe('PlayerBridge', () => {
           'session-shell',
           'session-sound',
           'session-saves',
+          'session-transport',
         ],
         protocol: 2,
         emulatorJs: {
@@ -477,6 +490,41 @@ describe('PlayerBridge', () => {
     bridge.dispose();
   });
 
+  it('answers a timeline finish it cannot act on, so the portal is never left waiting', async () => {
+    const { bridge, port } = initializedBridge();
+    for (const type of [
+      'enable-controls',
+      'enable-shell',
+      'enable-transport',
+    ])
+      port.receive({
+        type,
+      });
+    port.receive(validLoad());
+    window.EJS_emulator = shellEmulator();
+    window.EJS_ready?.();
+    window.EJS_onGameStart?.();
+    port.receive({
+      type: 'finish-timeline',
+      index: null,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(port.messages.at(-1)).toEqual({
+      type: 'event',
+      event: 'timeline-closed',
+    });
+    port.receive({
+      type: 'finish-timeline',
+      index: 0,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(port.messages.at(-1)).toEqual({
+      type: 'event',
+      event: 'timeline-failed',
+    });
+    bridge.dispose();
+  });
+
   it('reports the shell unavailable without session controls or a matching runtime', () => {
     const withoutControls = initializedBridge();
     withoutControls.port.receive({
@@ -589,6 +637,10 @@ describe('PlayerBridge', () => {
     const folders = new Set<string>();
     let deliver: (png: Uint8Array) => void = () => undefined;
     const emulator = Object.assign(shellEmulator(), {
+      canvas: document.createElement('canvas'),
+      Module: {} as {
+        postMainLoop?: () => void;
+      },
       gameManager: {
         supportsStates: () => true,
         getState: vi.fn(
@@ -1328,6 +1380,267 @@ describe('PlayerBridge', () => {
       event: 'ready',
     });
     expect(revokeObjectURL).toHaveBeenCalledOnce();
+    bridge.dispose();
+  });
+
+  function startWithTimeline(port: StubMessagePort) {
+    port.receive({
+      type: 'enable-transport',
+    });
+    return startWithSaves(port);
+  }
+
+  /** Runs the game for `ms`, a frame at a time, as the pinned runtime does. */
+  async function play(emulator: ReturnType<typeof savesEmulator>['emulator'], ms: number) {
+    for (let elapsed = 0; elapsed < ms; elapsed += 16) {
+      await vi.advanceTimersByTimeAsync(16);
+      emulator.Module.postMainLoop?.();
+    }
+  }
+
+  async function send(port: StubMessagePort, message: Record<string, unknown>) {
+    port.receive(message);
+    await vi.advanceTimersByTimeAsync(500);
+  }
+
+  const timelines = (port: StubMessagePort) =>
+    port.messages.filter(
+      (
+        message,
+      ): message is {
+        type: 'timeline';
+        moments: Array<{
+          agoMs: number;
+          image: Blob;
+        }>;
+      } =>
+        (
+          message as {
+            type?: string;
+          }
+        ).type === 'timeline',
+    );
+
+  const lastEvent = (port: StubMessagePort) =>
+    port.messages
+      .filter(
+        (
+          message,
+        ): message is {
+          type: 'event';
+          event: string;
+        } =>
+          (
+            message as {
+              type?: string;
+            }
+          ).type === 'event',
+      )
+      .at(-1)?.event;
+
+  it('pauses on recent gameplay and holds controls and saves until the timeline is finished', async () => {
+    const { bridge, port } = initializedBridge();
+    const { emulator } = startWithTimeline(port);
+    await play(emulator, 2500);
+    await send(port, {
+      type: 'open-timeline',
+    });
+    expect(emulator.paused).toBe(true);
+    expect(timelines(port)).toHaveLength(1);
+    const { moments } = timelines(port)[0];
+    expect(moments.length).toBeGreaterThanOrEqual(2);
+    expect(moments.every((moment) => moment.agoMs > 0 && moment.image.size > 0)).toBe(true);
+
+    await send(port, {
+      type: 'control',
+      action: 'resume',
+    });
+    expect(emulator.paused).toBe(true);
+    await send(port, {
+      type: 'saves-request',
+      id: 1,
+      action: 'save-state',
+      slot: 'quick',
+    });
+    expect(resultFor(port, 1)?.ok).toBe(false);
+    await send(port, {
+      type: 'open-timeline',
+    });
+    expect(timelines(port)).toHaveLength(1);
+
+    await send(port, {
+      type: 'finish-timeline',
+      index: null,
+    });
+    expect(lastEvent(port)).toBe('timeline-closed');
+    expect(emulator.gameManager.loadState).not.toHaveBeenCalled();
+    await send(port, {
+      type: 'saves-request',
+      id: 2,
+      action: 'save-state',
+      slot: 'quick',
+    });
+    expect(resultFor(port, 2)?.ok).toBe(true);
+    bridge.dispose();
+  });
+
+  it('rewinds to the chosen moment and keeps the game save that the rewind replaced', async () => {
+    const { bridge, port } = initializedBridge();
+    const { emulator, files, savePath } = startWithTimeline(port);
+    files.set(
+      savePath,
+      new Uint8Array([
+        1,
+      ]),
+    );
+    emulator.gameManager.loadState.mockImplementation(() => {
+      files.set(
+        savePath,
+        new Uint8Array([
+          2,
+        ]),
+      );
+    });
+    await play(emulator, 2500);
+    await send(port, {
+      type: 'open-timeline',
+    });
+    await send(port, {
+      type: 'finish-timeline',
+      index: 0,
+    });
+    expect(lastEvent(port)).toBe('timeline-closed');
+    expect([
+      ...(emulator.gameManager.loadState.mock.calls[0][0] as Uint8Array),
+    ]).toEqual([
+      4,
+      8,
+      15,
+    ]);
+    expect(savesReports(port).at(-1)?.gameSave.backupSavedAt).toEqual(expect.any(Number));
+    await send(port, {
+      type: 'open-timeline',
+    });
+    expect(lastEvent(port)).toBe('timeline-failed');
+    bridge.dispose();
+  });
+
+  it('undoes a rewind whose game save cannot be kept, and leaves the timeline open', async () => {
+    const { bridge, port } = initializedBridge();
+    const { emulator, files, savePath } = startWithTimeline(port);
+    files.set(
+      savePath,
+      new Uint8Array([
+        1,
+      ]),
+    );
+    emulator.gameManager.loadState.mockImplementationOnce(() => {
+      files.set(
+        savePath,
+        new Uint8Array([
+          2,
+        ]),
+      );
+    });
+    await play(emulator, 2500);
+    await send(port, {
+      type: 'open-timeline',
+    });
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new Error('Storage is full');
+    });
+    await send(port, {
+      type: 'finish-timeline',
+      index: 0,
+    });
+    put.mockRestore();
+    expect(lastEvent(port)).toBe('timeline-failed');
+    expect(emulator.gameManager.loadState).toHaveBeenCalledTimes(2);
+    expect(savesReports(port).at(-1)?.gameSave.backupSavedAt).toBeNull();
+
+    await send(port, {
+      type: 'finish-timeline',
+      index: null,
+    });
+    expect(lastEvent(port)).toBe('timeline-closed');
+    bridge.dispose();
+  });
+
+  it.each([
+    {
+      action: 'load-state',
+      request: {
+        slot: 'quick',
+      },
+    },
+    {
+      action: 'import-state',
+      request: {
+        file: new Blob([
+          new Uint8Array([
+            7,
+            7,
+            7,
+          ]),
+        ]),
+      },
+    },
+    {
+      action: 'insert-game-save',
+      request: {
+        file: new Blob([
+          new Uint8Array([
+            2,
+          ]),
+        ]),
+      },
+    },
+    {
+      action: 'restore-game-save',
+      request: {},
+    },
+  ])('forgets recent gameplay once $action replaces the game it recorded', async ({
+    action,
+    request,
+  }) => {
+    const { bridge, port } = initializedBridge();
+    const { emulator, files, savePath } = startWithTimeline(port);
+    files.set(
+      savePath,
+      new Uint8Array([
+        1,
+      ]),
+    );
+    await send(port, {
+      type: 'saves-request',
+      id: 1,
+      action: 'save-state',
+      slot: 'quick',
+    });
+    await send(port, {
+      type: 'saves-request',
+      id: 2,
+      action: 'insert-game-save',
+      file: new Blob([
+        new Uint8Array([
+          3,
+        ]),
+      ]),
+    });
+    await play(emulator, 2500);
+    port.receive({
+      type: 'saves-request',
+      id: 3,
+      action,
+      ...request,
+    });
+    port.receive({
+      type: 'open-timeline',
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(resultFor(port, 3)?.ok).toBe(true);
+    expect(lastEvent(port)).toBe('timeline-failed');
+    expect(timelines(port)).toEqual([]);
     bridge.dispose();
   });
 

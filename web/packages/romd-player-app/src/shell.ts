@@ -1,4 +1,5 @@
 import {
+  isPadShortcutEnabled,
   PLAYER_PAD_SHORTCUT_MODIFIER,
   PLAYER_PAD_SHORTCUTS,
   type PlayerShellMode,
@@ -43,6 +44,12 @@ export type ShellEvent =
   | 'shortcuts-hidden'
   | 'activity';
 
+interface TransportShortcuts {
+  rewind(): boolean;
+  fastForward(): boolean;
+  setSpeed(held: boolean): void;
+}
+
 type PadShortcut = (typeof PLAYER_PAD_SHORTCUTS)[number];
 
 export interface SessionShell {
@@ -63,6 +70,7 @@ export function installSessionShell(
   timers: ShellTimers,
   post: (event: ShellEvent) => void,
   quickSaves: () => boolean = () => false,
+  transport?: TransportShortcuts,
 ): SessionShell | null {
   const view = document.defaultView;
   if (version !== PINNED_SHUTDOWN_EMULATORJS_VERSION || !isShellRuntime(runtime) || !view) {
@@ -75,7 +83,15 @@ export function installSessionShell(
   // reports one changed button at a time.
   const sample = (pad: number) =>
     typeof view.navigator.getGamepads === 'function' ? view.navigator.getGamepads()[pad] : null;
-  const pads = wrapGamepad(runtime.gamepad.listeners, timers, () => mode, sample, quickSaves, post);
+  const pads = wrapGamepad(
+    runtime.gamepad.listeners,
+    timers,
+    () => mode,
+    sample,
+    quickSaves,
+    post,
+    transport,
+  );
 
   const handleEscape = (event: KeyboardEvent) => {
     if (event.key !== 'Escape') return;
@@ -98,6 +114,8 @@ export function installSessionShell(
     }, ACTIVITY_INTERVAL_MS);
   };
 
+  const disconnected = (event: GamepadEvent) => pads.releaseSpeed(event.gamepad.index);
+  view.addEventListener('gamepaddisconnected', disconnected);
   view.addEventListener('keydown', handleEscape, true);
   view.addEventListener('keyup', handleEscape, true);
   view.addEventListener('contextmenu', cancelContextMenu, true);
@@ -112,6 +130,7 @@ export function installSessionShell(
       document.documentElement.classList.toggle(CURSOR_HIDDEN_CLASS, cursorHidden);
     },
     dispose() {
+      view.removeEventListener('gamepaddisconnected', disconnected);
       view.removeEventListener('keydown', handleEscape, true);
       view.removeEventListener('keyup', handleEscape, true);
       view.removeEventListener('contextmenu', cancelContextMenu, true);
@@ -135,7 +154,9 @@ function wrapGamepad(
   sample: (pad: number) => Gamepad | null | undefined,
   quickSaves: () => boolean,
   post: (event: ShellEvent) => void,
+  transport?: TransportShortcuts,
 ): {
+  releaseSpeed(pad: number): void;
   releaseAll(): void;
   dispose(): void;
 } {
@@ -153,7 +174,21 @@ function wrapGamepad(
   >();
   const tapReleases = new Set<number>();
   const key = (pad: number, input: number | string) => `${pad}:${input}`;
-  const enabled = (shortcut: PadShortcut) => shortcut.event === 'menu-requested' || quickSaves();
+  const speedPads = new Set<number>();
+  const releaseSpeed = (pad: number) => {
+    if (speedPads.delete(pad) && !speedPads.size) transport?.setSpeed(false);
+  };
+  const releaseAllSpeed = () => {
+    if (speedPads.size) transport?.setSpeed(false);
+    speedPads.clear();
+  };
+  const enabled = (shortcut: PadShortcut) =>
+    isPadShortcutEnabled(
+      shortcut.event,
+      quickSaves(),
+      transport?.rewind() === true,
+      transport?.fastForward() === true,
+    );
 
   const deliverDown = (event: PadEvent) => {
     delivered.set(key(event.gamepadIndex, event.index ?? ''), event);
@@ -212,7 +247,11 @@ function wrapGamepad(
     cancelPendingSelect(pad);
     // The action button may have reached the game in an earlier poll.
     deliverUp(pad, shortcut.button);
-    post(shortcut.event);
+    if (shortcut.event === 'fast-forward-requested') {
+      if (showingHint.delete(pad) && !showingHint.size) post('shortcuts-hidden');
+      speedPads.add(pad);
+      transport?.setSpeed(true);
+    } else post(shortcut.event);
   };
 
   listeners.buttondown = (event) => {
@@ -254,6 +293,7 @@ function wrapGamepad(
   listeners.buttonup = (event) => {
     const { gamepadIndex: pad, index } = event;
     if (index === undefined) return up(event);
+    if (index === SELECT_BUTTON || index === 7) releaseSpeed(pad);
     if (currentMode() === 'panel') return up(event);
     if (index === SELECT_BUTTON) {
       const pending = pendingSelect.get(pad);
@@ -285,6 +325,7 @@ function wrapGamepad(
   if (disconnected)
     listeners.disconnected = (event) => {
       const pad = event.gamepadIndex;
+      releaseSpeed(pad);
       releaseHeld(pad);
       endSelect(pad);
       disconnected(event);
@@ -292,12 +333,15 @@ function wrapGamepad(
 
   return {
     // The portal's menu takes over: its own state says the layer is gone.
+    releaseSpeed,
     releaseAll() {
+      releaseAllSpeed();
       usedShortcut.clear();
       showingHint.clear();
       releaseHeld();
     },
     dispose() {
+      releaseAllSpeed();
       for (const pad of [
         ...pendingSelect.keys(),
       ])
