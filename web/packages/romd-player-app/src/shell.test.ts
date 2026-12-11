@@ -239,16 +239,23 @@ describe('installSessionShell', () => {
 
   it('gives Esc to an open key capture only while a panel is showing', () => {
     const { post, shell } = installed();
+    const panel = document.createElement('div');
+    panel.className = 'ejs_popup_container romd-controls';
     const capture = document.createElement('div');
     capture.className = 'ejs_popup_container';
-    document.body.append(capture);
+    panel.append(capture);
+    const inactiveDialog = document.createElement('div');
+    inactiveDialog.className = 'ejs_popup_container';
+    inactiveDialog.style.display = 'none';
+    document.body.append(panel, inactiveDialog);
 
     shell.setMode('panel', false);
     expect(key('keydown').defaultPrevented).toBe(false);
     expect(post).not.toHaveBeenCalled();
 
     capture.setAttribute('hidden', '');
-    key('keydown');
+    expect(key('keydown').defaultPrevented).toBe(true);
+    expect(post).toHaveBeenCalledWith('menu-requested');
     shell.setMode('play', false);
     capture.removeAttribute('hidden');
     key('keydown');

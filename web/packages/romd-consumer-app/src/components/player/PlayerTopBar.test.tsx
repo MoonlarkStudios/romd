@@ -27,6 +27,10 @@ describe('PlayerTopBar fast-forward', () => {
           active: false,
           toggle: () => Promise.resolve(false),
         }}
+        expanded={false}
+        onResize={vi.fn()}
+        sound={null}
+        onSoundChange={vi.fn()}
         speeding={speeding}
         onSpeed={onSpeed}
         onMenu={() => undefined}

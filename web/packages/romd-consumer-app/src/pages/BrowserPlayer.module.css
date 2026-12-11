@@ -3,145 +3,242 @@
   inset: 0;
   display: grid;
   place-items: center;
-  padding: clamp(0px, 1.4vw, 22px);
-  background: var(--romd-backdrop);
+  background: var(--romd-surface-deepest);
   color: var(--romd-text-strong);
 }
-.page :global(.romd-metadata) {
-  font-family: var(--romd-font-display);
-  font-weight: 400;
-}
 .player {
+  position: relative;
+  isolation: isolate;
   width: 100%;
   height: 100%;
-  max-width: 1920px;
   min-height: 0;
+  min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
-  border: 1px solid var(--romd-border-subtle);
-  border-radius: var(--mantine-radius-md);
-  background: var(--romd-surface-deep);
 }
-.page[data-expanded] { padding: 0; }
-.page[data-expanded] .player { max-width: none; border: 0; border-radius: 0; }
+/* Windowed play frames the game. Expanding removes the surround without
+   entering browser fullscreen or replacing the player document. */
+@media (min-width: 48em) and (min-height: 32em) {
+  .page[data-playing]:not([data-expanded]) {
+    padding: clamp(12px, 1.5vw, 28px);
+    background: radial-gradient(ellipse at top, var(--romd-surface-high), var(--romd-surface-deepest) 80%);
+  }
+  .page[data-playing]:not([data-expanded]) .player {
+    max-width: 1920px;
+    border-radius: var(--mantine-radius-lg);
+    box-shadow: 0 0 0 1px var(--romd-border), 0 12px 36px var(--romd-media-chip);
+  }
+}
+.stage { position: relative; min-height: 0; isolation: isolate; }
+.page[data-playing] .stage { background: black; }
+.stage[data-cursor-hidden], .stage[data-cursor-hidden] * { cursor: none; }
+
+/* The library backdrop extends behind navigation and the launch artwork. */
+.backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse at 20% 0%, var(--romd-accent-soft), transparent 68%),
+    var(--romd-brand-gradient);
+}
+.backdrop img { filter: blur(5px); transform: scale(1.04); }
+.backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to top, var(--romd-surface-deepest), transparent 38%, transparent 76%, var(--romd-media-chip)),
+    linear-gradient(105deg, var(--romd-panel-muted), var(--romd-media-chip) 52%, var(--romd-surface-deepest));
+}
+.launchHeader, .brand, .back, .recover, .platform, .ready {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+}
+.launchHeader {
+  justify-content: space-between;
+  padding: clamp(12px, 3vh, 32px) clamp(16px, 4vw, 72px);
+}
+.brand { gap: clamp(16px, 2vw, 32px); }
+.brand img { width: clamp(80px, 8vw, 120px); }
+.ready, .platform { color: var(--romd-accent); }
+.ready::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 12px var(--romd-accent);
+}
+.back, .recover {
+  min-height: 44px;
+  padding-inline: var(--mantine-spacing-md);
+  background: transparent;
+  color: var(--romd-text-muted);
+  font: inherit;
+  font-size: var(--romd-body-size);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.back { background: var(--romd-panel); border-color: var(--romd-border); }
+.back:hover, .recover:hover { background: var(--romd-surface-high); color: var(--romd-text-strong); }
+.back:focus-visible, .recover:focus-visible { outline: 2px solid var(--romd-accent); outline-offset: 3px; }
+
+.launch {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: safe center;
+  justify-content: safe center;
+  gap: clamp(48px, 9vw, 160px);
+  padding: var(--mantine-spacing-lg) 6vw clamp(32px, 11vh, 120px);
+  overflow: auto;
+}
+.art { width: min(26vw, 38vh, 360px); flex: none; }
+.deck { width: min(44vw, 520px); flex: none; min-width: 0; }
+.identity {
+  display: grid;
+  gap: var(--mantine-spacing-md);
+  margin-bottom: var(--mantine-spacing-lg);
+}
+.platform { letter-spacing: 0.12em; }
+.platform svg { flex: none; }
+.logo {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  font-size: clamp(var(--romd-page-heading-size), 4.8vw, calc(2 * var(--romd-hero-size)));
+  text-shadow: 0 4px 24px var(--romd-media-chip);
+}
+.logo > div:not([data-artwork-missing]) { min-height: clamp(96px, 20vh, 210px); }
+.logo img { filter: drop-shadow(0 6px 14px var(--romd-media-chip)); }
+.launchState { max-width: 440px; }
+.launchState [role='alert'] {
+  padding: var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-lg);
+  background: var(--romd-media-chip);
+}
+.loading {
+  display: grid;
+  gap: var(--mantine-spacing-sm);
+  padding-block: var(--mantine-spacing-lg);
+  grid-auto-rows: min-content;
+  min-height: 132px;
+  width: min(100%, 288px);
+}
+.loadingTrack {
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--romd-surface-highest);
+}
+.loadingTrack::before {
+  content: '';
+  display: block;
+  width: 50%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--romd-accent);
+}
+.recover { margin-inline-start: calc(-1 * var(--mantine-spacing-sm)); }
+/* Preserve transparency and keep the activation gesture in its own origin. */
+.frame {
+  color-scheme: normal;
+  background: transparent;
+  display: block;
+  width: min(100%, 320px);
+  height: 88px;
+  margin-inline-start: -10px;
+  border: 0;
+}
+.frame:not([data-ready]) { position: absolute; visibility: hidden; }
+.launch[data-recovering] .deck { width: min(100%, 720px); }
+.frame[data-recovering] { width: 100%; height: min(65vh, 560px); min-height: 260px; margin: 0; border-radius: var(--mantine-radius-lg); }
+.launch[data-playing] { padding: 0; overflow: hidden; display: block; }
+.launch[data-playing] .deck, .launch[data-playing] .frame { width: 100%; height: 100%; margin: 0; }
+.stage[data-menu-open] .frame { filter: blur(12px) brightness(0.55); }
+.leaving { position: absolute; inset: 0; display: grid; place-items: center; background: var(--romd-panel-strong); }
+.leaveDialog, .leaveDialog .leaveHeader { background: var(--romd-surface-deep); }
+.leaveDialog { border: 1px solid var(--romd-border); border-radius: var(--mantine-radius-lg); padding: var(--mantine-spacing-xs); }
+.leaveActions button:focus { outline: 2px solid var(--romd-accent); outline-offset: 3px; }
+
+/* Native runtime fallback, only while the portal doesn't own the controls. */
 .header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--mantine-spacing-sm);
   padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
-  border-bottom: 1px solid var(--romd-border-subtle);
-  background: var(--romd-panel);
+  background: var(--romd-surface-deep);
 }
 .header > :first-child { flex: 1; min-width: 0; }
-.header > :last-child { flex-shrink: 0; }
-.stage { position: relative; min-height: 0; isolation: isolate; background: black; }
-/* A controller can answer the leave dialog, and it moves focus without a key
-   press, so :focus-visible alone would leave the choice unmarked. */
-.leaveActions button:focus { outline: 2px solid var(--romd-accent); outline-offset: 2px; }
-/* The game steps back while ROMD's menu is up. */
-.frame { transition: filter var(--romd-duration-enter) var(--romd-ease-standard); }
-.stage[data-menu-open] .frame { filter: blur(10px) brightness(0.45) saturate(0.8); }
-@media (prefers-reduced-motion: reduce) {
-  .frame { transition: none; }
-}
-/* The session shell hides the cursor with its chrome while the game is idle. */
-.stage[data-cursor-hidden], .stage[data-cursor-hidden] * { cursor: none; }
-/* What a controller shortcut just did, shown briefly over the running game. */
-.stageNotice {
+.header > :last-child { flex-shrink: 0; max-width: 100%; }
+
+/* Momentary action feedback and the sustained fast-forward indicator. */
+.stageNotice, .speedBadge {
   position: absolute;
   z-index: 5;
-  top: var(--mantine-spacing-lg);
-  left: 50%;
-  transform: translateX(-50%);
-  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
-  border: 1px solid var(--romd-border);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--romd-surface-deep) 88%, transparent);
-  color: var(--romd-text-strong);
-  font-family: var(--romd-font-display);
-  font-size: var(--romd-body-size);
-  font-weight: 600;
-  pointer-events: none;
-  animation: stageNoticeEnter var(--romd-duration-enter) var(--romd-ease-emphasized);
-}
-/* Stays for as long as the game runs fast, out of the way of the notices. */
-.speedBadge {
-  position: absolute;
-  z-index: 5;
-  right: var(--mantine-spacing-lg);
-  bottom: var(--mantine-spacing-lg);
   display: inline-flex;
   align-items: center;
   gap: var(--mantine-spacing-xs);
   padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
   border: 1px solid var(--romd-border);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--romd-surface-deep) 88%, transparent);
+  background: color-mix(in srgb, var(--romd-surface-deepest) 92%, transparent);
+  pointer-events: none;
+}
+.stageNotice {
+  top: 15%;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 92%;
+  width: max-content;
+  font-size: var(--romd-body-size);
+}
+.speedBadge {
+  right: var(--mantine-spacing-lg);
+  bottom: var(--mantine-spacing-lg);
   color: var(--romd-accent);
   font-family: var(--romd-font-mono);
   font-size: var(--romd-body-size);
-  font-weight: 600;
-  pointer-events: none;
 }
-@keyframes stageNoticeEnter {
-  from { opacity: 0; transform: translate(-50%, -8px); }
+@media (prefers-reduced-motion: no-preference) {
+  .stageNotice { animation: noticeEnter var(--romd-duration-enter) var(--romd-ease-emphasized); }
+  .frame { transition: filter var(--romd-duration-enter) var(--romd-ease-standard); }
+  .identity { animation: reveal var(--romd-duration-intro) var(--romd-ease-emphasized); }
+  .loadingTrack::before { animation: searching calc(3 * var(--romd-duration-chrome)) var(--romd-ease-spatial) infinite alternate; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .stageNotice { animation: none; }
+@keyframes noticeEnter { from { opacity: 0; transform: translate(-50%, -8px); } }
+@keyframes reveal { from { opacity: 0; transform: translateY(10px); } }
+@keyframes searching { to { transform: translateX(100%); } }
+
+@media (max-width: 45em) and (orientation: portrait) {
+  .launch { flex-direction: column; gap: 5vh; padding: 4vh var(--mantine-spacing-lg); text-align: center; }
+  .deck { width: min(100%, 440px); }
+  .art { width: min(42vw, 21vh); }
+  .platform { justify-content: center; }
+  .identity { margin-bottom: var(--mantine-spacing-xs); gap: var(--mantine-spacing-xs); }
+  .logo { --romd-logo-position: center; --romd-logo-fallback-alignment: center; }
+  .logo > div:not([data-artwork-missing]) { min-height: clamp(72px, 12vh, 140px); }
+  .frame, .recover, .loading { margin-inline: auto; }
 }
-.backdrop { position: absolute; inset: 0; z-index: -1; background: var(--romd-brand-gradient); }
-.backdrop::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--romd-bg) 30%, transparent), color-mix(in srgb, var(--romd-bg) 72%, transparent)), radial-gradient(ellipse at center, var(--romd-panel-muted), var(--romd-bg));
-}
-/* Identity and iframe share normal layout flow so text wrapping cannot separate
-   the native Start action from its title. The frame expands in place on start. */
-.launch {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: safe center;
-  padding: clamp(16px, 4vh, 48px) var(--mantine-spacing-lg);
-  overflow: auto;
-}
-.identity { display: grid; gap: var(--mantine-spacing-lg); width: min(100%, 560px); flex-shrink: 0; text-align: center; }
-.logo {
-  width: min(100%, 380px);
-  margin-inline: auto;
-  --romd-logo-position: center;
-  --romd-logo-fallback-alignment: center;
-  overflow-wrap: anywhere;
-}
-/* The player uses the default canvas scheme. Match it here so the browser
-   preserves transparency instead of painting an opaque iframe background. */
-.frame { color-scheme: normal; background: transparent; display: block; width: 100%; height: 112px; flex-shrink: 0; border: 0; margin-top: var(--mantine-spacing-sm); }
-.frame:not([data-ready]) { position: absolute; visibility: hidden; }
-.frame[data-recovering] { height: min(65vh, 560px); min-height: 260px; }
-.launchState { width: min(100%, 520px); text-align: center; flex-shrink: 0; }
-.launchState > * { padding-block: var(--mantine-spacing-xl); }
-.launch[data-playing] { padding: 0; overflow: hidden; display: block; }
-.launch[data-playing] .frame { height: 100%; margin: 0; }
-.leaving { position: absolute; inset: 0; display: grid; place-items: center; background: var(--romd-panel-strong); }
-@media (max-width: 48em) {
-  .page { padding: 0; }
-  .player { border: 0; border-radius: 0; }
-  .header { padding-inline: var(--mantine-spacing-sm); }
-}
-@media (max-height: 500px) {
-  .identity { gap: var(--mantine-spacing-xs); }
-  .frame { height: 80px; }
-  .launch { padding-block: var(--mantine-spacing-sm); }
-}
-/* Keep the in-session controls reachable on narrow screens without squeezing
-   away the title or creating horizontal overflow. */
-@media (max-width: 40em) {
-  .header { flex-wrap: wrap; }
+@media (max-width: 45em) {
+  .header { flex-wrap: wrap; gap: var(--mantine-spacing-xs); padding: var(--mantine-spacing-xs); }
   .header > :first-child { flex-basis: 100%; }
-  .header > :last-child { flex-wrap: wrap; }
+}
+@media (max-width: 24em) {
+  .brand img, .platform svg { display: none; }
+  .platform { letter-spacing: normal; }
+}
+@media (max-height: 32em) {
+  .launchHeader, .launch { padding-block: var(--mantine-spacing-xs); }
+  .identity { gap: 4px; margin: 0; }
+  .art { width: min(24vw, 40vh); }
+  .frame { height: 76px; }
+  .deck { width: 52vw; }
+  .loading { min-height: 120px; }
 }

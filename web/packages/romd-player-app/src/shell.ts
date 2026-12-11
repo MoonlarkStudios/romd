@@ -13,7 +13,9 @@ export const ACTIVITY_INTERVAL_MS = 200;
 
 const SELECT_BUTTON = PLAYER_PAD_SHORTCUT_MODIFIER;
 const HOME_BUTTON = 16;
-const KEY_CAPTURE_SELECTOR = '.ejs_popup_container:not([hidden])';
+// In 4.2.3 the panel itself and unrelated, display:none dialogs also use
+// ejs_popup_container. Only the nested capture consumes the next key.
+const KEY_CAPTURE_SELECTOR = '.romd-controls .ejs_popup_container:not([hidden])';
 const CURSOR_HIDDEN_CLASS = 'romd-cursor-hidden';
 
 interface PadEvent {

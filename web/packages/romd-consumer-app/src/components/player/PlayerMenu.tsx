@@ -1,5 +1,6 @@
 import type { PlayerSaveSlot, PlayerSavesMessage, RewindMode } from '@romd/player-protocol';
 import {
+  IconArrowLeft,
   IconChevronRight,
   IconDeviceFloppy,
   IconDeviceGamepad2,
@@ -8,6 +9,7 @@ import {
   IconPlayerPauseFilled,
   IconPlayerPlayFilled,
   IconPlayerTrackPrev,
+  IconPlus,
   IconPower,
   IconSettings,
   IconVolume,
@@ -49,8 +51,15 @@ export interface PlayerSound {
 export type PlayerSaves = Pick<PlayerSavesMessage, 'states' | 'gameSave'>;
 
 const VOLUME_STEP = 0.1;
-// What an unmute restores when the level itself is at zero.
-const UNMUTED_VOLUME = 0.5;
+
+/** Unmuting a level of zero should restore audible sound. */
+export function toggleMute(sound: PlayerSound): PlayerSound {
+  return {
+    volume: sound.volume || 0.5,
+    muted: !sound.muted,
+  };
+}
+
 // The slots a player can save to, in the order they are listed.
 const SAVE_SLOTS = [
   'quick',
@@ -94,7 +103,7 @@ interface PlayerMenuProps {
   title: string;
   /** System and region, already joined. */
   detail: string;
-  /** The game's cover art, shown small beside its name. */
+  /** The game's cover art, shown in the space used for settings. */
   cover?: ReactNode;
   /** The item to focus when the menu opens, so returning from a panel or a
    * dialog lands where the player left. */
@@ -146,6 +155,11 @@ function SlotThumbnail({ image }: { image?: Blob }) {
       )}
     </span>
   );
+}
+
+// Back stays reachable but the first setting is the starting point.
+function focusPane(pane: HTMLElement | null) {
+  pane?.querySelector<HTMLElement>('button:not([data-back]), input')?.focus();
 }
 
 /** ROMD's pause menu, drawn over the game inside the stage so it shows in
@@ -205,12 +219,11 @@ export function PlayerMenu({
         : pane === 'settings' && recording
           ? 'settings'
           : null;
-  const focusPane = () => paneRef.current?.querySelector<HTMLElement>('button, input')?.focus();
   const showPane = (id: 'audio' | 'saves' | 'settings') => {
     listFocusRef.current = id;
     setPane(id);
     // Already open: selecting it again still moves into the pane.
-    if (openPane === id) focusPane();
+    if (openPane === id) focusPane(paneRef.current);
   };
   const closePane = () => {
     rowFocusRef.current = null;
@@ -314,7 +327,7 @@ export function PlayerMenu({
   // it closes, and to the starting item when the menu itself opens.
   useEffect(() => {
     if (openPane) {
-      paneRef.current?.querySelector<HTMLElement>('button, input')?.focus();
+      focusPane(paneRef.current);
       return;
     }
     const buttons = Array.from(
@@ -482,9 +495,28 @@ export function PlayerMenu({
   // While muted the bar keeps the level an unmute will restore, drawn dim.
   const volumePercent = Math.round((sound?.volume ?? 0) * 100);
 
+  const paneHeading = (name: string) => (
+    <div className={classes.paneHeader}>
+      <button
+        type="button"
+        data-back=""
+        className={classes.paneBack}
+        aria-label="Back to pause menu"
+        onClick={closePane}
+      >
+        <IconArrowLeft
+          size={22}
+          aria-hidden="true"
+        />
+      </button>
+      <h2 className={`romd-page-heading ${classes.paneHeading}`}>{name}</h2>
+    </div>
+  );
+
   return (
     <div
       className={classes.menu}
+      data-pane={openPane ?? undefined}
       role="dialog"
       aria-modal="true"
       aria-label="Paused"
@@ -494,83 +526,91 @@ export function PlayerMenu({
         ref={listRef}
         className={classes.menuPanel}
       >
-        <div className={classes.menuHeading}>
-          {cover && <div className={classes.menuCover}>{cover}</div>}
-          <div className={classes.menuIdentity}>
-            <span className={`romd-eyebrow ${classes.menuEyebrow}`}>
-              <IconPlayerPauseFilled
-                size={12}
-                aria-hidden="true"
-              />
-              Paused
-            </span>
-            <span className={`romd-section-heading ${classes.menuTitle}`}>{title}</span>
-            {detail && <span className="romd-metadata">{detail}</span>}
-          </div>
-        </div>
-        {items.map(({ id, label, Icon, onSelect, value, opensPane, unavailable }, order) => (
-          <button
-            key={id}
-            type="button"
-            className={classes.menuItem}
-            style={
-              {
-                '--order': order,
-              } as CSSProperties
-            }
-            data-item={id}
-            data-opens-pane={opensPane || undefined}
-            data-active={(opensPane && openPane === id) || undefined}
-            aria-expanded={opensPane ? openPane === id : undefined}
-            aria-disabled={unavailable || undefined}
-            onClick={onSelect}
-          >
-            <Icon
-              className={classes.menuItemIcon}
-              size={24}
+        <div className={classes.menuIdentity}>
+          <span className={`romd-eyebrow ${classes.menuEyebrow}`}>
+            <IconPlayerPauseFilled
+              size={12}
               aria-hidden="true"
             />
-            <span className={classes.menuItemLabel}>{label}</span>
-            {value && <span className={classes.menuItemValue}>{value}</span>}
-            {opensPane && (
-              <IconChevronRight
-                className={classes.menuItemChevron}
-                size={18}
+            Paused
+          </span>
+          <span className={`romd-page-heading ${classes.menuTitle}`}>{title}</span>
+          {detail && <span className="romd-metadata">{detail}</span>}
+        </div>
+        <div className={classes.menuList}>
+          {items.map(({ id, label, Icon, onSelect, value, opensPane, unavailable }) => (
+            <button
+              key={id}
+              type="button"
+              className={classes.menuItem}
+              data-item={id}
+              data-opens-pane={opensPane || undefined}
+              data-active={(opensPane && openPane === id) || undefined}
+              aria-expanded={opensPane ? openPane === id : undefined}
+              aria-disabled={unavailable || undefined}
+              onClick={onSelect}
+            >
+              <Icon
+                className={classes.menuItemIcon}
+                size={24}
                 aria-hidden="true"
               />
-            )}
-          </button>
-        ))}
-        {fullscreenRefused && (
-          <output className={classes.menuNote}>
-            Your browser needs a click or a key press to change full screen.
-          </output>
-        )}
-        <div
-          className={classes.menuHints}
-          data-input={usingPad ? 'pad' : 'keys'}
-          aria-hidden="true"
-        >
-          <span>
-            {usingPad ? <DpadGlyph lit="vertical" /> : keyHint('↑↓')}
-            Move
-          </span>
-          {onVolumeBar ? (
-            <span>
-              {usingPad ? <DpadGlyph lit="horizontal" /> : keyHint('←→')}
-              Adjust
-            </span>
-          ) : (
-            <span>
-              {usingPad ? <FaceButtonGlyph lit="bottom" /> : keyHint('Enter')}
-              Select
-            </span>
+              <span className={classes.menuItemLabel}>{label}</span>
+              {value && <span className={classes.menuItemValue}>{value}</span>}
+              {opensPane && (
+                <IconChevronRight
+                  className={classes.menuItemChevron}
+                  size={18}
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+          ))}
+          {fullscreenRefused && (
+            <output className={classes.menuNote}>
+              Your browser needs a click or a key press to change full screen.
+            </output>
           )}
-          <span>
-            {usingPad ? <FaceButtonGlyph lit="right" /> : keyHint('Esc')}
-            {openPane ? 'Back' : 'Resume'}
-          </span>
         </div>
+      </div>
+      {!openPane && cover && (
+        <div className={classes.menuCover}>
+          {cover}
+          <div className={classes.controllerHint}>
+            <IconDeviceGamepad2
+              size={20}
+              aria-hidden="true"
+            />
+            <span>
+              Hold <kbd className={classes.key}>Select</kbd> in game for shortcuts
+            </span>
+          </div>
+        </div>
+      )}
+      <div
+        className={classes.menuHints}
+        data-input={usingPad ? 'pad' : 'keys'}
+        aria-hidden="true"
+      >
+        <span>
+          {usingPad ? <DpadGlyph lit="vertical" /> : keyHint('↑↓')}
+          Move
+        </span>
+        {onVolumeBar ? (
+          <span>
+            {usingPad ? <DpadGlyph lit="horizontal" /> : keyHint('←→')}
+            Adjust
+          </span>
+        ) : (
+          <span>
+            {usingPad ? <FaceButtonGlyph lit="bottom" /> : keyHint('Enter')}
+            Select
+          </span>
+        )}
+        <span>
+          {usingPad ? <FaceButtonGlyph lit="right" /> : keyHint('Esc')}
+          {openPane ? 'Back' : 'Resume'}
+        </span>
       </div>
       {openPane === 'audio' && sound && (
         <section
@@ -578,7 +618,7 @@ export function PlayerMenu({
           className={classes.menuPane}
           aria-label="Audio"
         >
-          <h2 className={`romd-page-heading ${classes.paneHeading}`}>Audio</h2>
+          {paneHeading('Audio')}
           <p className={classes.paneIntro}>Applies to every game you play in this browser.</p>
           <div className={classes.setting}>
             <div className={classes.settingHead}>
@@ -613,12 +653,7 @@ export function PlayerMenu({
             aria-checked={sound.muted}
             aria-label="Mute"
             className={classes.setting}
-            onClick={() =>
-              onSoundChange({
-                volume: sound.volume || UNMUTED_VOLUME,
-                muted: !sound.muted,
-              })
-            }
+            onClick={() => onSoundChange(toggleMute(sound))}
           >
             <span className={classes.settingHead}>
               <span>Mute</span>
@@ -633,7 +668,7 @@ export function PlayerMenu({
           className={classes.menuPane}
           aria-label="Settings"
         >
-          <h2 className={`romd-page-heading ${classes.paneHeading}`}>Settings</h2>
+          {paneHeading('Settings')}
           <p className={classes.paneIntro}>Applies to every game you play in this browser.</p>
           <button
             type="button"
@@ -659,250 +694,265 @@ export function PlayerMenu({
           className={classes.menuPane}
           aria-label="Saves"
         >
-          <h2 className={`romd-page-heading ${classes.paneHeading}`}>Saves</h2>
-          <h3 className={`romd-eyebrow ${classes.paneSection}`}>Save states</h3>
-          <p className={classes.paneIntro}>
-            Snapshots of this exact moment, kept in this browser. Load one to jump straight back, or
-            download it to carry on in another browser. Press Select and the right shoulder together
-            to quick save, or Select and the left shoulder to quick load.
-          </p>
-          {[
-            ...SAVE_SLOTS,
-            ...(saves.states.some((state) => state.slot === 'earlier')
-              ? [
-                  'earlier' as const,
-                ]
-              : []),
-          ].map((slot) => {
-            const state = saves.states.find((candidate) => candidate.slot === slot);
-            const label = slotLabel(slot);
-            return (
-              <div
-                key={slot}
-                className={classes.slot}
-              >
-                <button
-                  type="button"
-                  className={`${classes.setting} ${classes.slotRow}`}
-                  data-row={slot}
-                  aria-expanded={state ? openActions === slot : undefined}
-                  onClick={() => selectSlot(slot, state !== undefined)}
+          {paneHeading('Saves')}
+          <div className={classes.savesList}>
+            <h3 className={`romd-eyebrow ${classes.paneSection}`}>Save states</h3>
+            <p className={classes.paneIntro}>
+              Pick an empty slot to save in this browser. Choose a snapshot to load or download it.
+            </p>
+            {[
+              ...SAVE_SLOTS,
+              ...(saves.states.some((state) => state.slot === 'earlier')
+                ? [
+                    'earlier' as const,
+                  ]
+                : []),
+            ].map((slot) => {
+              const state = saves.states.find((candidate) => candidate.slot === slot);
+              const label = slotLabel(slot);
+              return (
+                <div
+                  key={slot}
+                  className={classes.slot}
                 >
-                  <SlotThumbnail image={state?.thumbnail} />
-                  <span className={classes.slotText}>
-                    <span>{label}</span>
-                    <span className={classes.slotTime}>
-                      {!state
-                        ? 'Empty'
-                        : state.savedAt === null
-                          ? 'Saved with the old toolbar'
-                          : savedTime.format(state.savedAt)}
-                    </span>
-                  </span>
-                </button>
-                {state && openActions === slot && (
-                  // biome-ignore lint/a11y/useSemanticElements: a fieldset would restyle the row
-                  <div
-                    className={`${classes.slotActions} ${classes.slotActionsInset}`}
-                    data-actions={slot}
-                    role="group"
-                    aria-label={`${label} actions`}
+                  <button
+                    type="button"
+                    className={`${classes.setting} ${classes.slotRow}`}
+                    data-row={slot}
+                    aria-expanded={state ? openActions === slot : undefined}
+                    onClick={() => selectSlot(slot, state !== undefined)}
                   >
-                    <button
-                      type="button"
-                      className={classes.slotAction}
-                      onClick={() =>
-                        requestSaves(
-                          {
-                            action: 'load-state',
-                            slot,
-                          },
-                          slot,
-                          null,
-                          `Couldn't load ${label}.`,
-                          onResume,
-                        )
-                      }
-                    >
-                      Load
-                    </button>
-                    {slot !== 'earlier' && (
-                      <button
-                        type="button"
-                        className={classes.slotAction}
-                        onClick={() => saveState(slot)}
-                      >
-                        Overwrite
-                      </button>
+                    <SlotThumbnail image={state?.thumbnail} />
+                    <span className={classes.slotText}>
+                      <span>{label}</span>
+                      <span className={classes.slotTime}>
+                        {!state
+                          ? 'Empty'
+                          : state.savedAt === null
+                            ? 'Saved with the old toolbar'
+                            : savedTime.format(state.savedAt)}
+                      </span>
+                    </span>
+                    {state ? (
+                      <IconChevronRight
+                        size={18}
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <IconPlus
+                        size={18}
+                        aria-hidden="true"
+                      />
                     )}
-                    <button
-                      type="button"
-                      className={classes.slotAction}
-                      onClick={() =>
-                        requestSaves(
-                          {
-                            action: 'export-state',
-                            slot,
-                          },
-                          slot,
-                          null,
-                          `Couldn't download ${label}.`,
-                          ({ file }) => file && downloadFile(file, `${title} - ${label}.state`),
-                        )
-                      }
+                  </button>
+                  {state && openActions === slot && (
+                    // biome-ignore lint/a11y/useSemanticElements: a fieldset would restyle the row
+                    <div
+                      className={`${classes.slotActions} ${classes.slotActionsInset}`}
+                      data-actions={slot}
+                      role="group"
+                      aria-label={`${label} actions`}
                     >
-                      Download
-                    </button>
-                    {slot !== 'earlier' && (
                       <button
                         type="button"
                         className={classes.slotAction}
                         onClick={() =>
                           requestSaves(
                             {
-                              action: 'delete-state',
+                              action: 'load-state',
                               slot,
                             },
                             slot,
-                            `Deleted ${label}.`,
-                            `Couldn't delete ${label}.`,
+                            null,
+                            `Couldn't load ${label}.`,
+                            onResume,
                           )
                         }
                       >
-                        Delete
+                        Load
                       </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-          <div className={classes.slotActions}>
-            <button
-              type="button"
-              className={classes.slotAction}
-              data-row="import"
-              onClick={() =>
-                pickFile((file) =>
-                  requestSaves(
-                    {
-                      action: 'import-state',
-                      file,
-                    },
-                    'import',
-                    null,
-                    "That file isn't a save state for this game.",
-                    onResume,
-                  ),
-                )
-              }
-            >
-              Load from file
-            </button>
-          </div>
-          <h3 className={`romd-eyebrow ${classes.paneSection}`}>Game save</h3>
-          <p className={classes.paneIntro}>
-            What the game itself saves, like a memory card. It is kept automatically, is separate
-            from save states and works in other emulators.{' '}
-            {saves.gameSave.exists ? '' : "This game hasn't saved yet."}
-          </p>
-          {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would restyle the row */}
-          <div
-            className={classes.slotActions}
-            data-actions="game-save"
-            role="group"
-            aria-label="Game save actions"
-          >
-            {saves.gameSave.exists && (
+                      {slot !== 'earlier' && (
+                        <button
+                          type="button"
+                          className={classes.slotAction}
+                          onClick={() => saveState(slot)}
+                        >
+                          Overwrite
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={classes.slotAction}
+                        onClick={() =>
+                          requestSaves(
+                            {
+                              action: 'export-state',
+                              slot,
+                            },
+                            slot,
+                            null,
+                            `Couldn't download ${label}.`,
+                            ({ file }) => file && downloadFile(file, `${title} - ${label}.state`),
+                          )
+                        }
+                      >
+                        Download
+                      </button>
+                      {slot !== 'earlier' && (
+                        <button
+                          type="button"
+                          className={classes.slotAction}
+                          onClick={() =>
+                            requestSaves(
+                              {
+                                action: 'delete-state',
+                                slot,
+                              },
+                              slot,
+                              `Deleted ${label}.`,
+                              `Couldn't delete ${label}.`,
+                            )
+                          }
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            <div className={classes.slotActions}>
               <button
                 type="button"
                 className={classes.slotAction}
-                data-row="export-game-save"
+                data-row="import"
                 onClick={() =>
-                  requestSaves(
-                    {
-                      action: 'export-game-save',
-                    },
-                    'export-game-save',
-                    null,
-                    "Couldn't download the game save.",
-                    ({ file, fileName }) =>
-                      file && downloadFile(file, `${title}.${fileName?.split('.').pop() ?? 'srm'}`),
+                  pickFile((file) =>
+                    requestSaves(
+                      {
+                        action: 'import-state',
+                        file,
+                      },
+                      'import',
+                      null,
+                      "That file isn't a save state for this game.",
+                      onResume,
+                    ),
                   )
                 }
               >
-                Download
-              </button>
-            )}
-            <button
-              type="button"
-              className={classes.slotAction}
-              data-row="insert"
-              onClick={() =>
-                pickFile((file) => {
-                  setInsertFile(file);
-                  askBefore('insert');
-                })
-              }
-            >
-              Insert save file
-            </button>
-            {saves.gameSave.backupSavedAt !== null && (
-              <button
-                type="button"
-                className={classes.slotAction}
-                data-row="restore"
-                onClick={() => askBefore('restore')}
-              >
-                Restore previous
-              </button>
-            )}
-          </div>
-          {(openActions === 'insert' || openActions === 'restore') && (
-            // biome-ignore lint/a11y/useSemanticElements: a fieldset would restyle the row
-            <div
-              className={classes.slotConfirm}
-              data-actions={openActions}
-              role="group"
-              aria-label="Replace the game save"
-            >
-              <p className={classes.slotConfirmText}>
-                {openActions === 'insert'
-                  ? `Replace the game save with ${insertFile?.name ?? 'this file'}?`
-                  : `Put back the game save from ${savedTime.format(saves.gameSave.backupSavedAt ?? 0)}?`}{' '}
-                The game restarts, and the save it has now is kept as the previous one.
-              </p>
-              <button
-                type="button"
-                className={classes.slotAction}
-                onClick={() =>
-                  openActions === 'insert' && insertFile
-                    ? replaceGameSave(
-                        {
-                          action: 'insert-game-save',
-                          file: insertFile,
-                        },
-                        'insert',
-                      )
-                    : replaceGameSave(
-                        {
-                          action: 'restore-game-save',
-                        },
-                        'restore',
-                      )
-                }
-              >
-                Replace and restart
-              </button>
-              <button
-                type="button"
-                className={classes.slotAction}
-                onClick={() => setOpenActions(null)}
-              >
-                Cancel
+                Load from file
               </button>
             </div>
-          )}
+            <p className={classes.paneIntro}>
+              In game, hold Select and press the right shoulder to quick save or the left shoulder
+              to quick load.
+            </p>
+            <h3 className={`romd-eyebrow ${classes.paneSection}`}>Game save</h3>
+            <p className={classes.paneIntro}>
+              The game saves this file automatically. It works in other emulators.{' '}
+              {saves.gameSave.exists ? '' : "This game hasn't saved yet."}
+            </p>
+            {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would restyle the row */}
+            <div
+              className={classes.slotActions}
+              data-actions="game-save"
+              role="group"
+              aria-label="Game save actions"
+            >
+              {saves.gameSave.exists && (
+                <button
+                  type="button"
+                  className={classes.slotAction}
+                  data-row="export-game-save"
+                  onClick={() =>
+                    requestSaves(
+                      {
+                        action: 'export-game-save',
+                      },
+                      'export-game-save',
+                      null,
+                      "Couldn't download the game save.",
+                      ({ file, fileName }) =>
+                        file &&
+                        downloadFile(file, `${title}.${fileName?.split('.').pop() ?? 'srm'}`),
+                    )
+                  }
+                >
+                  Download
+                </button>
+              )}
+              <button
+                type="button"
+                className={classes.slotAction}
+                data-row="insert"
+                onClick={() =>
+                  pickFile((file) => {
+                    setInsertFile(file);
+                    askBefore('insert');
+                  })
+                }
+              >
+                Insert save file
+              </button>
+              {saves.gameSave.backupSavedAt !== null && (
+                <button
+                  type="button"
+                  className={classes.slotAction}
+                  data-row="restore"
+                  onClick={() => askBefore('restore')}
+                >
+                  Restore previous
+                </button>
+              )}
+            </div>
+            {(openActions === 'insert' || openActions === 'restore') && (
+              // biome-ignore lint/a11y/useSemanticElements: a fieldset would restyle the row
+              <div
+                className={classes.slotConfirm}
+                data-actions={openActions}
+                role="group"
+                aria-label="Replace the game save"
+              >
+                <p className={classes.slotConfirmText}>
+                  {openActions === 'insert'
+                    ? `Replace the game save with ${insertFile?.name ?? 'this file'}?`
+                    : `Put back the game save from ${savedTime.format(saves.gameSave.backupSavedAt ?? 0)}?`}{' '}
+                  The game restarts, and the save it has now is kept as the previous one.
+                </p>
+                <button
+                  type="button"
+                  className={classes.slotAction}
+                  onClick={() =>
+                    openActions === 'insert' && insertFile
+                      ? replaceGameSave(
+                          {
+                            action: 'insert-game-save',
+                            file: insertFile,
+                          },
+                          'insert',
+                        )
+                      : replaceGameSave(
+                          {
+                            action: 'restore-game-save',
+                          },
+                          'restore',
+                        )
+                  }
+                >
+                  Replace and restart
+                </button>
+                <button
+                  type="button"
+                  className={classes.slotAction}
+                  onClick={() => setOpenActions(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
           {savesNote && <output className={classes.menuNote}>{savesNote}</output>}
         </section>
       )}

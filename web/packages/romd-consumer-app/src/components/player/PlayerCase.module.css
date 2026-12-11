@@ -1,0 +1,92 @@
+.display {
+  position: relative;
+  width: 100%;
+  isolation: isolate;
+  perspective: 1100px;
+  pointer-events: none;
+}
+/* A soft pool of light behind the box and a contact shadow below it. */
+.display::before, .display::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+.display::before {
+  inset: 4%;
+  border-radius: 42%;
+  box-shadow: 0 0 14vmin 6vmin var(--romd-accent-glow);
+}
+.display::after {
+  inset: 98% -12% -12%;
+  background: radial-gradient(ellipse, var(--romd-surface-deepest), transparent 68%);
+  filter: blur(8px);
+}
+.case {
+  position: relative;
+  overflow: hidden;
+  border-radius: 4% / 2.67%;
+  background: var(--romd-surface);
+  box-shadow:
+    -1px 0 0 var(--romd-border-strong),
+    -5px 1px 0 var(--romd-surface-high),
+    -7px 2px 0 var(--romd-surface-deepest),
+    -8px 2px 0 var(--romd-border-strong),
+    0 16px 44px var(--romd-media-chip);
+  transform: rotateY(14deg) rotateZ(-4deg);
+}
+.case::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--romd-border-strong), inset 0 2px 1px var(--romd-border);
+  background:
+    linear-gradient(90deg, var(--romd-panel-muted), var(--romd-border) 1%, transparent 2.5%, var(--romd-panel-muted) 3%, transparent 4%),
+    linear-gradient(120deg, var(--romd-border), transparent 30%, transparent 72%, var(--romd-border-subtle));
+}
+.case [data-artwork-missing] { --cartridge-aspect: var(--romd-poster-aspect); }
+.cartridge {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: 12% 1fr;
+  gap: 8%;
+  padding: 10% 8% 23%;
+  background: linear-gradient(110deg, var(--romd-surface-high), var(--romd-bg));
+}
+.grip {
+  margin-inline: 8%;
+  background: repeating-linear-gradient(var(--romd-surface-deep) 0 12%, var(--romd-border) 16%, transparent 20% 25%);
+}
+.cartridge::after {
+  content: '';
+  position: absolute;
+  inset: 90% 45% 5%;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  background: var(--romd-text-faint);
+}
+.label {
+  position: relative;
+  overflow: hidden;
+  border: 3px solid var(--romd-surface-deep);
+  border-radius: 5%;
+  box-shadow: 0 1px var(--romd-border-strong);
+}
+.label::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    repeating-linear-gradient(-32deg, var(--romd-border-subtle) 0 1px, transparent 1px 5px),
+    linear-gradient(130deg, transparent 55%, var(--romd-border) 55% 56%, transparent 56% 58%, var(--romd-border) 58% 62%, transparent 62%);
+  mask-image: linear-gradient(140deg, transparent 35%, black);
+}
+.label img { position: absolute; width: 20%; top: 9%; left: 9%; }
+.label > span { position: absolute; bottom: 8%; left: 9%; color: var(--romd-text-strong); }
+@media (prefers-reduced-motion: no-preference) {
+  .case { animation: unbox var(--romd-duration-intro) var(--romd-ease-emphasized); }
+}
+@keyframes unbox {
+  from { opacity: 0; transform: rotateY(32deg) rotateZ(-9deg) translateY(18px) scale(0.9); }
+}

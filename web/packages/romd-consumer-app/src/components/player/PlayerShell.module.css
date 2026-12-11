@@ -1,14 +1,13 @@
-/* ROMD's chrome over the running game. Everything sits inside the stage so it
-   stays visible when the stage is fullscreen. */
+/* The game receives pointer input everywhere except on the control strip. */
 .topBar {
   position: absolute;
-  inset: 0 0 auto 0;
+  inset: 0 0 auto;
   z-index: 3;
   display: flex;
   align-items: center;
-  gap: var(--mantine-spacing-xs);
-  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md) var(--mantine-spacing-xl);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--romd-bg) 86%, transparent), transparent);
+  gap: var(--mantine-spacing-sm);
+  padding: max(16px, env(safe-area-inset-top)) clamp(16px, 2.4vw, 44px) 48px;
+  background: linear-gradient(var(--romd-media-chip), color-mix(in srgb, var(--romd-surface-deepest) 62%, transparent) 48%, transparent);
   pointer-events: none;
   transition:
     opacity var(--romd-duration-chrome) var(--romd-ease-standard),
@@ -16,84 +15,130 @@
 }
 .topBar[data-hidden] { opacity: 0; transform: translateY(-10px); }
 .topBar[data-hidden] .topBarActions { pointer-events: none; }
-.topBar:focus-within { opacity: 1; transform: none; }
-.topBarTitle { display: flex; flex: 1; flex-direction: column; min-width: 0; }
-.topBarActions { display: flex; gap: var(--mantine-spacing-xs); pointer-events: auto; }
+.topBar:focus-within:not([inert]) { opacity: 1; transform: none; }
+.topBarTitle { flex: 1; min-width: 0; text-shadow: 0 1px 6px var(--romd-surface-deepest); }
+.topBarTitle h1 { margin: 0 0 3px; }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.topBarButton {
+.session, .session > :first-child {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+}
+.session > :first-child {
+  color: var(--romd-text-strong);
+  flex: none;
+  font-family: var(--romd-font-display);
+}
+.session > :first-child::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--romd-accent);
+  box-shadow: 0 0 8px var(--romd-accent-glow);
+}
+.session > :nth-child(2) { border-left: 1px solid var(--romd-border-strong); padding-left: var(--mantine-spacing-xs); }
+.topBarActions {
+  display: flex;
+  align-items: center;
+  padding: 5px;
+  border-radius: 999px;
+  border: 1px solid var(--romd-border);
+  background: color-mix(in srgb, var(--romd-surface-deepest) 91%, transparent);
+  box-shadow: 0 6px 24px var(--romd-panel-muted);
+  pointer-events: auto;
+}
+.topBarButton, .paneBack {
   display: inline-flex;
   align-items: center;
   gap: var(--mantine-spacing-xs);
   min-width: 44px;
   min-height: 44px;
   justify-content: center;
-  padding: 0 var(--mantine-spacing-sm);
-  border: 1px solid var(--romd-border-subtle);
-  border-radius: var(--mantine-radius-md);
-  background: color-mix(in srgb, var(--romd-bg) 55%, transparent);
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
   color: var(--romd-text-strong);
-  font-family: var(--romd-font-display);
-  font-size: var(--romd-body-size);
-  font-weight: 600;
   cursor: pointer;
 }
-.topBarButton:hover { background: var(--romd-surface-raised); }
-.topBarButton[data-active] { border-color: var(--romd-accent); color: var(--romd-accent); }
-/* A controller moves focus without a key press, so the menu can't rely on
-   :focus-visible to show where it is. */
-.topBarButton:focus-visible { outline: 2px solid var(--romd-accent); outline-offset: 2px; }
+.topBarButton:hover, .paneBack:hover { background: var(--romd-surface-high); }
+.topBarButton[data-active] { background: var(--romd-accent-soft); color: var(--romd-accent); }
+.topBarButton:focus-visible, .paneBack:focus { outline: 2px solid var(--romd-accent); outline-offset: 1px; }
+.menuToggle {
+  margin-left: 6px;
+  padding-inline: var(--mantine-spacing-md);
+  font: inherit;
+  background: var(--romd-accent);
+  color: var(--romd-on-accent);
+}
+.menuToggle:hover { background: var(--romd-accent-hover); }
+.menuToggle kbd.key {
+  color: inherit;
+  background: transparent;
+  border-color: currentColor;
+}
 
-/* The pause menu. The page blurs and dims the game; this layer adds a shade
-   that is deepest on the left, where the list sits, and a second pane beside
-   the list for an item with settings. */
+/* The rail and the active pane scroll independently of the input hints. */
 .menu {
+  --edge: clamp(28px, 6vw, 112px);
   position: absolute;
   inset: 0;
   z-index: 4;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--romd-bg) 94%, transparent) 0,
-    color-mix(in srgb, var(--romd-bg) 82%, transparent) 340px,
-    color-mix(in srgb, var(--romd-bg) 38%, transparent) 100%
-  );
+  display: grid;
+  grid-template-columns: clamp(300px, 33vw, 460px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  column-gap: clamp(24px, 5vw, 100px);
+  padding: 0 var(--edge);
+  background:
+    radial-gradient(ellipse at 84% 6%, var(--romd-accent-soft), transparent 56%),
+    linear-gradient(105deg, var(--romd-surface-deepest) 8%, color-mix(in srgb, var(--romd-surface-deepest) 92%, transparent) 40%, var(--romd-media-chip));
   animation: shadeEnter var(--romd-duration-enter) var(--romd-ease-standard);
 }
-.menuPanel {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: min(380px, 100%);
-  box-sizing: border-box;
+.menuPanel, .menuPane {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: clamp(var(--mantine-spacing-lg), 6vh, 56px) var(--mantine-spacing-lg) var(--mantine-spacing-lg);
-  overflow-y: auto;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--romd-border-strong) transparent;
+  scroll-padding-block: var(--mantine-spacing-md);
 }
-.menuHeading {
-  display: flex;
-  align-items: center;
-  gap: var(--mantine-spacing-md);
-  padding: 0 var(--mantine-spacing-sm) var(--mantine-spacing-lg);
-  animation: itemEnter var(--romd-duration-enter) var(--romd-ease-emphasized) both;
+.menuPanel {
+  justify-content: safe center;
+  padding: clamp(16px, 4vh, 60px) var(--mantine-spacing-xs);
+  animation: itemEnter var(--romd-duration-screen) var(--romd-ease-emphasized);
 }
-.menuCover {
-  flex-shrink: 0;
-  width: 56px;
-  overflow: hidden;
-  border-radius: var(--mantine-radius-sm);
-  box-shadow: 0 6px 18px color-mix(in srgb, black 55%, transparent);
-}
-.menuIdentity { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.menuIdentity { display: grid; gap: 6px; padding: 0 var(--mantine-spacing-sm) clamp(16px, 3vh, 40px); }
 .menuEyebrow { display: inline-flex; align-items: center; gap: 6px; color: var(--romd-accent); }
-.menuTitle { margin: 0; overflow-wrap: anywhere; }
+.menuTitle { overflow-wrap: anywhere; text-wrap: balance; }
+.menuCover {
+  grid-column: 2;
+  grid-row: 1;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 7vh;
+  pointer-events: none;
+}
+.menuCover > :first-child { width: min(68%, 36vh, 340px); }
+.controllerHint {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  color: var(--romd-text-muted);
+  font-size: var(--romd-body-size);
+}
+.controllerHint svg { color: var(--romd-accent); }
+.menuList { display: grid; gap: 4px; }
 .menuItem {
-  position: relative;
   display: flex;
   align-items: center;
   gap: var(--mantine-spacing-md);
-  min-height: 56px;
-  padding: 0 var(--mantine-spacing-md);
-  border: 0;
+  min-height: clamp(46px, 6.5vh, 64px);
+  padding: 6px var(--mantine-spacing-md);
+  border: 1px solid transparent;
   border-radius: var(--mantine-radius-md);
   background: transparent;
   color: var(--romd-text-muted);
@@ -102,71 +147,44 @@
   font-weight: 600;
   text-align: left;
   cursor: pointer;
-  outline: none;
-  animation: itemEnter var(--romd-duration-enter) var(--romd-ease-emphasized) both;
-  animation-delay: calc((var(--order) + 1) * 28ms);
   transition:
-    background var(--romd-duration-focus) var(--romd-ease-standard),
-    color var(--romd-duration-focus) var(--romd-ease-standard),
-    transform var(--romd-duration-focus) var(--romd-ease-standard);
-}
-/* The marker beside whichever item has focus. */
-.menuItem::before {
-  content: '';
-  position: absolute;
-  inset: 14px auto 14px 0;
-  width: 4px;
-  border-radius: 2px;
-  background: var(--romd-accent);
-  box-shadow: 0 0 14px var(--romd-accent-glow);
-  opacity: 0;
-  transform: scaleY(0.3);
-  transition:
-    opacity var(--romd-duration-focus) var(--romd-ease-standard),
+    background-color var(--romd-duration-focus) var(--romd-ease-standard),
     transform var(--romd-duration-focus) var(--romd-ease-emphasized);
 }
-.menuItem:hover { color: var(--romd-text-strong); }
-.menuItem:focus {
-  color: var(--romd-text-strong);
-  background: linear-gradient(90deg, var(--romd-accent-soft), transparent 92%);
-  transform: translateX(6px);
-}
-.menuItem:focus::before { opacity: 1; transform: none; }
-/* The item whose pane is open, while focus is inside that pane. */
-.menuItem[data-active]:not(:focus) { color: var(--romd-text-strong); background: linear-gradient(90deg, var(--romd-surface-raised), transparent 92%); }
-.menuItem[data-active]:not(:focus)::before { opacity: 0.5; transform: none; box-shadow: none; }
-/* Still reachable, so its value can say why it does nothing. */
-.menuItem[aria-disabled='true'] { cursor: default; }
-.menuItem[aria-disabled='true'], .menuItem[aria-disabled='true']:hover, .menuItem[aria-disabled='true']:focus { color: var(--romd-text-faint); }
-.menuItem[aria-disabled='true']:focus .menuItemIcon { color: inherit; }
-.menuItemIcon { flex-shrink: 0; transition: color var(--romd-duration-focus) var(--romd-ease-standard); }
-.menuItem:focus .menuItemIcon, .menuItem[data-active] .menuItemIcon { color: var(--romd-accent); }
+.menuItemIcon, .menuItemChevron { flex: none; }
 .menuItemLabel { flex: 1; min-width: 0; }
-.menuItemValue { color: var(--romd-text-faint); font-family: var(--romd-font-mono); font-size: var(--romd-metadata-size); font-weight: 500; }
-.menuItem:focus .menuItemValue, .menuItem[data-active] .menuItemValue { color: var(--romd-text-body); }
-.menuItemChevron { flex-shrink: 0; color: var(--romd-text-faint); transition: transform var(--romd-duration-focus) var(--romd-ease-standard); }
-.menuItem:focus .menuItemChevron, .menuItem[data-active] .menuItemChevron { color: var(--romd-text-body); transform: translateX(3px); }
-/* Leaving the game sits apart from the things you do while staying in it. */
-.menuItem[data-item='quit'] { margin-top: var(--mantine-spacing-md); }
-.menuItem[data-item='quit']::after {
-  content: '';
-  position: absolute;
-  inset: calc(var(--mantine-spacing-md) / -2 - 1px) var(--mantine-spacing-md) auto;
-  height: 1px;
-  background: var(--romd-border-subtle);
+.menuItemValue {
+  font-family: var(--romd-font-mono);
+  font-size: var(--romd-metadata-size);
+  text-align: right;
+  max-width: 48%;
 }
-.menuNote { display: block; padding: var(--mantine-spacing-xs) var(--mantine-spacing-md); color: var(--romd-text-muted); font-size: var(--romd-metadata-size); }
+.menuItem[data-item='quit'] { margin-top: var(--mantine-spacing-xs); color: var(--romd-warning); }
+.menuItem:hover, .menuItem[data-active] { background-color: var(--romd-panel-strong); color: var(--romd-text-strong); }
+.menuItem[data-active] { border-color: var(--romd-accent-line); color: var(--romd-accent); }
+.menuItem[aria-disabled='true'] { cursor: default; color: var(--romd-text-faint); }
+/* Controllers move DOM focus without a key press. Keep the ring on :focus. */
+.menuItem:focus {
+  outline: none;
+  background: var(--romd-focus-gradient);
+  color: var(--romd-on-accent);
+  box-shadow: var(--romd-focus-ring);
+  transform: translateX(3px);
+}
+.menuItem[data-item='quit']:focus { background: var(--romd-warning); }
+.menuItem[aria-disabled='true']:focus { background: var(--romd-surface-raised); color: var(--romd-text-muted); }
+.menuNote { display: block; padding: var(--mantine-spacing-xs) var(--mantine-spacing-md); color: var(--romd-text-muted); font-size: var(--romd-body-size); }
 .menuHints {
+  grid-row: 2;
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--mantine-spacing-xs) var(--mantine-spacing-lg);
-  margin-top: auto;
-  padding: var(--mantine-spacing-lg) var(--mantine-spacing-md) 0;
+  gap: var(--mantine-spacing-xs) var(--mantine-spacing-xl);
+  padding: clamp(12px, 2.5vh, 28px) var(--mantine-spacing-xs) max(clamp(12px, 2.5vh, 28px), env(safe-area-inset-bottom));
+  border-top: 1px solid var(--romd-border);
   color: var(--romd-text-muted);
-  font-size: var(--romd-metadata-size);
-  animation: itemEnter var(--romd-duration-enter) var(--romd-ease-emphasized) both;
-  animation-delay: 200ms;
+  font-size: var(--romd-body-size);
 }
 .menuHints > span { display: inline-flex; align-items: center; gap: 8px; }
 .padGlyph { flex-shrink: 0; color: var(--romd-text-faint); }
@@ -225,18 +243,39 @@
 }
 
 .menuPane {
-  position: absolute;
-  inset: 0 0 0 min(380px, 100%);
-  box-sizing: border-box;
+  grid-column: 2;
+  grid-row: 1;
+  gap: var(--mantine-spacing-xs);
+  padding: clamp(16px, 6vh, 56px) var(--mantine-spacing-sm) var(--mantine-spacing-lg);
+  max-width: 560px;
+  width: 100%;
+  animation: paneEnter var(--romd-duration-enter) var(--romd-ease-emphasized);
+}
+.menuPane > * { flex-shrink: 0; }
+.savesList {
   display: flex;
   flex-direction: column;
   gap: var(--mantine-spacing-xs);
-  padding: clamp(var(--mantine-spacing-lg), 6vh, 56px) clamp(var(--mantine-spacing-md), 4vw, 56px) var(--mantine-spacing-lg);
-  overflow-y: auto;
-  animation: paneEnter var(--romd-duration-enter) var(--romd-ease-emphasized);
+  flex-shrink: 1;
+  overflow: auto;
+  margin-inline: calc(-1 * var(--mantine-spacing-sm));
+  padding: 4px var(--mantine-spacing-sm);
+  scrollbar-width: thin;
+  scrollbar-color: var(--romd-border-strong) transparent;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--mantine-spacing-md);
 }
-.paneHeading { margin: 0; padding: 0 var(--mantine-spacing-lg); }
-.paneIntro { max-width: 520px; margin: 0 0 var(--mantine-spacing-md); padding: 0 var(--mantine-spacing-lg); color: var(--romd-text-muted); font-size: var(--romd-body-size); }
+.savesList > * { flex-shrink: 0; }
+.paneHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  padding-bottom: var(--mantine-spacing-xs);
+}
+.paneBack { background: var(--romd-surface-raised); }
+.paneHeading { margin: 0; }
+.paneIntro { max-width: 520px; margin: 0 0 var(--mantine-spacing-sm); color: var(--romd-text-muted); font-size: var(--romd-body-size); }
+.menuPane .menuNote { background: var(--romd-surface); border-radius: var(--mantine-radius-md); }
 .setting {
   position: relative;
   box-sizing: border-box;
@@ -276,7 +315,7 @@ button.setting { cursor: pointer; }
 
 /* Saves: a slot is a row with the frame it was saved on; a filled slot opens
    its actions beneath it. */
-.paneSection { margin: var(--mantine-spacing-sm) 0 0; padding: 0 var(--mantine-spacing-lg); color: var(--romd-text-muted); }
+.paneSection { margin: var(--mantine-spacing-sm) 0 0; color: var(--romd-accent); }
 .slot { display: flex; flex-direction: column; max-width: 520px; }
 .slotRow { flex-direction: row; align-items: center; gap: var(--mantine-spacing-md); padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm); }
 .slotThumb {
@@ -290,7 +329,9 @@ button.setting { cursor: pointer; }
 }
 .slotThumb[data-empty] { border: 1px dashed var(--romd-border); background: transparent; box-sizing: border-box; }
 .slotThumb img { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
-.slotText { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.slotRow > svg { flex-shrink: 0; color: var(--romd-text-muted); }
+.slotRow[aria-expanded='true'] > svg { transform: rotate(90deg); }
+.slotText { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .slotTime { color: var(--romd-text-muted); font-family: var(--romd-font-mono); font-size: var(--romd-metadata-size); font-weight: 500; font-variant-numeric: tabular-nums; }
 .slotActions { display: flex; flex-wrap: wrap; gap: var(--mantine-spacing-xs); max-width: 520px; padding: var(--mantine-spacing-xs) 0; }
 /* Under a slot, lined up with its name. */
@@ -298,7 +339,7 @@ button.setting { cursor: pointer; }
 .slotConfirm { display: flex; flex-wrap: wrap; gap: var(--mantine-spacing-xs); box-sizing: border-box; max-width: 520px; padding: var(--mantine-spacing-md); border: 1px solid var(--romd-border); border-radius: var(--mantine-radius-md); background: color-mix(in srgb, var(--romd-surface-deep) 72%, transparent); }
 .slotConfirmText { flex-basis: 100%; margin: 0; color: var(--romd-text-body); font-size: var(--romd-body-size); }
 .slotAction {
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 var(--mantine-spacing-md);
   border: 1px solid var(--romd-border);
   border-radius: var(--mantine-radius-sm);
@@ -400,20 +441,71 @@ button.setting { cursor: pointer; }
   from { opacity: 0; transform: translateX(-10px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .topBar, .menuItem, .menuItem::before, .menuItemIcon, .menuItemChevron, .setting, .switch, .switch::after { transition: none; }
-  .topBar[data-hidden] { transform: none; }
-  .menu, .menuHeading, .menuItem, .menuHints, .menuPane { animation: none; }
-  .menuItem:focus { transform: none; }
+  .topBar, .menuItem, .setting, .switch, .switch::after { transition: none; }
+  .menu, .menuPanel, .menuPane { animation: none; }
+  .topBar[data-hidden], .menuItem:focus { transform: none; }
 }
-/* No room beside the list: the pane takes its place. */
-@media (max-width: 720px) {
-  .menuPane { inset: 0; background: color-mix(in srgb, var(--romd-bg) 96%, transparent); }
+@media (max-width: 48em), (max-height: 32em) {
+  .resize { display: none; }
+  .topBar { padding: max(8px, env(safe-area-inset-top)) 12px 32px; }
+  .session > :nth-child(2), .menuToggle kbd.key { display: none; }
+  .menu { --edge: var(--mantine-spacing-md); }
+  .menuItem { font-size: var(--romd-card-title-size); }
+  .menuTitle { font-size: var(--romd-section-heading-size); }
 }
-@media (max-height: 480px) {
-  .menuCover, .menuIdentity :global(.romd-metadata), .menuHints, .paneIntro { display: none; }
-  .menuPanel, .menuPane { padding-block: var(--mantine-spacing-sm); }
-  .menuHeading { padding-bottom: var(--mantine-spacing-xs); }
-  .menuItem { min-height: 44px; font-size: var(--romd-card-title-size); }
+@media (max-width: 45em) {
+  .menu { grid-template-columns: minmax(0, 1fr); }
+  .menuCover, .menu[data-pane] .menuPanel { display: none; }
+  .menuPane { grid-column: 1; }
+  .menuHints { gap: var(--mantine-spacing-sm); font-size: var(--romd-metadata-size); }
+  .slotActionsInset { padding-left: 0; }
+  .slotAction { padding-inline: var(--mantine-spacing-xs); }
+}
+@media (max-width: 32em) {
+  .topBar { justify-content: center; }
+  .topBarTitle { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .menuToggle { padding-inline: var(--mantine-spacing-sm); }
+}
+@media (max-height: 32em) {
+  .controllerHint, .menuIdentity :global(.romd-metadata), .menuHints { display: none; }
+  .menuPanel { padding-block: var(--mantine-spacing-xs); }
+  .menuPane { padding-block: var(--mantine-spacing-xs); }
+  .menuIdentity { padding-bottom: var(--mantine-spacing-xs); }
+  .menuItem { min-height: 44px; }
   .menuItem[data-item='quit'] { margin-top: 0; }
-  .menuItem[data-item='quit']::after { display: none; }
+}
+
+@media (pointer: coarse) and (hover: none) {
+  .menuHints[data-input='keys'], .menuToggle kbd.key { display: none; }
+}
+
+/* On a phone turned sideways, the artwork column can also hold the title.
+   Keep a single, ordered column of controls for the D-pad. */
+@media (min-width: 36em) and (max-height: 28em) {
+  .menu:not([data-pane]) {
+    grid-template-columns: minmax(270px, 40%) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .menu:not([data-pane]) .menuPanel { display: contents; }
+  .menu:not([data-pane]) .menuIdentity {
+    grid-area: 1 / 2;
+    padding-top: var(--mantine-spacing-lg);
+    text-align: center;
+    justify-items: center;
+  }
+  .menuTitle { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .menuCover { display: grid; grid-row: 2; }
+  .menuCover > :first-child { width: min(64%, 34vh); }
+  .menu[data-pane] .menuIdentity { display: none; }
+  .menu[data-pane] .menuPanel { padding: 0; }
+  .menuList {
+    grid-area: 1 / 1 / -1;
+    display: flex;
+    flex-direction: column;
+    justify-content: safe center;
+    gap: 1px;
+    overflow-y: auto;
+    padding: 6px var(--mantine-spacing-xs);
+    scroll-padding-block: 6px;
+  }
 }

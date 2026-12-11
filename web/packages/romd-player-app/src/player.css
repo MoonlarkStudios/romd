@@ -9,31 +9,49 @@ body { overflow: hidden; background: transparent; color: var(--romd-text-strong)
 .romd-save-recovery :is(button, a):focus-visible { outline: 2px solid var(--romd-accent); outline-offset: 3px; }
 body[data-playing] { background: black; }
 #status { position: fixed; inset: auto 1rem 1rem; text-align: center; pointer-events: none; font: inherit; color: var(--romd-text-muted); }
-.shipweb-start { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); padding: 16px 32px; border: 1px solid var(--romd-accent-line); border-radius: 6px; background: var(--romd-accent); color: var(--romd-on-accent); font: inherit; font-weight: 700; cursor: pointer; }
 .shipweb-canvas { display: block; width: 100%; height: 100%; border: 0; background: black; }
 /* Pinned EmulatorJS 4.2.3 selectors. Keep overrides scoped to presentation;
    native input, saves and runtime sizing remain emulator-owned. Fullscreen is
    emulator-owned too, unless the portal's session shell is installed. */
-#game .ejs_start_button {
+#game .ejs_start_button, #game .shipweb-start {
   position: absolute;
-  bottom: auto !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  box-sizing: border-box;
+  left: 50%;
   top: 50%;
+  bottom: auto !important;
   transform: translate(-50%, -50%);
-  background: var(--romd-accent);
+  width: calc(100% - 20px);
+  max-width: 300px;
+  height: 56px;
+  margin: 0;
+  padding: 0 16px;
+  border: 1px solid var(--romd-accent-hover);
+  border-radius: 999px;
+  background: var(--romd-focus-gradient);
+  box-shadow: 0 4px 14px var(--romd-accent-glow);
   color: var(--romd-on-accent) !important;
-  border: 1px solid var(--romd-accent-line);
-  border-radius: 6px;
-  box-shadow: none;
   text-shadow: none;
-  font-family: var(--romd-font-display);
-  font-size: var(--romd-body-size);
-  font-weight: 700;
   text-transform: none;
-  padding: 16px 32px;
-  height: auto;
-  line-height: 1.4;
+  font: 700 var(--romd-section-heading-size) / 1.25 var(--romd-font-display);
+  cursor: pointer;
+  animation: none;
+  transition: box-shadow var(--romd-duration-focus) var(--romd-ease-standard);
 }
-#game .ejs_start_button:hover, #game .ejs_start_button:active { animation: none; filter: brightness(1.08); }
+#game :is(.ejs_start_button, .shipweb-start)::before {
+  content: '';
+  width: 15px;
+  height: 17px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+#game :is(.ejs_start_button, .shipweb-start):hover {
+  box-shadow: var(--romd-focus-ring);
+  animation: none;
+}
 #game .ejs_start_button:focus-visible, #game button:focus-visible {
   outline: 2px solid var(--romd-accent);
   outline-offset: 4px;
@@ -43,7 +61,7 @@ body[data-playing] { background: black; }
 #game .ejs_menu_bar:focus-within { opacity: 1; transform: none; visibility: visible; pointer-events: auto; }
 #game.ejs_small_screen .ejs_menu_bar:focus-within { transform: translateX(-50%); }
 @media (prefers-reduced-motion: reduce) {
-  #game .ejs_start_button, #game .ejs_menu_bar { transition: none; }
+  #game .ejs_start_button, #game .shipweb-start, #game .ejs_menu_bar { transition: none; }
 }
 /* The native parent otherwise paints black over the portal's launch artwork. */
 body:not([data-playing]) #game.ejs_parent { background: transparent; }
@@ -66,7 +84,8 @@ body[data-shell] #game :is(.ejs_menu_bar, .ejs_context_menu) { display: none !im
   left: 50%;
   transform: translateX(-50%);
   padding: clamp(12px, 3vw, 28px);
-  background: var(--romd-surface-deep);
+  background: radial-gradient(ellipse at top right, var(--romd-accent-soft), transparent 52%), var(--romd-surface-deepest);
+  box-shadow: 0 0 0 100vmax var(--romd-media-chip);
   color: var(--romd-text-strong);
   border-inline: 1px solid var(--romd-border-subtle);
   color-scheme: dark;
@@ -75,7 +94,7 @@ body[data-shell] #game :is(.ejs_menu_bar, .ejs_context_menu) { display: none !im
   grid-column: 1 / -1;
   padding: 0;
   text-align: left;
-  font-size: var(--romd-card-title-size);
+  font-size: var(--romd-page-heading-size);
   color: var(--romd-text-strong);
 }
 #game .romd-controls-hint {
@@ -95,11 +114,45 @@ body[data-shell] #game :is(.ejs_menu_bar, .ejs_context_menu) { display: none !im
   scrollbar-color: var(--romd-border-subtle) var(--romd-surface-deep);
 }
 #game .romd-controls > .ejs_control_body + div { display: none; }
-#game .romd-controls .ejs_control_player_bar { margin: 0 0 16px; background: var(--romd-surface-raised); }
-#game .romd-controls .ejs_control_player_bar a { display: block; padding: 12px 8px; color: var(--romd-text-muted) !important; }
-#game .romd-controls .ejs_control_selected { background: var(--romd-panel); }
-#game .romd-controls .ejs_control_selected a { color: var(--romd-accent) !important; box-shadow: inset 0 -2px var(--romd-accent); }
-#game .romd-controls .ejs_control_bar { padding-block: 8px; border-bottom: 1px solid var(--romd-border-subtle); }
+#game .romd-controls .ejs_control_player_bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 4px;
+  margin: 0 0 12px;
+  background: var(--romd-panel);
+  border-radius: 999px;
+}
+#game .romd-controls .ejs_control_player_bar li { background: transparent; border: 0; }
+#game .romd-controls .ejs_control_player_bar a {
+  display: block;
+  padding: 10px 0;
+  border-radius: 999px;
+  color: var(--romd-text-muted) !important;
+}
+#game .romd-controls .ejs_control_player_bar a:hover { background: var(--romd-surface-raised); }
+#game .romd-controls .ejs_control_selected a {
+  background: var(--romd-focus-gradient);
+  color: var(--romd-on-accent) !important;
+}
+#game .romd-controls .ejs_control_selected a:focus-visible { outline-color: var(--romd-on-accent); outline-offset: -4px; }
+#game .romd-controls .ejs_gamepad_section { margin-bottom: 12px; color: var(--romd-text-muted); }
+#game .romd-controls .ejs_control_body { --side: 20%; --bindings: 60%; }
+#game .romd-controls .ejs_control_bar {
+  display: grid;
+  grid-template-columns: var(--side) var(--bindings) var(--side);
+  align-items: center;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--romd-border-subtle);
+}
+/* The native panel sets 25/50/25 widths inline. Give the bindings enough
+   space for names like DPAD_RIGHT and keep the column headings aligned. */
+#game .romd-controls .ejs_control_bar > div { width: auto !important; min-width: 0; }
+#game .romd-controls .ejs_gamepad_section + div { width: var(--side) !important; }
+#game .romd-controls .ejs_gamepad_section + div + div { width: var(--bindings) !important; }
+#game .romd-controls .ejs_control_bar label { font-size: var(--romd-metadata-size); overflow-wrap: anywhere; }
+#game .romd-controls .ejs_control_bar input { padding-inline: 2px; text-overflow: ellipsis; }
+#game .romd-controls .ejs_control_set_button { min-width: 44px; border-radius: 8px; }
+#game .romd-controls .ejs_control_set_button:hover { background: var(--romd-accent-soft); }
 #game .romd-controls .ejs_control_bar:hover { background: var(--romd-panel); }
 #game .romd-controls input[type='text'], #game .romd-controls select {
   max-width: 100%;
@@ -113,6 +166,7 @@ body[data-shell] #game :is(.ejs_menu_bar, .ejs_context_menu) { display: none !im
 #game .romd-controls > .ejs_button {
   margin: 0;
   padding: 12px 8px;
+  border-radius: 999px;
   background: var(--romd-surface-raised);
   color: var(--romd-text-strong) !important;
   border: 1px solid var(--romd-border-subtle);
@@ -120,4 +174,7 @@ body[data-shell] #game :is(.ejs_menu_bar, .ejs_context_menu) { display: none !im
 #game .romd-controls > .ejs_button:last-of-type { background: var(--romd-accent); color: var(--romd-on-accent) !important; }
 #game .romd-controls :is(a, input, select):focus-visible { outline: 2px solid var(--romd-accent); outline-offset: -2px; }
 #game .romd-controls .ejs_popup_box { background: var(--romd-surface-raised); border: 1px solid var(--romd-border-subtle); color: var(--romd-text-strong); }
+@media (max-width: 480px) {
+  #game .romd-controls .ejs_control_body { --side: 17%; --bindings: 66%; }
+}
 @media (max-height: 440px) { #game .romd-controls-hint { display: none; } #game .romd-controls { grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; } }

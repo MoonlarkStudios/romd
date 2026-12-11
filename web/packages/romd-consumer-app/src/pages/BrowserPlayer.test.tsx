@@ -1296,6 +1296,109 @@ describe('BrowserPlayer', () => {
         name: 'Mute',
       });
 
+    it('keeps one game heading and resizes in place from the session toolbar', async () => {
+      const { frame } = await startShellSession();
+      const toolbar = screen.getByRole('toolbar', {
+        name: 'Player',
+      });
+      expect(toolbar).toContainElement(
+        screen.getByRole('heading', {
+          name: 'Super Metroid',
+        }),
+      );
+      expect(screen.getAllByText('Super Metroid')).toHaveLength(1);
+      fireEvent.click(
+        within(toolbar).getByRole('button', {
+          name: 'Expand player',
+        }),
+      );
+      expect(frame.closest('#romd-browser-player')).toHaveAttribute('data-expanded');
+      fireEvent.click(
+        within(toolbar).getByRole('button', {
+          name: 'Restore player size',
+        }),
+      );
+      expect(screen.getByTitle(/browser player/i)).toBe(frame);
+      expect(frame).toHaveFocus();
+      expect(bridgeHarness.create).toHaveBeenCalledOnce();
+    });
+
+    it('exposes toolbar shortcuts only when available and returns input to the game after muting', async () => {
+      const { frame } = await startShellSession();
+      const toolbar = within(
+        screen.getByRole('toolbar', {
+          name: 'Player',
+        }),
+      );
+      expect(
+        toolbar.queryByRole('button', {
+          name: 'Mute',
+        }),
+      ).toBeNull();
+      expect(
+        toolbar.queryByRole('button', {
+          name: 'Rewind',
+        }),
+      ).toBeNull();
+      reportSound(0.65, false);
+      fireEvent.click(
+        toolbar.getByRole('button', {
+          name: 'Mute',
+        }),
+      );
+      expect(bridgeHarness.setSound).toHaveBeenLastCalledWith(0.65, true);
+      expect(frame).toHaveFocus();
+      fireEvent.click(
+        toolbar.getByRole('button', {
+          name: 'Unmute',
+        }),
+      );
+      expect(bridgeHarness.setSound).toHaveBeenLastCalledWith(0.65, false);
+      expect(bridgeHarness.control).not.toHaveBeenCalledWith('pause');
+
+      const reportTransport = (rewind: boolean) =>
+        act(() =>
+          bridgeHarness.create.mock.calls[0][3]({
+            type: 'transport',
+            rewindMode: 'auto',
+            rewind,
+            fastForward: true,
+            speeding: false,
+          }),
+        );
+      reportTransport(false);
+      expect(
+        toolbar.queryByRole('button', {
+          name: 'Rewind',
+        }),
+      ).toBeNull();
+      reportTransport(true);
+      fireEvent.click(
+        toolbar.getByRole('button', {
+          name: 'Rewind',
+        }),
+      );
+      expect(bridgeHarness.transport).toHaveBeenLastCalledWith({
+        type: 'open-timeline',
+      });
+    });
+
+    it('returns from a pane by pointer without resuming or losing the selected item', async () => {
+      const { emit } = await startShellSession();
+      reportSound(0.6, false);
+      emit('menu-requested');
+      fireEvent.click(menuItem(/^Audio/));
+      expect(volumeBar()).toHaveFocus();
+      fireEvent.click(
+        within(audioPane()).getByRole('button', {
+          name: 'Back to pause menu',
+        }),
+      );
+      expect(menuItem(/^Audio/)).toHaveFocus();
+      expect(menuItem(/^Audio/)).toHaveAttribute('aria-expanded', 'false');
+      expect(bridgeHarness.control).not.toHaveBeenCalledWith('resume');
+    });
+
     it('offers Audio once the player reports its sound, and steps back out of its pane before resuming', async () => {
       const { emit } = await startShellSession();
       emit('menu-requested');
