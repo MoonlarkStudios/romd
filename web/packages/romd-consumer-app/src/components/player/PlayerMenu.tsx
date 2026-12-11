@@ -32,10 +32,16 @@ import {
 } from 'react';
 import type { PlayerSavesRequest, PlayerSavesResult } from '../../services/playerBridge';
 import { DpadGlyph, FaceButtonGlyph, ShoulderGlyph } from './PadGlyphs';
-import { PlayerControls } from './PlayerControls';
+import { type ControlScope, PlayerControls } from './PlayerControls';
 import classes from './PlayerShell.module.css';
 import { useBindingEditor } from './useBindingEditor';
-import { menuControls, selectMenuFocus, stepMenuFocus, useMenuGamepad } from './useMenuGamepad';
+import {
+  menuControls,
+  selectMenuFocus,
+  stepControlRow,
+  stepMenuFocus,
+  useMenuGamepad,
+} from './useMenuGamepad';
 import type { StageFullscreen } from './useStageFullscreen';
 
 export type PlayerMenuItem =
@@ -132,6 +138,7 @@ interface PlayerMenuProps {
   rewindMode?: RewindMode;
   onRewindChange?: (mode: RewindMode) => void;
   onResume: () => void;
+  scope?: ControlScope;
   bindings?: PlayerBindingsMessage | null;
   onBindingChange?: (change: BindingChange) => void;
   /** The original panel is still available on older frames. */
@@ -196,6 +203,7 @@ export function PlayerMenu({
   onRewindChange,
   onResume,
   bindings,
+  scope,
   onBindingChange,
   onControls,
   onQuit,
@@ -444,19 +452,8 @@ export function PlayerMenu({
   const stepVertical = (step: 1 | -1) => {
     const group = focusGroup();
     const actions = document.activeElement?.closest('[data-actions]');
-    if (openPane === 'controls' && group === paneRef.current) {
-      // Both directions land on the action name, never its Clear button.
-      const stops = menuControls(group).filter((control) => {
-        const row = control.closest('[data-actions]');
-        if (!row) return true;
-        return (
-          control === (row.querySelector('[aria-pressed="true"]') ?? row.querySelector('button'))
-        );
-      });
-      const current = actions
-        ? stops.findIndex((control) => actions.contains(control))
-        : stops.indexOf(document.activeElement as HTMLElement);
-      stops[(current + step + stops.length) % stops.length]?.focus();
+    if (openPane === 'controls' && group && group === paneRef.current) {
+      stepControlRow(group, step);
       return;
     }
     if (!group || !actions) {
@@ -724,6 +721,7 @@ export function PlayerMenu({
         >
           {paneHeading('Controls')}
           <PlayerControls
+            scope={scope}
             bindings={bindings}
             player={player}
             onPlayer={setPlayer}

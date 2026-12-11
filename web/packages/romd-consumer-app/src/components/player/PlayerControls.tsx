@@ -3,7 +3,9 @@ import {
   IconArrowRight,
   IconArrowsExchange,
   IconBackspace,
+  IconDeviceGamepad,
   IconDeviceGamepad2,
+  IconDeviceTv,
   IconKeyboard,
   IconRestore,
   IconTrash,
@@ -63,7 +65,17 @@ function actionName(name: string) {
   return name.toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+export interface ControlScope {
+  system: string;
+  game?: string;
+  override: boolean;
+  saved?: boolean;
+  onSwitch?: () => void;
+}
+
 interface Props {
+  scope?: ControlScope;
+  standalone?: boolean;
   bindings: PlayerBindingsMessage;
   player: number;
   onPlayer: (index: number) => void;
@@ -71,7 +83,15 @@ interface Props {
   onChange: (change: BindingChange) => void;
 }
 
-export function PlayerControls({ bindings, player, onPlayer, editor, onChange }: Props) {
+export function PlayerControls({
+  standalone = false,
+  bindings,
+  player,
+  onPlayer,
+  editor,
+  onChange,
+  scope,
+}: Props) {
   const { players, pads, touch } = bindings;
   const { slot, rows } = players[player];
   const standard = slot === null || navigator.getGamepads?.()[slot]?.mapping === 'standard';
@@ -91,13 +111,20 @@ export function PlayerControls({ bindings, player, onPlayer, editor, onChange }:
             cancel();
           }}
         />
+      ) : edit?.action === 'scope' && scope ? (
+        <ScopeConfirmation
+          scope={scope}
+          onCancel={cancel}
+        />
       ) : (
-        edit && (
+        edit &&
+        edit.action !== 'scope' && (
           <BindingEditor
+            scope={scope}
             edit={edit}
             player={player}
             standard={standard}
-            slot={slot}
+            slot={standalone ? 'any' : slot}
             onCancel={cancel}
             onChange={(change) => {
               onChange(change);
@@ -110,6 +137,47 @@ export function PlayerControls({ bindings, player, onPlayer, editor, onChange }:
         hidden={!!edit}
         className={classes.bindingList}
       >
+        {scope && (
+          <div
+            className={classes.scope}
+            data-override={scope.override || undefined}
+          >
+            {scope.override ? (
+              <IconDeviceGamepad
+                size={23}
+                aria-hidden="true"
+              />
+            ) : (
+              <IconDeviceTv
+                size={23}
+                aria-hidden="true"
+              />
+            )}
+            <div>
+              <strong>{scope.override ? 'This game only' : `All ${scope.system} games`}</strong>
+              <output>
+                {scope.saved && !bindings.issue
+                  ? 'Saved locally'
+                  : scope.override
+                    ? scope.game
+                    : 'This browser'}
+              </output>
+            </div>
+            {scope.onSwitch && (
+              <button
+                type="button"
+                className={classes.slotAction}
+                onClick={(event) =>
+                  begin(event.currentTarget, {
+                    action: 'scope',
+                  })
+                }
+              >
+                {scope.override ? 'Use system controls' : 'Customize this game'}
+              </button>
+            )}
+          </div>
+        )}
         <div
           className={classes.players}
           data-actions="players"
@@ -135,10 +203,10 @@ export function PlayerControls({ bindings, player, onPlayer, editor, onChange }:
           <output className={classes.menuNote}>
             {bindings.issue === 'key'
               ? 'This key isn’t supported. Choose a different key.'
-              : 'Couldn’t save these controls. They’ll work until you leave the game.'}
+              : 'Browser storage unavailable. Changes won’t be saved.'}
           </output>
         )}
-        {pads.length ? (
+        {standalone ? null : pads.length ? (
           <button
             type="button"
             className={`${classes.setting} ${classes.device}`}
@@ -164,7 +232,7 @@ export function PlayerControls({ bindings, player, onPlayer, editor, onChange }:
               size={20}
               aria-hidden="true"
             />{' '}
-            Keyboard only · Connect a controller to play
+            Keyboard only · No controller connected
           </span>
         )}
         {touch !== null && player === 0 && (
@@ -338,7 +406,51 @@ function ControllerPicker({
   );
 }
 
+function ScopeConfirmation({ scope, onCancel }: { scope: ControlScope; onCancel: () => void }) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    cancel.current?.focus();
+  }, []);
+  return (
+    <div className={`${classes.setting} ${classes.bindingEditor}`}>
+      <span className="romd-eyebrow">{scope.game}</span>
+      <h3 className="romd-section-heading">
+        {scope.override ? 'Use system controls?' : 'Customize this game?'}
+      </h3>
+      <span className={classes.settingNote}>
+        {scope.override
+          ? `Remove this game’s custom controls for all four players. It will use your current and future ${scope.system} controls.`
+          : `Start with a copy of your ${scope.system} controls. Changes will apply only to this game, and future system changes won’t affect it.`}
+      </span>
+      <div
+        className={classes.slotActions}
+        data-actions="scope"
+      >
+        <button
+          className={classes.slotAction}
+          type="button"
+          ref={cancel}
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+        <button
+          className={classes.slotAction}
+          type="button"
+          onClick={() => {
+            scope.onSwitch?.();
+            onCancel();
+          }}
+        >
+          {scope.override ? 'Use system controls' : 'Create game controls'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function BindingEditor({
+  scope,
   edit,
   player,
   slot,
@@ -346,14 +458,15 @@ function BindingEditor({
   onChange,
   onCancel,
 }: {
+  scope?: ControlScope;
   edit: Exclude<
     BindingEdit,
     {
-      action: 'assign';
+      action: 'assign' | 'scope';
     }
   >;
   player: number;
-  slot: number | null;
+  slot: number | null | 'any';
   standard: boolean;
   onChange: (change: BindingChange) => void;
   onCancel: () => void;
@@ -396,13 +509,31 @@ function BindingEditor({
       className={classes.slotAction}
       onClick={confirm}
     >
-      {candidate ? 'Apply' : edit.action === 'reset' ? 'Restore' : 'Clear'}
+      {candidate
+        ? scope
+          ? scope.override
+            ? 'Save for this game'
+            : `Save for ${scope.system}`
+          : 'Apply'
+        : edit.action === 'reset'
+          ? 'Restore'
+          : 'Clear'}
     </button>
   );
   return (
     <div className={`${classes.setting} ${classes.bindingEditor}`}>
-      <span className="romd-eyebrow">{row ? `Player ${player + 1}` : 'All players'}</span>
+      <span className="romd-eyebrow">
+        {scope && (scope.override ? 'This game only · ' : `All ${scope.system} games · `)}
+        {row ? `Player ${player + 1}` : 'All players'}
+      </span>
       <h3 className="romd-section-heading">{title}</h3>
+      {scope && (
+        <span className={classes.settingNote}>
+          {scope.override
+            ? `Only ${scope.game} will change.`
+            : `Applies to ${scope.system} games unless they have custom controls.`}
+        </span>
+      )}
       <div aria-live="polite">
         {candidate && row ? (
           <div className={classes.preview}>
@@ -445,7 +576,9 @@ function BindingEditor({
           <span className={classes.settingNote}>
             {row
               ? 'Removes both the key and the controller input for this action.'
-              : 'This replaces every keyboard and controller mapping for all four players.'}
+              : edit.action === 'clear'
+                ? 'Removes every key and controller input for all four players.'
+                : 'Replaces all four players’ mappings with the original emulator controls.'}
           </span>
         )}
       </div>

@@ -12,6 +12,7 @@ import {
 } from '@mantine/core';
 import romdLogo from '@romd/foundation/brand/romd-lockup-horizontal-dark.svg';
 import {
+  type BindingChange,
   type PlayerBindingsMessage,
   type PlayerEventName,
   type PlayerTransportMessage,
@@ -74,6 +75,17 @@ import {
 } from '../services/browserPlayback';
 import { createBrowserSaveId } from '../services/browserSaveIdentity';
 import {
+  acceptLegacy,
+  type ControlProfile,
+  type ControlSelection,
+  controlAccount,
+  controlProfile,
+  editControls,
+  inheritControls,
+  readControls,
+  saveControls,
+} from '../services/controlProfiles';
+import {
   getDownloadVerificationUnavailableReason,
   revokeVerifiedDownload,
   type VerifiedDownload,
@@ -132,6 +144,7 @@ interface PlayerSession {
   file: VerifiedDownload;
   fileName: string;
   saveId: string;
+  profile: ControlProfile;
   recoverOlderSaves: boolean;
 }
 
@@ -209,6 +222,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const timelineCancelled = useRef(false);
   const [menuFocus, setMenuFocus] = useState<PlayerMenuItem>('resume');
   const [topBarHeld, setTopBarHeld] = useState(false);
+  const [selection, setSelection] = useState<ControlSelection | null>(null);
   const [bindings, setBindings] = useState<PlayerBindingsMessage | null>(null);
   const [sound, setSound] = useState<PlayerSound | null>(null);
   const [saves, setSaves] = useState<PlayerSaves | null>(null);
@@ -538,6 +552,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       playActivity.interrupt();
       setControlsAvailable(false);
       setShellAvailable(false);
+      setSelection(null);
       setBindings(null);
       setSound(null);
       setTransport(null);
@@ -648,7 +663,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         }
 
         let saveId: string;
+        let account: string;
         try {
+          account = await controlAccount(manifest.serverInstanceId, userId);
           saveId = await createBrowserSaveId(
             manifest.serverInstanceId,
             userId,
@@ -670,6 +687,10 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           file: verification.file,
           fileName: getBrowserPlaybackFileName(verification.file),
           saveId,
+          profile: controlProfile(account, title.system.key, {
+            id: saveId,
+            name: getBrowserPlaybackGameName(title, release),
+          }),
           recoverOlderSaves,
         });
         setPlayerStatus({
@@ -744,6 +765,8 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     }
 
     let active = true;
+    const controls = readControls(playerSession.profile);
+    let receivedLayout = false;
     const bridge = createPlayerBridge(
       frame,
       playerSession.capability,
@@ -752,6 +775,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         displayName: playerSession.displayName,
         verifiedFile: playerSession.file,
         saveId: playerSession.saveId,
+        controls,
         recoverOlderSaves: playerSession.recoverOlderSaves,
       },
       (event) => {
@@ -774,6 +798,16 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           return;
         }
         if (event.type === 'bindings') {
+          if (event.layout && !receivedLayout) {
+            receivedLayout = true;
+            setSelection(
+              acceptLegacy(
+                playerSession.profile,
+                controls,
+                event.imported ? event.layout : undefined,
+              ),
+            );
+          }
           setBindings(event);
           return;
         }
@@ -1011,6 +1045,40 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     'verifying',
     'loading-emulator',
   ].includes(playerStatus.status);
+
+  const changeBindings = (change: BindingChange) => {
+    if (
+      !selection ||
+      !playerSession ||
+      !bindings?.layout ||
+      change.action === 'assign' ||
+      change.action === 'touch'
+    ) {
+      playerBridgeRef.current?.changeBinding(change);
+      return;
+    }
+    const next = editControls(playerSession.profile, selection, bindings.layout, change);
+    setSelection(next);
+    if (next.issue !== 'key') playerBridgeRef.current?.setLayout(next.layout);
+  };
+  const switchScope = () => {
+    if (!selection || !playerSession || !bindings?.layout) return;
+    const next = selection.override
+      ? inheritControls(playerSession.profile)
+      : saveControls(playerSession.profile, bindings.layout, true);
+    if (next.issue) {
+      // Keep the previous target. A failed revert must never redirect the
+      // next game edit into the shared layout.
+      setSelection({
+        ...selection,
+        issue: next.issue,
+        saved: false,
+      });
+      return;
+    }
+    setSelection(next);
+    playerBridgeRef.current?.setLayout(next.layout);
+  };
 
   const changeSound = (next: PlayerSound) => {
     setSound(next);
@@ -1500,8 +1568,26 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                     })
                   }
                   onResume={resumeGame}
-                  bindings={bindings}
-                  onBindingChange={(change) => playerBridgeRef.current?.changeBinding(change)}
+                  scope={
+                    selection && playerSession
+                      ? {
+                          system: title.system.compactLabel || title.system.name,
+                          game: playerSession.displayName,
+                          override: selection.override,
+                          saved: selection.saved,
+                          onSwitch: switchScope,
+                        }
+                      : undefined
+                  }
+                  bindings={
+                    bindings && selection?.issue
+                      ? {
+                          ...bindings,
+                          issue: selection.issue,
+                        }
+                      : bindings
+                  }
+                  onBindingChange={changeBindings}
                   onControls={openControls}
                   onQuit={() => {
                     setMenuFocus('quit');

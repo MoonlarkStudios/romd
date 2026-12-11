@@ -294,7 +294,21 @@ export interface BindingRow {
   pad: PadBinding | null;
 }
 
+/** Only remappable inputs cross games. One list per player, keyed by core action ID. */
+export type BindingLayout = {
+  id: number;
+  code: number | null;
+  pad: PadBinding | null;
+}[][];
+
+export interface InitialLayout {
+  layout: BindingLayout | null;
+  importLegacy: boolean;
+}
+
 export interface PlayerBindingsMessage {
+  layout?: BindingLayout;
+  imported?: boolean;
   type: 'bindings';
   issue?: 'storage' | 'key';
   /** Browser slots only. Device identifiers stay in the frame. */
@@ -323,6 +337,13 @@ export type BindingChange =
     };
 
 export type ParentToPlayerMessage =
+  | ({
+      type: 'enable-layouts';
+    } & InitialLayout)
+  | {
+      type: 'set-layout';
+      layout: BindingLayout | null;
+    }
   | {
       type: 'enable-bindings';
     }
@@ -436,6 +457,22 @@ export function parseParentToPlayerMessage(value: unknown): ParentToPlayerMessag
           held: value.held,
         }
       : null;
+  if (value.type === 'enable-layouts' || value.type === 'set-layout') {
+    const layout = parseBindingLayout(value.layout);
+    if (value.layout !== null && !layout) return null;
+    if (value.type === 'set-layout')
+      return {
+        type: value.type,
+        layout,
+      };
+    return typeof value.importLegacy === 'boolean'
+      ? {
+          type: value.type,
+          layout,
+          importLegacy: value.importLegacy,
+        }
+      : null;
+  }
   if (value.type === 'enable-bindings')
     return {
       type: value.type,
@@ -810,6 +847,35 @@ function parsePadBinding(input: unknown): PadBinding | null {
   return null;
 }
 
+export function parseBindingLayout(value: unknown): BindingLayout | null {
+  if (!Array.isArray(value) || value.length !== 4) return null;
+  const layout: BindingLayout = [];
+  for (const player of value) {
+    if (!Array.isArray(player) || !player.length || player.length > 30) return null;
+    const rows: BindingLayout[number] = [];
+    for (const item of player) {
+      if (!isRecord(item)) return null;
+      const { id, code } = item;
+      if (
+        !isRequestId(id) ||
+        id >= 30 ||
+        rows.some((row) => row.id === id) ||
+        (code !== null && (!isRequestId(code) || code === 0 || code >= 256 || code === 27))
+      )
+        return null;
+      const pad = parsePadBinding(item.pad);
+      if (item.pad !== null && !pad) return null;
+      rows.push({
+        id,
+        code,
+        pad,
+      });
+    }
+    layout.push(rows);
+  }
+  return layout;
+}
+
 function parseBindingChange(change: unknown): BindingChange | null {
   if (!isRecord(change)) return null;
   const { action, player, slot, id, input } = change;
@@ -863,6 +929,9 @@ function parseBindingChange(change: unknown): BindingChange | null {
 
 function parseBindings(value: Record<string, unknown>): PlayerBindingsMessage | null {
   const { pads, touch, issue } = value;
+  const layout = parseBindingLayout(value.layout);
+  if (value.layout !== undefined && !layout) return null;
+  if (value.imported !== undefined && (!layout || value.imported !== true)) return null;
   if (issue !== undefined && issue !== 'storage' && issue !== 'key') return null;
   if (
     !Array.isArray(pads) ||
@@ -913,6 +982,12 @@ function parseBindings(value: Record<string, unknown>): PlayerBindingsMessage | 
   }
   return {
     type: 'bindings',
+    ...(layout && {
+      layout,
+    }),
+    ...(value.imported === true && {
+      imported: true,
+    }),
     ...(issue && {
       issue,
     }),

@@ -1,5 +1,7 @@
 import {
   type BindingChange,
+  type BindingLayout,
+  type InitialLayout,
   type PadBinding,
   type PlayerBindingsMessage,
   parsePlayerToParentMessage,
@@ -99,11 +101,12 @@ function readPad(
 
 /** 4.2.3 builds its list of actions for each core before the game starts.
  * Use those rows and its assignment handlers without ever opening its popup.
- * A confirmed mapping uses the same slots and persistence as native capture. */
+ * Negotiated layouts are owned by the consumer. Older peers still use native storage. */
 export function createSessionBindings(
   runtime: unknown,
   version: string,
   post: (message: PlayerBindingsMessage) => void,
+  initial?: InitialLayout,
 ) {
   if (version !== PINNED_SHUTDOWN_EMULATORJS_VERSION || !supportsBindings(runtime)) return null;
   const { controlMenu, gamepad } = runtime;
@@ -132,12 +135,74 @@ export function createSessionBindings(
     const pad = gamepad.gamepads.find((pad) => pad.index === slot);
     return pad ? `${pad.id}_${pad.index}` : 'notconnected';
   };
+  const padLabel = (input: PadBinding) =>
+    input.kind === 'button'
+      ? gamepad.getButtonLabel(input.index)
+      : gamepad.getAxisLabel(axes[input.index] ?? `EXTRA_STICK_${input.index}`, input.direction);
+
+  // Normalize only the actions exposed by this core. Never transfer emulator
+  // settings, cheats, physical device assignments or game state with a layout.
+  const snapshot = (): BindingLayout =>
+    actions.map((rows, player) =>
+      rows.map(({ id }) => {
+        const binding = runtime.controls[player][id];
+        const code = Number(binding?.value);
+        return {
+          id,
+          code: code !== 27 && runtime.keyMap[code] ? code : null,
+          pad: readPad(gamepad.buttonLabels, binding?.value2),
+        };
+      }),
+    );
+  const applyLayout = (layout: BindingLayout | null) => {
+    runtime.controls = structuredClone(runtime.defaultControllers);
+    runtime.setupKeys();
+    layout?.forEach((rows, player) => {
+      for (const { id, code, pad } of rows) {
+        if (!actions[player].some((action) => action.id === id)) continue;
+        runtime.controls[player][id] = {
+          ...(code && runtime.keyMap[code]
+            ? {
+                value: code,
+              }
+            : {}),
+          ...(pad && {
+            value2: padLabel(pad),
+          }),
+        };
+      }
+    });
+    runtime.checkGamepadInputs();
+  };
+
+  let imported = false;
+  const original = runtime.controls;
+  if (initial) {
+    // Older versions wrote every game's controls, even untouched defaults.
+    // Keep genuine customizations as one-game exceptions on first launch.
+    if (initial.importLegacy) {
+      const previous = snapshot();
+      applyLayout(null);
+      imported = JSON.stringify(previous) !== JSON.stringify(snapshot());
+      if (imported) {
+        runtime.controls = original;
+        runtime.checkGamepadInputs();
+      }
+    }
+    if (!imported && (!initial.importLegacy || initial.layout)) applyLayout(initial.layout);
+  }
   let issue: PlayerBindingsMessage['issue'];
   const report = () => {
     const pads = gamepad.gamepads.map((pad) => pad.index);
     // Don't let an incompatible core's controls break an otherwise playable session.
     const message = parsePlayerToParentMessage({
       type: 'bindings',
+      ...(initial && {
+        layout: snapshot(),
+      }),
+      ...(imported && {
+        imported: true,
+      }),
       issue,
       pads,
       touch: touch?.checked ?? null,
@@ -158,7 +223,12 @@ export function createSessionBindings(
     post(message);
     return true;
   };
-  if (!report()) return null;
+  if (!report()) {
+    runtime.controls = original;
+    runtime.checkGamepadInputs();
+    return null;
+  }
+  imported = false;
   // 4.2.3 rebuilds the options after it assigns or disconnects a device.
   const observer = new MutationObserver(report);
   observer.observe(selects[0], {
@@ -166,6 +236,11 @@ export function createSessionBindings(
   });
   return {
     dispose: () => observer.disconnect(),
+    setLayout(layout: BindingLayout | null) {
+      if (!initial) return;
+      applyLayout(layout);
+      report();
+    },
     change(change: BindingChange) {
       if (change.action === 'assign') {
         const select = selects[change.player];
@@ -194,16 +269,9 @@ export function createSessionBindings(
               value: input.code,
             };
           } else {
-            const label =
-              input.kind === 'button'
-                ? gamepad.getButtonLabel(input.index)
-                : gamepad.getAxisLabel(
-                    axes[input.index] ?? `EXTRA_STICK_${input.index}`,
-                    input.direction,
-                  );
             runtime.controls[player][id] = {
               ...row,
-              value2: label,
+              value2: padLabel(input),
             };
           }
         } else {

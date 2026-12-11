@@ -1,4 +1,5 @@
 import {
+  type InitialLayout,
   PLAYER_PROTOCOL_VERSION,
   type PlayerErrorEventMessage,
   type PlayerEventMessage,
@@ -99,6 +100,7 @@ export class PlayerBridge {
   private shellEnabled = false;
   private shell: SessionShell | null = null;
   private bindingsEnabled = false;
+  private initialLayout?: InitialLayout;
   private bindings: ReturnType<typeof createSessionBindings> = null;
   private soundEnabled = false;
   private sound: SessionSound | null = null;
@@ -211,6 +213,7 @@ export class PlayerBridge {
               ? [
                   'session-shell',
                   'session-bindings',
+                  'session-layouts',
                   'session-sound',
                   'session-saves',
                   'session-transport',
@@ -295,6 +298,14 @@ export class PlayerBridge {
     }
     if (message.type === 'enable-shell') {
       this.shellEnabled = true;
+      return;
+    }
+    if (message.type === 'enable-layouts') {
+      if (!this.loaded && this.bindingsEnabled) this.initialLayout = message;
+      return;
+    }
+    if (message.type === 'set-layout') {
+      if (this.initialLayout) this.bindings?.setLayout(message.layout);
       return;
     }
     if (message.type === 'enable-bindings') {
@@ -623,6 +634,7 @@ export class PlayerBridge {
         this.dependencies.window.EJS_emulator,
         this.config.emulatorJs.version,
         (message) => this.post(message),
+        this.initialLayout,
       );
     }
     if (this.soundEnabled && !this.sound) {

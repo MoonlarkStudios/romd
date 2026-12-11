@@ -2,7 +2,7 @@ import { Avatar, Menu, UnstyledButton } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import type { CurrentUser } from '@romd/consumer-api-client';
 import { romdLayout } from '@romd/foundation';
-import { IconChevronDown, IconLogout, IconPalette } from '@tabler/icons-react';
+import { IconChevronDown, IconDeviceGamepad2, IconLogout, IconPalette } from '@tabler/icons-react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { ProfileAccountAvatar, ProfileSpotlight } from '../profile/ProfileSpotlight';
@@ -75,6 +75,15 @@ export function AccountMenu({
               onClick={openSpotlight}
             >
               Profile appearance
+            </Menu.Item>
+          )}
+          {user && (
+            <Menu.Item
+              leftSection={<IconDeviceGamepad2 size={16} />}
+              component={Link}
+              to="/player-controls"
+            >
+              Player controls
             </Menu.Item>
           )}
           <Menu.Item

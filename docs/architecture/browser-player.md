@@ -190,7 +190,7 @@ Sequence:
 
 ### Session controls and shell
 
-Six optional features extend protocol v2 without a version change. The
+Seven optional features extend protocol v2 without a version change. The
 player lists them in `hello.features`, the parent opts in before `load`, and
 the player sends the matching messages only after that opt-in. A peer that
 lacks a feature keeps the behavior it had before.
@@ -210,8 +210,15 @@ lacks a feature keeps the behavior it had before.
   the frame sends `bindings` with the four players' actions, keyboard and
   controller mappings, browser controller slots and optional touch switch.
   It updates the report when controllers change or the consumer sends a
-  `binding` change. Device identifiers and settings storage stay in the frame.
+  `binding` change. Physical controller identifiers stay in the frame.
   Without a report the consumer opens the native panel via `open-controls`.
+- **`session-layouts`** requires `session-bindings`. The consumer sends
+  `enable-layouts { layout, importLegacy }` before load. The frame applies the
+  layout before reporting the active controls and includes the numeric layout
+  in each `bindings` report. A `set-layout` command changes it during play.
+  A null layout selects the core's original controls. Each layout contains
+  four player lists of unique action IDs, keyboard codes and button or signed
+  axis inputs. Older peers continue to use the native per-game settings.
 - **`session-sound`**: the parent sends `enable-sound`. At game start the
   player sends `sound { volume, muted }` once, with the level (0 to 1) and mute
   EmulatorJS remembered, and that report is what tells the parent sound is
@@ -340,6 +347,38 @@ fullscreen and cursor hiding, and EmulatorJS only emulates:
 - Pointer movement in the frame arrives as throttled `activity` events. After
   2.5 seconds without activity the consumer hides its top bar and asks the frame
   to hide the cursor.
+
+#### Browser control profiles
+
+**Account → Player controls** edits system layouts without launching a game.
+**Pause → Controls** uses the same editor and shows which games each change
+affects. A system starts with its original emulator controls. Edits apply to
+games on that ROMD system, including games opened later. Systems with a shared
+core, such as Game Boy and Game Boy Color, have independent layouts.
+
+**Customize this game** copies all four players' current mappings into a
+game override. It stays independent until **Use system controls** removes
+the override and restores inheritance from the current system layout.
+**Restore defaults** resets the selected layout to the emulator defaults.
+Controller assignments and the on-screen controller switch remain in the
+running player. No save data, emulator options or cheats move between games.
+
+The consumer stores mappings in its own browser's local storage
+(`services/controlProfiles.ts`). Keys use `romd.controls.v1`, a digest of
+the installation ID and authenticated account ID, and the canonical system key.
+The manifest supplies the installation ID during play. Account settings
+use the same ID from `getConsumerServerIdentity`. A game entry adds the
+verified `saveId` and stores either its override with a display name or a
+marker that it inherits system controls. These settings stay on this browser.
+
+On a game's first negotiated launch, the frame compares its loaded mappings
+with the core defaults. Only a difference triggers a one-time import as a
+game override. The inheritance marker prevents a stale native settings
+snapshot from reappearing after a revert. The account editor's initial
+action tables (`services/controlSystems.ts`) mirror the pinned control
+schemes. Check those tables when changing a core or the EmulatorJS pin.
+
+#### Sound and saves
 
 Sound goes through a second adapter (`romd-player-app/src/sound.ts`) over the
 runtime's `volume`, `muted`, `setVolume` and `saveSettings`. EmulatorJS still

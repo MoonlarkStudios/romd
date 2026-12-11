@@ -186,3 +186,59 @@ describe('pinned session bindings', () => {
     expect(post).not.toHaveBeenCalled();
   });
 });
+
+describe('portable control layouts', () => {
+  const layout = Array.from(
+    {
+      length: 4,
+    },
+    () => [
+      {
+        id: 8,
+        code: 75,
+        pad: {
+          kind: 'button' as const,
+          index: 1,
+        },
+      },
+    ],
+  );
+  it('installs inherited mappings before reporting and replaces only control inputs', () => {
+    const runtime = fixture();
+    const post = vi.fn<(message: PlayerBindingsMessage) => void>();
+    const adapter = createSessionBindings(runtime, '4.2.3', post, {
+      layout,
+      importLegacy: true,
+    });
+    expect(runtime.controls[0][8]).toEqual({
+      value: 75,
+      value2: 'BUTTON_2',
+    });
+    expect(post.mock.lastCall?.[0].layout).toEqual(layout);
+    expect(post.mock.lastCall?.[0].imported).toBeUndefined();
+    adapter?.setLayout(null);
+    expect(runtime.controls).toEqual(runtime.defaultControllers);
+    expect(runtime.saveSettings).not.toHaveBeenCalled();
+    adapter?.dispose();
+  });
+
+  it('keeps custom inputs from an old session only when migration was requested', () => {
+    const runtime = fixture();
+    runtime.controls[0][8].value = 75;
+    const post = vi.fn<(message: PlayerBindingsMessage) => void>();
+    const imported = createSessionBindings(runtime, '4.2.3', post, {
+      layout: null,
+      importLegacy: true,
+    });
+    expect(post.mock.lastCall?.[0].imported).toBe(true);
+    expect(post.mock.lastCall?.[0].layout?.[0][0].code).toBe(75);
+    imported?.dispose();
+    const next = createSessionBindings(runtime, '4.2.3', post, {
+      layout: null,
+      importLegacy: false,
+    });
+    expect(post.mock.lastCall?.[0].imported).toBeUndefined();
+    expect(runtime.controls[0][8].value).toBe(90);
+    next?.dispose();
+  });
+});

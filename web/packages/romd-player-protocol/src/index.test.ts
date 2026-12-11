@@ -1219,3 +1219,89 @@ describe('negotiated controller bindings', () => {
     }
   });
 });
+
+describe('controller layout messages', () => {
+  const row = {
+    id: 1,
+    code: 80,
+    pad: {
+      kind: 'axis',
+      index: 1,
+      direction: -1,
+    },
+  };
+  const layout = Array.from(
+    {
+      length: 4,
+    },
+    () => [
+      row,
+    ],
+  );
+  it('allows a bounded layout or the original controls, without extra emulator state', () => {
+    const initial = {
+      type: 'enable-layouts',
+      layout,
+      importLegacy: true,
+    };
+    expect(
+      parseParentToPlayerMessage({
+        ...initial,
+        cheats: [
+          'x',
+        ],
+      }),
+    ).toEqual(initial);
+    const reset = {
+      type: 'set-layout',
+      layout: null,
+    };
+    expect(parseParentToPlayerMessage(reset)).toEqual(reset);
+    expect(
+      parseParentToPlayerMessage({
+        ...initial,
+        importLegacy: undefined,
+      }),
+    ).toBeNull();
+    expect(
+      parseParentToPlayerMessage({
+        ...initial,
+        layout: layout.slice(1),
+      }),
+    ).toBeNull();
+    for (const rows of [
+      [
+        row,
+        row,
+      ],
+      [
+        {
+          ...row,
+          id: 99,
+        },
+      ],
+      [
+        {
+          ...row,
+          code: 27,
+        },
+      ],
+      [
+        {
+          ...row,
+          pad: {
+            kind: 'button',
+            index: -1,
+          },
+        },
+      ],
+    ]) {
+      expect(
+        parseParentToPlayerMessage({
+          ...initial,
+          layout: layout.map(() => rows),
+        }),
+      ).toBeNull();
+    }
+  });
+});

@@ -3,6 +3,9 @@ import { type KeyboardEvent, useEffect, useEffectEvent, useRef, useState } from 
 
 export type BindingEdit =
   | {
+      action: 'scope';
+    }
+  | {
       action: 'reset' | 'clear';
     }
   | {
@@ -27,7 +30,7 @@ const HOLD_BACK_MS = 650;
 // used to enter the editor. Other controllers can still cancel with Back.
 function usePadCapture(
   active: boolean,
-  slot: number | null,
+  slot: number | null | 'any',
   onPress: (input: PadBinding | null) => void,
 ) {
   const press = useEffectEvent(onPress);
@@ -42,7 +45,7 @@ function usePadCapture(
       let backHeld = false;
       for (const pad of navigator.getGamepads()) {
         if (!pad) continue;
-        const assigned = pad.index === slot;
+        const assigned = slot === 'any' || pad.index === slot;
         for (const [index, button] of pad.buttons.entries()) {
           if (!button.pressed && !(button.value >= 0.5)) continue;
           const id = `${pad.index}:button:${index}`;
@@ -93,7 +96,7 @@ function usePadCapture(
   ]);
 }
 
-export function useBindingEditor(slot: number | null) {
+export function useBindingEditor(slot: number | null | 'any') {
   const [edit, setEdit] = useState<BindingEdit | null>(null);
   const source = useRef<HTMLButtonElement | null>(null);
   const listening = edit?.action === 'map' && !edit.candidate;

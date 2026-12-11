@@ -189,3 +189,17 @@ export function selectMenuFocus(menu: HTMLElement | null): void {
   const focused = document.activeElement;
   if (focused instanceof HTMLButtonElement && menu?.contains(focused)) focused.click();
 }
+
+export function stepControlRow(group: HTMLElement, step: 1 | -1) {
+  const actions = document.activeElement?.closest('[data-actions]');
+  // Both directions land on the action name, never its Clear button.
+  const stops = menuControls(group).filter((control) => {
+    const row = control.closest('[data-actions]');
+    if (!row) return true;
+    return control === (row.querySelector('[aria-pressed="true"]') ?? row.querySelector('button'));
+  });
+  const current = actions
+    ? stops.findIndex((control) => actions.contains(control))
+    : stops.indexOf(document.activeElement as HTMLElement);
+  stops[(current + step + stops.length) % stops.length]?.focus();
+}

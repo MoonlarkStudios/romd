@@ -30,6 +30,7 @@ const bridgeHarness = vi.hoisted(() => ({
   setShell: vi.fn(),
   setSound: vi.fn(),
   changeBinding: vi.fn(),
+  setLayout: vi.fn(),
   transport: vi.fn(),
   requestSaves:
     vi.fn<
@@ -115,6 +116,8 @@ describe('BrowserPlayer', () => {
     bridgeHarness.dispose.mockReset();
     bridgeHarness.control.mockReset();
     bridgeHarness.setShell.mockReset();
+    bridgeHarness.setLayout.mockReset();
+    bridgeHarness.changeBinding.mockReset();
     bridgeHarness.setSound.mockReset();
     bridgeHarness.transport.mockReset();
     bridgeHarness.requestSaves.mockReset();
@@ -139,6 +142,7 @@ describe('BrowserPlayer', () => {
       setShell: bridgeHarness.setShell,
       setSound: bridgeHarness.setSound,
       changeBinding: bridgeHarness.changeBinding,
+      setLayout: bridgeHarness.setLayout,
       transport: bridgeHarness.transport,
       requestSaves: bridgeHarness.requestSaves,
     });
@@ -1419,6 +1423,89 @@ describe('BrowserPlayer', () => {
       } finally {
         Reflect.deleteProperty(navigator, 'getGamepads');
       }
+    });
+
+    it('names the active save target and returns to the same system mappings after an override', async () => {
+      const { emit } = await startShellSession();
+      const report = (code: number) =>
+        act(() =>
+          bridgeHarness.create.mock.calls[0][3]({
+            type: 'bindings',
+            pads: [],
+            touch: null,
+            players: Array.from(
+              {
+                length: 4,
+              },
+              () => ({
+                slot: null,
+                rows: [
+                  {
+                    id: 8,
+                    name: 'A',
+                    key: String.fromCharCode(code),
+                    pad: null,
+                  },
+                ],
+              }),
+            ),
+            layout: Array.from(
+              {
+                length: 4,
+              },
+              () => [
+                {
+                  id: 8,
+                  code,
+                  pad: null,
+                },
+              ],
+            ),
+          }),
+        );
+      report(90);
+      emit('menu-requested');
+      fireEvent.click(menuItem('Controls'));
+      const pane = within(
+        screen.getByRole('region', {
+          name: 'Controls',
+        }),
+      );
+      const click = (name: string | RegExp) =>
+        fireEvent.click(
+          pane.getByRole('button', {
+            name,
+          }),
+        );
+      const bind = (key: string, save: string) => {
+        click(/^A —/);
+        fireEvent.keyDown(
+          pane.getByRole('button', {
+            name: 'Cancel',
+          }),
+          {
+            key,
+            keyCode: key.charCodeAt(0),
+          },
+        );
+        click(save);
+      };
+      expect(pane.getByText('All SNES games')).toBeVisible();
+      bind('K', 'Save for SNES');
+      expect(bridgeHarness.setLayout.mock.lastCall?.[0][0][0].code).toBe(75);
+      report(75);
+      click('Customize this game');
+      click('Create game controls');
+      expect(pane.getByText('This game only')).toBeVisible();
+      bind('M', 'Save for this game');
+      expect(bridgeHarness.setLayout.mock.lastCall?.[0][0][0].code).toBe(77);
+      report(77);
+      click('Use system controls');
+      click('Use system controls');
+      expect(pane.getByText('All SNES games')).toBeVisible();
+      expect(bridgeHarness.setLayout.mock.lastCall?.[0][0][0].code).toBe(75);
+      expect(bridgeHarness.changeBinding).not.toHaveBeenCalled();
+      expect(bridgeHarness.create).toHaveBeenCalledOnce();
     });
 
     const reportSound = (volume: number, muted: boolean) =>

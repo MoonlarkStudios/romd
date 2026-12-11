@@ -435,6 +435,16 @@ describe('createPlayerBridge', () => {
 
   it.each([
     [
+      'the shell with shared layouts',
+      [
+        'session-controls',
+        'session-shell',
+        'session-bindings',
+        'session-layouts',
+      ],
+      true,
+    ],
+    [
       'the shell and bindings',
       [
         'session-controls',
@@ -454,6 +464,7 @@ describe('createPlayerBridge', () => {
     [
       'the shell without controls',
       [
+        'session-layouts',
         'session-bindings',
         'session-shell',
       ],
@@ -487,6 +498,10 @@ describe('createPlayerBridge', () => {
       {
         core: 'snes9x',
         displayName: 'Game',
+        controls: {
+          layout: null,
+          importLegacy: true,
+        },
         saveId: 'b'.repeat(64),
         verifiedFile: {
           relativePath: 'game.sfc',
@@ -537,9 +552,26 @@ describe('createPlayerBridge', () => {
           ).type === 'enable-bindings',
       ),
     ).toBe(supported && features.includes('session-bindings'));
-    channel.port1.postMessage.mockClear();
-
     const negotiated = supported && features.includes('session-bindings');
+    const layouts = negotiated && features.includes('session-layouts');
+    const initial = {
+      type: 'enable-layouts',
+      layout: null,
+      importLegacy: true,
+    };
+    if (layouts) {
+      expect(sent()).toContainEqual(initial);
+      const types = sent().map(
+        (item) =>
+          (
+            item as {
+              type: string;
+            }
+          ).type,
+      );
+      expect(types.indexOf('enable-layouts')).toBeLessThan(types.indexOf('load'));
+    } else expect(sent()).not.toContainEqual(initial);
+    channel.port1.postMessage.mockClear();
     const bindings = {
       type: 'bindings',
       pads: [],
@@ -586,6 +618,7 @@ describe('createPlayerBridge', () => {
       action: 'reset',
     } as const;
     bridge.changeBinding(change);
+    bridge.setLayout(null);
     expect(channel.port1.postMessage).not.toHaveBeenCalled();
     channel.port1.receive(bindings);
     bridge.changeBinding(change);
@@ -600,11 +633,20 @@ describe('createPlayerBridge', () => {
       expect(channel.port1.postMessage).not.toHaveBeenCalled();
     }
     channel.port1.postMessage.mockClear();
+    bridge.setLayout(null);
+    if (layouts)
+      expect(channel.port1.postMessage).toHaveBeenCalledExactlyOnceWith({
+        type: 'set-layout',
+        layout: null,
+      });
+    else expect(channel.port1.postMessage).not.toHaveBeenCalled();
+    channel.port1.postMessage.mockClear();
     channel.port1.receive({
       type: 'event',
       event: 'shell-unavailable',
     });
     bridge.setShell('play', false);
+    bridge.setLayout(null);
     bridge.changeBinding(change);
     expect(channel.port1.postMessage).not.toHaveBeenCalled();
     bridge.dispose();
