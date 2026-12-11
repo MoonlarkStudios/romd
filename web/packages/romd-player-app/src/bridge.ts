@@ -4,6 +4,9 @@ import {
   type PlayerEventMessage,
   type PlayerHelloMessage,
   type PlayerLoadMessage,
+  type PlayerSavedState,
+  type PlayerSavesRequestMessage,
+  type PlayerSavesResultMessage,
   type PlayerToParentMessage,
   parseParentToPlayerMessage,
   parsePlayerInitMessage,
@@ -14,7 +17,13 @@ import type { PlayerRuntimeConfig } from './config';
 import { createSessionControls } from './controls';
 import { repairGamepads } from './gamepads';
 import { prepareBrowserSaves } from './saveRecovery';
-import { browserSaveName, scopeBrowserSaveDatabase } from './saveStorage';
+import {
+  browserSaveName,
+  hasNativeState,
+  readNativeState,
+  scopeBrowserSaveDatabase,
+} from './saveStorage';
+import { createSessionSaves, type SessionSaves } from './saves';
 import { installSessionShell, type SessionShell } from './shell';
 import { type ShipWebSession, startShipWeb } from './shipWeb';
 import {
@@ -23,12 +32,13 @@ import {
   PINNED_SHUTDOWN_EMULATORJS_VERSION,
 } from './shutdown';
 import { createSessionSound, type SessionSound } from './sound';
+import { openStateStorage, type StateStorage } from './stateStorage';
 
 export const ASSET_LOADING_TIMEOUT_MS = 20_000;
 export const CORE_LOADING_TIMEOUT_MS = 30_000;
 
 interface EmulatorJsApi extends EmulatorJsExitApi {
-  on(event: string, callback: () => void): void;
+  on(event: string, callback: (data?: unknown) => void): void;
 }
 
 declare global {
@@ -87,6 +97,14 @@ export class PlayerBridge {
   private shell: SessionShell | null = null;
   private soundEnabled = false;
   private sound: SessionSound | null = null;
+  private savesEnabled = false;
+  // The portal has been sent the saves, so it can act on a quick save or load.
+  private gameSaveExists: boolean | undefined;
+  private saves: SessionSaves | null = null;
+  private stateStorage: Promise<StateStorage> | null = null;
+  private savesWork: Promise<void> = Promise.resolve();
+  private loaded: Pick<PlayerLoadMessage, 'core' | 'saveId'> | null = null;
+  private controlRequests = 0;
   private readonly allowedParents: Set<string>;
   private readonly shutdownAdapter: EmulatorJsShutdownAdapter;
   private port: MessagePort | undefined;
@@ -140,6 +158,7 @@ export class PlayerBridge {
   dispose(): void {
     this.shipWebSession?.dispose();
     this.savePreparation.abort();
+    this.closeSaves();
     this.disposeShell();
     this.disposeGamepads?.();
     this.disposeGamepads = null;
@@ -184,6 +203,7 @@ export class PlayerBridge {
               ? [
                   'session-shell',
                   'session-sound',
+                  'session-saves',
                 ]
               : []),
           ],
@@ -227,12 +247,33 @@ export class PlayerBridge {
       }
       return;
     }
+    if (message.type === 'enable-saves') {
+      this.savesEnabled = true;
+      return;
+    }
+    if (message.type === 'saves-request') {
+      this.queueSavesWork(() => this.handleSavesRequest(message));
+      return;
+    }
     if (message.type === 'shell') {
       this.shell?.setMode(message.mode, message.cursorHidden);
       return;
     }
     if (message.type === 'control') {
-      this.controls?.control(message.action);
+      const request = ++this.controlRequests;
+      if (message.action === 'pause' && this.saves) {
+        // The frame for a save's thumbnail can only be taken while the game
+        // runs. A later control message overrules the delayed pause.
+        void this.saves.captureFrame().then(() => {
+          if (request !== this.controlRequests || !this.controls) return;
+          this.controls.control('pause');
+          // The core may still hold its first in-game save in memory when
+          // the menu opens, before the runtime's periodic flush.
+          if (this.gameSaveExists === false) this.queueSavesWork(() => this.reportSaves(true));
+        });
+      } else {
+        this.controls?.control(message.action);
+      }
       return;
     }
     if (message.type === 'shutdown') {
@@ -242,6 +283,7 @@ export class PlayerBridge {
         return;
       }
       this.savePreparation.abort();
+      this.closeSaves();
       this.disposeShell();
       this.disposeGamepads?.();
       this.disposeGamepads = null;
@@ -289,6 +331,7 @@ export class PlayerBridge {
   private load(message: PlayerLoadMessage): void {
     try {
       this.displayName = message.displayName;
+      this.loaded = message;
       this.romUrl = this.dependencies.createObjectURL(message.rom);
       this.dependencies.document.title = `${message.displayName} — ROMD Player`;
       this.setStatus(`Loading ${message.displayName}…`);
@@ -490,6 +533,7 @@ export class PlayerBridge {
             this.dependencies.document,
             this.dependencies,
             (event) => this.postEvent(event),
+            () => this.saves !== null && this.gameSaveExists !== undefined,
           )
         : null;
       this.postEvent(this.shell ? 'shell-ready' : 'shell-unavailable');
@@ -507,17 +551,209 @@ export class PlayerBridge {
           ...this.sound.state(),
         });
     }
+    // Save states are reached from ROMD's menu, so they follow the shell.
+    if (this.savesEnabled && this.shell && !this.saves) {
+      this.saves = createSessionSaves(
+        this.dependencies.window.EJS_emulator,
+        this.config.emulatorJs.version,
+        this.dependencies,
+      );
+      // The report doubles as "save states are available".
+      if (this.saves) this.queueSavesWork(() => this.reportSaves());
+    }
   };
 
-  private readonly handleSaveUpdated = (): void => {
+  private queueSavesWork(work: () => Promise<void>): void {
+    this.savesWork = this.savesWork.then(work).catch(() => undefined);
+  }
+
+  private states(saveId: string): Promise<StateStorage> {
+    this.stateStorage ??= openStateStorage(this.dependencies.window.indexedDB, saveId);
+    return this.stateStorage;
+  }
+
+  private async handleSavesRequest(message: PlayerSavesRequestMessage): Promise<void> {
+    let outcome: SavesOutcome = failedSaves;
+    try {
+      outcome = await this.changeSaves(message);
+    } catch {
+      outcome = failedSaves;
+    }
+    this.post({
+      type: 'saves-result',
+      id: message.id,
+      ...outcome,
+    });
+    await this.reportSaves();
+  }
+
+  private async changeSaves(message: PlayerSavesRequestMessage): Promise<SavesOutcome> {
+    const saves = this.saves;
+    const loaded = this.loaded;
+    if (!saves || !loaded) return failedSaves;
+    const storage = await this.states(loaded.saveId);
+    // A load rewinds what the game has saved as well, and an inserted save
+    // replaces it, so the save as it stands is kept first.
+    const keepGameSave = async () => {
+      const save = saves.readGameSave(true);
+      if (save)
+        await storage.writeBackup({
+          savedAt: Date.now(),
+          save,
+        });
+    };
+    const done = (ok: boolean): SavesOutcome => ({
+      ok: ok && this.saves === saves,
+    });
+    const exported = (bytes: Uint8Array<ArrayBuffer> | null, fileName?: string): SavesOutcome =>
+      bytes
+        ? {
+            ok: true,
+            file: new Blob([
+              bytes,
+            ]),
+            ...(fileName && {
+              fileName,
+            }),
+          }
+        : failedSaves;
+    const stored = (slot: PlayerSavedState['slot']) =>
+      slot === 'earlier'
+        ? readNativeState(this.dependencies.window.indexedDB, loaded.saveId)
+        : storage.read(slot);
+
+    switch (message.action) {
+      case 'load-state': {
+        const state =
+          message.slot === 'earlier'
+            ? await stored(message.slot)
+            : await storage.read(message.slot, {
+                core: loaded.core,
+                emulatorJs: this.config.emulatorJs.version,
+              });
+        if (!state || this.saves !== saves) return failedSaves;
+        await keepGameSave();
+        if (this.saves !== saves) return failedSaves;
+        saves.loadState(state);
+        return done(true);
+      }
+      case 'export-state':
+        return exported(await stored(message.slot));
+      case 'delete-state':
+        if (message.slot === 'earlier') return failedSaves;
+        await storage.remove(message.slot);
+        return done(true);
+      case 'save-state': {
+        if (message.slot === 'earlier') return failedSaves;
+        // The state is the moment of the request. A quick save arrives while
+        // the game runs, with no frame held yet: its thumbnail may be a few
+        // frames later, or missing.
+        const state = saves.captureState();
+        await saves.captureFrame();
+        await storage.write(message.slot, state, {
+          savedAt: Date.now(),
+          thumbnail: saves.frame(),
+          core: loaded.core,
+          emulatorJs: this.config.emulatorJs.version,
+        });
+        return done(true);
+      }
+      case 'import-state': {
+        const state = new Uint8Array(await message.file.arrayBuffer());
+        // The pinned runtime does not say whether a load took. A state made
+        // by this core for this game is the size of the one it would make now.
+        if (state.byteLength !== saves.captureState().byteLength || this.saves !== saves)
+          return failedSaves;
+        await keepGameSave();
+        if (this.saves !== saves) return failedSaves;
+        saves.loadState(state);
+        return done(true);
+      }
+      case 'export-game-save':
+        return exported(saves.readGameSave(true), saves.gameSaveName());
+      case 'insert-game-save': {
+        const save = new Uint8Array(await message.file.arrayBuffer());
+        if (this.saves !== saves) return failedSaves;
+        await keepGameSave();
+        if (this.saves !== saves) return failedSaves;
+        saves.insertGameSave(save);
+        return done(true);
+      }
+      case 'restore-game-save': {
+        const backup = await storage.readBackup();
+        if (!backup || this.saves !== saves) return failedSaves;
+        // Keeping the current save in its place makes a restore undoable.
+        await keepGameSave();
+        if (this.saves !== saves) return failedSaves;
+        saves.insertGameSave(backup.save);
+        return done(true);
+      }
+    }
+  }
+
+  private async reportSaves(flushGameSave = false): Promise<void> {
+    const loaded = this.loaded;
+    if (!this.saves || !loaded) return;
+    const storage = await this.states(loaded.saveId);
+    const states: PlayerSavedState[] = (await storage.list()).map(
+      ({ slot, savedAt, thumbnail }) => ({
+        slot: slot as PlayerSavedState['slot'],
+        savedAt,
+        ...(thumbnail && {
+          thumbnail: new Blob(
+            [
+              thumbnail,
+            ],
+            {
+              type: 'image/png',
+            },
+          ),
+        }),
+      }),
+    );
+    if (await hasNativeState(this.dependencies.window.indexedDB, loaded.saveId))
+      states.push({
+        slot: 'earlier',
+        savedAt: null,
+      });
+    const backup = await storage.readBackup();
+    if (this.saves) {
+      const exists = this.saves.readGameSave(flushGameSave) !== null;
+      this.gameSaveExists = exists;
+      this.post({
+        type: 'saves',
+        states,
+        gameSave: {
+          exists,
+          backupSavedAt: backup?.savedAt ?? null,
+        },
+      });
+    }
+  }
+
+  private closeSaves(): void {
+    this.saves = null;
+    this.gameSaveExists = undefined;
+    void this.stateStorage?.then((storage) => storage.close()).catch(() => undefined);
+    this.stateStorage = null;
+  }
+
+  private readonly handleSaveUpdated = (save?: unknown): void => {
     if (!this.ready || this.failed || this.exited) {
       return;
     }
     this.postEvent('save-updated');
+    if (
+      this.gameSaveExists !== undefined &&
+      (save === null || ArrayBuffer.isView(save)) &&
+      (save !== null) !== this.gameSaveExists
+    )
+      this.queueSavesWork(() => this.reportSaves());
   };
 
   private readonly handleEmulatorExit = (): void => {
     this.sound = null;
+    this.closeSaves();
     this.disposeShell();
     this.disposeGamepads?.();
     this.disposeGamepads = null;
@@ -618,6 +854,11 @@ export class PlayerBridge {
     this.port?.postMessage(message);
   }
 }
+
+type SavesOutcome = Omit<PlayerSavesResultMessage, 'type' | 'id'>;
+const failedSaves: SavesOutcome = {
+  ok: false,
+};
 
 function toErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'The EmulatorJS runtime failed to load.';

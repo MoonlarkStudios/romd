@@ -10,7 +10,7 @@ import {
   Text,
   Tooltip,
 } from '@mantine/core';
-import { SHIPWEB_PLAYER_PATH, SHIPWEB_RUNTIME } from '@romd/player-protocol';
+import { type PlayerEventName, SHIPWEB_PLAYER_PATH, SHIPWEB_RUNTIME } from '@romd/player-protocol';
 import {
   IconArrowLeft,
   IconDeviceGamepad2,
@@ -31,7 +31,13 @@ import {
   useSearchParams,
 } from 'react-router';
 import { ArtworkImage } from '../components/library/ArtworkImage';
-import { PlayerMenu, type PlayerMenuItem, type PlayerSound } from '../components/player/PlayerMenu';
+import {
+  PlayerMenu,
+  type PlayerMenuItem,
+  type PlayerSaves,
+  type PlayerSound,
+} from '../components/player/PlayerMenu';
+import { PlayerShortcuts } from '../components/player/PlayerShortcuts';
 import { PlayerTopBar } from '../components/player/PlayerTopBar';
 import { useIdleChrome } from '../components/player/useIdleChrome';
 import {
@@ -184,6 +190,17 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const [menuFocus, setMenuFocus] = useState<PlayerMenuItem>('resume');
   const [topBarHeld, setTopBarHeld] = useState(false);
   const [sound, setSound] = useState<PlayerSound | null>(null);
+  const [saves, setSaves] = useState<PlayerSaves | null>(null);
+  const [stageNotice, setStageNotice] = useState<{
+    text: string;
+    at: number;
+  } | null>(null);
+  // The controller's shortcut layer is open: Select is held in the player.
+  const [shortcutsShown, setShortcutsShown] = useState(false);
+  const [shortcutFired, setShortcutFired] = useState<{
+    event: PlayerEventName;
+    at: number;
+  } | null>(null);
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const leaveIntentRef = useRef<{
     resume: boolean;
@@ -199,6 +216,12 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const shellMode =
     overlay === 'controls' ? 'panel' : overlay === 'menu' || showLeaveDialog ? 'menu' : 'play';
   const chrome = useIdleChrome(shellActive, topBarHeld || shellMode !== 'play');
+  // The player drops its shortcut layer without a word once the game loses the pad.
+  useEffect(() => {
+    if (shellMode !== 'play') setShortcutsShown(false);
+  }, [
+    shellMode,
+  ]);
   const bumpChrome = chrome.bump;
   const cursorHidden = shellActive && !chrome.visible;
   useWakeLock(shellActive && !isPaused);
@@ -227,19 +250,57 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     setOverlay('controls');
     playerFrameRef.current?.focus();
   };
-  // Esc, Select+Start or Home in the game: open the menu, or step back to it.
+  // Esc, Home or Select with the top face button: open the menu, or step back to it.
   const handleMenuRequested = () => {
     if (overlay === 'menu') resumeGame();
     else openMenu(overlay === 'controls' ? 'controls' : 'resume');
   };
-  const shellEventsRef = useRef({
+  // Quick save and load, asked for with a controller shortcut while playing.
+  // The game keeps running, so a short notice is the only sign it happened.
+  const quickState = (action: 'save-state' | 'load-state') => {
+    if (overlay !== 'none' || showLeaveDialog || !saves) return;
+    const say = (text: string) =>
+      setStageNotice({
+        text,
+        at: Date.now(),
+      });
+    if (action === 'load-state' && !saves.states.some((state) => state.slot === 'quick')) {
+      say('No quick save yet');
+      return;
+    }
+    void playerBridgeRef.current
+      ?.requestSaves({
+        action,
+        slot: 'quick',
+      })
+      .then(({ ok }) =>
+        say(
+          action === 'save-state'
+            ? ok
+              ? 'Quick saved'
+              : "Couldn't quick save"
+            : ok
+              ? 'Quick save loaded'
+              : "Couldn't load the quick save",
+        ),
+      );
+  };
+  const shellEvents = {
     menuRequested: handleMenuRequested,
+    quickSave: () => quickState('save-state'),
+    quickLoad: () => quickState('load-state'),
+  };
+  const shellEventsRef = useRef(shellEvents);
+  useEffect(() => {
+    shellEventsRef.current = shellEvents;
   });
   useEffect(() => {
-    shellEventsRef.current = {
-      menuRequested: handleMenuRequested,
-    };
-  });
+    if (!stageNotice) return;
+    const timer = setTimeout(() => setStageNotice(null), 1800);
+    return () => clearTimeout(timer);
+  }, [
+    stageNotice,
+  ]);
   // A controller reached the leave dialog through ROMD's menu, so it can answer it.
   useMenuGamepad(shellActive && showLeaveDialog && !isLeaving, (input) => {
     if (input === 'left' || input === 'up') stepMenuFocus(leaveActionsRef.current, -1);
@@ -388,6 +449,8 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       setControlsAvailable(false);
       setShellAvailable(false);
       setSound(null);
+      setSaves(null);
+      setShortcutsShown(false);
       setOverlay('none');
       setIsPaused(false);
       clearVerifiedFile();
@@ -597,6 +660,13 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       },
       (event) => {
         if (!active) return;
+        if (event.type === 'saves') {
+          setSaves({
+            states: event.states,
+            gameSave: event.gameSave,
+          });
+          return;
+        }
         if (event.type === 'sound') {
           setSound({
             volume: event.volume,
@@ -624,6 +694,18 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           setOverlay('none');
         }
         if (event.event === 'menu-requested') shellEventsRef.current.menuRequested();
+        if (event.event === 'quick-save-requested') shellEventsRef.current.quickSave();
+        if (event.event === 'quick-load-requested') shellEventsRef.current.quickLoad();
+        if (event.event === 'shortcuts-shown') {
+          setShortcutFired(null);
+          setShortcutsShown(true);
+        }
+        if (event.event === 'quick-save-requested' || event.event === 'quick-load-requested')
+          setShortcutFired({
+            event: event.event,
+            at: Date.now(),
+          });
+        if (event.event === 'shortcuts-hidden') setShortcutsShown(false);
         if (event.event === 'activity') bumpChrome();
         if (event.event === 'controls-closed') {
           setMenuFocus('controls');
@@ -1187,6 +1269,20 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           </div>
           {shellActive && !isLeaving && (
             <>
+              {stageNotice && (
+                <output
+                  key={stageNotice.at}
+                  className={classes.stageNotice}
+                >
+                  {stageNotice.text}
+                </output>
+              )}
+              {shortcutsShown && shellMode === 'play' && (
+                <PlayerShortcuts
+                  quickSaves={saves !== null}
+                  fired={shortcutFired}
+                />
+              )}
               <PlayerTopBar
                 title={title.name}
                 detail={gameDetail}
@@ -1220,6 +1316,13 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                     setSound(next);
                     playerBridgeRef.current?.setSound(next.volume, next.muted);
                   }}
+                  saves={saves}
+                  onSavesRequest={(request) =>
+                    playerBridgeRef.current?.requestSaves(request) ??
+                    Promise.resolve({
+                      ok: false,
+                    })
+                  }
                   onResume={resumeGame}
                   onControls={openControls}
                   onQuit={() => {

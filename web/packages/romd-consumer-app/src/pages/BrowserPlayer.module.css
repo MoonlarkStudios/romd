@@ -48,6 +48,30 @@
 }
 /* The session shell hides the cursor with its chrome while the game is idle. */
 .stage[data-cursor-hidden], .stage[data-cursor-hidden] * { cursor: none; }
+/* What a controller shortcut just did, shown briefly over the running game. */
+.stageNotice {
+  position: absolute;
+  z-index: 3;
+  top: var(--mantine-spacing-lg);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+  border: 1px solid var(--romd-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--romd-surface-deep) 88%, transparent);
+  color: var(--romd-text-strong);
+  font-family: var(--romd-font-display);
+  font-size: var(--romd-body-size);
+  font-weight: 600;
+  pointer-events: none;
+  animation: stageNoticeEnter var(--romd-duration-enter) var(--romd-ease-emphasized);
+}
+@keyframes stageNoticeEnter {
+  from { opacity: 0; transform: translate(-50%, -8px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stageNotice { animation: none; }
+}
 .backdrop { position: absolute; inset: 0; z-index: -1; background: var(--romd-brand-gradient); }
 .backdrop::after {
   content: '';

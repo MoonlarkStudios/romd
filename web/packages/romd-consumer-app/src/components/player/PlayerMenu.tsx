@@ -1,5 +1,7 @@
+import type { PlayerSaveSlot, PlayerSavesMessage } from '@romd/player-protocol';
 import {
   IconChevronRight,
+  IconDeviceFloppy,
   IconDeviceGamepad2,
   IconMaximize,
   IconMinimize,
@@ -18,11 +20,13 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { PlayerSavesRequest, PlayerSavesResult } from '../../services/playerBridge';
+import { DpadGlyph, FaceButtonGlyph } from './PadGlyphs';
 import classes from './PlayerShell.module.css';
 import { selectMenuFocus, stepMenuFocus, useMenuGamepad } from './useMenuGamepad';
 import type { StageFullscreen } from './useStageFullscreen';
 
-export type PlayerMenuItem = 'resume' | 'controls' | 'audio' | 'fullscreen' | 'quit';
+export type PlayerMenuItem = 'resume' | 'controls' | 'audio' | 'saves' | 'fullscreen' | 'quit';
 
 /** The game's volume, from 0 to 1, and whether it is muted. */
 export interface PlayerSound {
@@ -30,9 +34,51 @@ export interface PlayerSound {
   muted: boolean;
 }
 
+/** What the player holds for this game: its filled save state slots, and
+ * whether the game itself has saved. */
+export type PlayerSaves = Pick<PlayerSavesMessage, 'states' | 'gameSave'>;
+
 const VOLUME_STEP = 0.1;
 // What an unmute restores when the level itself is at zero.
 const UNMUTED_VOLUME = 0.5;
+// The slots a player can save to, in the order they are listed.
+const SAVE_SLOTS = [
+  'quick',
+  '1',
+  '2',
+  '3',
+  '4',
+] as const satisfies readonly PlayerSaveSlot[];
+const savedTime = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+/** Opens the browser's file picker. Browsers only do so on a click or a key
+ * press, so a controller button gets no picker. */
+function pickFile(onPicked: (file: File) => void) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.addEventListener('change', () => {
+    const file = input.files?.[0];
+    if (file) onPicked(file);
+  });
+  input.click();
+}
+
+function downloadFile(file: Blob, name: string) {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name.replace(/[\\/:*?"<>|]/g, '-');
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function slotLabel(slot: PlayerSaveSlot): string {
+  if (slot === 'quick') return 'Quick save';
+  return slot === 'earlier' ? 'Earlier save state' : `Slot ${slot}`;
+}
 
 interface PlayerMenuProps {
   title: string;
@@ -47,77 +93,41 @@ interface PlayerMenuProps {
   /** Null when the player can't report or change its sound. */
   sound: PlayerSound | null;
   onSoundChange: (sound: PlayerSound) => void;
+  /** Null when the player can't keep save states. */
+  saves: PlayerSaves | null;
+  /** Changes the saves and settles with the outcome. */
+  onSavesRequest: (request: PlayerSavesRequest) => Promise<PlayerSavesResult>;
   onResume: () => void;
   onControls: () => void;
   onQuit: () => void;
 }
 
-/** The four face buttons as a diamond with one lit. Controllers disagree on
- * the letters they print, so the hint shows which button by where it sits. */
-function FaceButtonGlyph({ lit }: { lit: 'bottom' | 'right' }) {
+/** The frame that was on screen when a state was saved. */
+function SlotThumbnail({ image }: { image?: Blob }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!image) return;
+    const next = URL.createObjectURL(image);
+    setUrl(next);
+    return () => {
+      URL.revokeObjectURL(next);
+      setUrl(null);
+    };
+  }, [
+    image,
+  ]);
   return (
-    <svg
-      className={classes.padGlyph}
-      width="22"
-      height="22"
-      viewBox="0 0 22 22"
-      fill="currentColor"
-      aria-hidden="true"
+    <span
+      className={classes.slotThumb}
+      data-empty={!image || undefined}
     >
-      <circle
-        cx="11"
-        cy="4"
-        r="3"
-      />
-      <circle
-        cx="4"
-        cy="11"
-        r="3"
-      />
-      <circle
-        cx="18"
-        cy="11"
-        r="3"
-        data-lit={lit === 'right' || undefined}
-      />
-      <circle
-        cx="11"
-        cy="18"
-        r="3"
-        data-lit={lit === 'bottom' || undefined}
-      />
-    </svg>
-  );
-}
-
-/** The D-pad with one axis lit. */
-function DpadGlyph({ lit }: { lit: 'vertical' | 'horizontal' }) {
-  return (
-    <svg
-      className={classes.padGlyph}
-      width="22"
-      height="22"
-      viewBox="0 0 22 22"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <rect
-        x="8"
-        y="2"
-        width="6"
-        height="18"
-        rx="1.5"
-        data-lit={lit === 'vertical' || undefined}
-      />
-      <rect
-        x="2"
-        y="8"
-        width="18"
-        height="6"
-        rx="1.5"
-        data-lit={lit === 'horizontal' || undefined}
-      />
-    </svg>
+      {url && (
+        <img
+          src={url}
+          alt=""
+        />
+      )}
+    </span>
   );
 }
 
@@ -133,6 +143,8 @@ export function PlayerMenu({
   fullscreen,
   sound,
   onSoundChange,
+  saves,
+  onSavesRequest,
   onResume,
   onControls,
   onQuit,
@@ -142,12 +154,41 @@ export function PlayerMenu({
   const volumeRef = useRef<HTMLInputElement | null>(null);
   const listFocusRef = useRef<PlayerMenuItem>(initialItem);
   const volumeId = useId();
-  const [pane, setPane] = useState<'audio' | null>(null);
+  const [pane, setPane] = useState<'audio' | 'saves' | null>(null);
+  // The row whose actions are showing: a filled slot's Load, Overwrite and
+  // Delete, or the question before the game save is replaced.
+  const [openActions, setOpenActions] = useState<PlayerSaveSlot | 'insert' | 'restore' | null>(
+    null,
+  );
+  const rowFocusRef = useRef<string | null>(null);
+  const [insertFile, setInsertFile] = useState<File | null>(null);
+  const [savesNote, setSavesNote] = useState<string | null>(null);
+  const savesBusyRef = useRef(false);
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [usingPad, setUsingPad] = useState(false);
   // The hints change on the volume bar, where left and right adjust it.
   const [onVolumeBar, setOnVolumeBar] = useState(false);
   const [fullscreenRefused, setFullscreenRefused] = useState(false);
-  const audioOpen = pane === 'audio' && sound !== null;
+  const openPane = pane === 'audio' && sound ? 'audio' : pane === 'saves' && saves ? 'saves' : null;
+  const focusPane = () => paneRef.current?.querySelector<HTMLElement>('button, input')?.focus();
+  const showPane = (id: 'audio' | 'saves') => {
+    listFocusRef.current = id;
+    setPane(id);
+    // Already open: selecting it again still moves into the pane.
+    if (openPane === id) focusPane();
+  };
+  const closePane = () => {
+    rowFocusRef.current = null;
+    setOpenActions(null);
+    setSavesNote(null);
+    setPane(null);
+  };
 
   const items: Array<{
     id: PlayerMenuItem;
@@ -177,12 +218,18 @@ export function PlayerMenu({
             label: 'Audio',
             Icon: sound.muted ? IconVolumeOff : IconVolume,
             value: sound.muted ? 'Muted' : `${Math.round(sound.volume * 100)}%`,
-            onSelect: () => {
-              listFocusRef.current = 'audio';
-              setPane('audio');
-              // Already open: selecting it again still moves into the pane.
-              volumeRef.current?.focus();
-            },
+            onSelect: () => showPane('audio'),
+            opensPane: true,
+          },
+        ]
+      : []),
+    ...(saves
+      ? [
+          {
+            id: 'saves' as const,
+            label: 'Saves',
+            Icon: IconDeviceFloppy,
+            onSelect: () => showPane('saves'),
             opensPane: true,
           },
         ]
@@ -210,8 +257,8 @@ export function PlayerMenu({
   // Focus follows the open pane: into it when it opens, back to its item when
   // it closes, and to the starting item when the menu itself opens.
   useEffect(() => {
-    if (audioOpen) {
-      volumeRef.current?.focus();
+    if (openPane) {
+      paneRef.current?.querySelector<HTMLElement>('button, input')?.focus();
       return;
     }
     const buttons = Array.from(
@@ -219,8 +266,68 @@ export function PlayerMenu({
     );
     (buttons.find((button) => button.dataset.item === listFocusRef.current) ?? buttons[0])?.focus();
   }, [
-    audioOpen,
+    openPane,
   ]);
+  // Inside Saves, focus follows a row's actions as they open and close.
+  useEffect(() => {
+    if (openPane !== 'saves') return;
+    const target = openActions
+      ? `[data-actions="${openActions}"] button`
+      : rowFocusRef.current && `[data-row="${rowFocusRef.current}"]`;
+    if (target) paneRef.current?.querySelector<HTMLElement>(target)?.focus();
+  }, [
+    openPane,
+    openActions,
+  ]);
+
+  /** Sends one change, then closes the row's actions and says how it went. */
+  const requestSaves = (
+    request: PlayerSavesRequest,
+    row: string,
+    done: string | null,
+    failed: string,
+    onDone?: (result: PlayerSavesResult) => void,
+  ) => {
+    if (savesBusyRef.current) return;
+    savesBusyRef.current = true;
+    void onSavesRequest(request).then((result) => {
+      savesBusyRef.current = false;
+      if (!mountedRef.current) return;
+      rowFocusRef.current = row;
+      setOpenActions(null);
+      // With no actions to close nothing re-renders, and not every browser
+      // focuses a button it clicks.
+      paneRef.current?.querySelector<HTMLElement>(`[data-row="${row}"]`)?.focus();
+      setSavesNote(result.ok ? done : failed);
+      if (result.ok) onDone?.(result);
+    });
+  };
+  const saveState = (slot: PlayerSaveSlot) =>
+    requestSaves(
+      {
+        action: 'save-state',
+        slot,
+      },
+      slot,
+      `Saved to ${slotLabel(slot)}.`,
+      `Couldn't save to ${slotLabel(slot)}.`,
+    );
+  const selectSlot = (slot: PlayerSaveSlot, filled: boolean) => {
+    setSavesNote(null);
+    if (!filled) {
+      saveState(slot);
+      return;
+    }
+    rowFocusRef.current = slot;
+    setOpenActions(openActions === slot ? null : slot);
+  };
+  const askBefore = (row: 'insert' | 'restore') => {
+    setSavesNote(null);
+    rowFocusRef.current = row;
+    setOpenActions(row);
+  };
+  const replaceGameSave = (request: PlayerSavesRequest, row: string) =>
+    requestSaves(request, row, null, "Couldn't replace the game save.", onResume);
 
   const setVolume = (volume: number) => {
     const next = Math.min(1, Math.max(0, Math.round(volume * 100) / 100));
@@ -234,18 +341,39 @@ export function PlayerMenu({
     paneRef.current?.contains(document.activeElement) ? paneRef.current : listRef.current;
   const onVolume = () => document.activeElement === volumeRef.current;
   const back = () => {
-    if (audioOpen) setPane(null);
+    if (openActions) setOpenActions(null);
+    else if (openPane) closePane();
     else onResume();
+  };
+  /** Actions sit in a row: Up leaves to what precedes it, Down to whatever
+   * follows. Everywhere else focus steps through the group in order. */
+  const stepVertical = (step: 1 | -1) => {
+    const group = focusGroup();
+    const actions = document.activeElement?.closest('[data-actions]');
+    if (!group || !actions) {
+      stepMenuFocus(group, step);
+      return;
+    }
+    const all = Array.from(group.querySelectorAll<HTMLElement>('button, input'));
+    const inside = all.filter((element) => actions.contains(element));
+    const edge = all.indexOf(inside[step === 1 ? inside.length - 1 : 0]);
+    all[(edge + step + all.length) % all.length]?.focus();
   };
   /** Right opens the focused item's pane; Left leaves a pane, except on the
    * volume bar, where both adjust it. True when the press was used. */
   const stepAcross = (direction: 'left' | 'right') => {
     if (onVolume()) return false;
-    if (direction === 'left' && focusGroup() === paneRef.current) {
-      setPane(null);
+    const focused = document.activeElement;
+    const actions = focused?.closest('[data-actions]');
+    if (actions) {
+      const buttons = Array.from(actions.querySelectorAll<HTMLElement>('button'));
+      buttons[buttons.indexOf(focused as HTMLElement) + (direction === 'right' ? 1 : -1)]?.focus();
       return true;
     }
-    const focused = document.activeElement;
+    if (direction === 'left' && focusGroup() === paneRef.current) {
+      closePane();
+      return true;
+    }
     if (
       direction === 'right' &&
       focused instanceof HTMLButtonElement &&
@@ -259,8 +387,8 @@ export function PlayerMenu({
 
   useMenuGamepad(true, (input) => {
     setUsingPad(true);
-    if (input === 'up') stepMenuFocus(focusGroup(), -1);
-    if (input === 'down') stepMenuFocus(focusGroup(), 1);
+    if (input === 'up') stepVertical(-1);
+    if (input === 'down') stepVertical(1);
     if (input === 'select') selectMenuFocus(focusGroup());
     if (input === 'left' || input === 'right') {
       if (onVolume() && sound)
@@ -291,7 +419,7 @@ export function PlayerMenu({
     if (step === 0) return;
     // Tab moves like the arrows, which also keeps focus inside the menu.
     event.preventDefault();
-    stepMenuFocus(focusGroup(), step);
+    stepVertical(step);
   };
 
   const keyHint = (label: string) => <kbd className={classes.key}>{label}</kbd>;
@@ -336,8 +464,8 @@ export function PlayerMenu({
             }
             data-item={id}
             data-opens-pane={opensPane || undefined}
-            data-active={(opensPane && audioOpen) || undefined}
-            aria-expanded={opensPane ? audioOpen : undefined}
+            data-active={(opensPane && openPane === id) || undefined}
+            aria-expanded={opensPane ? openPane === id : undefined}
             onClick={onSelect}
           >
             <Icon
@@ -383,11 +511,11 @@ export function PlayerMenu({
           )}
           <span>
             {usingPad ? <FaceButtonGlyph lit="right" /> : keyHint('Esc')}
-            {audioOpen ? 'Back' : 'Resume'}
+            {openPane ? 'Back' : 'Resume'}
           </span>
         </div>
       </div>
-      {audioOpen && (
+      {openPane === 'audio' && sound && (
         <section
           ref={paneRef}
           className={classes.menuPane}
@@ -440,6 +568,259 @@ export function PlayerMenu({
               <span className={classes.switch} />
             </span>
           </button>
+        </section>
+      )}
+      {openPane === 'saves' && saves && (
+        <section
+          ref={paneRef}
+          className={classes.menuPane}
+          aria-label="Saves"
+        >
+          <h2 className={`romd-page-heading ${classes.paneHeading}`}>Saves</h2>
+          <h3 className={`romd-eyebrow ${classes.paneSection}`}>Save states</h3>
+          <p className={classes.paneIntro}>
+            Snapshots of this exact moment, kept in this browser. Load one to jump straight back, or
+            download it to carry on in another browser. Press Select and the right shoulder together
+            to quick save, or Select and the left shoulder to quick load.
+          </p>
+          {[
+            ...SAVE_SLOTS,
+            ...(saves.states.some((state) => state.slot === 'earlier')
+              ? [
+                  'earlier' as const,
+                ]
+              : []),
+          ].map((slot) => {
+            const state = saves.states.find((candidate) => candidate.slot === slot);
+            const label = slotLabel(slot);
+            return (
+              <div
+                key={slot}
+                className={classes.slot}
+              >
+                <button
+                  type="button"
+                  className={`${classes.setting} ${classes.slotRow}`}
+                  data-row={slot}
+                  aria-expanded={state ? openActions === slot : undefined}
+                  onClick={() => selectSlot(slot, state !== undefined)}
+                >
+                  <SlotThumbnail image={state?.thumbnail} />
+                  <span className={classes.slotText}>
+                    <span>{label}</span>
+                    <span className={classes.slotTime}>
+                      {!state
+                        ? 'Empty'
+                        : state.savedAt === null
+                          ? 'Saved with the old toolbar'
+                          : savedTime.format(state.savedAt)}
+                    </span>
+                  </span>
+                </button>
+                {state && openActions === slot && (
+                  // biome-ignore lint/a11y/useSemanticElements: a fieldset would restyle the row
+                  <div
+                    className={`${classes.slotActions} ${classes.slotActionsInset}`}
+                    data-actions={slot}
+                    role="group"
+                    aria-label={`${label} actions`}
+                  >
+                    <button
+                      type="button"
+                      className={classes.slotAction}
+                      onClick={() =>
+                        requestSaves(
+                          {
+                            action: 'load-state',
+                            slot,
+                          },
+                          slot,
+                          null,
+                          `Couldn't load ${label}.`,
+                          onResume,
+                        )
+                      }
+                    >
+                      Load
+                    </button>
+                    {slot !== 'earlier' && (
+                      <button
+                        type="button"
+                        className={classes.slotAction}
+                        onClick={() => saveState(slot)}
+                      >
+                        Overwrite
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={classes.slotAction}
+                      onClick={() =>
+                        requestSaves(
+                          {
+                            action: 'export-state',
+                            slot,
+                          },
+                          slot,
+                          null,
+                          `Couldn't download ${label}.`,
+                          ({ file }) => file && downloadFile(file, `${title} - ${label}.state`),
+                        )
+                      }
+                    >
+                      Download
+                    </button>
+                    {slot !== 'earlier' && (
+                      <button
+                        type="button"
+                        className={classes.slotAction}
+                        onClick={() =>
+                          requestSaves(
+                            {
+                              action: 'delete-state',
+                              slot,
+                            },
+                            slot,
+                            `Deleted ${label}.`,
+                            `Couldn't delete ${label}.`,
+                          )
+                        }
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          <div className={classes.slotActions}>
+            <button
+              type="button"
+              className={classes.slotAction}
+              data-row="import"
+              onClick={() =>
+                pickFile((file) =>
+                  requestSaves(
+                    {
+                      action: 'import-state',
+                      file,
+                    },
+                    'import',
+                    null,
+                    "That file isn't a save state for this game.",
+                    onResume,
+                  ),
+                )
+              }
+            >
+              Load from file
+            </button>
+          </div>
+          <h3 className={`romd-eyebrow ${classes.paneSection}`}>Game save</h3>
+          <p className={classes.paneIntro}>
+            What the game itself saves, like a memory card. It is kept automatically, is separate
+            from save states and works in other emulators.{' '}
+            {saves.gameSave.exists ? '' : "This game hasn't saved yet."}
+          </p>
+          {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would restyle the row */}
+          <div
+            className={classes.slotActions}
+            data-actions="game-save"
+            role="group"
+            aria-label="Game save actions"
+          >
+            {saves.gameSave.exists && (
+              <button
+                type="button"
+                className={classes.slotAction}
+                data-row="export-game-save"
+                onClick={() =>
+                  requestSaves(
+                    {
+                      action: 'export-game-save',
+                    },
+                    'export-game-save',
+                    null,
+                    "Couldn't download the game save.",
+                    ({ file, fileName }) =>
+                      file && downloadFile(file, `${title}.${fileName?.split('.').pop() ?? 'srm'}`),
+                  )
+                }
+              >
+                Download
+              </button>
+            )}
+            <button
+              type="button"
+              className={classes.slotAction}
+              data-row="insert"
+              onClick={() =>
+                pickFile((file) => {
+                  setInsertFile(file);
+                  askBefore('insert');
+                })
+              }
+            >
+              Insert save file
+            </button>
+            {saves.gameSave.backupSavedAt !== null && (
+              <button
+                type="button"
+                className={classes.slotAction}
+                data-row="restore"
+                onClick={() => askBefore('restore')}
+              >
+                Restore previous
+              </button>
+            )}
+          </div>
+          {(openActions === 'insert' || openActions === 'restore') && (
+            // biome-ignore lint/a11y/useSemanticElements: a fieldset would restyle the row
+            <div
+              className={classes.slotConfirm}
+              data-actions={openActions}
+              role="group"
+              aria-label="Replace the game save"
+            >
+              <p className={classes.slotConfirmText}>
+                {openActions === 'insert'
+                  ? `Replace the game save with ${insertFile?.name ?? 'this file'}?`
+                  : `Put back the game save from ${savedTime.format(saves.gameSave.backupSavedAt ?? 0)}?`}{' '}
+                The game restarts, and the save it has now is kept as the previous one.
+              </p>
+              <button
+                type="button"
+                className={classes.slotAction}
+                onClick={() =>
+                  openActions === 'insert' && insertFile
+                    ? replaceGameSave(
+                        {
+                          action: 'insert-game-save',
+                          file: insertFile,
+                        },
+                        'insert',
+                      )
+                    : replaceGameSave(
+                        {
+                          action: 'restore-game-save',
+                        },
+                        'restore',
+                      )
+                }
+              >
+                Replace and restart
+              </button>
+              <button
+                type="button"
+                className={classes.slotAction}
+                onClick={() => setOpenActions(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+          {savesNote && <output className={classes.menuNote}>{savesNote}</output>}
         </section>
       )}
     </div>

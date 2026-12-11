@@ -11,6 +11,9 @@ export const PLAYER_PROTOCOL_LIMITS = {
   errorCodeLength: 64,
   errorMessageLength: 1024,
   coreCount: 64,
+  thumbnailBytes: 2 * 1024 * 1024,
+  saveFileBytes: 64 * 1024 * 1024,
+  fileNameLength: 255,
 } as const;
 
 export const PLAYER_EVENT_NAMES = [
@@ -23,6 +26,10 @@ export const PLAYER_EVENT_NAMES = [
   'shell-ready',
   'shell-unavailable',
   'menu-requested',
+  'quick-save-requested',
+  'quick-load-requested',
+  'shortcuts-shown',
+  'shortcuts-hidden',
   'activity',
   'controls-closed',
   'save-updated',
@@ -30,6 +37,30 @@ export const PLAYER_EVENT_NAMES = [
   'save-recovery-complete',
   'exit',
   'error',
+] as const;
+
+/** Standard-layout buttons that dispatch a shortcut when pressed with the
+ * modifier. The portal also uses this table to label the optional hold hint. */
+export const PLAYER_PAD_SHORTCUT_MODIFIER = 8;
+export const PLAYER_PAD_SHORTCUTS = [
+  {
+    button: 3,
+    control: 'Top button',
+    event: 'menu-requested',
+    label: 'Menu',
+  },
+  {
+    button: 5,
+    control: 'Right shoulder',
+    event: 'quick-save-requested',
+    label: 'Quick save',
+  },
+  {
+    button: 4,
+    control: 'Left shoulder',
+    event: 'quick-load-requested',
+    label: 'Quick load',
+  },
 ] as const;
 
 export type PlayerEventName = (typeof PLAYER_EVENT_NAMES)[number];
@@ -86,11 +117,99 @@ export interface PlayerSoundMessage {
   muted: boolean;
 }
 
+/** Where a save state is kept. `earlier` is the single state EmulatorJS's own
+ * toolbar stored before ROMD's menu took its place; it can only be loaded. */
+export const PLAYER_SAVE_SLOTS = [
+  'quick',
+  '1',
+  '2',
+  '3',
+  '4',
+  'earlier',
+] as const;
+/** Changes to one slot. `export-state` answers with the slot's bytes. */
+export const PLAYER_SAVE_SLOT_ACTIONS = [
+  'save-state',
+  'load-state',
+  'delete-state',
+  'export-state',
+] as const;
+/** Actions that carry a file: a save state to load into the running game, or
+ * a game save to put in the game's place, which restarts it. */
+export const PLAYER_SAVE_FILE_ACTIONS = [
+  'import-state',
+  'insert-game-save',
+] as const;
+/** `export-game-save` answers with what the game itself has saved;
+ * `restore-game-save` swaps it with the copy kept before the last load. */
+export const PLAYER_GAME_SAVE_ACTIONS = [
+  'export-game-save',
+  'restore-game-save',
+] as const;
+
+export type PlayerSaveSlot = (typeof PLAYER_SAVE_SLOTS)[number];
+export type PlayerSavesAction =
+  | (typeof PLAYER_SAVE_SLOT_ACTIONS)[number]
+  | (typeof PLAYER_SAVE_FILE_ACTIONS)[number]
+  | (typeof PLAYER_GAME_SAVE_ACTIONS)[number];
+
+export interface PlayerSavedState {
+  slot: PlayerSaveSlot;
+  /** Milliseconds since the epoch, or null when the time was not recorded. */
+  savedAt: number | null;
+  thumbnail?: Blob;
+}
+
+/** One change to the save states. The player answers each with a
+ * `saves-result` carrying the same id, then reports the new `saves`. */
+export type PlayerSavesRequestMessage = {
+  type: 'saves-request';
+  id: number;
+} & (
+  | {
+      action: (typeof PLAYER_SAVE_SLOT_ACTIONS)[number];
+      slot: PlayerSaveSlot;
+    }
+  | {
+      action: (typeof PLAYER_SAVE_FILE_ACTIONS)[number];
+      file: Blob;
+    }
+  | {
+      action: (typeof PLAYER_GAME_SAVE_ACTIONS)[number];
+    }
+);
+
+/** What the player holds for this game: the filled save state slots, and
+ * whether the game has saved and has an earlier copy to go back to. */
+export interface PlayerSavesMessage {
+  type: 'saves';
+  states: PlayerSavedState[];
+  gameSave: {
+    exists: boolean;
+    /** When the copy kept before the last load was made, or null without one. */
+    backupSavedAt: number | null;
+  };
+}
+
+/** The outcome of one request. An export carries the file and the name the
+ * emulator gives it. */
+export interface PlayerSavesResultMessage {
+  type: 'saves-result';
+  id: number;
+  ok: boolean;
+  file?: Blob;
+  fileName?: string;
+}
+
 export type ParentToPlayerMessage =
   | PlayerLoadMessage
   | PlayerShutdownMessage
   | PlayerShellMessage
   | PlayerSoundMessage
+  | PlayerSavesRequestMessage
+  | {
+      type: 'enable-saves';
+    }
   | {
       type: 'enable-sound';
     }
@@ -129,7 +248,12 @@ export interface PlayerErrorEventMessage {
 }
 
 export type PlayerEventMessage = PlayerLifecycleEventMessage | PlayerErrorEventMessage;
-export type PlayerToParentMessage = PlayerHelloMessage | PlayerEventMessage | PlayerSoundMessage;
+export type PlayerToParentMessage =
+  | PlayerHelloMessage
+  | PlayerEventMessage
+  | PlayerSoundMessage
+  | PlayerSavesMessage
+  | PlayerSavesResultMessage;
 
 const eventNames = new Set<string>(PLAYER_EVENT_NAMES);
 
@@ -161,6 +285,39 @@ export function parseParentToPlayerMessage(value: unknown): ParentToPlayerMessag
       type: 'enable-sound',
     };
   if (value.type === 'sound') return parseSoundMessage(value);
+  if (value.type === 'enable-saves')
+    return {
+      type: 'enable-saves',
+    };
+  if (value.type === 'saves-request') {
+    if (!isRequestId(value.id)) return null;
+    const request = {
+      type: 'saves-request' as const,
+      id: value.id,
+    };
+    if (isOneOf(PLAYER_SAVE_SLOT_ACTIONS, value.action))
+      return isOneOf(PLAYER_SAVE_SLOTS, value.slot)
+        ? {
+            ...request,
+            action: value.action,
+            slot: value.slot,
+          }
+        : null;
+    if (isOneOf(PLAYER_SAVE_FILE_ACTIONS, value.action))
+      return isSaveFile(value.file)
+        ? {
+            ...request,
+            action: value.action,
+            file: value.file,
+          }
+        : null;
+    return isOneOf(PLAYER_GAME_SAVE_ACTIONS, value.action)
+      ? {
+          ...request,
+          action: value.action,
+        }
+      : null;
+  }
   if (value.type === 'control') {
     return isOneOf(PLAYER_CONTROL_ACTIONS, value.action)
       ? {
@@ -252,6 +409,26 @@ export function parsePlayerToParentMessage(value: unknown): PlayerToParentMessag
   }
 
   if (value.type === 'sound') return parseSoundMessage(value);
+  if (value.type === 'saves') return parseSavesMessage(value);
+  if (value.type === 'saves-result') {
+    return isRequestId(value.id) &&
+      typeof value.ok === 'boolean' &&
+      (value.file === undefined || isSaveFile(value.file)) &&
+      (value.fileName === undefined ||
+        isBoundedString(value.fileName, 1, PLAYER_PROTOCOL_LIMITS.fileNameLength))
+      ? {
+          type: 'saves-result',
+          id: value.id,
+          ok: value.ok,
+          ...(value.file && {
+            file: value.file,
+          }),
+          ...(value.fileName !== undefined && {
+            fileName: value.fileName,
+          }),
+        }
+      : null;
+  }
 
   if (value.type !== 'event' || typeof value.event !== 'string' || !eventNames.has(value.event)) {
     return null;
@@ -291,6 +468,62 @@ function parseSoundMessage(value: Record<string, unknown>): PlayerSoundMessage |
         muted,
       }
     : null;
+}
+
+function parseSavesMessage(value: Record<string, unknown>): PlayerSavesMessage | null {
+  const { states, gameSave } = value;
+  if (
+    !Array.isArray(states) ||
+    states.length > PLAYER_SAVE_SLOTS.length ||
+    !isRecord(gameSave) ||
+    typeof gameSave.exists !== 'boolean' ||
+    !isSavedAt(gameSave.backupSavedAt)
+  )
+    return null;
+  const parsed: PlayerSavedState[] = [];
+  for (const state of states) {
+    if (
+      !isRecord(state) ||
+      !isOneOf(PLAYER_SAVE_SLOTS, state.slot) ||
+      parsed.some((other) => other.slot === state.slot) ||
+      !isSavedAt(state.savedAt) ||
+      !(
+        state.thumbnail === undefined ||
+        (state.thumbnail instanceof Blob &&
+          state.thumbnail.size <= PLAYER_PROTOCOL_LIMITS.thumbnailBytes)
+      )
+    )
+      return null;
+    parsed.push({
+      slot: state.slot,
+      savedAt: state.savedAt,
+      ...(state.thumbnail && {
+        thumbnail: state.thumbnail,
+      }),
+    });
+  }
+  return {
+    type: 'saves',
+    states: parsed,
+    gameSave: {
+      exists: gameSave.exists,
+      backupSavedAt: gameSave.backupSavedAt,
+    },
+  };
+}
+
+function isSavedAt(value: unknown): value is number | null {
+  return value === null || (typeof value === 'number' && value >= 0);
+}
+
+function isSaveFile(value: unknown): value is Blob {
+  return (
+    value instanceof Blob && value.size > 0 && value.size <= PLAYER_PROTOCOL_LIMITS.saveFileBytes
+  );
+}
+
+function isRequestId(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
 function isCoreList(value: unknown): value is string[] {

@@ -649,6 +649,166 @@ describe('createPlayerBridge', () => {
   });
 
   it.each([
+    [
+      'saves with the shell',
+      [
+        'session-controls',
+        'session-shell',
+        'session-saves',
+      ],
+      true,
+    ],
+    [
+      'saves without the shell',
+      [
+        'session-controls',
+        'session-saves',
+      ],
+      false,
+    ],
+  ])('negotiates save states only alongside the shell (%s)', async (_name, features, supported) => {
+    const channel = installMessageChannel();
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const onEvent = vi.fn();
+    const bridge = createPlayerBridge(
+      frame,
+      {
+        playerOrigin: 'http://player.localhost:5175',
+        emulatorJs: {
+          version: '4.2.3',
+          source: 'cdn',
+          dataPath: 'https://example.test/data/',
+        },
+        cores: [
+          'snes9x',
+        ],
+      },
+      {
+        core: 'snes9x',
+        displayName: 'Game',
+        saveId: 'b'.repeat(64),
+        verifiedFile: {
+          relativePath: 'game.sfc',
+          sha256: 'a'.repeat(64),
+          blob: new Blob([
+            'x',
+          ]),
+        },
+      },
+      onEvent,
+    );
+    frame.dispatchEvent(new Event('load'));
+    channel.port1.receive({
+      type: 'hello',
+      protocol: 2,
+      emulatorJs: {
+        version: '4.2.3',
+        source: 'cdn',
+      },
+      cores: [
+        'snes9x',
+      ],
+      features,
+    });
+    channel.port1.receive({
+      type: 'event',
+      event: 'ready',
+    });
+    await bridge.ready;
+    const sent = () => channel.port1.postMessage.mock.calls.map(([message]) => message);
+    const enableSaves = {
+      type: 'enable-saves',
+    };
+    if (supported) expect(sent()).toContainEqual(enableSaves);
+    else expect(sent()).not.toContainEqual(enableSaves);
+    channel.port1.postMessage.mockClear();
+
+    // Nothing is asked of a player that has not reported its save states.
+    const quickSave = {
+      action: 'save-state',
+      slot: 'quick',
+    } as const;
+    const failed = {
+      ok: false,
+    };
+    await expect(bridge.requestSaves(quickSave)).resolves.toEqual(failed);
+    expect(channel.port1.postMessage).not.toHaveBeenCalled();
+    const empty = {
+      type: 'saves',
+      states: [],
+      gameSave: {
+        exists: false,
+        backupSavedAt: null,
+      },
+    };
+    channel.port1.receive(empty);
+    if (supported) expect(onEvent).toHaveBeenLastCalledWith(empty);
+    else expect(onEvent).not.toHaveBeenCalledWith(empty);
+
+    const saved = bridge.requestSaves(quickSave);
+    if (!supported) {
+      await expect(saved).resolves.toEqual(failed);
+      expect(channel.port1.postMessage).not.toHaveBeenCalled();
+      bridge.dispose();
+      return;
+    }
+    expect(sent()).toEqual([
+      {
+        type: 'saves-request',
+        id: 0,
+        action: 'save-state',
+        slot: 'quick',
+      },
+    ]);
+    channel.port1.receive({
+      type: 'saves-result',
+      id: 0,
+      ok: true,
+    });
+    await expect(saved).resolves.toEqual({
+      ok: true,
+    });
+
+    // An export settles with the file; a file the player would refuse is
+    // never sent.
+    const exported = bridge.requestSaves({
+      action: 'export-game-save',
+    });
+    const file = new Blob([
+      'save',
+    ]);
+    channel.port1.receive({
+      type: 'saves-result',
+      id: 1,
+      ok: true,
+      file,
+      fileName: 'game.srm',
+    });
+    await expect(exported).resolves.toEqual({
+      ok: true,
+      file,
+      fileName: 'game.srm',
+    });
+    channel.port1.postMessage.mockClear();
+    await expect(
+      bridge.requestSaves({
+        action: 'import-state',
+        file: new Blob([]),
+      }),
+    ).resolves.toEqual(failed);
+    expect(channel.port1.postMessage).not.toHaveBeenCalled();
+
+    // A request the player never answers fails when the session ends.
+    const unanswered = bridge.requestSaves({
+      action: 'load-state',
+      slot: 'quick',
+    });
+    bridge.dispose();
+    await expect(unanswered).resolves.toEqual(failed);
+  });
+
+  it.each([
     'exit',
     'error',
     'timeout',
