@@ -190,7 +190,7 @@ Sequence:
 
 ### Session controls and shell
 
-Four optional features extend protocol v2 without a version change. The
+Five optional features extend protocol v2 without a version change. The
 player lists them in `hello.features`, the parent opts in before `load`, and
 the player sends the matching messages only after that opt-in. A peer that
 lacks a feature keeps the behavior it had before.
@@ -222,6 +222,66 @@ lacks a feature keeps the behavior it had before.
   the player answers each with `saves-result { id, ok }`, carrying the `file`
   and its emulator `fileName` for an export. It too is asked for only alongside
   the shell.
+
+- **`session-transport`** adds the Timeline and momentary 2× fast-forward.
+  After `enable-transport`, the frame reports `transport { rewind, fastForward, speeding }`
+  and includes `rewindMode` when the core supports recording.
+  Fast-forward uses the pinned runtime's speed methods independently of rewind.
+  Hold Select and the right trigger, or use the player toolbar's fast-forward
+  button: a click switches it on or off and a press held longer than 400 ms
+  lasts only for the hold. A corner badge shows while the game runs fast.
+  Release either chord button to return to the previous speed. The chord and
+  the toolbar button hold speed independently: it lasts until both let go.
+- The timeline supports FCEUmm (NES), Snes9x (SNES), Gambatte (Game Boy and
+  Game Boy Color), mGBA (Game Boy Advance), and Genesis Plus GX (Genesis/Mega
+  Drive and Game Gear). **Rewind recording** in the pause menu's **Settings** pane
+  switches it on (`auto`) and off. The consumer remembers the choice on this browser and sends it
+  when enabling transport. Off releases session history and stops capture.
+- Auto aims for one checkpoint per second of active play. It samples from
+  the pinned runtime's `Module.postMainLoop`, right after an emulated frame,
+  and times that frame from `preMainLoop`. A runtime whose main loop does not
+  report is sampled on the display refresh instead. The usual time between
+  frames is learned, from 240 Hz down to 30 Hz, and capture backs off to two
+  seconds after a late frame or expensive capture and skips a frame that
+  emulation has mostly used. A checkpoint pairs an owned core state with the
+  image that frame drew. Only one capture can be pending, and one that has not
+  settled within a second is abandoned. A refresh the core did not present is
+  retried on the next, up to four in a row. A failed capture backs off to two
+  seconds; three in a row, or a state too large to retain, stop recording for
+  the session. Previews keep the
+  canvas shape at twice the core's own rows, since the canvas only scales that
+  picture up, within a 960-pixel long edge and a 960 × 540 pixel budget.
+  Larger frames use nearest-neighbor scaling to preserve pixel-art edges.
+  A worker encodes the lossless PNG when supported, with asynchronous canvas
+  encoding as the fallback. Manual saves continue
+  to use the native screenshot. A second worker deflates each retained state, and
+  only the one a player resumes from is inflated; a state stays as captured
+  when packing is unavailable or does not shrink it. The oldest checkpoints
+  expire after 30 seconds or when retained states and previews exceed 24 MiB.
+  Select and the left trigger or **Rewind** in the pause menu sends
+  `open-timeline`. The frame pauses and replies with `timeline { moments }`.
+  Each moment contains an age and a PNG. Emulator state bytes stay in the frame.
+  The D-pad or left stick steps one checkpoint at a time, repeating while
+  held and faster after 1.2 seconds. The shoulders jump
+  toward the nearest recorded moment five seconds away, advancing at least one
+  checkpoint when there is a longer gap. The overlay is a dock under the picture with a timecode, a ruler and a
+  filmstrip. Each moment's frame is as wide as the time until the next one,
+  so a stretch where recording eased off shows as a wider frame, and the
+  frames a rewind would discard are dimmed. A pointer can click or drag
+  across the filmstrip. On a keyboard, arrows step, Page Up and
+  Page Down jump, Enter resumes and Escape cancels.
+- The primary action reads **Rewind N s** on a checkpoint and **Resume** at
+  **Now**. It sends `finish-timeline` with the selected index. The frame
+  loads the checkpoint and compares the game save on either side of the load.
+  Only a save the load changed is stored as the backup, so a rewind across no
+  in-game save leaves the earlier backup alone. Later history is then
+  discarded. **Cancel** and resuming at **Now** send a null index and keep
+  the current state. A cancel returns to the pause menu when the
+  timeline was opened from it, and to the game otherwise. A failed backup reloads the state the game was in and
+  leaves it paused so the player can retry or cancel. A `finish-timeline` with
+  no timeline open is answered with `timeline-closed` for a null index and
+  `timeline-failed` otherwise. Loading a slot or file and replacing a game save clear
+  history. Closing the frame releases the session buffer.
 
 With the shell installed, the consumer owns the pause menu, the top bar,
 fullscreen and cursor hiding, and EmulatorJS only emulates:
@@ -255,10 +315,11 @@ fullscreen and cursor hiding, and EmulatorJS only emulates:
   where the browser has Keyboard Lock, locks Esc so it opens the menu instead of
   leaving fullscreen. Every overlay shown during a session, the leave dialog
   included, renders inside the stage, because fullscreen shows nothing else.
-- While its menu or leave dialog is open, the consumer polls
+- While its menu, timeline or leave dialog is open, the consumer polls
   `navigator.getGamepads()` itself (`useMenuGamepad`), again for standard-layout
-  pads only. Presses are edge-triggered, and whatever is held when the menu
-  opens is ignored until released. Gamepad presses are not user activation, so a
+  pads only. The D-pad and stick have independent press detection, with the
+  D-pad taking priority on its axis. Inputs held when the menu opens are
+  ignored until released. Gamepad presses are not user activation, so a
   fullscreen request chosen with a controller is refused and the menu says so.
 - Pointer movement in the frame arrives as throttled `activity` events. After
   2.5 seconds without activity the consumer hides its top bar and asks the frame
@@ -291,7 +352,7 @@ runtime's `gameManager`. Two different things are kept apart:
   `loadSaveFiles()`), then restarts the game so it reads the save as a console
   reads a memory card at power-on.
 
-Loading a state rewinds the game's save memory with it, and inserting a save
+Loading a state can rewind the game's save memory, and inserting a save
 replaces it. Before either, the player stores the current game save as the one
 backup in the states database; `restore-game-save` swaps it back and keeps the
 replaced save as the new backup, so a restore can be undone.
@@ -308,7 +369,7 @@ The frame-side adapter (`romd-player-app/src/shell.ts`) depends on these pinned
 4.2.3 internals: the `gamepad.listeners` callbacks, `.ejs_menu_bar`,
 `.ejs_context_menu` and `.ejs_popup_container`. It refuses any other version, and
 the consumer then shows its header controls beside the EmulatorJS toolbar. Ship
-of Harkinian frames advertise none of the shell, sound or saves features.
+of Harkinian frames omit the optional session features.
 
 ## Shutdown and saves
 
