@@ -3,6 +3,7 @@ import { PlayerBridge } from './bridge';
 import type { PlayerRuntimeConfig } from './config';
 import { FRAME_CAPTURE_TIMEOUT_MS } from './saves';
 import { SAVE_FLUSH_GRACE_MS } from './shutdown';
+import { openStateStorage } from './stateStorage';
 
 // jsdom's Blob cannot be read as bytes; browsers' can.
 Blob.prototype.arrayBuffer ??= function arrayBuffer(this: Blob) {
@@ -47,7 +48,7 @@ class StubEmulator {
   play() {
     this.paused = false;
   }
-  readonly callbacks = new Map<string, Array<() => void>>();
+  readonly callbacks = new Map<string, Array<(data?: unknown) => void>>();
   readonly callEvent = vi.fn((event: 'exit') => {
     const callbacks = this.callbacks.get(event) ?? [];
     for (const callback of callbacks) {
@@ -56,15 +57,15 @@ class StubEmulator {
     return callbacks.length + 1;
   });
 
-  on(event: string, callback: () => void): void {
+  on(event: string, callback: (data?: unknown) => void): void {
     const callbacks = this.callbacks.get(event) ?? [];
     callbacks.push(callback);
     this.callbacks.set(event, callbacks);
   }
 
-  emit(event: string): void {
+  emit(event: string, data?: unknown): void {
     for (const callback of this.callbacks.get(event) ?? []) {
-      callback();
+      callback(data);
     }
   }
 }
@@ -605,7 +606,7 @@ describe('PlayerBridge', () => {
               deliver = resolve;
             }),
         ),
-        getSaveFile: vi.fn((): Uint8Array | null => files.get(savePath) ?? null),
+        getSaveFile: vi.fn((_flush?: boolean): Uint8Array | null => files.get(savePath) ?? null),
         getSaveFilePath: () => savePath,
         loadSaveFiles: vi.fn(),
         restart: vi.fn(),
@@ -838,6 +839,97 @@ describe('PlayerBridge', () => {
       7,
       7,
       7,
+    ]);
+    bridge.dispose();
+  });
+
+  it('reports the first game save without a request from the portal', async () => {
+    const { bridge, port } = initializedBridge();
+    const { emulator, files, savePath } = startWithSaves(port);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(savesReports(port).at(-1)?.gameSave.exists).toBe(false);
+
+    const save = new Uint8Array([
+      1,
+    ]);
+    files.set(savePath, save);
+    emulator.emit('saveSaveFiles', save);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(savesReports(port).at(-1)?.gameSave.exists).toBe(true);
+    bridge.dispose();
+  });
+
+  it('flushes the first in-game save when pausing before the periodic flush', async () => {
+    const { bridge, port } = initializedBridge();
+    const { emulator, deliverFrame } = startWithSaves(port);
+    await vi.advanceTimersByTimeAsync(500);
+    emulator.gameManager.getSaveFile.mockImplementation((flush) =>
+      flush
+        ? new Uint8Array([
+            1,
+          ])
+        : null,
+    );
+
+    port.receive({
+      type: 'control',
+      action: 'pause',
+    });
+    deliverFrame();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(savesReports(port).at(-1)?.gameSave.exists).toBe(true);
+    bridge.dispose();
+  });
+
+  it('exports a slot belonging to another runtime but does not load it', async () => {
+    const { bridge, port } = initializedBridge();
+    const { emulator, files, savePath } = startWithSaves(port);
+    const seeded = openStateStorage(window.indexedDB, saveId).then(async (storage) => {
+      await storage.write(
+        'quick',
+        new Uint8Array([
+          4,
+          8,
+          15,
+        ]),
+        {
+          savedAt: 5,
+          thumbnail: null,
+          core: 'fceumm',
+          emulatorJs: '4.2.2',
+        },
+      );
+      storage.close();
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    await seeded;
+    files.set(
+      savePath,
+      new Uint8Array([
+        1,
+      ]),
+    );
+    port.receive({
+      type: 'saves-request',
+      id: 1,
+      action: 'load-state',
+      slot: 'quick',
+    });
+    port.receive({
+      type: 'saves-request',
+      id: 2,
+      action: 'export-state',
+      slot: 'quick',
+    });
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(resultFor(port, 1)?.ok).toBe(false);
+    expect(emulator.gameManager.loadState).not.toHaveBeenCalled();
+    expect(savesReports(port).at(-1)?.gameSave.backupSavedAt).toBeNull();
+    expect(await bytesOf(resultFor(port, 2)?.file)).toEqual([
+      4,
+      8,
+      15,
     ]);
     bridge.dispose();
   });

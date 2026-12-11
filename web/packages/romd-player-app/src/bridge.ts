@@ -38,7 +38,7 @@ export const ASSET_LOADING_TIMEOUT_MS = 20_000;
 export const CORE_LOADING_TIMEOUT_MS = 30_000;
 
 interface EmulatorJsApi extends EmulatorJsExitApi {
-  on(event: string, callback: () => void): void;
+  on(event: string, callback: (data?: unknown) => void): void;
 }
 
 declare global {
@@ -99,7 +99,7 @@ export class PlayerBridge {
   private sound: SessionSound | null = null;
   private savesEnabled = false;
   // The portal has been sent the saves, so it can act on a quick save or load.
-  private savesReported = false;
+  private gameSaveExists: boolean | undefined;
   private saves: SessionSaves | null = null;
   private stateStorage: Promise<StateStorage> | null = null;
   private savesWork: Promise<void> = Promise.resolve();
@@ -265,7 +265,11 @@ export class PlayerBridge {
         // The frame for a save's thumbnail can only be taken while the game
         // runs. A later control message overrules the delayed pause.
         void this.saves.captureFrame().then(() => {
-          if (request === this.controlRequests) this.controls?.control('pause');
+          if (request !== this.controlRequests || !this.controls) return;
+          this.controls.control('pause');
+          // The core may still hold its first in-game save in memory when
+          // the menu opens, before the runtime's periodic flush.
+          if (this.gameSaveExists === false) this.queueSavesWork(() => this.reportSaves(true));
         });
       } else {
         this.controls?.control(message.action);
@@ -529,7 +533,7 @@ export class PlayerBridge {
             this.dependencies.document,
             this.dependencies,
             (event) => this.postEvent(event),
-            () => this.saves !== null && this.savesReported,
+            () => this.saves !== null && this.gameSaveExists !== undefined,
           )
         : null;
       this.postEvent(this.shell ? 'shell-ready' : 'shell-unavailable');
@@ -620,9 +624,16 @@ export class PlayerBridge {
 
     switch (message.action) {
       case 'load-state': {
-        const state = await stored(message.slot);
+        const state =
+          message.slot === 'earlier'
+            ? await stored(message.slot)
+            : await storage.read(message.slot, {
+                core: loaded.core,
+                emulatorJs: this.config.emulatorJs.version,
+              });
         if (!state || this.saves !== saves) return failedSaves;
         await keepGameSave();
+        if (this.saves !== saves) return failedSaves;
         saves.loadState(state);
         return done(true);
       }
@@ -654,6 +665,7 @@ export class PlayerBridge {
         if (state.byteLength !== saves.captureState().byteLength || this.saves !== saves)
           return failedSaves;
         await keepGameSave();
+        if (this.saves !== saves) return failedSaves;
         saves.loadState(state);
         return done(true);
       }
@@ -663,6 +675,7 @@ export class PlayerBridge {
         const save = new Uint8Array(await message.file.arrayBuffer());
         if (this.saves !== saves) return failedSaves;
         await keepGameSave();
+        if (this.saves !== saves) return failedSaves;
         saves.insertGameSave(save);
         return done(true);
       }
@@ -671,13 +684,14 @@ export class PlayerBridge {
         if (!backup || this.saves !== saves) return failedSaves;
         // Keeping the current save in its place makes a restore undoable.
         await keepGameSave();
+        if (this.saves !== saves) return failedSaves;
         saves.insertGameSave(backup.save);
         return done(true);
       }
     }
   }
 
-  private async reportSaves(): Promise<void> {
+  private async reportSaves(flushGameSave = false): Promise<void> {
     const loaded = this.loaded;
     if (!this.saves || !loaded) return;
     const storage = await this.states(loaded.saveId);
@@ -704,12 +718,13 @@ export class PlayerBridge {
       });
     const backup = await storage.readBackup();
     if (this.saves) {
-      this.savesReported = true;
+      const exists = this.saves.readGameSave(flushGameSave) !== null;
+      this.gameSaveExists = exists;
       this.post({
         type: 'saves',
         states,
         gameSave: {
-          exists: this.saves.readGameSave(false) !== null,
+          exists,
           backupSavedAt: backup?.savedAt ?? null,
         },
       });
@@ -718,16 +733,22 @@ export class PlayerBridge {
 
   private closeSaves(): void {
     this.saves = null;
-    this.savesReported = false;
+    this.gameSaveExists = undefined;
     void this.stateStorage?.then((storage) => storage.close()).catch(() => undefined);
     this.stateStorage = null;
   }
 
-  private readonly handleSaveUpdated = (): void => {
+  private readonly handleSaveUpdated = (save?: unknown): void => {
     if (!this.ready || this.failed || this.exited) {
       return;
     }
     this.postEvent('save-updated');
+    if (
+      this.gameSaveExists !== undefined &&
+      (save === null || ArrayBuffer.isView(save)) &&
+      (save !== null) !== this.gameSaveExists
+    )
+      this.queueSavesWork(() => this.reportSaves());
   };
 
   private readonly handleEmulatorExit = (): void => {

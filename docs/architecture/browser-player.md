@@ -211,9 +211,9 @@ lacks a feature keeps the behavior it had before.
   available. The parent then sends the same message to change them. The parent
   asks for it only alongside the shell, because the volume control lives in
   ROMD's menu.
-- **`session-saves`**: the parent sends `enable-saves`. At game start, and
-  after every change, the player sends `saves { states, gameSave }`: the filled
-  save state slots (slot, time and a PNG thumbnail) and whether the game itself
+- **`session-saves`**: the parent sends `enable-saves`. The player sends
+  `saves { states, gameSave }` at game start, after each save request, and
+  when game save availability changes. The report includes the filled slots (slot, time and a PNG thumbnail) and whether the game itself
   has saved and has an earlier copy. The first report is what tells the parent
   saves are available; a core without save states never sends one. The parent
   sends `saves-request { id, action }` with a `slot` (`save-state`,
@@ -277,15 +277,17 @@ runtime's `gameManager`. Two different things are kept apart:
 - **Save states** are emulator snapshots. ROMD keeps a quick slot and four
   numbered slots in its own IndexedDB database on the player origin,
   `romd-browser-states-v1-<saveId>` (`stateStorage.ts`), with the state bytes,
-  a thumbnail, the time, the core and the EmulatorJS version. It never writes
+  a thumbnail, the time, the core and the EmulatorJS version. Managed slots
+  can be loaded when their recorded core and EmulatorJS version match the
+  session. Exports still return the raw bytes. The adapter never writes
   to `EmulatorJS-states`; the single state the EmulatorJS toolbar stored there
-  is listed as a load-only `earlier` slot. A state is exported as its raw
-  bytes. The 4.2.3 runtime does not report whether a load took, so a state
-  loaded from a file is refused unless it is exactly the size of the state the
-  running game would produce now.
+  is listed in the `earlier` slot and can be loaded or exported. The 4.2.3 runtime does
+  not report whether a load took, so a state loaded from a file is refused
+  unless it is exactly the size of the state the running game would produce now.
 - **The game save** is what the game writes itself, persisted by the IDBFS
   path described under [Shutdown and saves](#shutdown-and-saves). Export reads
-  it after a flush. Inserting one follows the native import (write the file,
+  it after a flush. Opening the pause menu flushes the core if the player has
+  yet to report a game save. Inserting one follows the native import (write the file,
   `loadSaveFiles()`), then restarts the game so it reads the save as a console
   reads a memory card at power-on.
 

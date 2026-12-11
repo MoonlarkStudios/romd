@@ -17,6 +17,8 @@ export interface StateDetails {
   emulatorJs: string;
 }
 
+type StateRuntime = Pick<StateDetails, 'core' | 'emulatorJs'>;
+
 export interface StoredState extends StateDetails {
   slot: string;
 }
@@ -29,7 +31,7 @@ export interface GameSaveBackup {
 export interface StateStorage {
   /** Every filled slot, without its state bytes. */
   list(): Promise<StoredState[]>;
-  read(slot: string): Promise<Uint8Array<ArrayBuffer> | null>;
+  read(slot: string, runtime?: StateRuntime): Promise<Uint8Array<ArrayBuffer> | null>;
   write(slot: string, state: Uint8Array<ArrayBuffer>, details: StateDetails): Promise<void>;
   remove(slot: string): Promise<void>;
   /** The game save as it was before the last load replaced it. */
@@ -84,10 +86,17 @@ export async function openStateStorage(factory: IDBFactory, saveId: string): Pro
             slot: String(keys.result[index]),
           }));
       }),
-    read: (slot) =>
-      run('readonly', ({ states }) => {
+    read: (slot, runtime) =>
+      run('readonly', ({ states, details }) => {
         const request = states.get(slot);
+        const metadata = runtime ? details.get(slot) : null;
         return () => {
+          const recorded = metadata?.result as StateDetails | undefined;
+          if (
+            runtime &&
+            (recorded?.core !== runtime.core || recorded?.emulatorJs !== runtime.emulatorJs)
+          )
+            return null;
           const stored: unknown = request.result;
           return ArrayBuffer.isView(stored) ? new Uint8Array(stored as Uint8Array) : null;
         };
