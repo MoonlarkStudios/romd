@@ -1,4 +1,5 @@
 from pathlib import Path
+from change_scope import job_condition
 import unittest
 import yaml
 from lint_workflows import (
@@ -44,7 +45,7 @@ class WorkflowPolicyTests(unittest.TestCase):
                                      '      - name: Prepare verified loopback network probe tools\n        if: false\n'),
                         text.replace('      - name: Require executed nginx and rclone protocol probes\n',
                                      '      - name: Require executed nginx and rclone protocol probes\n        continue-on-error: true\n'),
-                        text.replace('  integration:\n', '  integration:\n    if: false\n'),
+                        text.replace(job_condition('integration'), '${{ false }}'),
                         text.replace('          - part: hosting\n', '          - part: renamed\n'),
                         text.replace('            !coverage/integration/**/integration.trx\n', '')):
             with self.subTest(changed=changed):
@@ -80,26 +81,20 @@ class WorkflowPolicyTests(unittest.TestCase):
                         text.replace('  source-checks:\n', '  source-checks:\n    if: false\n'),
                         text.replace('python3 scripts/ci/secret_scan.py --gitleaks', 'echo skipped --gitleaks'),
                         text.replace('run: python3 scripts/ci/change_scope.py', 'run: echo chd=false'),
-                        text.replace("matrix.drill == 'chd' && ", ''),
-                        text.replace("matrix.drill == 'packaged' && ", ''),
-                        text.replace('      drill: [packaged, chd]', '      drill: [packaged]'),
+                        text.replace("matrix.drill == 'chd'", "matrix.drill == 'other'"),
+                        text.replace("matrix.drill == 'packaged'", "matrix.drill == 'other'"),
+                        text.replace('drill: ${{ fromJSON(needs.source-checks.outputs.plan).drills }}', 'drill: [packaged]'),
                         text.replace('needs: [source-checks, production-compose]', 'needs: [source-checks]'),
                         text.replace('production-drill-images-${{ github.run_id }}', 'other-images', 1),
                         text.replace('bash scripts/ci/drill_images.sh load', 'echo skipped'),
                         text.replace('python3 scripts/ci/nuget_locks.py', 'echo locks'),
-                        text.replace('      console: ${{ steps.scope.outputs.console }}\n', ''),
-                        text.replace('      native: ${{ steps.scope.outputs.native }}', '      native: true'),
-                        text.replace('  console:\n', "  console:\n    if: ${{ needs.source-checks.outputs.console == 'true' }}\n"),
-                        text.replace('SELECTED: ${{ needs.source-checks.outputs.native }}',
-                                     'SELECTED: ${{ needs.source-checks.outputs.console }}'),
-                        text.replace('      - name: Verify console job selection\n',
-                                     '      - name: Verify console job selection\n        continue-on-error: true\n'),
-                        text.replace("        if: ${{ needs.source-checks.outputs.native == 'true' }}\n        run: scripts/native",
-                                     "        if: ${{ needs.source-checks.outputs.console == 'true' }}\n        run: scripts/native"),
-                        text.replace("        if: ${{ needs.source-checks.outputs.console == 'true' }}\n        run: python3 scripts/validation",
-                                     "        if: ${{ false }}\n        run: python3 scripts/validation"),
-                        text.replace("        if: ${{ needs.source-checks.outputs.console == 'true' }}\n        run: python3 scripts/ci/apt_install.py",
-                                     "        if: ${{ failure() }}\n        run: python3 scripts/ci/apt_install.py"),
+                        text.replace('plan: ${{ steps.scope.outputs.plan }}', 'plan: true'),
+                        text.replace(job_condition('console'), job_condition('native')),
+                        text.replace(job_condition('backend'), '${{ true }}'),
+                        text.replace('run: scripts/native/build.sh test-inputs',
+                                     'if: ${{ false }}\n        run: scripts/native/build.sh test-inputs'),
+                        text.replace('run: python3 scripts/ci/apt_install.py ripgrep',
+                                     'if: ${{ failure() }}\n        run: python3 scripts/ci/apt_install.py ripgrep'),
                         text.replace('--job source-checks --evidence-parent', '--job backend --evidence-parent')):
             with self.subTest(changed=changed):
                 self.assertNotEqual(text, changed)

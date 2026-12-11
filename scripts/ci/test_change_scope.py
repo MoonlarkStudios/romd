@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import re
@@ -5,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from change_scope import SCOPES, changed_paths, required_scopes
+from change_scope import ALWAYS_JOBS, SCOPES, changed_paths, plan, required_scopes, verify_gate
 
 BOTH = {'chd', 'packaged'}
 ALL = set(SCOPES)
@@ -20,6 +21,40 @@ class ChangeScopeTests(unittest.TestCase):
         for event in ('push', 'workflow_call', 'workflow_dispatch', 'schedule', ''):
             self.assertEqual(ALL, required_scopes(event, unrelated))
         self.assertEqual(ALL, required_scopes('pull_request', []))
+
+    def test_frontend_changes_select_only_required_jobs(self):
+        paths = ['web/packages/romd-consumer-app/src/features/Sound.tsx',
+                 'web/packages/romd-player-app/src/sound.test.ts',
+                 'web/packages/romd-player-protocol/src/index.ts', 'docs/architecture/browser-player.md']
+        selection = plan('pull_request', paths)
+        self.assertEqual(set(ALWAYS_JOBS), {job for job, selected in selection['jobs'].items() if selected})
+        self.assertEqual([], selection['drills'])
+        for path in ('web/packages/romd-admin-app/src/routes.tsx', 'web/pnpm-lock.yaml',
+                     'web/packages/romd-consumer-app/vite.config.ts', 'src/Romd.Consumer.Host/Program.cs',
+                     'web/schemas/consumer-v1.json', 'web/new-area/file.ts', 'web/../bad', 'unknown'):
+            self.assertTrue(plan('pull_request', paths + [path])['jobs']['backend'], path)
+        for event, changed in (('pull_request', []), ('push', paths), ('workflow_call', paths)):
+            selection = plan(event, changed)
+            self.assertTrue(all(selection['jobs'].values()))
+            self.assertEqual(['packaged', 'chd'], selection['drills'])
+
+    def test_required_gate_checks_every_planned_result(self):
+        selection = plan('pull_request', ['web/packages/romd-consumer-app/src/App.tsx'])
+        needs = {job: {'result': 'success' if selected else 'skipped'}
+                 for job, selected in selection['jobs'].items()}
+        needs['source-checks']['outputs'] = {'plan': json.dumps(selection)}
+        verify_gate(needs, 'pull_request')
+        for job, result in (('web', 'skipped'), ('web', 'failure'), ('backend', 'cancelled'),
+                            ('source-checks', 'failure'), ('backend', 'success')):
+            with self.assertRaises(ValueError):
+                verify_gate(needs | {job: needs[job] | {'result': result}}, 'pull_request')
+        for bad in ({}, {'jobs': {}, 'drills': []}, selection | {'drills': ['chd']}):
+            with self.assertRaises((ValueError, KeyError)):
+                verify_gate(needs | {'source-checks': {'outputs': {'plan': json.dumps(bad)}}}, 'pull_request')
+        with self.assertRaises(ValueError):
+            verify_gate(needs, 'push')
+        with self.assertRaises(ValueError):
+            verify_gate(needs | {'unplanned': {'result': 'success'}}, 'pull_request')
 
     def test_source_advisory_changes_skip_only_the_pr_rehearsal(self):
         paths = ['scripts/security/' + name for name in (

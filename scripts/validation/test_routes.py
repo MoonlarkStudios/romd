@@ -10,7 +10,7 @@ import unittest
 import yaml
 from unittest.mock import patch
 
-from routes import check_registry
+from routes import check_registry, job_condition
 from run import execute
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -126,7 +126,7 @@ class RouteTests(unittest.TestCase):
 
     def test_runtime_rehearsals_accept_only_their_exact_scope_condition(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        condition = "${{ matrix.drill == 'packaged' && needs.source-checks.outputs.packaged == 'true' }}"
+        condition = "${{ matrix.drill == 'packaged' }}"
         self.assertIn(condition, workflow)
         for check in ('deployment.packaged-rehearsal', 'deployment.upgrade-rehearsal'):
             self.assertFalse(any(check in e for e in self.errors(workflow=workflow)))
@@ -137,16 +137,11 @@ class RouteTests(unittest.TestCase):
     def test_console_and_native_checks_accept_only_their_exact_scope_condition(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
         for job, check in (('console', 'console.tests'), ('native', 'backend.libchdr')):
-            condition = "${{ needs.source-checks.outputs.%s == 'true' }}" % job
-            route = f'        if: {condition}\n        run: python3 scripts/validation/run.py --ci --job {job} '
-            self.assertIn(route, workflow)
+            condition = job_condition(job)
             self.assertFalse(any(e.startswith(check) for e in self.errors(workflow=workflow)))
-            other = 'native' if job == 'console' else 'console'
-            for replacement in ('${{ false }}', condition.replace(job, other), condition.replace('==', '!=')):
-                errors = self.errors(workflow=workflow.replace(route, route.replace(condition, replacement)))
+            for replacement in ('${{ false }}', job_condition('integration'), ''):
+                errors = self.errors(workflow=workflow.replace(condition, replacement))
                 self.assertTrue(any(f'{check}: required CI' in e for e in errors), replacement)
-            errors = self.errors(workflow=workflow.replace(f'  {job}:\n', f'  {job}:\n    if: {condition}\n'))
-            self.assertTrue(any(f'{check}: required CI' in e for e in errors))
 
     def test_inventory_short_circuit_and_skipped_workflows_do_not_count(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
@@ -155,7 +150,7 @@ class RouteTests(unittest.TestCase):
             errors = self.errors(workflow=workflow.replace(route, replacement))
             self.assertTrue(any('media.recipe-reports: required CI' in e for e in errors))
         for condition in ('if: false', 'continue-on-error: true'):
-            errors = self.errors(workflow=workflow.replace('  backend:\n', '  backend:\n    ' + condition + '\n'))
+            errors = self.errors(workflow=workflow.replace('if: ' + job_condition('backend'), condition))
             self.assertTrue(any('media.recipe-reports: required CI' in e for e in errors))
 
     def test_partitioned_checks_require_their_filter_route(self):
