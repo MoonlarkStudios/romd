@@ -15,7 +15,7 @@ request the advisory check blocks only on advisories the change adds; see
 
 The early `source-checks` job verifies workflow policy, the checksum-pinned
 Gitleaks installation and its positive/negative controls, new commit secrets,
-portable and both Linux NuGet graphs, registered C# style checks, and the
+and checked-in guidance. When the plan selects contracts it also verifies the portable and both Linux NuGet graphs, registered C# style checks, and the
 [consumer API compatibility gate](../decisions/consumer-api-stability.md#guardrails)
 with checksum-pinned `oasdiff`. Builds wait for this job. Each backend runner still restores its own portable locked
 assets before building. NuGet cache keys include the SDK, package/project inputs
@@ -31,8 +31,11 @@ confined to TypeScript, TSX and CSS source or tests in the consumer, admin,
 player, consumer UI and player protocol packages run early source checks
 (including agent and documentation lint), web validation and dependency advisories.
 Accompanying feature and architecture Markdown is allowed. The admin routes
-file has a .NET hosting contract test and selects backend validation. Other
-inputs, including unknown paths and build configuration, retain broader coverage.
+file has a .NET hosting contract test and selects backend validation. Changes to
+app entry HTML, public assets, TypeScript configuration or Vite configuration
+also run host publication checks and the production Compose smoke. Schema,
+generated client, dependency, host, CI and unknown inputs select the broader
+contract, backend and web checks.
 
 GitHub allocates runners only for selected jobs and drills. **CI gate** compares
 every job result with the plan. It requires success for selected jobs and a
@@ -201,8 +204,10 @@ the key in the same change that introduces it.
 
 ## Build web assets once
 
-The web job installs the frozen workspace, runs lint/tests/build/OpenAPI drift,
-then stages those fresh `dist` files into the two hosts. It builds the hosts
+The web job installs the frozen workspace and runs lint, tests and production
+builds. Changes that can affect the API regenerate the schemas and clients and
+check for drift. When the plan selects publication, CI stages the fresh
+`dist` files into the two hosts. It builds the hosts
 without invoking another frontend build. `scripts/ci/frontend_assets.py`
 rejects missing entry points and links, compares every staged file with the web
 output, and verifies matching SHA-256 integrity and publication settings in

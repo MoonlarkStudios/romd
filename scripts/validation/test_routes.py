@@ -169,7 +169,7 @@ class RouteTests(unittest.TestCase):
     def test_unlisted_ci_step_without_local_route_fails_parity(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
         self.assertEqual([], self.parity_errors(workflow))
-        anchor = '      - name: Run registered web checks\n'
+        anchor = '      - name: Lint the web workspace\n'
         added = workflow.replace(anchor, '      - name: New hosted-only gate\n'
                                  '        run: python3 scripts/new_gate.py\n' + anchor)
         self.assertTrue(any('web/New hosted-only gate: CI step has no local route' in e
@@ -179,9 +179,9 @@ class RouteTests(unittest.TestCase):
                       'python3 scripts/validation/run.py --job web',
                       'echo python3 scripts/validation/run.py --ci --job web'):
             with self.subTest(route=route):
-                unrouted = workflow.replace('python3 scripts/validation/run.py --ci --job web --evidence-parent coverage/web',
+                unrouted = workflow.replace('python3 scripts/validation/run.py --ci --id web.lint --evidence-parent coverage/web',
                                             route)
-                self.assertTrue(any('web/Run registered web checks: CI step has no local route' in e
+                self.assertTrue(any('web/Lint the web workspace: CI step has no local route' in e
                                     for e in self.parity_errors(unrouted)))
 
     def test_allowlisted_ci_steps_cannot_be_repurposed_or_go_stale(self):

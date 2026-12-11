@@ -211,7 +211,11 @@ def execution_route(command, check):
 
 # Required checks that a pull request may skip only under the exact condition
 # scripts/ci/change_scope.py computes; main and reusable runs always execute them.
+SOURCE_CONTRACTS = '${{ fromJSON(steps.scope.outputs.plan).contracts }}'
 SCOPED_ROUTES = {
+    **dict.fromkeys(('quality.dotnet-style', 'quality.dotnet-style-smoke', 'openapi.consumer-compatibility',
+                     'openapi.consumer-compatibility-smoke'), SOURCE_CONTRACTS),
+    'openapi.drift': '${{ fromJSON(needs.source-checks.outputs.plan).contracts }}',
     'deployment.packaged-rehearsal': "${{ matrix.drill == 'packaged' }}",
     'deployment.upgrade-rehearsal': "${{ matrix.drill == 'packaged' }}",
 }
