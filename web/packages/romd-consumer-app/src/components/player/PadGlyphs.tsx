@@ -70,70 +70,31 @@ export function DpadGlyph({ lit }: { lit: 'vertical' | 'horizontal' }) {
   );
 }
 
-/** The two shoulder buttons over the top edge of a controller, one lit. */
-export function ShoulderGlyph({ lit }: { lit: 'left' | 'right' }) {
+/** The outlined bumper with its shoulder letter. */
+export function ShoulderGlyph({ side }: { side: 'left' | 'right' }) {
   return (
     <svg
       className={classes.padGlyph}
-      width="30"
-      height="22"
-      viewBox="0 0 30 22"
+      width="36"
+      height="30"
+      viewBox="0 0 36 30"
       fill="currentColor"
       aria-hidden="true"
     >
       <path
-        d="M3 20v-5a4 4 0 0 1 4-4h16a4 4 0 0 1 4 4v5"
+        d="M2 20.5C3.1 12.1 9.2 7 18 7s14.9 5.1 16 13.5q.2 1.7-1.6 1.7H3.6q-1.8 0-1.6-1.7Z"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
+        strokeWidth="1.8"
       />
-      <rect
-        x="3"
-        y="2"
-        width="10"
-        height="6"
-        rx="3"
-        data-lit={lit === 'left' || undefined}
-      />
-      <rect
-        x="17"
-        y="2"
-        width="10"
-        height="6"
-        rx="3"
-        data-lit={lit === 'right' || undefined}
-      />
-    </svg>
-  );
-}
-
-/** Select: the small left one of the two buttons in the middle of a controller. */
-export function SelectGlyph() {
-  return (
-    <svg
-      className={classes.padGlyph}
-      width="30"
-      height="22"
-      viewBox="0 0 30 22"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <rect
-        x="3"
-        y="8"
-        width="10"
-        height="6"
-        rx="3"
-        data-lit=""
-      />
-      <rect
-        x="17"
-        y="8"
-        width="10"
-        height="6"
-        rx="3"
-      />
+      <text
+        x="18"
+        y="19"
+        textAnchor="middle"
+        fontSize="11"
+      >
+        {side === 'left' ? 'L' : 'R'}
+      </text>
     </svg>
   );
 }
