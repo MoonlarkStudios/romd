@@ -190,7 +190,7 @@ Sequence:
 
 ### Session controls and shell
 
-Five optional features extend protocol v2 without a version change. The
+Six optional features extend protocol v2 without a version change. The
 player lists them in `hello.features`, the parent opts in before `load`, and
 the player sends the matching messages only after that opt-in. A peer that
 lacks a feature keeps the behavior it had before.
@@ -205,6 +205,13 @@ lacks a feature keeps the behavior it had before.
   `quick-load-requested`, `activity` and `controls-closed`.
   EmulatorJS frames advertise it at the pinned version only, and the player
   installs it only when session controls are available.
+- **`session-bindings`** lets the consumer display **Controls** beside the
+  other pause menu panes. After `enable-bindings` and successful shell setup,
+  the frame sends `bindings` with the four players' actions, keyboard and
+  controller mappings, browser controller slots and optional touch switch.
+  It updates the report when controllers change or the consumer sends a
+  `binding` change. Device identifiers and settings storage stay in the frame.
+  Without a report the consumer opens the native panel via `open-controls`.
 - **`session-sound`**: the parent sends `enable-sound`. At game start the
   player sends `sound { volume, muted }` once, with the level (0 to 1) and mute
   EmulatorJS remembered, and that report is what tells the parent sound is
@@ -308,7 +315,8 @@ fullscreen and cursor hiding, and EmulatorJS only emulates:
   reports with `mapping: "standard"`; any other pad passes straight through,
   because its button numbers don't identify Select, the shoulders or Home.
 - `mode` says who owns input. In `play` the game does. In `menu` the frame
-  releases every held button and sends the game nothing. In `panel` the
+  releases every held button and sends the game nothing. The integrated
+  **Controls** pane stays in `menu`. In the fallback mode `panel` the
   EmulatorJS Controls panel receives everything, so a mapping can capture any
   button, and Esc is left to an open key capture.
 - The consumer puts the stage (the frame plus its own chrome) in fullscreen and,
@@ -321,6 +329,14 @@ fullscreen and cursor hiding, and EmulatorJS only emulates:
   D-pad taking priority on its axis. Inputs held when the menu opens are
   ignored until released. Gamepad presses are not user activation, so a
   fullscreen request chosen with a controller is refused and the menu says so.
+- In **Controls**, the shoulders or Page Up and Page Down switch players.
+  Holding Up or Down scrolls through actions. Select an action to capture
+  a fresh key, button or stick direction, then confirm the preview to apply
+  it. Only the assigned controller can supply the new input. Escape or a tap
+  of the right face button cancels. Holding that button for 650 ms lets
+  the player bind it. Back returns to the previous row before leaving the
+  pane. Clearing a row, clearing all players and restoring defaults require
+  confirmation.
 - Pointer movement in the frame arrives as throttled `activity` events. After
   2.5 seconds without activity the consumer hides its top bar and asks the frame
   to hide the cursor.
@@ -506,6 +522,12 @@ outbound requests from the player origin.
   listeners and the toolbar, context-menu and key-capture selectors. A pin
   change needs the adapter requalified; until then the player reports
   `shell-unavailable` and the EmulatorJS toolbar returns.
+- **Pinned bindings adapter** (`romd-player-app/src/bindings.ts`) reads the
+  core-specific `.ejs_control_bar` rows, `.ejs_gamepad_dropdown` assignments and
+  optional `#ejs_vp` switch. EmulatorJS 4.2.3 owns `controls`, `defaultControllers`,
+  `keyMap`, gamepad labels, `setupKeys`, `checkGamepadInputs` and `saveSettings`.
+  Requalify those interfaces and verify a remap survives reopening a game
+  when changing the pin.
 - **Pinned saves adapter**: save states, thumbnails and game-save import
   depend on the 4.2.3 `gameManager` (`getState`, `loadState`, `screenshot`,
   `getSaveFile`, `getSaveFilePath`, `loadSaveFiles`, `restart` and `FS`). A

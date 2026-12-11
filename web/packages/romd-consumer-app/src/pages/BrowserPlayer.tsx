@@ -12,6 +12,7 @@ import {
 } from '@mantine/core';
 import romdLogo from '@romd/foundation/brand/romd-lockup-horizontal-dark.svg';
 import {
+  type PlayerBindingsMessage,
   type PlayerEventName,
   type PlayerTransportMessage,
   SHIPWEB_PLAYER_PATH,
@@ -208,6 +209,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const timelineCancelled = useRef(false);
   const [menuFocus, setMenuFocus] = useState<PlayerMenuItem>('resume');
   const [topBarHeld, setTopBarHeld] = useState(false);
+  const [bindings, setBindings] = useState<PlayerBindingsMessage | null>(null);
   const [sound, setSound] = useState<PlayerSound | null>(null);
   const [saves, setSaves] = useState<PlayerSaves | null>(null);
   const [stageNotice, setStageNotice] = useState<{
@@ -536,6 +538,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       playActivity.interrupt();
       setControlsAvailable(false);
       setShellAvailable(false);
+      setBindings(null);
       setSound(null);
       setTransport(null);
       setMoments([]);
@@ -768,6 +771,10 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
             states: event.states,
             gameSave: event.gameSave,
           });
+          return;
+        }
+        if (event.type === 'bindings') {
+          setBindings(event);
           return;
         }
         if (event.type === 'sound') {
@@ -1493,6 +1500,8 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                     })
                   }
                   onResume={resumeGame}
+                  bindings={bindings}
+                  onBindingChange={(change) => playerBridgeRef.current?.changeBinding(change)}
                   onControls={openControls}
                   onQuit={() => {
                     setMenuFocus('quit');

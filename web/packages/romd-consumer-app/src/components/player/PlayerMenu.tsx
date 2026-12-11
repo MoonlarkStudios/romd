@@ -1,4 +1,10 @@
-import type { PlayerSaveSlot, PlayerSavesMessage, RewindMode } from '@romd/player-protocol';
+import type {
+  BindingChange,
+  PlayerBindingsMessage,
+  PlayerSaveSlot,
+  PlayerSavesMessage,
+  RewindMode,
+} from '@romd/player-protocol';
 import {
   IconArrowLeft,
   IconChevronRight,
@@ -25,9 +31,11 @@ import {
   useState,
 } from 'react';
 import type { PlayerSavesRequest, PlayerSavesResult } from '../../services/playerBridge';
-import { DpadGlyph, FaceButtonGlyph } from './PadGlyphs';
+import { DpadGlyph, FaceButtonGlyph, ShoulderGlyph } from './PadGlyphs';
+import { PlayerControls } from './PlayerControls';
 import classes from './PlayerShell.module.css';
-import { selectMenuFocus, stepMenuFocus, useMenuGamepad } from './useMenuGamepad';
+import { useBindingEditor } from './useBindingEditor';
+import { menuControls, selectMenuFocus, stepMenuFocus, useMenuGamepad } from './useMenuGamepad';
 import type { StageFullscreen } from './useStageFullscreen';
 
 export type PlayerMenuItem =
@@ -124,6 +132,9 @@ interface PlayerMenuProps {
   rewindMode?: RewindMode;
   onRewindChange?: (mode: RewindMode) => void;
   onResume: () => void;
+  bindings?: PlayerBindingsMessage | null;
+  onBindingChange?: (change: BindingChange) => void;
+  /** The original panel is still available on older frames. */
   onControls: () => void;
   onQuit: () => void;
 }
@@ -159,7 +170,10 @@ function SlotThumbnail({ image }: { image?: Blob }) {
 
 // Back stays reachable but the first setting is the starting point.
 function focusPane(pane: HTMLElement | null) {
-  pane?.querySelector<HTMLElement>('button:not([data-back]), input')?.focus();
+  (
+    pane?.querySelector<HTMLElement>('[data-actions="players"] [aria-pressed="true"]') ??
+    pane?.querySelector<HTMLElement>('button:not([data-back]), input')
+  )?.focus();
 }
 
 /** ROMD's pause menu, drawn over the game inside the stage so it shows in
@@ -181,6 +195,8 @@ export function PlayerMenu({
   rewindMode,
   onRewindChange,
   onResume,
+  bindings,
+  onBindingChange,
   onControls,
   onQuit,
 }: PlayerMenuProps) {
@@ -189,7 +205,11 @@ export function PlayerMenu({
   const volumeRef = useRef<HTMLInputElement | null>(null);
   const listFocusRef = useRef<PlayerMenuItem>(initialItem);
   const volumeId = useId();
-  const [pane, setPane] = useState<'audio' | 'saves' | 'settings' | null>(null);
+  type Pane = 'audio' | 'saves' | 'settings' | 'controls';
+  const [pane, setPane] = useState<Pane | null>(null);
+  const [player, setPlayer] = useState(0);
+  const editor = useBindingEditor(bindings?.players[player].slot ?? null);
+  const integrated = !!bindings && !!onBindingChange;
   // The row whose actions are showing: a filled slot's Load, Overwrite and
   // Delete, or the question before the game save is replaced.
   const [openActions, setOpenActions] = useState<PlayerSaveSlot | 'insert' | 'restore' | null>(
@@ -212,14 +232,17 @@ export function PlayerMenu({
   const [fullscreenRefused, setFullscreenRefused] = useState(false);
   const recording = rewindMode && onRewindChange ? rewindMode : null;
   const openPane =
-    pane === 'audio' && sound
-      ? 'audio'
-      : pane === 'saves' && saves
-        ? 'saves'
-        : pane === 'settings' && recording
-          ? 'settings'
-          : null;
-  const showPane = (id: 'audio' | 'saves' | 'settings') => {
+    pane === 'controls' && integrated
+      ? 'controls'
+      : pane === 'audio' && sound
+        ? 'audio'
+        : pane === 'saves' && saves
+          ? 'saves'
+          : pane === 'settings' && recording
+            ? 'settings'
+            : null;
+  const showPane = (id: Pane) => {
+    editor.cancel();
     listFocusRef.current = id;
     setPane(id);
     // Already open: selecting it again still moves into the pane.
@@ -267,7 +290,8 @@ export function PlayerMenu({
       id: 'controls',
       label: 'Controls',
       Icon: IconDeviceGamepad2,
-      onSelect: onControls,
+      onSelect: integrated ? () => showPane('controls') : onControls,
+      opensPane: integrated,
     },
     ...(sound
       ? [
@@ -410,7 +434,8 @@ export function PlayerMenu({
     paneRef.current?.contains(document.activeElement) ? paneRef.current : listRef.current;
   const onVolume = () => document.activeElement === volumeRef.current;
   const back = () => {
-    if (openActions) setOpenActions(null);
+    if (editor.edit) editor.cancel();
+    else if (openActions) setOpenActions(null);
     else if (openPane) closePane();
     else onResume();
   };
@@ -419,11 +444,26 @@ export function PlayerMenu({
   const stepVertical = (step: 1 | -1) => {
     const group = focusGroup();
     const actions = document.activeElement?.closest('[data-actions]');
+    if (openPane === 'controls' && group === paneRef.current) {
+      // Both directions land on the action name, never its Clear button.
+      const stops = menuControls(group).filter((control) => {
+        const row = control.closest('[data-actions]');
+        if (!row) return true;
+        return (
+          control === (row.querySelector('[aria-pressed="true"]') ?? row.querySelector('button'))
+        );
+      });
+      const current = actions
+        ? stops.findIndex((control) => actions.contains(control))
+        : stops.indexOf(document.activeElement as HTMLElement);
+      stops[(current + step + stops.length) % stops.length]?.focus();
+      return;
+    }
     if (!group || !actions) {
       stepMenuFocus(group, step);
       return;
     }
-    const all = Array.from(group.querySelectorAll<HTMLElement>('button, input'));
+    const all = menuControls(group);
     const inside = all.filter((element) => actions.contains(element));
     const edge = all.indexOf(inside[step === 1 ? inside.length - 1 : 0]);
     all[(edge + step + all.length) % all.length]?.focus();
@@ -436,11 +476,17 @@ export function PlayerMenu({
     const actions = focused?.closest('[data-actions]');
     if (actions) {
       const buttons = Array.from(actions.querySelectorAll<HTMLElement>('button'));
-      buttons[buttons.indexOf(focused as HTMLElement) + (direction === 'right' ? 1 : -1)]?.focus();
+      const target =
+        buttons[buttons.indexOf(focused as HTMLElement) + (direction === 'right' ? 1 : -1)];
+      if (target) {
+        target.focus();
+        if (actions.getAttribute('data-actions') === 'players') target.click();
+      } else if (direction === 'left' && openPane === 'controls') back();
       return true;
     }
     if (direction === 'left' && focusGroup() === paneRef.current) {
-      closePane();
+      if (editor.edit) editor.cancel();
+      else closePane();
       return true;
     }
     if (
@@ -454,22 +500,54 @@ export function PlayerMenu({
     return false;
   };
 
-  useMenuGamepad(true, (input) => {
-    setUsingPad(true);
-    if (input === 'up') stepVertical(-1);
-    if (input === 'down') stepVertical(1);
-    if (input === 'select') selectMenuFocus(focusGroup());
-    if (input === 'left' || input === 'right') {
-      if (onVolume() && sound)
-        setVolume(sound.volume + (input === 'right' ? VOLUME_STEP : -VOLUME_STEP));
-      else stepAcross(input);
-    }
-    if (input === 'back') back();
-    if (input === 'start') onResume();
-  });
+  const switchPlayer = (step: number) => {
+    const tabs = paneRef.current?.querySelectorAll<HTMLButtonElement>(
+      '[data-actions="players"] button',
+    );
+    if (!tabs?.length) return;
+    const next = (player + step + tabs.length) % tabs.length;
+    setPlayer(next);
+    tabs[next].focus();
+  };
+  useMenuGamepad(
+    !editor.listening,
+    (input) => {
+      setUsingPad(true);
+      if (input === 'up') stepVertical(-1);
+      if (input === 'down') stepVertical(1);
+      if (input === 'select') selectMenuFocus(focusGroup());
+      if (input === 'left' || input === 'right') {
+        if (onVolume() && sound)
+          setVolume(sound.volume + (input === 'right' ? VOLUME_STEP : -VOLUME_STEP));
+        else stepAcross(input);
+      }
+      if (input === 'back') back();
+      if (input === 'start' && !editor.edit) onResume();
+      if (openPane === 'controls' && !editor.edit && (input === 'earlier' || input === 'later'))
+        switchPlayer(input === 'earlier' ? -1 : 1);
+    },
+    openPane === 'controls' && !editor.edit ? 'vertical' : undefined,
+  );
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     setUsingPad(false);
+    if (editor.listening) {
+      editor.captureKey(event);
+      return;
+    }
+    if ((editor.edit || event.key === 'Escape') && event.repeat) {
+      event.preventDefault();
+      return;
+    }
+    if (
+      openPane === 'controls' &&
+      !editor.edit &&
+      (event.key === 'PageUp' || event.key === 'PageDown')
+    ) {
+      event.preventDefault();
+      switchPlayer(event.key === 'PageUp' ? -1 : 1);
+      return;
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       back();
@@ -488,9 +566,11 @@ export function PlayerMenu({
     if (step === 0) return;
     // Tab moves like the arrows, which also keeps focus inside the menu.
     event.preventDefault();
-    stepVertical(step);
+    if (event.key === 'Tab' && openPane === 'controls') stepMenuFocus(focusGroup(), step);
+    else stepVertical(step);
   };
 
+  const horizontalActions = editor.edit && editor.edit.action !== 'assign';
   const keyHint = (label: string) => <kbd className={classes.key}>{label}</kbd>;
   // While muted the bar keeps the level an unmute will restore, drawn dim.
   const volumePercent = Math.round((sound?.volume ?? 0) * 100);
@@ -501,8 +581,8 @@ export function PlayerMenu({
         type="button"
         data-back=""
         className={classes.paneBack}
-        aria-label="Back to pause menu"
-        onClick={closePane}
+        aria-label={editor.edit ? 'Back to Controls' : 'Back to pause menu'}
+        onClick={editor.edit ? editor.cancel : closePane}
       >
         <IconArrowLeft
           size={22}
@@ -524,6 +604,7 @@ export function PlayerMenu({
     >
       <div
         ref={listRef}
+        inert={!!editor.edit}
         className={classes.menuPanel}
       >
         <div className={classes.menuIdentity}>
@@ -592,26 +673,65 @@ export function PlayerMenu({
         data-input={usingPad ? 'pad' : 'keys'}
         aria-hidden="true"
       >
-        <span>
-          {usingPad ? <DpadGlyph lit="vertical" /> : keyHint('↑↓')}
-          Move
-        </span>
-        {onVolumeBar ? (
-          <span>
-            {usingPad ? <DpadGlyph lit="horizontal" /> : keyHint('←→')}
-            Adjust
-          </span>
+        {editor.listening ? (
+          <span>{usingPad ? <FaceButtonGlyph lit="right" /> : keyHint('Esc')} Cancel</span>
         ) : (
-          <span>
-            {usingPad ? <FaceButtonGlyph lit="bottom" /> : keyHint('Enter')}
-            Select
-          </span>
+          <>
+            <span>
+              {usingPad ? (
+                <DpadGlyph lit={horizontalActions ? 'horizontal' : 'vertical'} />
+              ) : (
+                keyHint(horizontalActions ? '←→' : '↑↓')
+              )}
+              Move
+            </span>
+            {onVolumeBar ? (
+              <span>
+                {usingPad ? <DpadGlyph lit="horizontal" /> : keyHint('←→')}
+                Adjust
+              </span>
+            ) : (
+              <span>
+                {usingPad ? <FaceButtonGlyph lit="bottom" /> : keyHint('Enter')}
+                Select
+              </span>
+            )}
+            <span>
+              {usingPad ? <FaceButtonGlyph lit="right" /> : keyHint('Esc')}
+              {openPane ? 'Back' : 'Resume'}
+            </span>
+            {openPane === 'controls' && !editor.edit && (
+              <span>
+                {usingPad ? (
+                  <>
+                    <ShoulderGlyph side="left" />
+                    <ShoulderGlyph side="right" />
+                  </>
+                ) : (
+                  keyHint('PgUp / PgDn')
+                )}
+                Player
+              </span>
+            )}
+          </>
         )}
-        <span>
-          {usingPad ? <FaceButtonGlyph lit="right" /> : keyHint('Esc')}
-          {openPane ? 'Back' : 'Resume'}
-        </span>
       </div>
+      {openPane === 'controls' && bindings && onBindingChange && (
+        <section
+          ref={paneRef}
+          className={classes.menuPane}
+          aria-label="Controls"
+        >
+          {paneHeading('Controls')}
+          <PlayerControls
+            bindings={bindings}
+            player={player}
+            onPlayer={setPlayer}
+            editor={editor}
+            onChange={onBindingChange}
+          />
+        </section>
+      )}
       {openPane === 'audio' && sound && (
         <section
           ref={paneRef}

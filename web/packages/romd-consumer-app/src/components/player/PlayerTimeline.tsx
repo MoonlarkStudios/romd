@@ -106,7 +106,7 @@ export function PlayerTimeline({
       if (input === 'select' || input === 'start') finish(true);
       if (input === 'back') finish(false);
     },
-    true,
+    'horizontal',
   );
 
   /** The moment whose frame lies under the pointer: each one runs from when

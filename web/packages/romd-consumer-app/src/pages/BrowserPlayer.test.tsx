@@ -29,6 +29,7 @@ const bridgeHarness = vi.hoisted(() => ({
   control: vi.fn(),
   setShell: vi.fn(),
   setSound: vi.fn(),
+  changeBinding: vi.fn(),
   transport: vi.fn(),
   requestSaves:
     vi.fn<
@@ -137,6 +138,7 @@ describe('BrowserPlayer', () => {
       control: bridgeHarness.control,
       setShell: bridgeHarness.setShell,
       setSound: bridgeHarness.setSound,
+      changeBinding: bridgeHarness.changeBinding,
       transport: bridgeHarness.transport,
       requestSaves: bridgeHarness.requestSaves,
     });
@@ -1269,6 +1271,150 @@ describe('BrowserPlayer', () => {
             name: 'Paused',
           }),
         ).not.toBeInTheDocument();
+        expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
+      } finally {
+        Reflect.deleteProperty(navigator, 'getGamepads');
+      }
+    });
+
+    it('keeps controller remapping inside the paused shell, with confirmation and layered Back', async () => {
+      const { frames, tap } = connectPad();
+      try {
+        const { emit, frame } = await startShellSession();
+        act(() =>
+          bridgeHarness.create.mock.calls[0][3]({
+            type: 'bindings',
+            pads: [
+              0,
+            ],
+            touch: null,
+            players: Array.from(
+              {
+                length: 4,
+              },
+              (_, player) => ({
+                slot: player === 0 ? 0 : null,
+                rows: [
+                  {
+                    id: 8,
+                    name: 'A',
+                    key: 'z',
+                    pad: {
+                      kind: 'button',
+                      index: 0,
+                    },
+                  },
+                  {
+                    id: 0,
+                    name: 'B',
+                    key: 'x',
+                    pad: {
+                      kind: 'button',
+                      index: 1,
+                    },
+                  },
+                ],
+              }),
+            ),
+          }),
+        );
+        emit('menu-requested');
+        await frames();
+        await tap(13);
+        expect(menuItem('Controls')).toHaveFocus();
+        await tap(0);
+        const pane = within(
+          screen.getByRole('region', {
+            name: 'Controls',
+          }),
+        );
+        expect(menuItem('Controls')).toHaveAttribute('aria-expanded', 'true');
+        expect(bridgeHarness.control).not.toHaveBeenCalledWith('open-controls');
+        expect(bridgeHarness.setShell).toHaveBeenLastCalledWith('menu', false);
+        await tap(5);
+        expect(
+          pane.getByRole('button', {
+            name: 'Player 2',
+          }),
+        ).toHaveFocus();
+        await tap(4);
+        await tap(13);
+        await tap(0);
+        expect(
+          pane.getByRole('button', {
+            name: /Controller 1 Current/,
+          }),
+        ).toHaveFocus();
+        await tap(1);
+        await tap(13);
+        await tap(13);
+        await tap(12);
+        const first = pane.getByRole('button', {
+          name: /^A Bottom/,
+        });
+        expect(first).toHaveFocus();
+        await tap(0);
+        expect(
+          pane.getByRole('button', {
+            name: 'Cancel',
+          }),
+        ).toHaveFocus();
+        await tap(1);
+        expect(first).toHaveFocus();
+        await tap(0);
+        await tap(3);
+        expect(
+          pane.getByRole('button', {
+            name: 'Apply',
+          }),
+        ).toHaveFocus();
+        expect(bridgeHarness.changeBinding).not.toHaveBeenCalled();
+        await tap(0);
+        expect(bridgeHarness.changeBinding).toHaveBeenCalledExactlyOnceWith({
+          action: 'map',
+          player: 0,
+          id: 8,
+          input: {
+            kind: 'button',
+            index: 3,
+          },
+        });
+        expect(first).toHaveFocus();
+        fireEvent.click(first);
+        fireEvent.keyDown(document.activeElement ?? document.body, {
+          key: 'k',
+          keyCode: 75,
+        });
+        fireEvent.click(
+          pane.getByRole('button', {
+            name: 'Apply',
+          }),
+        );
+        expect(bridgeHarness.changeBinding).toHaveBeenLastCalledWith({
+          action: 'map',
+          player: 0,
+          id: 8,
+          input: {
+            kind: 'key',
+            code: 75,
+          },
+        });
+        fireEvent.click(
+          pane.getByRole('button', {
+            name: 'Restore defaults',
+          }),
+        );
+        expect(
+          pane.getByRole('button', {
+            name: 'Cancel',
+          }),
+        ).toHaveFocus();
+        await tap(1);
+        expect(bridgeHarness.changeBinding).toHaveBeenCalledTimes(2);
+        await tap(1);
+        expect(menuItem('Controls')).toHaveFocus();
+        await tap(1);
+        expect(frame).toHaveFocus();
         expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
       } finally {
         Reflect.deleteProperty(navigator, 'getGamepads');

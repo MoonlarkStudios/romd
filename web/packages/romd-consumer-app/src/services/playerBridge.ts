@@ -1,7 +1,9 @@
 import { getConsumerPlaybackConfig } from '@romd/consumer-api-client';
 import {
+  type BindingChange,
   PLAYER_PROTOCOL_LIMITS,
   PLAYER_PROTOCOL_VERSION,
+  type PlayerBindingsMessage,
   type PlayerControlAction,
   type PlayerEventMessage,
   type PlayerHelloMessage,
@@ -70,6 +72,7 @@ export interface PlayerBridge {
   /** Tells the player who owns input and whether to hide its cursor. A no-op
    * until the player reports `shell-ready`. */
   setShell: (mode: PlayerShellMode, cursorHidden: boolean) => void;
+  changeBinding: (change: BindingChange) => void;
   /** Sets the game's volume (0 to 1) and mute. A no-op until the player has
    * reported its sound. */
   setSound: (volume: number, muted: boolean) => void;
@@ -183,6 +186,7 @@ export function createPlayerBridge(
   onEvent: (
     event:
       | PlayerEventMessage
+      | PlayerBindingsMessage
       | PlayerSoundMessage
       | PlayerSavesMessage
       | PlayerTimelineMessage
@@ -205,6 +209,8 @@ export function createPlayerBridge(
   let controlsNegotiated = false;
   let shellReady = false;
   let shellNegotiated = false;
+  let bindingsNegotiated = false;
+  let bindingsReady = false;
   let soundReady = false;
   let soundNegotiated = false;
   let savesReady = false;
@@ -308,6 +314,12 @@ export function createPlayerBridge(
         port?.postMessage({
           type: 'enable-shell',
         });
+      bindingsNegotiated =
+        shellNegotiated && message.features?.includes('session-bindings') === true;
+      if (bindingsNegotiated)
+        port?.postMessage({
+          type: 'enable-bindings',
+        });
       // Volume lives in ROMD's menu, so it is only useful with the shell.
       soundNegotiated = shellNegotiated && message.features?.includes('session-sound') === true;
       if (soundNegotiated)
@@ -363,6 +375,13 @@ export function createPlayerBridge(
 
     if (message.type === 'transport' || message.type === 'timeline') {
       if (transportNegotiated && shellReady && !exited) onEvent(message);
+      return;
+    }
+    if (message.type === 'bindings') {
+      if (bindingsNegotiated && shellReady && !exited) {
+        bindingsReady = true;
+        onEvent(message);
+      }
       return;
     }
     if (message.type === 'sound') {
@@ -579,6 +598,13 @@ export function createPlayerBridge(
     control,
     setShell,
     setSound,
+    changeBinding(change) {
+      if (bindingsReady && shellReady && !disposed && !exited)
+        port?.postMessage({
+          type: 'binding',
+          change,
+        });
+    },
     requestSaves,
     transport(command) {
       if (!transportNegotiated || !shellReady || exited || disposed) return;

@@ -509,3 +509,120 @@ button.setting { cursor: pointer; }
     scroll-padding-block: 6px;
   }
 }
+
+/* Keep the selected player and column labels in view as bindings scroll. */
+.menuPane > .bindingList {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 1;
+  gap: var(--mantine-spacing-xs);
+  max-width: 520px;
+  min-height: 0;
+}
+.menuPane > .bindingList[hidden] { display: none; }
+.players {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.players .slotAction {
+  padding: 0 2px;
+  color: var(--romd-text-muted);
+  border-color: transparent;
+}
+.players [aria-pressed='true'] {
+  background: var(--romd-accent-soft);
+  color: var(--romd-accent);
+}
+.players .slotAction:focus {
+  background: var(--romd-focus-gradient);
+  color: var(--romd-on-accent);
+  box-shadow: var(--romd-focus-ring);
+}
+.device, .noPad {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: 44px;
+  gap: var(--mantine-spacing-xs);
+  padding: 4px var(--mantine-spacing-sm);
+  font-size: var(--romd-body-size);
+}
+.device > :last-child { margin-left: auto; }
+.noPad { color: var(--romd-text-muted); }
+.noPad svg { flex: none; }
+.bindingLine, .padShort { display: none; }
+.bindingHead {
+  --clear-width: 44px;
+  max-width: 520px;
+}
+.bindingLine {
+  display: flex;
+  align-items: center;
+}
+.bindingGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 0.85fr);
+  align-items: center;
+  gap: 4px;
+  padding: 6px var(--mantine-spacing-sm);
+  min-height: 48px;
+  font-size: var(--romd-body-size);
+  overflow-wrap: anywhere;
+}
+.bindingGrid > span:not(:first-child), .preview, .preview strong, .bindingList .slotAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 5px;
+}
+.padShort { display: none; }
+.bindingHead {
+  margin-right: var(--clear-width);
+  min-height: 24px;
+  padding-block: 0;
+  color: var(--romd-text-muted);
+  font-size: var(--romd-metadata-size);
+}
+.padLabel { color: var(--romd-text-muted); font-weight: 500; }
+.bindingGrid:focus .padLabel, .padLabel [data-lit], .preview [data-lit] { color: var(--romd-accent); }
+.unmap {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--clear-width);
+  height: 44px;
+  background: transparent;
+  color: var(--romd-text-muted);
+  border-radius: var(--mantine-radius-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.unmap:focus, .unmap:hover { outline: none; border-color: var(--romd-warning); color: var(--romd-warning); }
+.bindingEditor h3 { margin: 0; }
+.bindingEditor > :first-child, .preview strong { color: var(--romd-accent); }
+.bindingEditor .settingNote svg { vertical-align: middle; }
+.preview {
+  display: flex;
+  gap: var(--mantine-spacing-xs);
+  margin: var(--mantine-spacing-sm) 0;
+  padding: var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-md);
+  background: var(--romd-surface-raised);
+  flex-wrap: wrap;
+}
+.preview > svg { flex: none; }
+.bindingEditor .slotAction:focus { background: var(--romd-focus-gradient); color: var(--romd-on-accent); }
+@media (max-width: 30em), (min-width: 45em) and (max-width: 56em) {
+  .bindingHead svg, .controllerLabel { display: none; }
+  .padShort { display: inline; }
+  .players .slotAction, .bindingGrid { font-size: var(--romd-metadata-size); }
+  .bindingGrid { padding-inline: 6px; }
+  .padLabel { flex-wrap: wrap; }
+  .bindingGrid .key { padding: 2px; }
+}
+@media (max-height: 32em) {
+  .menuPane > .bindingList { gap: 4px; min-height: 224px; }
+  .menu[data-pane='controls'] .paneHeader { padding-bottom: 0; }
+}

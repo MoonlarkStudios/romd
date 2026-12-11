@@ -1061,3 +1061,161 @@ describe('timeline messages', () => {
       ).toBeNull();
   });
 });
+
+describe('negotiated controller bindings', () => {
+  const axis = {
+    kind: 'axis',
+    index: 1,
+    direction: -1,
+  };
+  const row = {
+    id: 8,
+    name: 'A',
+    key: 'z',
+    pad: axis,
+  };
+  const report = {
+    type: 'bindings',
+    touch: null,
+    pads: [
+      3,
+    ],
+    players: Array.from(
+      {
+        length: 4,
+      },
+      (_, index) => ({
+        slot: index === 0 ? 3 : null,
+        rows: [
+          row,
+        ],
+      }),
+    ),
+  };
+  it('round-trips sparse slots, button and axis changes while rejecting invalid input', () => {
+    expect(parsePlayerToParentMessage(report)).toEqual(report);
+    expect(
+      parsePlayerToParentMessage({
+        ...report,
+        pads: [
+          0,
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      parsePlayerToParentMessage({
+        ...report,
+        players: report.players.slice(1),
+      }),
+    ).toBeNull();
+    const map = {
+      action: 'map',
+      player: 0,
+      id: 8,
+      input: axis,
+    };
+    for (const change of [
+      map,
+      {
+        ...map,
+        input: {
+          kind: 'button',
+          index: 0,
+        },
+      },
+      {
+        ...map,
+        input: null,
+      },
+      {
+        action: 'assign',
+        player: 1,
+        slot: 3,
+      },
+      {
+        action: 'touch',
+      },
+      {
+        action: 'reset',
+      },
+      {
+        action: 'clear',
+      },
+    ]) {
+      const message = {
+        type: 'binding',
+        change,
+      };
+      expect(parseParentToPlayerMessage(message)).toEqual(message);
+    }
+    for (const change of [
+      {
+        ...map,
+        id: 30,
+      },
+      {
+        ...map,
+        player: 4,
+      },
+      {
+        ...map,
+        input: {
+          ...axis,
+          direction: 0,
+        },
+      },
+      {
+        ...map,
+        input: {
+          kind: 'key',
+          code: 27,
+        },
+      },
+      {
+        action: 'assign',
+        player: 0,
+        slot: -1,
+      },
+    ]) {
+      expect(
+        parseParentToPlayerMessage({
+          type: 'binding',
+          change,
+        }),
+      ).toBeNull();
+    }
+  });
+  it('rejects repeated action IDs, oversized labels and malformed pad inputs', () => {
+    for (const rows of [
+      [
+        row,
+        row,
+      ],
+      [
+        {
+          ...row,
+          name: 'x'.repeat(81),
+        },
+      ],
+      [
+        {
+          ...row,
+          pad: {
+            kind: 'button',
+            index: -1,
+          },
+        },
+      ],
+    ]) {
+      expect(
+        parsePlayerToParentMessage({
+          ...report,
+          players: report.players.map((player) => ({
+            ...player,
+            rows,
+          })),
+        }),
+      ).toBeNull();
+    }
+  });
+});

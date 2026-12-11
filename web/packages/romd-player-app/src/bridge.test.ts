@@ -143,6 +143,7 @@ describe('PlayerBridge', () => {
         features: [
           'session-controls',
           'session-shell',
+          'session-bindings',
           'session-sound',
           'session-saves',
           'session-transport',

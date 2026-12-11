@@ -269,7 +269,67 @@ export type TransportCommand =
       held: boolean;
     };
 
+export type PadBinding =
+  | {
+      kind: 'button';
+      index: number;
+    }
+  | {
+      kind: 'axis';
+      index: number;
+      direction: 1 | -1;
+    };
+
+export type BindingInput =
+  | PadBinding
+  | {
+      kind: 'key';
+      code: number;
+    };
+
+export interface BindingRow {
+  id: number;
+  name: string;
+  key: string;
+  pad: PadBinding | null;
+}
+
+export interface PlayerBindingsMessage {
+  type: 'bindings';
+  issue?: 'storage' | 'key';
+  /** Browser slots only. Device identifiers stay in the frame. */
+  pads: number[];
+  players: {
+    slot: number | null;
+    rows: BindingRow[];
+  }[];
+  touch: boolean | null;
+}
+
+export type BindingChange =
+  | {
+      action: 'map';
+      player: number;
+      id: number;
+      input: BindingInput | null;
+    }
+  | {
+      action: 'assign';
+      player: number;
+      slot: number | null;
+    }
+  | {
+      action: 'touch' | 'reset' | 'clear';
+    };
+
 export type ParentToPlayerMessage =
+  | {
+      type: 'enable-bindings';
+    }
+  | {
+      type: 'binding';
+      change: BindingChange;
+    }
   | TransportCommand
   | {
       type: 'enable-transport';
@@ -322,6 +382,7 @@ export interface PlayerErrorEventMessage {
 
 export type PlayerEventMessage = PlayerLifecycleEventMessage | PlayerErrorEventMessage;
 export type PlayerToParentMessage =
+  | PlayerBindingsMessage
   | PlayerTransportMessage
   | PlayerTimelineMessage
   | PlayerHelloMessage
@@ -375,6 +436,19 @@ export function parseParentToPlayerMessage(value: unknown): ParentToPlayerMessag
           held: value.held,
         }
       : null;
+  if (value.type === 'enable-bindings')
+    return {
+      type: value.type,
+    };
+  if (value.type === 'binding') {
+    const change = parseBindingChange(value.change);
+    return (
+      change && {
+        type: value.type,
+        change,
+      }
+    );
+  }
   if (value.type === 'enable-controls')
     return {
       type: 'enable-controls',
@@ -568,6 +642,7 @@ export function parsePlayerToParentMessage(value: unknown): PlayerToParentMessag
   }
 
   if (value.type === 'sound') return parseSoundMessage(value);
+  if (value.type === 'bindings') return parseBindings(value);
   if (value.type === 'saves') return parseSavesMessage(value);
   if (value.type === 'saves-result') {
     return isRequestId(value.id) &&
@@ -713,4 +788,138 @@ function isBoundedString(value: unknown, minimum: number, maximum: number): valu
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function isPadIndex(index: unknown): index is number {
+  return isRequestId(index) && index < 256;
+}
+
+function parsePadBinding(input: unknown): PadBinding | null {
+  if (!isRecord(input) || !isPadIndex(input.index)) return null;
+  if (input.kind === 'button')
+    return {
+      kind: input.kind,
+      index: input.index,
+    };
+  if (input.kind === 'axis' && (input.direction === 1 || input.direction === -1))
+    return {
+      kind: input.kind,
+      index: input.index,
+      direction: input.direction,
+    };
+  return null;
+}
+
+function parseBindingChange(change: unknown): BindingChange | null {
+  if (!isRecord(change)) return null;
+  const { action, player, slot, id, input } = change;
+  if (action === 'reset' || action === 'clear' || action === 'touch')
+    return {
+      action,
+    };
+  if (!isRequestId(player) || player >= 4) return null;
+  if (action === 'assign' && (slot === null || isPadIndex(slot)))
+    return {
+      action,
+      player,
+      slot,
+    };
+  if (action !== 'map' || !isRequestId(id) || id >= 30) return null;
+  if (input === null)
+    return {
+      action,
+      player,
+      id,
+      input,
+    };
+  if (
+    isRecord(input) &&
+    input.kind === 'key' &&
+    isRequestId(input.code) &&
+    input.code > 0 &&
+    input.code < 256 &&
+    input.code !== 27
+  ) {
+    return {
+      action,
+      player,
+      id,
+      input: {
+        kind: input.kind,
+        code: input.code,
+      },
+    };
+  }
+  const pad = parsePadBinding(input);
+  return (
+    pad && {
+      action,
+      player,
+      id,
+      input: pad,
+    }
+  );
+}
+
+function parseBindings(value: Record<string, unknown>): PlayerBindingsMessage | null {
+  const { pads, touch, issue } = value;
+  if (issue !== undefined && issue !== 'storage' && issue !== 'key') return null;
+  if (
+    !Array.isArray(pads) ||
+    pads.length > 16 ||
+    !pads.every(isPadIndex) ||
+    new Set(pads).size !== pads.length ||
+    (touch !== null && typeof touch !== 'boolean') ||
+    !Array.isArray(value.players) ||
+    value.players.length !== 4
+  )
+    return null;
+  const players: PlayerBindingsMessage['players'] = [];
+  for (const player of value.players) {
+    if (
+      !isRecord(player) ||
+      !Array.isArray(player.rows) ||
+      !player.rows.length ||
+      player.rows.length > 30
+    )
+      return null;
+    const { slot } = player;
+    if (slot !== null && (!isPadIndex(slot) || !pads.includes(slot))) return null;
+    const rows: BindingRow[] = [];
+    for (const row of player.rows) {
+      if (!isRecord(row)) return null;
+      const { id, name, key } = row;
+      if (
+        !isRequestId(id) ||
+        id >= 30 ||
+        rows.some((other) => other.id === id) ||
+        !isBoundedString(name, 1, 80) ||
+        !isBoundedString(key, 0, 40)
+      )
+        return null;
+      const pad = parsePadBinding(row.pad);
+      if (row.pad !== null && !pad) return null;
+      rows.push({
+        id,
+        name,
+        key,
+        pad,
+      });
+    }
+    players.push({
+      slot,
+      rows,
+    });
+  }
+  return {
+    type: 'bindings',
+    ...(issue && {
+      issue,
+    }),
+    pads: [
+      ...pads,
+    ],
+    players,
+    touch,
+  };
 }

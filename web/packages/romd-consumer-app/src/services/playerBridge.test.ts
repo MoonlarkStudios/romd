@@ -435,7 +435,16 @@ describe('createPlayerBridge', () => {
 
   it.each([
     [
-      'both features',
+      'the shell and bindings',
+      [
+        'session-controls',
+        'session-shell',
+        'session-bindings',
+      ],
+      true,
+    ],
+    [
+      'the shell without bindings',
       [
         'session-controls',
         'session-shell',
@@ -445,6 +454,7 @@ describe('createPlayerBridge', () => {
     [
       'the shell without controls',
       [
+        'session-bindings',
         'session-shell',
       ],
       false,
@@ -460,6 +470,7 @@ describe('createPlayerBridge', () => {
     const channel = installMessageChannel();
     const frame = document.createElement('iframe');
     document.body.appendChild(frame);
+    const onEvent = vi.fn();
     const bridge = createPlayerBridge(
       frame,
       {
@@ -485,7 +496,7 @@ describe('createPlayerBridge', () => {
           ]),
         },
       },
-      vi.fn(),
+      onEvent,
     );
     frame.dispatchEvent(new Event('load'));
     channel.port1.receive({
@@ -516,8 +527,42 @@ describe('createPlayerBridge', () => {
           ).type === 'enable-shell',
       ),
     ).toBe(supported);
+    expect(
+      sent().some(
+        (message) =>
+          (
+            message as {
+              type: string;
+            }
+          ).type === 'enable-bindings',
+      ),
+    ).toBe(supported && features.includes('session-bindings'));
     channel.port1.postMessage.mockClear();
 
+    const negotiated = supported && features.includes('session-bindings');
+    const bindings = {
+      type: 'bindings',
+      pads: [],
+      touch: null,
+      players: Array.from(
+        {
+          length: 4,
+        },
+        () => ({
+          slot: null,
+          rows: [
+            {
+              id: 0,
+              name: 'B',
+              pad: null,
+              key: 'x',
+            },
+          ],
+        }),
+      ),
+    };
+    channel.port1.receive(bindings);
+    expect(onEvent).not.toHaveBeenCalledWith(bindings);
     bridge.setShell('menu', false);
     expect(channel.port1.postMessage).not.toHaveBeenCalled();
     channel.port1.receive({
@@ -537,11 +582,30 @@ describe('createPlayerBridge', () => {
         : [],
     );
     channel.port1.postMessage.mockClear();
+    const change = {
+      action: 'reset',
+    } as const;
+    bridge.changeBinding(change);
+    expect(channel.port1.postMessage).not.toHaveBeenCalled();
+    channel.port1.receive(bindings);
+    bridge.changeBinding(change);
+    if (negotiated) {
+      expect(onEvent).toHaveBeenCalledWith(bindings);
+      expect(channel.port1.postMessage).toHaveBeenCalledExactlyOnceWith({
+        type: 'binding',
+        change,
+      });
+    } else {
+      expect(onEvent).not.toHaveBeenCalledWith(bindings);
+      expect(channel.port1.postMessage).not.toHaveBeenCalled();
+    }
+    channel.port1.postMessage.mockClear();
     channel.port1.receive({
       type: 'event',
       event: 'shell-unavailable',
     });
     bridge.setShell('play', false);
+    bridge.changeBinding(change);
     expect(channel.port1.postMessage).not.toHaveBeenCalled();
     bridge.dispose();
   });

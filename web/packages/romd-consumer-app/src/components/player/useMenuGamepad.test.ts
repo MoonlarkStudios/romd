@@ -119,7 +119,7 @@ describe('useMenuGamepad', () => {
       -0.8,
     ];
     const onInput = vi.fn();
-    renderHook(() => useMenuGamepad(true, onInput, true));
+    renderHook(() => useMenuGamepad(true, onInput, 'horizontal'));
     pads[0].pressed = [
       12,
     ];
@@ -144,7 +144,7 @@ describe('useMenuGamepad', () => {
 
   it('repeats a held direction faster once it has been held for a while', () => {
     const onInput = vi.fn();
-    renderHook(() => useMenuGamepad(true, onInput, true));
+    renderHook(() => useMenuGamepad(true, onInput, 'horizontal'));
     pads[0].pressed = [
       14,
     ];
