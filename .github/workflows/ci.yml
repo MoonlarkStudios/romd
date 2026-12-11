@@ -558,10 +558,12 @@ jobs:
 
       - name: Lint the web workspace
         run: python3 scripts/validation/run.py --ci --id web.lint --evidence-parent coverage/web
-      - name: Test the web workspace
-        run: python3 scripts/validation/run.py --ci --id web.test --evidence-parent coverage/web
       - name: Build the web workspace
         run: python3 scripts/validation/run.py --ci --id web.build --evidence-parent coverage/web
+      - name: Test the web workspace
+        env:
+          ROMD_WEB_PACKAGES: ${{ toJSON(fromJSON(needs.source-checks.outputs.plan).webPackages) }}
+        run: python3 scripts/validation/run.py --ci --id web.test --evidence-parent coverage/web
       - name: Check OpenAPI schema and generated client drift
         if: ${{ fromJSON(needs.source-checks.outputs.plan).contracts }}
         run: python3 scripts/validation/run.py --ci --id openapi.drift --evidence-parent coverage/web

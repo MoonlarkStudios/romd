@@ -29,6 +29,7 @@ class ChangeScopeTests(unittest.TestCase):
         selection = plan('pull_request', paths)
         self.assertEqual(set(ALWAYS_JOBS), {job for job, selected in selection['jobs'].items() if selected})
         self.assertEqual([], selection['drills'])
+        self.assertEqual(['romd-consumer-app', 'romd-player-app', 'romd-player-protocol'], selection['webPackages'])
         for path in ('web/packages/romd-admin-app/src/routes.tsx', 'web/pnpm-lock.yaml',
                      'web/packages/romd-consumer-app/package.json', 'src/Romd.Consumer.Host/Program.cs',
                      'web/schemas/consumer-v1.json', 'web/new-area/file.ts', 'web/../bad', 'unknown'):
@@ -36,21 +37,41 @@ class ChangeScopeTests(unittest.TestCase):
         for event, changed in (('pull_request', []), ('push', paths), ('workflow_call', paths)):
             selection = plan(event, changed)
             self.assertTrue(all(selection['jobs'].values()))
+            self.assertIsNone(selection['webPackages'])
             self.assertEqual(['packaged', 'chd'], selection['drills'])
 
     def test_build_inputs_keep_their_publication_and_contract_coverage(self):
         source = 'web/packages/romd-consumer-app/src/App.tsx'
         ui = plan('pull_request', [source])
         self.assertFalse(ui['contracts'] or ui['publication'])
+        badge = 'web/packages/romd-consumer-app/src/components/ChdBadge.tsx'
+        self.assertEqual(ui, plan('pull_request', [badge]))
+        self.assertEqual(['chd'], plan('pull_request', [badge, 'src/Romd.Media/DiscReader.cs'])['drills'])
         for path in ('web/packages/romd-consumer-app/index.html', 'web/packages/romd-admin-app/public/icon.svg',
-                     'web/packages/romd-player-app/vite.config.ts'):
+                     'web/packages/romd-player-app/vite.config.ts', 'web/packages/romd-player-app/src/main.ts',
+                     'web/packages/romd-consumer-app/src/main.tsx'):
             publish = plan('pull_request', [source, path])
             self.assertTrue(publish['publication'] and publish['jobs']['production-compose'])
+            self.assertIsNone(publish['webPackages'])
             self.assertFalse(publish['contracts'] or publish['jobs']['backend'])
         for path in ('web/schemas/consumer-v1.json', 'web/packages/romd-consumer-api-client/src/generated/api.ts',
                      'web/package.json', 'src/Romd.Consumer.Host/Program.cs', 'Dockerfile'):
             broad = plan('pull_request', [source, path])
             self.assertTrue(broad['contracts'] and broad['publication'] and broad['jobs']['backend'], path)
+
+    def test_gate_rejects_web_test_coverage_inconsistent_with_the_plan(self):
+        frontend = plan('pull_request', ['web/packages/romd-consumer-app/src/App.tsx'])
+        publication = plan('pull_request', ['web/packages/romd-consumer-app/index.html'])
+        broad = plan('pull_request', ['src/Romd.Consumer.Host/Program.cs'])
+        cases = ((frontend, None), (frontend, []), (frontend, ['romd-missing']),
+                 (publication, frontend['webPackages']), (broad, frontend['webPackages']))
+        for selection, packages in cases:
+            with self.subTest(selection=selection, packages=packages):
+                needs = {job: {'result': 'success' if selected else 'skipped'}
+                         for job, selected in selection['jobs'].items()}
+                needs['source-checks']['outputs'] = {'plan': json.dumps(selection | {'webPackages': packages})}
+                with self.assertRaisesRegex(ValueError, 'Invalid CI web package|Full CI web test coverage'):
+                    verify_gate(needs, 'pull_request')
 
     def test_required_gate_checks_every_planned_result(self):
         selection = plan('pull_request', ['web/packages/romd-consumer-app/src/App.tsx'])

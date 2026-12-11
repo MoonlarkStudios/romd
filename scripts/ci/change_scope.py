@@ -41,6 +41,19 @@ NATIVE_FILES = {'.gitmodules', '.editorconfig', 'Directory.Packages.props', 'glo
 NATIVE_PROJECTS = 'Moonlark.'
 
 
+# These shipped web assets have explicit owners. A UI component named ChdBadge
+# does not consume the native encoder's build or its end-to-end drill.
+WEB_SOURCE_PACKAGES = ('romd-admin-app', 'romd-consumer-app', 'romd-consumer-ui',
+                       'romd-player-app', 'romd-player-protocol')
+WEB_SOURCE = re.compile(
+    rf'web/packages/(?:{"|".join(WEB_SOURCE_PACKAGES)})/(?:src|tests)/.+\.(?:ts|tsx|css)$')
+WEB_PUBLICATION = re.compile(
+    r'web/packages/romd-(?:admin-app|consumer-app|player-app)/'
+    r'(?:index\.html|src/main\.tsx?|vite\.config\.ts|tsconfig\.json|public/.+)')
+WEB_DOC = re.compile(r'docs/(?:features|architecture)/[^/]+\.md$')
+HOST_INPUTS = {'web/packages/romd-admin-app/src/routes.tsx'}
+
+
 def scopes(path):
     """The drills and area jobs one changed path requires on a pull request."""
     name = PurePosixPath(path)
@@ -48,7 +61,7 @@ def scopes(path):
         return set(SCOPES)
     if path in SHARED_FILES or path.startswith(SHARED):
         return set(SCOPES)
-    if path in SOURCE_ADVISORY_ONLY:
+    if path in SOURCE_ADVISORY_ONLY or WEB_SOURCE.fullmatch(path) or WEB_PUBLICATION.fullmatch(path):
         return set()
     required = set()
     if path.startswith(PACKAGED):
@@ -72,12 +85,6 @@ def required_scopes(event, paths):
     return set().union(*(scopes(path) for path in paths))
 
 
-# Only reviewed application source can take the short route. Build inputs and unknown
-# files keep the existing qualification, including both paths of a rename.
-WEB_SOURCE = re.compile(r'web/packages/romd-(admin-app|consumer-app|consumer-ui|player-app|player-protocol)/(src|tests)/.+\.(?:ts|tsx|css)$')
-WEB_PUBLICATION = re.compile(r'web/packages/romd-(?:admin-app|consumer-app|player-app)/(?:index\.html|vite\.config\.ts|tsconfig\.json|public/.+)')
-WEB_DOC = re.compile(r'docs/(?:features|architecture)/[^/]+\.md$')
-HOST_INPUTS = {'web/packages/romd-admin-app/src/routes.tsx'}
 SYSTEM_JOBS = ('agent-infrastructure', 'native-artifact', 'backend', 'infrastructure',
                'integration', 'production-compose')
 ALWAYS_JOBS = ('source-checks', 'web')
@@ -101,7 +108,12 @@ def plan(event, paths):
     jobs['production-compose'] = publication or not web_only
     jobs.update(console='console' in required, native='native' in required)
     jobs['production-drills'] = bool(drills)
-    return {'jobs': jobs, 'drills': drills, 'contracts': not web_only, 'publication': jobs['production-compose']}
+    # Directory filters let pnpm resolve current package names and transitive dependents.
+    packages = None
+    if web_only and not publication:
+        packages = sorted({PurePosixPath(path).parts[2] for path in paths if WEB_SOURCE.fullmatch(path)})
+    return {'jobs': jobs, 'drills': drills, 'contracts': not web_only,
+            'publication': jobs['production-compose'], 'webPackages': packages}
 
 
 def verify_gate(needs, event):
@@ -119,6 +131,14 @@ def verify_gate(needs, event):
             or (drills and not jobs['production-compose'])
             or (event != 'pull_request' and (not all(jobs.values()) or len(drills) != 2 or not selection['contracts']))):
         raise ValueError('Invalid CI job selection')
+    packages = selection['webPackages']
+    if not selection['contracts'] and not selection['publication']:
+        if (not isinstance(packages, list) or not packages
+                or any(name not in WEB_SOURCE_PACKAGES for name in packages)
+                or len(set(packages)) != len(packages)):
+            raise ValueError('Invalid CI web package selection')
+    elif packages is not None:
+        raise ValueError('Full CI web test coverage required')
     errors = []
     for job, selected in jobs.items():
         expected = 'success' if selected else 'skipped'

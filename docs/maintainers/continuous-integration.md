@@ -32,7 +32,7 @@ player, consumer UI and player protocol packages run early source checks
 (including agent and documentation lint), web validation and dependency advisories.
 Accompanying feature and architecture Markdown is allowed. The admin routes
 file has a .NET hosting contract test and selects backend validation. Changes to
-app entry HTML, public assets, TypeScript configuration or Vite configuration
+app entry HTML or module, public assets, TypeScript configuration or Vite configuration
 also run host publication checks and the production Compose smoke. Schema,
 generated client, dependency, host, CI and unknown inputs select the broader
 contract, backend and web checks.
@@ -138,8 +138,8 @@ for a pull request from its changed-path inventory:
   explicit list excludes files used only by the separate source advisory gate.
   Shared security policy and image/SBOM tools still select the rehearsal.
 - The **CHD drill** runs when it changes a shipped ingress template, `native/`,
-  `scripts/e2e/`, a `Romd.Media*` or `Moonlark.*` project, or any path containing
-  `chd`. The drill creates and redeems download tickets through ingress.
+  `scripts/e2e/`, a `Romd.Media*` or `Moonlark.*` project, or another path containing
+  `chd` outside the explicitly classified web sources and publication inputs. The drill creates and redeems download tickets through ingress.
 - `Dockerfile`, `.dockerignore`, `compose.yaml`, workflows, `scripts/ci/` and
   `scripts/validation/` select both.
 
@@ -204,8 +204,14 @@ the key in the same change that introduces it.
 
 ## Build web assets once
 
-The web job installs the frozen workspace and runs lint, tests and production
-builds. Changes that can affect the API regenerate the schemas and clients and
+The web job installs the frozen workspace and runs lint, the full production build
+and tests in order. Lint checks the generated catalog once. Tests use the current
+build outputs for workspace imports. On application source PRs, pnpm selects
+changed packages and their transitive dependents for Vitest. For example,
+consumer UI includes both portals, and player protocol includes consumer and
+player. Build configuration, shared foundation, dependency inputs, mixed unknown
+changes and main pushes run all test projects. The root Node and catalog tests
+run on every web job. Standalone local `pnpm test` still prepares its dependencies. Changes that can affect the API regenerate the schemas and clients and
 check for drift. When the plan selects publication, CI stages the fresh
 `dist` files into the two hosts. It builds the hosts
 without invoking another frontend build. `scripts/ci/frontend_assets.py`
