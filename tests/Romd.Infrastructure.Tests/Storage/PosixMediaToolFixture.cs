@@ -7,7 +7,7 @@ using Shouldly;
 
 namespace Romd.Infrastructure.Tests.Storage;
 
-/// <summary>A small real tool payload; uses the existing process/descriptor observers, with no new interop.</summary>
+/// <summary>A tool payload that observes inherited process and descriptor state.</summary>
 public sealed class PosixMediaToolFixture : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("romd-posix-tool-fixture-").FullName;
@@ -51,7 +51,7 @@ public sealed class PosixMediaToolFixture : IDisposable
         using System.Text;
         using System.Text.Json;
         using System.Threading.Tasks;
-        using Microsoft.Win32.SafeHandles;
+        using System.Runtime.InteropServices;
         using Romd.Infrastructure.Storage;
         using Romd.Media.Processes;
 
@@ -64,6 +64,9 @@ public sealed class PosixMediaToolFixture : IDisposable
 
         static class Tool
         {
+            [DllImport("libc", EntryPoint = "pread", SetLastError = true)]
+            private static extern nint Pread(int descriptor, [Out] byte[] bytes, nuint count, long offset);
+
             [MethodImpl(MethodImplOptions.NoInlining)]
             public static async Task<int> RunAsync(string[] args)
             {
@@ -84,11 +87,9 @@ public sealed class PosixMediaToolFixture : IDisposable
                 statusFlags = NativeFileLease.Fcntl(3, 3, 0);
                 if (statusFlags < 0) throw new IOException("Cannot observe the tool's admission status flags.");
                 byte[] nonce = new byte[32];
-                using (var lease = new FileStream(new SafeFileHandle(3, ownsHandle: false), FileAccess.Read, 1, isAsync: false))
-                {
-                    lease.Seek(0, SeekOrigin.Begin);
-                    lease.ReadExactly(nonce);
-                }
+                // Read the shared descriptor at a fixed offset, as the production admission handshake does.
+                if (Pread(3, nonce, (nuint)nonce.Length, 0) != nonce.Length)
+                    throw new IOException("Cannot read the inherited admission nonce.");
                 var identity = MediaProcessIdentity.Read(Environment.ProcessId) ?? throw new IOException("No tool process identity.");
                 var environment = Environment.GetEnvironmentVariables().Cast<DictionaryEntry>()
                     .ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value);

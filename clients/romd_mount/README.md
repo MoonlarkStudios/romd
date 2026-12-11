@@ -1,7 +1,7 @@
 # ROMD Mount
 
 Build a local self-contained Apple Silicon validation bundle from the repository
-root with Python 3.11+ and the .NET 10 SDK:
+root with Python 3.11+ and the .NET 11 SDK:
 
 ```sh
 python3 scripts/mount/bundle.py --output /tmp/romd-mount-bundle
@@ -31,7 +31,7 @@ read-only `mount` on macOS. It is not yet an installable or supported client.
 The CLI mounts the default layout at `/vfs/library/`; use it with a server from
 the same development revision. Unkeyed `/vfs/` and legacy routes are not supported.
 
-From the repository root, with .NET 10 installed:
+From the repository root, with .NET 11 installed:
 
 ```sh
 dotnet run --project clients/romd_mount -- login --server https://romd.example --profile player

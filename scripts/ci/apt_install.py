@@ -12,7 +12,11 @@ import time
 
 ATTEMPTS = 3
 SECONDS = 60  # A normal update plus install takes about 12 seconds on hosted runners.
-OPTIONS = ('-o', 'Acquire::Retries=3', '-o', 'Acquire::http::Timeout=30', '-o', 'Acquire::https::Timeout=30')
+# nginx and ripgrep come from the hosted Ubuntu 24.04 image's signed distro archives.
+# Use its mirror and signing-key configuration for both update and install.
+OPTIONS = ('-o', 'Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources',
+           '-o', 'Dir::Etc::sourceparts=-',
+           '-o', 'Acquire::Retries=3', '-o', 'Acquire::http::Timeout=30', '-o', 'Acquire::https::Timeout=30')
 PACKAGE = re.compile(r'[a-z0-9][a-z0-9.+-]+')
 
 

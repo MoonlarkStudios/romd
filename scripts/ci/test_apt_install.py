@@ -30,6 +30,14 @@ class AptInstallTests(unittest.TestCase):
         self.assertEqual([prefix + ['update', '-qq'],
                           prefix + ['install', '--yes', '--no-install-recommends', 'nginx']], runner.commands)
 
+    def test_update_and_install_use_only_the_hosted_ubuntu_archive(self):
+        runner = Runner()
+        self.run_main(['nginx'], runner)
+        for command in runner.commands:
+            options = [value for flag, value in zip(command, command[1:]) if flag == '-o']
+            self.assertIn('Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources', options)
+            self.assertIn('Dir::Etc::sourceparts=-', options)
+
     def test_a_stalled_attempt_is_retried_and_exhausted_retries_fail_the_step(self):
         # 124 is timeout's status when it stops apt-get.
         runner = Runner(124, 0, 0)

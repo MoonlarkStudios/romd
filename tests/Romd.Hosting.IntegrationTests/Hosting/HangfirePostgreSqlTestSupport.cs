@@ -11,7 +11,7 @@ internal static class HangfirePostgreSqlTestSupport
     public static readonly string RepositoryRoot = FindRepositoryRoot();
 
     /// <summary>
-    ///     Test output lives at tests/&lt;project&gt;/bin/&lt;Configuration&gt;/net10.0, and the host
+    ///     Test output lives at tests/&lt;project&gt;/bin/&lt;Configuration&gt;/net11.0, and the host
     ///     and tool projects referenced by this project build into the same configuration name.
     /// </summary>
     public static readonly string BuildConfiguration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name
