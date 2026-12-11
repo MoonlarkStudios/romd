@@ -1839,35 +1839,32 @@ describe('BrowserPlayer', () => {
 
       // Without save states only the menu shortcut is on.
       emit('shortcuts-shown');
-      const bindings = () =>
-        within(strip() as HTMLElement)
-          .getAllByRole('listitem')
-          .map((item) => item.getAttribute('aria-label'));
-      expect(bindings()).toEqual([
-        'Top button: Menu',
-      ]);
+      const hints = within(
+        screen.getByRole('list', {
+          name: 'Controller shortcuts',
+        }),
+      );
+      expect(hints.getByRole('listitem')).toHaveAccessibleName('Top button: Menu');
+      expect(within(screen.getByTestId('player-stage')).queryByText(/^hold\b/i)).toBeNull();
 
       reportSaves([]);
-      expect(bindings()).toEqual([
-        'Top button: Menu',
-        'Right shoulder: Quick save',
-        'Left shoulder: Quick load',
-      ]);
+      const items = hints.getAllByRole('listitem');
+      expect(items).toHaveLength(3);
+      const [menu, save, load] = items;
+      expect(menu).toHaveAccessibleName('Top button: Menu');
+      expect(save).toHaveAccessibleName('Right shoulder: Quick save');
+      expect(within(save).getByText('R')).toBeVisible();
+      expect(load).toHaveAccessibleName('Left shoulder: Quick load');
+      expect(within(load).getByText('L')).toBeVisible();
 
       // The binding that was just used lights up.
       savesSucceed();
       await act(async () => {
         emit('quick-save-requested');
       });
-      expect(
-        within(strip() as HTMLElement)
-          .getAllByRole('listitem')
-          .map((item) => item.hasAttribute('data-fired')),
-      ).toEqual([
-        false,
-        true,
-        false,
-      ]);
+      expect(save).toHaveAttribute('data-fired');
+      expect(menu).not.toHaveAttribute('data-fired');
+      expect(load).not.toHaveAttribute('data-fired');
 
       emit('shortcuts-hidden');
       expect(strip()).not.toBeInTheDocument();
