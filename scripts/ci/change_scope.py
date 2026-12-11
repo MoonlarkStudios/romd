@@ -43,9 +43,10 @@ NATIVE_PROJECTS = 'Moonlark.'
 
 # These shipped web assets have explicit owners. A UI component named ChdBadge
 # does not consume the native encoder's build or its end-to-end drill.
+WEB_SOURCE_PACKAGES = ('romd-admin-app', 'romd-consumer-app', 'romd-consumer-ui',
+                       'romd-player-app', 'romd-player-protocol')
 WEB_SOURCE = re.compile(
-    r'web/packages/romd-(?:admin-app|consumer-app|consumer-ui|player-app|player-protocol)/'
-    r'(?:src|tests)/.+\.(?:ts|tsx|css)$')
+    rf'web/packages/(?:{"|".join(WEB_SOURCE_PACKAGES)})/(?:src|tests)/.+\.(?:ts|tsx|css)$')
 WEB_PUBLICATION = re.compile(
     r'web/packages/romd-(?:admin-app|consumer-app|player-app)/'
     r'(?:index\.html|src/main\.tsx?|vite\.config\.ts|tsconfig\.json|public/.+)')
@@ -117,6 +118,14 @@ def plan(event, paths):
 
 def verify_gate(needs, event):
     selection = json.loads(needs['source-checks']['outputs']['plan'])
+    packages = selection['webPackages']
+    if event == 'pull_request' and selection['contracts'] is False and selection['publication'] is False:
+        if (not isinstance(packages, list) or not packages
+                or any(name not in WEB_SOURCE_PACKAGES for name in packages)
+                or len(set(packages)) != len(packages)):
+            raise ValueError('Invalid CI web package selection')
+    elif packages is not None:
+        raise ValueError('Full CI web test coverage required')
     jobs, drills = selection['jobs'], selection['drills']
     if (set(jobs) != set(needs) or set(jobs) != set(ALWAYS_JOBS + SCOPED_JOBS)
             or any(type(value) is not bool for value in (*jobs.values(), selection['contracts'], selection['publication']))

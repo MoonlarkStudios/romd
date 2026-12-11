@@ -59,6 +59,20 @@ class ChangeScopeTests(unittest.TestCase):
             broad = plan('pull_request', [source, path])
             self.assertTrue(broad['contracts'] and broad['publication'] and broad['jobs']['backend'], path)
 
+    def test_gate_rejects_web_test_coverage_inconsistent_with_the_plan(self):
+        frontend = plan('pull_request', ['web/packages/romd-consumer-app/src/App.tsx'])
+        publication = plan('pull_request', ['web/packages/romd-consumer-app/index.html'])
+        broad = plan('pull_request', ['src/Romd.Consumer.Host/Program.cs'])
+        cases = ((frontend, None), (frontend, []), (frontend, ['romd-missing']),
+                 (publication, frontend['webPackages']), (broad, frontend['webPackages']))
+        for selection, packages in cases:
+            with self.subTest(selection=selection, packages=packages):
+                needs = {job: {'result': 'success' if selected else 'skipped'}
+                         for job, selected in selection['jobs'].items()}
+                needs['source-checks']['outputs'] = {'plan': json.dumps(selection | {'webPackages': packages})}
+                with self.assertRaisesRegex(ValueError, 'Invalid CI web package|Full CI web test coverage'):
+                    verify_gate(needs, 'pull_request')
+
     def test_required_gate_checks_every_planned_result(self):
         selection = plan('pull_request', ['web/packages/romd-consumer-app/src/App.tsx'])
         needs = {job: {'result': 'success' if selected else 'skipped'}
