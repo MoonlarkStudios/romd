@@ -1,6 +1,5 @@
 import type {
   BindingChange,
-  PlayerBindingsMessage,
   PlayerSaveSlot,
   PlayerSavesMessage,
   RewindMode,
@@ -30,6 +29,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { EditorBindings } from '../../controls/editor';
 import type { PlayerSavesRequest, PlayerSavesResult } from '../../services/playerBridge';
 import { DpadGlyph, FaceButtonGlyph, ShoulderGlyph } from './PadGlyphs';
 import { type ControlScope, PlayerControls } from './PlayerControls';
@@ -139,7 +139,7 @@ interface PlayerMenuProps {
   onRewindChange?: (mode: RewindMode) => void;
   onResume: () => void;
   scope?: ControlScope;
-  bindings?: PlayerBindingsMessage | null;
+  bindings?: EditorBindings | null;
   onBindingChange?: (change: BindingChange) => void;
   /** The original panel is still available on older frames. */
   onControls: () => void;

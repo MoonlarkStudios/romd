@@ -4,6 +4,7 @@ import {
   type InitialLayout,
   parseBindingLayout,
 } from '@romd/player-protocol';
+import { controlKeyLabel } from './emulatorjs/defaults';
 
 export interface ControlProfile {
   system: string;
@@ -212,8 +213,15 @@ export function editControls(
       issue: 'key',
       saved: false,
     };
-  const next = layout.map((rows, player) =>
-    rows.map((row) => {
+  // A core may report fewer actions than the saved layout contains. Keep
+  // unreported IDs when editing another row (including legacy Genesis rows).
+  const next = layout.map((rows, player) => {
+    const previous = selection.layout?.[player] ?? [];
+    const missing = previous.filter((old) => !rows.some((row) => row.id === old.id));
+    return [
+      ...rows,
+      ...missing,
+    ].map((row) => {
       if (change.action === 'clear')
         return {
           id: row.id,
@@ -236,60 +244,7 @@ export function editControls(
         ...row,
         pad: change.input,
       };
-    }),
-  );
+    });
+  });
   return saveControls(profile, next, selection.override);
-}
-
-// Browser key codes recognized by the pinned keyboard handler. The account
-// editor can render a saved layout even when no emulator has been launched.
-const keyNames: Record<number, string> = {
-  8: 'Backspace',
-  9: 'Tab',
-  13: 'Enter',
-  16: 'Shift',
-  17: 'Ctrl',
-  18: 'Alt',
-  19: 'Pause',
-  20: 'Caps Lock',
-  32: 'Space',
-  33: 'Page Up',
-  34: 'Page Down',
-  35: 'End',
-  36: 'Home',
-  37: 'Left',
-  38: 'Up',
-  39: 'Right',
-  40: 'Down',
-  45: 'Insert',
-  46: 'Delete',
-  91: 'Meta',
-  92: 'Meta',
-  93: 'Menu',
-  106: 'Numpad *',
-  107: 'Numpad +',
-  109: 'Numpad -',
-  110: 'Numpad .',
-  111: 'Numpad /',
-  144: 'Num Lock',
-  145: 'Scroll Lock',
-  186: ';',
-  187: '=',
-  188: ',',
-  189: '-',
-  190: '.',
-  191: '/',
-  192: 'Backtick',
-  219: '[',
-  220: '\\',
-  221: ']',
-  222: "'",
-};
-
-export function controlKeyLabel(code: number | null) {
-  if (!code) return '';
-  if ((code >= 48 && code <= 57) || (code >= 65 && code <= 90)) return String.fromCharCode(code);
-  if (code >= 96 && code <= 105) return `Numpad ${code - 96}`;
-  if (code >= 112 && code <= 123) return `F${code - 111}`;
-  return keyNames[code] ?? '';
 }

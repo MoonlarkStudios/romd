@@ -1,4 +1,4 @@
-import type { BindingChange, PadBinding, PlayerBindingsMessage } from '@romd/player-protocol';
+import type { BindingChange, PadBinding } from '@romd/player-protocol';
 import {
   IconArrowRight,
   IconArrowsExchange,
@@ -11,6 +11,7 @@ import {
   IconTrash,
 } from '@tabler/icons-react';
 import { useEffect, useRef } from 'react';
+import type { EditorBindings } from '../../controls/editor';
 import { FaceButtonGlyph } from './PadGlyphs';
 import classes from './PlayerShell.module.css';
 import type { BindingEdit, useBindingEditor } from './useBindingEditor';
@@ -61,10 +62,6 @@ function keyLabel(key: string) {
   return key.replace(' arrow', '').replace('Arrow', '').toUpperCase();
 }
 
-function actionName(name: string) {
-  return name.toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
 export interface ControlScope {
   system: string;
   game?: string;
@@ -76,7 +73,7 @@ export interface ControlScope {
 interface Props {
   scope?: ControlScope;
   standalone?: boolean;
-  bindings: PlayerBindingsMessage;
+  bindings: EditorBindings;
   player: number;
   onPlayer: (index: number) => void;
   editor: ReturnType<typeof useBindingEditor>;
@@ -93,7 +90,7 @@ export function PlayerControls({
   scope,
 }: Props) {
   const { players, pads, touch } = bindings;
-  const { slot, rows } = players[player];
+  const { slot, groups } = players[player];
   const standard = slot === null || navigator.getGamepads?.()[slot]?.mapping === 'standard';
   const { edit, begin, cancel } = editor;
   return (
@@ -269,49 +266,57 @@ export function PlayerControls({
           className={classes.savesList}
           key={player}
         >
-          {rows.map((row) => (
+          {groups.map((group) => (
             <div
-              key={row.id}
-              className={classes.bindingLine}
-              data-actions="mapping"
+              className={classes.bindingGroup}
+              key={group.label}
             >
-              <button
-                type="button"
-                className={`${classes.setting} ${classes.bindingGrid}`}
-                onClick={(event) =>
-                  begin(event.currentTarget, {
-                    action: 'map',
-                    row,
-                  })
-                }
-              >
-                <span>{actionName(row.name)}</span>{' '}
-                <span className={classes.padLabel}>
-                  <PadLabel
-                    input={row.pad}
-                    standard={standard}
-                  />
-                </span>{' '}
-                <span>
-                  {row.key ? <kbd className={classes.key}>{keyLabel(row.key)}</kbd> : '—'}
-                </span>
-              </button>
-              <button
-                type="button"
-                className={classes.unmap}
-                aria-label={`Clear ${actionName(row.name)}`}
-                onClick={(event) =>
-                  begin(event.currentTarget, {
-                    action: 'unmap',
-                    row,
-                  })
-                }
-              >
-                <IconBackspace
-                  size={19}
-                  aria-hidden="true"
-                />
-              </button>
+              <h3 className={`${classes.groupLabel} romd-eyebrow`}>{group.label}</h3>
+              {group.rows.map((row) => (
+                <div
+                  key={row.id}
+                  className={classes.bindingLine}
+                  data-actions="mapping"
+                >
+                  <button
+                    type="button"
+                    className={`${classes.setting} ${classes.bindingGrid}`}
+                    onClick={(event) =>
+                      begin(event.currentTarget, {
+                        action: 'map',
+                        row,
+                      })
+                    }
+                  >
+                    <span>{row.name}</span>{' '}
+                    <span className={classes.padLabel}>
+                      <PadLabel
+                        input={row.pad}
+                        standard={standard}
+                      />
+                    </span>{' '}
+                    <span>
+                      {row.key ? <kbd className={classes.key}>{keyLabel(row.key)}</kbd> : '—'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={classes.unmap}
+                    aria-label={`Clear ${row.name}`}
+                    onClick={(event) =>
+                      begin(event.currentTarget, {
+                        action: 'unmap',
+                        row,
+                      })
+                    }
+                  >
+                    <IconBackspace
+                      size={19}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
+              ))}
             </div>
           ))}
           <div
@@ -360,7 +365,7 @@ function ControllerPicker({
   player,
   onPick,
 }: {
-  bindings: PlayerBindingsMessage;
+  bindings: EditorBindings;
   player: number;
   onPick: (slot: number | null) => void;
 }) {
@@ -475,7 +480,7 @@ function BindingEditor({
   const candidate = edit.action === 'map' ? edit.candidate : undefined;
   const listening = edit.action === 'map' && !candidate;
   const row = 'row' in edit ? edit.row : null;
-  const name = row ? actionName(row.name) : '';
+  const name = row ? row.name : '';
   const title =
     edit.action === 'map'
       ? `Map ${name}`

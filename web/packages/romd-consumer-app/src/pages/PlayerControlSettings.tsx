@@ -21,7 +21,8 @@ import {
 } from '../components/player/useMenuGamepad';
 import { StatusState } from '../components/status/StatusState';
 import { useAuth } from '../contexts/AuthContext';
-import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { accountBindings, controlSystems } from '../controls/account';
+import { editorBindings } from '../controls/editor';
 import {
   type ControlProfile,
   controlAccount,
@@ -31,8 +32,8 @@ import {
   gameOverrides,
   inheritControls,
   readControls,
-} from '../services/controlProfiles';
-import { accountBindings, controlSystems } from '../services/controlSystems';
+} from '../controls/profiles';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import classes from './PlayerControlSettings.module.css';
 
 export function PlayerControlSettings() {
@@ -341,7 +342,7 @@ function Settings({ account }: { account: string }) {
           <PlayerControls
             key={target.profile.game?.id ?? target.system.key}
             standalone
-            bindings={bindings}
+            bindings={editorBindings(target.system.key, bindings)}
             editor={editor}
             player={player}
             onPlayer={setPlayer}

@@ -62,6 +62,18 @@ import { useStageFullscreen } from '../components/player/useStageFullscreen';
 import { useWakeLock } from '../components/player/useWakeLock';
 import { StatusState } from '../components/status/StatusState';
 import { useAuth } from '../contexts/AuthContext';
+import { editorBindings } from '../controls/editor';
+import {
+  acceptLegacy,
+  type ControlProfile,
+  type ControlSelection,
+  controlAccount,
+  controlProfile,
+  editControls,
+  inheritControls,
+  readControls,
+  saveControls,
+} from '../controls/profiles';
 import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { putPlaySessionSnapshot } from '../hooks/usePlayActivity';
@@ -74,17 +86,6 @@ import {
   getBrowserPlaybackSupport,
 } from '../services/browserPlayback';
 import { createBrowserSaveId } from '../services/browserSaveIdentity';
-import {
-  acceptLegacy,
-  type ControlProfile,
-  type ControlSelection,
-  controlAccount,
-  controlProfile,
-  editControls,
-  inheritControls,
-  readControls,
-  saveControls,
-} from '../services/controlProfiles';
 import {
   getDownloadVerificationUnavailableReason,
   revokeVerifiedDownload,
@@ -1580,12 +1581,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                       : undefined
                   }
                   bindings={
-                    bindings && selection?.issue
-                      ? {
-                          ...bindings,
-                          issue: selection.issue,
-                        }
-                      : bindings
+                    bindings ? editorBindings(title.system.key, bindings, selection?.issue) : null
                   }
                   onBindingChange={changeBindings}
                   onControls={openControls}

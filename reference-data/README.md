@@ -1,5 +1,8 @@
 # ROMD reference catalog
 
+The [controller layouts](controls/README.md) are a separate, client-readable
+catalog keyed by canonical system key. Clients bundle them at build time.
+
 ROMD owns canonical system, company, region, language, and rating identities.
 Edit `catalog/*.json`. Stable keys and explicit code symbols are independent of
 user-facing labels. Rating board numbers are explicit persisted values.

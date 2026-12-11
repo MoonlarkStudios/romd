@@ -364,7 +364,7 @@ Controller assignments and the on-screen controller switch remain in the
 running player. No save data, emulator options or cheats move between games.
 
 The consumer stores mappings in its own browser's local storage
-(`services/controlProfiles.ts`). Keys use `romd.controls.v1`, a digest of
+(`controls/profiles.ts`). Keys use `romd.controls.v1`, a digest of
 the installation ID and authenticated account ID, and the canonical system key.
 The manifest supplies the installation ID during play. Account settings
 use the same ID from `getConsumerServerIdentity`. A game entry adds the
@@ -374,9 +374,38 @@ marker that it inherits system controls. These settings stay on this browser.
 On a game's first negotiated launch, the frame compares its loaded mappings
 with the core defaults. Only a difference triggers a one-time import as a
 game override. The inheritance marker prevents a stale native settings
-snapshot from reappearing after a revert. The account editor's initial
-action tables (`services/controlSystems.ts`) mirror the pinned control
-schemes. Check those tables when changing a core or the EmulatorJS pin.
+snapshot from reappearing after a revert.
+
+#### Console buttons and emulator inputs
+
+The [shared control catalog](../../reference-data/controls/README.md) defines
+button names, groups and order for each system. Both editors present the
+same console actions. The controller and keyboard columns show the physical
+inputs that activate each action.
+
+The consumer's [controls directory](../../web/packages/romd-consumer-app/src/controls)
+keeps the translation separate from the components and the stored layout.
+
+- `emulatorjs/actions.ts` maps each system's action keys to numeric IDs.
+  `emulatorjs/defaults.ts` supplies the initial keyboard and pad values for
+  `account.ts` when editing controls outside a session.
+- `editor.ts` prepares the groups for both screens. In play, only rows the
+  runtime actually reports can appear. Unrecognized rows remain accessible
+  under **Other controls**. Hotkeys appear under **Player shortcuts**.
+- `profiles.ts` saves numeric IDs and inputs. Changing a label, reordering
+  groups or editing one button preserves unrelated mappings, including
+  older entries that are no longer shown.
+
+EmulatorJS 4.2.3 reports generic RetroPad names for `segaMD`. The
+[Genesis Plus GX input mapping](https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c#L451-L486)
+makes RetroPad Y, B, A correspond to Genesis A, B, C. L, X, R correspond to
+X, Y, Z and Select corresponds to Mode. The editor omits the unused second
+triggers, stick clicks and sticks. This changes presentation only. The game
+and core determine whether the six-button functions are active.
+
+When changing a core or the EmulatorJS pin, check the ID table, default
+inputs and ignored rows against the runtime. Verify an edit in each
+direction between account settings and a running game.
 
 #### Sound and saves
 

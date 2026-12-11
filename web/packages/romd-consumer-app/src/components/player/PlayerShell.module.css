@@ -551,6 +551,24 @@ button.setting { cursor: pointer; }
 .device > :last-child { margin-left: auto; }
 .noPad { color: var(--romd-text-muted); }
 .noPad svg { flex: none; }
+.bindingGroup {
+  display: grid;
+  gap: var(--mantine-spacing-xs);
+}
+.bindingGroup + .bindingGroup { margin-top: var(--mantine-spacing-xs); }
+.groupLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  margin: 0;
+  color: var(--romd-accent);
+}
+.groupLabel::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--romd-border-subtle);
+}
 .bindingLine, .bindingHead {
   --clear-width: 44px;
   max-width: 520px;

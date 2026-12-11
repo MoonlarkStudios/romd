@@ -1,5 +1,6 @@
 import { parseBindingLayout } from '@romd/player-protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { accountBindings, controlSystems } from './account';
 import {
   acceptLegacy,
   controlAccount,
@@ -9,8 +10,7 @@ import {
   inheritControls,
   readControls,
   saveControls,
-} from './controlProfiles';
-import { accountBindings, controlSystems } from './controlSystems';
+} from './profiles';
 
 const game = (key: string, id: string, account = 'account') =>
   controlProfile(account, key, {
@@ -126,6 +126,42 @@ describe('browser control profiles', () => {
     });
     expect(readControls(first).override).toBe(true);
     expect(readControls(second).layout).toBeNull();
+  });
+
+  it('keeps old Genesis mappings by ID when editing a different button in account settings', () => {
+    const profile = game('genesis', 'test');
+    const legacy = Array.from(
+      {
+        length: 4,
+      },
+      () => [
+        {
+          id: 12,
+          code: 71,
+          pad: null,
+        },
+        {
+          id: 8,
+          code: 65,
+          pad: null,
+        },
+        {
+          id: 1,
+          code: 72,
+          pad: null,
+        },
+      ],
+    );
+    const selection = saveControls(profile, legacy, true);
+    const account = accountBindings('genesis', selection);
+    expect(account.players[0].rows.find((row) => row.name === 'A')?.key).toBe('H');
+    expect(account.players[0].rows.find((row) => row.name === 'C')?.key).toBe('A');
+    editControls(profile, selection, account.layout, keyChange(75));
+    const saved = readControls(profile).layout;
+    expect(saved?.[0].find((row) => row.id === 8)?.code).toBe(75);
+    expect(saved?.[0].find((row) => row.id === 1)?.code).toBe(72);
+    expect(saved?.[0].find((row) => row.id === 12)).toEqual(legacy[0][0]);
+    expect(saved?.[1].find((row) => row.id === 8)).toEqual(legacy[1][1]);
   });
 
   it('rejects corrupted mappings and never reports a failed write as saved', () => {
