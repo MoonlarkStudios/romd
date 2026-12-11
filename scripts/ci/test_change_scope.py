@@ -70,6 +70,18 @@ class ChangeScopeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_gate(needs | {'unplanned': {'result': 'success'}}, 'pull_request')
 
+    def test_gate_rejects_inconsistent_contract_and_job_selection(self):
+        broad = plan('pull_request', ['src/Romd.Consumer.Host/Program.cs'])
+        frontend = plan('pull_request', ['web/packages/romd-consumer-app/src/App.tsx'])
+        for selection in (broad | {'contracts': False}, frontend | {'contracts': True},
+                          frontend | {'jobs': frontend['jobs'] | {'native': True}}):
+            with self.subTest(selection=selection):
+                needs = {job: {'result': 'success' if selected else 'skipped'}
+                         for job, selected in selection['jobs'].items()}
+                needs['source-checks']['outputs'] = {'plan': json.dumps(selection)}
+                with self.assertRaisesRegex(ValueError, 'Invalid CI job selection'):
+                    verify_gate(needs, 'pull_request')
+
     def test_source_advisory_changes_skip_only_the_pr_rehearsal(self):
         paths = ['scripts/security/' + name for name in (
             'advisory_exceptions.py', 'source-advisory-exceptions.json', 'source_advisories.py',
