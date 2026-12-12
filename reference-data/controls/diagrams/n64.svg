@@ -1,106 +1,153 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="sans-serif" font-weight="bold">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="sans-serif" font-weight="bold" text-anchor="middle">
   <title>Nintendo 64</title>
+  <desc>Front view with the control stick on the long middle grip. The smaller rear view shows the Z trigger behind that grip.</desc>
   <defs>
     <linearGradient id="silver" x2="0" y2="1">
-      <stop stop-color="#fcf8ec"/>
-      <stop offset=".45" stop-color="#d3d5d2"/>
-      <stop offset="1" stop-color="#939ca4"/>
+      <stop stop-color="#edeeec"/>
+      <stop offset=".4" stop-color="#d2d4d5"/>
+      <stop offset="1" stop-color="#9ca4ad"/>
+    </linearGradient>
+    <radialGradient id="contour" cy=".46" r=".53">
+      <stop offset=".65" stop-color="#77818b" stop-opacity="0"/>
+      <stop offset="1" stop-color="#646f7a" stop-opacity=".52"/>
+    </radialGradient>
+    <linearGradient id="grip">
+      <stop stop-color="#89939e"/>
+      <stop offset=".28" stop-color="#d4d7da"/>
+      <stop offset=".56" stop-color="#c5c9cd"/>
+      <stop offset="1" stop-color="#88929c"/>
     </linearGradient>
     <linearGradient id="rubber" x2="0" y2="1">
-      <stop stop-color="#59636e"/>
-      <stop offset=".45" stop-color="#3d444c"/>
-      <stop offset="1" stop-color="#272e38"/>
+      <stop stop-color="#737c86"/>
+      <stop offset=".55" stop-color="#515a65"/>
+      <stop offset="1" stop-color="#353e49"/>
     </linearGradient>
-    <linearGradient id="gloss" x2="0" y2="1">
-      <stop stop-color="#fff" stop-opacity=".4"/>
-      <stop offset=".45" stop-color="#fff" stop-opacity="0"/>
+    <radialGradient id="gloss" cx=".35" cy=".22" r=".82">
+      <stop stop-color="#fff" stop-opacity=".35"/>
+      <stop offset=".55" stop-color="#fff" stop-opacity="0"/>
       <stop offset="1" stop-color="#101823" stop-opacity=".35"/>
-    </linearGradient>
+    </radialGradient>
+    <path id="shell" d="M137 5Q116 5 96 12Q93 13 92 16L88 26Q87 28 84 28L63 31
+      C36 35 25 51 24 72C24 84 18 99 18 122Q18 147 25 163
+      C29 173 43 174 48 163Q58 138 64 118Q66 110 73 110L89 112
+      Q101 114 104 128C109 154 115 187 125 203Q137 220 149 203
+      C159 187 165 154 170 128Q173 114 185 112L201 110Q208 110 210 118
+      Q216 138 226 163C231 174 245 173 249 163Q256 147 256 122
+      C256 99 250 84 250 72C249 51 238 35 211 31L190 28Q187 28 186 26
+      L182 16Q181 13 178 12Q158 5 137 5Z"/>
+    <path id="handle" d="M24 76C24 96 42 107 72 108Q64 110 62 118Q56 140 47 162
+      C43 172 30 172 26 162Q19 145 19 122C19 101 24 86 24 76Z"/>
+    <path id="rim" d="M24 74C25 95 44 103 67 106L89 109Q102 111 106 126L114 170
+      L103 126Q100 114 89 112L67 109C43 106 23 96 24 74Z"/>
+    <g id="case">
+      <use href="#shell" y="3" fill="#73808d" stroke="#161e26" stroke-width="3"/>
+      <use href="#shell" fill="url(#silver)" stroke="#fefdf9" stroke-opacity=".6" stroke-width="1.5"/>
+      <use href="#shell" fill="url(#contour)"/>
+      <g fill="url(#grip)">
+        <use href="#handle"/>
+        <use href="#handle" transform="translate(274 0) scale(-1 1)"/>
+      </g>
+    </g>
+    <path id="cross" d="M57 49H71V61H83V75H71V87H57V75H45V61H57Z"/>
   </defs>
-  <g fill="#7c848c" stroke="#101720" stroke-width="2">
-    <rect id="l" x="51" y="6.5" width="78" height="27" rx="13.5" transform="rotate(-6 90 20)"/>
-    <use href="#l" fill="url(#gloss)" stroke="none"/>
-  </g>
-  <text x="90" y="24.8" fill="#fff" font-size="15" text-anchor="middle" transform="rotate(-6 90 20)">L</text>
-  <g fill="#7c848c" stroke="#101720" stroke-width="2">
-    <rect id="r" x="271" y="6.5" width="78" height="27" rx="13.5" transform="rotate(6 310 20)"/>
-    <use href="#r" fill="url(#gloss)" stroke="none"/>
-  </g>
-  <text x="310" y="24.8" fill="#fff" font-size="15" text-anchor="middle" transform="rotate(6 310 20)">R</text>
-  <g fill="#555f68" stroke="#101720" stroke-width="2">
-    <rect id="z" x="174" y="11.5" width="52" height="33" rx="16.5"/>
-    <use href="#z" fill="url(#gloss)" stroke="none"/>
-  </g>
-  <text x="200" y="34.08" fill="#fff" font-size="19" text-anchor="middle" >Z</text>
-  <path d="M200 47v14" stroke="#cad4d4" stroke-width="2" stroke-dasharray="3 3"/>
-  <path d="M31 85C34 44 62 27 102 34Q150 47 166 51Q200 59 234 51Q250 47 298 34C338 27 366 44 369 85Q376 140 368 183C361 214 338 204 330 185L308 140C292 129 268 122 245 135C226 147 227 196 210 205Q200 211 190 205C173 196 174 147 155 135C132 122 108 129 92 140L70 185C62 204 39 214 32 183Q24 140 31 85Z" fill="#77818b" stroke="#111920" stroke-width="3" transform="translate(0 6)"/>
-  <path d="M31 85C34 44 62 27 102 34Q150 47 166 51Q200 59 234 51Q250 47 298 34C338 27 366 44 369 85Q376 140 368 183C361 214 338 204 330 185L308 140C292 129 268 122 245 135C226 147 227 196 210 205Q200 211 190 205C173 196 174 147 155 135C132 122 108 129 92 140L70 185C62 204 39 214 32 183Q24 140 31 85Z" fill="url(#silver)" stroke="#ffffff" stroke-opacity=".38" stroke-width="2"/>
-  <circle cx="86" cy="89" r="43" fill="#a4adb4" stroke="#e1e7e4" stroke-width="2"/>
-  <g transform="translate(86 89) scale(0.89)">
-    <path d="M-13-36h26v23h23v26H13v23h-26v-23h-23v-26h23Z" stroke="#13191f" stroke-linejoin="round" stroke-width="5" fill="#222730"/>
-    <circle r="9" fill="#161b1e" stroke="#59616a" stroke-width="1.5"/>
-  </g>
-  <g fill="url(#rubber)">
-    <rect id="dpadUp" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(86 89) scale(0.89) rotate(0)"/>
-    <rect id="dpadRight" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(86 89) scale(0.89) rotate(90)"/>
-    <rect id="dpadDown" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(86 89) scale(0.89) rotate(180)"/>
-    <rect id="dpadLeft" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(86 89) scale(0.89) rotate(270)"/>
-  </g>
-  <g transform="translate(86 89) scale(0.89)" fill="#aeb6be">
-    <path d="M0-29l6 8H-6zM0 29l6-8H-6zM-29 0l8-6V6zM29 0l-8-6V6z"/>
-  </g>
-  <g fill="#eb474e" stroke="#161b25" stroke-width="2">
-    <circle cx="200" cy="84" r="17" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="start" cx="200" cy="83" r="14"/>
-    <use href="#start" fill="url(#gloss)" stroke="none"/>
-  </g>
 
-  <text x="200" y="63" fill="#263137" font-size="9" text-anchor="middle" >START</text>
-  <g fill="#2cae79" stroke="#161b25" stroke-width="2">
-    <circle cx="253" cy="87" r="18" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="b" cx="253" cy="86" r="15"/>
-    <use href="#b" fill="url(#gloss)" stroke="none"/>
+  <!-- Scale each small button with its outline so a highlight leaves the legend visible. -->
+  <g fill="url(#rubber)" stroke="#161d25" stroke-width="2.2">
+    <path id="l" transform="translate(38 15) scale(.75)" d="M0 34V23Q0 18 5 15Q15 8 37 4L66 0Q70 0 70 4L65 17L33 22Q15 25 0 34Z"/>
+    <path id="r" transform="translate(236 15) scale(-.75 .75)" d="M0 34V23Q0 18 5 15Q15 8 37 4L66 0Q70 0 70 4L65 17L33 22Q15 25 0 34Z"/>
   </g>
-  <text x="253" y="91.6" fill="#fff" font-size="16" text-anchor="middle" >B</text>
-  <g fill="#3977cd" stroke="#161b25" stroke-width="2">
-    <circle cx="278" cy="114" r="19" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="a" cx="278" cy="113" r="16"/>
-    <use href="#a" fill="url(#gloss)" stroke="none"/>
+  <g fill="#fff" font-size="11">
+    <text x="64" y="29" transform="rotate(-10 64 25)">L</text>
+    <text x="210" y="29" transform="rotate(10 210 25)">R</text>
   </g>
-  <text x="278" y="118.6" fill="#fff" font-size="16" text-anchor="middle" >A</text>
-  <g fill="#f7cf5c" stroke="#161b25" stroke-width="2">
-    <circle cx="321" cy="59" r="14.5" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="cUp" cx="321" cy="58" r="11.5"/>
-    <use href="#cUp" fill="url(#gloss)" stroke="none"/>
+  <use href="#case"/>
+  <g fill="#636d77" opacity=".38">
+    <use href="#rim"/>
+    <use href="#rim" transform="translate(274 0) scale(-1 1)"/>
   </g>
-  <path d="M321 52l6 10h-12z" transform="rotate(0 321 58)" fill="#70512b"/>
-  <g fill="#f7cf5c" stroke="#161b25" stroke-width="2">
-    <circle cx="321" cy="106" r="14.5" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="cDown" cx="321" cy="105" r="11.5"/>
-    <use href="#cDown" fill="url(#gloss)" stroke="none"/>
+  <path fill="#7b848e" opacity=".42" d="M92 16L87 28L97 54ZM182 16L187 28L177 54Z"/>
+  <path fill="none" stroke="#fff" opacity=".55" d="M97 54L92 16Q93 13 96 12Q137 -2 178 12Q181 13 182 16L177 54"/>
+
+  <!-- Direction pad -->
+  <circle cx="64" cy="68" r="26" fill="#b9bfc3" stroke="#f8f8f2" stroke-width="1.5"/>
+  <use href="#cross" y="1" stroke="#232931" stroke-linejoin="round" stroke-width="4"/>
+  <use href="#cross" fill="url(#rubber)" stroke="#838b93" stroke-linejoin="round"/>
+  <g fill="#fff" fill-opacity=".06">
+    <rect id="dpadUp" transform="translate(64 68) scale(.75)" x="-9" y="-25" width="18" height="17" rx="2"/>
+    <rect id="dpadDown" transform="translate(64 68) scale(.75) rotate(180)" x="-9" y="-25" width="18" height="17" rx="2"/>
+    <rect id="dpadLeft" transform="translate(64 68) scale(.75) rotate(-90)" x="-9" y="-25" width="18" height="17" rx="2"/>
+    <rect id="dpadRight" transform="translate(64 68) scale(.75) rotate(90)" x="-9" y="-25" width="18" height="17" rx="2"/>
   </g>
-  <path d="M321 99l6 10h-12z" transform="rotate(180 321 105)" fill="#70512b"/>
-  <g fill="#f7cf5c" stroke="#161b25" stroke-width="2">
-    <circle cx="297.5" cy="82.5" r="14.5" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="cLeft" cx="297.5" cy="81.5" r="11.5"/>
-    <use href="#cLeft" fill="url(#gloss)" stroke="none"/>
+  <circle cx="64" cy="68" r="4" fill="#39414a"/>
+  <path d="M64 51l4 7h-8zM64 85l4-7h-8zM47 68l7-4v8zM81 68l-7-4v8z" fill="#cbd1d5"/>
+
+  <!-- Face buttons -->
+  <circle cx="137" cy="74" r="12.5" fill="#aaafb3" stroke="#f3f4ed"/>
+  <text x="137" y="57" font-size="9" fill="#3a434c">START</text>
+  <path d="M181 73L198 90" stroke="#99a0a5" stroke-width="4"/>
+  <circle cx="215" cy="62" r="19" fill="#c4c8ca" stroke="#a2a8ae" stroke-width="1.5"/>
+  <g stroke="#232931" stroke-width="2.2">
+    <g fill="#f43343"><circle id="start" transform="translate(137 74) scale(.75)" r="12"/></g>
+    <g fill="#02b473"><circle id="b" transform="translate(181 73) scale(.75)" r="13.5"/></g>
+    <g fill="#236edd"><circle id="a" transform="translate(198 90) scale(.75)" r="13.5"/></g>
+    <g fill="#ffcf24">
+      <circle id="cUp" transform="translate(215 47) scale(.75)" r="10.5"/>
+      <circle id="cDown" transform="translate(215 77) scale(.75)" r="10.5"/>
+      <circle id="cLeft" transform="translate(200 62) scale(.75)" r="10.5"/>
+      <circle id="cRight" transform="translate(230 62) scale(.75)" r="10.5"/>
+    </g>
   </g>
-  <path d="M297.5 75.5l6 10h-12z" transform="rotate(-90 297.5 81.5)" fill="#70512b"/>
-  <g fill="#f7cf5c" stroke="#161b25" stroke-width="2">
-    <circle cx="344.5" cy="82.5" r="14.5" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="cRight" cx="344.5" cy="81.5" r="11.5"/>
-    <use href="#cRight" fill="url(#gloss)" stroke="none"/>
+  <g fill="url(#gloss)">
+    <use href="#start"/>
+    <use href="#b"/>
+    <use href="#a"/>
+    <use href="#cUp"/>
+    <use href="#cDown"/>
+    <use href="#cLeft"/>
+    <use href="#cRight"/>
   </g>
-  <path d="M344.5 75.5l6 10h-12z" transform="rotate(90 344.5 81.5)" fill="#70512b"/>
-  <text x="321" y="86" fill="#263137" font-size="13" text-anchor="middle" >C</text>
-  <path d="M186 105H214L236 127V153L214 175H186L164 153V127Z" fill="#374049" stroke="#82898e" stroke-width="3"/>
-  <g fill="#bbc4c6">
-    <path id="stickUp" transform="translate(200 140) rotate(0)" d="M-11-23Q0-19 11-23L0-34Z"/>
-    <path id="stickRight" transform="translate(200 140) rotate(90)" d="M-11-23Q0-19 11-23L0-34Z"/>
-    <path id="stickDown" transform="translate(200 140) rotate(180)" d="M-11-23Q0-19 11-23L0-34Z"/>
-    <path id="stickLeft" transform="translate(200 140) rotate(270)" d="M-11-23Q0-19 11-23L0-34Z"/>
+  <g fill="#fff" font-size="12">
+    <text x="181" y="77">B</text>
+    <text x="198" y="94">A</text>
   </g>
-  <circle cx="200" cy="141" r="20" fill="#778089" stroke="#121a24" stroke-width="2"/>
-  <circle cx="200" cy="138" r="18" fill="url(#silver)" stroke="#eff0ed" stroke-width="2"/>
-  <g fill="none" stroke="#758189" stroke-width="1.4"><circle cx="200" cy="138" r="12"/><circle cx="200" cy="138" r="8"/></g>
+  <text x="215" y="66" font-size="11" fill="#424b53">C</text>
+  <path d="M215 43l4 7h-8zM215 81l4-7h-8zM196 62l7-4v8zM234 62l-7-4v8z" fill="#765216"/>
+
+  <!-- Round stick housing, octagonal gate and ridged thumb cap -->
+  <circle cx="137" cy="116" r="25" fill="url(#rubber)" stroke="#929ba3" stroke-width="1.5"/>
+  <path d="M137 100L148.3 104.7L153 116L148.3 127.3L137 132L125.7 127.3L121 116L125.7 104.7Z" fill="#1d242d" stroke="#848c96" stroke-width="1.25"/>
+  <g fill="#ccd3d8">
+    <path id="stickUp" d="M131 100L137 93L143 100Z"/>
+    <path id="stickDown" d="M131 132L137 139L143 132Z"/>
+    <path id="stickLeft" d="M121 110L114 116L121 122Z"/>
+    <path id="stickRight" d="M153 110L160 116L153 122Z"/>
+  </g>
+  <circle cx="137" cy="116" r="11" fill="url(#silver)" stroke="#fff"/>
+  <g fill="none" stroke="#8b939a">
+    <circle cx="137" cy="116" r="8"/>
+    <circle cx="137" cy="116" r="5"/>
+  </g>
+  <circle cx="137" cy="116" r="1.5" fill="#444c56"/>
+
+  <!-- Rear inset. Enlarge Z so the trigger stays legible during capture. -->
+  <g transform="translate(265 46) scale(.46)">
+    <use href="#l" fill="#5c646d"/>
+    <use href="#r" fill="#5c646d"/>
+    <use href="#case"/>
+    <path d="M92 18Q137 8 182 18L177 67Q137 76 97 67Z" fill="#939ca4" stroke="#6e7884" stroke-width="2"/>
+    <rect x="100" y="28" width="74" height="32" rx="5" fill="#3c424b" stroke="#f2f3ee" stroke-width="3"/>
+    <path d="M113 51H161" stroke="#9099a5" stroke-width="6"/>
+    <g fill="#636b76" stroke="#f3f4ed" stroke-width="1.4">
+      <circle cx="61" cy="60" r="5"/>
+      <circle cx="213" cy="60" r="5"/>
+      <circle cx="37" cy="144" r="5"/>
+      <circle cx="237" cy="144" r="5"/>
+      <circle cx="137" cy="178" r="5"/>
+    </g>
+  </g>
+  <g fill="url(#rubber)" stroke="#161e26" stroke-width="2">
+    <path id="z" d="M317 89Q317 85 321 85H335Q339 85 339 89L337 105Q337 109 333 109H323Q319 109 319 105Z"/>
+  </g>
+  <text x="328" y="102" fill="#fff" font-size="14">Z</text>
+  <text x="328" y="166" fill="#dee3e5" font-size="12" letter-spacing="1.5">REAR</text>
 </svg>
