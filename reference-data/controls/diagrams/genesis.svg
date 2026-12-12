@@ -1,84 +1,135 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="sans-serif" font-weight="bold">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="sans-serif" font-weight="bold" text-anchor="middle">
   <title>Genesis / Mega Drive</title>
+  <desc>Six-button control pad with a circular D-pad, two curved rows of buttons and a Mode switch on the top edge.</desc>
   <defs>
-    <linearGradient id="dark" x2="0" y2="1">
-      <stop stop-color="#56616d"/>
-      <stop offset=".45" stop-color="#333a44"/>
-      <stop offset="1" stop-color="#1b2028"/>
+    <linearGradient id="plastic" x2="0" y2="1">
+      <stop stop-color="#53575e"/>
+      <stop offset=".27" stop-color="#282b31"/>
+      <stop offset=".46" stop-color="#17191f"/>
+      <stop offset=".71" stop-color="#3c4048"/>
+      <stop offset="1" stop-color="#13151a"/>
     </linearGradient>
-    <linearGradient id="rubber" x2="0" y2="1">
-      <stop stop-color="#59636e"/>
-      <stop offset=".45" stop-color="#3d444c"/>
-      <stop offset="1" stop-color="#272e38"/>
+    <radialGradient id="shoulder" cx=".23" cy=".55" r=".58">
+      <stop stop-color="#a1a6b0" stop-opacity=".53"/>
+      <stop offset=".6" stop-color="#757982" stop-opacity=".14"/>
+      <stop offset="1" stop-color="#646870" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#969aa2"/>
+      <stop offset=".5" stop-color="#636971"/>
+      <stop offset="1" stop-color="#474c54"/>
     </linearGradient>
-    <linearGradient id="gloss" x2="0" y2="1">
-      <stop stop-color="#fff" stop-opacity=".4"/>
-      <stop offset=".45" stop-color="#fff" stop-opacity="0"/>
-      <stop offset="1" stop-color="#101823" stop-opacity=".35"/>
+    <linearGradient id="bezel" x2=".35" y2="1">
+      <stop stop-color="#5c6068"/>
+      <stop offset=".28" stop-color="#191c23"/>
+      <stop offset=".62" stop-color="#090b11"/>
+      <stop offset="1" stop-color="#373b43"/>
     </linearGradient>
+    <linearGradient id="reflection" x2=".25" y2="1">
+      <stop stop-color="#bec4ce" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#cad2de" stop-opacity=".64"/>
+      <stop offset="1" stop-color="#b5bfce" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="black" cx=".36" cy=".18" r=".83">
+      <stop stop-color="#50535c"/>
+      <stop offset=".58" stop-color="#292b33"/>
+      <stop offset="1" stop-color="#14161b"/>
+    </radialGradient>
+    <radialGradient id="grey" cx=".36" cy=".22" r=".82">
+      <stop stop-color="#d2d3d3"/>
+      <stop offset=".64" stop-color="#a3a5a8"/>
+      <stop offset="1" stop-color="#65686f"/>
+    </radialGradient>
+    <path id="shell" d="M200 19C108 19 15 74 15 145C15 184 44 208 75 208
+      C105 208 120 169 200 169S295 208 325 208C356 208 385 184 385 145
+      C385 74 292 19 200 19Z"/>
+    <path id="grip" d="M154 23C82 36 15 85 15 145C15 184 44 208 75 208
+      C116 208 171 121 154 23Z"/>
+    <g id="well">
+      <ellipse rx="70" ry="58" fill="url(#bezel)" stroke="#080a0e" stroke-width="2" transform="rotate(-36)"/>
+      <ellipse rx="68.5" ry="56.5" fill="none" stroke="#fff" stroke-opacity=".18" transform="rotate(-36)"/>
+      <ellipse rx="60" ry="49" fill="#07090f" transform="rotate(-36)"/>
+      <path d="M-61 28Q-69-2-39-35Q-51-18-55-4Q-62 10-61 28Z
+        M37-45C72-41 64 12 18 41Q49 12 51-14Q52-37 37-45Z
+        M-43-31Q-20-61 14-52Q-18-54-43-31Z" fill="url(#reflection)"/>
+    </g>
+    <g id="socket">
+      <circle cy="1.5" r="17.75" fill="#030406" stroke="#464950"/>
+      <circle cy="2" r="16.5" fill="#1a1d24"/>
+    </g>
+    <path id="cross" d="M-10-31Q0-34 10-31V-15Q10-10 15-10H31Q34 0 31 10H15
+      Q10 10 10 15V31Q0 34-10 31V15Q-10 10-15 10H-31Q-34 0-31-10H-15Q-10-10-10-15Z"/>
+    <path id="wordmark" d="M188 60H181A3 3 0 0 0 181 66H184A3 3 0 0 1 184 72H176
+      M202 60H194Q191 60 191 63V69Q191 72 194 72H202M192 66H202
+      M216 60H208Q205 60 205 63V69Q205 72 208 72H214V66H209
+      M218 74L222 61Q223 59 224 61L228 72H222"/>
   </defs>
-  <g fill="#444b53" stroke="#101720" stroke-width="2">
-    <rect id="mode" x="240.5" y="6.5" width="69" height="23" rx="11.5" transform="rotate(-8 275 18)"/>
-    <use href="#mode" fill="url(#gloss)" stroke="none"/>
+
+  <!-- Cable, top switch and curved shell -->
+  <rect x="194" width="12" height="22" rx="3" fill="url(#plastic)"/>
+  <path d="M191 21L193 6H207L209 21Z" fill="#131519" stroke="#08090e"/>
+  <path d="M193 7H207M192 11H208M192 15H208" stroke="#484b52" stroke-width="2"/>
+  <g fill="url(#plastic)" stroke="#101218" stroke-width="2">
+    <path id="mode" transform="translate(272 20) rotate(12)" d="M-26 10V-2Q-26-9-18-9H18Q26-9 26-2V10Q0 7-26 10Z"/>
   </g>
-  <text x="275" y="21.84" fill="#eee" font-size="12" text-anchor="middle" transform="rotate(-8 275 18)">MODE</text>
-  <path d="M20 113C32 40 70 14 129 29Q200 49 271 29C330 14 368 40 380 113C398 210 367 221 325 183C279 145 257 149 200 149S121 145 75 183C33 221 2 210 20 113Z" fill="#151a20" stroke="#111920" stroke-width="3" transform="translate(0 6)"/>
-  <path d="M20 113C32 40 70 14 129 29Q200 49 271 29C330 14 368 40 380 113C398 210 367 221 325 183C279 145 257 149 200 149S121 145 75 183C33 221 2 210 20 113Z" fill="url(#dark)" stroke="#ffffff" stroke-opacity=".38" stroke-width="2"/>
-  <path d="M42 147C57 105 70 48 124 51Q195 59 262 49C318 33 360 66 361 134" stroke="#8794a0" stroke-opacity=".38" stroke-width="2" fill="none"/>
-  <circle cx="92" cy="104" r="58" fill="#252932" stroke="#59616c" stroke-width="3"/>
-  <g transform="translate(92 104) scale(1.17)">
-    <path d="M-13-36h26v23h23v26H13v23h-26v-23h-23v-26h23Z" stroke="#13191f" stroke-linejoin="round" stroke-width="5" fill="#222730"/>
-    <circle r="9" fill="#161b1e" stroke="#59616a" stroke-width="1.5"/>
+  <text x="272" y="23.5" font-size="11" fill="#ebedef" transform="rotate(12 272 20)">MODE</text>
+  <use href="#shell" y="4" fill="#101218" stroke="#0a0c10" stroke-width="3"/>
+  <use href="#shell" fill="url(#plastic)" stroke="url(#rim)" stroke-width="1.7"/>
+  <use href="#grip" fill="url(#shoulder)"/>
+  <use href="#grip" fill="url(#shoulder)" transform="translate(400 0) scale(-1 1)"/>
+  <path d="M131 28L140 38Q142 41 146 40Q200 30 254 40Q258 41 260 38L269 28" fill="none" stroke="#111319" stroke-width="2"/>
+  <use href="#wordmark" fill="none" stroke="#e6e7e9" stroke-width="4.5"/>
+  <use href="#wordmark" fill="none" stroke="#373a41" stroke-width="1.1"/>
+
+  <!-- Circular rocker with four individually addressable arms -->
+  <use href="#well" x="107" y="113"/>
+  <g transform="translate(107 113)">
+    <circle cy="2" r="40" fill="#020305"/>
+    <circle r="36.5" fill="url(#black)" stroke="#4d5057" stroke-width="1.5"/>
+    <path d="M-22-22L-16-20L-20-16ZM22-22L20-16L16-20ZM22 22L16 20L20 16ZM-22 22L-20 16L-16 20Z" fill="#13161b" stroke="#898c94"/>
+    <use href="#cross" y="1" fill="#0d0f14" stroke="#0d0f14" stroke-width="5" stroke-linejoin="round"/>
+    <use href="#cross" fill="url(#plastic)" stroke="url(#rim)" stroke-width="1.3" stroke-linejoin="round"/>
+    <circle r="6.5" fill="#17191f" stroke="#444750"/>
   </g>
-  <g fill="url(#rubber)">
-    <rect id="dpadUp" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(92 104) scale(1.17) rotate(0)"/>
-    <rect id="dpadRight" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(92 104) scale(1.17) rotate(90)"/>
-    <rect id="dpadDown" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(92 104) scale(1.17) rotate(180)"/>
-    <rect id="dpadLeft" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(92 104) scale(1.17) rotate(270)"/>
-  </g>
-  <g transform="translate(92 104) scale(1.17)" fill="#aeb6be">
-    <path d="M0-29l6 8H-6zM0 29l6-8H-6zM-29 0l8-6V6zM29 0l-8-6V6z"/>
-  </g>
-  <g fill="#e15d58" stroke="#101720" stroke-width="2">
-    <rect id="start" x="165.5" y="95" width="55" height="16" rx="8"/>
-    <use href="#start" fill="url(#gloss)" stroke="none"/>
+  <g fill="#fff" fill-opacity=".08">
+    <rect id="dpadUp" x="-10" y="-32" width="20" height="22" rx="3" transform="translate(107 113)"/>
+    <rect id="dpadRight" x="-10" y="-32" width="20" height="22" rx="3" transform="translate(107 113) rotate(90)"/>
+    <rect id="dpadDown" x="-10" y="-32" width="20" height="22" rx="3" transform="translate(107 113) rotate(180)"/>
+    <rect id="dpadLeft" x="-10" y="-32" width="20" height="22" rx="3" transform="translate(107 113) rotate(-90)"/>
   </g>
 
-  <text x="193" y="85" fill="#edf1ef" font-size="12" text-anchor="middle" >START</text>
-  <g fill="#77808d" stroke="#161b25" stroke-width="2">
-    <circle cx="245" cy="84" r="17" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="x" cx="245" cy="83" r="14"/>
-    <use href="#x" fill="url(#gloss)" stroke="none"/>
+  <rect x="180" y="98" width="40" height="19" rx="9.5" stroke="#484b52" fill="#06080c"/>
+  <g fill="url(#grey)">
+    <rect id="start" x="183" y="101" width="34" height="12" rx="6"/>
   </g>
-  <text x="245" y="87.9" fill="#fff" font-size="14" text-anchor="middle" >X</text>
-  <g fill="#77808d" stroke="#161b25" stroke-width="2">
-    <circle cx="287" cy="68" r="17" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="y" cx="287" cy="67" r="14"/>
-    <use href="#y" fill="url(#gloss)" stroke="none"/>
+  <text x="200" y="129" font-size="12" fill="#e3e4e6">START</text>
+
+  <!-- Smaller grey X/Y/Z buttons above the larger black A/B/C buttons -->
+  <use href="#well" transform="translate(295 116) scale(-1 1)"/>
+  <use href="#socket" transform="translate(257 108) scale(.8)"/>
+  <use href="#socket" transform="translate(290 91) scale(.8)"/>
+  <use href="#socket" transform="translate(323 83) scale(.8)"/>
+  <use href="#socket" x="269" y="145"/>
+  <use href="#socket" x="303" y="128"/>
+  <use href="#socket" x="341" y="119"/>
+  <g fill="url(#grey)" stroke="#c1c3c5">
+    <circle id="x" cx="257" cy="108" r="12.5"/>
+    <circle id="y" cx="290" cy="91" r="12.5"/>
+    <circle id="z" cx="323" cy="83" r="12.5"/>
   </g>
-  <text x="287" y="71.9" fill="#fff" font-size="14" text-anchor="middle" >Y</text>
-  <g fill="#77808d" stroke="#161b25" stroke-width="2">
-    <circle cx="329" cy="65" r="17" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="z" cx="329" cy="64" r="14"/>
-    <use href="#z" fill="url(#gloss)" stroke="none"/>
+  <g fill="url(#black)" stroke="#72747b">
+    <circle id="a" cx="269" cy="145" r="16"/>
+    <circle id="b" cx="303" cy="128" r="16"/>
+    <circle id="c" cx="341" cy="119" r="16"/>
   </g>
-  <text x="329" y="68.9" fill="#fff" font-size="14" text-anchor="middle" >Z</text>
-  <g fill="#31363d" stroke="#161b25" stroke-width="2">
-    <circle cx="251" cy="128" r="22" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="a" cx="251" cy="127" r="19"/>
-    <use href="#a" fill="url(#gloss)" stroke="none"/>
+  <g font-size="14" fill="#22242a">
+    <text x="257" y="113">X</text>
+    <text x="290" y="96">Y</text>
+    <text x="323" y="88">Z</text>
   </g>
-  <text x="251" y="132.6" fill="#fff" font-size="16" text-anchor="middle" >A</text>
-  <g fill="#31363d" stroke="#161b25" stroke-width="2">
-    <circle cx="296" cy="112" r="22" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="b" cx="296" cy="111" r="19"/>
-    <use href="#b" fill="url(#gloss)" stroke="none"/>
+  <g font-size="16" fill="#edeef0">
+    <text x="269" y="151">A</text>
+    <text x="303" y="134">B</text>
+    <text x="341" y="125">C</text>
   </g>
-  <text x="296" y="116.6" fill="#fff" font-size="16" text-anchor="middle" >B</text>
-  <g fill="#31363d" stroke="#161b25" stroke-width="2">
-    <circle cx="341" cy="109" r="22" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="c" cx="341" cy="108" r="19"/>
-    <use href="#c" fill="url(#gloss)" stroke="none"/>
-  </g>
-  <text x="341" y="113.6" fill="#fff" font-size="16" text-anchor="middle" >C</text>
 </svg>
