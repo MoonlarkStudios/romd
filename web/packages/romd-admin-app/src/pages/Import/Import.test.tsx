@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, Link, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DraftGuardProvider } from '../../components/Administration/DraftGuard';
+import { ImportReceipt } from '../../components/Import/ImportReceipt';
 import { completePage } from '../../test/fixtures/referencePages';
 import { render } from '../../test/utils/render';
 import { ImportPage } from './index';
@@ -17,6 +18,7 @@ vi.mock('@romd/admin-api-client', async () => {
     getMe: vi.fn(),
     getRomStats: vi.fn(),
     listJobs: vi.fn(),
+    listJobItems: vi.fn(),
     getJob: vi.fn(),
     getTrackedCollectionStats: vi.fn(),
     listAdminSystems: vi.fn(),
@@ -45,6 +47,7 @@ import {
   getTrackedCollectionStats,
   listAdminSystems,
   listImportFolders,
+  listJobItems,
   listJobs,
   startServerImport,
 } from '@romd/admin-api-client';
@@ -57,6 +60,7 @@ const mockListPlatforms = listAdminSystems as ReturnType<typeof vi.fn>;
 const mockUpload = uploadWithProgress as ReturnType<typeof vi.fn>;
 const permissions = vi.hoisted(() => ({
   canManageTitles: true,
+  canUploadRoms: true,
 }));
 vi.mock('../../hooks/usePermissions', () => ({
   usePermissions: () => permissions,
@@ -165,6 +169,9 @@ function mockServerStatus(data: ServerImportStatus) {
 describe('ImportPage', () => {
   beforeEach(() => {
     permissions.canManageTitles = true;
+    vi.mocked(listJobItems).mockResolvedValue({
+      data: completePage([]),
+    } as Awaited<ReturnType<typeof listJobItems>>);
     mockServerStatus(unconfiguredServer);
     mockGetCurrentUser.mockResolvedValue({
       data: null,
@@ -583,6 +590,58 @@ describe('ImportPage', () => {
     expect(screen.getByText(/each file will run as its own import/i)).toHaveTextContent('2 jobs');
     expect(start).toBeEnabled();
     expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'snes.dat',
+      'plat-1',
+    ],
+    [
+      'snes.sfc',
+      undefined,
+    ],
+  ])('uses the original system only for catalogs when uploading %s', async (name, systemKey) => {
+    const user = userEvent.setup();
+    render(<ImportPage />, {
+      routerOptions: {
+        initialEntries: [
+          '/roms/import?systemKey=plat-1',
+        ],
+      },
+    });
+    expect(
+      await screen.findByText(/Opened from Super Nintendo Entertainment System/),
+    ).toBeVisible();
+    await user.upload(
+      screen.getByLabelText('file upload'),
+      new File(
+        [
+          'content',
+        ],
+        name,
+      ),
+    );
+    if (systemKey) {
+      expect(await screen.findByPlaceholderText('Let ROMD route by header')).toHaveValue(
+        'Super Nintendo Entertainment System (SNES)',
+      );
+    } else {
+      expect(screen.queryByPlaceholderText('Let ROMD route by header')).not.toBeInTheDocument();
+    }
+    await user.click(
+      await screen.findByRole('button', {
+        name: /Start import/,
+      }),
+    );
+    await waitFor(() =>
+      expect(mockUpload.mock.calls[0]?.[2].query).toEqual(
+        expect.objectContaining({
+          systemKey,
+        }),
+      ),
+    );
+    await screen.findByText('Running');
   });
 
   it('stages a DAT, routes it to the chosen system, and starts a single import', async () => {
@@ -1032,6 +1091,193 @@ describe('ImportPage', () => {
     await waitFor(() => expect(mockUpload).toHaveBeenCalledTimes(3));
     expect(mockUpload.mock.calls[2][2].query).toEqual(failedQuery);
     expect(mockUpload.mock.calls[2][1].name).toBe('second.zip');
+  });
+
+  it('links to the accepted job and avoids invented progress when file counts are absent', async () => {
+    const id = 'ae5f342d-04cc-4672-8cd2-c51650871ddf';
+    mockGetJobById.mockResolvedValue({
+      data: {
+        ...runningJob,
+        id,
+        phase: 'Pending',
+        romsDiscovered: undefined,
+        datsDiscovered: undefined,
+      },
+    });
+    render(<ImportPage />, {
+      routerOptions: {
+        initialEntries: [
+          `/roms/import?job=${id}`,
+        ],
+      },
+    });
+    expect(await screen.findByText('Waiting for file counts')).toBeVisible();
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('link', {
+        name: 'View job details',
+      }),
+    ).toHaveAttribute('href', `/jobs/${id}`);
+  });
+
+  it('shows failures in the batch even when the latest upload succeeded', async () => {
+    const user = userEvent.setup();
+    const batchId = 'ae5f342d-04cc-4672-8cd2-c51650871ddf';
+    const latest = {
+      ...recentJob,
+      id: '1e5f342d-04cc-4672-8cd2-c51650871ddf',
+      sourceFilename: 'second.zip',
+      romsRejected: 0,
+    };
+    const failed = {
+      ...latest,
+      id: '2e5f342d-04cc-4672-8cd2-c51650871ddf',
+      sourceFilename: 'first.zip',
+      romsRejected: 1,
+      phase: 'Failed',
+      hasErrors: true,
+    };
+    vi.mocked(listJobs).mockImplementation(
+      async (options) =>
+        ({
+          data: completePage(
+            options?.query?.correlationId
+              ? [
+                  latest,
+                  failed,
+                ]
+              : [],
+          ),
+        }) as Awaited<ReturnType<typeof listJobs>>,
+    );
+    mockGetJobById.mockImplementation(async ({ path }) => ({
+      data: path.jobId === latest.id ? latest : failed,
+    }));
+    vi.mocked(listJobItems).mockResolvedValue({
+      data: completePage([
+        {
+          id: 'item',
+          kind: 'rom',
+          fileName: 'unmatched.bin',
+          outcome: 'rejected',
+          reason: 'NoCatalogMatch',
+          matchedTitles: [],
+          sizeBytes: '512',
+        },
+      ]),
+    } as Awaited<ReturnType<typeof listJobItems>>);
+    render(<ImportPage />, {
+      routerOptions: {
+        initialEntries: [
+          `/roms/import?batch=${batchId}`,
+        ],
+      },
+    });
+    expect(
+      await screen.findByRole('heading', {
+        name: 'second.zip',
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByText('Loaded imports · 1 completed · 1 failed · 1 file not stored'),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('link', {
+        name: 'Review this batch',
+      }),
+    ).toHaveAttribute('href', `/jobs?correlationId=${batchId}&archive=all`);
+    await user.click(
+      screen.getByRole('combobox', {
+        name: 'Import to review',
+      }),
+    );
+    await user.click(
+      await screen.findByRole('option', {
+        name: /first.zip · Failed · 1 not stored/,
+      }),
+    );
+    expect(await screen.findByText('Import failed')).toBeVisible();
+    expect(await screen.findByText('unmatched.bin')).toBeVisible();
+    expect(
+      screen.queryByRole('link', {
+        name: 'Back to Upload',
+      }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Import more files',
+      }),
+    );
+    expect(await screen.findByText('Files to import')).toBeVisible();
+  });
+
+  it('lets a manager recheck the server folder before retrying a failed move', async () => {
+    const user = userEvent.setup();
+    mockServerStatus({
+      ...unconfiguredServer,
+      directory: '/incoming',
+    });
+    vi.mocked(getServerImport).mockResolvedValueOnce({
+      error: {
+        status: 503,
+        title: 'Unavailable',
+      },
+    } as Awaited<ReturnType<typeof getServerImport>>);
+    render(
+      <ImportReceipt
+        job={{
+          ...recentJob,
+          jobType: 'upload',
+          phase: 'Failed',
+          importSourcePath: '/incoming',
+          importMove: true,
+          romsRejected: 0,
+        }}
+      />,
+    );
+    expect(screen.getByText(/Checking the server folder for retry options/)).toBeVisible();
+    const retry = await screen.findByRole('button', {
+      name: 'Retry folder status',
+    });
+    expect(screen.getByText(/Could not check whether/)).toBeVisible();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Retry remaining files',
+      }),
+    ).not.toBeInTheDocument();
+    await user.click(retry);
+    expect(
+      await screen.findByRole('button', {
+        name: 'Retry remaining files',
+      }),
+    ).toBeVisible();
+    expect(startServerImport).not.toHaveBeenCalled();
+  });
+
+  it('explains that cancelling a server copy leaves originals in the folder', async () => {
+    const user = userEvent.setup();
+    const id = 'ae5f342d-04cc-4672-8cd2-c51650871ddf';
+    mockGetJobById.mockResolvedValue({
+      data: {
+        ...runningJob,
+        id,
+        importSourcePath: '/incoming',
+        importMove: false,
+      },
+    });
+    render(<ImportPage />, {
+      routerOptions: {
+        initialEntries: [
+          `/roms/import?job=${id}`,
+        ],
+      },
+    });
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Cancel import',
+      }),
+    );
+    expect(await screen.findByText(/originals stay in the server folder/)).toBeVisible();
   });
 
   it('recovers accepted imports from the URL after refresh', async () => {

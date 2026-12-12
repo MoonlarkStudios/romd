@@ -2,6 +2,10 @@ import { Button, Group, SegmentedControl, Skeleton, Stack, Tabs, Text, Title } f
 import { IconArrowLeft, IconUpload } from '@tabler/icons-react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EmptyState } from '../../components/EmptyState';
+import {
+  importHistoryState,
+  importReceiptReturn,
+} from '../../components/Import/importReceiptLinks';
 import workspace from '../../components/Workspace/Workspace.module.css';
 import { usePlatform } from '../../hooks/api/usePlatforms';
 import { usePermissions } from '../../hooks/usePermissions';
@@ -32,10 +36,17 @@ export function SystemHub() {
   }>();
   const navigate = useNavigate();
   const { state } = useLocation();
-  const backToSystems = systemsListReturnPath(state);
   const [params, setParams] = useSearchParams();
+  const receipt = importReceiptReturn(params);
   const platformQuery = usePlatform(systemKey);
-  const { canUploadRoms } = usePermissions();
+  const { canUploadRoms, canManageSources } = usePermissions();
+  const back = receipt ?? (canManageSources ? systemsListReturnPath(state) : '/catalog');
+  const history = receipt ? importHistoryState(state) : undefined;
+  const backLabel = receipt
+    ? 'Back to import results'
+    : canManageSources
+      ? 'All systems'
+      : 'Back to Catalog';
   const active =
     HUB_TABS.find((tab) => tab === params.get('tab')) ??
     (params.has('dat') || params.has('setup')
@@ -67,8 +78,11 @@ export function SystemHub() {
         title="System not found"
         description="It may have been deleted or merged into another system."
         action={{
-          label: 'Back to Systems',
-          onClick: () => navigate(backToSystems),
+          label: backLabel,
+          onClick: () =>
+            navigate(back, {
+              state: history,
+            }),
         }}
       />
     );
@@ -82,14 +96,15 @@ export function SystemHub() {
       <Stack gap="md">
         <Button
           component={Link}
-          to={backToSystems}
+          to={back}
+          state={history}
           variant="subtle"
           color="gray"
           p={0}
           w="fit-content"
           leftSection={<IconArrowLeft size={15} />}
         >
-          All systems
+          {backLabel}
         </Button>
         <Group
           justify="space-between"
@@ -134,7 +149,10 @@ export function SystemHub() {
           {canUploadRoms && (
             <Button
               component={Link}
-              to="/import"
+              to={`/roms/import?${new URLSearchParams({
+                systemKey,
+                systemTab: active,
+              })}`}
               variant="default"
               leftSection={<IconUpload size={16} />}
             >

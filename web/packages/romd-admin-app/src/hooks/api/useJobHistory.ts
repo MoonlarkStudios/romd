@@ -12,8 +12,9 @@ export type JobHistoryFilters = Omit<
   archive?: string;
 };
 
-export function useJobHistory(filters: JobHistoryFilters) {
+export function useJobHistory(filters: JobHistoryFilters, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: [
       ...jobKeys.all,
       'history',

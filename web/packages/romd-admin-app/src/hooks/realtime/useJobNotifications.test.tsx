@@ -1,4 +1,5 @@
 import { MantineProvider } from '@mantine/core';
+import { notifications, notificationsStore } from '@mantine/notifications';
 import type { Job } from '@romd/admin-api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, renderHook } from '@testing-library/react';
@@ -11,21 +12,8 @@ import {
 } from '../../test/fixtures/mediaReconciliationJobs';
 import { useJobNotifications } from './useJobNotifications';
 
-const { showSpy, updateSpy, hideSpy, jobsState } = vi.hoisted(() => ({
-  showSpy: vi.fn(),
-  updateSpy: vi.fn(),
-  hideSpy: vi.fn(),
-  jobsState: {
-    jobs: [] as unknown[],
-  },
-}));
-
-vi.mock('@mantine/notifications', () => ({
-  notifications: {
-    show: showSpy,
-    update: updateSpy,
-    hide: hideSpy,
-  },
+const jobsState = vi.hoisted(() => ({
+  jobs: [] as Job[],
 }));
 
 vi.mock('../api/useJobs', () => ({
@@ -33,12 +21,6 @@ vi.mock('../api/useJobs', () => ({
     data: jobsState.jobs,
   }),
 }));
-
-interface NotificationProps {
-  title?: string;
-  message?: string;
-  color?: string;
-}
 
 function makeJob(overrides: Record<string, unknown>): Job {
   return {
@@ -63,10 +45,17 @@ function renderNotificationsHook(
       },
     },
   }),
+  initialEntry = '/',
 ) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>{children}</MemoryRouter>
+      <MemoryRouter
+        initialEntries={[
+          initialEntry,
+        ]}
+      >
+        {children}
+      </MemoryRouter>
     </QueryClientProvider>
   );
   return renderHook(
@@ -80,40 +69,26 @@ function renderNotificationsHook(
   );
 }
 
-function allTerminalCalls(): NotificationProps[] {
-  return [
-    ...showSpy.mock.calls,
-    ...updateSpy.mock.calls,
-  ].map((call) => call[0] as NotificationProps);
+beforeEach(() => {
+  jobsState.jobs = [];
+  notifications.clean();
+});
+
+const messages = () => notificationsStore.getState().notifications;
+
+function renderMessage() {
+  expect(messages()).toHaveLength(1);
+  return render(<MantineProvider>{messages()[0].message}</MantineProvider>);
 }
 
-describe('media convergence notifications', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    jobsState.jobs = [];
-  });
+describe('job transitions and feedback', () => {
   it.each([
-    [
-      'Completed',
-      'Completed',
-      'Complete',
-      'green',
-    ],
-    [
-      'Failed',
-      'Failed',
-      'Failed',
-      'red',
-    ],
-    [
-      'Superseded',
-      'Superseded',
-      'Superseded',
-      'gray',
-    ],
-  ])('keeps %s notifications distinct and refreshes retained media metadata', (phase, outcome, label, color) => {
+    'Completed',
+    'Failed',
+    'Superseded',
+  ])('refreshes media metadata after %s and only alerts on failure', (phase) => {
     const cache = new QueryClient();
-    for (const key of [
+    const keys = [
       [
         'roms',
       ],
@@ -124,8 +99,8 @@ describe('media convergence notifications', () => {
       [
         'titleDetail',
       ],
-    ])
-      cache.setQueryData(key, {});
+    ];
+    for (const key of keys) cache.setQueryData(key, {});
     jobsState.jobs = [
       subjectReconciliationJob(),
     ];
@@ -133,242 +108,387 @@ describe('media convergence notifications', () => {
     jobsState.jobs = [
       subjectReconciliationJob({
         phase,
-        outcome,
+        outcome: phase,
         isTerminal: true,
       }),
     ];
     rerender();
-    expect(updateSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: `Media reconciliation: ${label}`,
-        color,
-        loading: false,
-      }),
-    );
-    for (const key of [
-      [
-        'roms',
-      ],
-      [
-        'dashboard',
-        'storage',
-      ],
-      [
-        'titleDetail',
-      ],
-    ])
-      expect(cache.getQueryState(key)?.isInvalidated).toBe(true);
+    expect(messages()).toHaveLength(phase === 'Failed' ? 1 : 0);
+    for (const key of keys) expect(cache.getQueryState(key)?.isInvalidated).toBe(true);
   });
-  it('uses failed disc counters rather than the count of bulk job error records', () => {
+
+  it('uses media item counters in a partial result and links to the job', () => {
     const { rerender } = renderNotificationsHook();
-    jobsState.jobs = [
-      selectionReconciliationJob({
-        isTerminal: true,
-        phase: 'CompletedWithErrors',
-        selection: {
-          ...selectionReconciliationJob().selection,
-          failed: 5,
-          completed: 6,
+    const original = selectionReconciliationJob();
+    const job = selectionReconciliationJob({
+      phase: 'CompletedWithErrors',
+      isTerminal: true,
+      selection: {
+        ...original.selection,
+        failed: 5,
+        completed: 6,
+      },
+      errors: [
+        {
+          item: 'bulk',
+          message: 'Child failures',
+          occurredAt: '2026-10-02T15:00:00Z',
         },
-        hasErrors: true,
-        errors: [
-          {
-            item: 'bulk',
-            message: 'Child failures',
-            occurredAt: '2026-10-02T15:00:00Z',
-          },
-        ],
-      }),
+      ],
+    });
+    jobsState.jobs = [
+      job,
     ];
     rerender();
-    expect(showSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: 'Media reconciliation: Completed with errors',
-        message: '6 / 6 finished · 5 failed · 2 skipped',
-        color: 'yellow',
+    const message = renderMessage();
+    expect(message.getByText(/6 \/ 6 finished · 5 failed · 2 skipped/)).toBeInTheDocument();
+    expect(
+      message.getByRole('link', {
+        name: 'View job',
       }),
-    );
+    ).toHaveAttribute('href', `/jobs/${job.id}`);
   });
-  it('updates progress for changed bulk counters even when the percentage is unchanged', () => {
+
+  it('keeps active deferrals, progress and changed bulk counters quiet', () => {
+    const first = selectionReconciliationJob();
     jobsState.jobs = [
-      selectionReconciliationJob(),
+      first,
     ];
     const { rerender } = renderNotificationsHook();
     jobsState.jobs = [
       selectionReconciliationJob({
         selection: {
-          ...selectionReconciliationJob().selection,
+          ...first.selection,
           completed: 4,
         },
       }),
     ];
     rerender();
-    expect(updateSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: expect.stringContaining('4 / 6 finished'),
-        loading: true,
-      }),
-    );
-  });
-  it('shows active deferral and a changed next attempt without a success toast', () => {
     jobsState.jobs = [
-      subjectReconciliationJob({
-        phase: 'Pending',
-      }),
-    ];
-    const { rerender } = renderNotificationsHook();
-    jobsState.jobs = [
-      subjectReconciliationJob({
-        phase: 'Pending',
+      selectionReconciliationJob({
         nextAttemptAt: '2026-10-02T15:00:00Z',
+        phase: 'Pending',
       }),
     ];
     rerender();
-    expect(updateSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: expect.stringContaining('Deferred: Next attempt'),
-        loading: true,
-        autoClose: false,
-      }),
-    );
-    expect(allTerminalCalls().some((call) => call.color === 'green')).toBe(false);
-  });
-});
-
-describe('useJobNotifications', () => {
-  beforeEach(() => {
-    showSpy.mockClear();
-    updateSpy.mockClear();
-    hideSpy.mockClear();
-    jobsState.jobs = [];
+    expect(messages()).toHaveLength(0);
   });
 
-  it('shows a neutral deferred notification, not the green success toast, on a deferred transition', () => {
-    jobsState.jobs = [
-      makeJob({}),
-    ];
+  it.each([
+    true,
+    false,
+  ])('explains a deferred publication when first observed terminal is %s', (firstSeenTerminal) => {
+    if (!firstSeenTerminal)
+      jobsState.jobs = [
+        makeJob({}),
+      ];
     const { rerender } = renderNotificationsHook();
-
     jobsState.jobs = [
       makeJob({
         isTerminal: true,
         phase: 'Deferred',
         publicationOutcome: 'InputsChanged',
-        progressPercent: '100',
       }),
     ];
     rerender();
-
-    expect(updateSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: 'Library publication: Deferred',
-        message:
-          'The library changed during publication. Review the updated changes and publish again.',
-        color: 'gray',
-      }),
-    );
-    const calls = allTerminalCalls();
-    expect(calls.some((props) => props.color === 'green')).toBe(false);
-    expect(calls.some((props) => props.message?.includes('processed successfully'))).toBe(false);
+    expect(renderMessage().getByText(/The library changed during publication/)).toBeInTheDocument();
+    expect(messages()[0]).toMatchObject({
+      color: 'orange',
+      title: 'Publish Family Room · Deferred',
+    });
   });
 
-  it('shows the deferred notification for a job that appears already terminal', () => {
-    const { rerender } = renderNotificationsHook();
-
-    jobsState.jobs = [
-      makeJob({
-        id: 'm2',
-        isTerminal: true,
-        phase: 'Deferred',
-      }),
-    ];
-    rerender();
-
-    expect(showSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: 'Library publication: Deferred',
-        color: 'gray',
-      }),
-    );
-    expect(allTerminalCalls().some((props) => props.color === 'green')).toBe(false);
-  });
-
-  it('still shows the green success toast for a completed materialization', () => {
+  it.each([
+    'Completed',
+    'Cancelled',
+  ])('keeps a publication quiet through %s', (phase) => {
     jobsState.jobs = [
       makeJob({}),
     ];
     const { rerender } = renderNotificationsHook();
-
     jobsState.jobs = [
       makeJob({
         isTerminal: true,
-        phase: 'Completed',
-        progressPercent: '100',
+        phase,
       }),
     ];
     rerender();
+    expect(messages()).toHaveLength(0);
+  });
 
-    expect(updateSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: 'Library publication: Complete',
-        message: 'Family Room processed successfully',
-        color: 'green',
-      }),
+  it('does not bury a failure behind six unclosable progress notices', () => {
+    const { rerender } = renderNotificationsHook();
+    jobsState.jobs = Array.from(
+      {
+        length: 6,
+      },
+      (_, id) =>
+        makeJob({
+          id: String(id),
+          correlationId: String(id),
+        }),
     );
+    rerender();
+    expect(messages()).toHaveLength(0);
+    jobsState.jobs = jobsState.jobs.map((job, index) =>
+      index
+        ? job
+        : {
+            ...job,
+            isTerminal: true,
+            phase: 'Failed',
+          },
+    );
+    rerender();
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0]).toMatchObject({
+      color: 'red',
+      withCloseButton: true,
+    });
+    expect(notificationsStore.getState().queue).toHaveLength(0);
+  });
+
+  it('combines unrelated exceptions into one link without a queue and releases the slot on dismissal', () => {
+    const { rerender } = renderNotificationsHook();
+    for (let i = 1; i <= 6; i++) {
+      jobsState.jobs = [
+        ...jobsState.jobs,
+        makeJob({
+          id: String(i),
+          correlationId: String(i),
+          phase: 'Failed',
+          isTerminal: true,
+        }),
+      ];
+      rerender();
+    }
+    expect(
+      renderMessage().getByRole('link', {
+        name: 'View job history',
+      }),
+    ).toHaveAttribute('href', '/jobs');
+    expect(notificationsStore.getState().queue).toHaveLength(0);
+    notifications.hide(messages()[0].id ?? '');
+    jobsState.jobs = [
+      ...jobsState.jobs,
+      makeJob({
+        id: 'another',
+        correlationId: 'another',
+        phase: 'Failed',
+        isTerminal: true,
+      }),
+    ];
+    rerender();
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0].title).toBe('Publish Family Room · Failed');
+  });
+
+  it('keeps a selected receipt quiet without suppressing a failing sibling in the open batch', () => {
+    const batchId = '00000000-1111-4222-8333-444444444444';
+    const open = '11111111-1111-4222-8333-444444444444';
+    const sibling = '22222222-1111-4222-8333-444444444444';
+    const { rerender } = renderNotificationsHook(
+      undefined,
+      `/roms/import?batch=${batchId}&job=${open}`,
+    );
+    const failure = (id: string) =>
+      makeJob({
+        id,
+        correlationId: batchId,
+        jobType: 'upload',
+        phase: 'Failed',
+        isTerminal: true,
+      });
+    jobsState.jobs = [
+      failure(open),
+    ];
+    rerender();
+    expect(messages()).toHaveLength(0);
+    jobsState.jobs = [
+      failure(open),
+      failure(sibling),
+    ];
+    rerender();
+    expect(
+      renderMessage().getByRole('link', {
+        name: 'View related jobs',
+      }),
+    ).toHaveAttribute('href', `/jobs?correlationId=${batchId}&archive=all`);
+  });
+
+  it('links an unseen failure when the active import URL only identifies a batch', () => {
+    const batchId = '00000000-1111-4222-8333-444444444444';
+    const { rerender } = renderNotificationsHook(undefined, `/roms/import?batch=${batchId}`);
+    jobsState.jobs = [
+      makeJob({
+        id: 'first',
+        correlationId: batchId,
+        jobType: 'upload',
+        phase: 'Completed',
+        isTerminal: true,
+      }),
+      makeJob({
+        id: 'second',
+        correlationId: batchId,
+        jobType: 'upload',
+        phase: 'Failed',
+        isTerminal: true,
+      }),
+    ];
+    rerender();
+    expect(
+      renderMessage().getByRole('link', {
+        name: 'View import results',
+      }),
+    ).toHaveAttribute('href', '/jobs/second#import-results');
+  });
+
+  it('does not announce an older failure exposed by archiving a recent job', () => {
+    jobsState.jobs = [
+      makeJob({
+        id: 'recent',
+        createdAt: '2026-11-01T15:00:00Z',
+      }),
+    ];
+    const { rerender } = renderNotificationsHook();
+    jobsState.jobs = [
+      makeJob({
+        id: 'older',
+        createdAt: '2026-10-01T15:00:00Z',
+        completedAt: '2026-10-02T16:00:00Z',
+        isTerminal: true,
+        phase: 'Failed',
+      }),
+    ];
+    rerender();
+    expect(messages()).toHaveLength(0);
+  });
+
+  it('handles a job running at reload, even if its terminal state has no error records', () => {
+    jobsState.jobs = [
+      makeJob({
+        id: 'upload',
+        jobType: 'upload',
+      }),
+    ];
+    const { result, rerender } = renderNotificationsHook();
+    jobsState.jobs = [
+      makeJob({
+        id: 'upload',
+        jobType: 'upload',
+        isTerminal: true,
+        phase: 'Failed',
+      }),
+    ];
+    rerender();
+    const link = renderMessage().getByRole('link', {
+      name: 'View import results',
+    });
+    expect(link).toHaveAttribute('href', '/jobs/upload#import-results');
+    fireEvent.click(link);
+    expect(result.current).toBe('/jobs/upload');
+    expect(messages()).toHaveLength(0);
+  });
+
+  it('groups related exceptions across updates and never reopens a dismissed group', () => {
+    const { rerender } = renderNotificationsHook();
+    const failed = (id: string) =>
+      makeJob({
+        id,
+        jobType: 'upload',
+        phase: 'CompletedWithErrors',
+        isTerminal: true,
+      });
+    jobsState.jobs = [
+      failed('one'),
+      failed('two'),
+    ];
+    rerender();
+    jobsState.jobs = [
+      ...jobsState.jobs,
+      failed('three'),
+    ];
+    rerender();
+    const link = renderMessage().getByRole('link', {
+      name: 'View related jobs',
+    });
+    expect(link).toHaveAttribute('href', '/jobs?correlationId=c1&archive=all');
+    notifications.hide(messages()[0].id ?? '');
+    jobsState.jobs = [
+      ...jobsState.jobs,
+      failed('four'),
+    ];
+    rerender();
+    expect(messages()).toHaveLength(0);
+    jobsState.jobs = [
+      ...jobsState.jobs,
+      {
+        ...failed('five'),
+        correlationId: 'other',
+      },
+    ];
+    rerender();
+    expect(messages()).toHaveLength(1);
+  });
+
+  it('links a growing group without creating another toast', () => {
+    const { rerender } = renderNotificationsHook();
+    jobsState.jobs = [
+      makeJob({
+        id: 'one',
+        phase: 'Failed',
+        isTerminal: true,
+      }),
+    ];
+    rerender();
+    const firstId = messages()[0].id;
+    jobsState.jobs = [
+      ...jobsState.jobs,
+      makeJob({
+        id: 'two',
+        phase: 'Failed',
+        isTerminal: true,
+      }),
+    ];
+    rerender();
+    expect(
+      renderMessage().getByRole('link', {
+        name: 'View related jobs',
+      }),
+    ).toBeInTheDocument();
+    expect(messages()[0].id).toBe(firstId);
+  });
+
+  it('keeps an open job quiet while still invalidating its data', () => {
+    const cache = new QueryClient();
+    cache.setQueryData(
+      [
+        'libraries',
+      ],
+      {},
+    );
+    const { rerender } = renderNotificationsHook(cache, '/jobs/m1');
+    jobsState.jobs = [
+      makeJob({
+        phase: 'Failed',
+        isTerminal: true,
+      }),
+    ];
+    rerender();
+    expect(messages()).toHaveLength(0);
+    expect(
+      cache.getQueryState([
+        'libraries',
+      ])?.isInvalidated,
+    ).toBe(true);
   });
 });
 
-it.each([
-  [
-    'Cancelled',
-    'Cancelled',
-    'gray',
-  ],
-  [
-    'Failed',
-    'Failed',
-    'red',
-  ],
-  [
-    'CompletedWithErrors',
-    'Completed with errors',
-    'yellow',
-  ],
-])('reports %s without a success notification', (phase, label, color) => {
-  updateSpy.mockClear();
-  jobsState.jobs = [
-    makeJob({}),
-  ];
-  const { rerender } = renderNotificationsHook();
-  jobsState.jobs = [
-    makeJob({
-      isTerminal: true,
-      phase,
-    }),
-  ];
-  rerender();
-  expect(updateSpy).toHaveBeenCalledWith(
-    expect.objectContaining({
-      title: `Library publication: ${label}`,
-      color,
-    }),
-  );
-});
-
 describe.each([
-  {
-    jobType: 'enrichment',
-    failureTitle: 'Title enrichment: Failed',
-  },
-  {
-    jobType: 'bulk_enrichment',
-    failureTitle: 'Bulk enrichment (legacy): Failed',
-  },
-  {
-    jobType: 'artwork-completion',
-    failureTitle: 'Enrichment run stopped with an error',
-  },
-])('$jobType notifications', ({ jobType, failureTitle }) => {
+  'enrichment',
+  'bulk_enrichment',
+  'artwork-completion',
+])('%s feedback', (jobType) => {
   const job = (overrides: Record<string, unknown> = {}) =>
     makeJob({
       id: 'run',
@@ -377,18 +497,11 @@ describe.each([
       total: 12,
       ...overrides,
     });
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    jobsState.jobs = [];
-  });
-
   it.each([
     'Completed',
     'Cancelled',
   ])('keeps the job quiet through %s', (phase) => {
     const { rerender } = renderNotificationsHook();
-
     jobsState.jobs = [
       job({
         phase: 'Pending',
@@ -412,26 +525,23 @@ describe.each([
     rerender();
     jobsState.jobs = [
       job({
-        isTerminal: true,
         phase,
+        isTerminal: true,
       }),
       job({
         id: 'already-finished',
-        isTerminal: true,
         phase,
+        isTerminal: true,
       }),
     ];
     rerender();
-
-    expect(showSpy).not.toHaveBeenCalled();
-    expect(updateSpy).not.toHaveBeenCalled();
-    expect(hideSpy).not.toHaveBeenCalled();
+    expect(messages()).toHaveLength(0);
   });
 
   it.each([
     false,
     true,
-  ])('links a failure to the job when first seen terminal is %s', (firstSeenTerminal) => {
+  ])('links one failure across recent page churn when first seen terminal is %s', (firstSeenTerminal) => {
     const { result, rerender } = renderNotificationsHook();
     if (!firstSeenTerminal) {
       jobsState.jobs = [
@@ -441,60 +551,42 @@ describe.each([
       ];
       rerender();
     }
-
-    // Failed retries are distinct jobs even when their source and scope match.
     const failed = job({
-      isTerminal: true,
       phase: 'Failed',
+      isTerminal: true,
     });
     jobsState.jobs = [
       failed,
     ];
     rerender();
+    const link = renderMessage().getByRole('link', {
+      name: 'View job',
+    });
+    expect(link).toHaveAttribute('href', '/jobs/run');
+    expect(messages()[0].color).toBe('red');
+    fireEvent.click(link);
+    expect(result.current).toBe('/jobs/run');
+    expect(messages()).toHaveLength(0);
     jobsState.jobs = [];
     rerender();
     jobsState.jobs = [
       failed,
     ];
     rerender();
-
-    expect(showSpy).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        id: 'job-run',
-        title: failureTitle,
-        color: 'red',
-      }),
-    );
-    expect(updateSpy).not.toHaveBeenCalled();
-    const message = showSpy.mock.calls[0][0].message as ReactNode;
-    // The global Notifications host is outside the router.
-    const { getByRole } = render(<MantineProvider>{message}</MantineProvider>);
-    const link = getByRole('link', {
-      name: 'View job',
-    });
-    expect(link).toHaveAttribute('href', '/jobs/run');
-    fireEvent.click(link);
-    expect(result.current).toBe('/jobs/run');
-    expect(hideSpy).toHaveBeenCalledExactlyOnceWith('job-run');
-
+    expect(messages()).toHaveLength(0);
     jobsState.jobs = [
       failed,
       job({
         id: 'retry',
-        isTerminal: true,
+        correlationId: 'next-action',
         phase: 'Failed',
+        isTerminal: true,
       }),
     ];
     rerender();
-    expect(showSpy).toHaveBeenCalledTimes(2);
-    expect(showSpy).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        id: 'job-retry',
-      }),
-    );
+    expect(messages()).toHaveLength(1);
   });
-
-  it('shows a single warning for a completed job with errors', () => {
+  it('warns once for partial completion', () => {
     const { rerender } = renderNotificationsHook();
     jobsState.jobs = [
       job({
@@ -505,25 +597,19 @@ describe.each([
     rerender();
     jobsState.jobs = [
       job({
-        isTerminal: true,
         phase: 'Completed',
         hasErrors: true,
+        isTerminal: true,
       }),
     ];
     rerender();
-
-    expect(showSpy).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        color: 'yellow',
-      }),
-    );
-    expect(updateSpy).not.toHaveBeenCalled();
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0].color).toBe('orange');
   });
-
-  it('keeps terminal failures from the initial snapshot quiet', () => {
+  it('keeps failures from the initial snapshot quiet even after page churn', () => {
     const failed = job({
-      isTerminal: true,
       phase: 'Failed',
+      isTerminal: true,
     });
     jobsState.jobs = [
       failed,
@@ -535,9 +621,7 @@ describe.each([
       failed,
     ];
     rerender();
-
-    expect(showSpy).not.toHaveBeenCalled();
-    expect(updateSpy).not.toHaveBeenCalled();
+    expect(messages()).toHaveLength(0);
   });
 });
 
@@ -808,13 +892,44 @@ describe('metadata update notifications', () => {
       }),
     ];
     rerender();
-    expect(showSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: 'Metadata update: Completed with errors',
-        message: 'SNES · 2 titles will retry automatically.',
-        color: 'yellow',
-      }),
-    );
+    expect(renderMessage().getByText(/2 titles will retry automatically/)).toBeInTheDocument();
+    expect(messages()[0]).toMatchObject({
+      title: 'Update metadata · SNES · Completed with errors',
+      color: 'orange',
+    });
     for (const key of keys) expect(cache.getQueryState(key)?.isInvalidated).toBe(true);
   });
+});
+
+it('coalesces aggregate refreshes for simultaneous import completions', () => {
+  vi.useFakeTimers();
+  const cache = new QueryClient();
+  try {
+    const invalidations = vi.spyOn(cache, 'invalidateQueries');
+    const { rerender } = renderNotificationsHook(cache);
+    jobsState.jobs = Array.from(
+      {
+        length: 6,
+      },
+      (_, id) =>
+        makeJob({
+          id: String(id),
+          jobType: 'upload',
+          phase: 'Completed',
+          isTerminal: true,
+        }),
+    );
+    rerender();
+    const calls = (key: string) =>
+      invalidations.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === key);
+    expect(calls('roms')).toHaveLength(1);
+    expect(calls('trackedCollection')).toHaveLength(0);
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(calls('trackedCollection')).toHaveLength(1);
+  } finally {
+    cache.clear();
+    vi.useRealTimers();
+  }
 });

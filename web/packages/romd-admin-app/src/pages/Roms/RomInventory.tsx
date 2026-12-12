@@ -16,6 +16,7 @@ import { IconSearch } from '@tabler/icons-react';
 import { Link, useSearchParams } from 'react-router';
 import { type StatusFilter, useRomsList } from '../../hooks/api/useRomsList';
 import { formatBytes } from '../../utils/format';
+import classes from './RomInventory.module.css';
 
 export function RomInventory() {
   const [params, setParams] = useSearchParams();
@@ -48,6 +49,7 @@ export function RomInventory() {
       })) ?? [];
   const change = (key: string, value: string) => {
     const next = new URLSearchParams(params);
+    next.set('tab', 'all');
     if (value) next.set(key, value);
     else next.delete(key);
     setParams(next, {
@@ -92,6 +94,23 @@ export function RomInventory() {
             },
           ]}
         />
+        {(status || search) && (
+          <Button
+            variant="subtle"
+            color="gray"
+            onClick={() => {
+              const next = new URLSearchParams(params);
+              next.set('tab', 'all');
+              next.delete('q');
+              next.delete('status');
+              setParams(next, {
+                replace: true,
+              });
+            }}
+          >
+            Clear filters
+          </Button>
+        )}
       </Group>
       {query.isPending ? (
         <Skeleton height={160} />
@@ -111,7 +130,7 @@ export function RomInventory() {
             </Alert>
           )}
           {!!items.length && (
-            <Table.ScrollContainer minWidth={650}>
+            <div className={classes.inventory}>
               <Table
                 verticalSpacing="sm"
                 highlightOnHover
@@ -122,8 +141,18 @@ export function RomInventory() {
                   <Table.Tr>
                     <Table.Th>Filename</Table.Th>
                     <Table.Th w={130}>Status</Table.Th>
-                    <Table.Th w={110}>Size</Table.Th>
-                    <Table.Th w={130}>Imported</Table.Th>
+                    <Table.Th
+                      w={110}
+                      className={classes.secondary}
+                    >
+                      Size
+                    </Table.Th>
+                    <Table.Th
+                      w={130}
+                      className={classes.secondary}
+                    >
+                      Imported
+                    </Table.Th>
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
@@ -141,6 +170,14 @@ export function RomInventory() {
                         >
                           {rom.originalFilename}
                         </Anchor>
+                        <Text
+                          size="xs"
+                          c="dimmed"
+                          className={classes.compactDetails}
+                        >
+                          {formatBytes(rom.size)}
+                          {rom.importedAt && ` · ${new Date(rom.importedAt).toLocaleDateString()}`}
+                        </Text>
                       </Table.Td>
                       <Table.Td>
                         <Badge
@@ -156,8 +193,8 @@ export function RomInventory() {
                           {rom.status}
                         </Badge>
                       </Table.Td>
-                      <Table.Td>{formatBytes(rom.size)}</Table.Td>
-                      <Table.Td>
+                      <Table.Td className={classes.secondary}>{formatBytes(rom.size)}</Table.Td>
+                      <Table.Td className={classes.secondary}>
                         <Text
                           size="sm"
                           c="dimmed"
@@ -171,7 +208,7 @@ export function RomInventory() {
                   ))}
                 </Table.Tbody>
               </Table>
-            </Table.ScrollContainer>
+            </div>
           )}
           {!query.isError && !items.length && (
             <Text

@@ -32,6 +32,7 @@ beforeEach(() => {
   vi.mocked(getRomStats).mockResolvedValue(
     result({
       unidentifiedCount: 2,
+      unroutedCount: 5,
     }),
   );
   vi.mocked(listDats).mockResolvedValue(
@@ -77,6 +78,89 @@ it('starts with attention and opens inventory only on demand', async () => {
     }),
   ).toHaveAttribute('href', '/roms/import?tab=all');
 });
+it.each([
+  'unidentified',
+  'unrouted',
+])('opens deep links for %s files directly and counts only affected files', async (status) => {
+  render(<Roms />, {
+    routerOptions: {
+      initialEntries: [
+        `/roms?status=${status}`,
+      ],
+    },
+  });
+  expect(await screen.findByLabelText('7 files need attention')).toBeVisible();
+  expect(
+    screen.getByRole('tab', {
+      name: 'All files',
+    }),
+  ).toHaveAttribute('aria-selected', 'true');
+  expect(listRoms).toHaveBeenCalledWith(
+    expect.objectContaining({
+      query: expect.objectContaining({
+        status,
+      }),
+    }),
+  );
+  expect(screen.queryByText('Attention queue')).not.toBeInTheDocument();
+});
+
+it('keeps All files active when clearing a direct filter', async () => {
+  render(<Roms />, {
+    routerOptions: {
+      initialEntries: [
+        '/roms?status=unrouted',
+      ],
+    },
+  });
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Clear filters',
+    }),
+  );
+  expect(
+    screen.getByRole('tab', {
+      name: 'All files',
+    }),
+  ).toHaveAttribute('aria-selected', 'true');
+  expect(listRoms).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      query: expect.objectContaining({
+        status: undefined,
+      }),
+    }),
+  );
+});
+it('returns to the file that prompted a DAT upload and preserves its list filters', () => {
+  render(<Roms importing />, {
+    routerOptions: {
+      initialEntries: [
+        '/roms/import?tab=all&status=unidentified&q=game&fromFile=one&job=123',
+      ],
+    },
+  });
+  expect(
+    screen.getByRole('link', {
+      name: 'Back to file',
+    }),
+  ).toHaveAttribute('href', '/roms/one?tab=all&status=unidentified&q=game');
+});
+
+it('returns to the original system tab without leaking upload parameters', async () => {
+  render(<Roms importing />, {
+    routerOptions: {
+      initialEntries: [
+        '/roms/import?systemKey=snes&systemTab=sources&job=old',
+      ],
+    },
+  });
+  expect(
+    screen.getByRole('link', {
+      name: 'Back to system',
+    }),
+  ).toHaveAttribute('href', '/systems/snes?tab=sources');
+});
+
 it('shows lowercase API statuses correctly in file details', async () => {
   vi.mocked(listRoms).mockResolvedValue(
     result({

@@ -28,6 +28,7 @@ const callbacks = {
   onCancel: vi.fn(),
   onArchive: vi.fn(),
   onRetry: vi.fn(),
+  onDownloadError: vi.fn(),
   retryingId: null,
   actionsPending: false,
 };
@@ -146,4 +147,25 @@ it('offers archive but no unsupported retry after a metadata update defers title
       name: /Cancel|Retry/,
     }),
   ).not.toBeInTheDocument();
+});
+
+it('reports a failed download to the owning job surface', async () => {
+  vi.mocked(downloadExportFile).mockRejectedValueOnce(new Error('Unavailable'));
+  render(
+    <JobActions
+      {...callbacks}
+      job={completed}
+    />,
+  );
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: /Actions for/,
+    }),
+  );
+  await userEvent.click(
+    screen.getByRole('menuitem', {
+      name: 'Download',
+    }),
+  );
+  expect(callbacks.onDownloadError).toHaveBeenCalledExactlyOnceWith(completed);
 });

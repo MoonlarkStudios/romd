@@ -86,8 +86,17 @@ export function SourcesTab({ systemKey }: { systemKey: string }) {
   };
   if (selected) {
     const next = new URLSearchParams();
-    const sourceTitle = params.get('sourceTitle');
-    if (sourceTitle !== null) next.set('sourceTitle', sourceTitle);
+    for (const key of [
+      'sourceTitle',
+      'importJob',
+      'fileOutcome',
+      'fileQuery',
+      'fileCursor',
+      'fileItem',
+    ]) {
+      const value = params.get(key);
+      if (value !== null) next.set(key, value);
+    }
     return (
       <Navigate
         replace

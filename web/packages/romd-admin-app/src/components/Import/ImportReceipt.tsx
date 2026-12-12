@@ -6,6 +6,7 @@ import { Link } from 'react-router';
 import { useServerImportStatus } from '../../hooks/api/useServerImport';
 import { usePermissions } from '../../hooks/usePermissions';
 import { JobStatusBadge } from '../Jobs/JobStatusBadge';
+import { getJobOutcome } from '../Jobs/jobTypeRegistry';
 import workspace from '../Workspace/Workspace.module.css';
 import {
   importHistoryUrl,
@@ -17,20 +18,22 @@ import { ProvenanceLedger } from './ProvenanceLedger';
 import { ServerImportRetryDialog } from './ServerImportRetryDialog';
 
 export function ImportReceipt({ job, onDismiss }: { job: JobUploadJob; onDismiss?: () => void }) {
-  const { canManageTitles } = usePermissions();
+  const { canManageTitles, hasRole } = usePermissions();
   const source = job.importSourcePath;
-  const { data: server } = useServerImportStatus(!!source && canManageTitles, false);
-  const serverFolder = canManageTitles && !!source && source === server?.directory;
+  const server = useServerImportStatus(!!source && canManageTitles, false);
+  const serverFolder =
+    canManageTitles && !!source && !server.isError && source === server.data?.directory;
   const [reviewingRetry, setReviewingRetry] = useState(false);
   const [retryJobId, setRetryJobId] = useState<string>();
   const cancelled = job.phase === 'Cancelled';
   const failed = job.phase === 'Failed';
   const stopped = cancelled || failed;
   const skipped = job.romsRejected ?? 0;
-  const needsRecovery = stopped || job.phase === 'CompletedWithErrors';
-  const canReviewRetry =
+  const needsRecovery = stopped || getJobOutcome(job) === 'partial';
+  const checkRetry =
     !onDismiss &&
-    serverFolder &&
+    canManageTitles &&
+    !!source &&
     job.importMove &&
     (needsRecovery || (job.phase === 'Completed' && skipped > 0));
   const stored = job.romsIngested ?? 0;
@@ -49,7 +52,31 @@ export function ImportReceipt({ job, onDismiss }: { job: JobUploadJob; onDismiss
     >
       View retry job
     </Button>
-  ) : canReviewRetry ? (
+  ) : !checkRetry ? null : server.isPending ? (
+    <Text
+      role="status"
+      size="sm"
+    >
+      Checking the server folder for retry options…
+    </Text>
+  ) : server.isError ? (
+    <Group gap="xs">
+      <Text
+        role="alert"
+        size="sm"
+      >
+        Could not check whether this server folder can be retried.
+      </Text>
+      <Button
+        variant="light"
+        size="compact-sm"
+        loading={server.isFetching}
+        onClick={() => void server.refetch()}
+      >
+        Retry folder status
+      </Button>
+    </Group>
+  ) : serverFolder ? (
     <Button
       variant="light"
       size="compact-sm"
@@ -120,17 +147,6 @@ export function ImportReceipt({ job, onDismiss }: { job: JobUploadJob; onDismiss
           {onDismiss && (
             <Group gap="xs">
               <JobStatusBadge job={job} />
-              <Button
-                component={Link}
-                variant="subtle"
-                size="xs"
-                to={importReceiptUrl(job.id)}
-                state={{
-                  historyUrl: serverFolder ? serverImportUrl : importHistoryUrl,
-                }}
-              >
-                Open import results
-              </Button>
               <Tooltip label="Dismiss results">
                 <ActionIcon
                   variant="subtle"
@@ -191,10 +207,11 @@ export function ImportReceipt({ job, onDismiss }: { job: JobUploadJob; onDismiss
               )}
               {!source && onDismiss && (
                 <Text size="sm">
-                  Choose the originals again in Upload after checking the results.
+                  After checking the results, choose Import more files to upload the originals
+                  again.
                 </Text>
               )}
-              {!source && !onDismiss && (
+              {!source && !onDismiss && hasRole('Contributor') && (
                 <Button
                   component={Link}
                   to={uploadImportUrl}
@@ -242,7 +259,8 @@ export function ImportReceipt({ job, onDismiss }: { job: JobUploadJob; onDismiss
         <ProvenanceLedger
           jobId={job.id}
           addressable={!onDismiss}
-          canUploadAgain={!source}
+          historyUrl={onDismiss ? (serverFolder ? serverImportUrl : importHistoryUrl) : undefined}
+          canUploadAgain={!source && !onDismiss}
         />
       </Stack>
     </section>

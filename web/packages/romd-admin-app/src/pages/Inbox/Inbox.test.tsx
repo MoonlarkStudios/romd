@@ -28,6 +28,7 @@ vi.mock('@romd/admin-api-client', async () => {
     listAdminSystems: vi.fn(),
     getRomStats: vi.fn(),
     listRoms: vi.fn(),
+    purgeUnidentifiedRoms: vi.fn(),
     updateDatSystem: vi.fn(),
     createSystemAlias: vi.fn(),
     createSystem: vi.fn(),
@@ -47,6 +48,7 @@ import {
   listAdminSystems,
   listDats,
   listRoms,
+  purgeUnidentifiedRoms,
   updateDatSystem,
 } from '@romd/admin-api-client';
 
@@ -370,13 +372,148 @@ describe('Inbox', () => {
       );
     });
 
-    // The success toast continues the journey to the routed hub
-    expect(await screen.findByText('Nintendo - Super Famicom assigned.')).toBeInTheDocument();
+    expect(await screen.findByText('Catalog assigned')).toBeInTheDocument();
     expect(
-      await screen.findByRole('button', {
-        name: /view super nintendo entertainment system/i,
+      await screen.findByRole('link', {
+        name: 'Super Nintendo Entertainment System',
       }),
-    ).toBeInTheDocument();
+    ).toHaveAttribute('href', '/systems/p1');
+  });
+
+  it('keeps a failed alias actionable after assignment removes the card, without repeating the assignment', async () => {
+    const user = userEvent.setup();
+    mockAddPlatformAlias.mockResolvedValueOnce({
+      error: {
+        status: 409,
+      },
+      response: {
+        status: 409,
+      },
+    });
+    render(<Inbox />);
+    await user.click(await screen.findByPlaceholderText('Assign to system...'));
+    fireEvent.click(
+      await screen.findByRole('option', {
+        name: 'Sega Genesis',
+        hidden: true,
+      }),
+    );
+    mockListUnroutedDats.mockResolvedValue({
+      data: emptyPage,
+    });
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Assign',
+      }),
+    );
+    expect(await screen.findByText('Catalog assigned, alias not saved')).toBeVisible();
+    expect(await screen.findByText('Unrouted DATs (0)')).toBeVisible();
+    expect(screen.getByText(/alias .* is already in use/i)).toBeVisible();
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Retry alias',
+      }),
+    );
+    expect(await screen.findByText('Catalog assigned')).toBeVisible();
+    expect(mockAssignDatPlatform).toHaveBeenCalledTimes(1);
+    expect(mockAddPlatformAlias).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('Retry alias')).not.toBeInTheDocument();
+  });
+
+  it('keeps the selected system available when assignment fails', async () => {
+    mockAssignDatPlatform.mockResolvedValueOnce({
+      error: {
+        status: 409,
+      },
+    });
+    const user = userEvent.setup();
+    render(<Inbox />);
+    await user.click(await screen.findByPlaceholderText('Assign to system...'));
+    fireEvent.click(
+      await screen.findByRole('option', {
+        name: 'Sega Genesis',
+        hidden: true,
+      }),
+    );
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Assign',
+      }),
+    );
+    expect(await screen.findByText('Could not assign catalog')).toBeVisible();
+    expect(mockAddPlatformAlias).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText('Assign to system...')).toHaveValue('Sega Genesis');
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Assign',
+      }),
+    );
+    expect(await screen.findByText('Catalog assigned')).toBeVisible();
+    expect(mockAssignDatPlatform).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers retry of assignment alone when system creation has succeeded', async () => {
+    const user = userEvent.setup();
+    mockCreatePlatform.mockResolvedValue({
+      data: {
+        key: 'local-super-famicom',
+        name: 'Super Famicom',
+      },
+    });
+    mockAssignDatPlatform.mockResolvedValueOnce({
+      error: {
+        status: 503,
+      },
+    });
+    render(<Inbox />);
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'New System',
+      }),
+    );
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Create & Assign',
+      }),
+    );
+    expect(await screen.findByText('Super Famicom was created')).toBeVisible();
+    expect(await screen.findByText(/Could not assign Nintendo/)).toBeVisible();
+    expect(mockAddPlatformAlias).not.toHaveBeenCalled();
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Retry assignment',
+      }),
+    );
+    expect(await screen.findByText('Catalog assigned')).toBeVisible();
+    expect(mockCreatePlatform).toHaveBeenCalledTimes(1);
+    expect(mockAssignDatPlatform).toHaveBeenCalledTimes(2);
+    expect(mockAddPlatformAlias).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps file counts unavailable on failure and hides the bulk action', async () => {
+    mockGetLibraryStats.mockResolvedValueOnce({
+      error: {
+        status: 500,
+      },
+    });
+    render(<Inbox />);
+    expect(await screen.findByText('File counts unavailable')).toBeVisible();
+    expect(screen.queryByText('Unidentified files (0)')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Unidentified file actions',
+      }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Retry file counts',
+      }),
+    );
+    expect(
+      await screen.findByRole('link', {
+        name: 'Review 88 unidentified files',
+      }),
+    ).toHaveAttribute('href', '/roms?tab=all&status=unidentified');
   });
 
   it('skips the alias when remember is unchecked', async () => {
@@ -483,6 +620,50 @@ describe('Inbox', () => {
         }),
       );
     });
+  });
+
+  it('confirms the server-wide scope and keeps the dialog open when bulk deletion fails', async () => {
+    const user = userEvent.setup();
+    vi.mocked(purgeUnidentifiedRoms)
+      .mockResolvedValueOnce({
+        error: {
+          status: 503,
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          deletedCount: 88,
+          reclaimedFileCount: 3,
+        },
+      } as never);
+    render(<Inbox />);
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Unidentified file actions',
+      }),
+    );
+    await user.click(
+      screen.getByRole('menuitem', {
+        name: 'Delete all unidentified files',
+      }),
+    );
+    expect(screen.getByText(/every unidentified file across the server/)).toBeVisible();
+    expect(purgeUnidentifiedRoms).not.toHaveBeenCalled();
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Delete all 88 files',
+      }),
+    );
+    expect(await screen.findByText(/could not delete the files/i)).toBeVisible();
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Delete all 88 files',
+      }),
+    );
+    expect(
+      await screen.findByText('Removed 88 unidentified files. Reclaimed 3 stored files.'),
+    ).toBeVisible();
+    expect(purgeUnidentifiedRoms).toHaveBeenCalledTimes(2);
   });
 
   it('hides routing controls from non-managers', async () => {

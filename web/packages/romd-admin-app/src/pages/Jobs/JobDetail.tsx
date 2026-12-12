@@ -18,7 +18,9 @@ import { RunPanel } from '../../components/Enrichment/RunPanel';
 import { enrichmentRunKeys } from '../../components/Enrichment/useEnrichmentRun';
 import { ImportReceipt } from '../../components/Import/ImportReceipt';
 import { importHistoryUrl, serverImportUrl } from '../../components/Import/importReceiptLinks';
+import { JobOperationFeedback } from '../../components/Jobs/JobOperationFeedback';
 import { JobRow } from '../../components/Jobs/JobRows';
+import { relatedJobsUrl } from '../../components/Jobs/jobResults';
 import {
   getJobTitle,
   mediaReconciliationOutcome,
@@ -44,7 +46,7 @@ export function JobDetail() {
   const returnUrl = fromServerImport
     ? serverImportUrl
     : typeof location.state?.historyUrl === 'string' &&
-        location.state.historyUrl.startsWith('/jobs?')
+        (location.state.historyUrl === '/jobs' || location.state.historyUrl.startsWith('/jobs?'))
       ? location.state.historyUrl
       : job?.jobType === 'upload'
         ? importHistoryUrl
@@ -67,6 +69,9 @@ export function JobDetail() {
   return (
     <Stack
       className={workspace.page}
+      style={{
+        overflowWrap: 'anywhere',
+      }}
       gap="lg"
     >
       <Group gap="md">
@@ -135,6 +140,10 @@ export function JobDetail() {
                 This record is retained until scheduled cleanup removes it, 30 days after archival.
               </Alert>
             )}
+            <JobOperationFeedback
+              operations={operations}
+              jobId={job.id}
+            />
             <JobRow
               job={job}
               showFiles={false}
@@ -285,7 +294,16 @@ export function JobDetail() {
                 Job ID <Code>{job.id}</Code>
               </Text>
               <Text size="sm">
-                Correlation ID <Code>{job.correlationId}</Code>
+                Correlation ID <Code>{job.correlationId}</Code>{' '}
+                {job.correlationId && (
+                  <Anchor
+                    component={Link}
+                    size="sm"
+                    to={relatedJobsUrl(job.correlationId)}
+                  >
+                    View related jobs
+                  </Anchor>
+                )}
               </Text>
               {job.jobType === 'replace_dat' && (
                 <Text size="sm">

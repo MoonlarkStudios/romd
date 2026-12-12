@@ -1514,6 +1514,12 @@ it('follows plan scenario 8.3 from a finished run through a cancelled retry to r
       name: 'Cancel',
     }),
   );
+  expect(state.cancelled).toEqual([]);
+  await user.click(
+    await screen.findByRole('button', {
+      name: 'Confirm cancellation',
+    }),
+  );
   expect(await screen.findByText('Cancelled · 5 of 12 processed')).toBeInTheDocument();
   expect(state.cancelled).toEqual([
     'retry-failed',

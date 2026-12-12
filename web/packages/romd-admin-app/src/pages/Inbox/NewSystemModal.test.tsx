@@ -58,6 +58,7 @@ it('offers a locally registered manufacturer after the first 100 companies', asy
     <NewSystemModal
       target={datFixtures.list[0]}
       rememberAlias={false}
+      onAssigned={() => {}}
       onClose={() => {}}
     />,
   );

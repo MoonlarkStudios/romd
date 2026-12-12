@@ -499,3 +499,32 @@ it('does not infer original delivery from an explicitly empty format list', () =
   ).not.toBeInTheDocument();
   expect(createDownloadTicket).not.toHaveBeenCalled();
 });
+
+it('offers a matching DAT as recovery and displays denied clipboard access beside the hash', async () => {
+  const user = userEvent.setup();
+  const write = vi
+    .spyOn(navigator.clipboard, 'writeText')
+    .mockRejectedValueOnce(new Error('Denied'));
+  vi.mocked(getRom).mockResolvedValue({
+    data: {
+      id: 'file',
+      originalFilename: 'unknown.bin',
+      size: '100',
+      status: 'unidentified',
+      sha1: 'hash',
+    },
+  } as never);
+  page('/roms/file?tab=attention');
+  expect(
+    await screen.findByText('Import a matching DAT to identify this file by checksum.'),
+  ).toBeVisible();
+  const copy = screen.getByRole('button', {
+    name: 'Copy SHA1',
+  });
+  await user.click(copy);
+  expect(await screen.findByText(/Copy failed/)).toBeVisible();
+  await user.click(copy);
+  expect(screen.queryByText(/Copy failed/)).not.toBeInTheDocument();
+  expect(write).toHaveBeenLastCalledWith('hash');
+  write.mockRestore();
+});

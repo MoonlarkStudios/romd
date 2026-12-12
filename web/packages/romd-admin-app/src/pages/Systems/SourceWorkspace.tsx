@@ -4,6 +4,7 @@ import { IconArrowLeft } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router';
+import { importReceiptReturn } from '../../components/Import/importReceiptLinks';
 import workspace from '../../components/Workspace/Workspace.module.css';
 import { useDatsByPlatform } from '../../hooks/api/useDats';
 import { useJob } from '../../hooks/api/useJobs';
@@ -37,6 +38,7 @@ export function SourceWorkspace() {
   const client = useQueryClient();
   const { state } = useLocation();
   const [params, setParams] = useSearchParams();
+  const receipt = importReceiptReturn(params);
   const [file, setFile] = useState<File>();
   const [jobId, setJobId] = useState<string>();
   const [outcome, setOutcome] = useState<DatReviewOutcome>();
@@ -140,7 +142,7 @@ export function SourceWorkspace() {
       <Stack gap="md">
         <Button
           component={Link}
-          to={`/systems/${systemKey}?tab=sources`}
+          to={receipt ?? `/systems/${systemKey}?tab=sources`}
           state={state}
           variant="subtle"
           color="gray"
@@ -148,7 +150,7 @@ export function SourceWorkspace() {
           w="fit-content"
           leftSection={<IconArrowLeft size={15} />}
         >
-          {system.data?.name ?? 'System'} sources
+          {receipt ? 'Back to import results' : `${system.data?.name ?? 'System'} sources`}
         </Button>
         {dats.isPending ? (
           <Skeleton height={240} />

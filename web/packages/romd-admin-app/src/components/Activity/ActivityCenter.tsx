@@ -1,70 +1,46 @@
 import {
-  ActionIcon,
+  Alert,
   Anchor,
   Badge,
-  Box,
   Button,
+  Divider,
   Drawer,
   Group,
-  Indicator,
   Progress,
+  Skeleton,
   Stack,
   Text,
-  Tooltip,
+  Title,
+  VisuallyHidden,
 } from '@mantine/core';
-import { notifications } from '@mantine/notifications';
 import type { Job } from '@romd/admin-api-client';
-import { romdLayout } from '@romd/foundation';
-import { IconActivity, IconAlertTriangle, IconPlayerStop, IconRefresh } from '@tabler/icons-react';
-import { type ReactNode, useMemo, useState } from 'react';
+import { IconActivity, IconAlertTriangle } from '@tabler/icons-react';
+import { useId, useState } from 'react';
 import { Link } from 'react-router';
-import { useArchiveJob, useCancelJob, useRetryJob } from '../../hooks/api/useJobActions';
+import { ACTIVE_JOB_LIMIT } from '../../hooks/api/jobCache';
 import { useJobs } from '../../hooks/api/useJobs';
-import { type ConnectionStatus, useConnectionStatus } from '../../hooks/realtime/JobSocketContext';
+import { useConnectionStatus } from '../../hooks/realtime/JobSocketContext';
+import { useJobOperations } from '../../hooks/useJobOperations';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
+import { JobActions } from '../Jobs/JobActions';
+import { JobOperationFeedback } from '../Jobs/JobOperationFeedback';
 import { JobStatusBadge } from '../Jobs/JobStatusBadge';
 import { formatGroupRange, groupConsecutiveJobs, type JobGroup } from '../Jobs/jobGrouping';
-import { getJobTitle, summarizeFailureReasons } from '../Jobs/jobTypeRegistry';
+import { jobResultSummary, jobResultUrl, needsJobAttention } from '../Jobs/jobResults';
+import { getJobOutcome, getJobTitle } from '../Jobs/jobTypeRegistry';
+import workspace from '../Workspace/Workspace.module.css';
 
-// The panel shows only the most recent completions; older runs live in full history.
 const EARLIER_LIMIT = 8;
+type Operations = ReturnType<typeof useJobOperations>;
 
-function connectionColor(status: ConnectionStatus): string {
-  if (status === 'connected') return 'var(--mantine-color-green-6)';
-  if (status === 'connecting' || status === 'reconnecting') return 'var(--mantine-color-yellow-6)';
-  return 'var(--mantine-color-red-6)';
-}
-
-function ZoneLabel({ children }: { children: ReactNode }) {
-  return (
-    <Text
-      size="xs"
-      c="dimmed"
-      fw={600}
-      tt="uppercase"
-      mb={6}
-    >
-      {children}
-    </Text>
-  );
-}
-
-/**
- * The Activity slide-over: an ambient, header-triggered panel that consolidates
- * every async job into three zones — what's running, what failed and needs a
- * decision, and what completed earlier. Evolves the old floating job monitor.
- */
 export function ActivityCenter() {
   const [opened, setOpened] = useState(false);
-  const [retryingId, setRetryingId] = useState<string | null>(null);
-  const [dismissingId, setDismissingId] = useState<string | null>(null);
-
-  const { data: jobs = [] } = useJobs();
+  const close = () => setOpened(false);
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const summaryId = useId();
+  const query = useJobs();
   const connection = useConnectionStatus();
-  const cancelJob = useCancelJob();
-  const retryJob = useRetryJob();
-  const archiveJob = useArchiveJob();
-
+  const operations = useJobOperations(close);
   useKeyboardShortcuts([
     {
       key: 'j',
@@ -74,182 +50,206 @@ export function ActivityCenter() {
     },
   ]);
 
-  const running = useMemo(
-    () => jobs.filter((job) => !job.isTerminal),
-    [
-      jobs,
-    ],
-  );
-  const needsAttention = useMemo(
-    () => jobs.filter((job) => job.isTerminal && job.hasErrors && !job.isArchived),
-    [
-      jobs,
-    ],
-  );
-  const earlier = useMemo(
-    () =>
-      groupConsecutiveJobs(
-        jobs.filter((job) => job.isTerminal && !job.hasErrors && !job.isArchived),
-      ).slice(0, EARLIER_LIMIT),
-    [
-      jobs,
-    ],
-  );
-
-  const badge = running.length + needsAttention.length;
-  const hasActivity = running.length > 0 || needsAttention.length > 0 || earlier.length > 0;
-
-  const handleRetry = async (job: Job) => {
-    setRetryingId(job.id);
-    try {
-      const result = await retryJob.mutateAsync(job);
-      if (result.kind === 'media') {
-        notifications.show({
-          message: 'Media retry accepted. Open Jobs to follow the accepted work.',
-          color: 'blue',
-        });
-        return;
-      }
-      const requeued = result.requeued;
-      notifications.show({
-        message:
-          requeued > 0
-            ? `Re-enqueued ${requeued} failed ${requeued === 1 ? 'title' : 'titles'}.`
-            : 'No retryable failures remained.',
-        color: requeued > 0 ? 'green' : 'gray',
-      });
-    } catch {
-      notifications.show({
-        color: 'red',
-        message: 'Could not queue the retry.',
-      });
-    } finally {
-      setRetryingId(null);
-    }
-  };
-
-  const handleDismiss = async (job: Job) => {
-    setDismissingId(job.id);
-    try {
-      await archiveJob.mutateAsync(job.id);
-    } catch {
-      notifications.show({
-        color: 'red',
-        message: 'Could not dismiss the job.',
-      });
-    } finally {
-      setDismissingId(null);
-    }
-  };
+  const jobs = query.data ?? [];
+  const active = jobs.filter((job) => !job.isTerminal);
+  const attention = jobs.filter(needsJobAttention);
+  const visible = attention.filter((job) => !hidden.has(job.id));
+  const hiddenCount = attention.length - visible.length;
+  const earlier = groupConsecutiveJobs(
+    jobs.filter((job) => job.isTerminal && !needsJobAttention(job)),
+  ).slice(0, EARLIER_LIMIT);
 
   return (
     <>
-      <Indicator
-        label={badge}
-        size={16}
-        disabled={badge === 0}
-        color="blue"
-        offset={4}
+      <Button
+        aria-label="Activity"
+        aria-describedby={summaryId}
+        aria-expanded={opened}
+        variant="subtle"
+        color="gray"
+        px="xs"
+        onClick={() => setOpened(true)}
       >
-        <ActionIcon
-          variant="subtle"
-          size={romdLayout.headerControlSize}
-          aria-label="Activity"
-          onClick={() => setOpened(true)}
+        <Group
+          component="span"
+          gap={6}
+          wrap="nowrap"
         >
-          <IconActivity size={20} />
-        </ActionIcon>
-      </Indicator>
-
+          <IconActivity
+            size={19}
+            color={visible.length ? 'var(--mantine-color-orange-light-color)' : undefined}
+          />
+          <Text
+            component="span"
+            size="sm"
+            visibleFrom="sm"
+          >
+            Activity
+          </Text>
+          {active.length > 0 && (
+            <Badge
+              component="span"
+              size="sm"
+              variant="light"
+              color="blue"
+              visibleFrom="md"
+            >
+              {active.length} active
+            </Badge>
+          )}
+          {visible.length > 0 && (
+            <Badge
+              component="span"
+              size="sm"
+              variant="light"
+              color="orange"
+              visibleFrom="sm"
+              leftSection={<IconAlertTriangle size={12} />}
+            >
+              {visible.length}
+            </Badge>
+          )}
+        </Group>
+      </Button>
+      <VisuallyHidden id={summaryId}>
+        {query.isPending
+          ? 'Loading recent activity'
+          : query.isError
+            ? 'Activity unavailable'
+            : `${active.length} active, ${visible.length} ${visible.length === 1 ? 'needs' : 'need'} attention in recent jobs`}
+      </VisuallyHidden>
       <Drawer
         opened={opened}
-        onClose={() => setOpened(false)}
+        onClose={close}
         position="right"
         size="md"
-        title={
-          <Group gap="xs">
-            <Text fw={600}>Activity</Text>
-            <Tooltip label={`Realtime: ${connection}`}>
-              <Box
-                w={8}
-                h={8}
-                style={{
-                  borderRadius: '50%',
-                  backgroundColor: connectionColor(connection),
-                }}
-              />
-            </Tooltip>
-          </Group>
-        }
+        title="Activity"
       >
-        <Stack gap="lg">
-          {!hasActivity && (
+        <Stack gap="md">
+          <Group
+            justify="space-between"
+            gap="xs"
+          >
             <Text
-              size="sm"
+              size="xs"
               c="dimmed"
-              ta="center"
-              py="xl"
             >
-              No recent activity.
+              Latest {ACTIVE_JOB_LIMIT} unarchived jobs ·{' '}
+              {connection === 'connected' ? 'Live' : 'Polling for updates'}
             </Text>
-          )}
-
-          {running.length > 0 && (
-            <div>
-              <ZoneLabel>Running now</ZoneLabel>
-              <Stack gap="sm">
-                {running.map((job) => (
-                  <RunningRow
-                    key={job.id}
-                    job={job}
-                    onCancel={() => cancelJob.mutate(job.id)}
-                  />
-                ))}
-              </Stack>
-            </div>
-          )}
-
-          {needsAttention.length > 0 && (
-            <div>
-              <ZoneLabel>Needs attention</ZoneLabel>
-              <Stack gap="sm">
-                {needsAttention.map((job) => (
-                  <AttentionRow
-                    key={job.id}
-                    job={job}
-                    retrying={retryingId === job.id}
-                    dismissing={dismissingId === job.id}
-                    onRetry={handleRetry}
-                    onDismiss={handleDismiss}
-                  />
-                ))}
-              </Stack>
-            </div>
-          )}
-
-          {earlier.length > 0 && (
-            <div>
-              <ZoneLabel>Earlier</ZoneLabel>
-              <Stack gap={6}>
-                {earlier.map((group) => (
-                  <EarlierRow
-                    key={group.key}
-                    group={group}
-                  />
-                ))}
-              </Stack>
-            </div>
-          )}
-
-          {hasActivity && (
             <Anchor
               component={Link}
-              to="/jobs"
+              to="/jobs?archive=all"
               size="sm"
-              onClick={() => setOpened(false)}
+              onClick={close}
             >
               Full history
             </Anchor>
+          </Group>
+          <JobOperationFeedback
+            operations={operations}
+            onFollow={close}
+          />
+          {query.isError && (
+            <Alert
+              color="red"
+              title={query.data ? 'Could not refresh activity' : 'Could not load activity'}
+            >
+              {query.data && 'Showing the last available jobs. '}
+              <Button
+                size="compact-sm"
+                variant="subtle"
+                onClick={() => void query.refetch()}
+              >
+                Retry
+              </Button>
+            </Alert>
+          )}
+          {query.isPending ? (
+            <Skeleton
+              height={84}
+              aria-label="Loading activity"
+            />
+          ) : !query.isError && !jobs.length ? (
+            <Text
+              size="sm"
+              c="dimmed"
+            >
+              No recent activity.
+            </Text>
+          ) : null}
+          {attention.length > 0 && (
+            <Stack gap="sm">
+              <Group justify="space-between">
+                <Title
+                  order={3}
+                  className={workspace.sectionHeading}
+                >
+                  Needs attention
+                </Title>
+                {hiddenCount > 0 && (
+                  <Button
+                    size="compact-sm"
+                    variant="subtle"
+                    onClick={() => setHidden(new Set())}
+                  >
+                    Show {hiddenCount} hidden
+                  </Button>
+                )}
+              </Group>
+              {visible.map((job) => (
+                <ActivityRow
+                  key={job.id}
+                  job={job}
+                  operations={operations}
+                  close={close}
+                  hide={() =>
+                    setHidden(
+                      new Set([
+                        ...hidden,
+                        job.id,
+                      ]),
+                    )
+                  }
+                />
+              ))}
+            </Stack>
+          )}
+          {active.length > 0 && (
+            <Stack gap="sm">
+              <Title
+                order={3}
+                className={workspace.sectionHeading}
+              >
+                In progress
+              </Title>
+              {active.map((job) => (
+                <ActivityRow
+                  key={job.id}
+                  job={job}
+                  operations={operations}
+                  close={close}
+                />
+              ))}
+            </Stack>
+          )}
+          {earlier.length > 0 && (
+            <Stack gap="xs">
+              <Title
+                order={3}
+                className={workspace.sectionHeading}
+              >
+                Earlier
+              </Title>
+              {earlier.map((group) => (
+                <EarlierRow
+                  key={group.jobs[0].id}
+                  group={group}
+                  close={close}
+                  operations={operations}
+                />
+              ))}
+            </Stack>
           )}
         </Stack>
       </Drawer>
@@ -257,199 +257,182 @@ export function ActivityCenter() {
   );
 }
 
-function RunningRow({ job, onCancel }: { job: Job; onCancel: () => void }) {
-  const progress = Number(job.progressPercent ?? 0);
-  const deferral = job.errors?.find((error) => error.item === 'deferral');
-  const failed = job.errors?.filter((error) => error !== deferral).length ?? 0;
-
-  return (
-    <Box>
-      <Group
-        justify="space-between"
-        wrap="nowrap"
-        gap="xs"
-      >
-        <Text
-          size="sm"
-          fw={500}
-          truncate="end"
-        >
-          {getJobTitle(job)}
-        </Text>
-        <Tooltip label="Cancel">
-          <ActionIcon
-            variant="subtle"
-            color="red"
-            size="sm"
-            onClick={onCancel}
-          >
-            <IconPlayerStop size={14} />
-          </ActionIcon>
-        </Tooltip>
-      </Group>
-      <Progress
-        value={progress}
-        size="sm"
-        mt={4}
-        animated
-      />
-      <Group
-        justify="space-between"
-        mt={2}
-      >
-        <Text
-          size="xs"
-          c="dimmed"
-          truncate="end"
-        >
-          {job.nextAttemptAt ? 'Retry scheduled' : job.phase}
-        </Text>
-        <Text
-          size="xs"
-          c={failed > 0 ? 'red' : 'dimmed'}
-          style={{
-            flexShrink: 0,
-          }}
-        >
-          {progress}%{failed > 0 ? ` · ${failed} failed so far` : ''}
-        </Text>
-      </Group>
-      {job.nextAttemptAt && deferral && (
-        <Text
-          size="xs"
-          c="dimmed"
-          mt={4}
-          style={{
-            overflowWrap: 'anywhere',
-          }}
-        >
-          {deferral.message}
-        </Text>
-      )}
-    </Box>
-  );
-}
-
-interface AttentionRowProps {
+function ActivityRow({
+  job,
+  operations,
+  close,
+  hide,
+}: {
   job: Job;
-  retrying: boolean;
-  dismissing: boolean;
-  onRetry: (job: Job) => void;
-  onDismiss: (job: Job) => void;
-}
-
-function AttentionRow({ job, retrying, dismissing, onRetry, onDismiss }: AttentionRowProps) {
-  const failed = job.errors?.length ?? 0;
-  const canRetry = job.jobType === 'bulk_enrichment' && Number(job.failedCount ?? 0) > 0;
-
+  operations: Operations;
+  close: () => void;
+  hide?: () => void;
+}) {
+  const progress = Number(job.progressPercent ?? 0);
+  const summary = jobResultSummary(job);
+  const deferral =
+    job.nextAttemptAt && job.errors?.find((error) => error.item === 'deferral')?.message;
+  const title = getJobTitle(job);
   return (
-    <Box
-      pl="sm"
+    <Stack
+      gap={6}
+      role="group"
+      aria-label={title}
       style={{
-        borderLeft: '2px solid var(--mantine-color-red-6)',
+        overflowWrap: 'anywhere',
       }}
     >
+      <Divider />
       <Group
+        justify="space-between"
         gap="xs"
-        wrap="nowrap"
       >
-        <IconAlertTriangle
-          size={14}
-          color="var(--mantine-color-red-6)"
-          style={{
-            flexShrink: 0,
-          }}
-        />
-        <Text
+        <Anchor
+          component={Link}
+          to={jobResultUrl(job)}
           size="sm"
           fw={500}
-          truncate="end"
+          onClick={close}
         >
-          {getJobTitle(job)}
-        </Text>
+          {title}
+        </Anchor>
+        <JobStatusBadge job={job} />
       </Group>
-      <Text
-        size="xs"
-        c="dimmed"
-        mt={2}
-      >
-        {failed} failed · {summarizeFailureReasons(job.errors ?? [])}
-      </Text>
-      <Group
-        gap="xs"
-        mt={6}
-      >
-        {canRetry && (
+      {!job.isTerminal &&
+        (job.nextAttemptAt ? (
+          <Text size="xs">Retry scheduled</Text>
+        ) : getJobOutcome(job) === 'running' ? (
+          <Stack gap={4}>
+            <Progress
+              value={progress}
+              size="sm"
+              aria-label={`Progress for ${title}`}
+            />
+            <Text
+              size="xs"
+              c="dimmed"
+            >
+              {job.phase} · {progress}%
+            </Text>
+          </Stack>
+        ) : null)}
+      {summary && <Text size="sm">{summary}</Text>}
+      {deferral && (
+        <Text
+          size="xs"
+          c="dimmed"
+        >
+          {deferral}
+        </Text>
+      )}
+      <Group gap="xs">
+        <JobActions
+          job={job}
+          inline
+          {...operations}
+        />
+        {hide && (
           <Button
+            variant="subtle"
+            color="gray"
             size="compact-xs"
-            variant="light"
-            color="orange"
-            leftSection={<IconRefresh size={12} />}
-            loading={retrying}
-            onClick={() => onRetry(job)}
+            disabled={operations.actionsPending}
+            onClick={hide}
           >
-            Retry {Number(job.failedCount)} failed
+            Hide until reload
           </Button>
         )}
-        <Button
-          size="compact-xs"
-          variant="subtle"
-          color="gray"
-          loading={dismissing}
-          onClick={() => onDismiss(job)}
-        >
-          Dismiss
-        </Button>
       </Group>
-    </Box>
+    </Stack>
   );
 }
 
-function EarlierRow({ group }: { group: JobGroup }) {
+function EarlierRow({
+  group,
+  close,
+  operations,
+}: {
+  group: JobGroup;
+  close: () => void;
+  operations: Operations;
+}) {
   const lead = group.jobs[0];
   const count = group.jobs.length;
-
+  const [expanded, setExpanded] = useState(false);
   return (
-    <Group
-      justify="space-between"
-      wrap="nowrap"
-      gap="xs"
-    >
-      <Group
-        gap="xs"
-        wrap="nowrap"
-        style={{
-          minWidth: 0,
-        }}
-      >
-        <Text
-          size="sm"
-          truncate="end"
+    <Stack gap={4}>
+      <Divider />
+      {count > 1 && (
+        <Button
+          variant="subtle"
+          w="fit-content"
+          size="compact-xs"
+          onClick={() => setExpanded(!expanded)}
+          aria-expanded={expanded}
         >
-          {getJobTitle(lead)}
-        </Text>
-        <JobStatusBadge job={lead} />
-        {count > 1 && (
-          <Badge
-            size="xs"
-            variant="default"
+          {expanded ? 'Show latest only' : `Show all ${count} jobs`}
+        </Button>
+      )}
+      {(expanded
+        ? group.jobs
+        : [
+            lead,
+          ]
+      ).map((job) => (
+        <Group
+          key={job.id}
+          justify="space-between"
+          gap={6}
+          wrap="nowrap"
+        >
+          <Stack
+            gap={3}
             style={{
-              flexShrink: 0,
+              minWidth: 0,
+              overflowWrap: 'anywhere',
             }}
           >
-            ×{count}
-          </Badge>
-        )}
-      </Group>
-      <Text
-        size="xs"
-        c="dimmed"
-        style={{
-          flexShrink: 0,
-        }}
-      >
-        {formatGroupRange(group.jobs)}
-      </Text>
-    </Group>
+            <Anchor
+              component={Link}
+              to={jobResultUrl(job)}
+              size="sm"
+              onClick={close}
+            >
+              {getJobTitle(job)}
+            </Anchor>
+            {job.jobType === 'upload' && (
+              <Text
+                size="xs"
+                c={job.romsRejected ? 'orange' : undefined}
+              >
+                {jobResultSummary(job)}
+              </Text>
+            )}
+            <Text
+              size="xs"
+              c="dimmed"
+            >
+              {formatGroupRange(
+                expanded
+                  ? [
+                      job,
+                    ]
+                  : group.jobs,
+              )}
+            </Text>
+          </Stack>
+          <Group
+            gap={4}
+            wrap="nowrap"
+          >
+            <JobStatusBadge job={job} />
+            <JobActions
+              job={job}
+              {...operations}
+            />
+          </Group>
+        </Group>
+      ))}
+    </Stack>
   );
 }

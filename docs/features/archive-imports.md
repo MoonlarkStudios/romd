@@ -14,10 +14,17 @@ ROMD imports individual ROM files, ZIP and ZIP64 archives, and single-volume
 
 ## Reviewing outcomes
 
-Open **Jobs → Upload → Import results** after an import finishes. You can search
-by relative filename, filter by outcome, and jump straight to **Catalog → Needs
-review** for matched titles (with **Back to import results** returning to your
-filtered view).
+Open **Activity** to check recent work. The drawer covers the latest 50
+unarchived jobs. **Hide** clears a result from the drawer until reload.
+**Archive** moves it to archived history, where scheduled cleanup removes
+it after 30 days. Use **Jobs** for the full history and **Import results**
+for a file-by-file receipt.
+
+When an upload starts several jobs, review the whole batch. Each archive can
+have a different outcome. Search the receipt by relative filename or filter by
+outcome. Follow a file to its ROM details, review a catalog that needs a
+system, or open **Catalog → Needs review** for a matched title. Use **Back to
+import results** to return to the filtered list.
 
 - **Keep unmatched files:** Retains ROMs that do not match an installed DAT so
   importing a matching DAT later can link them by checksum. If an unmatched ROM

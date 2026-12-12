@@ -14,16 +14,21 @@ import {
   TextInput,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import { notifications } from '@mantine/notifications';
 import type { JobItem } from '@romd/admin-api-client';
 import { IconChevronLeft, IconChevronRight, IconDownload, IconSearch } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useJobItems } from '../../hooks/api/useJobItems';
 import { usePermissions } from '../../hooks/usePermissions';
 import { authenticatedDownload } from '../../utils/download';
 import { formatBytes } from '../../utils/format';
-import { importResultTarget, receiptFilters, uploadImportUrl } from './importReceiptLinks';
+import {
+  importHistoryState,
+  importReceiptUrl,
+  importResultTarget,
+  receiptFilters,
+  uploadImportUrl,
+} from './importReceiptLinks';
 
 const OUTCOMES: Record<
   string,
@@ -67,12 +72,16 @@ const OUTCOME_REASON_LABELS: Partial<Record<string, string>> = {
 function NextStep({
   item,
   destination,
+  history,
   canRoute,
+  canManageDiscs,
   canUploadAgain,
 }: {
   item: JobItem;
   destination: (path: string) => string;
+  history: ReturnType<typeof importHistoryState>;
   canRoute: boolean;
+  canManageDiscs: boolean;
   canUploadAgain: boolean;
 }) {
   if (item.currentStatus === 'Unavailable')
@@ -95,6 +104,7 @@ function NextStep({
         <Anchor
           component={Link}
           size="sm"
+          state={history}
           to={destination(`/roms?tab=attention&dat=${item.datFileId}`)}
         >
           Route this catalog
@@ -108,7 +118,8 @@ function NextStep({
         <Anchor
           component={Link}
           size="sm"
-          to={`/systems/${systemKey}?tab=sources&dat=${item.datFileId}`}
+          state={history}
+          to={destination(`/systems/${systemKey}?tab=sources&dat=${item.datFileId}`)}
         >
           {item.currentSystemKey && item.currentSystemKey !== item.systemKey
             ? 'Open current system'
@@ -129,6 +140,7 @@ function NextStep({
         <Anchor
           component={Link}
           size="sm"
+          state={history}
           to={destination(`/roms/${item.romFileId}?tab=all`)}
         >
           Review stored file
@@ -145,6 +157,8 @@ function NextStep({
     );
   }
   if (item.reason === 'DiscDescriptorKept') {
+    if (!canManageDiscs)
+      return <Text size="sm">Ask an administrator to review disc descriptors.</Text>;
     return (
       <Anchor
         component={Link}
@@ -190,6 +204,7 @@ function NextStep({
           key={title.id}
           component={Link}
           size="sm"
+          state={canRoute ? history : undefined}
           to={
             canRoute
               ? destination(
@@ -228,13 +243,22 @@ export function ProvenanceLedger({
   jobId,
   addressable = false,
   canUploadAgain = true,
+  historyUrl,
 }: {
   jobId: string;
   addressable?: boolean;
   canUploadAgain?: boolean;
+  historyUrl?: string;
 }) {
   const location = useLocation();
-  const { canManageTitles } = usePermissions();
+  const history = importHistoryState(
+    historyUrl
+      ? {
+          historyUrl,
+        }
+      : location.state,
+  );
+  const { canManageTitles, canManageUsers, canUploadRoms } = usePermissions();
   const navigate = useNavigate();
   const params = new URLSearchParams(location.search);
   const [filter, setFilter] = useState(() => {
@@ -245,31 +269,37 @@ export function ProvenanceLedger({
     addressable ? (params.get('fileQuery')?.slice(0, 200) ?? '') : '',
   );
   const [term] = useDebouncedValue(search, 250);
-  const [paging, setPaging] = useState<{
-    key: string;
-    cursors: (string | undefined)[];
-  }>({
-    key: '',
-    cursors: [
-      undefined,
-    ],
-  });
-  const key = `${jobId}:${filter}:${term}`;
-  const cursors =
-    paging.key === key
-      ? paging.cursors
-      : [
-          undefined,
-        ];
+  const [exportError, setExportError] = useState<'csv' | 'json'>();
+  const [exporting, setExporting] = useState(false);
+  const [cursors, setCursors] = useState<(string | undefined)[]>(() => [
+    addressable ? params.get('fileCursor') || undefined : undefined,
+  ]);
+  const cursor = cursors.at(-1);
+  const itemId = addressable ? params.get('fileItem') : null;
+  const returnRow = useRef<HTMLTableRowElement>(null);
   const query = useJobItems(jobId, filter === 'all' ? undefined : filter, {
-    cursor: cursors.at(-1),
+    cursor,
     search: term || undefined,
   });
-  const updateFilters = (nextFilter: string, nextSearch: string) => {
+  useEffect(() => {
+    if (itemId && query.isSuccess) returnRow.current?.focus();
+  }, [
+    itemId,
+    query.isSuccess,
+  ]);
+
+  const updateFilters = (
+    nextFilter: string,
+    nextSearch: string,
+    pages: (string | undefined)[] = [
+      undefined,
+    ],
+  ) => {
     setFilter(nextFilter);
     setSearch(nextSearch);
+    setCursors(pages);
     if (addressable) {
-      const next = receiptFilters(nextFilter, nextSearch);
+      const next = receiptFilters(nextFilter, nextSearch, pages.at(-1));
       void navigate(
         {
           search: next.toString(),
@@ -282,38 +312,53 @@ export function ProvenanceLedger({
         },
       );
     }
-    setPaging({
-      key: '',
-      cursors: [
-        undefined,
-      ],
-    });
   };
   const exportItems = async (format: 'csv' | 'json') => {
+    setExportError(undefined);
+    setExporting(true);
     try {
       await authenticatedDownload(
         `/api/jobs/${jobId}/item-export?format=${format}`,
         `import.${format}`,
       );
     } catch {
-      notifications.show({
-        color: 'red',
-        message: 'Export failed.',
-      });
+      setExportError(format);
+    } finally {
+      setExporting(false);
     }
   };
-  if (!query.isError && query.data?.items.length === 0 && filter === 'all' && !search && !term) {
+  const openReceipt = historyUrl && (
+    <Button
+      component={Link}
+      variant="subtle"
+      size="xs"
+      to={importReceiptUrl(jobId, filter, search, cursor)}
+      state={history}
+    >
+      Open import results
+    </Button>
+  );
+  if (
+    !query.isError &&
+    query.data?.items.length === 0 &&
+    filter === 'all' &&
+    !search &&
+    !term &&
+    !cursor
+  ) {
     return (
-      <Text
-        size="sm"
-        c="dimmed"
-      >
-        No file outcomes were recorded.
-      </Text>
+      <Group gap="sm">
+        <Text
+          size="sm"
+          c="dimmed"
+        >
+          No file outcomes were recorded.
+        </Text>
+        {openReceipt}
+      </Group>
     );
   }
 
-  const destination = (path: string) => importResultTarget(path, jobId, filter, search);
   return (
     <Stack gap="md">
       <Group gap="sm">
@@ -350,6 +395,7 @@ export function ProvenanceLedger({
               variant="subtle"
               color="gray"
               aria-label="Export details"
+              loading={exporting}
             >
               <IconDownload size={18} />
             </ActionIcon>
@@ -359,7 +405,31 @@ export function ProvenanceLedger({
             <Menu.Item onClick={() => void exportItems('json')}>Download JSON</Menu.Item>
           </Menu.Dropdown>
         </Menu>
+        {openReceipt}
       </Group>
+      {cursor && (cursors[0] || query.isError || query.data?.items.length === 0) && (
+        <Button
+          variant="subtle"
+          size="xs"
+          w="fit-content"
+          onClick={() => updateFilters(filter, search)}
+        >
+          First page
+        </Button>
+      )}
+      {exportError && (
+        <Alert
+          color="red"
+          title={`Could not download ${exportError.toUpperCase()}`}
+        >
+          <Button
+            variant="subtle"
+            onClick={() => void exportItems(exportError)}
+          >
+            Retry download
+          </Button>
+        </Alert>
+      )}
       {query.isError ? (
         <Alert
           color="red"
@@ -405,6 +475,8 @@ export function ProvenanceLedger({
               </Table.Thead>
               <Table.Tbody>
                 {query.data.items.map((item) => {
+                  const destination = (path: string) =>
+                    importResultTarget(path, jobId, receiptFilters(filter, term, cursor, item.id));
                   const meta = OUTCOMES[item.outcome] ?? {
                     label: item.outcome,
                     color: 'gray',
@@ -412,6 +484,8 @@ export function ProvenanceLedger({
                   return (
                     <Table.Tr
                       key={item.id}
+                      ref={item.id === itemId ? returnRow : undefined}
+                      tabIndex={item.id === itemId ? -1 : undefined}
                       style={{
                         verticalAlign: 'top',
                         overflowWrap: 'anywhere',
@@ -423,6 +497,7 @@ export function ProvenanceLedger({
                             <Anchor
                               component={Link}
                               size="sm"
+                              state={history}
                               to={destination(`/roms/${item.romFileId}?tab=all`)}
                             >
                               {item.fileName}
@@ -469,8 +544,10 @@ export function ProvenanceLedger({
                         <NextStep
                           item={item}
                           destination={destination}
+                          history={history}
                           canRoute={canManageTitles}
-                          canUploadAgain={canUploadAgain}
+                          canManageDiscs={canManageUsers}
+                          canUploadAgain={canUploadAgain && canUploadRoms}
                         />
                       </Table.Td>
                     </Table.Tr>
@@ -484,21 +561,16 @@ export function ProvenanceLedger({
               size="xs"
               c="dimmed"
             >
-              Page {cursors.length} · {query.data.items.length}{' '}
-              {query.data.items.length === 1 ? 'file' : 'files'}
+              {!cursors[0] && `Page ${cursors.length} · `}
+              {query.data.items.length} {query.data.items.length === 1 ? 'file' : 'files'}
             </Text>
             <Group gap="xs">
               <Button
                 variant="default"
                 size="xs"
                 leftSection={<IconChevronLeft size={14} />}
-                disabled={cursors.length === 1}
-                onClick={() =>
-                  setPaging({
-                    key,
-                    cursors: cursors.slice(0, -1),
-                  })
-                }
+                disabled={cursors.length === 1 || term !== search}
+                onClick={() => updateFilters(filter, search, cursors.slice(0, -1))}
               >
                 Previous
               </Button>
@@ -506,15 +578,12 @@ export function ProvenanceLedger({
                 variant="default"
                 size="xs"
                 rightSection={<IconChevronRight size={14} />}
-                disabled={!query.data.hasNextPage || !query.data.nextCursor}
+                disabled={term !== search || !query.data.hasNextPage || !query.data.nextCursor}
                 onClick={() =>
-                  setPaging({
-                    key,
-                    cursors: [
-                      ...cursors,
-                      query.data?.nextCursor ?? undefined,
-                    ],
-                  })
+                  updateFilters(filter, search, [
+                    ...cursors,
+                    query.data.nextCursor ?? undefined,
+                  ])
                 }
               >
                 Next

@@ -9,13 +9,15 @@ export interface JobGroup {
 /**
  * Collapse consecutive terminal jobs that share a title and outcome into one
  * group (e.g. five identical materializations). Running jobs are never merged,
- * so their live progress always stays visible.
+ * so their live progress always stays visible. Never hide a receipt with rejections
+ * behind the outcome of a newer upload with the same filename.
  */
 export function groupConsecutiveJobs(jobs: Job[]): JobGroup[] {
   const groups: JobGroup[] = [];
   for (const job of jobs) {
     const outcome = getJobOutcome(job);
-    const key = !job.isTerminal ? `running ${job.id}` : `${getJobTitle(job)} ${outcome}`;
+    const separate = !job.isTerminal || (job.jobType === 'upload' && Number(job.romsRejected) > 0);
+    const key = separate ? `job ${job.id}` : `${getJobTitle(job)} ${outcome}`;
     const last = groups.at(-1);
     if (last && last.key === key) {
       last.jobs.push(job);

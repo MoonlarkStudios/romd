@@ -1,8 +1,8 @@
-import { ActionIcon, Badge, Checkbox, Group, Menu, Text, Tooltip } from '@mantine/core';
+import { ActionIcon, Anchor, Badge, Checkbox, Group, Menu, Text, Tooltip } from '@mantine/core';
 import { useClipboard } from '@mantine/hooks';
-import { notifications } from '@mantine/notifications';
 import type { Rom } from '@romd/admin-api-client';
 import {
+  IconCheck,
   IconCopy,
   IconDotsVertical,
   IconDownload,
@@ -10,6 +10,7 @@ import {
   IconTrash,
 } from '@tabler/icons-react';
 import { type MouseEvent, useCallback, useState } from 'react';
+import { Link } from 'react-router';
 import { RomDownloadDialog } from '../../components/RomDownloadDialog';
 import { formatBytes } from '../../utils/format';
 
@@ -26,31 +27,9 @@ function getStatusColor(status: string): string {
   }
 }
 
-interface NextAction {
-  label: string;
-  color: string;
-}
-
-function getNextAction(status: string): NextAction | null {
-  const statusLower = status.toLowerCase();
-
-  if (statusLower === 'unidentified') {
-    return {
-      label: 'Lookup Hash',
-      color: 'gray',
-    };
-  }
-  if (statusLower === 'unrouted') {
-    return {
-      label: 'Route',
-      color: 'orange',
-    };
-  }
-  return null;
-}
-
 export interface RomRowProps {
   rom: Rom;
+  to?: string;
   isSelected?: boolean;
   isChecked?: boolean;
   showCheckbox?: boolean;
@@ -61,6 +40,7 @@ export interface RomRowProps {
 
 export function RomRow({
   rom,
+  to,
   isChecked = false,
   showCheckbox = false,
   onCheckboxChange,
@@ -89,14 +69,8 @@ export function RomRow({
   const handleCopySha1 = useCallback(
     (e: MouseEvent) => {
       e.stopPropagation();
-      if (rom.sha1) {
-        clipboard.copy(rom.sha1);
-        notifications.show({
-          title: 'Copied',
-          message: 'SHA1 hash copied to clipboard',
-          color: 'teal',
-        });
-      }
+      clipboard.reset();
+      if (rom.sha1) clipboard.copy(rom.sha1);
     },
     [
       clipboard,
@@ -129,7 +103,7 @@ export function RomRow({
   );
 
   const isUnidentified = rom.status.toLowerCase() === 'unidentified';
-  const nextAction = getNextAction(rom.status);
+  const copyStatus = clipboard.error ? 'Copy failed' : clipboard.copied ? 'Copied' : '';
 
   return (
     <>
@@ -141,11 +115,11 @@ export function RomRow({
         align="center"
         style={{
           borderBottom: '1px solid var(--mantine-color-default-border)',
-          transition: 'background-color 150ms ease',
         }}
       >
         {showCheckbox && (
           <Checkbox
+            aria-label={`Select ${rom.originalFilename}`}
             checked={isChecked}
             onChange={() => {}}
             onClick={handleCheckboxClick}
@@ -158,62 +132,56 @@ export function RomRow({
           />
         )}
 
-        <Text
-          fw={500}
-          size="sm"
-          truncate="end"
-          flex={1}
-          miw={0}
-          maw={400}
-          title={rom.originalFilename}
-        >
-          {rom.originalFilename}
-        </Text>
-
-        <Text
-          size="sm"
-          c="dimmed"
-          w={80}
-          ta="right"
-        >
-          {formatBytes(rom.size)}
-        </Text>
-
-        <Badge
-          variant="dot"
-          size="sm"
-          color={getStatusColor(rom.status)}
-          w={100}
-          styles={{
-            root: {
-              textTransform: 'capitalize',
-              fontWeight: 500,
-            },
-          }}
-        >
-          {rom.status}
-        </Badge>
-
-        {nextAction && (
-          <Tooltip label={`Suggested action: ${nextAction.label}`}>
-            <Badge
-              variant="light"
-              size="xs"
-              color={nextAction.color}
-              w={70}
-              styles={{
-                root: {
-                  textTransform: 'none',
-                  fontWeight: 500,
-                  cursor: 'default',
-                },
-              }}
-            >
-              {nextAction.label}
-            </Badge>
-          </Tooltip>
+        {to ? (
+          <Anchor
+            component={Link}
+            to={to}
+            size="sm"
+            truncate="end"
+            flex={1}
+            miw={0}
+            title={rom.originalFilename}
+          >
+            {rom.originalFilename}
+          </Anchor>
+        ) : (
+          <Text
+            fw={500}
+            size="sm"
+            truncate="end"
+            flex={1}
+            miw={0}
+            maw={400}
+            title={rom.originalFilename}
+          >
+            {rom.originalFilename}
+          </Text>
         )}
-
+        {(!compact || !copyStatus) && (
+          <Text
+            size="sm"
+            c="dimmed"
+            ta="right"
+          >
+            {formatBytes(rom.size)}
+          </Text>
+        )}
+        {!to && !compact && (
+          <Badge
+            variant="dot"
+            size="sm"
+            color={getStatusColor(rom.status)}
+          >
+            {rom.status}
+          </Badge>
+        )}
+        <Text
+          size="xs"
+          role="status"
+          c={clipboard.error ? 'red' : 'teal'}
+        >
+          {copyStatus}
+        </Text>
         {!compact && (
           <Group
             gap={4}
@@ -227,17 +195,22 @@ export function RomRow({
             >
               <IconDownload size={16} />
             </ActionIcon>
-            <ActionIcon
-              variant="subtle"
-              size="sm"
-              onClick={handleCopySha1}
-            >
-              <IconCopy size={16} />
-            </ActionIcon>
+            <Tooltip label={copyStatus || 'Copy SHA1'}>
+              <ActionIcon
+                variant="subtle"
+                size="sm"
+                aria-label={`Copy SHA1 for ${rom.originalFilename}`}
+                disabled={!rom.sha1}
+                onClick={handleCopySha1}
+              >
+                {clipboard.copied ? <IconCheck size={16} /> : <IconCopy size={16} />}
+              </ActionIcon>
+            </Tooltip>
             {!isUnidentified && (
               <ActionIcon
                 variant="subtle"
                 size="sm"
+                aria-label={`Search SHA1 for ${rom.originalFilename} on DAT-o-MATIC`}
                 onClick={handleSearchHash}
               >
                 <IconExternalLink size={16} />
@@ -269,6 +242,7 @@ export function RomRow({
             </Menu.Item>
             <Menu.Item
               leftSection={<IconCopy size={14} />}
+              disabled={!rom.sha1}
               onClick={handleCopySha1}
             >
               Copy SHA1
@@ -281,7 +255,7 @@ export function RomRow({
                 Search Hash
               </Menu.Item>
             )}
-            <Menu.Divider />
+            {onDelete && <Menu.Divider />}
             {onDelete && (
               <Menu.Item
                 color="red"

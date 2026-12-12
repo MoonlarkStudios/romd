@@ -31,7 +31,10 @@ export function App() {
       defaultColorScheme="dark"
     >
       <ErrorBoundary FallbackComponent={ErrorFallback}>
-        <Notifications position="top-right" />
+        <Notifications
+          position="top-right"
+          limit={2}
+        />
         <QueryProvider>
           <AuthProvider>
             <EffectiveReferenceCatalog>
