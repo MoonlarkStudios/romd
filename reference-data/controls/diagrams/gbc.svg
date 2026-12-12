@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="Arial, sans-serif" font-weight="bold" text-anchor="middle">
+  <title>Game Boy Color</title>
+  <desc>Dandelion yellow Game Boy Color with black buttons, horizontal Select and Start keys and a perforated speaker.</desc>
+  <defs>
+    <linearGradient id="shell" x2="0" y2="1">
+      <stop stop-color="#ffdf59"/>
+      <stop offset=".42" stop-color="#f9ce2d"/>
+      <stop offset="1" stop-color="#e7ae13"/>
+    </linearGradient>
+    <linearGradient id="bezel" x2="0" y2="1">
+      <stop stop-color="#262830"/>
+      <stop offset=".44" stop-color="#090a0e"/>
+      <stop offset="1" stop-color="#17191f"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".9" y2="1">
+      <stop stop-color="#c2c6bb"/>
+      <stop offset=".55" stop-color="#8c998e"/>
+      <stop offset="1" stop-color="#79877e"/>
+    </linearGradient>
+    <radialGradient id="black" cx=".34" cy=".2" r=".86">
+      <stop stop-color="#51505a"/>
+      <stop offset=".55" stop-color="#212029"/>
+      <stop offset="1" stop-color="#0a0a12"/>
+    </radialGradient>
+    <linearGradient id="pad" x2="0" y2="1">
+      <stop stop-color="#404149"/>
+      <stop offset="0.5" stop-color="#202228"/>
+      <stop offset="1" stop-color="#101114"/>
+    </linearGradient>
+    <linearGradient id="dimple" x2="0" y2="1">
+      <stop stop-color="#0c0e14"/>
+      <stop offset="1" stop-color="#505158"/>
+    </linearGradient>
+    <path id="cross" d="M-11-33H11V-11H33V11H11V33H-11V11H-33V-11H-11Z"/>
+    <path id="case" d="M144 5H256Q261 5 261 11L262 197Q262 207 253 209Q200 220 147 209Q138 207 138 197L139 11Q139 5 144 5Z"/>
+    <pattern id="holes" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-7)">
+      <circle cx="1.7" cy="1.7" r="1.2" fill="#453014"/>
+      <circle cx="5.2" cy="5.2" r="1.2" fill="#382811"/>
+      <path d="M.6 3Q1.7 4 2.8 3M4.1 6.5Q5.2 7.5 6.3 6.5" stroke="#ffe372" fill="none"/>
+    </pattern>
+  </defs>
+
+  <use href="#case" y="2" fill="#b47a14" stroke="#171418" stroke-width="2"/>
+  <use href="#case" fill="url(#shell)" stroke="#ffe584"/>
+  <path d="M158 8H242V182Q242 189 237 190Q200 196 163 190Q158 189 158 182Z" fill="#fff3ac" opacity=".18"/>
+  <path d="M158 13V6M242 13V6M162 9H167M233 9H238" stroke="#dea615"/>
+  <text x="177" y="10" font-size="4.4" fill="#b48113">◂ COMM.</text>
+
+  <!-- Curved glass and the multicolored bezel lettering -->
+  <path d="M149 13H251Q255 13 255 17V100Q255 105 251 105Q200 112 149 105Q145 105 145 100V17Q145 13 149 13Z" fill="url(#bezel)" stroke="#6e551b"/>
+  <rect x="164" y="25" width="72" height="62" rx=".8" fill="url(#glass)" stroke="#080a0b" stroke-width="1.5"/>
+  <path d="M165 26H221L183 86H165Z" fill="#f7fbff" opacity=".1"/>
+  <circle cx="150" cy="43" r="1.8" fill="#ef4630"/>
+  <path d="M153 41Q155 43 153 45M156 41Q158 43 156 45M159 41Q161 43 159 45" fill="none" stroke="#787885"/>
+  <text x="154" y="49" fill="#9c9eac" font-size="3.8">POWER</text>
+  <g font-style="italic" font-size="8">
+    <text x="186" y="101" fill="#b4bac2" textLength="36" lengthAdjust="spacingAndGlyphs">GAME BOY</text>
+    <text x="218" y="101" textLength="27" lengthAdjust="spacingAndGlyphs"><tspan fill="#ed2956">C</tspan><tspan fill="#9069d1">O</tspan><tspan fill="#8dbe26">L</tspan><tspan fill="#ffd22a">O</tspan><tspan fill="#2186d2">R</tspan></text>
+  </g>
+  <rect x="182" y="116" width="36" height="8.5" rx="4.25" fill="none" stroke="#d69a10"/>
+  <text x="200" y="122.5" font-size="6.6" fill="#bc8312" textLength="29" lengthAdjust="spacingAndGlyphs">Nintendo</text>
+
+  <g transform="translate(163 142) scale(0.44)">
+    <use href="#cross" y="1" stroke="#10121a" stroke-width="6" stroke-linejoin="round"/>
+    <use href="#cross" fill="url(#pad)" stroke="url(#pad)" stroke-width="2" stroke-linejoin="round"/>
+    <use href="#cross" fill="none" stroke="#fff" stroke-opacity=".25" stroke-linejoin="round"/>
+    <circle r="7" fill="url(#dimple)"/>
+  </g>
+  <g fill="#fff" fill-opacity=".045">
+    <rect id="dpadUp" transform="translate(163 142) scale(0.44)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadRight" transform="translate(163 142) scale(0.44) rotate(90)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadDown" transform="translate(163 142) scale(0.44) rotate(180)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadLeft" transform="translate(163 142) scale(0.44) rotate(270)" x="-11" y="-33" width="22" height="22" rx="2"/>
+  </g>
+  <path transform="translate(163 142) scale(0.44)" d="M0-30L8-22H4V-16H-4V-22H-8ZM30 0L22 8V4H16V-4H22V-8Z
+    M0 30L-8 22H-4V16H4V22H8ZM-30 0L-22-8V-4H-16V4H-22V8Z" fill="#151821" stroke="#797e86" stroke-linejoin="round"/>
+  <g fill="url(#black)" stroke="#322013" stroke-width="2">
+    <circle id="b" transform="translate(221 146) scale(.65)" r="11.5"/>
+    <circle id="a" transform="translate(244 139) scale(.65)" r="11.5"/>
+  </g>
+  <g fill="#e6e4de" font-size="8.5">
+    <text x="221" y="149">B</text>
+    <text x="244" y="142">A</text>
+  </g>
+  <path d="M188 177H193M207 177H212" stroke="#d69c15" stroke-width="8" stroke-linecap="round"/>
+  <g fill="url(#pad)" stroke="#15151d" stroke-width="1.5">
+    <rect id="select" transform="translate(190.5 177) scale(.55)" x="-10" y="-4.5" width="20" height="9" rx="4.5"/>
+    <rect id="start" transform="translate(209.5 177) scale(.55)" x="-10" y="-4.5" width="20" height="9" rx="4.5"/>
+  </g>
+  <g font-size="5.1" fill="#805010">
+    <text x="190" y="188" textLength="16" lengthAdjust="spacingAndGlyphs">SELECT</text>
+    <text x="210" y="188" textLength="14" lengthAdjust="spacingAndGlyphs">START</text>
+  </g>
+  <rect transform="rotate(-7 241 189)" x="227" y="175" width="28" height="28" rx="9" fill="url(#holes)"/>
+</svg>

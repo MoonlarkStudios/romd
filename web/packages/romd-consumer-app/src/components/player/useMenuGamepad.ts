@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { readGamepads } from '../../controls/gamepads';
 
 export type MenuPadInput =
   | 'up'
@@ -78,13 +79,13 @@ function readPad(pad: Gamepad) {
 }
 
 /** Reports controller presses while one of ROMD's menus is open: once per
- * press, from the D-pad, the left stick, the two face buttons and Start.
+ * press unless an axis repeats for scrolling or scrubbing.
  * Whatever is held when the menu opens, such as the shortcut that opened it, is
  * ignored until it is let go. Only pads with the standard layout count. */
 export function useMenuGamepad(
   active: boolean,
   onInput: (input: MenuPadInput) => void,
-  repeatHorizontal = false,
+  repeat?: 'horizontal' | 'vertical',
 ): void {
   const onInputRef = useRef(onInput);
   useEffect(() => {
@@ -108,8 +109,8 @@ export function useMenuGamepad(
     let opening = true;
     const poll = (now = 0) => {
       const connected = new Set<number>();
-      for (const pad of navigator.getGamepads()) {
-        if (pad?.mapping !== 'standard') continue;
+      for (const pad of readGamepads() ?? []) {
+        if (pad.mapping !== 'standard') continue;
         connected.add(pad.index);
         const held = readPad(pad);
         const before = previous.get(pad.index);
@@ -132,7 +133,10 @@ export function useMenuGamepad(
           // a fresh D-pad press. Releasing the D-pad must not re-arm that stick.
           if ((button && !before?.buttons.has(input)) || (stick && !before?.stick.has(input))) {
             onInputRef.current(input);
-            if (repeatHorizontal && horizontal)
+            if (
+              (repeat === 'horizontal' && horizontal) ||
+              (repeat === 'vertical' && (input === 'up' || input === 'down'))
+            )
               due?.set(input, {
                 since: now,
                 next: now + 350,
@@ -140,11 +144,11 @@ export function useMenuGamepad(
           } else if (!button && (!stick || before?.buttons.has(input))) {
             due?.delete(input);
           } else {
-            const repeat = due?.get(input);
-            if (repeat && now >= repeat.next) {
+            const timer = due?.get(input);
+            if (timer && now >= timer.next) {
               onInputRef.current(input);
-              // A long hold is crossing the list, so it picks up speed.
-              repeat.next = now + (now - repeat.since > 1200 ? 45 : 90);
+              // Accelerate across the timeline, keep text rows readable.
+              timer.next = now + (repeat === 'vertical' ? 135 : now - timer.since > 1200 ? 45 : 90);
             }
           }
         }
@@ -162,14 +166,20 @@ export function useMenuGamepad(
     return () => window.cancelAnimationFrame(frame);
   }, [
     active,
-    repeatHorizontal,
+    repeat,
   ]);
+}
+
+export function menuControls(menu: HTMLElement | null) {
+  return Array.from(menu?.querySelectorAll<HTMLElement>('button, input') ?? []).filter(
+    (element) => !element.closest('[hidden]'),
+  );
 }
 
 /** Moves keyboard focus to the next or previous control inside a menu,
  * wrapping at the ends. */
 export function stepMenuFocus(menu: HTMLElement | null, step: 1 | -1): void {
-  const controls = Array.from(menu?.querySelectorAll<HTMLElement>('button, input') ?? []);
+  const controls = menuControls(menu);
   const focused = document.activeElement;
   const current = focused instanceof HTMLElement ? controls.indexOf(focused) : -1;
   controls[(current + step + controls.length) % controls.length]?.focus();
@@ -179,4 +189,18 @@ export function stepMenuFocus(menu: HTMLElement | null, step: 1 | -1): void {
 export function selectMenuFocus(menu: HTMLElement | null): void {
   const focused = document.activeElement;
   if (focused instanceof HTMLButtonElement && menu?.contains(focused)) focused.click();
+}
+
+export function stepControlRow(group: HTMLElement, step: 1 | -1) {
+  const actions = document.activeElement?.closest('[data-actions]');
+  // Both directions land on the action name, never its Clear button.
+  const stops = menuControls(group).filter((control) => {
+    const row = control.closest('[data-actions]');
+    if (!row) return true;
+    return control === (row.querySelector('[aria-pressed="true"]') ?? row.querySelector('button'));
+  });
+  const current = actions
+    ? stops.findIndex((control) => actions.contains(control))
+    : stops.indexOf(document.activeElement as HTMLElement);
+  stops[(current + step + stops.length) % stops.length]?.focus();
 }

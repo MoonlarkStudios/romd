@@ -1,5 +1,6 @@
+import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, searchForWorkspaceRoot } from 'vite';
 import { authCardStyles, portalTheme } from '../../config/portalTheme';
 import { vendorChunks } from '../../config/vendorChunks';
 import { consumerProxy } from './consumer-proxy.mjs';
@@ -13,6 +14,13 @@ export default defineConfig(({ mode }) => ({
     react(),
   ],
   server: {
+    // Allow the shared diagram directory alongside the default web workspace.
+    fs: {
+      allow: [
+        searchForWorkspaceRoot(fileURLToPath(new URL('.', import.meta.url))),
+        fileURLToPath(new URL('../../../reference-data/controls/diagrams', import.meta.url)),
+      ],
+    },
     port: 5174,
     strictPort: true,
     proxy: mode === 'connected' ? undefined : consumerProxy(consumerApiOrigin),

@@ -30,6 +30,11 @@ const CollectionDetail = lazy(() =>
     default: module.CollectionDetail,
   })),
 );
+const PlayerControlSettings = lazy(() =>
+  import('./pages/PlayerControlSettings').then((module) => ({
+    default: module.PlayerControlSettings,
+  })),
+);
 const Connections = lazy(() =>
   import('./pages/Connections').then((module) => ({
     default: module.Connections,
@@ -132,6 +137,10 @@ export const routes: RouteObject[] = [
       {
         path: 'systems/:systemKey',
         element: <ConsoleDetail />,
+      },
+      {
+        path: 'player-controls',
+        element: <PlayerControlSettings />,
       },
       {
         path: 'connections',

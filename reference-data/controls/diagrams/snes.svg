@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="Arial, sans-serif" font-weight="bold" text-anchor="middle">
+  <title>Super Nintendo</title>
+  <desc>PAL Super Nintendo controller with a four-color button diamond and a pair of shoulder buttons.</desc>
+  <defs>
+    <linearGradient id="shell" x2="0" y2="1">
+      <stop stop-color="#fffdf1"/>
+      <stop offset=".11" stop-color="#e7e5db"/>
+      <stop offset=".82" stop-color="#d5d3ca"/>
+      <stop offset="1" stop-color="#aca9a4"/>
+    </linearGradient>
+    <linearGradient id="shoulder" x2="0" y2="1">
+      <stop stop-color="#fdfbf3"/>
+      <stop offset="0.5" stop-color="#dedcd4"/>
+      <stop offset="1" stop-color="#928f8d"/>
+    </linearGradient>
+    <linearGradient id="groove" x2="0" y2="1">
+      <stop stop-color="#a9a69f"/>
+      <stop offset="1" stop-color="#edebe4"/>
+    </linearGradient>
+    <linearGradient id="disc" x2="0" y2="1">
+      <stop stop-color="#929397"/>
+      <stop offset="1" stop-color="#686b71"/>
+    </linearGradient>
+    <linearGradient id="pad" x2="0" y2="1">
+      <stop stop-color="#777981"/>
+      <stop offset="0.5" stop-color="#53565f"/>
+      <stop offset="1" stop-color="#373943"/>
+    </linearGradient>
+    <linearGradient id="dimple" x2="0" y2="1">
+      <stop stop-color="#0c0e14"/>
+      <stop offset="1" stop-color="#505158"/>
+    </linearGradient>
+    <path id="cross" d="M-11-33H11V-11H33V11H11V33H-11V11H-33V-11H-11Z"/>
+    <radialGradient id="glint" cx=".34" cy=".2" r=".86">
+      <stop stop-color="#fff" stop-opacity=".56"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#131627" stop-opacity=".32"/>
+    </radialGradient>
+    <path id="case" d="M90 37H310A78 78 0 1 1 265 179Q259 175 248 175H152Q141 175 135 179A78 78 0 1 1 90 37Z"/>
+    <g id="slot">
+      <rect x="-18" y="-6" width="36" height="12" rx="6" fill="#484950" stroke="#b6b4ae" stroke-width="2"/>
+      <rect x="-16" y="-5" width="32" height="10" rx="5" fill="#181b1c"/>
+    </g>
+    <g id="channel">
+      <rect x="-19" y="-18" width="83" height="36" rx="18" fill="url(#shell)" stroke="#55585b" stroke-width="1.5"/>
+      <circle r="15" fill="#33343b"/>
+      <circle cx="45" r="15" fill="#33343b"/>
+    </g>
+  </defs>
+
+  <path d="M199 39Q197 25 189 9" stroke="#14161d" stroke-width="12" fill="none"/>
+  <path d="M197 39Q195 25 187 9" stroke="#47484d" stroke-width="2" fill="none"/>
+  <g fill="url(#shoulder)" stroke="#595a5c" stroke-width="1.5">
+    <path id="l" transform="translate(48 23) scale(.75)" d="M0 32Q18 2 60 2H113Q123 2 123 10V20H56Q26 20 0 32Z"/>
+    <path id="r" transform="translate(352 23) scale(-.75 .75)" d="M0 32Q18 2 60 2H113Q123 2 123 10V20H56Q26 20 0 32Z"/>
+  </g>
+  <use href="#case" y="4" fill="#7b7b7e" stroke="#15161d" stroke-width="2"/>
+  <use href="#case" fill="url(#shell)" stroke="#f7f6ed" stroke-width="1.5"/>
+  <path d="M192 37Q200 41 208 37" fill="#b2b0aa" stroke="#aaa8a3"/>
+  <g fill="#5d5e61" font-size="10">
+    <text x="103" y="35">L</text>
+    <text x="297" y="35">R</text>
+  </g>
+
+  <!-- Printed insignia and slanted rubber keys -->
+  <g fill="#363b42">
+    <path d="M136 58C126 56 127 50 134 50Q141 51 138 61ZM142 60C143 50 153 54 152 60Q151 65 147 65Z"/>
+    <ellipse cx="132" cy="61" rx="5.5" ry="2.8"/>
+    <ellipse cx="141" cy="66" rx="5.5" ry="2.8"/>
+    <text x="202" y="64" font-size="21" font-style="italic" textLength="92" lengthAdjust="spacingAndGlyphs">SUPER NINTENDO</text>
+    <path d="M156 66H247L246 72H155Z"/>
+    <text x="201" y="71" font-size="5" letter-spacing="1.4" textLength="86" lengthAdjust="spacingAndGlyphs" fill="#e3e1db">ENTERTAINMENT SYSTEM</text>
+  </g>
+  <use href="#slot" transform="translate(168 130) rotate(-36)"/>
+  <use href="#slot" transform="translate(209 130) rotate(-36)"/>
+  <g fill="url(#pad)" stroke="#2d2f35">
+    <rect id="select" transform="translate(168 130) rotate(-36)" x="-15" y="-4.5" width="30" height="9" rx="4.5"/>
+    <rect id="start" transform="translate(209 130) rotate(-36)" x="-15" y="-4.5" width="30" height="9" rx="4.5"/>
+  </g>
+  <g font-size="9" fill="#383c45" font-style="italic">
+    <text x="168" y="156" textLength="30" lengthAdjust="spacingAndGlyphs">SELECT</text>
+    <text x="209" y="156" textLength="26" lengthAdjust="spacingAndGlyphs">START</text>
+  </g>
+
+  <circle cx="93" cy="117" r="45" fill="url(#groove)"/>
+  <circle cx="93" cy="117" r="43" fill="#c9c7c0"/>
+  <g transform="translate(93 117) scale(0.92)">
+    <use href="#cross" y="1" stroke="#10121a" stroke-width="6" stroke-linejoin="round"/>
+    <use href="#cross" fill="url(#pad)" stroke="url(#pad)" stroke-width="2" stroke-linejoin="round"/>
+    <use href="#cross" fill="none" stroke="#fff" stroke-opacity=".25" stroke-linejoin="round"/>
+    <circle r="7" fill="url(#dimple)"/>
+  </g>
+  <g fill="#fff" fill-opacity=".045">
+    <rect id="dpadUp" transform="translate(93 117) scale(0.92)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadRight" transform="translate(93 117) scale(0.92) rotate(90)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadDown" transform="translate(93 117) scale(0.92) rotate(180)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadLeft" transform="translate(93 117) scale(0.92) rotate(270)" x="-11" y="-33" width="22" height="22" rx="2"/>
+  </g>
+  <path d="M93 93L99 104H87ZM117 117L106 123V111ZM93 141L99 130H87ZM69 117L80 123V111Z" fill="#34363e" stroke="#858689"/>
+
+  <circle cx="312" cy="116" r="69" fill="url(#disc)" stroke="url(#groove)" stroke-width="2"/>
+  <use href="#channel" transform="translate(277 118) rotate(-37)"/>
+  <use href="#channel" transform="translate(310 145) rotate(-37)"/>
+  <g fill="#0058cb"><circle id="x" cx="313" cy="91" r="14"/></g>
+  <g fill="#009d6f"><circle id="y" cx="277" cy="118" r="14"/></g>
+  <g fill="#ffc237"><circle id="b" cx="310" cy="145" r="14"/></g>
+  <g fill="#ed1933"><circle id="a" cx="346" cy="118" r="14"/></g>
+  <g fill="url(#glint)">
+    <use href="#x"/>
+    <use href="#y"/>
+    <use href="#b"/>
+    <use href="#a"/>
+  </g>
+  <g font-size="14" fill="#f3f2ef">
+    <text x="338" y="74">X</text>
+    <text x="255" y="141">Y</text>
+    <text x="283" y="170">B</text>
+    <text x="366" y="102">A</text>
+  </g>
+</svg>

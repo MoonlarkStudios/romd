@@ -1,10 +1,16 @@
 import {
+  IconArrowsDiagonal,
+  IconArrowsDiagonalMinimize,
   IconMaximize,
-  IconMenu2,
   IconMinimize,
+  IconPlayerPauseFilled,
   IconPlayerTrackNextFilled,
+  IconPlayerTrackPrevFilled,
+  IconVolume,
+  IconVolumeOff,
 } from '@tabler/icons-react';
 import { useRef } from 'react';
+import { type PlayerSound, toggleMute } from './PlayerMenu';
 import classes from './PlayerShell.module.css';
 import type { StageFullscreen } from './useStageFullscreen';
 
@@ -20,6 +26,11 @@ interface PlayerTopBarProps {
   /** Out of reach entirely, while a menu or panel owns the stage. */
   inert: boolean;
   fullscreen: StageFullscreen;
+  expanded: boolean;
+  onResize: () => void;
+  sound: PlayerSound | null;
+  onSoundChange: (sound: PlayerSound) => void;
+  onRewind?: () => void;
   /** Whether the game is running fast, however that was asked for. */
   speeding?: boolean;
   /** Absent when the game cannot be fast-forwarded. */
@@ -37,6 +48,11 @@ export function PlayerTopBar({
   hidden,
   inert,
   fullscreen,
+  expanded,
+  onResize,
+  sound,
+  onSoundChange,
+  onRewind,
   speeding = false,
   onSpeed,
   onMenu,
@@ -48,6 +64,10 @@ export function PlayerTopBar({
     at: number;
     wasOn: boolean;
   } | null>(null);
+  const sizeLabel = expanded ? 'Restore player size' : 'Expand player';
+  const SizeIcon = expanded ? IconArrowsDiagonalMinimize : IconArrowsDiagonal;
+  const soundLabel = sound?.muted ? 'Unmute' : 'Mute';
+  const SoundIcon = sound?.muted ? IconVolumeOff : IconVolume;
   const fullscreenLabel = fullscreen.active ? 'Exit full screen' : 'Full screen';
   const FullscreenIcon = fullscreen.active ? IconMinimize : IconMaximize;
   return (
@@ -61,14 +81,31 @@ export function PlayerTopBar({
       onBlur={() => onHeldChange(false)}
     >
       <div className={classes.topBarTitle}>
-        <span className={`romd-card-title ${classes.truncate}`}>{title}</span>
-        {detail && <span className={`romd-metadata ${classes.truncate}`}>{detail}</span>}
+        <h1 className={`romd-card-title ${classes.truncate}`}>{title}</h1>
+        <div className={`romd-metadata ${classes.session}`}>
+          <span>In session</span>
+          {detail && <span className={classes.truncate}>{detail}</span>}
+        </div>
       </div>
       <div
         className={classes.topBarActions}
         onPointerEnter={() => onHeldChange(true)}
         onPointerLeave={() => onHeldChange(false)}
       >
+        {onRewind && (
+          <button
+            type="button"
+            className={classes.topBarButton}
+            aria-label="Rewind"
+            title="Rewind"
+            onClick={onRewind}
+          >
+            <IconPlayerTrackPrevFilled
+              size={20}
+              aria-hidden="true"
+            />
+          </button>
+        )}
         {onSpeed && (
           <button
             type="button"
@@ -111,6 +148,34 @@ export function PlayerTopBar({
             />
           </button>
         )}
+        {sound && (
+          <button
+            type="button"
+            className={classes.topBarButton}
+            aria-label={soundLabel}
+            title={soundLabel}
+            onClick={() => onSoundChange(toggleMute(sound))}
+          >
+            <SoundIcon
+              size={21}
+              aria-hidden="true"
+            />
+          </button>
+        )}
+        {!fullscreen.active && (
+          <button
+            type="button"
+            className={`${classes.topBarButton} ${classes.resize}`}
+            aria-label={sizeLabel}
+            title={sizeLabel}
+            onClick={onResize}
+          >
+            <SizeIcon
+              size={21}
+              aria-hidden="true"
+            />
+          </button>
+        )}
         {fullscreen.supported && (
           <button
             type="button"
@@ -127,12 +192,12 @@ export function PlayerTopBar({
         )}
         <button
           type="button"
-          className={classes.topBarButton}
+          className={`${classes.topBarButton} ${classes.menuToggle}`}
           aria-label="Menu"
           aria-keyshortcuts="Escape"
           onClick={onMenu}
         >
-          <IconMenu2
+          <IconPlayerPauseFilled
             size={20}
             aria-hidden="true"
           />

@@ -29,6 +29,8 @@ const bridgeHarness = vi.hoisted(() => ({
   control: vi.fn(),
   setShell: vi.fn(),
   setSound: vi.fn(),
+  changeBinding: vi.fn(),
+  setLayout: vi.fn(),
   transport: vi.fn(),
   requestSaves:
     vi.fn<
@@ -114,6 +116,8 @@ describe('BrowserPlayer', () => {
     bridgeHarness.dispose.mockReset();
     bridgeHarness.control.mockReset();
     bridgeHarness.setShell.mockReset();
+    bridgeHarness.setLayout.mockReset();
+    bridgeHarness.changeBinding.mockReset();
     bridgeHarness.setSound.mockReset();
     bridgeHarness.transport.mockReset();
     bridgeHarness.requestSaves.mockReset();
@@ -137,6 +141,8 @@ describe('BrowserPlayer', () => {
       control: bridgeHarness.control,
       setShell: bridgeHarness.setShell,
       setSound: bridgeHarness.setSound,
+      changeBinding: bridgeHarness.changeBinding,
+      setLayout: bridgeHarness.setLayout,
       transport: bridgeHarness.transport,
       requestSaves: bridgeHarness.requestSaves,
     });
@@ -1275,6 +1281,281 @@ describe('BrowserPlayer', () => {
       }
     });
 
+    it('keeps controller remapping inside the paused shell, with confirmation and layered Back', async () => {
+      const { frames, tap } = connectPad();
+      try {
+        const { emit, frame } = await startShellSession();
+        act(() =>
+          bridgeHarness.create.mock.calls[0][3]({
+            type: 'bindings',
+            pads: [
+              0,
+            ],
+            touch: null,
+            players: Array.from(
+              {
+                length: 4,
+              },
+              (_, player) => ({
+                slot: player === 0 ? 0 : null,
+                rows: [
+                  {
+                    id: 8,
+                    name: 'A',
+                    key: 'z',
+                    pad: {
+                      kind: 'button',
+                      index: 0,
+                    },
+                  },
+                  {
+                    id: 0,
+                    name: 'B',
+                    key: 'x',
+                    pad: {
+                      kind: 'button',
+                      index: 1,
+                    },
+                  },
+                ],
+              }),
+            ),
+          }),
+        );
+        emit('menu-requested');
+        await frames();
+        await tap(13);
+        expect(menuItem('Controls')).toHaveFocus();
+        await tap(0);
+        const pane = within(
+          screen.getByRole('region', {
+            name: 'Controls',
+          }),
+        );
+        expect(menuItem('Controls')).toHaveAttribute('aria-expanded', 'true');
+        expect(bridgeHarness.control).not.toHaveBeenCalledWith('open-controls');
+        expect(bridgeHarness.setShell).toHaveBeenLastCalledWith('menu', false);
+        const test = pane.getByRole('button', {
+          name: 'Test controller',
+        });
+        await tap(12);
+        expect(test).toHaveFocus();
+        await tap(0);
+        const tester = pane.getByRole('region', {
+          name: 'Controller test',
+        });
+        for (const input of [
+          1,
+          9,
+          5,
+          0,
+        ])
+          await tap(input);
+        expect(tester).toBeVisible();
+        const done = within(tester).getByRole('button', {
+          name: 'Done',
+        });
+        expect(
+          fireEvent.keyDown(done, {
+            key: 'z',
+            keyCode: 90,
+          }),
+        ).toBe(false);
+        const hardware = pane.getByRole('img', {
+          name: 'SNES controller, A highlighted',
+        });
+        expect(hardware).toBeVisible();
+        fireEvent.keyUp(done, {
+          key: 'z',
+          keyCode: 90,
+        });
+        expect(hardware).toHaveAccessibleName('SNES controller');
+        expect(bridgeHarness.changeBinding).not.toHaveBeenCalled();
+        expect(bridgeHarness.control).not.toHaveBeenCalledWith('resume');
+        fireEvent.keyDown(document.activeElement ?? document.body, {
+          key: 'Escape',
+        });
+        expect(test).toHaveFocus();
+        await tap(5);
+        expect(
+          pane.getByRole('button', {
+            name: 'Player 2',
+          }),
+        ).toHaveFocus();
+        await tap(4);
+        await tap(13);
+        await tap(0);
+        expect(
+          pane.getByRole('button', {
+            name: /Controller 1 Current/,
+          }),
+        ).toHaveFocus();
+        await tap(1);
+        await tap(13);
+        await tap(13);
+        await tap(12);
+        const first = pane.getByRole('button', {
+          name: /^A Bottom/,
+        });
+        const highlighted = () =>
+          pane.getByRole('img', {
+            name: 'SNES controller, A highlighted',
+          });
+        expect(highlighted().querySelector('use')?.getAttribute('href')).toMatch(/#a$/);
+        expect(first).toHaveFocus();
+        await tap(0);
+        expect(
+          pane.getByRole('button', {
+            name: 'Cancel',
+          }),
+        ).toHaveFocus();
+        await tap(1);
+        expect(first).toHaveFocus();
+        await tap(0);
+        expect(highlighted()).toBeVisible();
+        await tap(3);
+        expect(highlighted()).toBeVisible();
+        expect(
+          pane.getByRole('button', {
+            name: 'Apply',
+          }),
+        ).toHaveFocus();
+        expect(bridgeHarness.changeBinding).not.toHaveBeenCalled();
+        await tap(0);
+        expect(bridgeHarness.changeBinding).toHaveBeenCalledExactlyOnceWith({
+          action: 'map',
+          player: 0,
+          id: 8,
+          input: {
+            kind: 'button',
+            index: 3,
+          },
+        });
+        expect(first).toHaveFocus();
+        fireEvent.click(first);
+        fireEvent.keyDown(document.activeElement ?? document.body, {
+          key: 'k',
+          keyCode: 75,
+        });
+        fireEvent.click(
+          pane.getByRole('button', {
+            name: 'Apply',
+          }),
+        );
+        expect(bridgeHarness.changeBinding).toHaveBeenLastCalledWith({
+          action: 'map',
+          player: 0,
+          id: 8,
+          input: {
+            kind: 'key',
+            code: 75,
+          },
+        });
+        fireEvent.click(
+          pane.getByRole('button', {
+            name: 'Restore defaults',
+          }),
+        );
+        expect(
+          pane.getByRole('button', {
+            name: 'Cancel',
+          }),
+        ).toHaveFocus();
+        await tap(1);
+        expect(bridgeHarness.changeBinding).toHaveBeenCalledTimes(2);
+        await tap(1);
+        expect(menuItem('Controls')).toHaveFocus();
+        await tap(1);
+        expect(frame).toHaveFocus();
+        expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
+      } finally {
+        Reflect.deleteProperty(navigator, 'getGamepads');
+      }
+    });
+
+    it('names the active save target and returns to the same system mappings after an override', async () => {
+      const { emit } = await startShellSession();
+      const report = (code: number) =>
+        act(() =>
+          bridgeHarness.create.mock.calls[0][3]({
+            type: 'bindings',
+            pads: [],
+            touch: null,
+            players: Array.from(
+              {
+                length: 4,
+              },
+              () => ({
+                slot: null,
+                rows: [
+                  {
+                    id: 8,
+                    name: 'A',
+                    key: String.fromCharCode(code),
+                    pad: null,
+                  },
+                ],
+              }),
+            ),
+            layout: Array.from(
+              {
+                length: 4,
+              },
+              () => [
+                {
+                  id: 8,
+                  code,
+                  pad: null,
+                },
+              ],
+            ),
+          }),
+        );
+      report(90);
+      emit('menu-requested');
+      fireEvent.click(menuItem('Controls'));
+      const pane = within(
+        screen.getByRole('region', {
+          name: 'Controls',
+        }),
+      );
+      const click = (name: string | RegExp) =>
+        fireEvent.click(
+          pane.getByRole('button', {
+            name,
+          }),
+        );
+      const bind = (key: string, save: string) => {
+        click(/^A —/);
+        fireEvent.keyDown(
+          pane.getByRole('button', {
+            name: 'Cancel',
+          }),
+          {
+            key,
+            keyCode: key.charCodeAt(0),
+          },
+        );
+        click(save);
+      };
+      expect(pane.getByText('All SNES games')).toBeVisible();
+      bind('K', 'Save for SNES');
+      expect(bridgeHarness.setLayout.mock.lastCall?.[0][0][0].code).toBe(75);
+      report(75);
+      click('Customize this game');
+      click('Create game controls');
+      expect(pane.getByText('This game only')).toBeVisible();
+      bind('M', 'Save for this game');
+      expect(bridgeHarness.setLayout.mock.lastCall?.[0][0][0].code).toBe(77);
+      report(77);
+      click('Use system controls');
+      click('Use system controls');
+      expect(pane.getByText('All SNES games')).toBeVisible();
+      expect(bridgeHarness.setLayout.mock.lastCall?.[0][0][0].code).toBe(75);
+      expect(bridgeHarness.changeBinding).not.toHaveBeenCalled();
+      expect(bridgeHarness.create).toHaveBeenCalledOnce();
+    });
+
     const reportSound = (volume: number, muted: boolean) =>
       act(() =>
         bridgeHarness.create.mock.calls[0][3]({
@@ -1295,6 +1576,109 @@ describe('BrowserPlayer', () => {
       within(audioPane()).getByRole('switch', {
         name: 'Mute',
       });
+
+    it('keeps one game heading and resizes in place from the session toolbar', async () => {
+      const { frame } = await startShellSession();
+      const toolbar = screen.getByRole('toolbar', {
+        name: 'Player',
+      });
+      expect(toolbar).toContainElement(
+        screen.getByRole('heading', {
+          name: 'Super Metroid',
+        }),
+      );
+      expect(screen.getAllByText('Super Metroid')).toHaveLength(1);
+      fireEvent.click(
+        within(toolbar).getByRole('button', {
+          name: 'Expand player',
+        }),
+      );
+      expect(frame.closest('#romd-browser-player')).toHaveAttribute('data-expanded');
+      fireEvent.click(
+        within(toolbar).getByRole('button', {
+          name: 'Restore player size',
+        }),
+      );
+      expect(screen.getByTitle(/browser player/i)).toBe(frame);
+      expect(frame).toHaveFocus();
+      expect(bridgeHarness.create).toHaveBeenCalledOnce();
+    });
+
+    it('exposes toolbar shortcuts only when available and returns input to the game after muting', async () => {
+      const { frame } = await startShellSession();
+      const toolbar = within(
+        screen.getByRole('toolbar', {
+          name: 'Player',
+        }),
+      );
+      expect(
+        toolbar.queryByRole('button', {
+          name: 'Mute',
+        }),
+      ).toBeNull();
+      expect(
+        toolbar.queryByRole('button', {
+          name: 'Rewind',
+        }),
+      ).toBeNull();
+      reportSound(0.65, false);
+      fireEvent.click(
+        toolbar.getByRole('button', {
+          name: 'Mute',
+        }),
+      );
+      expect(bridgeHarness.setSound).toHaveBeenLastCalledWith(0.65, true);
+      expect(frame).toHaveFocus();
+      fireEvent.click(
+        toolbar.getByRole('button', {
+          name: 'Unmute',
+        }),
+      );
+      expect(bridgeHarness.setSound).toHaveBeenLastCalledWith(0.65, false);
+      expect(bridgeHarness.control).not.toHaveBeenCalledWith('pause');
+
+      const reportTransport = (rewind: boolean) =>
+        act(() =>
+          bridgeHarness.create.mock.calls[0][3]({
+            type: 'transport',
+            rewindMode: 'auto',
+            rewind,
+            fastForward: true,
+            speeding: false,
+          }),
+        );
+      reportTransport(false);
+      expect(
+        toolbar.queryByRole('button', {
+          name: 'Rewind',
+        }),
+      ).toBeNull();
+      reportTransport(true);
+      fireEvent.click(
+        toolbar.getByRole('button', {
+          name: 'Rewind',
+        }),
+      );
+      expect(bridgeHarness.transport).toHaveBeenLastCalledWith({
+        type: 'open-timeline',
+      });
+    });
+
+    it('returns from a pane by pointer without resuming or losing the selected item', async () => {
+      const { emit } = await startShellSession();
+      reportSound(0.6, false);
+      emit('menu-requested');
+      fireEvent.click(menuItem(/^Audio/));
+      expect(volumeBar()).toHaveFocus();
+      fireEvent.click(
+        within(audioPane()).getByRole('button', {
+          name: 'Back to pause menu',
+        }),
+      );
+      expect(menuItem(/^Audio/)).toHaveFocus();
+      expect(menuItem(/^Audio/)).toHaveAttribute('aria-expanded', 'false');
+      expect(bridgeHarness.control).not.toHaveBeenCalledWith('resume');
+    });
 
     it('offers Audio once the player reports its sound, and steps back out of its pane before resuming', async () => {
       const { emit } = await startShellSession();

@@ -23,8 +23,9 @@
   display: flex;
   flex-direction: column;
   gap: var(--mantine-spacing-xs);
-  padding: var(--mantine-spacing-sm) clamp(var(--mantine-spacing-md), 3cqw, 48px) var(--mantine-spacing-md);
-  border-top: 1px solid var(--romd-border-subtle);
+  padding: var(--mantine-spacing-md) clamp(var(--mantine-spacing-md), 3cqw, 48px) max(var(--mantine-spacing-md), env(safe-area-inset-bottom));
+  border-top: 1px solid var(--romd-border);
+  box-shadow: 0 -12px 48px var(--romd-panel-muted);
   background: color-mix(in srgb, var(--romd-surface-deepest) 94%, transparent);
   backdrop-filter: blur(16px);
   animation: dockEnter var(--romd-duration-enter) var(--romd-ease-emphasized);
@@ -43,7 +44,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--mantine-spacing-xs);
-  color: var(--romd-text-muted);
+  color: var(--romd-accent);
 }
 .timecode {
   font-family: var(--romd-font-mono);
@@ -195,12 +196,12 @@
   color: var(--romd-text-strong);
   font-size: var(--romd-body-size);
 }
-.actions { margin-left: auto; }
+.actions { margin-left: auto; flex-wrap: wrap; justify-content: end; }
 .actions button {
   min-height: 44px;
   padding: 0 var(--mantine-spacing-md);
   border: 1px solid var(--romd-border);
-  border-radius: var(--mantine-radius-md);
+  border-radius: 999px;
   background: transparent;
   color: var(--romd-text-body);
   font-family: var(--romd-font-display);
@@ -213,14 +214,15 @@
     border-color var(--romd-duration-focus) var(--romd-ease-standard);
 }
 .actions button:hover { background: var(--romd-surface-raised); }
-/* Tinted, not filled: the controller glyph inside is drawn for a dark ground. */
 .actions button[data-primary] {
   border-color: var(--romd-accent);
-  background: var(--romd-accent-soft);
-  color: var(--romd-text-strong);
+  background: var(--romd-accent);
+  color: var(--romd-on-accent);
   font-variant-numeric: tabular-nums;
 }
-.actions button[data-primary]:hover { background: color-mix(in srgb, var(--romd-accent) 28%, transparent); }
+.actions button[data-primary] svg { color: color-mix(in srgb, var(--romd-on-accent) 42%, transparent); }
+.actions button[data-primary] [data-lit] { color: var(--romd-on-accent); }
+.actions button[data-primary]:hover { background: var(--romd-accent-hover); }
 .actions button:focus-visible { outline: 2px solid var(--romd-accent); outline-offset: 2px; }
 .actions button:disabled { opacity: 0.5; cursor: default; }
 
@@ -228,6 +230,12 @@
   .hints, .counter { display: none; }
   .header { grid-template-columns: 1fr auto; }
   .timecode { justify-self: end; }
+  .footer { flex-wrap: wrap; gap: var(--mantine-spacing-xs); }
+  .actions button { padding-inline: var(--mantine-spacing-sm); font-size: var(--romd-body-size); }
+}
+@container (max-width: 380px) {
+  .actions button kbd { display: none; }
+  .ruler span:nth-child(odd) { display: none; }
 }
 @media (max-height: 450px) and (orientation: landscape) {
   .dock { gap: 4px; padding-block: var(--mantine-spacing-xs); }

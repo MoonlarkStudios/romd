@@ -10,7 +10,9 @@ import {
   Text,
   Tooltip,
 } from '@mantine/core';
+import romdLogo from '@romd/foundation/brand/romd-lockup-horizontal-dark.svg';
 import {
+  type PlayerBindingsMessage,
   type PlayerEventName,
   type PlayerTransportMessage,
   SHIPWEB_PLAYER_PATH,
@@ -20,6 +22,7 @@ import {
 import {
   IconArrowLeft,
   IconDeviceGamepad2,
+  IconHistory,
   IconMaximize,
   IconMinimize,
   IconPlayerPause,
@@ -38,6 +41,7 @@ import {
   useSearchParams,
 } from 'react-router';
 import { ArtworkImage } from '../components/library/ArtworkImage';
+import { PlayerCase } from '../components/player/PlayerCase';
 import {
   PlayerMenu,
   type PlayerMenuItem,
@@ -57,6 +61,20 @@ import { useStageFullscreen } from '../components/player/useStageFullscreen';
 import { useWakeLock } from '../components/player/useWakeLock';
 import { StatusState } from '../components/status/StatusState';
 import { useAuth } from '../contexts/AuthContext';
+import { type ControlChange, editorBindings } from '../controls/editor';
+import { shortcutKey } from '../controls/emulatorjs/actions';
+import {
+  acceptLegacy,
+  type ControlProfile,
+  type ControlSelection,
+  controlAccount,
+  controlProfile,
+  editControls,
+  inheritControls,
+  playbackLayout,
+  readControls,
+  saveControls,
+} from '../controls/profiles';
 import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { putPlaySessionSnapshot } from '../hooks/usePlayActivity';
@@ -128,6 +146,7 @@ interface PlayerSession {
   file: VerifiedDownload;
   fileName: string;
   saveId: string;
+  profile: ControlProfile;
   recoverOlderSaves: boolean;
 }
 
@@ -205,6 +224,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const timelineCancelled = useRef(false);
   const [menuFocus, setMenuFocus] = useState<PlayerMenuItem>('resume');
   const [topBarHeld, setTopBarHeld] = useState(false);
+  const [sharedShortcuts, setSharedShortcuts] = useState<ControlSelection | null>(null);
+  const [selection, setSelection] = useState<ControlSelection | null>(null);
+  const [bindings, setBindings] = useState<PlayerBindingsMessage | null>(null);
   const [sound, setSound] = useState<PlayerSound | null>(null);
   const [saves, setSaves] = useState<PlayerSaves | null>(null);
   const [stageNotice, setStageNotice] = useState<{
@@ -533,6 +555,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       playActivity.interrupt();
       setControlsAvailable(false);
       setShellAvailable(false);
+      setSelection(null);
+      setSharedShortcuts(null);
+      setBindings(null);
       setSound(null);
       setTransport(null);
       setMoments([]);
@@ -642,7 +667,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         }
 
         let saveId: string;
+        let account: string;
         try {
+          account = await controlAccount(manifest.serverInstanceId, userId);
           saveId = await createBrowserSaveId(
             manifest.serverInstanceId,
             userId,
@@ -664,6 +691,10 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           file: verification.file,
           fileName: getBrowserPlaybackFileName(verification.file),
           saveId,
+          profile: controlProfile(account, title.system.key, {
+            id: saveId,
+            name: getBrowserPlaybackGameName(title, release),
+          }),
           recoverOlderSaves,
         });
         setPlayerStatus({
@@ -738,6 +769,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     }
 
     let active = true;
+    const controls = readControls(playerSession.profile);
+    const shortcuts = readControls(controlProfile(playerSession.profile.account, shortcutKey));
+    let receivedLayout = false;
     const bridge = createPlayerBridge(
       frame,
       playerSession.capability,
@@ -746,6 +780,10 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         displayName: playerSession.displayName,
         verifiedFile: playerSession.file,
         saveId: playerSession.saveId,
+        controls: {
+          layout: playbackLayout(controls, shortcuts),
+          importLegacy: controls.importLegacy,
+        },
         recoverOlderSaves: playerSession.recoverOlderSaves,
       },
       (event) => {
@@ -765,6 +803,22 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
             states: event.states,
             gameSave: event.gameSave,
           });
+          return;
+        }
+        if (event.type === 'bindings') {
+          if (event.layout && !receivedLayout) {
+            receivedLayout = true;
+            const selected = acceptLegacy(
+              playerSession.profile,
+              controls,
+              event.imported ? event.layout : undefined,
+            );
+            setSelection(selected);
+            setSharedShortcuts(shortcuts);
+            if (event.imported && shortcuts.layout)
+              playerBridgeRef.current?.setLayout(playbackLayout(selected, shortcuts));
+          }
+          setBindings(event);
           return;
         }
         if (event.type === 'sound') {
@@ -1002,6 +1056,57 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     'loading-emulator',
   ].includes(playerStatus.status);
 
+  const changeBindings = (change: ControlChange) => {
+    if (
+      !selection ||
+      !sharedShortcuts ||
+      !playerSession ||
+      !bindings?.layout ||
+      change.action === 'assign' ||
+      change.action === 'touch'
+    ) {
+      if (change.action !== 'axis') playerBridgeRef.current?.changeBinding(change);
+      return;
+    }
+    const next = editControls(playerSession.profile, selection, bindings.layout, change);
+    setSelection(next);
+    if (next.issue !== 'key')
+      playerBridgeRef.current?.setLayout(playbackLayout(next, sharedShortcuts));
+  };
+  const changeShortcuts = (change: ControlChange) => {
+    if (!playerSession || !selection || !sharedShortcuts || !bindings?.layout) return;
+    const next = editControls(
+      controlProfile(playerSession.profile.account, shortcutKey),
+      sharedShortcuts,
+      bindings.layout,
+      change,
+    );
+    setSharedShortcuts(next);
+    if (next.issue !== 'key') playerBridgeRef.current?.setLayout(playbackLayout(selection, next));
+  };
+  const switchScope = () => {
+    if (!selection || !sharedShortcuts || !playerSession || !bindings?.layout) return;
+    const next = selection.override
+      ? inheritControls(playerSession.profile)
+      : saveControls(playerSession.profile, bindings.layout, true, selection.legacyShortcuts);
+    if (next.issue) {
+      // Keep the previous target. A failed revert must never redirect the
+      // next game edit into the shared layout.
+      setSelection({
+        ...selection,
+        issue: next.issue,
+        saved: false,
+      });
+      return;
+    }
+    setSelection(next);
+    playerBridgeRef.current?.setLayout(playbackLayout(next, sharedShortcuts));
+  };
+
+  const changeSound = (next: PlayerSound) => {
+    setSound(next);
+    playerBridgeRef.current?.setSound(next.volume, next.muted);
+  };
   const sizeAction = expanded ? 'Restore player size' : 'Expand player';
   const SizeIcon = expanded ? IconMinimize : IconMaximize;
 
@@ -1010,6 +1115,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       id="romd-browser-player"
       className={classes.page}
       data-expanded={expanded || undefined}
+      data-playing={isPlaying || undefined}
     >
       <Modal
         opened={showLeaveDialog}
@@ -1027,6 +1133,11 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
               }
             : undefined
         }
+        classNames={{
+          content: classes.leaveDialog,
+          header: classes.leaveHeader,
+          title: 'romd-section-heading',
+        }}
         title="Leave this game?"
         centered
         size="sm"
@@ -1063,103 +1174,98 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         className={classes.player}
         aria-label={`${title.name} browser player`}
       >
-        <div>
-          <header className={classes.header}>
-            <Group
-              gap="sm"
-              wrap="nowrap"
+        {!isPlaying && (
+          <div
+            className={classes.backdrop}
+            aria-hidden="true"
+          >
+            <ArtworkImage
+              artwork={title.artwork}
+              artworkRole={
+                title.artwork?.some(
+                  (art) => art.role === 'Backdrop' && (art.url || art.variants.length),
+                )
+                  ? 'Backdrop'
+                  : 'Hero'
+              }
+              priority
               style={{
-                minWidth: 0,
+                height: '100%',
+                aspectRatio: 'auto',
               }}
-            >
-              {!isPlaying && (
-                <Tooltip label="Back to game details">
-                  <ActionIcon
-                    variant="subtle"
-                    color="gray"
-                    size="lg"
-                    aria-label="Back to game details"
-                    disabled={isLeaving}
-                    onClick={quitGame}
-                  >
-                    <IconArrowLeft size={18} />
-                  </ActionIcon>
-                </Tooltip>
-              )}
-              <Box
-                style={{
-                  minWidth: 0,
-                }}
+            />
+          </div>
+        )}
+        <div>
+          {!isPlaying ? (
+            <header className={classes.launchHeader}>
+              <button
+                type="button"
+                className={classes.back}
+                aria-label="Back to game details"
+                disabled={isLeaving}
+                onClick={quitGame}
               >
-                <Text
-                  component="h1"
-                  className="romd-card-title"
-                  truncate
-                >
-                  {title.name}
-                </Text>
-                <Text
-                  className="romd-metadata"
-                  truncate
-                >
-                  {[
-                    title.system.name,
-                    region,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Text>
-              </Box>
-            </Group>
-            <Group
-              gap="xs"
-              wrap="nowrap"
-            >
-              {isReady && !shipWeb && (
-                <Button
-                  variant="subtle"
-                  color="gray"
-                  onClick={() => void startPlayback(true)}
-                >
-                  Recover older saves
-                </Button>
-              )}
-              <Badge
-                visibleFrom="sm"
-                color={isPlaying ? 'mint' : 'gray'}
-                variant="light"
-              >
-                {isLeaving
-                  ? 'Closing'
-                  : isPlaying
-                    ? controlsAvailable && isPaused
-                      ? 'Paused'
-                      : 'In session'
-                    : isReady
-                      ? 'Ready'
-                      : playerStatus.status === 'failed'
-                        ? 'Unavailable'
-                        : 'Preparing'}
-              </Badge>
-              {(isReady || isPlaying || expanded) && (
-                <Tooltip
-                  label={sizeAction}
-                  position="bottom"
-                >
-                  <ActionIcon
-                    aria-label={sizeAction}
-                    color="gray"
-                    variant="subtle"
-                    size="lg"
-                    disabled={isLeaving}
-                    onClick={togglePlayerSize}
+                <IconArrowLeft
+                  size={20}
+                  aria-hidden="true"
+                />
+                Game details
+              </button>
+              <div className={classes.brand}>
+                {isReady && <span className={`romd-eyebrow ${classes.ready}`}>Ready</span>}
+                <img
+                  src={romdLogo}
+                  alt="ROMD"
+                />
+              </div>
+            </header>
+          ) : (
+            !shellActive && (
+              <header className={classes.header}>
+                <div>
+                  <Text
+                    component="h1"
+                    className="romd-card-title"
+                    truncate
                   >
-                    <SizeIcon size={18} />
-                  </ActionIcon>
-                </Tooltip>
-              )}
-              {isPlaying && !shellActive && (
-                <>
+                    {title.name}
+                  </Text>
+                  <Text
+                    className="romd-metadata"
+                    truncate
+                  >
+                    {gameDetail}
+                  </Text>
+                </div>
+                <Group gap="xs">
+                  <Badge
+                    visibleFrom="sm"
+                    color="mint"
+                    variant="light"
+                  >
+                    {isLeaving
+                      ? 'Closing'
+                      : controlsAvailable && isPaused
+                        ? 'Paused'
+                        : 'In session'}
+                  </Badge>
+                  <Tooltip
+                    label={sizeAction}
+                    position="bottom"
+                  >
+                    <ActionIcon
+                      aria-label={sizeAction}
+                      color="gray"
+                      variant="subtle"
+                      size="lg"
+                      disabled={isLeaving}
+                      onClick={togglePlayerSize}
+                    >
+                      <SizeIcon size={18} />
+                    </ActionIcon>
+                  </Tooltip>
+
                   {controlsAvailable && (
                     <>
                       <Button
@@ -1247,10 +1353,10 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                   >
                     Quit
                   </Button>
-                </>
-              )}
-            </Group>
-          </header>
+                </Group>
+              </header>
+            )
+          )}
           {playerSession?.capability.saveStorageWarning && (
             <Text
               role="status"
@@ -1276,100 +1382,107 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
             openMenu('resume');
           }}
         >
-          {!isPlaying && (
-            <div
-              className={classes.backdrop}
-              aria-hidden="true"
-            >
-              <ArtworkImage
-                artwork={title.artwork}
-                artworkRole="Backdrop"
-                priority
-                style={{
-                  height: '100%',
-                  aspectRatio: 'auto',
-                }}
-              />
-            </div>
-          )}
           <div
             className={classes.launch}
             data-playing={isPlaying || undefined}
+            data-recovering={isRecovering || undefined}
             data-testid="player-launch"
           >
             {!isPlaying && !isRecovering && (
-              <div className={classes.identity}>
-                <div className={classes.logo}>
-                  <ArtworkImage
-                    artwork={title.artwork}
-                    artworkRole="Logo"
-                    priority
-                    alt=""
-                    style={{
-                      aspectRatio: 'auto',
-                      minHeight: 'clamp(64px, 16vh, 144px)',
-                    }}
-                    fallback={
-                      <Text
-                        className="romd-page-heading"
-                        ta="center"
-                      >
-                        {title.name}
-                      </Text>
-                    }
-                  />
-                </div>
-                <Text
-                  className="romd-metadata"
-                  ta="center"
-                >
-                  {[
-                    title.system.name,
-                    region,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Text>
+              <div className={classes.art}>
+                <PlayerCase title={title} />
               </div>
             )}
-            {playerSession && (
-              <iframe
-                key={playerSession.file.objectUrl}
-                ref={playerFrameRef}
-                className={classes.frame}
-                data-ready={isReady || isPlaying || isRecovering || undefined}
-                data-recovering={isRecovering || undefined}
-                title={`${title.name} browser player`}
-                src={`${playerSession.capability.playerOrigin}${shipWeb ? SHIPWEB_PLAYER_PATH : '/'}`}
-                sandbox="allow-scripts allow-same-origin allow-pointer-lock allow-downloads"
-                allow="autoplay; gamepad; fullscreen; screen-wake-lock"
-                referrerPolicy="no-referrer"
-              />
-            )}
-            {!isReady && !isPlaying && !isRecovering && (
-              <div className={classes.launchState}>
-                {playerStatus.status === 'failed' ? (
-                  <StatusState
-                    kind="error"
-                    message={playerStatus.message}
-                    onRetry={() => void startPlayback()}
-                  />
-                ) : isStarting ? (
-                  <StatusState
-                    kind="loading"
-                    label={statusText(playerStatus)}
-                  />
-                ) : (
-                  <Button
-                    size="lg"
-                    leftSection={<IconPlayerPlayFilled size={18} />}
-                    onClick={() => void startPlayback()}
+            {/* Keep the same frame mounted from the real start gesture through play. */}
+            <div className={classes.deck}>
+              {!isPlaying && !isRecovering && (
+                <div className={classes.identity}>
+                  <div className={`romd-eyebrow ${classes.platform}`}>
+                    <IconDeviceGamepad2
+                      size={22}
+                      aria-hidden="true"
+                    />
+                    {gameDetail}
+                  </div>
+                  <h1
+                    className={`romd-hero ${classes.logo}`}
+                    aria-label={title.name}
                   >
-                    Start game
-                  </Button>
-                )}
-              </div>
-            )}
+                    <ArtworkImage
+                      artwork={title.artwork}
+                      artworkRole="Logo"
+                      priority
+                      style={{
+                        aspectRatio: 'auto',
+                        overflow: 'visible',
+                      }}
+                      fallback={title.name}
+                    />
+                  </h1>
+                </div>
+              )}
+              {isRecovering && <h1 className="romd-section-heading">{title.name}</h1>}
+              {playerSession && (
+                <iframe
+                  key={playerSession.file.objectUrl}
+                  ref={playerFrameRef}
+                  className={classes.frame}
+                  data-ready={isReady || isPlaying || isRecovering || undefined}
+                  data-recovering={isRecovering || undefined}
+                  title={`${title.name} browser player`}
+                  src={`${playerSession.capability.playerOrigin}${shipWeb ? SHIPWEB_PLAYER_PATH : '/'}`}
+                  sandbox="allow-scripts allow-same-origin allow-pointer-lock allow-downloads"
+                  allow="autoplay; gamepad; fullscreen; screen-wake-lock"
+                  referrerPolicy="no-referrer"
+                />
+              )}
+              {isReady && !shipWeb && (
+                <button
+                  type="button"
+                  className={classes.recover}
+                  onClick={() => void startPlayback(true)}
+                >
+                  <IconHistory
+                    size={18}
+                    aria-hidden="true"
+                  />
+                  Recover older saves
+                </button>
+              )}
+              {!isReady && !isPlaying && !isRecovering && (
+                <div className={classes.launchState}>
+                  {playerStatus.status === 'failed' ? (
+                    <StatusState
+                      kind="error"
+                      message={playerStatus.message}
+                      onRetry={() => void startPlayback()}
+                    />
+                  ) : isStarting ? (
+                    <StatusState
+                      kind="loading"
+                      label={statusText(playerStatus)}
+                      skeleton={
+                        <div
+                          className={`romd-loading-placeholder ${classes.loading}`}
+                          aria-hidden="true"
+                        >
+                          <span className="romd-card-title">{statusText(playerStatus)}</span>
+                          <div className={classes.loadingTrack} />
+                        </div>
+                      }
+                    />
+                  ) : (
+                    <Button
+                      size="lg"
+                      leftSection={<IconPlayerPlayFilled size={18} />}
+                      onClick={() => void startPlayback()}
+                    >
+                      Start game
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
           {shellActive && !isLeaving && (
             <>
@@ -1423,6 +1536,14 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                     return entered;
                   },
                 }}
+                expanded={expanded}
+                onResize={togglePlayerSize}
+                onRewind={transport?.rewind ? openTimeline : undefined}
+                sound={sound}
+                onSoundChange={(next) => {
+                  changeSound(next);
+                  playerFrameRef.current?.focus();
+                }}
                 speeding={transport?.speeding === true}
                 onSpeed={
                   transport?.fastForward
@@ -1440,19 +1561,11 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                 <PlayerMenu
                   title={title.name}
                   detail={gameDetail}
-                  cover={
-                    <ArtworkImage
-                      artwork={title.artwork}
-                      artworkRole="Poster"
-                    />
-                  }
+                  cover={<PlayerCase title={title} />}
                   initialItem={menuFocus}
                   fullscreen={fullscreen}
                   sound={sound}
-                  onSoundChange={(next) => {
-                    setSound(next);
-                    playerBridgeRef.current?.setSound(next.volume, next.muted);
-                  }}
+                  onSoundChange={changeSound}
                   saves={saves}
                   onSavesRequest={(request) =>
                     playerBridgeRef.current?.requestSaves(request) ??
@@ -1478,6 +1591,30 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                     })
                   }
                   onResume={resumeGame}
+                  scope={
+                    selection && playerSession
+                      ? {
+                          system: title.system.compactLabel || title.system.name,
+                          game: playerSession.displayName,
+                          override: selection.override,
+                          saved: selection.saved,
+                          onSwitch: switchScope,
+                        }
+                      : undefined
+                  }
+                  bindings={
+                    bindings ? editorBindings(title.system.key, bindings, selection?.issue) : null
+                  }
+                  onBindingChange={changeBindings}
+                  shortcuts={
+                    bindings?.layout && sharedShortcuts
+                      ? {
+                          bindings: editorBindings(shortcutKey, bindings, sharedShortcuts.issue),
+                          saved: sharedShortcuts.saved,
+                          onChange: changeShortcuts,
+                        }
+                      : undefined
+                  }
                   onControls={openControls}
                   onQuit={() => {
                     setMenuFocus('quit');

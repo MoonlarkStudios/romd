@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="Arial, sans-serif" font-weight="bold" text-anchor="middle">
+  <title>Nintendo Entertainment System</title>
+  <desc>Original rectangular NES controller with red A and B buttons and a recessed pair of rubber Select and Start buttons.</desc>
+  <defs>
+    <linearGradient id="shell" x2="0" y2="1">
+      <stop stop-color="#faf8ef"/>
+      <stop offset=".1" stop-color="#e3e1d9"/>
+      <stop offset=".88" stop-color="#cccdc9"/>
+      <stop offset="1" stop-color="#979997"/>
+    </linearGradient>
+    <linearGradient id="panel" x2="0" y2="1">
+      <stop stop-color="#303137"/>
+      <stop offset="1" stop-color="#1d1e22"/>
+    </linearGradient>
+    <linearGradient id="strip" x2="0" y2="1">
+      <stop stop-color="#848685"/>
+      <stop offset="1" stop-color="#a1a3a1"/>
+    </linearGradient>
+    <radialGradient id="red" cx=".34" cy=".2" r=".86">
+      <stop stop-color="#ff675f"/>
+      <stop offset=".55" stop-color="#f41414"/>
+      <stop offset=".91" stop-color="#c50006"/>
+      <stop offset="1" stop-color="#830309"/>
+    </radialGradient>
+    <linearGradient id="pad" x2="0" y2="1">
+      <stop stop-color="#404149"/>
+      <stop offset="0.5" stop-color="#202228"/>
+      <stop offset="1" stop-color="#101114"/>
+    </linearGradient>
+    <linearGradient id="dimple" x2="0" y2="1">
+      <stop stop-color="#0c0e14"/>
+      <stop offset="1" stop-color="#505158"/>
+    </linearGradient>
+    <path id="cross" d="M-11-33H11V-11H33V11H11V33H-11V11H-33V-11H-11Z"/>
+    <g id="socket">
+      <rect x="-21" y="-21" width="42" height="42" rx="4" fill="url(#shell)" stroke="#979997"/>
+      <circle cy="1" r="17.5" fill="#5f1517"/>
+      <circle r="17" fill="#180f12"/>
+    </g>
+  </defs>
+
+  <!-- Cord and molded edge -->
+  <path d="M119 36Q119 21 124 4" stroke="#101116" stroke-width="14"/>
+  <path d="M116 36Q116 21 121 4" fill="none" stroke="#363840" stroke-width="3"/>
+  <rect x="10" y="36" width="380" height="164" rx="6" fill="#747574" stroke="#101319" stroke-width="2"/>
+  <rect x="10" y="32" width="380" height="164" rx="5" fill="url(#shell)" stroke="#f5f4ef"/>
+  <path d="M109 32V38H128V32" fill="#bcbbb6" stroke="#a4a39e"/>
+  <rect x="21" y="58" width="358" height="126" rx="3" fill="url(#panel)" stroke="#b9b8b3"/>
+
+  <g fill="url(#strip)">
+    <path d="M132 58H239V72Q239 76 235 76H136Q132 76 132 72Z"/>
+    <rect x="132" y="82" width="107" height="18" rx="4"/>
+    <rect x="132" y="106" width="107" height="18" rx="4"/>
+    <path d="M132 184V178Q132 174 136 174H235Q239 174 239 178V184Z"/>
+  </g>
+  <g fill="#cc1a14" font-size="10" letter-spacing=".6">
+    <text x="160" y="119" textLength="45" lengthAdjust="spacingAndGlyphs">SELECT</text>
+    <text x="210" y="119" textLength="39" lengthAdjust="spacingAndGlyphs">START</text>
+  </g>
+  <rect x="134" y="129" width="104" height="38" rx="6" fill="#a3a29f" stroke="#e4e3de" stroke-width="2"/>
+  <rect x="138" y="133" width="96" height="30" rx="4" fill="#d6d6d0" stroke="#eeede8" stroke-width="2"/>
+  <g fill="url(#pad)" stroke="#070809" stroke-width="2">
+    <rect id="select" x="146" y="142" width="30" height="12" rx="6"/>
+    <rect id="start" x="195" y="142" width="30" height="12" rx="6"/>
+  </g>
+
+  <use href="#cross" transform="translate(78 129)" stroke="#d6d6cf" stroke-width="10" stroke-linejoin="round"/>
+  <g transform="translate(78 129)">
+    <use href="#cross" y="1" stroke="#10121a" stroke-width="6" stroke-linejoin="round"/>
+    <use href="#cross" fill="url(#pad)" stroke="url(#pad)" stroke-width="2" stroke-linejoin="round"/>
+    <use href="#cross" fill="none" stroke="#fff" stroke-opacity=".25" stroke-linejoin="round"/>
+    <circle r="7" fill="url(#dimple)"/>
+  </g>
+  <g fill="#fff" fill-opacity=".045">
+    <rect id="dpadUp" transform="translate(78 129)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadRight" transform="translate(78 129) rotate(90)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadDown" transform="translate(78 129) rotate(180)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadLeft" transform="translate(78 129) rotate(270)" x="-11" y="-33" width="22" height="22" rx="2"/>
+  </g>
+  <path transform="translate(78 129)" d="M0-30L8-22H4V-16H-4V-22H-8ZM30 0L22 8V4H16V-4H22V-8Z
+    M0 30L-8 22H-4V16H4V22H8ZM-30 0L-22-8V-4H-16V4H-22V8Z" fill="#151821" stroke="#797e86" stroke-linejoin="round"/>
+
+  <use href="#socket" x="277" y="148"/>
+  <use href="#socket" x="326" y="148"/>
+  <g fill="url(#red)">
+    <circle id="b" cx="277" cy="148" r="16"/>
+    <circle id="a" cx="326" cy="148" r="16"/>
+  </g>
+  <g fill="#ef3933" font-size="14">
+    <text x="301" y="94" font-size="15" textLength="74" lengthAdjust="spacingAndGlyphs">Nintendo</text>
+    <text x="342" y="87" font-size="8">®</text>
+    <text x="293" y="181">B</text>
+    <text x="342" y="181">A</text>
+  </g>
+</svg>

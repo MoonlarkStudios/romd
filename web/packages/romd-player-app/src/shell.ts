@@ -4,6 +4,7 @@ import {
   PLAYER_PAD_SHORTCUTS,
   type PlayerShellMode,
 } from '@romd/player-protocol';
+import { axisIndex, type MappedInputs } from './mappedInputs';
 import { PINNED_SHUTDOWN_EMULATORJS_VERSION } from './shutdown';
 
 /** Hold time for the shortcut hint. Button chords dispatch on press. */
@@ -13,7 +14,9 @@ export const ACTIVITY_INTERVAL_MS = 200;
 
 const SELECT_BUTTON = PLAYER_PAD_SHORTCUT_MODIFIER;
 const HOME_BUTTON = 16;
-const KEY_CAPTURE_SELECTOR = '.ejs_popup_container:not([hidden])';
+// In 4.2.3 the panel itself and unrelated, display:none dialogs also use
+// ejs_popup_container. Only the nested capture consumes the next key.
+const KEY_CAPTURE_SELECTOR = '.romd-controls .ejs_popup_container:not([hidden])';
 const CURSOR_HIDDEN_CLASS = 'romd-cursor-hidden';
 
 interface PadEvent {
@@ -24,6 +27,7 @@ interface PadEvent {
   label?: string | null;
   type?: string;
 }
+type GetInputs = (source: 'key' | 'pad') => MappedInputs | undefined;
 type PadListener = (event: PadEvent) => void;
 interface ShellRuntime {
   gamepad: {
@@ -71,6 +75,7 @@ export function installSessionShell(
   post: (event: ShellEvent) => void,
   quickSaves: () => boolean = () => false,
   transport?: TransportShortcuts,
+  getInputs?: GetInputs,
 ): SessionShell | null {
   const view = document.defaultView;
   if (version !== PINNED_SHUTDOWN_EMULATORJS_VERSION || !isShellRuntime(runtime) || !view) {
@@ -91,10 +96,22 @@ export function installSessionShell(
     quickSaves,
     post,
     transport,
+    getInputs,
   );
 
-  const handleEscape = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape') return;
+  const releaseKeys = () => getInputs?.('key')?.releaseKeys();
+  const handleKey = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') {
+      if (mode === 'panel' || event.isComposing) return;
+      const inputs = getInputs?.('key');
+      if (!inputs) return;
+      // Let the native handler keep unbound keys and direct keyboard mode.
+      if (mode === 'play' && !event.repeat && !inputs.key(event.keyCode, event.type === 'keydown'))
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     // Once native key capture is open, keys belong to the mapping engine.
     if (mode === 'panel' && document.querySelector(KEY_CAPTURE_SELECTOR)) return;
     event.preventDefault();
@@ -116,8 +133,9 @@ export function installSessionShell(
 
   const disconnected = (event: GamepadEvent) => pads.releaseSpeed(event.gamepad.index);
   view.addEventListener('gamepaddisconnected', disconnected);
-  view.addEventListener('keydown', handleEscape, true);
-  view.addEventListener('keyup', handleEscape, true);
+  view.addEventListener('keydown', handleKey, true);
+  view.addEventListener('keyup', handleKey, true);
+  view.addEventListener('blur', releaseKeys);
   view.addEventListener('contextmenu', cancelContextMenu, true);
   view.addEventListener('pointermove', reportActivity, true);
   view.addEventListener('pointerdown', reportActivity, true);
@@ -126,13 +144,17 @@ export function installSessionShell(
   return {
     setMode(next, cursorHidden) {
       mode = next;
-      if (next !== 'play') pads.releaseAll();
+      if (next !== 'play') {
+        pads.releaseAll();
+        releaseKeys();
+      }
       document.documentElement.classList.toggle(CURSOR_HIDDEN_CLASS, cursorHidden);
     },
     dispose() {
       view.removeEventListener('gamepaddisconnected', disconnected);
-      view.removeEventListener('keydown', handleEscape, true);
-      view.removeEventListener('keyup', handleEscape, true);
+      view.removeEventListener('keydown', handleKey, true);
+      view.removeEventListener('keyup', handleKey, true);
+      view.removeEventListener('blur', releaseKeys);
       view.removeEventListener('contextmenu', cancelContextMenu, true);
       view.removeEventListener('pointermove', reportActivity, true);
       view.removeEventListener('pointerdown', reportActivity, true);
@@ -155,12 +177,21 @@ function wrapGamepad(
   quickSaves: () => boolean,
   post: (event: ShellEvent) => void,
   transport?: TransportShortcuts,
+  getInputs?: GetInputs,
 ): {
   releaseSpeed(pad: number): void;
   releaseAll(): void;
   dispose(): void;
 } {
-  const { buttondown: down, buttonup: up, axischanged: axis, disconnected } = listeners;
+  const { buttondown: down, buttonup: up, axischanged: nativeAxis, disconnected } = listeners;
+  const axis = (event: PadEvent) => {
+    if (
+      event.axis &&
+      getInputs?.('pad')?.pad(event.gamepadIndex, 'axis', axisIndex(event.axis), event.value ?? 0)
+    )
+      return;
+    nativeAxis(event);
+  };
   const usedShortcut = new Set<number>();
   const showingHint = new Set<number>();
   const delivered = new Map<string, PadEvent>();
@@ -192,6 +223,11 @@ function wrapGamepad(
 
   const deliverDown = (event: PadEvent) => {
     delivered.set(key(event.gamepadIndex, event.index ?? ''), event);
+    if (
+      event.index !== undefined &&
+      getInputs?.('pad')?.pad(event.gamepadIndex, 'button', event.index, 1)
+    )
+      return;
     down(event);
   };
   const deliverUp = (pad: number, index: number) => {
@@ -199,6 +235,7 @@ function wrapGamepad(
     const pressed = delivered.get(id);
     if (!pressed) return;
     delivered.delete(id);
+    if (getInputs?.('pad')?.pad(pad, 'button', index, 0)) return;
     // 4.2.3 reads `type` from the event, so a release built from a press must say so.
     up({
       ...pressed,
@@ -314,7 +351,8 @@ function wrapGamepad(
     const mode = currentMode();
     if (mode === 'menu') return;
     if (mode === 'play' && showingHint.has(event.gamepadIndex)) return;
-    if (mode === 'play' && event.axis !== undefined) {
+    if (mode === 'panel') return nativeAxis(event);
+    if (event.axis !== undefined) {
       const id = key(event.gamepadIndex, event.axis);
       if (event.value) tilted.set(id, event);
       else tilted.delete(id);
@@ -349,7 +387,7 @@ function wrapGamepad(
       for (const timer of tapReleases) timers.clearTimeout(timer);
       listeners.buttondown = down;
       listeners.buttonup = up;
-      listeners.axischanged = axis;
+      listeners.axischanged = nativeAxis;
       if (disconnected) listeners.disconnected = disconnected;
     },
   };

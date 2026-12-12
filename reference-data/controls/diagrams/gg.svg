@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="Arial, sans-serif" font-weight="bold" text-anchor="middle">
+  <title>Game Gear</title>
+  <desc>Original charcoal Game Gear with a round direction pad, blue Start button beside the screen, and speaker on the left.</desc>
+  <defs>
+    <linearGradient id="shell" x2="0" y2="1">
+      <stop stop-color="#666971"/>
+      <stop offset=".12" stop-color="#383b42"/>
+      <stop offset=".72" stop-color="#2a2d35"/>
+      <stop offset=".97" stop-color="#202229"/>
+      <stop offset="1" stop-color="#101217"/>
+    </linearGradient>
+    <linearGradient id="scoop" x2=".35" y2="1">
+      <stop stop-color="#121419"/>
+      <stop offset=".56" stop-color="#35373f"/>
+      <stop offset=".95" stop-color="#70737c"/>
+      <stop offset="1" stop-color="#34363e"/>
+    </linearGradient>
+    <linearGradient id="surround" x2="0" y2="1">
+      <stop stop-color="#6c6f77"/>
+      <stop offset=".12" stop-color="#22242a"/>
+      <stop offset=".73" stop-color="#464950"/>
+      <stop offset="1" stop-color="#22252a"/>
+    </linearGradient>
+    <radialGradient id="black" cx=".34" cy=".2" r=".86">
+      <stop stop-color="#555962"/>
+      <stop offset=".57" stop-color="#25272d"/>
+      <stop offset="1" stop-color="#06070a"/>
+    </radialGradient>
+    <linearGradient id="lcd" x2=".76" y2="1">
+      <stop stop-color="#7b8384"/>
+      <stop offset=".6" stop-color="#575f63"/>
+      <stop offset="1" stop-color="#43494d"/>
+    </linearGradient>
+    <radialGradient id="blue" cx=".34" cy=".2" r=".86">
+      <stop stop-color="#7ab2ff"/>
+      <stop offset=".59" stop-color="#2660c3"/>
+      <stop offset="1" stop-color="#142b78"/>
+    </radialGradient>
+    <path id="wordmark" d="M188 60H181A3 3 0 0 0 181 66H184A3 3 0 0 1 184 72H176
+      M202 60H194Q191 60 191 63V69Q191 72 194 72H202M192 66H202
+      M216 60H208Q205 60 205 63V69Q205 72 208 72H214V66H209
+      M218 74L222 61Q223 59 224 61L228 72H222"/>
+    <path id="case" d="M36 17Q200 3 364 17Q374 18 376 29Q391 106 384 173
+      Q382 198 353 201Q200 214 47 201Q18 198 16 173Q9 106 24 29Q26 18 36 17Z"/>
+    <path id="bezel" d="M60 15Q193 3 331 14L289 129Q281 155 254 155H132Q105 155 97 129Z"/>
+    <pattern id="holes" width="6" height="6" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3.5" r="1.8" fill="#656770"/>
+      <circle cx="3" cy="3" r="1.65" fill="#08090c"/>
+    </pattern>
+  </defs>
+
+  <use href="#case" y="4" fill="#111319" stroke="#0a0d11" stroke-width="2"/>
+  <use href="#case" fill="url(#shell)" stroke="#84858b" stroke-width="1.5"/>
+  <path d="M24 80C28 49 72 51 76 84Q79 123 30 150Q19 152 21 134Z" fill="url(#scoop)"/>
+  <ellipse cx="336" cy="107" rx="51" ry="18" transform="rotate(-46 336 107)" fill="url(#scoop)"/>
+
+  <!-- Tapered lens, beveled LCD frame and printed legends -->
+  <use href="#bezel" y="4" fill="#16191e" stroke="#22242a" stroke-width="4"/>
+  <use href="#bezel" fill="url(#surround)" stroke="#14151b" stroke-width="1.5"/>
+  <path d="M97 22Q193 15 290 22Q314 24 308 46L281 125Q275 148 250 148H136Q111 148 105 125L79 46Q73 24 97 22Z" fill="#090a0e" stroke="#54555a" stroke-width="1.2"/>
+  <rect x="123" y="28" width="141" height="111" rx="3" fill="#55575d" stroke="#6f7175"/>
+  <path d="M123 139L134 129H254L264 139Z" fill="#b7b8b9"/>
+  <path d="M123 28L134 38V129L123 139Z" fill="#737579"/>
+  <rect x="134" y="38" width="120" height="91" fill="url(#lcd)" stroke="#393b40" stroke-width="1.5"/>
+  <path d="M135 39H218L163 128H135Z" fill="#cdd9df" opacity=".075"/>
+  <g transform="translate(96 39) skewX(-36)">
+    <ellipse rx="2.7" ry="5" fill="#d53022"/>
+    <ellipse cx="8" rx="2.7" ry="5" fill="#009c7c"/>
+    <ellipse cx="16" rx="2.7" ry="5" fill="#0076bb"/>
+  </g>
+  <g fill="#f1efe9" font-style="italic" font-size="9">
+    <text x="101" y="53">GAME</text>
+    <text x="105" y="61">GEAR</text>
+  </g>
+  <circle cx="110" cy="69" r="2.5" fill="#db3e32"/>
+  <text x="110" y="77" font-size="4" fill="#d8d9da">POWER</text>
+  <g transform="translate(187 15) scale(.48)" fill="none">
+    <use href="#wordmark" stroke="#f4f4f4" stroke-width="4.5"/>
+    <use href="#wordmark" stroke="#36373a" stroke-width="1.1"/>
+  </g>
+  <g fill="#30b097" font-size="4.7" text-anchor="start">
+    <text x="270" y="57">PORTABLE</text>
+    <text x="270" y="62">VIDEO GAME</text>
+    <text x="270" y="67">SYSTEM</text>
+  </g>
+
+  <circle cx="49" cy="89" r="24" fill="#101115" stroke="#7c7e84"/>
+  <circle cx="49" cy="89" r="21.5" fill="url(#black)" stroke="#40434b" stroke-width="1.5"/>
+  <g fill="url(#black)" stroke="#64666b" stroke-linejoin="round">
+    <path id="dpadUp" transform="translate(49 89) scale(.72) rotate(0)" d="M-16-23Q0-33 16-23L11-10L0-1L-11-10Z"/>
+    <path id="dpadRight" transform="translate(49 89) scale(.72) rotate(90)" d="M-16-23Q0-33 16-23L11-10L0-1L-11-10Z"/>
+    <path id="dpadDown" transform="translate(49 89) scale(.72) rotate(180)" d="M-16-23Q0-33 16-23L11-10L0-1L-11-10Z"/>
+    <path id="dpadLeft" transform="translate(49 89) scale(.72) rotate(270)" d="M-16-23Q0-33 16-23L11-10L0-1L-11-10Z"/>
+  </g>
+  <rect x="43" y="149" width="47" height="33" rx="12" fill="url(#holes)"/>
+
+  <g fill="url(#blue)" stroke="#141522" stroke-width="2">
+    <path id="start" transform="translate(326 52) scale(.8)" d="M0-15C17-12 19 16-11 12Z"/>
+  </g>
+  <text x="349" y="54" font-size="8" fill="#f1f1ee">START</text>
+  <g fill="url(#black)" stroke="#08090c" stroke-width="2">
+    <circle id="one" transform="translate(320 105) scale(.8)" r="14.5"/>
+    <circle id="two" transform="translate(350 83) scale(.8)" r="14.5"/>
+  </g>
+  <path d="M313 82L339 62" stroke="#d2d2cd" stroke-width="1.2"/>
+  <g font-size="9" fill="#f4f3ef">
+    <text x="316" y="91" transform="rotate(-37 316 91)">1</text>
+    <text x="344" y="69" transform="rotate(-37 344 69)">2</text>
+  </g>
+</svg>

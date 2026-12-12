@@ -190,7 +190,7 @@ Sequence:
 
 ### Session controls and shell
 
-Five optional features extend protocol v2 without a version change. The
+Seven optional features extend protocol v2 without a version change. The
 player lists them in `hello.features`, the parent opts in before `load`, and
 the player sends the matching messages only after that opt-in. A peer that
 lacks a feature keeps the behavior it had before.
@@ -205,6 +205,20 @@ lacks a feature keeps the behavior it had before.
   `quick-load-requested`, `activity` and `controls-closed`.
   EmulatorJS frames advertise it at the pinned version only, and the player
   installs it only when session controls are available.
+- **`session-bindings`** lets the consumer display **Controls** beside the
+  other pause menu panes. After `enable-bindings` and successful shell setup,
+  the frame sends `bindings` with the four players' actions, keyboard and
+  controller mappings, browser controller slots and optional touch switch.
+  It updates the report when controllers change or the consumer sends a
+  `binding` change. Physical controller identifiers stay in the frame.
+  Without a report the consumer opens the native panel via `open-controls`.
+- **`session-layouts`** requires `session-bindings`. The consumer sends
+  `enable-layouts { layout, importLegacy }` before load. The frame applies the
+  layout before reporting the active controls and includes the numeric layout
+  in each `bindings` report. A `set-layout` command changes it during play.
+  A null layout selects the core's original controls. Each layout contains
+  four player lists of unique action IDs, keyboard codes and button or signed
+  axis inputs. Older peers continue to use the native per-game settings.
 - **`session-sound`**: the parent sends `enable-sound`. At game start the
   player sends `sound { volume, muted }` once, with the level (0 to 1) and mute
   EmulatorJS remembered, and that report is what tells the parent sound is
@@ -308,7 +322,8 @@ fullscreen and cursor hiding, and EmulatorJS only emulates:
   reports with `mapping: "standard"`; any other pad passes straight through,
   because its button numbers don't identify Select, the shoulders or Home.
 - `mode` says who owns input. In `play` the game does. In `menu` the frame
-  releases every held button and sends the game nothing. In `panel` the
+  releases every held button and sends the game nothing. The integrated
+  **Controls** pane stays in `menu`. In the fallback mode `panel` the
   EmulatorJS Controls panel receives everything, so a mapping can capture any
   button, and Esc is left to an open key capture.
 - The consumer puts the stage (the frame plus its own chrome) in fullscreen and,
@@ -321,9 +336,139 @@ fullscreen and cursor hiding, and EmulatorJS only emulates:
   D-pad taking priority on its axis. Inputs held when the menu opens are
   ignored until released. Gamepad presses are not user activation, so a
   fullscreen request chosen with a controller is refused and the menu says so.
+- In **Controls**, the shoulders or Page Up and Page Down switch players.
+  Holding Up or Down scrolls through actions. Select an action to capture
+  a fresh key, button or stick direction, then confirm the preview to apply
+  it. Only the assigned controller can supply the new input. Escape or a tap
+  of the right face button cancels. Holding that button for 650 ms lets
+  the player bind it. Back returns to the previous row before leaving the
+  pane. Clearing a row, clearing all players and restoring defaults require
+  confirmation. Moving a stick past 65% selects an axis direction. For the
+  N64 control stick, the preview also offers to map the opposite direction.
+  Turn that option off to edit one direction independently.
 - Pointer movement in the frame arrives as throttled `activity` events. After
   2.5 seconds without activity the consumer hides its top bar and asks the frame
   to hide the cursor.
+
+#### Browser control profiles
+
+**Account → Player controls** edits system layouts without launching a game.
+**Pause → Controls** uses the same editor and shows which games each change
+affects. A system starts with its original emulator controls. Edits apply to
+games on that ROMD system, including games opened later. Systems with a shared
+core, such as Game Boy and Game Boy Color, have independent layouts.
+
+**Customize this game** copies all four players' current mappings into a
+game override. It stays independent until **Use system controls** removes
+the override and restores inheritance from the current system layout.
+**Restore defaults** resets the selected layout to the emulator defaults.
+Controller assignments and the on-screen controller switch remain in the
+running player. No save data, emulator options or cheats move between games.
+
+The consumer stores mappings in its own browser's local storage
+(`controls/profiles.ts`). Keys use `romd.controls.v1`, a digest of
+the installation ID and authenticated account ID, and the canonical system key.
+The manifest supplies the installation ID during play. Account settings
+use the same ID from `getConsumerServerIdentity`. A game entry adds the
+verified `saveId` and stores either its override with a display name or a
+marker that it inherits system controls. These settings stay on this browser.
+
+On a game's first negotiated launch, the frame compares its loaded mappings
+with the core defaults. Only a difference triggers a one-time import as a
+game override. The inheritance marker prevents a stale native settings
+snapshot from reappearing after a revert.
+
+**Player shortcuts** is a separate destination in the pause menu and in
+account controls. Its editable emulator actions (IDs 24 through 29) share
+one layout across all systems and game overrides for this account in this
+browser. The fixed Select combinations are a reference and stay unchanged.
+Clearing or resetting system or game controls leaves shortcuts alone, and
+vice versa.
+
+The editable quick-save, quick-load and slot actions (24–26) use the
+emulator's temporary files for this session. Use **Saves** or the built-in
+Select and shoulder shortcuts for ROMD's persistent browser slots. Native
+rewind (28) only appears in a running game if EmulatorJS enabled it at
+startup. Its binding is preserved even when hidden. ROMD's timeline and
+Select and left trigger shortcut work independently of that setting.
+
+The shared layout uses the same storage prefix and account digest with
+`$shortcuts` in place of the system key. Older profiles can contain custom
+shortcuts. Those keep working in their original scope until the first
+explicit save in **Player shortcuts**. Restoring shortcut defaults writes
+an explicit set so old shortcuts cannot reappear. The consumer combines
+the two layouts for playback and keeps them separate when saving edits.
+
+#### Console buttons and emulator inputs
+
+The [shared control catalog](../../reference-data/controls/README.md) defines
+button names, groups and order for each system. Both editors present the
+same console actions. The controller and keyboard columns show the physical
+inputs that activate each action.
+
+The consumer's [controls directory](../../web/packages/romd-consumer-app/src/controls)
+keeps the translation separate from the components and the stored layout.
+
+- `emulatorjs/actions.ts` maps each system's action keys to numeric IDs.
+  `emulatorjs/defaults.ts` supplies the initial keyboard and pad values for
+  `account.ts` when editing controls outside a session.
+- `editor.ts` prepares the groups for both screens. In play, only rows the
+  runtime actually reports can appear. Unrecognized rows remain accessible
+  under **Other controls**. Only **Player shortcuts** edits emulator hotkeys.
+- `profiles.ts` saves numeric IDs and inputs. Changing a label, reordering
+  groups or editing one button preserves unrelated mappings, including
+  older entries that are no longer shown.
+
+[ControllerDiagram](../../web/packages/romd-consumer-app/src/components/controls/ControllerDiagram.tsx)
+uses the [shared SVGs](../../reference-data/controls/README.md#drawing-a-controller)
+in both editors. Each action ID resolves to a catalog key, independent
+of its display name or the input assigned to it. Hover or focus highlights
+the physical control. The editor keeps that target through capture,
+confirmation and clearing. The diagram adds no navigation stops. The
+browser loads the SVG as a same-origin file so it can reuse the target
+shape by fragment ID. A separate overlay lights just the active shapes
+and leaves the base illustration and its brightness unchanged.
+
+**Test controller** in either editor combines the keyboard with the
+browser's Gamepad API. It uses the selected player's mappings and works
+with the keyboard alone. In play it follows that player's assigned pad.
+In account settings it follows the active pad. The game stays paused and
+menu navigation stops so Enter, Tab, arrows, Start and Back can be tested.
+
+The tester shows what each input activates or marks it unmapped. It also
+lists any emulator shortcut sharing the same input without executing it.
+If a key and a button activate the same target, it stays lit until both are
+released. For a stick direction it uses the strongest active input. A key
+supplies full travel. Held keys clear on focus loss. The tester saves nothing.
+Choose **Done**, press Escape or hold Select and Start together for one
+second on a standard pad to exit.
+
+The N64 diagram moves its stick cap and shows the mapped X and Y values
+and total travel. Both the tester and the frame use `axisStrength` from
+the player protocol. Each binding selects one signed half of an axis.
+The main stick (IDs 16–19) keeps proportional travel from 1% to full
+deflection. Digital controls, including C buttons, engage above 50%.
+The pinned native axis listener drives both halves of a stick regardless
+of the sign chosen when mapping. For negotiated layouts the shell routes
+playback through the bindings adapter after checking menu and shortcut
+state. `mappedInputs.ts` combines each action's key and pad values before
+calling `gameManager.simulateInput`. Releasing a key restores any remaining
+stick travel or button press. The shell releases keys on blur and all inputs
+when opening the menu. Native direct keyboard mode and the native mapping
+popup keep their own input handlers.
+
+EmulatorJS 4.2.3 reports generic RetroPad names for `segaMD`. The
+[Genesis Plus GX input mapping](https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c#L451-L486)
+makes RetroPad Y, B, A correspond to Genesis A, B, C. L, X, R correspond to
+X, Y, Z and Select corresponds to Mode. The editor omits the unused second
+triggers, stick clicks and sticks. This changes presentation only. The game
+and core determine whether the six-button functions are active.
+
+When changing a core or the EmulatorJS pin, check the ID table, default
+inputs and ignored rows against the runtime. Verify an edit in each
+direction between account settings and a running game.
+
+#### Sound and saves
 
 Sound goes through a second adapter (`romd-player-app/src/sound.ts`) over the
 runtime's `volume`, `muted`, `setVolume` and `saveSettings`. EmulatorJS still
@@ -506,6 +651,14 @@ outbound requests from the player origin.
   listeners and the toolbar, context-menu and key-capture selectors. A pin
   change needs the adapter requalified; until then the player reports
   `shell-unavailable` and the EmulatorJS toolbar returns.
+- **Pinned bindings adapter** (`romd-player-app/src/bindings.ts`) reads the
+  core-specific `.ejs_control_bar` rows, `.ejs_gamepad_dropdown` assignments and
+  optional `#ejs_vp` switch. EmulatorJS 4.2.3 owns `controls`, `defaultControllers`,
+  `keyMap`, gamepad labels, `setupKeys`, `checkGamepadInputs` and `saveSettings`.
+  Requalify those interfaces, `rewindEnabled`, `isPopupOpen`, the
+  `keyboardInput` setting and `gameManager.simulateInput` when changing the
+  pin. Check overlapping inputs, partial travel, axis inversion, releases
+  and a saved remap after reopening a game.
 - **Pinned saves adapter**: save states, thumbnails and game-save import
   depend on the 4.2.3 `gameManager` (`getState`, `loadState`, `screenshot`,
   `getSaveFile`, `getSaveFilePath`, `loadSaveFiles`, `restart` and `FS`). A

@@ -1,4 +1,5 @@
 import {
+  type InitialLayout,
   PLAYER_PROTOCOL_VERSION,
   type PlayerErrorEventMessage,
   type PlayerEventMessage,
@@ -14,6 +15,7 @@ import {
   SHIPWEB_PLAYER_PATH,
   SHIPWEB_RUNTIME,
 } from '@romd/player-protocol';
+import { createSessionBindings } from './bindings';
 import type { PlayerRuntimeConfig } from './config';
 import { createSessionControls } from './controls';
 import { repairGamepads } from './gamepads';
@@ -97,6 +99,9 @@ export class PlayerBridge {
   private controls: ReturnType<typeof createSessionControls> = null;
   private shellEnabled = false;
   private shell: SessionShell | null = null;
+  private bindingsEnabled = false;
+  private initialLayout?: InitialLayout;
+  private bindings: ReturnType<typeof createSessionBindings> = null;
   private soundEnabled = false;
   private sound: SessionSound | null = null;
   private transportEnabled = false;
@@ -207,6 +212,8 @@ export class PlayerBridge {
             ...(this.config.emulatorJs.version === PINNED_SHUTDOWN_EMULATORJS_VERSION
               ? [
                   'session-shell',
+                  'session-bindings',
+                  'session-layouts',
                   'session-sound',
                   'session-saves',
                   'session-transport',
@@ -291,6 +298,22 @@ export class PlayerBridge {
     }
     if (message.type === 'enable-shell') {
       this.shellEnabled = true;
+      return;
+    }
+    if (message.type === 'enable-layouts') {
+      if (!this.loaded && this.bindingsEnabled) this.initialLayout = message;
+      return;
+    }
+    if (message.type === 'set-layout') {
+      if (this.initialLayout) this.bindings?.setLayout(message.layout);
+      return;
+    }
+    if (message.type === 'enable-bindings') {
+      this.bindingsEnabled = true;
+      return;
+    }
+    if (message.type === 'binding') {
+      this.bindings?.change(message.change);
       return;
     }
     if (message.type === 'enable-sound') {
@@ -602,9 +625,18 @@ export class PlayerBridge {
               fastForward: () => this.transport?.canSpeed === true,
               setSpeed: (held) => this.transport?.setSpeed(held, 'pad'),
             },
+            (source) => this.bindings?.inputs(source),
           )
         : null;
       this.postEvent(this.shell ? 'shell-ready' : 'shell-unavailable');
+    }
+    if (this.bindingsEnabled && this.shell && !this.bindings) {
+      this.bindings = createSessionBindings(
+        this.dependencies.window.EJS_emulator,
+        this.config.emulatorJs.version,
+        (message) => this.post(message),
+        this.initialLayout,
+      );
     }
     if (this.soundEnabled && !this.sound) {
       this.sound = createSessionSound(
@@ -861,6 +893,8 @@ export class PlayerBridge {
   };
 
   private disposeShell(): void {
+    this.bindings?.dispose();
+    this.bindings = null;
     this.transport?.dispose();
     this.transport = null;
     this.shell?.dispose();

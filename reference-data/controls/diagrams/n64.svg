@@ -1,0 +1,184 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="Arial, sans-serif" font-weight="bold" text-anchor="middle">
+  <title>Nintendo 64</title>
+  <desc>Gray Nintendo 64 controller. The front view shows the stick on the center grip. The smaller rear view shows the Z trigger below the expansion port.</desc>
+  <defs>
+    <linearGradient id="silver" x2="0" y2="1">
+      <stop stop-color="#eeede9"/>
+      <stop offset=".22" stop-color="#d7d6d4"/>
+      <stop offset=".65" stop-color="#c9c9c8"/>
+      <stop offset="1" stop-color="#a4a6a9"/>
+    </linearGradient>
+    <linearGradient id="handle" x2="1" y2=".05">
+      <stop stop-color="#878b92"/>
+      <stop offset=".37" stop-color="#d5d5d4"/>
+      <stop offset=".72" stop-color="#c4c5c7"/>
+      <stop offset="1" stop-color="#8a8e93"/>
+    </linearGradient>
+    <linearGradient id="shadow" x2="0" y2="1">
+      <stop stop-color="#888c93"/>
+      <stop offset=".35" stop-color="#bfc1c3"/>
+      <stop offset="1" stop-color="#e4e2dd"/>
+    </linearGradient>
+    <linearGradient id="shoulder" x2="0" y2="1">
+      <stop stop-color="#83868c"/>
+      <stop offset="0.5" stop-color="#686c73"/>
+      <stop offset="1" stop-color="#42454c"/>
+    </linearGradient>
+    <linearGradient id="cap" x2="0" y2="1">
+      <stop stop-color="#fffef9"/>
+      <stop offset="1" stop-color="#cacbcc"/>
+    </linearGradient>
+    <radialGradient id="well" cx=".5" cy=".5" r=".53">
+      <stop stop-color="#85878b"/>
+      <stop offset=".83" stop-color="#393c42"/>
+      <stop offset="1" stop-color="#1c1e21"/>
+    </radialGradient>
+    <radialGradient id="glint" cx=".34" cy=".2" r=".86">
+      <stop stop-color="#fff" stop-opacity=".56"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#131627" stop-opacity=".32"/>
+    </radialGradient>
+    <linearGradient id="pad" x2="0" y2="1">
+      <stop stop-color="#777981"/>
+      <stop offset="0.5" stop-color="#53565f"/>
+      <stop offset="1" stop-color="#373943"/>
+    </linearGradient>
+    <linearGradient id="dimple" x2="0" y2="1">
+      <stop stop-color="#0c0e14"/>
+      <stop offset="1" stop-color="#505158"/>
+    </linearGradient>
+    <path id="cross" d="M-11-33H11V-11H33V11H11V33H-11V11H-33V-11H-11Z"/>
+    <path id="shell" d="M137 6Q118 6 101 13Q99 14 97 21L72 24C50 27 36 42 36 64
+      C36 73 31 91 31 114Q31 139 37 158C40 170 53 172 58 161Q67 136 73 114
+      Q75 107 81 107L95 108Q105 109 108 121C114 153 119 187 127 203Q137 219 147 203
+      C155 187 160 153 166 121Q169 109 179 108L193 107Q199 107 201 114Q207 136 216 161
+      C221 172 234 170 237 158Q243 139 243 114C243 91 238 73 238 64
+      C238 42 224 27 202 24L177 21Q175 14 173 13Q156 6 137 6Z"/>
+    <path id="grip" d="M36 64C36 91 52 101 78 105Q73 107 71 114Q65 136 57 160
+      C53 171 41 169 38 157Q32 139 32 114C32 91 36 73 36 64Z"/>
+    <path id="seam" d="M36 66Q38 98 77 102L94 104Q108 105 110 121L117 161L107 120
+      Q105 109 94 108L77 106Q35 102 36 66Z"/>
+    <g id="case">
+      <use href="#shell" y="2" fill="#757a81" stroke="#15171d" stroke-width="3"/>
+      <use href="#shell" fill="url(#silver)" stroke="#f7f6f1"/>
+      <g fill="url(#handle)">
+        <use href="#grip"/>
+        <use href="#grip" transform="translate(274 0) scale(-1 1)"/>
+      </g>
+    </g>
+    <g id="screw">
+      <ellipse rx="5" ry="6" fill="#55595f" stroke="#dedfe0" stroke-width="2"/>
+      <circle r="2.5" fill="#222328"/>
+    </g>
+  </defs>
+
+  <!-- Front shell, cord and shoulder keys -->
+  <path d="M134 10Q132 4 126 3" fill="none" stroke="#282a30" stroke-width="6"/>
+  <g fill="url(#shoulder)" stroke="#25282b" stroke-width="1.5">
+    <path id="l" transform="translate(49 15) scale(.7)" d="M0 33V18Q0 4 27 0L64-5Q69-6 69 0L66 10L31 14Q11 19 0 33Z"/>
+    <path id="r" transform="translate(225 15) scale(-.7 .7)" d="M0 33V18Q0 4 27 0L64-5Q69-6 69 0L66 10L31 14Q11 19 0 33Z"/>
+  </g>
+  <use href="#case"/>
+  <g fill="#fff" font-size="8.5">
+    <text x="74" y="22" transform="rotate(-8 74 21)">L</text>
+    <text x="200" y="22" transform="rotate(8 200 21)">R</text>
+  </g>
+  <g fill="#878b90" opacity=".43">
+    <use href="#seam"/>
+    <use href="#seam" transform="translate(274 0) scale(-1 1)"/>
+    <path d="M100 14L96 21L101 49ZM174 14L178 21L173 49Z"/>
+  </g>
+  <path fill="none" stroke="#f7f7f4" d="M101 48L100 14Q137-2 174 14L173 48"/>
+  <rect x="114" y="24" width="46" height="11" rx="5.5" fill="none" stroke="url(#shadow)" stroke-width="1.6"/>
+  <text x="137" y="32.6" font-size="8.5" textLength="39" lengthAdjust="spacingAndGlyphs" fill="#88898c">Nintendo</text>
+
+  <circle cx="72" cy="70" r="23.5" fill="url(#shadow)"/>
+  <g transform="translate(72 70) scale(0.51)">
+    <use href="#cross" y="1" stroke="#10121a" stroke-width="6" stroke-linejoin="round"/>
+    <use href="#cross" fill="url(#pad)" stroke="url(#pad)" stroke-width="2" stroke-linejoin="round"/>
+    <use href="#cross" fill="none" stroke="#fff" stroke-opacity=".25" stroke-linejoin="round"/>
+    <circle r="7" fill="url(#dimple)"/>
+  </g>
+  <g fill="#fff" fill-opacity=".045">
+    <rect id="dpadUp" transform="translate(72 70) scale(0.51)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadRight" transform="translate(72 70) scale(0.51) rotate(90)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadDown" transform="translate(72 70) scale(0.51) rotate(180)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadLeft" transform="translate(72 70) scale(0.51) rotate(270)" x="-11" y="-33" width="22" height="22" rx="2"/>
+  </g>
+  <path d="M72 56L76 62H68ZM86 70L80 74V66ZM72 84L76 78H68ZM58 70L64 74V66Z" fill="#c5c5c7"/>
+
+  <!-- Start, A and B and the four C buttons -->
+  <circle cx="137" cy="75" r="10.5" fill="url(#shadow)"/>
+  <circle cx="208" cy="61" r="15.6" fill="url(#shadow)" stroke="#9f9e9b" stroke-width="1.5"/>
+  <circle cx="208" cy="61" r="13.5" fill="#c9c9c6"/>
+  <g stroke="#2b2d32" stroke-width="1.8">
+    <g fill="#ec1725"><circle id="start" transform="translate(137 75) scale(.65)" r="12"/></g>
+    <g fill="#00ac70"><circle id="b" transform="translate(178 74) scale(.65)" r="13"/></g>
+    <g fill="#1561d7"><circle id="a" transform="translate(193 89) scale(.65)" r="13"/></g>
+    <g fill="#ffc31b">
+      <circle id="cUp" transform="translate(208 48) scale(.62)" r="10.6"/>
+      <circle id="cDown" transform="translate(208 74) scale(.62)" r="10.6"/>
+      <circle id="cLeft" transform="translate(195 61) scale(.62)" r="10.6"/>
+      <circle id="cRight" transform="translate(221 61) scale(.62)" r="10.6"/>
+    </g>
+  </g>
+  <g fill="url(#glint)">
+    <use href="#start"/>
+    <use href="#b"/>
+    <use href="#a"/>
+    <use href="#cUp"/>
+    <use href="#cDown"/>
+    <use href="#cLeft"/>
+    <use href="#cRight"/>
+  </g>
+  <text x="137" y="61" font-size="8" fill="#494a50">START</text>
+  <g fill="#fff" font-size="10">
+    <text x="178" y="77.5">B</text>
+    <text x="193" y="92.5">A</text>
+  </g>
+  <text x="208" y="64" font-size="9" fill="#737579">C</text>
+  <path d="M208 44L211.5 50H204.5ZM208 78L204.5 72H211.5ZM191 61L197 57.5V64.5ZM225 61L219 64.5V57.5Z" fill="#865a0f"/>
+
+  <!-- The live gate covers the resting cap before the client translates a copy. -->
+  <circle cx="137" cy="116" r="23" fill="url(#shoulder)" stroke="url(#shadow)" stroke-width="2"/>
+  <path id="stickGate" d="M131 102H143L151 110V122L143 130H131L123 122V110Z" fill="url(#well)" stroke="#949699" stroke-width="1.2"/>
+  <g fill="none">
+    <path id="stickUp" d="M131 101L137 95L143 101Z"/>
+    <path id="stickDown" d="M131 131L137 137L143 131Z"/>
+    <path id="stickLeft" d="M122 110L116 116L122 122Z"/>
+    <path id="stickRight" d="M152 110L158 116L152 122Z"/>
+  </g>
+  <g id="stickCap">
+    <circle cx="137" cy="116" r="10.6" fill="url(#cap)" stroke="#adafb1"/>
+    <g stroke="#a8aaac" stroke-width=".8" fill="none">
+      <circle cx="137" cy="116" r="8.6"/>
+      <circle cx="137" cy="116" r="6.3"/>
+      <circle cx="137" cy="116" r="4"/>
+    </g>
+    <circle cx="137" cy="116" r="1" fill="#69696b"/>
+  </g>
+
+  <!-- Rear inset with a larger Z trigger for remapping. -->
+  <g transform="translate(255 37) scale(.52)">
+    <use href="#l" fill="#676c72"/>
+    <use href="#r" fill="#676c72"/>
+    <use href="#case"/>
+    <path d="M97 21L101 13Q137 2 173 13L177 21L171 88L153 152Q137 200 121 152L103 88Z" fill="url(#handle)"/>
+    <path d="M97 21L103 85M177 21L171 85" stroke="#949699" stroke-width="2"/>
+    <rect x="95" y="25" width="84" height="53" rx="7" fill="#96999b" stroke="#e6e6e6" stroke-width="2"/>
+    <rect x="100" y="29" width="74" height="40" rx="4" fill="#464950" stroke="#cbcccd" stroke-width="3"/>
+    <path d="M115 49H159" stroke="#24262b" stroke-width="16"/>
+    <path d="M117 49H157" stroke="#9c9fa1" stroke-width="8"/>
+    <path d="M121 73H153" stroke="#27272c" stroke-width="5"/>
+    <use href="#screw" x="67" y="53"/>
+    <use href="#screw" x="207" y="53"/>
+    <use href="#screw" x="48" y="112"/>
+    <use href="#screw" x="226" y="112"/>
+    <use href="#screw" x="137" y="177"/>
+  </g>
+  <g fill="url(#shoulder)" stroke="#25262c" stroke-width="2">
+    <path id="z" d="M316 84Q316 80 320 80H332Q336 80 336 84L334 101Q334 105 330 105H322Q318 105 318 101Z"/>
+  </g>
+  <text x="326" y="97" fill="#fff" font-size="13">Z</text>
+  <text x="326" y="166" fill="#dee3e5" font-size="11" letter-spacing="1.5">REAR</text>
+</svg>

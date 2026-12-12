@@ -149,6 +149,7 @@ COPY web/ ./
 COPY scripts/security/frontend_inventory.mjs /tmp/frontend_inventory.mjs
 
 FROM frontend-deps AS frontend-build
+COPY reference-data/controls/ /reference-data/controls/
 RUN pnpm build \
     && mkdir -p /out \
     && pnpm --filter romd-admin-app list --prod --depth Infinity --json > /tmp/admin-deps.json \

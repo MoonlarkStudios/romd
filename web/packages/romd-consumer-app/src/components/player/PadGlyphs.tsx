@@ -2,7 +2,7 @@ import classes from './PlayerShell.module.css';
 
 /** The four face buttons as a diamond with one lit. Controllers disagree on
  * the letters they print, so the hint shows which button by where it sits. */
-export function FaceButtonGlyph({ lit }: { lit: 'top' | 'bottom' | 'right' }) {
+export function FaceButtonGlyph({ lit }: { lit: 'top' | 'bottom' | 'right' | 'left' }) {
   return (
     <svg
       className={classes.padGlyph}
@@ -20,6 +20,7 @@ export function FaceButtonGlyph({ lit }: { lit: 'top' | 'bottom' | 'right' }) {
       />
       <circle
         cx="4"
+        data-lit={lit === 'left' || undefined}
         cy="11"
         r="3"
       />
