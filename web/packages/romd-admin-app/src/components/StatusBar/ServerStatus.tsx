@@ -56,7 +56,10 @@ export function ServerStatus() {
         <UnstyledButton
           component={Link}
           to="/diagnostics"
-          px="sm"
+          px={{
+            base: 6,
+            xs: 'sm',
+          }}
           h="100%"
           aria-label={`Server: ${status}. Open diagnostics`}
           style={{
@@ -68,7 +71,10 @@ export function ServerStatus() {
         </UnstyledButton>
       ) : (
         <Group
-          px="sm"
+          px={{
+            base: 6,
+            xs: 'sm',
+          }}
           h="100%"
         >
           {label}

@@ -29,6 +29,7 @@ import { formatGroupRange, groupConsecutiveJobs, type JobGroup } from '../Jobs/j
 import { jobResultSummary, jobResultUrl, needsJobAttention } from '../Jobs/jobResults';
 import { getJobOutcome, getJobTitle } from '../Jobs/jobTypeRegistry';
 import workspace from '../Workspace/Workspace.module.css';
+import classes from './ActivityCenter.module.css';
 
 const EARLIER_LIMIT = 8;
 type Operations = ReturnType<typeof useJobOperations>;
@@ -103,7 +104,8 @@ export function ActivityCenter() {
               size="sm"
               variant="light"
               color="orange"
-              visibleFrom="sm"
+              className={classes.exceptionCount}
+              aria-hidden
               leftSection={<IconAlertTriangle size={12} />}
             >
               {visible.length}

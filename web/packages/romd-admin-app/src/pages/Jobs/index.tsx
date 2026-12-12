@@ -10,7 +10,7 @@ import {
   Title,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import { IconFilter, IconRefresh, IconSearch } from '@tabler/icons-react';
+import { IconCalendar, IconFilter, IconRefresh, IconSearch } from '@tabler/icons-react';
 import { useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { JobOperationFeedback } from '../../components/Jobs/JobOperationFeedback';
@@ -26,6 +26,7 @@ import classes from './JobsTable.module.css';
 export function Jobs() {
   const { hasRole } = usePermissions();
   const [params, setParams] = useSearchParams();
+  const searchInput = useRef<HTMLInputElement>(null);
   const [expanded, setExpanded] = useState(false);
   const pendingParams = useRef(params);
   pendingParams.current = params;
@@ -56,17 +57,21 @@ export function Jobs() {
       value,
       label: meta.label,
     }));
+  const activeDates = [
+    params.get('from') && `From ${params.get('from')} UTC`,
+    params.get('before') && `Before ${params.get('before')} UTC`,
+  ].filter(Boolean);
   const activeFilters = [
     filters.outcome &&
       (outcomes.find((option) => option.value === filters.outcome)?.label ?? 'Unknown outcome'),
     filters.jobType &&
       (jobTypes.find((option) => option.value === filters.jobType)?.label ?? 'Unknown job type'),
     filters.archive !== 'active' && (filters.archive === 'archived' ? 'Archived' : 'All history'),
-    params.get('from') && `From ${params.get('from')} UTC`,
-    params.get('before') && `Before ${params.get('before')} UTC`,
+    ...activeDates,
   ].filter(Boolean);
   const query = useJobHistory(filters);
   const operations = useJobOperations();
+  const nextCursor = query.data?.hasNextPage ? query.data.nextCursor : null;
   const update = (key: string, value: string) => {
     const next = new URLSearchParams(pendingParams.current);
     if (value) next.set(key, value);
@@ -92,26 +97,39 @@ export function Jobs() {
         >
           Jobs
         </Title>
-        <Button
-          {...workspaceActionProps}
-          variant="light"
-          leftSection={<IconRefresh size={16} />}
-          loading={query.isFetching}
-          onClick={() => void query.refetch()}
-        >
-          Refresh
-        </Button>
+        <Group gap="xs">
+          {(params.get('search') || activeFilters.length > 0) && (
+            <Button
+              size="compact-sm"
+              variant="subtle"
+              color="gray"
+              disabled={operations.actionsPending}
+              onClick={() => {
+                const next = new URLSearchParams();
+                if (correlationId) next.set('correlationId', correlationId);
+                pendingParams.current = next;
+                setParams(next);
+                searchInput.current?.focus();
+              }}
+            >
+              Reset filters
+            </Button>
+          )}
+          <Button
+            {...workspaceActionProps}
+            variant="light"
+            leftSection={<IconRefresh size={16} />}
+            loading={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            Refresh
+          </Button>
+        </Group>
       </Group>
       <fieldset
         className={classes.filters}
         data-expanded={expanded || undefined}
         disabled={operations.actionsPending}
-        style={{
-          minWidth: 0,
-          border: 0,
-          padding: 0,
-          margin: 0,
-        }}
       >
         <Stack gap="md">
           {correlationId && (
@@ -133,12 +151,9 @@ export function Jobs() {
               </Button>
             </Group>
           )}
-          <Group
-            align="flex-end"
-            className={classes.filterRow}
-          >
+          <div className={classes.filterRow}>
             <TextInput
-              className={classes.search}
+              ref={searchInput}
               label="Search jobs"
               placeholder="Name or ID"
               title="Search by name, job ID, or correlation ID"
@@ -146,10 +161,6 @@ export function Jobs() {
               value={params.get('search') ?? ''}
               onChange={(event) => update('search', event.currentTarget.value)}
               maxLength={200}
-              style={{
-                flex: '1 1 var(--search-width, 260px)',
-                minWidth: 0,
-              }}
             />
             <Button
               variant="default"
@@ -208,52 +219,67 @@ export function Jobs() {
                   },
                 ]}
               />
-              <Group
-                align="flex-end"
-                className={classes.dates}
+              <Button
+                variant="default"
+                className={classes.dateToggle}
+                aria-expanded={expanded}
+                aria-controls="job-dates"
+                onClick={() => setExpanded((value) => !value)}
+                leftSection={<IconCalendar size={16} />}
               >
-                <TextInput
-                  type="date"
-                  label="Created from (UTC)"
-                  value={params.get('from') ?? ''}
-                  onChange={(event) => update('from', event.currentTarget.value)}
-                />
-                <TextInput
-                  type="date"
-                  label="Created before (UTC)"
-                  value={params.get('before') ?? ''}
-                  onChange={(event) => update('before', event.currentTarget.value)}
-                />
-                <Button
-                  variant="subtle"
-                  color="gray"
-                  onClick={() => {
-                    pendingParams.current = new URLSearchParams();
-                    setParams({});
-                  }}
+                Dates{activeDates.length > 0 ? ` (${activeDates.length})` : ''}
+              </Button>
+              <div
+                id="job-dates"
+                hidden={!expanded}
+                className={classes.datePanel}
+              >
+                <Group
+                  align="flex-end"
+                  className={classes.dates}
                 >
-                  Reset filters
-                </Button>
-              </Group>
+                  <TextInput
+                    type="date"
+                    label="Created from (UTC)"
+                    value={params.get('from') ?? ''}
+                    onChange={(event) => update('from', event.currentTarget.value)}
+                  />
+                  <TextInput
+                    type="date"
+                    label="Created before (UTC)"
+                    value={params.get('before') ?? ''}
+                    onChange={(event) => update('before', event.currentTarget.value)}
+                  />
+                </Group>
+                <Text
+                  size="xs"
+                  c="dimmed"
+                  mt="xs"
+                >
+                  History refreshes every 15 seconds. Archived jobs are retained for 30 days before
+                  scheduled deletion.
+                </Text>
+              </div>
+            </div>
+            {!expanded && activeFilters.length > 0 && (
               <Text
-                className={classes.hint}
+                className={classes.filterSummary}
                 size="xs"
                 c="dimmed"
               >
-                History refreshes every 15 seconds. Archived jobs are retained for 30 days before
-                scheduled deletion. Dates filter job creation time.
+                {activeFilters.join(' · ')}
               </Text>
-            </div>
-          </Group>
-          {activeFilters.length > 0 && !expanded && (
-            <Text
-              className={classes.filterSummary}
-              size="xs"
-              c="dimmed"
-            >
-              {activeFilters.join(' · ')}
-            </Text>
-          )}
+            )}
+            {!expanded && activeDates.length > 0 && (
+              <Text
+                className={classes.dateSummary}
+                size="xs"
+                c="dimmed"
+              >
+                Created · {activeDates.join(' · ')}
+              </Text>
+            )}
+          </div>
         </Stack>
       </fieldset>
       <JobOperationFeedback operations={operations} />
@@ -284,38 +310,41 @@ export function Jobs() {
         </Stack>
       ) : (
         query.data && (
-          <>
-            <JobsTable
-              key={params.toString()}
-              jobs={query.data.items}
-              operations={operations}
-              updatedAt={query.dataUpdatedAt}
-            />
-            <Group justify="space-between">
-              <Button
-                variant="default"
-                disabled={operations.actionsPending || !params.has('cursor')}
-                onClick={() => update('cursor', '')}
-              >
-                Newest results
-              </Button>
-              <Button
-                {...workspaceActionProps}
-                variant="light"
-                disabled={
-                  operations.actionsPending ||
-                  !query.data.hasNextPage ||
-                  !query.data.nextCursor ||
-                  query.isFetching ||
-                  search !== (params.get('search') ?? '')
-                }
-                onClick={() => update('cursor', query.data?.nextCursor ?? '')}
-              >
-                Older results
-              </Button>
-            </Group>
-          </>
+          <JobsTable
+            key={params.toString()}
+            jobs={query.data.items}
+            operations={operations}
+            updatedAt={query.dataUpdatedAt}
+          />
         )
+      )}
+      {(filters.cursor || nextCursor) && (
+        <Group justify="space-between">
+          {filters.cursor && (
+            <Button
+              variant="default"
+              disabled={operations.actionsPending}
+              onClick={() => update('cursor', '')}
+            >
+              Newest results
+            </Button>
+          )}
+          {nextCursor && (
+            <Button
+              {...workspaceActionProps}
+              ml="auto"
+              variant="light"
+              disabled={
+                operations.actionsPending ||
+                query.isFetching ||
+                search !== (params.get('search') ?? '')
+              }
+              onClick={() => update('cursor', nextCursor)}
+            >
+              Older results
+            </Button>
+          )}
+        </Group>
       )}
     </Stack>
   );

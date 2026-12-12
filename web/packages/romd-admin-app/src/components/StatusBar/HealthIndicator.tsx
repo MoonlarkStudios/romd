@@ -46,7 +46,7 @@ export function HealthIndicator({ health, isLoading, isError }: HealthIndicatorP
 
   const compact =
     status === 'needs attention'
-      ? `${(unidentified + unrouted).toLocaleString()} ROM${unidentified + unrouted === 1 ? '' : 's'}`
+      ? `${(unidentified + unrouted).toLocaleString()} to review`
       : observed
         ? health?.totalRoms === 0
           ? 'No files'
@@ -58,7 +58,10 @@ export function HealthIndicator({ health, isLoading, isError }: HealthIndicatorP
         component={Link}
         to={observed && status === 'needs attention' ? '/roms?tab=attention' : '/roms?tab=all'}
         aria-label={`Library: ${label}`}
-        px="sm"
+        px={{
+          base: 6,
+          xs: 'sm',
+        }}
         h="100%"
         style={{
           display: 'flex',

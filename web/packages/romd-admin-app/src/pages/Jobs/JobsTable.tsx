@@ -13,7 +13,7 @@ import {
 } from '@mantine/core';
 import type { Job } from '@romd/admin-api-client';
 import { IconChevronDown, IconX } from '@tabler/icons-react';
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { EmptyState } from '../../components/EmptyState';
 import { JobActions } from '../../components/Jobs/JobActions';
@@ -179,6 +179,7 @@ export function JobsTable({
   const { hasRole } = usePermissions();
   const manager = hasRole('Manager');
   const admin = hasRole('Admin');
+  const selectPage = useRef<HTMLInputElement>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmation, setConfirmation] = useState<JobAction | null>(null);
   const [result, setResult] = useState<BatchResult | null>(null);
@@ -236,7 +237,7 @@ export function JobsTable({
     >
       <section
         className={classes.toolbar}
-        aria-label="Selection actions"
+        aria-label={selected.length ? 'Selection actions' : 'Job count'}
       >
         <Group
           gap="sm"
@@ -244,6 +245,7 @@ export function JobsTable({
         >
           <Text
             size="sm"
+            role="status"
             className={classes.count}
           >
             {selected.length
@@ -258,60 +260,71 @@ export function JobsTable({
             {updatedAt ? `Updated ${new Date(updatedAt).toLocaleTimeString()}` : ''}
           </Text>
         </Group>
-        <Group
-          gap={4}
-          wrap="nowrap"
-        >
-          <Menu
-            position="bottom-end"
-            shadow="md"
-            width={230}
+        {selected.length > 0 && (
+          <Group
+            gap={4}
+            wrap="nowrap"
           >
-            <Menu.Target>
-              <Button
-                {...workspaceActionProps}
-                variant="light"
-                size="xs"
-                disabled={busy || !selected.length}
-                rightSection={<IconChevronDown size={14} />}
+            {Object.values(counts).some(Boolean) ? (
+              <Menu
+                position="bottom-end"
+                shadow="md"
+                width={230}
               >
-                Actions
-              </Button>
-            </Menu.Target>
-            <Menu.Dropdown>
-              {(
-                [
-                  'archive',
-                  'retry',
-                  'cancel',
-                ] as const
-              ).map(
-                (action) =>
-                  counts[action] > 0 && (
-                    <Menu.Item
-                      key={action}
-                      color={action === 'cancel' ? 'red' : undefined}
-                      onClick={() => setConfirmation(action)}
-                    >
-                      {actionLabels[action]} selected ({counts[action]})
-                    </Menu.Item>
-                  ),
-              )}
-              {!Object.values(counts).some(Boolean) && (
-                <Menu.Item disabled>No available actions</Menu.Item>
-              )}
-            </Menu.Dropdown>
-          </Menu>
-          <ActionIcon
-            aria-label="Clear selection"
-            variant="subtle"
-            color="gray"
-            disabled={busy || !selected.length}
-            onClick={() => setSelectedIds(new Set())}
-          >
-            <IconX size={16} />
-          </ActionIcon>
-        </Group>
+                <Menu.Target>
+                  <Button
+                    {...workspaceActionProps}
+                    variant="light"
+                    size="xs"
+                    disabled={busy}
+                    rightSection={<IconChevronDown size={14} />}
+                  >
+                    Actions
+                  </Button>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  {(
+                    [
+                      'archive',
+                      'retry',
+                      'cancel',
+                    ] as const
+                  ).map(
+                    (action) =>
+                      counts[action] > 0 && (
+                        <Menu.Item
+                          key={action}
+                          color={action === 'cancel' ? 'red' : undefined}
+                          onClick={() => setConfirmation(action)}
+                        >
+                          {actionLabels[action]} selected ({counts[action]})
+                        </Menu.Item>
+                      ),
+                  )}
+                </Menu.Dropdown>
+              </Menu>
+            ) : (
+              <Text
+                size="xs"
+                c="dimmed"
+              >
+                No available actions
+              </Text>
+            )}
+            <ActionIcon
+              aria-label="Clear selection"
+              variant="subtle"
+              color="gray"
+              disabled={busy}
+              onClick={() => {
+                setSelectedIds(new Set());
+                selectPage.current?.focus();
+              }}
+            >
+              <IconX size={16} />
+            </ActionIcon>
+          </Group>
+        )}
       </section>
       {result && (
         <Alert
@@ -365,6 +378,7 @@ export function JobsTable({
             <tr>
               <th className={classes.selection}>
                 <Checkbox
+                  ref={selectPage}
                   aria-label="Select this page"
                   disabled={busy || !jobs.length}
                   checked={!!jobs.length && selected.length === jobs.length}

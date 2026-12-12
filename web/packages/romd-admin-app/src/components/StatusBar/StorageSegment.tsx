@@ -26,7 +26,10 @@ export function StorageSegment({ storage }: StorageSegmentProps) {
       <Popover.Target>
         <UnstyledButton
           aria-label={`On disk ${formatBytes(onDisk)}`}
-          px="sm"
+          px={{
+            base: 8,
+            xs: 'sm',
+          }}
           h="100%"
           style={{
             borderRadius: 0,

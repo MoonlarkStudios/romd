@@ -24,7 +24,10 @@ export function CoverageSegment({ coverage }: CoverageSegmentProps) {
       <Popover.Target>
         <UnstyledButton
           aria-label={`File coverage ${percent.toFixed(1)}%`}
-          px="sm"
+          px={{
+            base: 8,
+            xs: 'sm',
+          }}
           h="100%"
           style={{
             borderRadius: 0,

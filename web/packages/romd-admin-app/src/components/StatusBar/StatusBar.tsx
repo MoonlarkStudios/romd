@@ -95,11 +95,14 @@ export function StatusBar({ health, coverage, storage, isLoading, isError }: Sta
 function StatusDivider() {
   return (
     <Box
+      mx={{
+        base: 0,
+        xs: 4,
+      }}
       style={{
         width: 1,
         height: 16,
         background: 'var(--mantine-color-default-border)',
-        marginInline: 4,
       }}
     />
   );
