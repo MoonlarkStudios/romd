@@ -1976,3 +1976,28 @@ and locate it with `mise where flutter@<pinned-version>`. From
 `python3 ../../scripts/validation/run.py --group console.analyze` and
 `python3 ../../scripts/validation/run.py --group console.test`. This qualifies
 analysis and tests. Native macOS and iOS builds still require CocoaPods.
+
+## Rootless Podman denies nginx access to its log streams
+
+Status: DEFERRED
+
+Commands:
+
+- `mise run contracts:check`
+- `podman run --rm --network none "$image" nginx -t` with the ingress image
+  pinned in `scripts/deployment/base-images.json`
+
+Root cause: On the observed rootless Podman 5.8.11 installation, nginx exits
+during startup because opening its error log or `/dev/stderr` returns
+`13: Permission denied`. The stock image reproduces this with no ROMD mounts
+and both journald and k8s-file logging. The underlying permission issue is
+unconfirmed. The TLS fixture can also report a missing published port after
+the container exits.
+
+Change: None.
+
+Agent guidance: Check the disposable container's logs for startup failure
+before investigating TLS renewal. If ingress stops the contract group, run
+`mise exec -- python3 scripts/validation/run.py --id openapi.drift --id openapi.consumer-compatibility --id openapi.consumer-compatibility-smoke`
+to check the API contracts separately. Report the ingress failure alongside
+those results.
