@@ -1,0 +1,11 @@
+.skip {
+  position: fixed;
+  inset: 8px auto auto 12px;
+  z-index: 300;
+  padding: var(--mantine-spacing-sm);
+  color: var(--mantine-color-text);
+  background: var(--mantine-color-body);
+  border-radius: var(--mantine-radius-sm);
+}
+.skip:not(:focus) { transform: translateY(-150%); }
+.main:focus { outline: none; }

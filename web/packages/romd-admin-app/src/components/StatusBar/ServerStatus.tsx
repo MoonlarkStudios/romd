@@ -2,8 +2,10 @@ import { Group, Text, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconCircleFilled } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { useServerReadiness } from '../../hooks/api/useServerReadiness';
+import { usePermissions } from '../../hooks/usePermissions';
 
 export function ServerStatus() {
+  const { canManageUsers } = usePermissions();
   const query = useServerReadiness();
   const unavailable = query.isError || !query.data;
   const stale = Boolean(query.data) && (query.isError || query.isStale);
@@ -23,43 +25,55 @@ export function ServerStatus() {
           ? 'orange'
           : 'gray';
   const details = stale
-    ? 'The last readiness result is stale. Open Diagnostics to investigate.'
+    ? 'The last readiness result is stale.'
     : unavailable
-      ? 'Server readiness could not be established. Open Diagnostics to investigate.'
+      ? 'Server readiness could not be established.'
       : query.data?.checks
           .filter((check) => check.status !== 'healthy')
           .map((check) => `${check.name}: ${check.status}`)
           .join('; ') || 'Server readiness checks passed.';
 
+  const label = (
+    <Group
+      gap={6}
+      wrap="nowrap"
+    >
+      <IconCircleFilled
+        size={8}
+        color={`var(--mantine-color-${color}-light-color)`}
+      />
+      <Text
+        size="xs"
+        c="dimmed"
+      >
+        Server: {status}
+      </Text>
+    </Group>
+  );
   return (
     <Tooltip label={query.isPending ? 'Checking server readiness.' : details}>
-      <UnstyledButton
-        component={Link}
-        to="/diagnostics"
-        px="sm"
-        h="100%"
-        aria-label={`Server: ${status}. Open diagnostics`}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-        }}
-      >
-        <Group
-          gap={6}
-          wrap="nowrap"
+      {canManageUsers ? (
+        <UnstyledButton
+          component={Link}
+          to="/diagnostics"
+          px="sm"
+          h="100%"
+          aria-label={`Server: ${status}. Open diagnostics`}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+          }}
         >
-          <IconCircleFilled
-            size={8}
-            color={`var(--mantine-color-${color}-light-color)`}
-          />
-          <Text
-            size="xs"
-            c="dimmed"
-          >
-            Server: {status}
-          </Text>
+          {label}
+        </UnstyledButton>
+      ) : (
+        <Group
+          px="sm"
+          h="100%"
+        >
+          {label}
         </Group>
-      </UnstyledButton>
+      )}
     </Tooltip>
   );
 }

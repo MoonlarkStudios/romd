@@ -1,13 +1,19 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, screen } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { dashboardStatusBarFixture } from '../../test/msw/fixtures/diagnostics';
 import { server } from '../../test/msw/server';
 import { render } from '../../test/utils/render';
 import { ServerStatus } from './ServerStatus';
 import { StatusBar } from './StatusBar';
 
+const access = vi.hoisted(() => ({
+  canManageUsers: true,
+}));
+vi.mock('../../hooks/usePermissions', () => ({
+  usePermissions: () => access,
+}));
 const ready = {
   status: 'ready',
   checks: [
@@ -32,6 +38,7 @@ const health = {
 };
 
 beforeEach(() => {
+  access.canManageUsers = true;
   server.use(http.get('*/health/ready', () => HttpResponse.json(ready)));
 });
 
@@ -264,4 +271,11 @@ describe('ServerStatus', () => {
     view.unmount();
     client.clear();
   });
+});
+
+it('reports readiness without a Diagnostics destination for non-admins', async () => {
+  access.canManageUsers = false;
+  render(<ServerStatus />);
+  expect(await screen.findByText('Server: ready')).toBeInTheDocument();
+  expect(screen.queryByRole('link')).not.toBeInTheDocument();
 });

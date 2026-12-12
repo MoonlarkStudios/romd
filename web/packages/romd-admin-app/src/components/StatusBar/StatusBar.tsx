@@ -30,7 +30,7 @@ export function StatusBar({ health, coverage, storage, isLoading, isError }: Sta
         height: 32,
         display: 'flex',
         alignItems: 'center',
-        paddingInline: 'var(--mantine-spacing-md)',
+        paddingInline: 'clamp(2px, 1vw, 16px)',
       }}
     >
       <Group
@@ -51,6 +51,10 @@ export function StatusBar({ health, coverage, storage, isLoading, isError }: Sta
           isLoading={isLoading}
           isError={isError}
         />
+        <Box
+          flex={1}
+          hiddenFrom="sm"
+        />
         <StatusDivider />
         {coverage && !isError ? (
           <CoverageSegment
@@ -59,6 +63,7 @@ export function StatusBar({ health, coverage, storage, isLoading, isError }: Sta
           />
         ) : (
           <Text
+            visibleFrom="sm"
             size="xs"
             c="dimmed"
             px="sm"
@@ -74,6 +79,7 @@ export function StatusBar({ health, coverage, storage, isLoading, isError }: Sta
           />
         ) : (
           <Text
+            visibleFrom="sm"
             size="xs"
             c="dimmed"
             px="sm"
@@ -81,7 +87,6 @@ export function StatusBar({ health, coverage, storage, isLoading, isError }: Sta
             Storage: {isLoading ? 'loading' : storage ? 'stale' : 'unavailable'}
           </Text>
         )}
-        <StatusDivider />
       </Group>
     </Box>
   );

@@ -20,11 +20,12 @@ export function StorageSegment({ storage }: StorageSegmentProps) {
     <Popover
       position="top-start"
       shadow="lg"
-      width={320}
+      width="min(320px, calc(100vw - 16px))"
       closeOnClickOutside
     >
       <Popover.Target>
         <UnstyledButton
+          aria-label={`On disk ${formatBytes(onDisk)}`}
           px="sm"
           h="100%"
           style={{
@@ -40,10 +41,11 @@ export function StorageSegment({ storage }: StorageSegmentProps) {
               color="var(--mantine-color-dimmed)"
             />
             <Text
+              visibleFrom="sm"
               size="xs"
               c="dimmed"
             >
-              {formatBytes(onDisk)}
+              On disk {formatBytes(onDisk)}
             </Text>
           </Group>
         </UnstyledButton>

@@ -67,6 +67,23 @@ Legacy `view=missing` and `view=upgrades` URLs normalize to the tracked view plu
 `releaseReview`. The catalog count endpoint runs independently of the results request, using the same filters. Cache its exact total while appending cursor pages; show counting and retry states without blocking results.
 The total reflects count-query time, not a transactional snapshot across subsequent requests.
 
+## Feedback and navigation
+
+- Keep progress and routine job completions in **Activity**. Use one linked
+  alert for new exceptions in a burst. If the user already has the relevant
+  receipt open, show the outcome there. Another job in the same batch can
+  still require attention.
+- Keep validation, conflicts and retry actions beside the affected form or
+  row. Preserve the draft or selection so the operator can recover. When the
+  updated view confirms an action, skip the extra success toast.
+- Use the same role-filtered destinations in navigation and search. A metric
+  should open the matching filtered workspace. Distinguish an exact count
+  from a page with more results (for example, **5+**). Report a failed
+  query as unavailable and offer retry.
+- Preserve receipt filters and the originating row through review. When
+  advancing to another workspace, move focus to the new content unless the
+  destination has already focused a more specific control.
+
 ## Mantine compatibility
 
 The Admin app and its shared test renderer use the foundation's

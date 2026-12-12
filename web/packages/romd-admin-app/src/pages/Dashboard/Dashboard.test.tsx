@@ -2,11 +2,12 @@ import { MantineProvider } from '@mantine/core';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render as renderWithoutProviders, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AuthContext, type AuthContextValue } from '../../contexts/AuthContext';
 import { enrichmentWorkspaceKeys } from '../../hooks/api/enrichmentWorkspaceCache';
 import { render } from '../../test/utils/render';
+import { Roms } from '../Roms';
 import { Dashboard } from './index';
 
 const access = vi.hoisted(() => ({
@@ -20,6 +21,14 @@ vi.mock('../../hooks/usePermissions', () => ({
 vi.mock('@romd/admin-api-client', async () => ({
   ...(await vi.importActual('@romd/admin-api-client')),
   getServerHealth: vi.fn(),
+  getServerDiagnostics: vi.fn(),
+  getCatalogStats: vi.fn(),
+  getRomStats: vi.fn(),
+  listRoms: vi.fn(),
+  listDats: vi.fn(),
+  listDatSubscriptions: vi.fn(),
+  listManagedSystems: vi.fn(),
+  listLibraries: vi.fn(),
   getLibrary: vi.fn(),
   listJobs: vi.fn(),
   listTrackedTitles: vi.fn(),
@@ -30,13 +39,21 @@ vi.mock('@romd/admin-api-client', async () => ({
 }));
 
 import {
+  getCatalogStats,
   getEnrichmentStats,
   getEnrichmentWorkbenchStats,
   getLibrary,
+  getRomStats,
+  getServerDiagnostics,
   getServerHealth,
   getTrackedCollectionStats,
   listAuditEvents,
+  listDatSubscriptions,
+  listDats,
   listJobs,
+  listLibraries,
+  listManagedSystems,
+  listRoms,
   listTrackedTitles,
 } from '@romd/admin-api-client';
 
@@ -69,6 +86,26 @@ beforeEach(() => {
     canManageUsers: true,
     canUploadRoms: true,
     canManageTitles: true,
+  });
+  returns(listManagedSystems, {
+    items: [],
+    nextCursor: null,
+    hasNextPage: false,
+  });
+  returns(listLibraries, {
+    items: [],
+    nextCursor: null,
+    hasNextPage: false,
+  });
+  returns(listDatSubscriptions, []);
+  returns(listDats, {
+    items: [],
+    nextCursor: null,
+    hasNextPage: false,
+  });
+  returns(getRomStats, {
+    unidentifiedCount: 2,
+    unroutedCount: 7,
   });
   returns(getServerHealth, {
     totalRoms: 3,
@@ -124,17 +161,16 @@ it('links each attention count to its exact scope and only counts successful enr
     screen.getByRole('link', {
       name: 'Review unidentified files',
     }),
-  ).toHaveAttribute('href', '/roms?status=unidentified');
+  ).toHaveAttribute('href', '/roms?tab=all&status=unidentified');
   expect(
     screen.queryByRole('link', {
       name: /Review metadata/,
     }),
   ).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole('link', {
-      name: /enrichmentStatus=/,
-    }),
-  ).not.toBeInTheDocument();
+  expect(screen.getByText('7').closest('a')).toHaveAttribute(
+    'href',
+    '/catalog?view=tracked&enrichmentStatus=Completed',
+  );
   expect(
     screen.getByText('successfully enriched', {
       exact: false,
@@ -172,12 +208,15 @@ it('uses bounded outcome queries and excludes administrator data for other roles
   render(<Dashboard />);
   await screen.findByText('8 / 10');
   expect(listAuditEvents).not.toHaveBeenCalled();
+  expect(listLibraries).not.toHaveBeenCalled();
+  expect(listManagedSystems).not.toHaveBeenCalled();
+  expect(listDatSubscriptions).not.toHaveBeenCalled();
   expect(screen.queryByText('Recent administrative changes')).not.toBeInTheDocument();
   await waitFor(() => expect(listJobs).toHaveBeenCalledTimes(3));
   for (const outcome of [
     'running',
     'queued',
-    'failed',
+    'partial',
   ])
     expect(listJobs).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -218,16 +257,15 @@ it('shows the four current enrichment counts linked to their review queue states
       name: label,
     });
     expect(link).toHaveAttribute('href', `/catalog?view=review&state=${view}`);
-    expect(link.nextElementSibling).toHaveTextContent(count);
+    expect(link).toHaveAccessibleDescription(count);
   }
   expect(screen.getByText('1,204 tracked titles')).toBeInTheDocument();
   expect(screen.getByText('A title can appear in more than one count.')).toBeInTheDocument();
   expect(screen.queryByText('Settled')).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole('link', {
-      name: /enrichmentStatus=/,
-    }),
-  ).not.toBeInTheDocument();
+  expect(screen.getByText('7').closest('a')).toHaveAttribute(
+    'href',
+    '/catalog?view=tracked&enrichmentStatus=Completed',
+  );
   expect(getEnrichmentWorkbenchStats).toHaveBeenCalledWith(
     expect.objectContaining({
       query: {
@@ -328,7 +366,7 @@ it('keeps import and routing actions available when identified files have no gam
     screen.getByRole('link', {
       name: 'Review files without a game',
     }),
-  ).toHaveAttribute('href', '/roms?status=unrouted');
+  ).toHaveAttribute('href', '/roms?tab=all&status=unrouted');
   expect(
     screen.getByRole('link', {
       name: 'Import files',
@@ -365,7 +403,7 @@ it('links routed imports to review and restores the normal Dashboard after publi
     screen.getByRole('link', {
       name: 'Review files without a game',
     }),
-  ).toHaveAttribute('href', '/roms?status=unrouted');
+  ).toHaveAttribute('href', '/roms?tab=all&status=unrouted');
 
   returns(getLibrary, {
     id: 'starter',
@@ -420,8 +458,16 @@ it('omits enrichment counts for roles that cannot manage titles', async () => {
   );
   await waitFor(() => expect(getServerHealth).toHaveBeenCalledTimes(2));
   expect(getEnrichmentWorkbenchStats).not.toHaveBeenCalled();
+  expect(listDats).not.toHaveBeenCalled();
 });
 it('shows an honest all-clear for empty summaries and an invitation to track titles', async () => {
+  returns(getEnrichmentWorkbenchStats, {
+    total: 0,
+    needsReview: 0,
+    blocked: 0,
+    automatic: 0,
+    processing: 0,
+  });
   returns(getServerHealth, {
     unidentifiedCount: 0,
     unroutedCount: 0,
@@ -440,4 +486,301 @@ it('shows an honest all-clear for empty summaries and an invitation to track tit
   expect(
     screen.getByText('Track titles in Catalog to define your collection goals.'),
   ).toBeInTheDocument();
+});
+
+it.each([
+  [
+    'unidentified',
+    'Review unidentified files',
+  ],
+  [
+    'unrouted',
+    'Review files without a destination',
+  ],
+])('opens the actual %s inventory from a mixed summary', async (status, label) => {
+  returns(getServerHealth, {
+    unidentifiedCount: 2,
+    unroutedCount: 7,
+  });
+  returns(listRoms, {
+    items: [
+      {
+        id: 'a',
+        originalFilename: 'sample.rom',
+        status,
+        size: 1024,
+      },
+    ],
+    nextCursor: null,
+    hasNextPage: false,
+  });
+  render(
+    <Routes>
+      <Route
+        path="/"
+        element={<Dashboard />}
+      />
+      <Route
+        path="/roms"
+        element={<Roms />}
+      />
+    </Routes>,
+  );
+  await userEvent.click(await screen.findByLabelText(label));
+  expect(await screen.findByText('sample.rom')).toBeVisible();
+  expect(
+    screen.getByRole('tab', {
+      name: 'All files',
+    }),
+  ).toHaveAttribute('aria-selected', 'true');
+  expect(listRoms).toHaveBeenCalledWith(
+    expect.objectContaining({
+      query: expect.objectContaining({
+        status,
+      }),
+    }),
+  );
+});
+
+it('distinguishes a truncated partial queue, source updates and unpublished libraries', async () => {
+  vi.mocked(listJobs).mockImplementation(
+    async (options) =>
+      ({
+        data:
+          options?.query?.outcome === 'partial'
+            ? {
+                items: Array(5).fill({}),
+                hasNextPage: true,
+                nextCursor: 'next',
+              }
+            : {
+                items: [],
+                hasNextPage: false,
+              },
+      }) as Awaited<ReturnType<typeof listJobs>>,
+  );
+  returns(listManagedSystems, {
+    items: [
+      {
+        key: 'nes',
+        enabled: true,
+        state: 'Ready',
+      },
+    ],
+    nextCursor: null,
+    hasNextPage: false,
+  });
+  returns(listDatSubscriptions, [
+    {
+      systemKey: 'nes',
+      activeDatId: 'source',
+      state: 'UpdateAvailable',
+    },
+  ]);
+  returns(listLibraries, {
+    items: [
+      {
+        configurationState: 'Valid',
+        lastMaterializedAt: null,
+      },
+      {
+        configurationState: 'Invalid',
+      },
+    ],
+    nextCursor: null,
+    hasNextPage: false,
+  });
+  render(<Dashboard />);
+  const partial = await screen.findByLabelText('Review jobs completed with errors');
+  expect(partial).toHaveAccessibleDescription('5+');
+  expect(partial).toHaveAttribute('href', '/jobs?outcome=partial');
+  expect(screen.getByLabelText('Review systems needing attention')).toHaveAttribute(
+    'href',
+    '/systems?attention=1',
+  );
+  expect(
+    screen.getByLabelText('Review libraries awaiting publication'),
+  ).toHaveAccessibleDescription('1');
+  expect(screen.getByLabelText('Review invalid library rules')).toHaveAttribute(
+    'href',
+    '/libraries?status=invalid',
+  );
+  expect(screen.queryByText('No outstanding items')).not.toBeInTheDocument();
+});
+
+it('keeps system and release review filters together and runs expensive checks on request only', async () => {
+  returns(getTrackedCollectionStats, {
+    trackedTitleCount: 10,
+    satisfiedTitleCount: 7,
+    missingTitleCount: 3,
+    upgradeTitleCount: 1,
+    completionPercent: 70,
+    platforms: [
+      {
+        systemKey: 'snes',
+        platformName: 'SNES',
+        trackedTitleCount: 10,
+        completionPercent: 70,
+        missingTitleCount: 3,
+        upgradeTitleCount: 1,
+      },
+    ],
+  });
+  returns(getCatalogStats, {
+    totalCount: 2,
+  });
+  returns(getServerDiagnostics, {
+    generatedAt: '2026-01-10T10:00:00Z',
+    storage: {
+      dataVolumeAvailability: 'Available',
+      dataVolumeFreeBytes: '5368709120',
+    },
+  });
+  render(<Dashboard />);
+  const missing = await screen.findByLabelText('SNES — 3 titles without a complete release');
+  expect(missing).toHaveAttribute(
+    'href',
+    '/catalog?view=tracked&releaseReview=missing&systemKey=snes',
+  );
+  expect(screen.getByLabelText('SNES — 1 title missing a preferred release')).toHaveAttribute(
+    'href',
+    '/catalog?view=tracked&releaseReview=upgrades&systemKey=snes',
+  );
+  expect(getCatalogStats).not.toHaveBeenCalled();
+  expect(getServerDiagnostics).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByText('Artwork gaps'));
+  expect(await screen.findByText(/Missing dedicated poster/)).toHaveAttribute(
+    'href',
+    '/catalog?view=tracked&artworkStatus=Poster',
+  );
+  expect(getCatalogStats).toHaveBeenCalledWith(
+    expect.objectContaining({
+      query: {
+        tracked: 'tracked',
+        artworkStatus: 'Poster',
+      },
+    }),
+  );
+  await userEvent.click(screen.getByText('Check free space'));
+  expect(await screen.findByText(/5 GB free/)).toBeVisible();
+});
+
+it('uses the exact scoped failure count, bounded DATs and deferred publications', async () => {
+  returns(getServerHealth, {
+    failedJobCount: 87,
+    unidentifiedCount: 0,
+    unroutedCount: 0,
+  });
+  returns(listDats, {
+    items: Array(5).fill({}),
+    hasNextPage: true,
+    nextCursor: 'more',
+  });
+  vi.mocked(listJobs).mockImplementation(
+    async (options) =>
+      ({
+        data: {
+          items:
+            options?.query?.outcome === 'deferred'
+              ? [
+                  {},
+                ]
+              : [],
+          hasNextPage: false,
+          nextCursor: null,
+        },
+      }) as Awaited<ReturnType<typeof listJobs>>,
+  );
+  render(<Dashboard />);
+  expect(await screen.findByLabelText('Review failed jobs')).toHaveAccessibleDescription('87');
+  expect(screen.getByLabelText('Review catalogs without a system')).toHaveAccessibleDescription(
+    '5+',
+  );
+  expect(listDats).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText('Review deferred publications')).toHaveAttribute(
+    'href',
+    '/jobs?outcome=deferred&type=materialization',
+  );
+  expect(listJobs).toHaveBeenCalledWith(
+    expect.objectContaining({
+      query: {
+        outcome: 'deferred',
+        jobType: 'materialization',
+        limit: 5,
+        archive: 'active',
+      },
+    }),
+  );
+  expect(listAuditEvents).toHaveBeenCalledWith(
+    expect.objectContaining({
+      query: {
+        limit: 5,
+      },
+    }),
+  );
+});
+
+it.each([
+  'Processing',
+  'NeedsCatalog',
+  'NeedsAttention',
+])('keeps the source step visible for %s even with an installed DAT', async (state) => {
+  returns(listManagedSystems, {
+    items: [
+      {
+        key: 'snes',
+        enabled: true,
+        state,
+        catalogCount: 1,
+      },
+    ],
+    hasNextPage: false,
+    nextCursor: null,
+  });
+  returns(getServerHealth, {
+    routedCount: 0,
+    unroutedCount: 0,
+    totalRoms: 0,
+  });
+  render(<Dashboard />, {
+    auth: adminAuth,
+  });
+  expect(
+    await screen.findByRole('link', {
+      name: 'Review catalog sources',
+    }),
+  ).toHaveAttribute('href', '/systems/snes?tab=sources');
+  expect(screen.getByText('Step 2 of 4')).toBeVisible();
+});
+
+it('shows only one card when a queued job starts between requests', async () => {
+  vi.mocked(listJobs).mockImplementation(
+    async (options) =>
+      ({
+        data: {
+          items: [
+            'running',
+            'queued',
+          ].includes(options?.query?.outcome ?? '')
+            ? [
+                {
+                  id: 'same',
+                  jobType: 'upload',
+                  sourceFilename: 'set.zip',
+                  phase: options?.query?.outcome === 'running' ? 'Processing' : 'Pending',
+                },
+              ]
+            : [],
+          hasNextPage: false,
+          nextCursor: null,
+        },
+      }) as Awaited<ReturnType<typeof listJobs>>,
+  );
+  render(<Dashboard />);
+  expect(await screen.findByText('Import set.zip')).toBeVisible();
+  expect(
+    screen.getAllByRole('link', {
+      name: /set\.zip/,
+    }),
+  ).toHaveLength(1);
 });
