@@ -1047,9 +1047,31 @@ describe('Collections', () => {
     );
     expect(await screen.findByText(current)).toBeVisible();
     expect(screen.getByText(saved)).toBeVisible();
-    expect(screen.getByText('Publish changes to update what this audience can see.')).toBeVisible();
-    if (eligible && !owned)
+    const publication = screen.queryByRole('link', {
+      name: 'Review publication',
+    });
+    const release = screen.queryByRole('link', {
+      name: 'Open releases',
+    });
+    if (eligible && owned) {
+      expect(publication).toHaveAttribute('href', '/libraries/kids?review=publication');
+      expect(release).not.toBeInTheDocument();
+    } else if (eligible) {
       expect(screen.getByText(/Only games with owned releases/)).toBeVisible();
+      expect(release).toHaveAttribute('href', '/titles/t2/releases');
+      expect(publication).not.toBeInTheDocument();
+    } else {
+      expect(
+        screen.getByText('Publishing the saved rules will hide this game from Kids.'),
+      ).toBeVisible();
+      expect(publication).not.toBeInTheDocument();
+      expect(release).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('link', {
+          name: 'Review library policy',
+        }),
+      ).toHaveAttribute('href', '/libraries/kids?tab=games');
+    }
   });
   it('avoids checking the wrong audience after a bookmarked placement is detached', async () => {
     render(

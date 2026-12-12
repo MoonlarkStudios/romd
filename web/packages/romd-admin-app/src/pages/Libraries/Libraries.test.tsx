@@ -1911,6 +1911,57 @@ it('keeps published previews available after uploads and refreshes only on reque
   ).toHaveAttribute('href', '/jobs/refresh-job');
 });
 
+it('returns to the inspected collection game after reviewing publication without publishing', async () => {
+  const origin = '/collections/rpgs?tab=preview&library=kids&inspect=t2';
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/libraries/:libraryId',
+        element: <LibraryWorkspace />,
+      },
+    ],
+    {
+      initialEntries: [
+        {
+          pathname: '/libraries/kids',
+          search: '?review=publication',
+          state: {
+            collectionReturnTo: origin,
+          },
+        },
+      ],
+    },
+  );
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+      },
+    },
+  });
+  renderBare(
+    <MantineProvider env="test">
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </MantineProvider>,
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Review publication',
+  });
+  await userEvent.click(
+    within(dialog).getByRole('button', {
+      name: 'Cancel',
+    }),
+  );
+  expect(
+    await screen.findByRole('link', {
+      name: 'Back to collection preview',
+    }),
+  ).toHaveAttribute('href', origin);
+  expect(materializeLibrary).not.toHaveBeenCalled();
+});
+
 it('follows an accepted publication even if an active attempt appears before the response', async () => {
   vi.mocked(getLibrary).mockResolvedValue({
     data: {

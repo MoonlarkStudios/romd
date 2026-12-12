@@ -1,5 +1,6 @@
-import { Alert, Button, SimpleGrid, Skeleton, Stack, Text } from '@mantine/core';
-import type { RatingBoard } from '@romd/admin-api-client';
+import { Alert, Button, Group, Skeleton, Stack, Text } from '@mantine/core';
+import type { Library, RatingBoard } from '@romd/admin-api-client';
+import { IconCircleCheck, IconCircleMinus, IconEye, IconEyeOff } from '@tabler/icons-react';
 import { Link, useLocation } from 'react-router';
 import { titleSectionPath } from '../../components/Title/titleSections';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
@@ -10,10 +11,10 @@ import { exclusionReasons } from './libraryEvaluation';
 
 export function GameVisibility({
   visibility,
-  collection = false,
+  collectionLibrary,
 }: {
   visibility: ReturnType<typeof useLibraryTitleVisibility>;
-  collection?: boolean;
+  collectionLibrary?: Pick<Library, 'id' | 'name'>;
 }) {
   const { pathname, search } = useLocation();
   if (visibility.isPending)
@@ -51,19 +52,24 @@ export function GameVisibility({
       'ExcludedDat',
     ].some((reason) => game.reason === reason) ||
     (game.isEligible && !game.isOwned);
-  const section = ratingIssue ? 'ratings' : releaseIssue || collection ? 'releases' : undefined;
+  const section = ratingIssue ? 'ratings' : releaseIssue ? 'releases' : undefined;
+  const readyToPublish = game.needsPublish && game.isEligible && game.isOwned && !game.isPublished;
+  const VisibilityIcon = game.isPublished ? IconEye : IconEyeOff;
+  const eligibleAndOwned = game.isEligible && game.isOwned;
+  const RuleIcon = eligibleAndOwned ? IconCircleCheck : IconCircleMinus;
+  const returnState = collectionLibrary
+    ? {
+        collectionReturnTo: returnTo,
+      }
+    : {
+        libraryReturnTo: returnTo,
+      };
   return (
     <Stack gap="xs">
-      <Text fw={650}>{game.titleName}</Text>
-      <SimpleGrid
-        cols={{
-          base: 1,
-          sm: 2,
-        }}
-        spacing="sm"
-      >
+      {!collectionLibrary && <Text fw={650}>{game.titleName}</Text>}
+      <div className={classes.comparison}>
         <Stack
-          className={classes.overviewStat}
+          className={classes.comparisonItem}
           gap={4}
         >
           <Text
@@ -76,18 +82,24 @@ export function GameVisibility({
             size="sm"
             fw={600}
           >
+            <VisibilityIcon
+              size={16}
+              aria-hidden
+              className={classes.comparisonIcon}
+              data-positive={game.isPublished || undefined}
+            />
             {!game.hasPublication
               ? 'Library not published'
               : game.isPublished
                 ? 'Visible to this audience'
                 : 'Hidden from this audience'}
           </Text>
-          {game.needsPublish && game.hasPublication && (
+          {!collectionLibrary && game.needsPublish && game.hasPublication && (
             <Text size="sm">Publish changes to update what this audience can see.</Text>
           )}
         </Stack>
         <Stack
-          className={classes.overviewStat}
+          className={classes.comparisonItem}
           gap={4}
         >
           <Text
@@ -100,13 +112,19 @@ export function GameVisibility({
             size="sm"
             fw={600}
           >
+            <RuleIcon
+              size={16}
+              aria-hidden
+              className={classes.comparisonIcon}
+              data-positive={eligibleAndOwned || undefined}
+            />
             {game.isEligible
               ? game.isOwned
                 ? 'Eligible and owned'
                 : 'Eligible without owned files'
               : 'Excluded'}
           </Text>
-          {collection && game.isEligible && !game.isOwned && (
+          {collectionLibrary && game.isEligible && !game.isOwned && (
             <Text size="sm">Only games with owned releases appear on a collection shelf.</Text>
           )}
           {game.reason && (
@@ -124,30 +142,53 @@ export function GameVisibility({
             </Text>
           )}
         </Stack>
-      </SimpleGrid>
-      {section && (
-        <Button
-          component={Link}
-          {...workspaceActionProps}
-          to={titleSectionPath(game.titleId, section)}
-          state={
-            collection
-              ? {
-                  collectionReturnTo: returnTo,
-                }
-              : {
-                  libraryReturnTo: returnTo,
-                }
-          }
-          variant="light"
-          size="compact-sm"
-          style={{
-            alignSelf: 'flex-start',
-          }}
-        >
-          {section === 'ratings' ? 'Open ratings' : 'Open releases'}
-        </Button>
+      </div>
+      {collectionLibrary && readyToPublish && (
+        <Text size="sm">Publishing {collectionLibrary.name} will include this game.</Text>
       )}
+      {collectionLibrary && game.needsPublish && game.isPublished && !game.isEligible && (
+        <Text
+          c="orange"
+          size="sm"
+        >
+          Publishing the saved rules will hide this game from {collectionLibrary.name}.
+        </Text>
+      )}
+      <Group gap="xs">
+        {collectionLibrary && readyToPublish && (
+          <Button
+            component={Link}
+            {...workspaceActionProps}
+            to={`/libraries/${collectionLibrary.id}?review=publication`}
+            state={returnState}
+          >
+            Review publication
+          </Button>
+        )}
+        {section && (
+          <Button
+            component={Link}
+            {...workspaceActionProps}
+            to={titleSectionPath(game.titleId, section)}
+            state={returnState}
+            variant="light"
+            size="sm"
+          >
+            {section === 'ratings' ? 'Open ratings' : 'Open releases'}
+          </Button>
+        )}
+        {collectionLibrary && (
+          <Button
+            component={Link}
+            to={`/libraries/${collectionLibrary.id}?tab=games`}
+            state={returnState}
+            variant={section || readyToPublish ? 'subtle' : 'light'}
+            {...workspaceActionProps}
+          >
+            Review library policy
+          </Button>
+        )}
+      </Group>
     </Stack>
   );
 }

@@ -41,9 +41,12 @@ featured settings.
 3. Compare **Published library** with **Current saved rules**. Saved changes
    take effect at publication. An eligible game without owned releases stays
    off the collection shelf, even if the library allows missing games.
-4. Follow **Open ratings** or **Open releases** to investigate. **Back to
-   collection preview** restores the audience and game. Use **Review library
-   policy** to edit the audience's game rules.
+4. If an owned game qualifies under the saved rules but is still hidden,
+   choose **Review publication**. Check the impact on the whole library before
+   confirming. You can close the review without publishing.
+5. For exclusions, follow **Open ratings** or **Open releases** when available,
+   or use **Review library policy** to check the audience's game rules.
+   **Back to collection preview** restores the audience and game.
 
 See [audience libraries](library-audience-workspace.md) for assignment and
 publication, or [Your first library](first-library.md) for the complete setup.

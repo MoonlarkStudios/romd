@@ -34,6 +34,10 @@ export function CollectionPreview({ collection }: { collection: CollectionDetail
         {audience && (
           <Select
             label="Library"
+            w={{
+              base: '100%',
+              sm: 250,
+            }}
             value={audience.libraryId}
             onChange={(id) => {
               if (!id) return;
@@ -123,7 +127,7 @@ export function CollectionPreview({ collection }: { collection: CollectionDetail
         </Alert>
       ) : (
         <>
-          {needsLibraryRefresh(library.data) && (
+          {needsLibraryRefresh(library.data) && !params.has('inspect') && (
             <Text
               size="sm"
               c="dimmed"
@@ -184,8 +188,8 @@ function AudienceGames({
           <Loader size="sm" />
         ) : items.length === 0 ? (
           <Text c="dimmed">
-            No owned games in this collection are visible to {library.name}. Investigate a game
-            below to see how the library rules apply.
+            No owned games in this collection are visible to {library.name}.
+            {!chosen && ' Investigate a game below to see how the library rules apply.'}
           </Text>
         ) : (
           <section
@@ -270,21 +274,10 @@ function AudienceGames({
             </Text>
           )}
           {chosen && (
-            <>
-              <GameVisibility
-                visibility={visibility}
-                collection
-              />
-              <Button
-                component={Link}
-                to={`/libraries/${library.id}?tab=games`}
-                variant="subtle"
-                w="fit-content"
-                {...workspaceActionProps}
-              >
-                Review library policy
-              </Button>
-            </>
+            <GameVisibility
+              visibility={visibility}
+              collectionLibrary={library}
+            />
           )}
         </Stack>
       </div>

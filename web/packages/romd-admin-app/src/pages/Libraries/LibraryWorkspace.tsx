@@ -26,9 +26,10 @@ import {
 } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useDiscardEpoch } from '../../components/Administration/DraftGuard';
 import { UnsavedChanges } from '../../components/Administration/UnsavedChanges';
+import { collectionPreviewReturnPath } from '../../components/Title/reviewHandoff';
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useAuth } from '../../contexts/AuthContext';
@@ -143,12 +144,15 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
   const remove = useDeleteLibrary();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
+  const collectionReturn = collectionPreviewReturnPath(state?.collectionReturnTo);
   const reviewing = params.get('review') === 'publication';
   const setReviewing = (open: boolean) => {
     const next = new URLSearchParams(params);
     if (open) next.set('review', 'publication');
     else next.delete('review');
     setParams(next, {
+      state,
       replace: true,
     });
   };
@@ -176,7 +180,9 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
   const go = (tab: string) => {
     const next = new URLSearchParams(params);
     next.set('tab', tab);
-    setParams(next);
+    setParams(next, {
+      state,
+    });
   };
   if (query.isPending)
     return (
@@ -230,17 +236,19 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
       <Group gap="md">
         <Button
           component={Link}
-          to={librariesPath}
+          to={collectionReturn ?? librariesPath}
           variant="subtle"
           color="gray"
           leftSection={<IconArrowLeft size={15} />}
           px={0}
         >
-          {inspect
-            ? 'Choose another library'
-            : directoryStatus || search
-              ? 'Back to libraries'
-              : 'All libraries'}
+          {collectionReturn
+            ? 'Back to collection preview'
+            : inspect
+              ? 'Choose another library'
+              : directoryStatus || search
+                ? 'Back to libraries'
+                : 'All libraries'}
         </Button>
         {origin && (
           <Button
