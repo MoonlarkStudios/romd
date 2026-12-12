@@ -96,6 +96,113 @@ describe('ProvenanceLedger', () => {
     vi.resetAllMocks();
   });
 
+  it('toggles a total while keeping the search and returning to the first page', async () => {
+    const user = userEvent.setup();
+    render(
+      <ProvenanceLedger
+        jobId="job-1"
+        addressable
+        totals={{
+          romsIngested: 2,
+          romsRejected: 1,
+          romsDeduplicated: 0,
+        }}
+      />,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/jobs/job-1?fileQuery=bin&fileCursor=next#import-results',
+          ],
+        },
+      },
+    );
+    const rejected = await screen.findByRole('button', {
+      name: '1 not stored',
+    });
+    expect(
+      screen.queryByRole('button', {
+        name: /already stored/i,
+      }),
+    ).not.toBeInTheDocument();
+    await user.click(rejected);
+    await waitFor(() =>
+      expect(mockGetJobItems).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          query: expect.objectContaining({
+            outcome: 'rejected',
+            cursor: undefined,
+            query: 'bin',
+          }),
+        }),
+      ),
+    );
+    expect(rejected).toHaveAttribute('aria-pressed', 'true');
+    await user.click(rejected);
+    await waitFor(() =>
+      expect(mockGetJobItems).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          query: expect.objectContaining({
+            outcome: undefined,
+            cursor: undefined,
+            query: 'bin',
+          }),
+        }),
+      ),
+    );
+    expect(rejected).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('carries the selected total from a batch to the full receipt', async () => {
+    const user = userEvent.setup();
+    render(
+      <ProvenanceLedger
+        jobId="job-1"
+        historyUrl="/roms/import"
+        totals={{
+          romsRejected: 1,
+          trackedOnly: true,
+        }}
+      />,
+    );
+    await user.click(
+      await screen.findByRole('button', {
+        name: '1 skipped',
+      }),
+    );
+    expect(
+      screen.getByRole('link', {
+        name: 'Full receipt',
+      }),
+    ).toHaveAttribute('href', '/jobs/job-1?fileOutcome=rejected#import-results');
+  });
+
+  it('keeps totals and guidance without offering filters when no outcomes were recorded', async () => {
+    mockGetJobItems.mockResolvedValue({
+      data: {
+        items: [],
+        hasNextPage: false,
+      },
+    });
+    render(
+      <ProvenanceLedger
+        jobId="job-1"
+        totals={{
+          romsRejected: 1,
+          trackedOnly: true,
+        }}
+      />,
+    );
+    expect(await screen.findByText('No file outcomes were recorded.')).toBeVisible();
+    expect(screen.getByText('1 skipped')).toBeVisible();
+    expect(screen.getByText(/Check which titles are tracked/)).toBeVisible();
+    expect(
+      screen.queryByRole('button', {
+        name: '1 skipped',
+      }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Search imported files')).not.toBeInTheDocument();
+  });
+
   it('labels a cached deduplication as an unchanged source', async () => {
     mockGetJobItems.mockResolvedValue({
       data: {
@@ -445,13 +552,26 @@ describe('ProvenanceLedger', () => {
     'csv',
     'json',
   ] as const)('downloads complete %s item exports from the canonical job artifact route', async (format) => {
-    render(<ProvenanceLedger jobId="job-1" />);
-    await screen.findByText('nhl94.bin');
+    render(
+      <ProvenanceLedger
+        jobId="job-1"
+        addressable
+      />,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/jobs/job-1?fileOutcome=rejected',
+          ],
+        },
+      },
+    );
+    await screen.findByText('mystery.bin');
     await userEvent.click(
       screen.getByRole('button', {
         name: 'Export details',
       }),
     );
+    expect(screen.getByText('All files in this import')).toBeVisible();
     await userEvent.click(
       screen.getByRole('menuitem', {
         name: `Download ${format.toUpperCase()}`,

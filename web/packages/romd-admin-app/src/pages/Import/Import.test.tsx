@@ -1179,7 +1179,7 @@ describe('ImportPage', () => {
       }),
     ).toBeVisible();
     expect(
-      screen.getByText('Loaded imports · 1 completed · 1 failed · 1 file not stored'),
+      screen.getByText('2 imports · 1 completed · 1 failed · 1 file not stored'),
     ).toBeVisible();
     expect(
       screen.getByRole('link', {

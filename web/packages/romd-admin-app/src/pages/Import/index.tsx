@@ -38,6 +38,14 @@ export function ImportPage() {
     counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
     notStored += rejected;
   }
+  const batchLabel =
+    session.batchError === 'restore'
+      ? 'Last checked'
+      : session.hasMoreJobs ||
+          session.batchError ||
+          session.activeJobIds.some((id) => !outcomes.has(id))
+        ? 'Loaded imports'
+        : `${outcomes.size.toLocaleString()} ${outcomes.size === 1 ? 'import' : 'imports'}`;
   const batchSummary = Array.from(
     counts,
     ([outcome, count]) => `${count.toLocaleString()} ${jobOutcomes[outcome].label.toLowerCase()}`,
@@ -107,14 +115,16 @@ export function ImportPage() {
                 size="sm"
                 fw={500}
                 role="status"
+                style={{
+                  textWrap: 'pretty',
+                }}
                 c={
                   counts.has('failed') || counts.has('partial') || notStored > 0
                     ? 'orange'
                     : undefined
                 }
               >
-                {session.batchError === 'restore' ? 'Last checked' : 'Loaded imports'} ·{' '}
-                {batchSummary.join(' · ')}
+                {batchLabel} · {batchSummary.join(' · ')}
               </Text>
             )}
             <Button
