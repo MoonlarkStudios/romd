@@ -357,13 +357,14 @@ body.romd-consumer {
   }
   .romd-spotlight-carousel .romd-home-spotlight-art {
     inset: 0 0 auto;
-    height: clamp(156px, 54cqw, 268px);
+    /* Keep the subject near either edge of a wide banner in the phone crop. */
+    height: clamp(120px, 39cqw, 268px);
   }
   .romd-spotlight-carousel .romd-home-spotlight-art::after {
-    background: linear-gradient(0deg, var(--romd-bg), transparent 58%);
+    background: linear-gradient(0deg, var(--romd-bg), transparent 42%);
   }
   .romd-spotlight-carousel [data-has-art] .romd-home-spotlight-content {
-    padding-top: clamp(116px, 39cqw, 196px);
+    padding-top: clamp(98px, 33cqw, 224px);
   }
   .romd-spotlight-carousel .romd-home-spotlight-content {
     --romd-logo-position: left center;
@@ -384,7 +385,6 @@ body.romd-consumer {
   .romd-spotlight-carousel .romd-platform-mark img { width: auto; max-width: 110px; height: 36px; }
   .romd-spotlight-carousel .mantine-Button-root { padding-inline: var(--mantine-spacing-sm); }
   .romd-spotlight-carousel .romd-home-spotlight-info > .mantine-Group-root { margin-top: 0; }
-  .romd-feature-intro { -webkit-line-clamp: 2; }
 }
 /* Position the returning slide for the view transition capture before Embla sets its inline transform. */
 .romd-spotlight-slides {

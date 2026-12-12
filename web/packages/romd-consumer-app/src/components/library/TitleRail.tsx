@@ -142,7 +142,7 @@ export function TitleRail({
         <Text
           className="romd-body"
           c="dimmed"
-          lineClamp={2}
+          lineClamp={3}
         >
           {subtitle}
         </Text>
