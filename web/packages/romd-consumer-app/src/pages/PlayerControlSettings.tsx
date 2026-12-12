@@ -128,6 +128,15 @@ function Settings({ account }: { account: string }) {
   const pane = useRef<HTMLElement>(null);
   const editor = useBindingEditor('any');
   const bindings = accountBindings(target.system.key, selection);
+  const shortcuts = editor.testing
+    ? readControls(controlProfile(account, shortcutTarget.key))
+    : null;
+  const testShortcuts = shortcuts
+    ? accountBindings(shortcutTarget.key, {
+        ...shortcuts,
+        layout: shortcuts.layout ?? selection.legacyShortcuts ?? null,
+      })
+    : undefined;
   const focusList = () =>
     list.current?.querySelector<HTMLButtonElement>('[aria-current="true"]')?.focus();
   const focusPane = () =>
@@ -361,7 +370,7 @@ function Settings({ account }: { account: string }) {
             <PlayerControls
               key={target.profile.game?.id ?? target.system.key}
               standalone
-              bindings={editorBindings(target.system.key, bindings)}
+              bindings={editorBindings(target.system.key, bindings, selection.issue, testShortcuts)}
               editor={editor}
               player={player}
               onPlayer={setPlayer}

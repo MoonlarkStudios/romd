@@ -1,5 +1,5 @@
 import type { BindingChange, PadBinding, PlayerBindingsMessage } from '@romd/player-protocol';
-import { emulatorGroups, groupBindings } from './emulatorjs/actions';
+import { emulatorGroups, groupBindings, shortcutKey } from './emulatorjs/actions';
 
 /** Both screens render this view of the inputs. The numeric layout stays
  * with the caller so filtering or reordering rows never changes saved data. */
@@ -7,6 +7,7 @@ export function editorBindings(
   system: string,
   bindings: PlayerBindingsMessage,
   issue = bindings.issue,
+  testShortcuts?: PlayerBindingsMessage,
 ) {
   const targets = new Map<number, string>();
   for (const { actions } of emulatorGroups(system)) {
@@ -27,12 +28,20 @@ export function editorBindings(
       keyCodes:
         bindings.layout &&
         new Map(
-          bindings.layout[player].map(({ id, code }) => [
+          [
+            ...bindings.layout[player],
+            ...(testShortcuts?.layout?.[player] ?? []),
+          ].map(({ id, code }) => [
             id,
             code,
           ]),
         ),
       groups: groupBindings(system, rows),
+      // A shortcut can share an input with a game button. Show both in
+      // the tester while keeping shortcut editing out of system controls.
+      shortcutRows: groupBindings(shortcutKey, testShortcuts?.players[player].rows ?? rows).flatMap(
+        (group) => group.rows,
+      ),
     })),
   };
 }

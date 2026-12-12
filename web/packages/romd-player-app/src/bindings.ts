@@ -1,5 +1,4 @@
 import {
-  axisStrength,
   type BindingChange,
   type BindingLayout,
   type InitialLayout,
@@ -7,6 +6,7 @@ import {
   type PlayerBindingsMessage,
   parsePlayerToParentMessage,
 } from '@romd/player-protocol';
+import { axisIndex, axisName, createMappedInputs } from './mappedInputs';
 import { PINNED_SHUTDOWN_EMULATORJS_VERSION } from './shutdown';
 
 type Controls = Record<
@@ -25,6 +25,9 @@ interface BindingRuntime {
   gameManager?: {
     simulateInput(player: number, id: number, value: number): void;
   };
+  rewindEnabled?: boolean;
+  isPopupOpen?(): boolean;
+  getSettingValue?(key: string): unknown;
   controls: Controls;
   defaultControllers: Controls;
   keyMap: Record<number, string>;
@@ -65,13 +68,6 @@ function supportsBindings(value: unknown): value is BindingRuntime {
   );
 }
 
-const axes = [
-  'LEFT_STICK_X',
-  'LEFT_STICK_Y',
-  'RIGHT_STICK_X',
-  'RIGHT_STICK_Y',
-];
-
 function readPad(
   labels: Record<number, string>,
   value: string | number | undefined,
@@ -94,7 +90,7 @@ function readPad(
       index: Number(value.slice(8)),
     };
   const [axis, sign] = value.split(':');
-  const index = /^EXTRA_STICK_\d+$/.test(axis) ? Number(axis.slice(12)) : axes.indexOf(axis);
+  const index = axisIndex(axis);
   if (index < 0 || (sign !== '+1' && sign !== '-1')) return null;
   return {
     kind: 'axis',
@@ -142,7 +138,7 @@ export function createSessionBindings(
   const padLabel = (input: PadBinding) =>
     input.kind === 'button'
       ? gamepad.getButtonLabel(input.index)
-      : gamepad.getAxisLabel(axes[input.index] ?? `EXTRA_STICK_${input.index}`, input.direction);
+      : gamepad.getAxisLabel(axisName(input.index), input.direction);
 
   // Normalize only the actions exposed by this core. Never transfer emulator
   // settings, cheats, physical device assignments or game state with a layout.
@@ -195,31 +191,20 @@ export function createSessionBindings(
     }
     if (!imported && (!initial.importLegacy || initial.layout)) applyLayout(initial.layout);
   }
-  // The native axis handler sends both halves of a stick for either
-  // binding, ignoring its saved sign. Resolve the same half-axes as the
-  // tester, after the shell has handled pause and controller shortcuts.
-  const held = actions.map(() => new Map<number, number>());
-  const axisInput = (slot: number, axis: string, value: number) => {
+  const mappedInputs = () => {
     const manager = runtime.gameManager;
-    if (!initial || typeof manager?.simulateInput !== 'function') return false;
-    const deviceId = device(slot);
-    if (deviceId === 'notconnected') return false;
-    const player = selects.findIndex((select) => select.value === deviceId);
-    if (player < 0) return false;
-    const positive = gamepad.getAxisLabel(axis, 1);
-    const negative = gamepad.getAxisLabel(axis, -1);
-    const previous = held[player];
-    for (const { id } of actions[player]) {
-      const binding = runtime.controls[player][id]?.value2;
-      if (binding !== positive && binding !== negative) continue;
-      const strength = axisStrength(id, binding === positive ? 1 : -1, value);
-      const output = Math.round(strength * (id >= 16 && id < 24 ? 32767 : 1));
-      if ((previous.get(id) ?? 0) === output) continue;
-      previous.set(id, output);
-      manager.simulateInput(player, id, output);
-    }
-    return true;
+    if (!initial || typeof manager?.simulateInput !== 'function') return;
+    return createMappedInputs(
+      snapshot(),
+      (slot) => {
+        const deviceId = device(slot);
+        if (deviceId === 'notconnected') return -1;
+        return selects.findIndex((select) => select.value === deviceId);
+      },
+      (player, id, value) => manager.simulateInput(player, id, value),
+    );
   };
+  let inputs = mappedInputs();
   let issue: PlayerBindingsMessage['issue'];
   const report = () => {
     const pads = gamepad.gamepads.map((pad) => pad.index);
@@ -237,15 +222,19 @@ export function createSessionBindings(
       touch: touch?.checked ?? null,
       players: actions.map((rows, player) => ({
         slot: pads.find((slot) => device(slot) === selects[player].value) ?? null,
-        rows: rows.map(({ id, name }) => {
-          const binding = runtime.controls[player][id];
-          return {
-            id,
-            name,
-            key: runtime.keyMap[Number(binding?.value)] ?? '',
-            pad: readPad(gamepad.buttonLabels, binding?.value2),
-          };
-        }),
+        // 4.2.3 lists native rewind even when the core ignores it. Keep
+        // saved layouts intact, but only offer it when enabled at startup.
+        rows: rows
+          .filter(({ id }) => id !== 28 || runtime.rewindEnabled === true)
+          .map(({ id, name }) => {
+            const binding = runtime.controls[player][id];
+            return {
+              id,
+              name,
+              key: runtime.keyMap[Number(binding?.value)] ?? '',
+              pad: readPad(gamepad.buttonLabels, binding?.value2),
+            };
+          }),
       })),
     });
     if (message?.type !== 'bindings') return false;
@@ -264,11 +253,20 @@ export function createSessionBindings(
     childList: true,
   });
   return {
-    dispose: () => observer.disconnect(),
-    axisInput,
+    dispose() {
+      observer.disconnect();
+      inputs?.releaseAll();
+    },
+    inputs(source: 'key' | 'pad') {
+      if (runtime.isPopupOpen?.()) return;
+      if (source === 'key' && runtime.getSettingValue?.('keyboardInput') === 'enabled') return;
+      return inputs;
+    },
     setLayout(layout: BindingLayout | null) {
       if (!initial) return;
+      inputs?.releaseAll();
       applyLayout(layout);
+      inputs = mappedInputs();
       report();
     },
     change(change: BindingChange) {

@@ -15,8 +15,11 @@ export function testMappings(
   pad: Gamepad | undefined,
   pressed: ReadonlySet<number>,
 ) {
-  const { groups, keyCodes } = bindings.players[player];
-  const rows = groups.flatMap((group) => group.rows);
+  const { groups, keyCodes, shortcutRows } = bindings.players[player];
+  const rows = [
+    ...groups.flatMap((group) => group.rows),
+    ...shortcutRows,
+  ];
   const signals: Signal[] = [];
   const active = new Map<
     string,

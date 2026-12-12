@@ -177,6 +177,29 @@ describe('pinned session bindings', () => {
     });
     adapter?.dispose();
   });
+  it.each([
+    true,
+    false,
+  ])('reports native rewind only when enabled (%s) and retains its binding', (rewindEnabled) => {
+    const runtime = {
+      ...fixture(),
+      rewindEnabled,
+    };
+    runtime.controlMenu.insertAdjacentHTML(
+      'beforeend',
+      '<div class="ejs_control_bar" data-index="0" data-id="28" data-label="Rewind"></div>',
+    );
+    const post = vi.fn<(message: PlayerBindingsMessage) => void>();
+    const adapter = createSessionBindings(runtime, '4.2.3', post, {
+      layout: null,
+      importLegacy: false,
+    });
+    const report = post.mock.lastCall?.[0];
+    expect(report?.players[0].rows.some(({ id }) => id === 28)).toBe(rewindEnabled);
+    expect(report?.layout?.[0].some(({ id }) => id === 28)).toBe(true);
+    adapter?.dispose();
+  });
+
   it('leaves the native panel in charge for incompatible versions and incomplete core rows', () => {
     const runtime = fixture();
     const post = vi.fn();
@@ -243,9 +266,9 @@ describe('portable control layouts', () => {
       layout: actions,
       importLegacy: false,
     });
-    const input = (value: number) => adapter?.axisInput(2, 'LEFT_STICK_Y', value);
+    const input = (value: number) => adapter?.inputs('pad')?.pad(2, 'axis', 1, value);
     const send = runtime.gameManager.simulateInput;
-    expect(adapter?.axisInput(1, 'LEFT_STICK_Y', 1)).toBe(false);
+    expect(adapter?.inputs('pad')?.pad(1, 'axis', 1, 1)).toBe(false);
     input(0.005);
     expect(send).not.toHaveBeenCalled();
     input(0.25);

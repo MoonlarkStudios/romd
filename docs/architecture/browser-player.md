@@ -385,6 +385,13 @@ browser. The fixed Select combinations are a reference and stay unchanged.
 Clearing or resetting system or game controls leaves shortcuts alone, and
 vice versa.
 
+The editable quick-save, quick-load and slot actions (24–26) use the
+emulator's temporary files for this session. Use **Saves** or the built-in
+Select and shoulder shortcuts for ROMD's persistent browser slots. Native
+rewind (28) only appears in a running game if EmulatorJS enabled it at
+startup. Its binding is preserved even when hidden. ROMD's timeline and
+Select and left trigger shortcut work independently of that setting.
+
 The shared layout uses the same storage prefix and account digest with
 `$shortcuts` in place of the system key. Older profiles can contain custom
 shortcuts. Those keep working in their original scope until the first
@@ -407,7 +414,7 @@ keeps the translation separate from the components and the stored layout.
   `account.ts` when editing controls outside a session.
 - `editor.ts` prepares the groups for both screens. In play, only rows the
   runtime actually reports can appear. Unrecognized rows remain accessible
-  under **Other controls**. Only **Player shortcuts** shows emulator hotkeys.
+  under **Other controls**. Only **Player shortcuts** edits emulator hotkeys.
 - `profiles.ts` saves numeric IDs and inputs. Changing a label, reordering
   groups or editing one button preserves unrelated mappings, including
   older entries that are no longer shown.
@@ -428,10 +435,11 @@ with the keyboard alone. In play it follows that player's assigned pad.
 In account settings it follows the active pad. The game stays paused and
 menu navigation stops so Enter, Tab, arrows, Start and Back can be tested.
 
-The tester shows what each input activates or marks it unmapped. If a key
-and a button activate the same target, it stays lit until both are released.
-For a stick direction it uses the strongest active input. A key supplies
-full travel. Held keys clear on focus loss. The tester saves nothing.
+The tester shows what each input activates or marks it unmapped. It also
+lists any emulator shortcut sharing the same input without executing it.
+If a key and a button activate the same target, it stays lit until both are
+released. For a stick direction it uses the strongest active input. A key
+supplies full travel. Held keys clear on focus loss. The tester saves nothing.
 Choose **Done**, press Escape or hold Select and Start together for one
 second on a standard pad to exit.
 
@@ -443,8 +451,11 @@ deflection. Digital controls, including C buttons, engage above 50%.
 The pinned native axis listener drives both halves of a stick regardless
 of the sign chosen when mapping. For negotiated layouts the shell routes
 playback through the bindings adapter after checking menu and shortcut
-state. The adapter sends the mapped values to `gameManager.simulateInput`
-and releases held directions when the shell hands input to the menu.
+state. `mappedInputs.ts` combines each action's key and pad values before
+calling `gameManager.simulateInput`. Releasing a key restores any remaining
+stick travel or button press. The shell releases keys on blur and all inputs
+when opening the menu. Native direct keyboard mode and the native mapping
+popup keep their own input handlers.
 
 EmulatorJS 4.2.3 reports generic RetroPad names for `segaMD`. The
 [Genesis Plus GX input mapping](https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c#L451-L486)
@@ -644,9 +655,10 @@ outbound requests from the player origin.
   core-specific `.ejs_control_bar` rows, `.ejs_gamepad_dropdown` assignments and
   optional `#ejs_vp` switch. EmulatorJS 4.2.3 owns `controls`, `defaultControllers`,
   `keyMap`, gamepad labels, `setupKeys`, `checkGamepadInputs` and `saveSettings`.
-  Requalify those interfaces and `gameManager.simulateInput` when changing
-  the pin. Check partial travel, axis inversion, releases and a saved remap
-  after reopening a game.
+  Requalify those interfaces, `rewindEnabled`, `isPopupOpen`, the
+  `keyboardInput` setting and `gameManager.simulateInput` when changing the
+  pin. Check overlapping inputs, partial travel, axis inversion, releases
+  and a saved remap after reopening a game.
 - **Pinned saves adapter**: save states, thumbnails and game-save import
   depend on the 4.2.3 `gameManager` (`getState`, `loadState`, `screenshot`,
   `getSaveFile`, `getSaveFilePath`, `loadSaveFiles`, `restart` and `FS`). A

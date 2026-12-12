@@ -44,12 +44,15 @@ export function accountBindings(
     layout,
     players: layout.map((rows) => ({
       slot: null,
-      rows: rows.map(({ id, pad, code }, index) => ({
-        id,
-        pad,
-        name: actions[index].name,
-        key: controlKeyLabel(code),
-      })),
+      // Native rewind requires a running core with rewind enabled.
+      rows: rows
+        .map(({ id, pad, code }, index) => ({
+          id,
+          pad,
+          name: actions[index].name,
+          key: controlKeyLabel(code),
+        }))
+        .filter(({ id }) => id !== 28),
     })),
   };
 }

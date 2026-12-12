@@ -205,6 +205,42 @@ it('edits shortcuts for all systems from their own screen without writing a cons
   fireEvent.click(button('Nintendo 64'));
   fireEvent.click(button('Player shortcuts'));
   expect(button(/^Quick save state — Y/)).toBeVisible();
+  expect(
+    screen.queryByRole('button', {
+      name: /^Rewind /,
+    }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText(/Emulator quick saves last/)).toBeVisible();
+  fireEvent.click(button('NES'));
+  fireEvent.click(button('Test controller'));
+  const done = button('Done');
+  fireEvent.keyDown(done, {
+    key: 'y',
+    keyCode: 89,
+  });
+  expect(screen.getByText('Quick save state')).toBeVisible();
+  fireEvent.keyUp(done, {
+    key: 'y',
+    keyCode: 89,
+  });
+  fireEvent.click(done);
+  fireEvent.click(button(/^A Bottom Z/));
+  fireEvent.keyDown(button('Cancel'), {
+    key: 'y',
+    keyCode: 89,
+  });
+  fireEvent.click(button('Save for NES'));
+  fireEvent.click(button('Test controller'));
+  fireEvent.keyDown(button('Done'), {
+    key: 'y',
+    keyCode: 89,
+  });
+  expect(screen.getByText('A + Quick save state')).toBeVisible();
+  expect(
+    screen.getByRole('img', {
+      name: 'NES controller, A highlighted',
+    }),
+  ).toBeVisible();
 });
 
 it('explains blocked gamepad access and still lets the player leave the tester', async () => {

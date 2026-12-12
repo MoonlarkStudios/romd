@@ -285,6 +285,12 @@ export function PlayerControls({
           className={classes.savesList}
           key={player}
         >
+          {scope?.shortcuts && (
+            <p className={classes.settingNote}>
+              Emulator quick saves last until you close the game. Use Saves in the pause menu to
+              keep a state.
+            </p>
+          )}
           {groups.map((group) => (
             <div
               className={classes.bindingGroup}

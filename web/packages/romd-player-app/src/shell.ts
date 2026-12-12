@@ -4,6 +4,7 @@ import {
   PLAYER_PAD_SHORTCUTS,
   type PlayerShellMode,
 } from '@romd/player-protocol';
+import { axisIndex, type MappedInputs } from './mappedInputs';
 import { PINNED_SHUTDOWN_EMULATORJS_VERSION } from './shutdown';
 
 /** Hold time for the shortcut hint. Button chords dispatch on press. */
@@ -26,7 +27,7 @@ interface PadEvent {
   label?: string | null;
   type?: string;
 }
-type AxisInput = (slot: number, axis: string, value: number) => boolean;
+type GetInputs = (source: 'key' | 'pad') => MappedInputs | undefined;
 type PadListener = (event: PadEvent) => void;
 interface ShellRuntime {
   gamepad: {
@@ -74,7 +75,7 @@ export function installSessionShell(
   post: (event: ShellEvent) => void,
   quickSaves: () => boolean = () => false,
   transport?: TransportShortcuts,
-  axisInput?: AxisInput,
+  getInputs?: GetInputs,
 ): SessionShell | null {
   const view = document.defaultView;
   if (version !== PINNED_SHUTDOWN_EMULATORJS_VERSION || !isShellRuntime(runtime) || !view) {
@@ -95,11 +96,22 @@ export function installSessionShell(
     quickSaves,
     post,
     transport,
-    axisInput,
+    getInputs,
   );
 
-  const handleEscape = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape') return;
+  const releaseKeys = () => getInputs?.('key')?.releaseKeys();
+  const handleKey = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') {
+      if (mode === 'panel' || event.isComposing) return;
+      const inputs = getInputs?.('key');
+      if (!inputs) return;
+      // Let the native handler keep unbound keys and direct keyboard mode.
+      if (mode === 'play' && !event.repeat && !inputs.key(event.keyCode, event.type === 'keydown'))
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     // Once native key capture is open, keys belong to the mapping engine.
     if (mode === 'panel' && document.querySelector(KEY_CAPTURE_SELECTOR)) return;
     event.preventDefault();
@@ -121,8 +133,9 @@ export function installSessionShell(
 
   const disconnected = (event: GamepadEvent) => pads.releaseSpeed(event.gamepad.index);
   view.addEventListener('gamepaddisconnected', disconnected);
-  view.addEventListener('keydown', handleEscape, true);
-  view.addEventListener('keyup', handleEscape, true);
+  view.addEventListener('keydown', handleKey, true);
+  view.addEventListener('keyup', handleKey, true);
+  view.addEventListener('blur', releaseKeys);
   view.addEventListener('contextmenu', cancelContextMenu, true);
   view.addEventListener('pointermove', reportActivity, true);
   view.addEventListener('pointerdown', reportActivity, true);
@@ -131,13 +144,17 @@ export function installSessionShell(
   return {
     setMode(next, cursorHidden) {
       mode = next;
-      if (next !== 'play') pads.releaseAll();
+      if (next !== 'play') {
+        pads.releaseAll();
+        releaseKeys();
+      }
       document.documentElement.classList.toggle(CURSOR_HIDDEN_CLASS, cursorHidden);
     },
     dispose() {
       view.removeEventListener('gamepaddisconnected', disconnected);
-      view.removeEventListener('keydown', handleEscape, true);
-      view.removeEventListener('keyup', handleEscape, true);
+      view.removeEventListener('keydown', handleKey, true);
+      view.removeEventListener('keyup', handleKey, true);
+      view.removeEventListener('blur', releaseKeys);
       view.removeEventListener('contextmenu', cancelContextMenu, true);
       view.removeEventListener('pointermove', reportActivity, true);
       view.removeEventListener('pointerdown', reportActivity, true);
@@ -160,7 +177,7 @@ function wrapGamepad(
   quickSaves: () => boolean,
   post: (event: ShellEvent) => void,
   transport?: TransportShortcuts,
-  axisInput?: AxisInput,
+  getInputs?: GetInputs,
 ): {
   releaseSpeed(pad: number): void;
   releaseAll(): void;
@@ -168,7 +185,11 @@ function wrapGamepad(
 } {
   const { buttondown: down, buttonup: up, axischanged: nativeAxis, disconnected } = listeners;
   const axis = (event: PadEvent) => {
-    if (event.axis && axisInput?.(event.gamepadIndex, event.axis, event.value ?? 0)) return;
+    if (
+      event.axis &&
+      getInputs?.('pad')?.pad(event.gamepadIndex, 'axis', axisIndex(event.axis), event.value ?? 0)
+    )
+      return;
     nativeAxis(event);
   };
   const usedShortcut = new Set<number>();
@@ -202,6 +223,11 @@ function wrapGamepad(
 
   const deliverDown = (event: PadEvent) => {
     delivered.set(key(event.gamepadIndex, event.index ?? ''), event);
+    if (
+      event.index !== undefined &&
+      getInputs?.('pad')?.pad(event.gamepadIndex, 'button', event.index, 1)
+    )
+      return;
     down(event);
   };
   const deliverUp = (pad: number, index: number) => {
@@ -209,6 +235,7 @@ function wrapGamepad(
     const pressed = delivered.get(id);
     if (!pressed) return;
     delivered.delete(id);
+    if (getInputs?.('pad')?.pad(pad, 'button', index, 0)) return;
     // 4.2.3 reads `type` from the event, so a release built from a press must say so.
     up({
       ...pressed,

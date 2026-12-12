@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMappedInputs } from './mappedInputs';
 import {
   ACTIVITY_INTERVAL_MS,
   installSessionShell,
@@ -18,7 +19,7 @@ function fixture(
   version = '4.2.3',
   quickSaves = true,
   transport?: Parameters<typeof installSessionShell>[6],
-  axisInput?: Parameters<typeof installSessionShell>[7],
+  getInputs?: Parameters<typeof installSessionShell>[7],
 ) {
   const game = vi.fn();
   const forward = (type: string) => (event: Record<string, unknown>) =>
@@ -47,7 +48,7 @@ function fixture(
     post,
     () => quickSaves,
     transport,
-    axisInput,
+    getInputs,
   );
   const press = (index: number, pad = 0) => {
     sampled[pad] ??= [];
@@ -188,27 +189,99 @@ describe('installSessionShell', () => {
 
   it('releases mapped axes on pause and disconnect and keeps test inputs out of play', () => {
     const mapped = vi.fn(() => true);
-    const { shell, tilt, runtime, game } = fixture('4.2.3', true, undefined, mapped);
+    const { shell, tilt, runtime, game } = fixture('4.2.3', true, undefined, () => ({
+      pad: mapped,
+      key: vi.fn(),
+      releaseKeys: vi.fn(),
+      releaseAll: vi.fn(),
+    }));
     active = shell;
     tilt(0.32);
-    expect(mapped).toHaveBeenCalledExactlyOnceWith(0, 'LEFT_STICK_X', 0.32);
+    expect(mapped).toHaveBeenCalledExactlyOnceWith(0, 'axis', 0, 0.32);
     shell?.setMode('menu', false);
-    expect(mapped).toHaveBeenLastCalledWith(0, 'LEFT_STICK_X', 0);
+    expect(mapped).toHaveBeenLastCalledWith(0, 'axis', 0, 0);
     mapped.mockClear();
     tilt(-0.8);
     tilt(0);
     expect(mapped).not.toHaveBeenCalled();
     shell?.setMode('play', false);
     tilt(-0.15);
-    expect(mapped).toHaveBeenCalledExactlyOnceWith(0, 'LEFT_STICK_X', -0.15);
+    expect(mapped).toHaveBeenCalledExactlyOnceWith(0, 'axis', 0, -0.15);
     runtime.gamepad.listeners.disconnected({
       gamepadIndex: 0,
     });
-    expect(mapped).toHaveBeenLastCalledWith(0, 'LEFT_STICK_X', 0);
+    expect(mapped).toHaveBeenLastCalledWith(0, 'axis', 0, 0);
     expect(game).not.toHaveBeenCalled();
     shell?.setMode('panel', false);
     tilt(0.9);
     expect(game).toHaveBeenCalledExactlyOnceWith('axis', 'LEFT_STICK_X', 0.9, 'axischanged');
+  });
+
+  it('merges keyboard, button and stick strength, releasing held keys on blur and pause', () => {
+    const send = vi.fn();
+    const inputs = createMappedInputs(
+      [
+        [
+          {
+            id: 8,
+            code: 90,
+            pad: {
+              kind: 'button',
+              index: 0,
+            },
+          },
+          {
+            id: 16,
+            code: 72,
+            pad: {
+              kind: 'axis',
+              index: 0,
+              direction: 1,
+            },
+          },
+        ],
+      ],
+      () => 0,
+      send,
+    );
+    const { shell, press, release, tilt, game } = fixture('4.2.3', true, undefined, () => inputs);
+    active = shell;
+    const z = {
+      key: 'z',
+      keyCode: 90,
+    };
+    const h = {
+      key: 'h',
+      keyCode: 72,
+    };
+    expect(key('keydown', z).defaultPrevented).toBe(true);
+    press(0);
+    key('keyup', z);
+    expect(send).toHaveBeenCalledExactlyOnceWith(0, 8, 1);
+    release(0);
+    expect(send).toHaveBeenLastCalledWith(0, 8, 0);
+    press(0);
+    key('keydown', z);
+    release(0);
+    expect(send).toHaveBeenLastCalledWith(0, 8, 1);
+    window.dispatchEvent(new Event('blur'));
+    expect(send).toHaveBeenLastCalledWith(0, 8, 0);
+    tilt(0.25);
+    key('keydown', h);
+    expect(send).toHaveBeenLastCalledWith(0, 16, 32767);
+    tilt(0.4);
+    key('keyup', h);
+    expect(send).toHaveBeenLastCalledWith(0, 16, 13107);
+    key('keydown', h);
+    shell?.setMode('menu', false);
+    expect(send).toHaveBeenLastCalledWith(0, 16, 0);
+    send.mockClear();
+    key('keydown', z);
+    key('keyup', h);
+    shell?.setMode('play', false);
+    key('keyup', z);
+    expect(send).not.toHaveBeenCalled();
+    expect(game).not.toHaveBeenCalled();
   });
 
   it('leaves unsupported versions and runtime shapes untouched', () => {

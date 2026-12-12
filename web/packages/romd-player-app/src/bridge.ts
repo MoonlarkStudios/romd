@@ -625,7 +625,7 @@ export class PlayerBridge {
               fastForward: () => this.transport?.canSpeed === true,
               setSpeed: (held) => this.transport?.setSpeed(held, 'pad'),
             },
-            (slot, axis, value) => this.bindings?.axisInput(slot, axis, value) ?? false,
+            (source) => this.bindings?.inputs(source),
           )
         : null;
       this.postEvent(this.shell ? 'shell-ready' : 'shell-unavailable');
