@@ -41,6 +41,7 @@ import {
   useSearchParams,
 } from 'react-router';
 import { ArtworkImage } from '../components/library/ArtworkImage';
+import { FaceButtonGlyph, ShoulderGlyph } from '../components/player/PadGlyphs';
 import { PlayerCase } from '../components/player/PlayerCase';
 import {
   PlayerMenu,
@@ -63,6 +64,7 @@ import { StatusState } from '../components/status/StatusState';
 import { useAuth } from '../contexts/AuthContext';
 import { type ControlChange, editorBindings } from '../controls/editor';
 import { shortcutKey } from '../controls/emulatorjs/actions';
+import { readGamepads } from '../controls/gamepads';
 import {
   acceptLegacy,
   type ControlProfile,
@@ -1005,6 +1007,57 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       });
   };
 
+  const isPlaying = playerStatus.status === 'playing';
+  const isReady = playerStatus.status === 'awaiting-start';
+  const isRecovering = playerStatus.status === 'recovering-saves';
+  const launchActive = !isLeaving && !isPlaying;
+  const recoverButton = useRef<HTMLButtonElement>(null);
+  const [recoverFocused, setRecoverFocused] = useState(false);
+  const [padConnected, setPadConnected] = useState(false);
+  const showLaunchPad = launchActive && padConnected;
+  useEffect(() => {
+    if (!launchActive) return;
+    const update = () =>
+      setPadConnected(readGamepads()?.some((pad) => pad.mapping === 'standard') ?? false);
+    update();
+    window.addEventListener('gamepadconnected', update);
+    window.addEventListener('gamepaddisconnected', update);
+    return () => {
+      window.removeEventListener('gamepadconnected', update);
+      window.removeEventListener('gamepaddisconnected', update);
+    };
+  }, [
+    launchActive,
+  ]);
+  useEffect(() => {
+    if ((isReady || isRecovering) && showLaunchPad && document.activeElement === document.body)
+      playerFrameRef.current?.focus();
+    if (!isReady) setRecoverFocused(false);
+  }, [
+    isReady,
+    isRecovering,
+    showLaunchPad,
+  ]);
+
+  // The frame owns Start. Back and Retry belong to the launch screen
+  // until the game takes over, even when the frame has keyboard focus.
+  useMenuGamepad(showLaunchPad, (input) => {
+    if (document.hidden || !document.hasFocus()) return;
+    if (input === 'back') return void quitGame();
+    if (input === 'select' && titleQuery.isError) return void titleQuery.refetch();
+    if (input === 'select' && playerStatus.status === 'failed') return void startPlayback();
+    // A shoulder only moves focus. Opening recovery needs a second, explicit selection.
+    const recover = recoverButton.current;
+    if (input === 'earlier' && recover) {
+      if (document.activeElement === recover) playerFrameRef.current?.focus();
+      else recover.focus();
+      return;
+    }
+    if (input === 'select' && recover && document.activeElement === recover) return recover.click();
+    if ((isReady || isRecovering) && (input === 'select' || input === 'start'))
+      playerFrameRef.current?.focus();
+  });
+
   if (titleQuery.isLoading || titleQuery.isError || !title || !release) {
     return (
       <PlayShell>
@@ -1031,7 +1084,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           state={navigationState}
           to={titleId ? `/titles/${titleId}` : '/library'}
           variant="subtle"
-          leftSection={<IconArrowLeft size={16} />}
+          leftSection={
+            showLaunchPad ? <FaceButtonGlyph lit="right" /> : <IconArrowLeft size={16} />
+          }
         >
           Back to game
         </Button>
@@ -1046,9 +1101,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   ]
     .filter(Boolean)
     .join(' · ');
-  const isPlaying = playerStatus.status === 'playing';
-  const isReady = playerStatus.status === 'awaiting-start';
-  const isRecovering = playerStatus.status === 'recovering-saves';
   const isStarting = [
     'discovering-player',
     'requesting-manifest',
@@ -1206,14 +1258,25 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                 disabled={isLeaving}
                 onClick={quitGame}
               >
-                <IconArrowLeft
-                  size={20}
-                  aria-hidden="true"
-                />
+                {showLaunchPad ? (
+                  <FaceButtonGlyph lit="right" />
+                ) : (
+                  <IconArrowLeft
+                    size={20}
+                    aria-hidden="true"
+                  />
+                )}
                 Game details
               </button>
               <div className={classes.brand}>
-                {isReady && <span className={`romd-eyebrow ${classes.ready}`}>Ready</span>}
+                {showLaunchPad && (isReady || isRecovering || playerStatus.status === 'failed') ? (
+                  <span className={`romd-eyebrow ${classes.padHint}`}>
+                    <FaceButtonGlyph lit="bottom" />
+                    {isRecovering || recoverFocused ? 'Select' : isReady ? 'Start' : 'Retry'}
+                  </span>
+                ) : (
+                  isReady && <span className={`romd-eyebrow ${classes.ready}`}>Ready</span>
+                )}
                 <img
                   src={romdLogo}
                   alt="ROMD"
@@ -1439,13 +1502,20 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
               {isReady && !shipWeb && (
                 <button
                   type="button"
+                  ref={recoverButton}
                   className={classes.recover}
+                  onFocus={() => setRecoverFocused(true)}
+                  onBlur={() => setRecoverFocused(false)}
                   onClick={() => void startPlayback(true)}
                 >
-                  <IconHistory
-                    size={18}
-                    aria-hidden="true"
-                  />
+                  {showLaunchPad ? (
+                    <ShoulderGlyph side="left" />
+                  ) : (
+                    <IconHistory
+                      size={18}
+                      aria-hidden="true"
+                    />
+                  )}
                   Recover older saves
                 </button>
               )}

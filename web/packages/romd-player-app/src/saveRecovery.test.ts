@@ -55,6 +55,77 @@ describe('older shared save recovery', () => {
     expect(await saved(oldPath)).toBeDefined();
   });
 
+  it('requires a new bottom-face press on the focused recovery choice and keeps Continue safe', async () => {
+    await seed(false);
+    let pressed = 0;
+    let frame: FrameRequestCallback | undefined;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frame = callback;
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {
+      frame = undefined;
+    });
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    Object.defineProperty(navigator, 'getGamepads', {
+      configurable: true,
+      value: () => [
+        {
+          index: 0,
+          mapping: 'standard',
+          buttons: Array.from(
+            {
+              length: 17,
+            },
+            (_, i) => ({
+              pressed: pressed === i,
+            }),
+          ),
+        },
+      ],
+    });
+    const sample = (index: number) => {
+      pressed = index;
+      frame?.(0);
+    };
+    try {
+      const pending = prepareBrowserSaves(
+        window,
+        document,
+        hash,
+        saveId,
+        abort.signal,
+        vi.fn(),
+        false,
+      );
+      await vi.waitFor(() => expect(button('Start with separate saves')).toBeDefined());
+      sample(0);
+      expect(document.activeElement).toBe(button('Start with separate saves'));
+      sample(-1);
+      sample(12);
+      sample(12);
+      expect(document.activeElement).toBe(button('Copy older saves into my account'));
+      sample(0); // Pressing while direction is held must not confirm Copy.
+      sample(-1);
+      sample(9); // Start is never confirmation.
+      expect(document.activeElement).toBe(button('Copy older saves into my account'));
+      sample(-1);
+      sample(12);
+      expect(document.activeElement).toBe(document.querySelector('a'));
+      sample(-1);
+      sample(12);
+      expect(document.activeElement).toBe(button('Start with separate saves'));
+      sample(-1);
+      sample(0);
+      expect(frame).toBeUndefined();
+      await pending;
+      expect(await saved(currentPath)).toBeUndefined();
+    } finally {
+      focus.mockRestore();
+      Reflect.deleteProperty(navigator, 'getGamepads');
+    }
+  });
+
   it('copies only after consent and keeps the original downloadable on future recovery', async () => {
     await seed(false);
     const pending = prepareBrowserSaves(

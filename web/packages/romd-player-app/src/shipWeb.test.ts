@@ -94,6 +94,63 @@ describe('ShipWeb', () => {
     await vi.waitFor(() => expect(locked).toBe(false));
   });
 
+  it('hands a single fresh controller Start to the existing ShipWeb launch button', () => {
+    let frame: FrameRequestCallback | undefined;
+    vi.mocked(window.requestAnimationFrame).mockImplementation((callback) => {
+      frame = callback;
+      return 1;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {
+      frame = undefined;
+    });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    let pressed = true;
+    Object.defineProperty(navigator, 'getGamepads', {
+      configurable: true,
+      value: () => [
+        {
+          index: 0,
+          mapping: 'standard',
+          buttons: Array.from(
+            {
+              length: 17,
+            },
+            (_, i) => ({
+              pressed: pressed && i === 9,
+            }),
+          ),
+        },
+      ],
+    });
+    const request = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request,
+      },
+    });
+    const session = startShipWeb(load, window, document, {
+      ready: vi.fn(),
+      started: vi.fn(),
+      exit: vi.fn(),
+      fail: vi.fn(),
+    });
+    try {
+      frame?.(0);
+      expect(request).not.toHaveBeenCalled();
+      pressed = false;
+      frame?.(0);
+      pressed = true;
+      frame?.(0);
+      expect(request).toHaveBeenCalledOnce();
+      expect(document.querySelector('canvas')).not.toBeNull();
+      expect(frame).toBeUndefined();
+    } finally {
+      session.dispose();
+      Reflect.deleteProperty(navigator, 'getGamepads');
+    }
+  });
+
   it('scopes both IDBFS mounts to the save identity', async () => {
     const factory = new IDBFactory();
     scopeShipWebStorage(factory, load.saveId);

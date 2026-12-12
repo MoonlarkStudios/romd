@@ -1238,6 +1238,102 @@ describe('BrowserPlayer', () => {
       };
     }
 
+    it('hands Start to the ready frame and honours controller Back through normal shutdown', async () => {
+      const { tap } = connectPad();
+      const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      try {
+        preparePlayable();
+        renderPlayer();
+        const frame = await screen.findByTitle(/browser player/i);
+        await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+        act(() =>
+          bridgeHarness.create.mock.calls[0][3]({
+            event: 'ready',
+          }),
+        );
+        expect(frame).toHaveFocus();
+        expect(screen.getByText('Start')).toBeVisible();
+        await tap(0);
+        expect(bridgeHarness.create).toHaveBeenCalledOnce();
+        expect(bridgeHarness.shutdown).not.toHaveBeenCalled();
+        await tap(1);
+        expect(bridgeHarness.shutdown).toHaveBeenCalledOnce();
+        expect(await screen.findByTestId('title-destination')).toBeInTheDocument();
+      } finally {
+        focused.mockRestore();
+        Reflect.deleteProperty(navigator, 'getGamepads');
+      }
+    });
+
+    it('focuses recovery with the shoulder, requires selection, and quits safely from the prompt', async () => {
+      const { tap } = connectPad();
+      const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      try {
+        preparePlayable();
+        renderPlayer();
+        await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+        act(() =>
+          bridgeHarness.create.mock.calls[0][3]({
+            event: 'ready',
+          }),
+        );
+        await tap(4);
+        expect(
+          screen.getByRole('button', {
+            name: 'Recover older saves',
+          }),
+        ).toHaveFocus();
+        expect(bridgeHarness.create).toHaveBeenCalledOnce();
+        preparePlayable();
+        await tap(0);
+        await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledTimes(2));
+        expect(bridgeHarness.create.mock.calls[1][2].recoverOlderSaves).toBe(true);
+        act(() =>
+          bridgeHarness.create.mock.calls[1][3]({
+            event: 'save-recovery-required',
+          }),
+        );
+        expect(screen.getByTitle(/browser player/i)).toHaveFocus();
+        await tap(1);
+        expect(bridgeHarness.shutdown).toHaveBeenCalledOnce();
+        expect(await screen.findByTestId('title-destination')).toBeInTheDocument();
+      } finally {
+        focused.mockRestore();
+        Reflect.deleteProperty(navigator, 'getGamepads');
+      }
+    });
+
+    it('lets a controller retry a failed launch and leaves gameplay inputs alone', async () => {
+      const { tap } = connectPad();
+      const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      try {
+        preparePlayable();
+        renderPlayer();
+        await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+        act(() =>
+          bridgeHarness.create.mock.calls[0][3]({
+            event: 'error',
+            code: 'asset-loading-failed',
+            message: 'Failed to start',
+          }),
+        );
+        preparePlayable();
+        await tap(0);
+        await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledTimes(2));
+        act(() =>
+          bridgeHarness.create.mock.calls[1][3]({
+            event: 'game-started',
+          }),
+        );
+        await tap(1);
+        expect(bridgeHarness.shutdown).not.toHaveBeenCalled();
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      } finally {
+        focused.mockRestore();
+        Reflect.deleteProperty(navigator, 'getGamepads');
+      }
+    });
+
     it('lets a controller move through the menu, answer the leave dialog and resume', async () => {
       const { frames, tap } = connectPad(false);
       try {
