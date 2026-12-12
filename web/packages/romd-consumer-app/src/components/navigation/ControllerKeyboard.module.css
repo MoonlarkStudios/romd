@@ -1,0 +1,78 @@
+.keyboard {
+  padding-block-start: var(--mantine-spacing-xs);
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  grid-auto-rows: clamp(2.25rem, 7.5dvh, 3.25rem);
+  gap: clamp(4px, 1vw, 8px);
+  font-family: var(--romd-font-display);
+  font-size: var(--romd-card-title-size);
+  color: var(--romd-text-strong);
+}
+
+.keyboard button,
+.draft {
+  border: 1px solid var(--romd-border-subtle);
+  border-radius: var(--mantine-radius-md);
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  min-width: 0;
+}
+
+.draft {
+  grid-column: span 8;
+  padding-inline: var(--mantine-spacing-sm);
+  background: var(--romd-surface-deep);
+  caret-color: var(--romd-accent);
+}
+
+.keyboard button {
+  display: grid;
+  place-items: center;
+  background: var(--romd-surface-raised);
+  cursor: pointer;
+}
+
+.keyboard svg {
+  max-width: 85%;
+}
+
+.clear { grid-column: span 2; }
+.space { grid-column: span 4; }
+.cancel, .done { grid-column: span 3; }
+
+.keyboard .done,
+.keyboard [aria-pressed='true'] {
+  background: var(--romd-accent-soft);
+  border-color: var(--romd-accent-line);
+  color: var(--romd-accent);
+}
+
+.keyboard button:hover {
+  background: var(--romd-surface-highest);
+}
+
+.keyboard button:focus,
+.draft:focus {
+  outline: none;
+  box-shadow: var(--romd-focus-ring);
+}
+
+.keyboard button:focus {
+  color: var(--romd-on-accent);
+  background: var(--romd-focus-gradient);
+}
+
+@media (max-width: 32em) {
+  .keyboard button {
+    font-size: var(--romd-body-size);
+    border-radius: var(--mantine-radius-xs);
+  }
+}
+
+@media (max-height: 24em) {
+  .keyboard {
+    grid-auto-rows: 1.875rem;
+    row-gap: 4px;
+  }
+}

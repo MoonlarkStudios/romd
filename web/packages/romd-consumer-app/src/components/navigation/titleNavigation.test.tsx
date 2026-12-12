@@ -3,7 +3,12 @@ import { useLocation } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { render } from '../../test/utils/render';
 import { TitleLink } from './TitleLink';
-import { DestinationNavigationName, readReturnContext, titleOrigin } from './titleNavigation';
+import {
+  collectionsSearch,
+  DestinationNavigationName,
+  readReturnContext,
+  titleOrigin,
+} from './titleNavigation';
 
 function LocationProbe() {
   const location = useLocation();
@@ -75,6 +80,33 @@ describe('title return context', () => {
     });
   });
 
+  it('retains directory filters when returning to a series from a title', () => {
+    const search = '?q=mega+man&sort=name';
+    const origin = titleOrigin(
+      {
+        pathname: '/collections/series',
+        search: '',
+        hash: '',
+        state: {
+          collectionsSearch: search,
+        },
+      },
+      'Series',
+    );
+    expect(
+      collectionsSearch({
+        restoreTitleReturn: readReturnContext({
+          titleReturn: origin,
+        }),
+      }),
+    ).toBe(search);
+    expect(
+      collectionsSearch({
+        collectionsSearch: '//external',
+      }),
+    ).toBe('');
+  });
+
   it('does not restore an activity page scroll position onto Home', () => {
     render(
       <>
@@ -107,7 +139,7 @@ describe('title return context', () => {
     {
       href: '/collections/favorites',
       label: 'Weekend favorites',
-      section: 'home',
+      section: 'collections',
     },
     {
       href: '/systems/snes',

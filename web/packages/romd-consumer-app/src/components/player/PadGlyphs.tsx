@@ -40,8 +40,8 @@ export function FaceButtonGlyph({ lit }: { lit: 'top' | 'bottom' | 'right' | 'le
   );
 }
 
-/** The D-pad with one axis lit. */
-export function DpadGlyph({ lit }: { lit: 'vertical' | 'horizontal' }) {
+/** Show both axes for general navigation or highlight a single axis. */
+export function DpadGlyph({ lit }: { lit: 'vertical' | 'horizontal' | 'both' }) {
   return (
     <svg
       className={classes.padGlyph}
@@ -57,7 +57,7 @@ export function DpadGlyph({ lit }: { lit: 'vertical' | 'horizontal' }) {
         width="6"
         height="18"
         rx="1.5"
-        data-lit={lit === 'vertical' || undefined}
+        data-lit={lit !== 'horizontal' || undefined}
       />
       <rect
         x="2"
@@ -65,7 +65,7 @@ export function DpadGlyph({ lit }: { lit: 'vertical' | 'horizontal' }) {
         width="18"
         height="6"
         rx="1.5"
-        data-lit={lit === 'horizontal' || undefined}
+        data-lit={lit !== 'vertical' || undefined}
       />
     </svg>
   );

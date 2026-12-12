@@ -1,8 +1,9 @@
 import { Alert, Button, Loader } from '@mantine/core';
 import romdLockup from '@romd/foundation/brand/romd-lockup-horizontal.svg';
 import romdLockupDark from '@romd/foundation/brand/romd-lockup-horizontal-dark.svg';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router';
+import { usePortalGamepad } from '../components/player/useMenuGamepad';
 import { useAuth } from '../contexts/AuthContext';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
@@ -19,6 +20,21 @@ export function Login() {
     )?.error ?? null;
   const error = redirectError ?? callbackError;
   useDocumentTitle('Sign in');
+  const submit = useRef<HTMLButtonElement>(null);
+  const [usingPad, setUsingPad] = useState(false);
+  usePortalGamepad(
+    !isLoading && !isAuthenticated && !isRedirecting,
+    (input) => {
+      if (input === 'back') return setUsingPad(false);
+      if (input === 'select' && document.activeElement === submit.current && usingPad) {
+        submit.current?.click();
+      } else {
+        setUsingPad(true);
+        submit.current?.focus();
+      }
+    },
+    () => setUsingPad(false),
+  );
 
   if (isLoading) {
     return (
@@ -84,7 +100,16 @@ export function Login() {
           </Alert>
         )}
         <Button
+          ref={submit}
+          onBlur={() => setUsingPad(false)}
           className="romd-auth-submit"
+          style={
+            usingPad
+              ? {
+                  boxShadow: 'var(--romd-focus-ring)',
+                }
+              : undefined
+          }
           loading={isRedirecting}
           onClick={handleSignIn}
         >

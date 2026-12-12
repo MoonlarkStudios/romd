@@ -1,0 +1,112 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  gap: var(--mantine-spacing-lg);
+}
+.grid > li {
+  min-width: 0;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  isolation: isolate;
+  background: var(--romd-portal-surface);
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--mantine-radius-lg);
+  border: 1px solid var(--romd-border-subtle);
+  height: 100%;
+  overflow: hidden;
+  transition: border-color var(--romd-duration-focus) var(--romd-ease-standard);
+}
+.card:focus-visible {
+  outline: 3px solid var(--romd-accent);
+  outline-offset: 3px;
+}
+.art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  aspect-ratio: 2 / 1;
+  overflow: hidden;
+  background: var(--romd-panel);
+}
+.glow {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(20px);
+  transform: scale(1.35);
+  opacity: 0.65;
+  z-index: -1;
+}
+.art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 60%, var(--romd-portal-surface));
+  pointer-events: none;
+}
+.cover {
+  position: absolute;
+  max-width: 78%;
+  max-height: 83%;
+  border-radius: 4px;
+  transform: rotate(-5deg) translateY(3%);
+  box-shadow: 0 8px 20px var(--romd-surface-deepest);
+  transition: transform var(--romd-duration-screen) var(--romd-ease-standard);
+}
+.label {
+  display: flex;
+  gap: var(--mantine-spacing-xs);
+  flex-direction: column;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-lg) var(--mantine-spacing-lg);
+  overflow-wrap: anywhere;
+}
+.count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--romd-accent);
+}
+.count span {
+  color: inherit;
+}
+.description {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--romd-text-muted);
+}
+.card:is(:hover, :focus-visible) {
+  border-color: var(--romd-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .card:is(:hover, :focus-visible) .cover {
+    transform: rotate(0deg) scale(1.05);
+  }
+}
+@media (max-width: 48em) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--mantine-spacing-sm);
+  }
+  .art {
+    aspect-ratio: 1.25;
+  }
+  .label {
+    padding: var(--mantine-spacing-sm);
+  }
+  .description {
+    display: none;
+  }
+}
+@media (max-width: 22em) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+}

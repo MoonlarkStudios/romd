@@ -134,7 +134,7 @@ describe('TitleDetail', () => {
     {
       href: '/collections/favorites',
       label: 'Favorites',
-      section: 'home',
+      section: 'collections',
     },
   ])('uses the explicit return destination after changing tabs: $label', (titleReturn) => {
     vi.mocked(useTitleDetail).mockReturnValue({
@@ -558,6 +558,52 @@ describe('TitleDetail', () => {
       screen.getAllByText(/not configured for this portal origin/i).length,
     ).toBeGreaterThanOrEqual(1);
   });
+
+  it('hides the placeholder behind hero and Details covers unless the artwork fails', async () => {
+    const title = createTitle();
+    title.artwork = [
+      {
+        role: 'Poster',
+        assetId: 'box',
+        contentVersion: 'v1',
+        url: '/artwork/box/poster/v1',
+        width: 300,
+        height: 450,
+        originalWidth: 600,
+        originalHeight: 900,
+        fit: 'Contain',
+        fallbackReason: 'None',
+        variants: [],
+      },
+    ];
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+    } as ReturnType<typeof useTitleDetail>);
+    const { container } = render(<TitleDetail />);
+    const posters = [
+      await screen.findByAltText('Super Metroid box art'),
+      container.querySelector('.romd-detail-poster img'),
+    ];
+    for (const image of posters) {
+      if (!image?.parentElement) throw new Error('Missing title poster');
+      const frame = image.parentElement;
+      const placeholder = within(frame).getByText('SM');
+      expect(frame).toHaveStyle({
+        aspectRatio: '2 / 3',
+      });
+      expect(image).toHaveStyle({
+        objectFit: 'contain',
+      });
+      expect(placeholder).not.toBeVisible();
+      fireEvent.load(image);
+      expect(image).toBeVisible();
+      expect(placeholder).not.toBeVisible();
+      expect(frame.style.backgroundColor).toBe('');
+      fireEvent.error(image);
+      expect(placeholder).toBeVisible();
+    }
+  });
+
   it('uses a cinematic backdrop and falls back to poster composition after an image error', () => {
     const backdrop = {
       role: 'Backdrop',

@@ -1,12 +1,12 @@
 import { Carousel } from '@mantine/carousel';
 import { Box, Button, UnstyledButton, VisuallyHidden } from '@mantine/core';
 import { useReducedMotion } from '@mantine/hooks';
-import type { ConsumerTitleCard } from '@romd/consumer-api-client';
+import type { ConsumerCollection, ConsumerTitleCard } from '@romd/consumer-api-client';
 import { GameSpotlight, GameSpotlightSkeleton } from '@romd/consumer-ui';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import type { EmblaCarouselType } from 'embla-carousel';
 import { useState } from 'react';
-import { useOutletContext } from 'react-router';
+import { Link, useOutletContext } from 'react-router';
 import { titleLogoWidth } from '../../utils/artwork';
 import {
   type FeaturedGameSelection,
@@ -17,7 +17,17 @@ import { ArtworkFallback } from './ArtworkFallback';
 import { ArtworkImage } from './ArtworkImage';
 import { SpotlightMetadata } from './SpotlightMetadata';
 
-export function SpotlightCarousel({ titles }: { titles: ConsumerTitleCard[] }) {
+type SpotlightTitle = ConsumerTitleCard & {
+  collection?: ConsumerCollection;
+};
+function pickControl(side: 'next' | 'previous') {
+  return {
+    'aria-label': side === 'next' ? 'Next featured game' : 'Previous featured game',
+    'data-controller-action': `${side}-pick`,
+  };
+}
+
+export function SpotlightCarousel({ titles }: { titles: SpotlightTitle[] }) {
   const selection = useOutletContext<FeaturedGameSelection | null>();
   const [initialSlide] = useState(() =>
     Math.max(
@@ -32,7 +42,10 @@ export function SpotlightCarousel({ titles }: { titles: ConsumerTitleCard[] }) {
   });
   const multiple = titles.length > 1;
   return (
-    <Box className="romd-spotlight-carousel">
+    <Box
+      className="romd-spotlight-carousel"
+      data-controller-spotlight
+    >
       {/* Mantine's root is the carousel region; naming it makes it the one landmark for this block. */}
       <Carousel
         aria-label="Featured games"
@@ -51,15 +64,12 @@ export function SpotlightCarousel({ titles }: { titles: ConsumerTitleCard[] }) {
           duration: reducedMotion ? 0 : undefined,
         }}
         withControls={multiple}
+        withKeyboardEvents={false}
         controlSize={44}
         nextControlIcon={<IconChevronRight size={24} />}
         previousControlIcon={<IconChevronLeft size={24} />}
-        nextControlProps={{
-          'aria-label': 'Next featured game',
-        }}
-        previousControlProps={{
-          'aria-label': 'Previous featured game',
-        }}
+        nextControlProps={pickControl('next')}
+        previousControlProps={pickControl('previous')}
         classNames={{
           container: 'romd-spotlight-slides',
           control: 'romd-spotlight-control',
@@ -91,6 +101,7 @@ export function SpotlightCarousel({ titles }: { titles: ConsumerTitleCard[] }) {
       {multiple && (
         <nav
           className="romd-spotlight-pagination"
+          data-controller-skip
           aria-label="Choose featured game"
         >
           {titles.map((title, index) => (
@@ -119,7 +130,10 @@ export function SpotlightCarousel({ titles }: { titles: ConsumerTitleCard[] }) {
 /** The featured block's full-bleed frame while its games load. */
 export function SpotlightCarouselSkeleton() {
   return (
-    <Box className="romd-spotlight-carousel">
+    <Box
+      className="romd-spotlight-carousel"
+      data-controller-loading
+    >
       <GameSpotlightSkeleton />
     </Box>
   );
@@ -131,14 +145,18 @@ function TitleSpotlight({
   transitionEnabled,
   onOpen,
 }: {
-  title: ConsumerTitleCard;
+  title: SpotlightTitle;
   active: boolean;
   transitionEnabled: boolean;
   onOpen: () => void;
 }) {
-  const heroUrl = title.artwork?.find((item) => item.role === 'Hero')?.url;
-  const [failedHero, setFailedHero] = useState<string>();
-  const hasHero = !!heroUrl && heroUrl !== failedHero;
+  const { collection } = title;
+  const [failedArt, setFailedArt] = useState<string[]>([]);
+  const availableArt = (role: string) =>
+    title.artwork?.find((item) => item.role === role && item.url && !failedArt.includes(item.url));
+  const hero = availableArt('Hero') ?? availableArt('Backdrop');
+  const heroUrl = hero?.url;
+  const sourceWidth = hero?.originalWidth ?? hero?.width;
   return (
     <FeaturedGameTransition
       enabled={transitionEnabled}
@@ -147,17 +165,27 @@ function TitleSpotlight({
       <GameSpotlight
         name={title.name}
         headingOrder={2}
+        eyebrow={
+          collection && <span className="romd-eyebrow romd-feature-label">{collection.name}</span>
+        }
         art={
-          hasHero && (
+          heroUrl && (
             <ArtworkImage
+              key={heroUrl}
               artwork={title.artwork}
-              artworkRole="Hero"
+              artworkRole={hero?.role === 'Backdrop' ? 'Backdrop' : 'Hero'}
               alt=""
               priority={active}
               transitionWidth={transitionEnabled ? window.innerWidth : undefined}
-              onError={() => setFailedHero(heroUrl ?? undefined)}
+              onError={() =>
+                setFailedArt((failed) => [
+                  ...failed,
+                  heroUrl,
+                ])
+              }
               style={{
                 height: '100%',
+                imageRendering: sourceWidth && sourceWidth <= 480 ? 'pixelated' : undefined,
               }}
             />
           )
@@ -170,7 +198,7 @@ function TitleSpotlight({
           />
         }
         logo={
-          title.artwork?.some((item) => item.role === 'Logo') && (
+          availableArt('Logo') && (
             <FeaturedGameTransition
               enabled={transitionEnabled}
               part="logo"
@@ -189,21 +217,46 @@ function TitleSpotlight({
             </FeaturedGameTransition>
           )
         }
-        metadata={<SpotlightMetadata title={title} />}
+        metadata={
+          <>
+            <SpotlightMetadata title={title} />
+            {collection?.description && (
+              <p className="romd-body romd-feature-intro">{collection.description}</p>
+            )}
+          </>
+        }
         actions={
-          <Button
-            size="md"
-            component={TitleLink}
-            to={`/titles/${title.id}`}
-            state={{
-              featuredTitleId: title.id,
-            }}
-            onClick={onOpen}
-            variant="default"
-            className="romd-spotlight-details"
-          >
-            View game
-          </Button>
+          <>
+            <Button
+              size="md"
+              component={TitleLink}
+              to={`/titles/${title.id}`}
+              state={{
+                featuredTitleId: title.id,
+              }}
+              onClick={onOpen}
+              data-controller-default
+              data-controller-label={title.name}
+              data-controller-select="View game"
+              data-controller-system={title.system.compactLabel}
+              variant="default"
+              className="romd-spotlight-details"
+            >
+              View game
+            </Button>
+            {collection && (
+              <Button
+                size="md"
+                variant="default"
+                component={Link}
+                to={`/collections/${collection.id}`}
+                data-controller-label={collection.name}
+                data-controller-select="Open collection"
+              >
+                Open collection
+              </Button>
+            )}
+          </>
         }
       />
     </FeaturedGameTransition>

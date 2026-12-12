@@ -6,7 +6,7 @@ body { overflow: hidden; background: transparent; color: var(--romd-text-strong)
 .romd-save-recovery a { color: var(--romd-accent); }
 .romd-save-recovery button { display: block; margin-block: 12px; padding: 12px 16px; background: var(--romd-surface-raised); color: var(--romd-text-strong); border: 1px solid var(--romd-border-subtle); border-radius: 6px; font: inherit; cursor: pointer; }
 .romd-save-recovery button:disabled { opacity: 0.5; cursor: default; }
-.romd-save-recovery :is(button, a):focus-visible { outline: 2px solid var(--romd-accent); outline-offset: 3px; }
+.romd-save-recovery :is(button, a):focus { outline: 2px solid var(--romd-accent); outline-offset: 3px; }
 body[data-playing] { background: black; }
 #status { position: fixed; inset: auto 1rem 1rem; text-align: center; pointer-events: none; font: inherit; color: var(--romd-text-muted); }
 .shipweb-canvas { display: block; width: 100%; height: 100%; border: 0; background: black; }
