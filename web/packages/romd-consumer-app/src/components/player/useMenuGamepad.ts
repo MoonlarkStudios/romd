@@ -102,6 +102,7 @@ export function useMenuGamepad(
   active: boolean,
   onInput: (input: MenuPadInput) => void,
   repeat?: 'horizontal' | 'vertical',
+  scope: 'player' | 'foreground' = 'player',
 ): void {
   usePadNavigation(
     active,
@@ -109,7 +110,17 @@ export function useMenuGamepad(
       if (input !== 'search' && input !== 'alternate') onInput(input);
     },
     repeat,
+    scope,
   );
+}
+
+/** Menu controls outside of active gameplay require a focused browser window. */
+export function useForegroundGamepad(
+  active: boolean,
+  onInput: (input: MenuPadInput) => void,
+  repeat?: 'vertical',
+) {
+  useMenuGamepad(active, onInput, repeat, 'foreground');
 }
 
 /** Browse with either axis. Stop polling while the portal is in the
@@ -119,13 +130,14 @@ export function usePortalGamepad(
   onInput: (input: PortalPadInput) => void,
   onDisconnect: () => void,
 ): void {
-  usePadNavigation(active, onInput, 'portal', onDisconnect);
+  usePadNavigation(active, onInput, 'portal', 'foreground', onDisconnect);
 }
 
 function usePadNavigation(
   active: boolean,
   onInput: (input: PortalPadInput) => void,
-  repeat?: Repeat,
+  repeat: Repeat | undefined,
+  scope: 'player' | 'foreground',
   onDisconnect?: () => void,
 ) {
   const press = useEffectEvent(onInput);
@@ -146,11 +158,18 @@ function usePadNavigation(
     >();
     let frame: number | undefined;
     let opening = true;
-    let focused = !portal || document.hasFocus();
+    const foreground = scope === 'foreground';
+    let focused = document.hasFocus();
     const poll = (now: number) => {
       // A command can synchronously unmount this view. Schedule first so its
       // cleanup can cancel the pending frame even during that command.
       frame = window.requestAnimationFrame(poll);
+      // Focus can move into the isolated launch frame. The parent document
+      // still owns Back while its child is active, even after a window blur.
+      if (foreground && (document.hidden || !document.hasFocus())) {
+        opening = true;
+        return;
+      }
       const hadPads = previous.size > 0;
       const connected = new Set<number>();
       let sent = false;
@@ -215,7 +234,7 @@ function usePadNavigation(
           repeats.delete(index);
         }
       }
-      if (portal && !connected.size) {
+      if (foreground && !connected.size) {
         window.cancelAnimationFrame(frame);
         frame = undefined;
         if (hadPads) disconnect();
@@ -229,16 +248,26 @@ function usePadNavigation(
     const resume = () => {
       if (frame === undefined && focused && !document.hidden) poll(performance.now());
     };
-    const visibility = () => (document.hidden ? pause() : resume());
+    const visibility = () => {
+      focused = document.hasFocus();
+      if (document.hidden || !focused) pause();
+      else resume();
+    };
+    let disposed = false;
     const blur = () => {
       focused = false;
       pause();
+      // The parent can blur before the browser sets activeElement to the
+      // player frame. Recheck once focus has settled, without reviving old views.
+      queueMicrotask(() => {
+        if (!disposed && document.activeElement instanceof HTMLIFrameElement) visibility();
+      });
     };
     const focus = () => {
       focused = true;
       resume();
     };
-    if (!portal) {
+    if (!foreground) {
       poll(performance.now());
       return pause;
     }
@@ -248,6 +277,7 @@ function usePadNavigation(
     document.addEventListener('visibilitychange', visibility);
     resume();
     return () => {
+      disposed = true;
       pause();
       window.removeEventListener('gamepadconnected', resume);
       window.removeEventListener('blur', blur);
@@ -257,6 +287,7 @@ function usePadNavigation(
   }, [
     active,
     repeat,
+    scope,
   ]);
 }
 

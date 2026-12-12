@@ -1,6 +1,12 @@
 import { renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { selectMenuFocus, stepMenuFocus, useMenuGamepad, usePortalGamepad } from './useMenuGamepad';
+import {
+  selectMenuFocus,
+  stepMenuFocus,
+  useForegroundGamepad,
+  useMenuGamepad,
+  usePortalGamepad,
+} from './useMenuGamepad';
 
 interface FakePad {
   index: number;
@@ -226,6 +232,71 @@ describe('useMenuGamepad', () => {
     ];
     nextFrame();
     expect(input).not.toHaveBeenCalled();
+  });
+
+  it('requires a fresh foreground press after blur or a hidden tab, independently of repeat mode', () => {
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const onInput = vi.fn();
+    try {
+      renderHook(() => useForegroundGamepad(true, onInput, 'vertical'));
+      focused.mockReturnValue(false);
+      window.dispatchEvent(new Event('blur'));
+      pads[0].pressed = [
+        1,
+        13,
+      ];
+      nextFrame(20);
+      focused.mockReturnValue(true);
+      window.dispatchEvent(new Event('focus'));
+      nextFrame(500);
+      expect(onInput).not.toHaveBeenCalled();
+      pads[0].pressed = [];
+      nextFrame(510);
+      hidden.mockReturnValue(true);
+      document.dispatchEvent(new Event('visibilitychange'));
+      pads[0].pressed = [
+        0,
+      ];
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event('visibilitychange'));
+      nextFrame(600);
+      expect(onInput).not.toHaveBeenCalled();
+      pads[0].pressed = [];
+      nextFrame(610);
+      pads[0].pressed = [
+        0,
+      ];
+      nextFrame(620);
+      expect(onInput).toHaveBeenCalledExactlyOnceWith('select');
+    } finally {
+      focused.mockRestore();
+      hidden.mockRestore();
+    }
+  });
+
+  it('keeps foreground controls available when a blur precedes player frame focus', async () => {
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const input = vi.fn();
+    try {
+      renderHook(() => useForegroundGamepad(true, input));
+      focus.mockReturnValue(false);
+      window.dispatchEvent(new Event('blur'));
+      frame.focus();
+      focus.mockReturnValue(true);
+      await Promise.resolve();
+      nextFrame(100);
+      pads[0].pressed = [
+        1,
+      ];
+      nextFrame(120);
+      expect(input).toHaveBeenCalledExactlyOnceWith('back');
+    } finally {
+      focus.mockRestore();
+      frame.remove();
+    }
   });
 
   describe('usePortalGamepad', () => {

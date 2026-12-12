@@ -56,6 +56,7 @@ import { useIdleChrome } from '../components/player/useIdleChrome';
 import {
   selectMenuFocus,
   stepMenuFocus,
+  useForegroundGamepad,
   useMenuGamepad,
 } from '../components/player/useMenuGamepad';
 import { useStageFullscreen } from '../components/player/useStageFullscreen';
@@ -1041,8 +1042,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
 
   // The frame owns Start. Back and Retry belong to the launch screen
   // until the game takes over, even when the frame has keyboard focus.
-  useMenuGamepad(showLaunchPad, (input) => {
-    if (document.hidden || !document.hasFocus()) return;
+  useForegroundGamepad(showLaunchPad, (input) => {
     if (input === 'back') return void quitGame();
     if (input === 'select' && titleQuery.isError) return void titleQuery.refetch();
     if (input === 'select' && playerStatus.status === 'failed') return void startPlayback();

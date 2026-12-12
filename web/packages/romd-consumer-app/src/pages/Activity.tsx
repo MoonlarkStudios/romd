@@ -5,7 +5,6 @@ import {
   Button,
   Group,
   Menu,
-  Modal,
   Paper,
   Stack,
   Table,
@@ -23,31 +22,14 @@ import { TitleLink } from '../components/navigation/TitleLink';
 import { StatusState } from '../components/status/StatusState';
 import { useTitleDetail } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import {
-  useClearPlaySessions,
-  useDeletePlaySession,
-  usePlaySessions,
-} from '../hooks/usePlayActivity';
-
-type PendingDeletion =
-  | {
-      kind: 'session';
-      sessionId: string;
-    }
-  | {
-      kind: 'all';
-    }
-  | null;
+import { usePlaySessions } from '../hooks/usePlayActivity';
+import { type HistoryDeletion, HistoryDeletionDialog } from './HistoryDeletionDialog';
 
 export function Activity() {
   useDocumentTitle('Play history');
   const sessionsQuery = usePlaySessions();
-  const deleteSession = useDeletePlaySession();
-  const clearSessions = useClearPlaySessions();
-  const [pendingDeletion, setPendingDeletion] = useState<PendingDeletion>(null);
-  const [deletionError, setDeletionError] = useState<string | null>(null);
+  const [pendingDeletion, requestDeletion] = useState<HistoryDeletion | null>(null);
   const sessions = sessionsQuery.data?.pages.flatMap((page) => page.items) ?? [];
-  const deleting = deleteSession.isPending || clearSessions.isPending;
 
   if (sessionsQuery.isLoading) return <StatusState kind="loading" />;
   if (sessionsQuery.isError && !sessionsQuery.data) {
@@ -59,21 +41,6 @@ export function Activity() {
       />
     );
   }
-
-  const requestDeletion = (value: PendingDeletion) => {
-    setDeletionError(null);
-    setPendingDeletion(value);
-  };
-  const confirmDeletion = async () => {
-    try {
-      if (pendingDeletion?.kind === 'session')
-        await deleteSession.mutateAsync(pendingDeletion.sessionId);
-      else if (pendingDeletion?.kind === 'all') await clearSessions.mutateAsync();
-      setPendingDeletion(null);
-    } catch {
-      setDeletionError('Your history could not be updated. Please try again.');
-    }
-  };
 
   return (
     <Stack gap="var(--romd-page-gap)">
@@ -237,40 +204,10 @@ export function Activity() {
         </Paper>
       )}
 
-      <Modal
-        opened={pendingDeletion !== null}
-        onClose={() => !deleting && setPendingDeletion(null)}
-        title={pendingDeletion?.kind === 'all' ? 'Clear play history?' : 'Remove this session?'}
-        centered
-        closeOnClickOutside={!deleting}
-        closeOnEscape={!deleting}
-        withCloseButton={!deleting}
-      >
-        <Stack>
-          <Text>
-            {pendingDeletion?.kind === 'all'
-              ? 'This permanently removes all sessions from your ROMD play history. Your games, saves, and local device history will stay unchanged.'
-              : 'This permanently removes this session from your ROMD play history. Your game and saves will stay unchanged.'}
-          </Text>
-          {deletionError && <Alert color="red">{deletionError}</Alert>}
-          <Group justify="flex-end">
-            <Button
-              variant="default"
-              disabled={deleting}
-              onClick={() => setPendingDeletion(null)}
-            >
-              Cancel
-            </Button>
-            <Button
-              color="red"
-              loading={deleting}
-              onClick={() => void confirmDeletion()}
-            >
-              {pendingDeletion?.kind === 'all' ? 'Clear history' : 'Remove session'}
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
+      <HistoryDeletionDialog
+        target={pendingDeletion}
+        onClose={() => requestDeletion(null)}
+      />
     </Stack>
   );
 }

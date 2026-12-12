@@ -28,7 +28,7 @@ import {
   selectMenuFocus,
   stepControlRow,
   stepMenuFocus,
-  useMenuGamepad,
+  useForegroundGamepad,
 } from '../components/player/useMenuGamepad';
 import { StatusState } from '../components/status/StatusState';
 import { useAuth } from '../contexts/AuthContext';
@@ -67,7 +67,7 @@ export function PlayerControlSettings() {
     },
   });
   const leave = useHistoryBack('/');
-  useMenuGamepad(account.isError || !account.data || !user, (input) => {
+  useForegroundGamepad(account.isError || !account.data || !user, (input) => {
     if (topLayer()) return;
     if (input === 'back') leave();
     if (input === 'select' && account.isError && !account.isFetching) void account.refetch();
@@ -257,7 +257,11 @@ function Settings({ account, leave }: { account: string; leave: () => void }) {
       } else if (input === 'left') back();
     }
   };
-  useMenuGamepad(!editor.listening && !editor.testing, move, editor.edit ? undefined : 'vertical');
+  useForegroundGamepad(
+    !editor.listening && !editor.testing,
+    move,
+    editor.edit ? undefined : 'vertical',
+  );
   const keydown = (event: KeyboardEvent) => {
     if (editor.listening) return editor.captureKey(event);
     if (event.repeat && (editor.edit || event.key === 'Escape')) {

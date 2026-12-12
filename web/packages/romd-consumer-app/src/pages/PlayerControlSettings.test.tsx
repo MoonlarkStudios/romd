@@ -88,6 +88,7 @@ it('backs out of capture, controls and the list one level at a time without losi
 });
 
 it('starts at the current system for controllers and lets Back leave a deep link', async () => {
+  const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   const back = {
     pressed: false,
   };
@@ -132,6 +133,7 @@ it('starts at the current system for controllers and lets Back leave a deep link
     back.pressed = true;
     expect(await screen.findByText('Home')).toBeVisible();
   } finally {
+    focused.mockRestore();
     dialog.remove();
     delete document.documentElement.dataset.navigationInput;
     Reflect.deleteProperty(navigator, 'getGamepads');
