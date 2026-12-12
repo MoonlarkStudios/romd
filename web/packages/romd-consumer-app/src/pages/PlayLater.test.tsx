@@ -7,6 +7,7 @@ import { Link, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../api/client';
 import { clearCachedSession, userManager } from '../auth/userManager';
+import { AppLayout } from '../components/layout/AppLayout';
 import { AuthContext } from '../contexts/AuthContext';
 import { playLaterAccountKey } from '../hooks/playLaterQueryKeys';
 import { LibraryPublicationObserver } from '../hooks/useLibraryRefresh';
@@ -391,6 +392,76 @@ describe('Play Later', () => {
     );
     expect(await screen.findByText('No games saved for later')).toBeInTheDocument();
     expect(server.requests.filter(({ method }) => method === 'DELETE')).toHaveLength(1);
+  });
+
+  it.each([
+    false,
+    true,
+  ])('preserves directional focus until a delayed removal finishes (move away: %s)', async (move) => {
+    const server = fakeServer();
+    server.saved.alice = [
+      mario,
+      metroid,
+    ];
+    const write = Promise.withResolvers<Response>();
+    server.deferWrite(write.promise);
+    const user = userEvent.setup();
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return [
+        new DOMRect(0, 0, 80, 90),
+      ] as unknown as DOMRectList;
+    });
+    const scroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    try {
+      render(
+        <Routes>
+          <Route element={<AppLayout />}>
+            <Route
+              path="/play-later"
+              element={<PlayLater />}
+            />
+          </Route>
+        </Routes>,
+        {
+          auth: account('alice'),
+          routerOptions: {
+            initialEntries: [
+              '/play-later',
+            ],
+          },
+        },
+      );
+      const first = await screen.findByRole('link', {
+        name: mario.name,
+      });
+      const second = screen.getByRole('link', {
+        name: metroid.name,
+      });
+      await user.keyboard('{ArrowDown}x');
+      await waitFor(() =>
+        expect(server.requests.some((request) => request.method === 'DELETE')).toBe(true),
+      );
+      expect(first).toHaveFocus();
+      if (move) act(() => second.focus());
+      server.saved.alice = [
+        metroid,
+      ];
+      write.resolve(
+        new Response(null, {
+          status: 204,
+        }),
+      );
+      const undo = await screen.findByRole('button', {
+        name: 'Undo',
+      });
+      await waitFor(() => expect(undo).not.toHaveAttribute('aria-disabled'));
+      await waitFor(() => expect(move ? second : undo).toHaveFocus());
+    } finally {
+      HTMLElement.prototype.scrollIntoView = scroll;
+    }
   });
 
   it('removes the last saved title from the list and restores it with keyboard Undo', async () => {

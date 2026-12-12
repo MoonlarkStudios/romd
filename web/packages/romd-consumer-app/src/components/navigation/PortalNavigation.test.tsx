@@ -27,6 +27,40 @@ function Location() {
     </output>
   );
 }
+function SeriesLink() {
+  const current = useLocation();
+  return (
+    <Link
+      to="/titles/one"
+      state={{
+        titleReturn: {
+          href: current.pathname,
+          titleCard: {
+            titleId: 'one',
+            entryKey: current.key,
+            linkRole: 'title',
+          },
+        },
+      }}
+    >
+      First game
+    </Link>
+  );
+}
+function ReturnToSeries() {
+  const { state } = useLocation();
+  return (
+    <Link
+      to={state.titleReturn.href}
+      state={{
+        restoreTitleReturn: state.titleReturn,
+      }}
+    >
+      Back to series
+    </Link>
+  );
+}
+
 function Shell({ change = vi.fn() }: { change?: (value: string | null) => void }) {
   return (
     <>
@@ -189,6 +223,172 @@ beforeEach(() => {
   };
 });
 describe('Portal navigation', () => {
+  it('skips the departed game when mixing explicit return links and controller Back', async () => {
+    render(
+      <>
+        <Location />
+        <Routes>
+          <Route element={<AppLayout />}>
+            <Route
+              path="/"
+              element={<Link to="/collections?q=classics">Explore</Link>}
+            />
+            <Route
+              path="/collections"
+              element={<Link to="/collections/series">A series</Link>}
+            />
+            <Route
+              path="/collections/series"
+              element={<SeriesLink />}
+            />
+            <Route
+              path="/titles/one"
+              element={<ReturnToSeries />}
+            />
+          </Route>
+        </Routes>
+      </>,
+    );
+    press('down');
+    for (const label of [
+      'Explore',
+      'A series',
+      'First game',
+      'Back to series',
+    ]) {
+      await waitFor(() =>
+        expect(
+          screen.getByRole('link', {
+            name: label,
+          }),
+        ).toHaveFocus(),
+      );
+      press('select');
+    }
+    await waitFor(() =>
+      expect(
+        screen.getByRole('link', {
+          name: 'First game',
+        }),
+      ).toHaveFocus(),
+    );
+    press('back');
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent('/collections?q=classics'),
+    );
+    press('back');
+    await waitFor(() =>
+      expect(
+        screen.getByRole('link', {
+          name: 'Explore',
+        }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it('collapses a replaced activity detail when returning to the same list', async () => {
+    render(
+      <Routes>
+        <Route element={<AppLayout />}>
+          <Route
+            path="/"
+            element={<Link to="/activity">History</Link>}
+          />
+          <Route
+            path="/activity"
+            element={<Link to="/activity/sessions/one">Session</Link>}
+          />
+          <Route
+            path="/activity/sessions/one"
+            element={
+              <Link
+                replace
+                to="/activity"
+              >
+                Finish
+              </Link>
+            }
+          />
+        </Route>
+      </Routes>,
+    );
+    press('down');
+    for (const name of [
+      'History',
+      'Session',
+      'Finish',
+    ]) {
+      await waitFor(() =>
+        expect(
+          screen.getByRole('link', {
+            name,
+          }),
+        ).toHaveFocus(),
+      );
+      press('select');
+    }
+    await waitFor(() =>
+      expect(
+        screen.getByRole('link', {
+          name: 'Session',
+        }),
+      ).toHaveFocus(),
+    );
+    press('back');
+    await waitFor(() =>
+      expect(
+        screen.getByRole('link', {
+          name: 'History',
+        }),
+      ).toHaveFocus(),
+    );
+  });
+  it('reads a long shortcut guide without activating an offscreen menu link', async () => {
+    render(<Shell />);
+    press('start');
+    const menu = await screen.findByRole('dialog', {
+      name: 'Quick menu',
+    });
+    const guide = within(menu).getByRole('table', {
+      name: 'Navigation shortcuts',
+    });
+    await waitFor(() =>
+      expect(
+        within(menu).getByRole('link', {
+          name: 'All collections',
+        }),
+      ).toHaveFocus(),
+    );
+    Object.defineProperties(menu, {
+      scrollHeight: {
+        value: 620,
+      },
+      clientHeight: {
+        value: 320,
+      },
+      scrollBy: {
+        value: ({ top }: { top: number }) => {
+          menu.scrollTop = Math.max(0, Math.min(300, menu.scrollTop + top));
+        },
+      },
+    });
+    press('down');
+    press('down');
+    expect(guide).toHaveFocus();
+    expect(menu.scrollTop).toBe(300);
+    press('select');
+    expect(screen.getByTestId('location').textContent).toBe('/');
+    press('up');
+    press('up');
+    expect(
+      within(menu).getByRole('link', {
+        name: 'Player controls',
+      }),
+    ).toHaveFocus();
+    press('back');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
   it('opens and closes the account menu with a pad without invoking its first action', async () => {
     render(<Shell />);
     const trigger = screen.getByRole('button', {

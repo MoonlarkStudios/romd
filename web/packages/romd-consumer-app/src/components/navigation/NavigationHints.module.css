@@ -67,45 +67,72 @@
   color: var(--romd-accent);
   flex-shrink: 0;
 }
-.context > span {
+.title {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.actions {
-  gap: clamp(0.75rem, 2vw, 2rem);
   color: var(--romd-text-strong);
 }
-.actions > span {
-  gap: 6px;
+.system, .position {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
-.actions svg [data-lit] {
+.system {
+  border-radius: var(--mantine-radius-xs);
+  padding: 2px 6px;
   color: var(--romd-accent);
+  border: 1px solid var(--romd-accent-line);
 }
-.shoulders svg + svg { margin-inline-start: -6px; }
-.actions kbd {
+.position { color: var(--romd-text-muted); }
+.actions {
+  gap: clamp(0.75rem, 1.8vw, 2rem);
+  color: var(--romd-text-strong);
+}
+.actions > span { gap: 6px; }
+.actions svg [data-lit], .shortcuts svg [data-lit] { color: var(--romd-accent); }
+.shoulders svg + svg, .pad svg + svg { margin-inline-start: -6px; }
+.actions kbd, .shortcuts kbd {
+  display: inline-block;
   font: inherit;
   font-family: var(--romd-font-mono);
   font-size: var(--romd-metadata-size);
-  color: var(--romd-accent);
+  color: var(--romd-text-strong);
   padding: 2px 6px;
   border-radius: var(--mantine-radius-xs);
-  border: 1px solid var(--romd-accent-line);
-  background: var(--romd-accent-soft);
+  border: 1px solid var(--romd-border-strong);
+  border-bottom-width: 2px;
+  background: var(--romd-surface-raised);
+  text-align: center;
 }
-@media (max-width: 62em) {
+.actions .primary {
+  font-weight: 700;
+  color: var(--romd-accent-hover);
+}
+.primary kbd {
+  border-color: var(--romd-accent);
+  color: var(--romd-on-accent);
+  background: var(--romd-accent);
+}
+@media (max-width: 70em) {
   .actions .shoulders { display: none; }
-  .context > span + span { display: none; }
+}
+@media (max-width: 58em) {
+  .system { display: none; }
+  .title { font-size: var(--romd-card-title-size); }
 }
 @media (max-width: 48em) {
   .bar { flex-direction: column; justify-content: center; gap: 4px; }
-  .context { max-width: 100%; }
+  .context { max-width: 100%; gap: var(--mantine-spacing-xs); }
   .context > svg { display: none; }
   .actions { gap: var(--mantine-spacing-xs); }
-  .actions > span { gap: 2px; font-size: var(--romd-metadata-size); }
+  .actions > span { gap: 3px; font-size: var(--romd-metadata-size); }
   .actions kbd { padding: 1px 3px; }
   :global(html[data-navigation-input]) { --romd-hint-height: calc(4.5rem + env(safe-area-inset-bottom, 0px)); }
 }
-@media (max-width: 24em), (max-height: 30em) {
+@media (max-width: 28em), (max-height: 30em) {
+  .actions .search { display: none; }
+  .actions svg:has(circle) { height: 1.4em; width: 1.4em; }
+}
+@media (max-width: 21em) {
   .actions > span:nth-last-child(n+3) { display: none; }
 }
 :global(body:has([role='dialog'])) .bar { display: none; }
@@ -118,6 +145,7 @@
 .links {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
   gap: var(--mantine-spacing-sm);
   margin-block: var(--mantine-spacing-xs) var(--mantine-spacing-xl);
 }
@@ -136,24 +164,72 @@
   background: var(--romd-accent-soft);
   border-color: var(--romd-accent);
 }
-.links svg, .shortcuts [data-lit] { color: var(--romd-accent); flex-shrink: 0; }
-.shortcuts { margin: 0; }
-.shortcuts > div {
-  display: grid;
-  align-items: center;
-  grid-template-columns: 1fr 5rem 9rem;
-  min-height: 2.65rem;
-  border-top: 1px solid var(--romd-border-subtle);
+.links svg { color: var(--romd-accent); flex-shrink: 0; }
+.shortcuts {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--romd-text-strong);
 }
-.shortcuts dd { display: flex; justify-content: center; margin: 0; }
-.shortcuts dd:last-child { justify-content: end; text-align: end; }
+.shortcuts th, .shortcuts td {
+  padding: 0;
+  font-weight: inherit;
+  text-align: center;
+}
+.shortcuts th:first-child { text-align: start; }
+.shortcuts:focus { outline: 2px solid var(--romd-accent); outline-offset: 4px; }
+.shortcuts tr > :nth-child(2) { width: 36%; }
+.shortcuts tr > :last-child { width: 22%; }
+.shortcuts tr > :last-child { text-align: end; }
+.shortcuts thead th {
+  color: var(--romd-text-muted);
+  padding-block-end: var(--mantine-spacing-xs);
+}
+.shortcuts tbody tr {
+  border-top: 1px solid var(--romd-border-subtle);
+  height: 3rem;
+}
+.shortcuts tbody th { font-size: var(--romd-card-title-size); }
+.shortcuts kbd { min-width: 1.9rem; font-size: var(--romd-body-size); }
+.shortcuts kbd + kbd { margin-inline-start: 4px; }
+.pad {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  width: 7rem;
+  margin-inline: auto;
+}
+.pad svg:only-of-type { width: 1.9em; }
+.pad kbd:only-child, .pad svg:first-of-type:not(:only-of-type) { margin-inline-start: 4px; }
+.pad svg { color: var(--romd-text-muted); }
 .actions svg circle:not([data-lit]), .shortcuts svg circle:not([data-lit]) {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.2;
+  stroke-width: 1.25;
 }
-.actions svg:has(circle), .shortcuts svg:has(circle) { height: 1.6em; width: 1.6em; }
-@media (max-width: 32em) {
-  .links a { padding: var(--mantine-spacing-xs); gap: 6px; }
-  .shortcuts > div { grid-template-columns: 1fr 4.5rem 5rem; }
+.actions svg:has(circle) { height: 1.7em; width: 1.7em; }
+.shortcuts svg:has(circle) { height: 1.9em; width: 1.9em; }
+@media (max-width: 34em) {
+  .links a { padding: var(--mantine-spacing-xs) 6px; gap: 5px; font-size: var(--romd-body-size); }
+  .links svg { width: 1.25rem; }
+  .shortcuts tr > :nth-child(2) { width: 32%; }
+  .shortcuts tr > :last-child { width: auto; }
+  .shortcuts thead th { letter-spacing: normal; }
+  .shortcuts tbody th { font-size: var(--romd-body-size); }
+  .shortcuts tbody tr { height: 2.75rem; }
+  .shortcuts kbd { font-size: var(--romd-metadata-size); }
+  .pad { gap: 4px; width: 6rem; font-size: var(--romd-metadata-size); }
+}
+/* The guide and links fit side by side on a landscape phone. */
+@media (min-width: 45em) and (max-height: 32em) {
+  .guide { --romd-guide-width: 48rem; }
+  .guideBody {
+    display: grid;
+    grid-template-columns: 11rem minmax(0, 1fr);
+    gap: var(--mantine-spacing-xl);
+  }
+  .links { grid-template-columns: 1fr; margin: 8px 0 0; }
+  .links a { padding: var(--mantine-spacing-xs); font-size: var(--romd-body-size); }
+  .shortcuts tbody th { font-size: var(--romd-body-size); }
+  .shortcuts tbody tr { height: 2rem; }
+  .shortcuts kbd { padding-block: 0; }
 }

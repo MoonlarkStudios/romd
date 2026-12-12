@@ -1,9 +1,11 @@
+import { control } from './navigationActions';
+
 export type Direction = 'up' | 'down' | 'left' | 'right';
 
 const controlSelector =
   'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="menuitem"], [tabindex]';
 const excluded =
-  '[hidden], [inert], [aria-hidden="true"], [data-controller-more], [data-controller-shelf] .romd-all-collections, .romd-play-later-icon, .romd-rail-arrow, .romd-spotlight-controls, .romd-spotlight-pagination, .romd-skip-link, .romd-brand';
+  '[hidden], [inert], [aria-hidden="true"], [data-controller-more], [data-controller-shelf] [data-controller-directory], [data-controller-skip], [data-controller-action="play-later"], [data-controller-action="previous-pick"], [data-controller-action="next-pick"]';
 const overlaySelector = '[role="dialog"], [role="menu"], [data-controller-drawer]';
 
 export function isRendered(element: HTMLElement) {
@@ -23,8 +25,13 @@ export function topLayer() {
 export function isTarget(element: HTMLElement) {
   return (
     element.matches(controlSelector) &&
-    !element.matches(':disabled, [aria-disabled="true"]') &&
-    (element.tabIndex >= 0 || element.matches('[role="menuitem"], [role="tab"], summary')) &&
+    !element.matches(':disabled') &&
+    (!element.matches('[aria-disabled="true"]') ||
+      (element === document.activeElement && element.matches('[aria-busy="true"]'))) &&
+    (element.tabIndex >= 0 ||
+      element.matches(
+        '[role="menuitem"], [role="tab"], summary, [data-controller-scroll]:focus',
+      )) &&
     !element.closest(excluded) &&
     isRendered(element)
   );
@@ -69,13 +76,11 @@ function distance(from: DOMRect, to: DOMRect, direction: Direction) {
 export function neighbour(current: HTMLElement, items: HTMLElement[], direction: Direction) {
   const from = current.getBoundingClientRect();
   const horizontal = direction === 'left' || direction === 'right';
-  const rail = current.closest('[data-navigation-rail]');
   let best = Infinity;
   let winner: HTMLElement | undefined;
   for (const item of items) {
     if (item === current || (!horizontal && item.matches('[role="tab"][aria-selected="false"]')))
       continue;
-    if (horizontal && rail && !rail.contains(item)) continue;
     const rect = item.getBoundingClientRect();
     if (
       !horizontal &&
@@ -114,17 +119,45 @@ export function moveFocus(current: HTMLElement, direction: Direction, layer?: HT
   if (!layer && inHeader && direction === 'down' && main) {
     return focusControl(firstControl(main));
   }
-  const next = neighbour(current, controls(scope), direction);
+  const horizontal = direction === 'left' || direction === 'right';
+  const rail = horizontal && current.closest<HTMLElement>('[data-navigation-rail]');
+  // Overflowing guides need a reading position of their own so Select
+  // can't activate a link that has scrolled behind the sticky header.
+  if (layer && current.hasAttribute('data-controller-scroll')) {
+    if (horizontal) return;
+    const step = layer.clientHeight * 0.65;
+    layer.scrollBy({
+      top: direction === 'down' ? step : -step,
+      behavior: 'instant',
+    });
+    if (direction === 'up' && layer.scrollTop <= 1) {
+      const links = layer.querySelector<HTMLElement>('[data-controller-guide]');
+      if (links) focusControl(controls(links).at(-1));
+    }
+    return;
+  }
+  const next = neighbour(current, controls(rail || scope), direction);
   if (next) {
     focusControl(next);
     if (current.matches('[role="tab"]') && next.matches('[role="tab"]')) next.click();
     return;
   }
+  if (layer && direction === 'down' && layer.scrollHeight > layer.clientHeight) {
+    const guide = layer.querySelector<HTMLElement>('[data-controller-scroll]');
+    if (!guide) return;
+    guide.focus({
+      preventScroll: true,
+    });
+    layer.scrollBy({
+      top: layer.clientHeight * 0.65,
+      behavior: 'instant',
+    });
+    return;
+  }
   if (layer || inHeader) return;
-  const spotlight = current.closest('.romd-spotlight-carousel');
-  if (spotlight && (direction === 'left' || direction === 'right')) {
-    const arrows = spotlight.querySelectorAll<HTMLButtonElement>('.romd-spotlight-control');
-    arrows[direction === 'left' ? 0 : 1]?.click();
+  const spotlight = current.closest('[data-controller-spotlight]');
+  if (spotlight && horizontal) {
+    control(direction === 'left' ? 'previous-pick' : 'next-pick', spotlight)?.click();
     return;
   }
   if (direction === 'up' && header) {

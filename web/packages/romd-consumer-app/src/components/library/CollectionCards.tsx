@@ -44,6 +44,7 @@ export function CollectionCards({ collections }: { collections: ConsumerCollecti
             className={classes.card}
             data-controller-default
             data-controller-label={collection.name}
+            data-controller-select="Open collection"
             to={`/collections/${collection.id}`}
             state={{
               collectionsSearch: location.search,

@@ -1,65 +1,9 @@
 import { IconDeviceGamepad2, IconKeyboard } from '@tabler/icons-react';
 import { FaceButtonGlyph, ShoulderGlyph } from '../player/PadGlyphs';
 import classes from './NavigationHints.module.css';
+import type { FocusHint } from './navigationActions';
 
 export type InputMode = 'controller' | 'arrows';
-
-export function alternateAction(target: HTMLElement) {
-  const keyboard = target.closest('[data-controller-keyboard]');
-  if (keyboard)
-    return {
-      label: 'Erase',
-      button: keyboard.querySelector<HTMLElement>('[data-controller-action="erase"]'),
-    };
-  const shelf = target.closest('[data-controller-shelf]');
-  const more = shelf?.querySelector<HTMLAnchorElement>('[data-controller-more]');
-  if (more)
-    return {
-      label: more.pathname.startsWith('/collections/') ? 'Collection' : 'See all',
-      button: more,
-    };
-  const save = target.closest('li')?.querySelector<HTMLButtonElement>('.romd-play-later-icon');
-  if (save && !save.matches('[aria-disabled=true]'))
-    return {
-      label: save.getAttribute('aria-pressed') === 'true' ? 'Unsave' : 'Play Later',
-      button: save,
-    };
-  const next = target
-    .closest('.romd-spotlight-carousel')
-    ?.querySelectorAll<HTMLElement>('.romd-spotlight-control')[1];
-  if (next)
-    return {
-      label: 'Next pick',
-      button: next,
-    };
-}
-
-export function describeFocus(item: HTMLElement, overlay: boolean) {
-  const label =
-    item.dataset.controllerLabel ??
-    item.getAttribute('aria-label') ??
-    (item instanceof HTMLInputElement
-      ? (item.labels?.[0]?.textContent ?? item.placeholder)
-      : null) ??
-    item.textContent?.trim();
-  const typing = Boolean(item.closest('[data-controller-keyboard]'));
-  return {
-    label: typing ? 'Keyboard' : label,
-    system: item.dataset.controllerSystem,
-    alternate: alternateAction(item)?.label,
-    select:
-      item instanceof HTMLSelectElement
-        ? 'Change'
-        : item.matches('input[type=search]')
-          ? 'Type'
-          : 'Select',
-    overlay,
-    typing,
-    submit: item
-      .closest('[data-controller-keyboard]')
-      ?.querySelector('[data-controller-action="done"]')?.textContent,
-  };
-}
 
 export function NavigationHints({
   mode,
@@ -67,10 +11,13 @@ export function NavigationHints({
   home,
 }: {
   mode: InputMode;
-  hint: ReturnType<typeof describeFocus>;
+  hint: FocusHint;
   home: boolean;
 }) {
   const controller = mode === 'controller';
+  // Native fields keep their editing shortcuts. Don't advertise commands
+  // that directional keyboard mode deliberately passes through.
+  if (!controller && hint.field) return null;
   return (
     <div
       className={classes.bar}
@@ -78,8 +25,11 @@ export function NavigationHints({
     >
       <div className={classes.context}>
         {controller ? <IconDeviceGamepad2 size={23} /> : <IconKeyboard size={22} />}
-        <span className="romd-card-title">{hint.label}</span>
-        {hint.system && <span className="romd-metadata">{hint.system}</span>}
+        <span className={`romd-section-heading ${classes.title}`}>{hint.label}</span>
+        {hint.system && <span className={`romd-metadata ${classes.system}`}>{hint.system}</span>}
+        {hint.position && (
+          <span className={`romd-metadata ${classes.position}`}>{hint.position}</span>
+        )}
       </div>
       <div className={`romd-body ${classes.actions}`}>
         {hint.typing && controller && (
@@ -104,7 +54,9 @@ export function NavigationHints({
           </span>
         )}
         {!hint.overlay && (
-          <span>{controller ? <FaceButtonGlyph lit="top" /> : <kbd>/</kbd>} Search</span>
+          <span className={classes.search}>
+            {controller ? <FaceButtonGlyph lit="top" /> : <kbd>/</kbd>} Search
+          </span>
         )}
         {hint.alternate && (controller || !hint.typing) && (
           <span>
@@ -115,7 +67,7 @@ export function NavigationHints({
           {controller ? <FaceButtonGlyph lit="right" /> : <kbd>Esc</kbd>}
           {hint.overlay ? 'Close' : home ? 'Home' : 'Back'}
         </span>
-        <span>
+        <span className={classes.primary}>
           {controller ? <FaceButtonGlyph lit="bottom" /> : <kbd>Enter</kbd>} {hint.select}
         </span>
       </div>

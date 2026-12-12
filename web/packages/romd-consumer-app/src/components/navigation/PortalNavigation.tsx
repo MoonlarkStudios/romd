@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { type PortalPadInput, usePortalGamepad } from '../player/useMenuGamepad';
-import { alternateAction, describeFocus, type InputMode, NavigationHints } from './NavigationHints';
+import { type InputMode, NavigationHints } from './NavigationHints';
+import { alternateAction, control, describeFocus, type FocusHint } from './navigationActions';
 import { firstControl, focusControl, isTarget, moveFocus, topLayer } from './spatialNavigation';
 import { usePortalHistory } from './usePortalHistory';
 
@@ -26,10 +27,6 @@ const shortcuts: Record<string, PortalPadInput> = {
   '[': 'earlier',
   ']': 'later',
 };
-
-function control(action: string, root: ParentNode = document) {
-  return root.querySelector<HTMLElement>(`[data-controller-action="${action}"]`);
-}
 
 // Reuse Mantine's own listbox, menu and modal semantics. Synthetic events
 // dispatched here must never re-enter the portal's keyboard shortcuts.
@@ -58,6 +55,12 @@ function cycleOption(field: HTMLSelectElement) {
   }
 }
 
+function sameHint(previous: FocusHint, next: FocusHint) {
+  let key: keyof FocusHint;
+  for (key in next) if (previous[key] !== next[key]) return false;
+  return true;
+}
+
 export function PortalNavigation({
   sections,
   sectionIndex,
@@ -68,7 +71,7 @@ export function PortalNavigation({
   const navigate = useNavigate();
   const history = usePortalHistory();
   const [mode, setMode] = useState<InputMode>();
-  const [hint, setHint] = useState<ReturnType<typeof describeFocus>>();
+  const [hint, setHint] = useState<FocusHint>();
   const previousFocus = useRef<
     | {
         item: HTMLElement;
@@ -104,18 +107,7 @@ export function PortalNavigation({
       item,
       !!layer || item.matches('[role="combobox"][aria-expanded="true"]'),
     );
-    setHint((previous) =>
-      previous &&
-      previous.label === next.label &&
-      previous.system === next.system &&
-      previous.select === next.select &&
-      previous.alternate === next.alternate &&
-      previous.overlay === next.overlay &&
-      previous.typing === next.typing &&
-      previous.submit === next.submit
-        ? previous
-        : next,
-    );
+    setHint((previous) => (previous && sameHint(previous, next) ? previous : next));
   };
 
   const landing = (layer?: HTMLElement) => {
@@ -192,6 +184,9 @@ export function PortalNavigation({
         'hidden',
         'inert',
         'data-controller-drawer',
+        'data-controller-position',
+        'data-controller-label',
+        'data-controller-select',
       ],
     });
     document.addEventListener('focusin', queue);
@@ -284,12 +279,7 @@ export function PortalNavigation({
       return;
     }
     if (input === 'alternate') {
-      const action = alternateAction(item);
-      if (action?.button?.matches('.romd-play-later-icon') && location.pathname === '/play-later')
-        action.button.focus({
-          preventScroll: true,
-        });
-      action?.button?.click();
+      alternateAction(item)?.button?.click();
       return;
     }
     if (input === 'select') {

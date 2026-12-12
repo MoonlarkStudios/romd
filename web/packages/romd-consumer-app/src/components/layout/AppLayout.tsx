@@ -130,6 +130,7 @@ export function AppLayout() {
     >
       <a
         className="romd-body romd-skip-link"
+        data-controller-skip
         href={`#${mainContentId}`}
         onClick={skipToContent}
       >
@@ -182,6 +183,7 @@ export function AppLayout() {
                 component={Link}
                 to="/"
                 className="romd-brand"
+                data-controller-skip
                 aria-label="ROMD home"
                 style={{
                   textDecoration: 'none',

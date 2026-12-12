@@ -192,6 +192,9 @@ export function CollectionDetail() {
                           className={classes.game}
                           data-controller-default
                           data-controller-label={game.name}
+                          data-controller-system={game.system.compactLabel}
+                          data-controller-position={`${index + 1} / ${games.length}`}
+                          data-controller-select="View game"
                           to={`/titles/${game.id}`}
                         >
                           <span

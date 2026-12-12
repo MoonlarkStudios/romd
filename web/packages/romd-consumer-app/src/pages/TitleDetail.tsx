@@ -187,7 +187,7 @@ export function TitleDetail() {
         transitionEnabled={transitionEnabled}
         actions={
           <HeroActions
-            titleId={title.id}
+            title={title}
             releases={title.releases}
             defaultReleaseId={title.defaultReleaseId ?? null}
             selectedRelease={selectedRelease}
@@ -595,7 +595,7 @@ function getCapabilityGatedPreflight(
 }
 
 interface HeroActionsProps {
-  titleId: string;
+  title: Pick<ConsumerTitleDetail, 'id' | 'name' | 'system'>;
   releases: ConsumerRelease[];
   defaultReleaseId: string | null;
   selectedRelease: ConsumerRelease | null;
@@ -607,7 +607,7 @@ interface HeroActionsProps {
 }
 
 function HeroActions({
-  titleId,
+  title,
   releases,
   defaultReleaseId,
   selectedRelease,
@@ -641,6 +641,9 @@ function HeroActions({
     className: classes.primaryAction,
     'aria-label': action,
     'data-controller-default': true,
+    'data-controller-label': title.name,
+    'data-controller-system': title.system.compactLabel,
+    'data-controller-select': action,
     'aria-describedby': hasVersions ? captionId : undefined,
   };
   const label = (
@@ -678,7 +681,7 @@ function HeroActions({
           <Button
             {...primaryProps}
             component={TitleLink}
-            to={`/titles/${titleId}/releases/${selectedRelease.id}/play`}
+            to={`/titles/${title.id}/releases/${selectedRelease.id}/play`}
             leftSection={<IconPlayerPlayFilled size={18} />}
           >
             {label}

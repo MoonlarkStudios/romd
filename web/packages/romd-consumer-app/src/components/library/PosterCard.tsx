@@ -15,6 +15,7 @@ type PosterTitle = ConsumerTitleCard | ConsumerCollectionTitle | RecentlyPlayedT
 
 interface PosterCardProps {
   title: PosterTitle;
+  position?: string;
   /** Rails reveal the name on hover or focus; grids always show it below the cover. */
   caption: 'reveal' | 'below';
   /** Shown below the name in grids; leave it out where every title shares a system. */
@@ -25,6 +26,7 @@ interface PosterCardProps {
 
 export function PosterCard({
   title,
+  position,
   caption,
   showSystem = true,
   matchedName,
@@ -60,6 +62,8 @@ export function PosterCard({
         aria-label={title.name}
         data-controller-default
         data-controller-label={title.name}
+        data-controller-select="View game"
+        data-controller-position={position}
         data-controller-system={title.system.compactLabel}
         aria-description={!reveal && showSystem ? title.system.name : undefined}
         className={reveal ? 'romd-shelf-cover' : undefined}

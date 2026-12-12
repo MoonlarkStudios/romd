@@ -1,4 +1,5 @@
 .keyboard {
+  padding-block-start: var(--mantine-spacing-xs);
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
   grid-auto-rows: clamp(2.25rem, 7.5dvh, 3.25rem);

@@ -1,4 +1,4 @@
-import { ActionIcon, Modal } from '@mantine/core';
+import { ActionIcon, Modal, VisuallyHidden } from '@mantine/core';
 import { romdLayout } from '@romd/foundation';
 import {
   IconBookmark,
@@ -38,39 +38,58 @@ const links = [
 const shortcuts = [
   {
     label: 'Move',
-    key: 'Arrows',
+    keys: [
+      'Arrows',
+    ],
     icon: (
       <>
-        <DpadGlyph lit="horizontal" />
-        <DpadGlyph lit="vertical" />
+        <DpadGlyph lit="both" />
+        <VisuallyHidden>D-pad</VisuallyHidden>
       </>
     ),
+    pad: 'or left stick',
   },
   {
     label: 'Select',
-    key: 'Enter',
+    keys: [
+      'Enter',
+    ],
     icon: <FaceButtonGlyph lit="bottom" />,
+    pad: 'Bottom',
   },
   {
     label: 'Go back',
-    key: 'Esc',
+    keys: [
+      'Esc',
+    ],
     icon: <FaceButtonGlyph lit="right" />,
+    pad: 'Right',
   },
   {
     label: 'Search',
-    key: '/',
+    keys: [
+      '/',
+    ],
     icon: <FaceButtonGlyph lit="top" />,
+    pad: 'Top',
   },
   {
-    label: 'Secondary action',
-    key: 'X',
+    label: 'Collection / Play Later',
+    keys: [
+      'X',
+    ],
     icon: <FaceButtonGlyph lit="left" />,
+    pad: 'Left',
   },
   {
     label: 'Switch sections',
-    key: '[  ]',
+    keys: [
+      '[',
+      ']',
+    ],
     icon: (
       <>
+        <VisuallyHidden>Left and right shoulders</VisuallyHidden>
         <ShoulderGlyph side="left" />
         <ShoulderGlyph side="right" />
       </>
@@ -78,8 +97,10 @@ const shortcuts = [
   },
   {
     label: 'Quick menu',
-    key: '?',
-    icon: <span className="romd-metadata">Start</span>,
+    keys: [
+      '?',
+    ],
+    icon: <kbd>Start</kbd>,
   },
 ];
 
@@ -104,7 +125,12 @@ export function QuickMenu() {
         onClose={() => setOpened(false)}
         centered
         radius="lg"
-        size="32rem"
+        size="var(--romd-guide-width, 38rem)"
+        yOffset="var(--mantine-spacing-md)"
+        classNames={{
+          root: classes.guide,
+          body: classes.guideBody,
+        }}
         title={<span className="romd-section-heading">Quick menu</span>}
         closeButtonProps={{
           'aria-label': 'Close quick menu',
@@ -117,7 +143,7 @@ export function QuickMenu() {
           {links.map(({ path, label, Icon }, index) => (
             <Link
               key={path}
-              className="romd-body"
+              className="romd-card-title"
               data-autofocus={index === 0 || undefined}
               to={path}
               onClick={() => setOpened(false)}
@@ -130,16 +156,41 @@ export function QuickMenu() {
             </Link>
           ))}
         </div>
-        <h2 className="romd-eyebrow">Navigation</h2>
-        <dl className={classes.shortcuts}>
-          {shortcuts.map(({ label, key, icon }) => (
-            <div key={label}>
-              <dt className="romd-body">{label}</dt>
-              <dd>{icon}</dd>
-              <dd className="romd-metadata">{key}</dd>
-            </div>
-          ))}
-        </dl>
+        <table
+          className={classes.shortcuts}
+          aria-label="Navigation shortcuts"
+          tabIndex={-1}
+          data-controller-scroll
+        >
+          <thead>
+            <tr className="romd-eyebrow">
+              <th scope="col">Action</th>
+              <th scope="col">Controller</th>
+              <th scope="col">Keyboard</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shortcuts.map(({ label, keys, icon, pad }) => (
+              <tr
+                key={label}
+                className="romd-body"
+              >
+                <th scope="row">{label}</th>
+                <td>
+                  <span className={classes.pad}>
+                    {icon}
+                    {pad && <span>{pad}</span>}
+                  </span>
+                </td>
+                <td>
+                  {keys.map((key) => (
+                    <kbd key={key}>{key}</kbd>
+                  ))}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </Modal>
     </>
   );

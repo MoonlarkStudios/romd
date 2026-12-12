@@ -79,6 +79,8 @@ export function TitleListRow({ title, matchedName, playLaterAction }: TitleListR
             to={`/titles/${title.id}`}
             data-controller-default
             data-controller-label={title.name}
+            data-controller-select="View game"
+            data-controller-system={title.system.compactLabel}
             fw={800}
             truncate
             style={{

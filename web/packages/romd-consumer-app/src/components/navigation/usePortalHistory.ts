@@ -1,10 +1,13 @@
 import { useLayoutEffect, useRef } from 'react';
-import { useLocation, useNavigate, useNavigationType } from 'react-router';
-import { collectionsSearch } from './titleNavigation';
+import { type Location, useLocation, useNavigate, useNavigationType } from 'react-router';
+import { readConsoleCardReturn } from './consoleNavigation';
+import { collectionsSearch, readReturnContext, titleRailKey } from './titleNavigation';
 
 interface Entry {
   key: string;
   path: string;
+  href: string;
+  backKey?: string;
   focused?: {
     href: string;
     rail?: string;
@@ -18,6 +21,36 @@ function parent(path: string, state: unknown) {
   if (path.startsWith('/activity/')) return '/activity';
   if (path.startsWith('/titles/')) return '/library';
   return '/';
+}
+
+// Keep real browser entries for navigate(delta), but give explicit return links
+// the original page's parent. They push a new entry on top of the game or console.
+function nextEntry(entries: Entry[], location: Location, replace: boolean): Entry {
+  const { key, pathname: path, search, hash, state } = location;
+  const href = path + search + hash;
+  const previous = replace ? entries.pop() : entries.at(-1);
+  if (state?.restoreTitleReturn || state?.restoreConsoleList) {
+    const originKey = state.restoreConsoleList
+      ? readConsoleCardReturn(state.restoreConsoleCard)?.entryKey
+      : readReturnContext({
+          titleReturn: state.restoreTitleReturn,
+        }).titleCard?.entryKey;
+    const origin = entries.find((entry) => entry.key === originKey && entry.href === href);
+    return {
+      key,
+      path,
+      href,
+      backKey: origin?.backKey,
+      focused: origin?.focused,
+    };
+  }
+  const parentEntry = replace ? entries.find((entry) => entry.key === previous?.backKey) : previous;
+  return {
+    key,
+    path,
+    href,
+    backKey: parentEntry?.path === path ? parentEntry.backKey : parentEntry?.key,
+  };
 }
 
 // Track only entries observed inside this mounted portal. Back can skip a
@@ -38,11 +71,7 @@ export function usePortalHistory() {
       return;
     }
     if (action === 'POP') entries.length = 0;
-    if (action === 'REPLACE') entries.pop();
-    entries.push({
-      key: location.key,
-      path: location.pathname,
-    });
+    entries.push(nextEntry(entries, location, action === 'REPLACE'));
     if (entries.length > 64) entries.shift();
   }, [
     location,
@@ -54,7 +83,7 @@ export function usePortalHistory() {
     if (!current || !(element instanceof HTMLAnchorElement) || !element.closest('main')) return;
     current.focused = {
       href: element.href,
-      rail: element.closest<HTMLElement>('[data-navigation-rail]')?.dataset.navigationRail,
+      rail: titleRailKey(element),
       role: element.dataset.titleCardLinkRole,
     };
   }
@@ -66,7 +95,7 @@ export function usePortalHistory() {
       (link) =>
         link.href === last.href &&
         link.dataset.titleCardLinkRole === last.role &&
-        link.closest<HTMLElement>('[data-navigation-rail]')?.dataset.navigationRail === last.rail &&
+        titleRailKey(link) === last.rail &&
         !link.closest('[inert]'),
     );
   }
@@ -74,9 +103,9 @@ export function usePortalHistory() {
   function back() {
     const entries = stack.current;
     const path = location.pathname;
-    let index = entries.length - 2;
-    while (index >= 0 && entries[index].path === path) index--;
-    if (index >= 0 && !location.state?.restoreTitleReturn && !location.state?.restoreConsoleList) {
+    const backKey = entries.at(-1)?.backKey;
+    const index = entries.findIndex((entry) => entry.key === backKey);
+    if (index >= 0) {
       void navigate(index - entries.length + 1);
       return;
     }

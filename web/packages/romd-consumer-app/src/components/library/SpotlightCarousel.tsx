@@ -20,6 +20,13 @@ import { SpotlightMetadata } from './SpotlightMetadata';
 type SpotlightTitle = ConsumerTitleCard & {
   collection?: ConsumerCollection;
 };
+function pickControl(side: 'next' | 'previous') {
+  return {
+    'aria-label': side === 'next' ? 'Next featured game' : 'Previous featured game',
+    'data-controller-action': `${side}-pick`,
+  };
+}
+
 export function SpotlightCarousel({ titles }: { titles: SpotlightTitle[] }) {
   const selection = useOutletContext<FeaturedGameSelection | null>();
   const [initialSlide] = useState(() =>
@@ -35,7 +42,10 @@ export function SpotlightCarousel({ titles }: { titles: SpotlightTitle[] }) {
   });
   const multiple = titles.length > 1;
   return (
-    <Box className="romd-spotlight-carousel">
+    <Box
+      className="romd-spotlight-carousel"
+      data-controller-spotlight
+    >
       {/* Mantine's root is the carousel region; naming it makes it the one landmark for this block. */}
       <Carousel
         aria-label="Featured games"
@@ -58,12 +68,8 @@ export function SpotlightCarousel({ titles }: { titles: SpotlightTitle[] }) {
         controlSize={44}
         nextControlIcon={<IconChevronRight size={24} />}
         previousControlIcon={<IconChevronLeft size={24} />}
-        nextControlProps={{
-          'aria-label': 'Next featured game',
-        }}
-        previousControlProps={{
-          'aria-label': 'Previous featured game',
-        }}
+        nextControlProps={pickControl('next')}
+        previousControlProps={pickControl('previous')}
         classNames={{
           container: 'romd-spotlight-slides',
           control: 'romd-spotlight-control',
@@ -95,6 +101,7 @@ export function SpotlightCarousel({ titles }: { titles: SpotlightTitle[] }) {
       {multiple && (
         <nav
           className="romd-spotlight-pagination"
+          data-controller-skip
           aria-label="Choose featured game"
         >
           {titles.map((title, index) => (
@@ -230,6 +237,8 @@ function TitleSpotlight({
               onClick={onOpen}
               data-controller-default
               data-controller-label={title.name}
+              data-controller-select="View game"
+              data-controller-system={title.system.compactLabel}
               variant="default"
               className="romd-spotlight-details"
             >
@@ -242,6 +251,7 @@ function TitleSpotlight({
                 component={Link}
                 to={`/collections/${collection.id}`}
                 data-controller-label={collection.name}
+                data-controller-select="Open collection"
               >
                 Open collection
               </Button>

@@ -25,6 +25,7 @@ function CollectionsLink({ count }: { count: number }) {
   return (
     <Link
       className="romd-all-collections"
+      data-controller-directory
       to="/collections"
     >
       {count === 1 ? 'All collections' : `All ${count} collections`}

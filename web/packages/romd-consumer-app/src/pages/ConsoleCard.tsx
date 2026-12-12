@@ -34,6 +34,7 @@ export function ConsoleCard({
         data-variant={variant}
         data-controller-default
         data-controller-label={system.name}
+        data-controller-select="Browse games"
         to={`/systems/${encodeURIComponent(system.key)}`}
         data-console-card={listEntryKey ? system.key : undefined}
         state={

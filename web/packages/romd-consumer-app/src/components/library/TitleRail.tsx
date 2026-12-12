@@ -119,7 +119,7 @@ export function TitleRail({
               component={Link}
               to={seeAllTo}
               className="romd-shelf-heading-link"
-              data-controller-more
+              data-controller-more={seeAllTo.startsWith('/collections/') ? 'Collection' : 'See all'}
             >
               {title}
               <IconChevronRight
@@ -169,13 +169,14 @@ export function TitleRail({
           data-navigation-rail={seeAllTo ?? title}
           className="romd-rail romd-plain-list"
         >
-          {titles.map((railTitle) => (
+          {titles.map((railTitle, index) => (
             <TitleCardContext
               key={railTitle.id}
               value={railTitle}
             >
               <PosterCard
                 title={railTitle}
+                position={`${index + 1} / ${titleCount}`}
                 caption="reveal"
               />
             </TitleCardContext>
@@ -203,6 +204,7 @@ function RailArrow({ side, onClick, disabled, controls }: RailArrowProps) {
   return (
     <Box
       className="romd-rail-arrow"
+      data-controller-skip
       data-disabled={disabled || undefined}
       style={{
         position: 'absolute',
