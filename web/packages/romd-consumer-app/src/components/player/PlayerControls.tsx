@@ -1,4 +1,4 @@
-import type { BindingChange, BindingRow, PadBinding } from '@romd/player-protocol';
+import { type BindingRow, PLAYER_PAD_SHORTCUTS } from '@romd/player-protocol';
 import {
   IconArrowRight,
   IconArrowsExchange,
@@ -11,53 +11,15 @@ import {
   IconTrash,
 } from '@tabler/icons-react';
 import { type PointerEvent, useEffect, useRef, useState } from 'react';
-import type { EditorBindings } from '../../controls/editor';
+import type { ControlChange, EditorBindings } from '../../controls/editor';
+import { oppositeStickId } from '../../controls/emulatorjs/actions';
+import { activePad, readGamepads } from '../../controls/gamepads';
 import { ControllerDiagram } from '../controls/ControllerDiagram';
+import { ControllerTester } from '../controls/ControllerTester';
+import { PadLabel } from '../controls/PadLabel';
 import { FaceButtonGlyph } from './PadGlyphs';
 import classes from './PlayerShell.module.css';
 import type { BindingEdit, useBindingEditor } from './useBindingEditor';
-
-const faces = [
-  'bottom',
-  'right',
-  'left',
-  'top',
-] as const;
-const buttons = [
-  'Bottom',
-  'Right',
-  'Left',
-  'Top',
-  'L1',
-  'R1',
-  'L2',
-  'R2',
-  'Select',
-  'Start',
-  'L3',
-  'R3',
-  'D-pad ↑',
-  'D-pad ↓',
-  'D-pad ←',
-  'D-pad →',
-  'Home',
-];
-
-function PadLabel({ input, standard }: { input: PadBinding | null; standard: boolean }) {
-  if (!input) return '—';
-  const { index } = input;
-  if (input.kind === 'axis') {
-    if (index > 3 || !standard) return `Axis ${index + 1} ${input.direction > 0 ? '+' : '−'}`;
-    const arrow = index % 2 ? (input.direction > 0 ? '↓' : '↑') : input.direction > 0 ? '→' : '←';
-    return `${index < 2 ? 'L' : 'R'} stick ${arrow}`;
-  }
-  if (!standard || !buttons[index]) return `Button ${index + 1}`;
-  return (
-    <>
-      {faces[index] && <FaceButtonGlyph lit={faces[index]} />} {buttons[index]}
-    </>
-  );
-}
 
 function keyLabel(key: string) {
   return key.replace(' arrow', '').replace('Arrow', '').toUpperCase();
@@ -65,6 +27,7 @@ function keyLabel(key: string) {
 
 export interface ControlScope {
   system: string;
+  shortcuts?: boolean;
   game?: string;
   override: boolean;
   saved?: boolean;
@@ -78,7 +41,7 @@ interface Props {
   player: number;
   onPlayer: (index: number) => void;
   editor: ReturnType<typeof useBindingEditor>;
-  onChange: (change: BindingChange) => void;
+  onChange: (change: ControlChange) => void;
 }
 
 export function PlayerControls({
@@ -94,7 +57,8 @@ export function PlayerControls({
   const [focused, setFocused] = useState<BindingRow | null>(null);
   const [hovered, setHovered] = useState<BindingRow | null>(null);
   const { slot, groups } = players[player];
-  const standard = slot === null || navigator.getGamepads?.()[slot]?.mapping === 'standard';
+  const controller = activePad(readGamepads() ?? [], standalone ? 'any' : slot);
+  const standard = !controller || controller.mapping === 'standard';
   const { edit, begin, cancel } = editor;
   const preview = edit ? ('row' in edit ? edit.row : null) : (hovered ?? focused);
   const target = preview ? targets.get(preview.id) : undefined;
@@ -114,7 +78,8 @@ export function PlayerControls({
       className={classes.controlsBody}
       data-editing={!!edit || undefined}
     >
-      {(!edit || target) && (
+      {!edit && scope?.shortcuts && <ShortcutGuide />}
+      {!scope?.shortcuts && (!edit || target) && (
         <ControllerDiagram
           system={system}
           label={scope?.system ?? system.toUpperCase()}
@@ -123,7 +88,15 @@ export function PlayerControls({
           editing={!!edit}
         />
       )}
-      {edit?.action === 'assign' ? (
+      {edit?.action === 'test' ? (
+        <ControllerTester
+          bindings={bindings}
+          player={player}
+          standalone={standalone}
+          label={scope?.system ?? system.toUpperCase()}
+          onDone={cancel}
+        />
+      ) : edit?.action === 'assign' ? (
         <ControllerPicker
           bindings={bindings}
           player={player}
@@ -149,6 +122,13 @@ export function PlayerControls({
             edit={edit}
             player={player}
             standard={standard}
+            opposite={
+              edit.action === 'map' && scope && targets.get(edit.row.id)?.startsWith('stick')
+                ? groups
+                    .flatMap((group) => group.rows)
+                    .find((row) => row.id === oppositeStickId(edit.row.id))
+                : undefined
+            }
             slot={standalone ? 'any' : slot}
             onCancel={cancel}
             onChange={(change) => {
@@ -167,7 +147,12 @@ export function PlayerControls({
             className={classes.scope}
             data-override={scope.override || undefined}
           >
-            {scope.override ? (
+            {scope.shortcuts ? (
+              <IconKeyboard
+                size={23}
+                aria-hidden="true"
+              />
+            ) : scope.override ? (
               <IconDeviceGamepad
                 size={23}
                 aria-hidden="true"
@@ -179,7 +164,13 @@ export function PlayerControls({
               />
             )}
             <div>
-              <strong>{scope.override ? 'This game only' : `All ${scope.system} games`}</strong>
+              <strong>
+                {scope.shortcuts
+                  ? 'All systems and games'
+                  : scope.override
+                    ? 'This game only'
+                    : `All ${scope.system} games`}
+              </strong>
               <output>
                 {scope.saved && !bindings.issue
                   ? 'Saved locally'
@@ -231,7 +222,7 @@ export function PlayerControls({
               : 'Browser storage unavailable. Changes won’t be saved.'}
           </output>
         )}
-        {standalone ? null : pads.length ? (
+        {standalone || scope?.shortcuts ? null : pads.length ? (
           <button
             type="button"
             className={`${classes.setting} ${classes.device}`}
@@ -260,7 +251,7 @@ export function PlayerControls({
             Keyboard only · No controller connected
           </span>
         )}
-        {touch !== null && player === 0 && (
+        {!scope?.shortcuts && touch !== null && player === 0 && (
           <button
             type="button"
             role="switch"
@@ -299,7 +290,9 @@ export function PlayerControls({
               className={classes.bindingGroup}
               key={group.label}
             >
-              <h3 className={`${classes.groupLabel} romd-eyebrow`}>{group.label}</h3>
+              {!scope?.shortcuts && (
+                <h3 className={`${classes.groupLabel} romd-eyebrow`}>{group.label}</h3>
+              )}
               {group.rows.map((row) => (
                 <div
                   key={row.id}
@@ -387,6 +380,30 @@ export function PlayerControls({
         </div>
       </div>
     </div>
+  );
+}
+
+function ShortcutGuide() {
+  return (
+    <aside className={classes.shortcutGuide}>
+      <h3 className="romd-section-heading">Built-in shortcuts</h3>
+      <p className={classes.settingNote}>
+        Hold <kbd className={classes.key}>Select</kbd> during play to see the combinations available
+        for your game.
+      </p>
+      <dl>
+        {PLAYER_PAD_SHORTCUTS.map(({ event, label, control }) => (
+          <div key={event}>
+            <dt>{label}</dt>
+            <dd className="romd-metadata">Select + {control}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className={classes.settingNote}>
+        These combinations stay fixed. The editable keys and buttons trigger emulator actions
+        separately.
+      </p>
+    </aside>
   );
 }
 
@@ -490,6 +507,7 @@ function BindingEditor({
   player,
   slot,
   standard,
+  opposite,
   onChange,
   onCancel,
 }: {
@@ -497,18 +515,21 @@ function BindingEditor({
   edit: Exclude<
     BindingEdit,
     {
-      action: 'assign' | 'scope';
+      action: 'assign' | 'scope' | 'test';
     }
   >;
   player: number;
   slot: number | null | 'any';
   standard: boolean;
-  onChange: (change: BindingChange) => void;
+  opposite?: BindingRow;
+  onChange: (change: ControlChange) => void;
   onCancel: () => void;
 }) {
   const actions = useRef<HTMLDivElement>(null);
   const candidate = edit.action === 'map' ? edit.candidate : undefined;
   const listening = edit.action === 'map' && !candidate;
+  const [paired, setPaired] = useState(true);
+  const axis = opposite && candidate?.input.kind === 'axis' ? candidate.input : null;
   const row = 'row' in edit ? edit.row : null;
   const name = row ? row.name : '';
   const title =
@@ -528,6 +549,13 @@ function BindingEditor({
   ]);
   const confirm = () => {
     if (edit.action === 'map' && !candidate) return;
+    if (paired && axis && row)
+      return onChange({
+        action: 'axis',
+        id: row.id,
+        player,
+        input: axis,
+      });
     if ('row' in edit)
       onChange({
         action: 'map',
@@ -546,9 +574,11 @@ function BindingEditor({
     >
       {candidate
         ? scope
-          ? scope.override
-            ? 'Save for this game'
-            : `Save for ${scope.system}`
+          ? scope.shortcuts
+            ? 'Save for all games'
+            : scope.override
+              ? 'Save for this game'
+              : `Save for ${scope.system}`
           : 'Apply'
         : edit.action === 'reset'
           ? 'Restore'
@@ -558,15 +588,22 @@ function BindingEditor({
   return (
     <div className={`${classes.setting} ${classes.bindingEditor}`}>
       <span className="romd-eyebrow">
-        {scope && (scope.override ? 'This game only · ' : `All ${scope.system} games · `)}
+        {scope &&
+          (scope.shortcuts
+            ? 'All systems · '
+            : scope.override
+              ? 'This game only · '
+              : `All ${scope.system} games · `)}
         {row ? `Player ${player + 1}` : 'All players'}
       </span>
       <h3 className="romd-section-heading">{title}</h3>
       {scope && (
         <span className={classes.settingNote}>
-          {scope.override
-            ? `Only ${scope.game} will change.`
-            : `Applies to ${scope.system} games unless they have custom controls.`}
+          {scope.shortcuts
+            ? 'Saves this shortcut set for all games in this browser, replacing any older game shortcuts.'
+            : scope.override
+              ? `Only ${scope.game} will change.`
+              : `Applies to ${scope.system} games unless they have custom controls.`}
         </span>
       )}
       <div aria-live="polite">
@@ -615,11 +652,34 @@ function BindingEditor({
             {row
               ? 'Removes both the key and the controller input for this action.'
               : edit.action === 'clear'
-                ? 'Removes every key and controller input for all four players.'
-                : 'Replaces all four players’ mappings with the original emulator controls.'}
+                ? scope?.shortcuts
+                  ? 'Removes the shortcut keys and buttons for all four players. Game controls stay the same.'
+                  : 'Removes the game controls for all four players. Player shortcuts stay the same.'
+                : scope?.shortcuts
+                  ? 'Restores the original shortcuts for all four players. Game controls stay the same.'
+                  : 'Restores the original game controls for all four players. Player shortcuts stay the same.'}
           </span>
         )}
       </div>
+      {axis && opposite && (
+        <button
+          type="button"
+          className={`${classes.setting} ${classes.device}`}
+          role="switch"
+          aria-checked={paired}
+          onClick={() => setPaired(!paired)}
+        >
+          Also map {opposite.name.toLowerCase()} to{' '}
+          <PadLabel
+            standard={standard}
+            input={{
+              ...axis,
+              direction: axis.direction === 1 ? -1 : 1,
+            }}
+          />
+          <span className={classes.switch} />
+        </button>
+      )}
       <div
         className={classes.slotActions}
         data-actions="binding-confirm"

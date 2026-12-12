@@ -18,6 +18,7 @@ function fixture(
   version = '4.2.3',
   quickSaves = true,
   transport?: Parameters<typeof installSessionShell>[6],
+  axisInput?: Parameters<typeof installSessionShell>[7],
 ) {
   const game = vi.fn();
   const forward = (type: string) => (event: Record<string, unknown>) =>
@@ -46,6 +47,7 @@ function fixture(
     post,
     () => quickSaves,
     transport,
+    axisInput,
   );
   const press = (index: number, pad = 0) => {
     sampled[pad] ??= [];
@@ -182,6 +184,31 @@ describe('installSessionShell', () => {
     press(7);
     shell?.setMode('menu', false);
     expect(setSpeed).toHaveBeenLastCalledWith(false);
+  });
+
+  it('releases mapped axes on pause and disconnect and keeps test inputs out of play', () => {
+    const mapped = vi.fn(() => true);
+    const { shell, tilt, runtime, game } = fixture('4.2.3', true, undefined, mapped);
+    active = shell;
+    tilt(0.32);
+    expect(mapped).toHaveBeenCalledExactlyOnceWith(0, 'LEFT_STICK_X', 0.32);
+    shell?.setMode('menu', false);
+    expect(mapped).toHaveBeenLastCalledWith(0, 'LEFT_STICK_X', 0);
+    mapped.mockClear();
+    tilt(-0.8);
+    tilt(0);
+    expect(mapped).not.toHaveBeenCalled();
+    shell?.setMode('play', false);
+    tilt(-0.15);
+    expect(mapped).toHaveBeenCalledExactlyOnceWith(0, 'LEFT_STICK_X', -0.15);
+    runtime.gamepad.listeners.disconnected({
+      gamepadIndex: 0,
+    });
+    expect(mapped).toHaveBeenLastCalledWith(0, 'LEFT_STICK_X', 0);
+    expect(game).not.toHaveBeenCalled();
+    shell?.setMode('panel', false);
+    tilt(0.9);
+    expect(game).toHaveBeenCalledExactlyOnceWith('axis', 'LEFT_STICK_X', 0.9, 'axischanged');
   });
 
   it('leaves unsupported versions and runtime shapes untouched', () => {

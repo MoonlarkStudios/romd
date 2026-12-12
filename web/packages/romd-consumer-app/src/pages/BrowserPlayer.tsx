@@ -12,7 +12,6 @@ import {
 } from '@mantine/core';
 import romdLogo from '@romd/foundation/brand/romd-lockup-horizontal-dark.svg';
 import {
-  type BindingChange,
   type PlayerBindingsMessage,
   type PlayerEventName,
   type PlayerTransportMessage,
@@ -62,7 +61,8 @@ import { useStageFullscreen } from '../components/player/useStageFullscreen';
 import { useWakeLock } from '../components/player/useWakeLock';
 import { StatusState } from '../components/status/StatusState';
 import { useAuth } from '../contexts/AuthContext';
-import { editorBindings } from '../controls/editor';
+import { type ControlChange, editorBindings } from '../controls/editor';
+import { shortcutKey } from '../controls/emulatorjs/actions';
 import {
   acceptLegacy,
   type ControlProfile,
@@ -71,6 +71,7 @@ import {
   controlProfile,
   editControls,
   inheritControls,
+  playbackLayout,
   readControls,
   saveControls,
 } from '../controls/profiles';
@@ -223,6 +224,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const timelineCancelled = useRef(false);
   const [menuFocus, setMenuFocus] = useState<PlayerMenuItem>('resume');
   const [topBarHeld, setTopBarHeld] = useState(false);
+  const [sharedShortcuts, setSharedShortcuts] = useState<ControlSelection | null>(null);
   const [selection, setSelection] = useState<ControlSelection | null>(null);
   const [bindings, setBindings] = useState<PlayerBindingsMessage | null>(null);
   const [sound, setSound] = useState<PlayerSound | null>(null);
@@ -554,6 +556,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       setControlsAvailable(false);
       setShellAvailable(false);
       setSelection(null);
+      setSharedShortcuts(null);
       setBindings(null);
       setSound(null);
       setTransport(null);
@@ -767,6 +770,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
 
     let active = true;
     const controls = readControls(playerSession.profile);
+    const shortcuts = readControls(controlProfile(playerSession.profile.account, shortcutKey));
     let receivedLayout = false;
     const bridge = createPlayerBridge(
       frame,
@@ -776,7 +780,10 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         displayName: playerSession.displayName,
         verifiedFile: playerSession.file,
         saveId: playerSession.saveId,
-        controls,
+        controls: {
+          layout: playbackLayout(controls, shortcuts),
+          importLegacy: controls.importLegacy,
+        },
         recoverOlderSaves: playerSession.recoverOlderSaves,
       },
       (event) => {
@@ -801,13 +808,15 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         if (event.type === 'bindings') {
           if (event.layout && !receivedLayout) {
             receivedLayout = true;
-            setSelection(
-              acceptLegacy(
-                playerSession.profile,
-                controls,
-                event.imported ? event.layout : undefined,
-              ),
+            const selected = acceptLegacy(
+              playerSession.profile,
+              controls,
+              event.imported ? event.layout : undefined,
             );
+            setSelection(selected);
+            setSharedShortcuts(shortcuts);
+            if (event.imported && shortcuts.layout)
+              playerBridgeRef.current?.setLayout(playbackLayout(selected, shortcuts));
           }
           setBindings(event);
           return;
@@ -1047,26 +1056,39 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     'loading-emulator',
   ].includes(playerStatus.status);
 
-  const changeBindings = (change: BindingChange) => {
+  const changeBindings = (change: ControlChange) => {
     if (
       !selection ||
+      !sharedShortcuts ||
       !playerSession ||
       !bindings?.layout ||
       change.action === 'assign' ||
       change.action === 'touch'
     ) {
-      playerBridgeRef.current?.changeBinding(change);
+      if (change.action !== 'axis') playerBridgeRef.current?.changeBinding(change);
       return;
     }
     const next = editControls(playerSession.profile, selection, bindings.layout, change);
     setSelection(next);
-    if (next.issue !== 'key') playerBridgeRef.current?.setLayout(next.layout);
+    if (next.issue !== 'key')
+      playerBridgeRef.current?.setLayout(playbackLayout(next, sharedShortcuts));
+  };
+  const changeShortcuts = (change: ControlChange) => {
+    if (!playerSession || !selection || !sharedShortcuts || !bindings?.layout) return;
+    const next = editControls(
+      controlProfile(playerSession.profile.account, shortcutKey),
+      sharedShortcuts,
+      bindings.layout,
+      change,
+    );
+    setSharedShortcuts(next);
+    if (next.issue !== 'key') playerBridgeRef.current?.setLayout(playbackLayout(selection, next));
   };
   const switchScope = () => {
-    if (!selection || !playerSession || !bindings?.layout) return;
+    if (!selection || !sharedShortcuts || !playerSession || !bindings?.layout) return;
     const next = selection.override
       ? inheritControls(playerSession.profile)
-      : saveControls(playerSession.profile, bindings.layout, true);
+      : saveControls(playerSession.profile, bindings.layout, true, selection.legacyShortcuts);
     if (next.issue) {
       // Keep the previous target. A failed revert must never redirect the
       // next game edit into the shared layout.
@@ -1078,7 +1100,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       return;
     }
     setSelection(next);
-    playerBridgeRef.current?.setLayout(next.layout);
+    playerBridgeRef.current?.setLayout(playbackLayout(next, sharedShortcuts));
   };
 
   const changeSound = (next: PlayerSound) => {
@@ -1584,6 +1606,15 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                     bindings ? editorBindings(title.system.key, bindings, selection?.issue) : null
                   }
                   onBindingChange={changeBindings}
+                  shortcuts={
+                    bindings?.layout && sharedShortcuts
+                      ? {
+                          bindings: editorBindings(shortcutKey, bindings, sharedShortcuts.issue),
+                          saved: sharedShortcuts.saved,
+                          onChange: changeShortcuts,
+                        }
+                      : undefined
+                  }
                   onControls={openControls}
                   onQuit={() => {
                     setMenuFocus('quit');

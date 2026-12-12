@@ -23,46 +23,75 @@ interface Props {
   target?: string;
   name?: string;
   editing: boolean;
+  live?: {
+    keys: string[];
+    names: string[];
+    stick?: {
+      x: number;
+      y: number;
+    };
+  };
 }
 
-export function ControllerDiagram({ system, label, target, name, editing }: Props) {
+export function ControllerDiagram({ system, label, target, name, editing, live }: Props) {
   const url = diagrams.get(system);
   if (!url) return null;
-  const active = target && `${url}#${target}`;
-  const description = `${label} controller${active ? `, ${name} highlighted` : ''}`;
+  const keys =
+    live?.keys ??
+    (target
+      ? [
+          target,
+        ]
+      : []);
+  const highlighted = live?.names.join(', ') ?? name;
+  const description = `${label} controller${keys.length ? `, ${highlighted} highlighted` : ''}`;
+  const stick = live?.stick;
   return (
     <figure
       className={classes.diagram}
       data-editing={editing || undefined}
-      data-target={target}
+      data-target={keys.length ? keys.join(' ') : undefined}
+      data-live={!!live || undefined}
     >
-      <svg
+      <div
+        className={classes.drawing}
         role="img"
         aria-label={description}
-        viewBox="0 0 400 220"
       >
-        <title>{description}</title>
-        <image
-          href={url}
-          width={400}
-          height={220}
+        <img
+          src={url}
+          alt=""
         />
-        {active && (
-          <g
-            key={target}
-            className={classes.highlight}
-          >
-            <use
-              href={active}
-              className={classes.edge}
-            />
-            <use href={active} />
-          </g>
-        )}
-      </svg>
+        <svg
+          viewBox="0 0 400 220"
+          aria-hidden="true"
+        >
+          {stick && (
+            <g>
+              <use href={`${url}#stickGate`} />
+              <use
+                href={`${url}#stickCap`}
+                transform={`translate(${stick.x * 6} ${stick.y * 6})`}
+              />
+            </g>
+          )}
+          {keys.map((key) => (
+            <g
+              key={key}
+              className={classes.highlight}
+            >
+              <use
+                href={`${url}#${key}`}
+                className={classes.edge}
+              />
+              <use href={`${url}#${key}`} />
+            </g>
+          ))}
+        </svg>
+      </div>
       <figcaption className="romd-metadata">
         {label}
-        {active && <span>{name}</span>}
+        {target && <span>{name}</span>}
       </figcaption>
     </figure>
   );

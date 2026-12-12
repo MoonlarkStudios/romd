@@ -1335,6 +1335,47 @@ describe('BrowserPlayer', () => {
         expect(menuItem('Controls')).toHaveAttribute('aria-expanded', 'true');
         expect(bridgeHarness.control).not.toHaveBeenCalledWith('open-controls');
         expect(bridgeHarness.setShell).toHaveBeenLastCalledWith('menu', false);
+        const test = pane.getByRole('button', {
+          name: 'Test controller',
+        });
+        await tap(12);
+        expect(test).toHaveFocus();
+        await tap(0);
+        const tester = pane.getByRole('region', {
+          name: 'Controller test',
+        });
+        for (const input of [
+          1,
+          9,
+          5,
+          0,
+        ])
+          await tap(input);
+        expect(tester).toBeVisible();
+        const done = within(tester).getByRole('button', {
+          name: 'Done',
+        });
+        expect(
+          fireEvent.keyDown(done, {
+            key: 'z',
+            keyCode: 90,
+          }),
+        ).toBe(false);
+        const hardware = pane.getByRole('img', {
+          name: 'SNES controller, A highlighted',
+        });
+        expect(hardware).toBeVisible();
+        fireEvent.keyUp(done, {
+          key: 'z',
+          keyCode: 90,
+        });
+        expect(hardware).toHaveAccessibleName('SNES controller');
+        expect(bridgeHarness.changeBinding).not.toHaveBeenCalled();
+        expect(bridgeHarness.control).not.toHaveBeenCalledWith('resume');
+        fireEvent.keyDown(document.activeElement ?? document.body, {
+          key: 'Escape',
+        });
+        expect(test).toHaveFocus();
         await tap(5);
         expect(
           pane.getByRole('button', {

@@ -34,6 +34,11 @@ in the same view box. The shape owns its transform and inherits its paint
 from its parent so the client can supply a highlight color and outline.
 Keep gradients and decorative IDs distinct from action keys.
 
+For continuous motion on the N64, draw `#stickGate` over the resting stick,
+then draw `#stickCap` translated by six view-box units times each signed
+axis value. Positive X moves right and positive Y moves down. The four
+direction shapes remain available for highlighting individual bindings.
+
 Disk commands and emulator shortcuts have no physical target. Leave
 the diagram unlit for these actions. The browser's
 [diagram tests](../../web/packages/romd-consumer-app/src/components/controls/ControllerDiagram.test.tsx)

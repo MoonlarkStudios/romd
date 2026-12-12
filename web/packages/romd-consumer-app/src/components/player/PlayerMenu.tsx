@@ -1,14 +1,10 @@
-import type {
-  BindingChange,
-  PlayerSaveSlot,
-  PlayerSavesMessage,
-  RewindMode,
-} from '@romd/player-protocol';
+import type { PlayerSaveSlot, PlayerSavesMessage, RewindMode } from '@romd/player-protocol';
 import {
   IconArrowLeft,
   IconChevronRight,
   IconDeviceFloppy,
   IconDeviceGamepad2,
+  IconKeyboard,
   IconMaximize,
   IconMinimize,
   IconPlayerPauseFilled,
@@ -29,8 +25,9 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { EditorBindings } from '../../controls/editor';
+import type { ControlChange, EditorBindings } from '../../controls/editor';
 import type { PlayerSavesRequest, PlayerSavesResult } from '../../services/playerBridge';
+import { TestControllerButton } from '../controls/ControllerTester';
 import { DpadGlyph, FaceButtonGlyph, ShoulderGlyph } from './PadGlyphs';
 import { type ControlScope, PlayerControls } from './PlayerControls';
 import classes from './PlayerShell.module.css';
@@ -48,6 +45,7 @@ export type PlayerMenuItem =
   | 'resume'
   | 'rewind'
   | 'controls'
+  | 'shortcuts'
   | 'audio'
   | 'saves'
   | 'settings'
@@ -140,7 +138,12 @@ interface PlayerMenuProps {
   onResume: () => void;
   scope?: ControlScope;
   bindings?: EditorBindings | null;
-  onBindingChange?: (change: BindingChange) => void;
+  onBindingChange?: (change: ControlChange) => void;
+  shortcuts?: {
+    bindings: EditorBindings;
+    saved?: boolean;
+    onChange: (change: ControlChange) => void;
+  };
   /** The original panel is still available on older frames. */
   onControls: () => void;
   onQuit: () => void;
@@ -205,6 +208,7 @@ export function PlayerMenu({
   bindings,
   scope,
   onBindingChange,
+  shortcuts,
   onControls,
   onQuit,
 }: PlayerMenuProps) {
@@ -213,7 +217,7 @@ export function PlayerMenu({
   const volumeRef = useRef<HTMLInputElement | null>(null);
   const listFocusRef = useRef<PlayerMenuItem>(initialItem);
   const volumeId = useId();
-  type Pane = 'audio' | 'saves' | 'settings' | 'controls';
+  type Pane = 'audio' | 'saves' | 'settings' | 'controls' | 'shortcuts';
   const [pane, setPane] = useState<Pane | null>(null);
   const [player, setPlayer] = useState(0);
   const editor = useBindingEditor(bindings?.players[player].slot ?? null);
@@ -242,13 +246,16 @@ export function PlayerMenu({
   const openPane =
     pane === 'controls' && integrated
       ? 'controls'
-      : pane === 'audio' && sound
-        ? 'audio'
-        : pane === 'saves' && saves
-          ? 'saves'
-          : pane === 'settings' && recording
-            ? 'settings'
-            : null;
+      : pane === 'shortcuts' && shortcuts
+        ? 'shortcuts'
+        : pane === 'audio' && sound
+          ? 'audio'
+          : pane === 'saves' && saves
+            ? 'saves'
+            : pane === 'settings' && recording
+              ? 'settings'
+              : null;
+  const mapping = openPane === 'controls' || openPane === 'shortcuts';
   const showPane = (id: Pane) => {
     editor.cancel();
     listFocusRef.current = id;
@@ -301,6 +308,17 @@ export function PlayerMenu({
       onSelect: integrated ? () => showPane('controls') : onControls,
       opensPane: integrated,
     },
+    ...(shortcuts?.bindings.players.some(({ groups }) => groups.length)
+      ? [
+          {
+            id: 'shortcuts' as const,
+            label: 'Player shortcuts',
+            Icon: IconKeyboard,
+            onSelect: () => showPane('shortcuts'),
+            opensPane: true,
+          },
+        ]
+      : []),
     ...(sound
       ? [
           {
@@ -452,7 +470,7 @@ export function PlayerMenu({
   const stepVertical = (step: 1 | -1) => {
     const group = focusGroup();
     const actions = document.activeElement?.closest('[data-actions]');
-    if (openPane === 'controls' && group && group === paneRef.current) {
+    if (mapping && group && group === paneRef.current) {
       stepControlRow(group, step);
       return;
     }
@@ -478,7 +496,7 @@ export function PlayerMenu({
       if (target) {
         target.focus();
         if (actions.getAttribute('data-actions') === 'players') target.click();
-      } else if (direction === 'left' && openPane === 'controls') back();
+      } else if (direction === 'left' && mapping) back();
       return true;
     }
     if (direction === 'left' && focusGroup() === paneRef.current) {
@@ -507,7 +525,7 @@ export function PlayerMenu({
     tabs[next].focus();
   };
   useMenuGamepad(
-    !editor.listening,
+    !editor.listening && !editor.testing,
     (input) => {
       setUsingPad(true);
       if (input === 'up') stepVertical(-1);
@@ -520,10 +538,10 @@ export function PlayerMenu({
       }
       if (input === 'back') back();
       if (input === 'start' && !editor.edit) onResume();
-      if (openPane === 'controls' && !editor.edit && (input === 'earlier' || input === 'later'))
+      if (mapping && !editor.edit && (input === 'earlier' || input === 'later'))
         switchPlayer(input === 'earlier' ? -1 : 1);
     },
-    openPane === 'controls' && !editor.edit ? 'vertical' : undefined,
+    mapping && !editor.edit ? 'vertical' : undefined,
   );
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -536,11 +554,7 @@ export function PlayerMenu({
       event.preventDefault();
       return;
     }
-    if (
-      openPane === 'controls' &&
-      !editor.edit &&
-      (event.key === 'PageUp' || event.key === 'PageDown')
-    ) {
+    if (mapping && !editor.edit && (event.key === 'PageUp' || event.key === 'PageDown')) {
       event.preventDefault();
       switchPlayer(event.key === 'PageUp' ? -1 : 1);
       return;
@@ -563,7 +577,7 @@ export function PlayerMenu({
     if (step === 0) return;
     // Tab moves like the arrows, which also keeps focus inside the menu.
     event.preventDefault();
-    if (event.key === 'Tab' && openPane === 'controls') stepMenuFocus(focusGroup(), step);
+    if (event.key === 'Tab' && mapping) stepMenuFocus(focusGroup(), step);
     else stepVertical(step);
   };
 
@@ -587,13 +601,16 @@ export function PlayerMenu({
         />
       </button>
       <h2 className={`romd-page-heading ${classes.paneHeading}`}>{name}</h2>
+      {openPane === 'controls' && !!bindings?.targets.size && (
+        <TestControllerButton editor={editor} />
+      )}
     </div>
   );
 
   return (
     <div
       className={classes.menu}
-      data-pane={openPane ?? undefined}
+      data-pane={mapping ? 'controls' : (openPane ?? undefined)}
       role="dialog"
       aria-modal="true"
       aria-label="Paused"
@@ -670,7 +687,9 @@ export function PlayerMenu({
         data-input={usingPad ? 'pad' : 'keys'}
         aria-hidden="true"
       >
-        {editor.listening ? (
+        {editor.testing ? (
+          <span>{keyHint('Esc')} End test</span>
+        ) : editor.listening ? (
           <span>{usingPad ? <FaceButtonGlyph lit="right" /> : keyHint('Esc')} Cancel</span>
         ) : (
           <>
@@ -697,7 +716,7 @@ export function PlayerMenu({
               {usingPad ? <FaceButtonGlyph lit="right" /> : keyHint('Esc')}
               {openPane ? 'Back' : 'Resume'}
             </span>
-            {openPane === 'controls' && !editor.edit && (
+            {mapping && !editor.edit && (
               <span>
                 {usingPad ? (
                   <>
@@ -727,6 +746,28 @@ export function PlayerMenu({
             onPlayer={setPlayer}
             editor={editor}
             onChange={onBindingChange}
+          />
+        </section>
+      )}
+      {openPane === 'shortcuts' && shortcuts && (
+        <section
+          ref={paneRef}
+          className={classes.menuPane}
+          aria-label="Player shortcuts"
+        >
+          {paneHeading('Player shortcuts')}
+          <PlayerControls
+            bindings={shortcuts.bindings}
+            scope={{
+              shortcuts: true,
+              system: 'Player shortcuts',
+              override: false,
+              saved: shortcuts.saved,
+            }}
+            editor={editor}
+            player={player}
+            onPlayer={setPlayer}
+            onChange={shortcuts.onChange}
           />
         </section>
       )}

@@ -6,9 +6,11 @@ import {
   IconChevronRight,
   IconDeviceGamepad2,
   IconDeviceTv,
+  IconKeyboard,
 } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { type KeyboardEvent, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { TestControllerButton } from '../components/controls/ControllerTester';
 import { PlayerControls } from '../components/player/PlayerControls';
 import shell from '../components/player/PlayerShell.module.css';
 import { useBindingEditor } from '../components/player/useBindingEditor';
@@ -21,7 +23,7 @@ import {
 } from '../components/player/useMenuGamepad';
 import { StatusState } from '../components/status/StatusState';
 import { useAuth } from '../contexts/AuthContext';
-import { accountBindings, controlSystems } from '../controls/account';
+import { accountBindings, controlSystems, shortcutTarget } from '../controls/account';
 import { editorBindings } from '../controls/editor';
 import {
   type ControlProfile,
@@ -77,7 +79,7 @@ export function PlayerControlSettings() {
   );
 }
 
-type System = (typeof controlSystems)[number];
+type System = (typeof controlSystems)[number] | typeof shortcutTarget;
 interface Target {
   system: System;
   profile: ControlProfile;
@@ -208,7 +210,7 @@ function Settings({ account }: { account: string }) {
       } else if (input === 'left') back();
     }
   };
-  useMenuGamepad(!editor.listening, move, editor.edit ? undefined : 'vertical');
+  useMenuGamepad(!editor.listening && !editor.testing, move, editor.edit ? undefined : 'vertical');
   const keydown = (event: KeyboardEvent) => {
     if (editor.listening) return editor.captureKey(event);
     if (editor.edit && event.repeat) {
@@ -242,6 +244,11 @@ function Settings({ account }: { account: string }) {
       >
         {game ? (
           <IconDeviceGamepad2
+            size={20}
+            aria-hidden="true"
+          />
+        ) : item.profile.shortcuts ? (
+          <IconKeyboard
             size={20}
             aria-hidden="true"
           />
@@ -310,6 +317,11 @@ function Settings({ account }: { account: string }) {
             ref={list}
             inert={!!editor.edit}
           >
+            <h2 className="romd-eyebrow">All systems</h2>
+            {choice({
+              system: shortcutTarget,
+              profile: controlProfile(account, shortcutTarget.key),
+            })}
             <h2 className="romd-eyebrow">Systems</h2>
             {targets.systems.map(choice)}
             <h2 className="romd-eyebrow">Game overrides</h2>
@@ -344,6 +356,7 @@ function Settings({ account }: { account: string }) {
               <h2 className="romd-section-heading">
                 {target.profile.game?.name ?? target.system.name}
               </h2>
+              {!target.profile.shortcuts && <TestControllerButton editor={editor} />}
             </div>
             <PlayerControls
               key={target.profile.game?.id ?? target.system.key}
@@ -354,6 +367,7 @@ function Settings({ account }: { account: string }) {
               onPlayer={setPlayer}
               scope={{
                 system: target.system.name,
+                shortcuts: target.profile.shortcuts,
                 game: target.profile.game?.name,
                 override: selection.override,
                 saved: selection.saved,

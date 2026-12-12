@@ -1,6 +1,7 @@
 import { parseBindingLayout } from '@romd/player-protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { accountBindings, controlSystems } from './account';
+import { shortcutKey } from './emulatorjs/actions';
 import {
   acceptLegacy,
   controlAccount,
@@ -8,6 +9,7 @@ import {
   editControls,
   gameOverrides,
   inheritControls,
+  playbackLayout,
   readControls,
   saveControls,
 } from './profiles';
@@ -162,6 +164,137 @@ describe('browser control profiles', () => {
     expect(saved?.[0].find((row) => row.id === 1)?.code).toBe(72);
     expect(saved?.[0].find((row) => row.id === 12)).toEqual(legacy[0][0]);
     expect(saved?.[1].find((row) => row.id === 8)).toEqual(legacy[1][1]);
+  });
+
+  it('keeps shortcuts independent of all system and game edits, resets and clears', () => {
+    const global = controlProfile('account', shortcutKey);
+    const defaults = readControls(global);
+    const keys = accountBindings(shortcutKey, defaults).layout;
+    const hardware = accountBindings('nes', readControls(first)).layout;
+    const hotkey = editControls(global, defaults, keys, {
+      ...keyChange(79),
+      id: 24,
+    });
+    const combined = playbackLayout(readControls(first), hotkey);
+    expect(combined?.[0].find((row) => row.id === 24)?.code).toBe(79);
+    const session = hardware.map((rows, i) => [
+      ...rows,
+      ...(combined?.[i] ?? []),
+    ]);
+    const system = editControls(first, readControls(first), session, keyChange(80));
+    const gameCopy = saveControls(first, session, true);
+    expect(gameCopy.layout).toEqual(hardware);
+    expect(system.layout?.flat().every((row) => row.id < 24)).toBe(true);
+    const cleared = editControls(first, gameCopy, session, {
+      action: 'clear',
+    });
+    expect(cleared.layout?.flat().every((row) => row.code === null && row.pad === null)).toBe(true);
+    const reset = editControls(first, cleared, session, {
+      action: 'reset',
+    });
+    const snes = game('snes', 'second');
+    for (const controls of [
+      system,
+      cleared,
+      reset,
+      readControls(snes),
+      inheritControls(first),
+    ]) {
+      expect(
+        playbackLayout(controls, readControls(global))?.[0].find((row) => row.id === 24)?.code,
+      ).toBe(79);
+    }
+    const noKeys = editControls(global, hotkey, session, {
+      action: 'clear',
+    });
+    expect(noKeys.layout?.flat().every((row) => row.id >= 24 && !row.code && !row.pad)).toBe(true);
+    expect(readControls(first).layout).toEqual(system.layout);
+    expect(readControls(controlProfile('other', shortcutKey)).layout).toBeNull();
+    expect(
+      editControls(global, noKeys, session, {
+        action: 'reset',
+      }).layout,
+    ).toEqual(keys);
+  });
+
+  it('preserves older per-game hotkeys until a shared set is saved and never promotes them implicitly', () => {
+    const global = controlProfile('account', shortcutKey);
+    const defaults = accountBindings(shortcutKey, readControls(global)).layout;
+    const old = accountBindings('nes', readControls(first)).layout.map((rows, i) => [
+      ...rows,
+      ...structuredClone(defaults[i]),
+    ]);
+    const shortcut = old[0].find((row) => row.id === 24);
+    if (!shortcut) throw new Error('Missing shortcut');
+    shortcut.code = 70;
+    const imported = acceptLegacy(first, readControls(first), old);
+    const changed = editControls(first, imported, old, {
+      action: 'reset',
+    });
+    expect(playbackLayout(changed, readControls(global))?.[0][0].code).toBe(70);
+    expect(playbackLayout(readControls(second), readControls(global))).toBeNull();
+    const shared = editControls(global, readControls(global), defaults, {
+      action: 'reset',
+    });
+    expect(playbackLayout(readControls(first), shared)).toEqual(defaults);
+  });
+
+  it('keeps shortcuts missing from a core report and clears them on an explicit shortcut clear', () => {
+    const global = controlProfile('account', shortcutKey);
+    const defaults = accountBindings(shortcutKey, readControls(global)).layout;
+    const previous = editControls(global, readControls(global), defaults, {
+      ...keyChange(73),
+      id: 29,
+    });
+    const partial = defaults.map((rows) => rows.filter((row) => row.id === 24));
+    const changed = editControls(global, previous, partial, {
+      ...keyChange(80),
+      id: 24,
+    });
+    expect(changed.layout?.[0].find((row) => row.id === 29)?.code).toBe(73);
+    const cleared = editControls(global, changed, partial, {
+      action: 'clear',
+    });
+    expect(cleared.layout?.[0].find((row) => row.id === 29)?.code).toBeNull();
+    expect(readControls(global).layout).toEqual(cleared.layout);
+  });
+
+  it('saves a signed stick pair together and keeps both keys and other players intact', () => {
+    const profile = game('n64', 'race');
+    const selection = readControls(profile);
+    const defaults = accountBindings('n64', selection).layout;
+    const input = {
+      kind: 'axis',
+      index: 3,
+      direction: 1,
+    } as const;
+    const mapped = editControls(profile, selection, defaults, {
+      action: 'axis',
+      player: 0,
+      id: 19,
+      input,
+    });
+    expect(mapped.layout?.[0].find((row) => row.id === 19)).toEqual({
+      id: 19,
+      code: 84,
+      pad: input,
+    });
+    expect(mapped.layout?.[0].find((row) => row.id === 18)).toEqual({
+      id: 18,
+      code: 71,
+      pad: {
+        ...input,
+        direction: -1,
+      },
+    });
+    expect(mapped.layout?.slice(1)).toEqual(defaults.slice(1));
+    const single = editControls(profile, mapped, mapped.layout ?? [], {
+      action: 'map',
+      player: 0,
+      id: 18,
+      input: null,
+    });
+    expect(single.layout?.[0].find((row) => row.id === 19)?.pad).toEqual(input);
   });
 
   it('rejects corrupted mappings and never reports a failed write as saved', () => {

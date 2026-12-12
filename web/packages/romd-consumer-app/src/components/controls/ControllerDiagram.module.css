@@ -22,13 +22,30 @@
   background-size: 14px 14px;
   mask-image: radial-gradient(ellipse, black 28%, transparent 74%);
 }
-.diagram svg {
-  overflow: visible;
+.drawing {
+  position: relative;
+  aspect-ratio: 400 / 220;
   width: 100%;
   height: clamp(86px, 15dvh, 160px);
+}
+/* The art and the overlay share the same centered view box. Keep the
+   shadow on the static layer so presses never change the shell. */
+.drawing img, .drawing svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.drawing img {
+  object-fit: contain;
   filter: drop-shadow(0 8px 9px var(--romd-panel-muted));
 }
-.diagram[data-editing] svg { height: clamp(92px, 19dvh, 180px); }
+.drawing svg {
+  overflow: visible;
+  /* Composite fast-changing inputs separately from the console art. */
+  transform: translateZ(0);
+}
+.diagram[data-editing] .drawing { height: clamp(92px, 19dvh, 180px); }
 .diagram figcaption {
   display: none;
   color: var(--romd-text-muted);
@@ -43,35 +60,32 @@
   padding-left: var(--mantine-spacing-xs);
   font-weight: 600;
 }
-.diagram[data-target] image { filter: brightness(.78); }
 .highlight {
   stroke: var(--light);
-  stroke-width: 5;
+  stroke-width: 4;
   stroke-linejoin: round;
   fill: var(--romd-accent);
-  fill-opacity: .08;
-  filter: drop-shadow(0 0 6px var(--romd-accent)) saturate(1.8) brightness(1.15);
+  fill-opacity: .18;
+  filter: drop-shadow(0 0 4px var(--romd-accent)) saturate(1.6);
 }
 .edge {
   stroke: var(--romd-surface-deepest);
-  stroke-width: 9;
+  stroke-width: 7;
   fill: none;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .highlight { animation: lightUp var(--romd-duration-screen) var(--romd-ease-emphasized); }
-}
-@keyframes lightUp {
-  from { fill-opacity: .92; stroke-width: 8; }
 }
 @container (min-width: 640px) {
   .diagram {
     flex: 1 1 44%;
     align-self: stretch;
   }
-  .diagram svg, .diagram[data-editing] svg {
+  .drawing, .diagram[data-editing] .drawing {
     height: auto;
     max-height: 44dvh;
     max-width: 430px;
   }
   .diagram figcaption { display: flex; }
+}
+.diagram[data-live] .drawing { height: clamp(88px, 17dvh, 146px); }
+@container (min-width: 640px) {
+  .diagram[data-live] .drawing { height: auto; max-height: 50dvh; }
 }

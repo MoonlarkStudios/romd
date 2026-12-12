@@ -115,19 +115,21 @@
 
   <!-- Round stick housing, octagonal gate and ridged thumb cap -->
   <circle cx="137" cy="116" r="25" fill="url(#rubber)" stroke="#929ba3" stroke-width="1.5"/>
-  <path d="M137 100L148.3 104.7L153 116L148.3 127.3L137 132L125.7 127.3L121 116L125.7 104.7Z" fill="#1d242d" stroke="#848c96" stroke-width="1.25"/>
+  <path id="stickGate" d="M137 100L148.3 104.7L153 116L148.3 127.3L137 132L125.7 127.3L121 116L125.7 104.7Z" fill="#1d242d" stroke="#848c96" stroke-width="1.25"/>
   <g fill="#ccd3d8">
     <path id="stickUp" d="M131 100L137 93L143 100Z"/>
     <path id="stickDown" d="M131 132L137 139L143 132Z"/>
     <path id="stickLeft" d="M121 110L114 116L121 122Z"/>
     <path id="stickRight" d="M153 110L160 116L153 122Z"/>
   </g>
-  <circle cx="137" cy="116" r="11" fill="url(#silver)" stroke="#fff"/>
-  <g fill="none" stroke="#8b939a">
-    <circle cx="137" cy="116" r="8"/>
-    <circle cx="137" cy="116" r="5"/>
+  <g id="stickCap">
+    <circle cx="137" cy="116" r="11" fill="url(#silver)" stroke="#fff"/>
+    <g fill="none" stroke="#8b939a">
+      <circle cx="137" cy="116" r="8"/>
+      <circle cx="137" cy="116" r="5"/>
+    </g>
+    <circle cx="137" cy="116" r="1.5" fill="#444c56"/>
   </g>
-  <circle cx="137" cy="116" r="1.5" fill="#444c56"/>
 
   <!-- Rear inset. Enlarge Z so the trigger stays legible during capture. -->
   <g transform="translate(265 46) scale(.46)">

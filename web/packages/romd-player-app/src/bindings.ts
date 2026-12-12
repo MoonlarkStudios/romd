@@ -1,4 +1,5 @@
 import {
+  axisStrength,
   type BindingChange,
   type BindingLayout,
   type InitialLayout,
@@ -21,6 +22,9 @@ type Controls = Record<
 
 interface BindingRuntime {
   controlMenu: HTMLElement;
+  gameManager?: {
+    simulateInput(player: number, id: number, value: number): void;
+  };
   controls: Controls;
   defaultControllers: Controls;
   keyMap: Record<number, string>;
@@ -191,6 +195,31 @@ export function createSessionBindings(
     }
     if (!imported && (!initial.importLegacy || initial.layout)) applyLayout(initial.layout);
   }
+  // The native axis handler sends both halves of a stick for either
+  // binding, ignoring its saved sign. Resolve the same half-axes as the
+  // tester, after the shell has handled pause and controller shortcuts.
+  const held = actions.map(() => new Map<number, number>());
+  const axisInput = (slot: number, axis: string, value: number) => {
+    const manager = runtime.gameManager;
+    if (!initial || typeof manager?.simulateInput !== 'function') return false;
+    const deviceId = device(slot);
+    if (deviceId === 'notconnected') return false;
+    const player = selects.findIndex((select) => select.value === deviceId);
+    if (player < 0) return false;
+    const positive = gamepad.getAxisLabel(axis, 1);
+    const negative = gamepad.getAxisLabel(axis, -1);
+    const previous = held[player];
+    for (const { id } of actions[player]) {
+      const binding = runtime.controls[player][id]?.value2;
+      if (binding !== positive && binding !== negative) continue;
+      const strength = axisStrength(id, binding === positive ? 1 : -1, value);
+      const output = Math.round(strength * (id >= 16 && id < 24 ? 32767 : 1));
+      if ((previous.get(id) ?? 0) === output) continue;
+      previous.set(id, output);
+      manager.simulateInput(player, id, output);
+    }
+    return true;
+  };
   let issue: PlayerBindingsMessage['issue'];
   const report = () => {
     const pads = gamepad.gamepads.map((pad) => pad.index);
@@ -236,6 +265,7 @@ export function createSessionBindings(
   });
   return {
     dispose: () => observer.disconnect(),
+    axisInput,
     setLayout(layout: BindingLayout | null) {
       if (!initial) return;
       applyLayout(layout);

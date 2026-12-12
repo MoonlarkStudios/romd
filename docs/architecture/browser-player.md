@@ -343,7 +343,9 @@ fullscreen and cursor hiding, and EmulatorJS only emulates:
   of the right face button cancels. Holding that button for 650 ms lets
   the player bind it. Back returns to the previous row before leaving the
   pane. Clearing a row, clearing all players and restoring defaults require
-  confirmation.
+  confirmation. Moving a stick past 65% selects an axis direction. For the
+  N64 control stick, the preview also offers to map the opposite direction.
+  Turn that option off to edit one direction independently.
 - Pointer movement in the frame arrives as throttled `activity` events. After
   2.5 seconds without activity the consumer hides its top bar and asks the frame
   to hide the cursor.
@@ -376,6 +378,20 @@ with the core defaults. Only a difference triggers a one-time import as a
 game override. The inheritance marker prevents a stale native settings
 snapshot from reappearing after a revert.
 
+**Player shortcuts** is a separate destination in the pause menu and in
+account controls. Its editable emulator actions (IDs 24 through 29) share
+one layout across all systems and game overrides for this account in this
+browser. The fixed Select combinations are a reference and stay unchanged.
+Clearing or resetting system or game controls leaves shortcuts alone, and
+vice versa.
+
+The shared layout uses the same storage prefix and account digest with
+`$shortcuts` in place of the system key. Older profiles can contain custom
+shortcuts. Those keep working in their original scope until the first
+explicit save in **Player shortcuts**. Restoring shortcut defaults writes
+an explicit set so old shortcuts cannot reappear. The consumer combines
+the two layouts for playback and keeps them separate when saving edits.
+
 #### Console buttons and emulator inputs
 
 The [shared control catalog](../../reference-data/controls/README.md) defines
@@ -391,7 +407,7 @@ keeps the translation separate from the components and the stored layout.
   `account.ts` when editing controls outside a session.
 - `editor.ts` prepares the groups for both screens. In play, only rows the
   runtime actually reports can appear. Unrecognized rows remain accessible
-  under **Other controls**. Hotkeys appear under **Player shortcuts**.
+  under **Other controls**. Only **Player shortcuts** shows emulator hotkeys.
 - `profiles.ts` saves numeric IDs and inputs. Changing a label, reordering
   groups or editing one button preserves unrelated mappings, including
   older entries that are no longer shown.
@@ -403,7 +419,32 @@ of its display name or the input assigned to it. Hover or focus highlights
 the physical control. The editor keeps that target through capture,
 confirmation and clearing. The diagram adds no navigation stops. The
 browser loads the SVG as a same-origin file so it can reuse the target
-shape by fragment ID.
+shape by fragment ID. A separate overlay lights just the active shapes
+and leaves the base illustration and its brightness unchanged.
+
+**Test controller** in either editor combines the keyboard with the
+browser's Gamepad API. It uses the selected player's mappings and works
+with the keyboard alone. In play it follows that player's assigned pad.
+In account settings it follows the active pad. The game stays paused and
+menu navigation stops so Enter, Tab, arrows, Start and Back can be tested.
+
+The tester shows what each input activates or marks it unmapped. If a key
+and a button activate the same target, it stays lit until both are released.
+For a stick direction it uses the strongest active input. A key supplies
+full travel. Held keys clear on focus loss. The tester saves nothing.
+Choose **Done**, press Escape or hold Select and Start together for one
+second on a standard pad to exit.
+
+The N64 diagram moves its stick cap and shows the mapped X and Y values
+and total travel. Both the tester and the frame use `axisStrength` from
+the player protocol. Each binding selects one signed half of an axis.
+The main stick (IDs 16–19) keeps proportional travel from 1% to full
+deflection. Digital controls, including C buttons, engage above 50%.
+The pinned native axis listener drives both halves of a stick regardless
+of the sign chosen when mapping. For negotiated layouts the shell routes
+playback through the bindings adapter after checking menu and shortcut
+state. The adapter sends the mapped values to `gameManager.simulateInput`
+and releases held directions when the shell hands input to the menu.
 
 EmulatorJS 4.2.3 reports generic RetroPad names for `segaMD`. The
 [Genesis Plus GX input mapping](https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c#L451-L486)
@@ -603,8 +644,9 @@ outbound requests from the player origin.
   core-specific `.ejs_control_bar` rows, `.ejs_gamepad_dropdown` assignments and
   optional `#ejs_vp` switch. EmulatorJS 4.2.3 owns `controls`, `defaultControllers`,
   `keyMap`, gamepad labels, `setupKeys`, `checkGamepadInputs` and `saveSettings`.
-  Requalify those interfaces and verify a remap survives reopening a game
-  when changing the pin.
+  Requalify those interfaces and `gameManager.simulateInput` when changing
+  the pin. Check partial travel, axis inversion, releases and a saved remap
+  after reopening a game.
 - **Pinned saves adapter**: save states, thumbnails and game-save import
   depend on the 4.2.3 `gameManager` (`getState`, `loadState`, `screenshot`,
   `getSaveFile`, `getSaveFilePath`, `loadSaveFiles`, `restart` and `FS`). A

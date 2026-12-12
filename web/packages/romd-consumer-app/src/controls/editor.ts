@@ -1,4 +1,4 @@
-import type { PlayerBindingsMessage } from '@romd/player-protocol';
+import type { BindingChange, PadBinding, PlayerBindingsMessage } from '@romd/player-protocol';
 import { emulatorGroups, groupBindings } from './emulatorjs/actions';
 
 /** Both screens render this view of the inputs. The numeric layout stays
@@ -20,11 +20,35 @@ export function editorBindings(
     issue,
     pads: bindings.pads,
     touch: bindings.touch,
-    players: bindings.players.map(({ slot, rows }) => ({
+    players: bindings.players.map(({ slot, rows }, player) => ({
       slot,
+      // The tester uses the same numeric key codes as the emulator, even
+      // when the runtime displays a localized name for the key.
+      keyCodes:
+        bindings.layout &&
+        new Map(
+          bindings.layout[player].map(({ id, code }) => [
+            id,
+            code,
+          ]),
+        ),
       groups: groupBindings(system, rows),
     })),
   };
 }
+
+export type ControlChange =
+  | BindingChange
+  | {
+      action: 'axis';
+      player: number;
+      id: number;
+      input: Extract<
+        PadBinding,
+        {
+          kind: 'axis';
+        }
+      >;
+    };
 
 export type EditorBindings = ReturnType<typeof editorBindings>;

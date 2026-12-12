@@ -1,3 +1,5 @@
+export { axisStrength } from './axes.js';
+
 export const PLAYER_PROTOCOL_VERSION = 2 as const;
 export const SHIPWEB_RUNTIME = 'shipweb';
 export const SHIPWEB_PLAYER_PATH = '/shipweb/play';

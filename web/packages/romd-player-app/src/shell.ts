@@ -26,6 +26,7 @@ interface PadEvent {
   label?: string | null;
   type?: string;
 }
+type AxisInput = (slot: number, axis: string, value: number) => boolean;
 type PadListener = (event: PadEvent) => void;
 interface ShellRuntime {
   gamepad: {
@@ -73,6 +74,7 @@ export function installSessionShell(
   post: (event: ShellEvent) => void,
   quickSaves: () => boolean = () => false,
   transport?: TransportShortcuts,
+  axisInput?: AxisInput,
 ): SessionShell | null {
   const view = document.defaultView;
   if (version !== PINNED_SHUTDOWN_EMULATORJS_VERSION || !isShellRuntime(runtime) || !view) {
@@ -93,6 +95,7 @@ export function installSessionShell(
     quickSaves,
     post,
     transport,
+    axisInput,
   );
 
   const handleEscape = (event: KeyboardEvent) => {
@@ -157,12 +160,17 @@ function wrapGamepad(
   quickSaves: () => boolean,
   post: (event: ShellEvent) => void,
   transport?: TransportShortcuts,
+  axisInput?: AxisInput,
 ): {
   releaseSpeed(pad: number): void;
   releaseAll(): void;
   dispose(): void;
 } {
-  const { buttondown: down, buttonup: up, axischanged: axis, disconnected } = listeners;
+  const { buttondown: down, buttonup: up, axischanged: nativeAxis, disconnected } = listeners;
+  const axis = (event: PadEvent) => {
+    if (event.axis && axisInput?.(event.gamepadIndex, event.axis, event.value ?? 0)) return;
+    nativeAxis(event);
+  };
   const usedShortcut = new Set<number>();
   const showingHint = new Set<number>();
   const delivered = new Map<string, PadEvent>();
@@ -316,7 +324,8 @@ function wrapGamepad(
     const mode = currentMode();
     if (mode === 'menu') return;
     if (mode === 'play' && showingHint.has(event.gamepadIndex)) return;
-    if (mode === 'play' && event.axis !== undefined) {
+    if (mode === 'panel') return nativeAxis(event);
+    if (event.axis !== undefined) {
       const id = key(event.gamepadIndex, event.axis);
       if (event.value) tilted.set(id, event);
       else tilted.delete(id);
@@ -351,7 +360,7 @@ function wrapGamepad(
       for (const timer of tapReleases) timers.clearTimeout(timer);
       listeners.buttondown = down;
       listeners.buttonup = up;
-      listeners.axischanged = axis;
+      listeners.axischanged = nativeAxis;
       if (disconnected) listeners.disconnected = disconnected;
     },
   };

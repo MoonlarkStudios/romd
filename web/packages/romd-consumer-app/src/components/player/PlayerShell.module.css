@@ -729,3 +729,19 @@ button.setting { cursor: pointer; }
   .bindingEditor .settingNote { font-size: var(--romd-metadata-size); }
   .bindingEditor .slotActions { padding: 2px 0; }
 }
+
+.shortcutGuide {
+  display: none;
+  flex: 1 1 44%;
+  min-width: 0;
+  align-self: safe center;
+  font-size: var(--romd-body-size);
+  color: var(--romd-text-body);
+}
+.shortcutGuide h3 { margin: 0; }
+.shortcutGuide dl { display: grid; gap: var(--mantine-spacing-sm); margin: var(--mantine-spacing-lg) 0; }
+.shortcutGuide dl div { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 4px; }
+.shortcutGuide dd { margin: 0; color: var(--romd-accent); }
+@container (min-width: 640px) {
+  .shortcutGuide { display: block; }
+}

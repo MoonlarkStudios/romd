@@ -1,7 +1,7 @@
 import { systemKeys } from '@romd/foundation/catalog';
 import type { BindingLayout, PlayerBindingsMessage } from '@romd/player-protocol';
 import { browserPlaybackPlatforms } from '../services/browserPlayback';
-import { emulatorGroups } from './emulatorjs/actions';
+import { emulatorGroups, shortcutKey, shortcuts } from './emulatorjs/actions';
 import { controlKeyLabel, defaultInput } from './emulatorjs/defaults';
 import type { ControlSelection } from './profiles';
 
@@ -13,6 +13,11 @@ export const controlSystems = browserPlaybackPlatforms
     })),
   )
   .sort((a, b) => a.name.localeCompare(b.name));
+
+export const shortcutTarget = {
+  key: shortcutKey,
+  name: shortcuts.label,
+} as const;
 
 export function accountBindings(
   key: string,

@@ -1,4 +1,4 @@
-import type { PlayerBindingsMessage } from '@romd/player-protocol';
+import type { BindingLayout, PlayerBindingsMessage } from '@romd/player-protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { createSessionBindings } from './bindings';
 
@@ -47,7 +47,7 @@ function fixture() {
         1: 'BUTTON_2',
       },
       getButtonLabel: (index: number) => `BUTTON_${index + 1}`,
-      getAxisLabel: (axis: string, direction: number) => `${axis}:${direction}`,
+      getAxisLabel: (axis: string, direction: number) => `${axis}:${direction > 0 ? '+1' : '-1'}`,
     },
     checkGamepadInputs: vi.fn(),
     setupKeys: vi.fn(),
@@ -203,6 +203,97 @@ describe('portable control layouts', () => {
       },
     ],
   );
+  it('delivers proportional signed half-axes and emits a single digital press until release', () => {
+    const runtime = {
+      ...fixture(),
+      gameManager: {
+        simulateInput: vi.fn(),
+      },
+    };
+    const slot = runtime.controlMenu.querySelector('select');
+    if (!slot) throw new Error('Missing controller');
+    slot.value = 'Private device_2';
+    for (const id of [
+      18,
+      19,
+      23,
+      24,
+    ])
+      runtime.controlMenu.insertAdjacentHTML(
+        'beforeend',
+        `<div class="ejs_control_bar" data-index="0" data-id="${id}" data-label="Input"></div>`,
+      );
+    const actions: BindingLayout = structuredClone(layout);
+    for (const id of [
+      18,
+      19,
+      23,
+      24,
+    ])
+      actions[0].push({
+        id,
+        code: null,
+        pad: {
+          kind: 'axis',
+          index: 1,
+          direction: id === 18 ? -1 : 1,
+        },
+      });
+    const adapter = createSessionBindings(runtime, '4.2.3', vi.fn(), {
+      layout: actions,
+      importLegacy: false,
+    });
+    const input = (value: number) => adapter?.axisInput(2, 'LEFT_STICK_Y', value);
+    const send = runtime.gameManager.simulateInput;
+    expect(adapter?.axisInput(1, 'LEFT_STICK_Y', 1)).toBe(false);
+    input(0.005);
+    expect(send).not.toHaveBeenCalled();
+    input(0.25);
+    expect(send).toHaveBeenCalledExactlyOnceWith(0, 19, 8192);
+    input(0.5);
+    input(0.6);
+    input(0.8);
+    input(-0.4);
+    input(0);
+    expect(send.mock.calls.filter((call) => call[1] === 24)).toEqual([
+      [
+        0,
+        24,
+        1,
+      ],
+      [
+        0,
+        24,
+        0,
+      ],
+    ]);
+    expect(send.mock.calls.filter((call) => call[1] === 23)).toEqual([
+      [
+        0,
+        23,
+        32767,
+      ],
+      [
+        0,
+        23,
+        0,
+      ],
+    ]);
+    expect(send.mock.calls.filter((call) => call[1] === 18)).toEqual([
+      [
+        0,
+        18,
+        13107,
+      ],
+      [
+        0,
+        18,
+        0,
+      ],
+    ]);
+    expect(send).toHaveBeenCalledWith(0, 19, 0);
+    adapter?.dispose();
+  });
   it('installs inherited mappings before reporting and replaces only control inputs', () => {
     const runtime = fixture();
     const post = vi.fn<(message: PlayerBindingsMessage) => void>();

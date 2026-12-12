@@ -3,7 +3,7 @@ import type { BindingRow } from '@romd/player-protocol';
 import { describe, expect, it } from 'vitest';
 import catalog from '../../../../../../reference-data/controls/layouts.json';
 import { accountBindings, controlSystems } from '../account';
-import { emulatorGroups, groupBindings } from './actions';
+import { emulatorGroups, groupBindings, shortcutKey } from './actions';
 
 const input = (id: number, name: string): BindingRow => ({
   id,
@@ -49,9 +49,35 @@ describe('console layouts', () => {
         }))
         .reverse();
       const groups = groupBindings(key, raw);
-      expect(groups.at(-1)?.label).toBe('Player shortcuts');
+      expect(groups.map((group) => group.label)).not.toContain('Player shortcuts');
+      expect(rows.every((row) => row.id < 24)).toBe(true);
       expect(groups.flatMap((group) => group.rows)).toEqual(rows);
     }
+  });
+
+  it('only includes hotkeys in the shortcuts editor, even for unidentified hardware', () => {
+    const rows = [
+      input(24, 'Quick save'),
+      input(0, 'Game button'),
+    ];
+    for (const system of [
+      'unknown',
+      'nes',
+      'n64',
+    ])
+      expect(
+        groupBindings(system, rows).flatMap((group) => group.rows.map((row) => row.id)),
+      ).toEqual([
+        0,
+      ]);
+    expect(groupBindings(shortcutKey, rows)).toEqual([
+      {
+        label: 'Player shortcuts',
+        rows: [
+          input(24, 'Quick save state'),
+        ],
+      },
+    ]);
   });
 
   it('translates Genesis Plus GX by ID and omits generic stick and extra trigger rows', () => {

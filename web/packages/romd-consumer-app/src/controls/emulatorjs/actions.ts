@@ -92,7 +92,8 @@ interface ActionGroup {
 }
 
 // Shortcuts belong to this runtime, independent of the emulated hardware.
-const shortcuts: ActionGroup = {
+export const shortcutKey = '$shortcuts';
+export const shortcuts: ActionGroup = {
   label: 'Player shortcuts',
   actions: [
     {
@@ -140,13 +141,23 @@ function buildGroups(system: keyof typeof ids): ActionGroup[] {
       }),
     };
   });
-  return [
-    ...groups,
-    shortcuts,
-  ];
+  return groups;
+}
+
+// The main stick uses adjacent positive/negative pairs for X and Y.
+export function oppositeStickId(id: number) {
+  if (id === 16 || id === 18) return id + 1;
+  if (id === 17 || id === 19) return id - 1;
+}
+
+export function isShortcut(id: number) {
+  return shortcuts.actions.some((action) => action.id === id);
 }
 
 const schemes = new Map<string, ActionGroup[]>();
+schemes.set(shortcutKey, [
+  shortcuts,
+]);
 for (const key of Object.keys(ids) as (keyof typeof ids)[]) schemes.set(key, buildGroups(key));
 
 export function emulatorGroups(system: string) {
@@ -157,10 +168,12 @@ export function emulatorGroups(system: string) {
  * their inputs or offer a button that the running core didn't report. */
 export function groupBindings(system: string, rows: BindingRow[]) {
   const available = new Map(
-    rows.map((row) => [
-      row.id,
-      row,
-    ]),
+    rows
+      .filter((row) => isShortcut(row.id) === (system === shortcutKey))
+      .map((row) => [
+        row.id,
+        row,
+      ]),
   );
   const groups: {
     label: string;

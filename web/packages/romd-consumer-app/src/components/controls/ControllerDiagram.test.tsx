@@ -30,7 +30,7 @@ it.each(controlSystems)('matches every $name button to exactly one shape in the 
       editing={false}
     />,
   );
-  const url = getByRole('img').querySelector('image')?.getAttribute('href');
+  const url = getByRole('img').querySelector('img')?.getAttribute('src');
   expect(url).toContain(`/${key}.svg`);
   const asset = Object.entries(assets).find(([path]) => path.endsWith(`/${key}.svg`));
   if (!asset) throw new Error(`Missing diagram for ${key}`);

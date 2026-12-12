@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { readGamepads } from '../../controls/gamepads';
 
 export type MenuPadInput =
   | 'up'
@@ -108,8 +109,8 @@ export function useMenuGamepad(
     let opening = true;
     const poll = (now = 0) => {
       const connected = new Set<number>();
-      for (const pad of navigator.getGamepads()) {
-        if (pad?.mapping !== 'standard') continue;
+      for (const pad of readGamepads() ?? []) {
+        if (pad.mapping !== 'standard') continue;
         connected.add(pad.index);
         const held = readPad(pad);
         const before = previous.get(pad.index);

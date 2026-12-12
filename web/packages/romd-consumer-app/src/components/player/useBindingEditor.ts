@@ -1,7 +1,11 @@
 import type { BindingInput, BindingRow, PadBinding } from '@romd/player-protocol';
 import { type KeyboardEvent, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { readGamepads } from '../../controls/gamepads';
 
 export type BindingEdit =
+  | {
+      action: 'test';
+    }
   | {
       action: 'scope';
     }
@@ -43,8 +47,7 @@ function usePadCapture(
     const poll = (now: number) => {
       const held = new Set<string>();
       let backHeld = false;
-      for (const pad of navigator.getGamepads()) {
-        if (!pad) continue;
+      for (const pad of readGamepads() ?? []) {
         const assigned = slot === 'any' || pad.index === slot;
         for (const [index, button] of pad.buttons.entries()) {
           if (!button.pressed && !(button.value >= 0.5)) continue;
@@ -145,6 +148,7 @@ export function useBindingEditor(slot: number | null | 'any') {
   return {
     edit,
     listening,
+    testing: edit?.action === 'test',
     captureKey,
     cancel,
     begin(button: HTMLButtonElement, next: BindingEdit) {
