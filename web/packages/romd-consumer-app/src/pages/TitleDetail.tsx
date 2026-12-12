@@ -238,9 +238,7 @@ export function TitleDetail() {
                   <ArtworkImage
                     artwork={title.artwork}
                     alt={`${title.name} box art`}
-                    style={{
-                      aspectRatio: '3 / 4',
-                    }}
+                    fullImagePosition="center"
                     fallback={<ArtworkFallback name={title.name} />}
                   />
                 </div>
@@ -440,6 +438,7 @@ function TitleOverview({
             title && (
               <ArtworkImage
                 artwork={title.artwork}
+                fullImagePosition="center"
                 priority
                 fallback={<ArtworkFallback name={title.name} />}
               />
