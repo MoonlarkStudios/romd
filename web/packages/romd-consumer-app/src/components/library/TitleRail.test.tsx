@@ -18,7 +18,7 @@ const titles = Array.from(
 ) as ConsumerTitleCard[];
 afterEach(() => vi.unstubAllGlobals());
 
-function setup() {
+function setup(offsets?: number[]) {
   let resize = () => {};
   vi.stubGlobal(
     'ResizeObserver',
@@ -54,7 +54,7 @@ function setup() {
     ...rail.children,
   ].entries())
     Object.defineProperty(child, 'offsetLeft', {
-      value: 4 + index * 220,
+      value: offsets?.[index] ?? 4 + index * 220,
     });
   rail.scrollTo = vi.fn();
   act(() => resize());
@@ -134,6 +134,39 @@ describe('TitleRail', () => {
     );
     expect(rail.scrollTo).toHaveBeenLastCalledWith({
       left: 1110,
+      behavior: 'smooth',
+    });
+  });
+
+  it('pages in either direction using the actual edges of mixed-width covers', () => {
+    const { rail } = setup([
+      10,
+      185,
+      370,
+      690,
+      901,
+      1090,
+      1350,
+      1520,
+    ]);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Scroll right',
+      }),
+    );
+    expect(rail.scrollTo).toHaveBeenLastCalledWith({
+      left: 360,
+      behavior: 'smooth',
+    });
+    rail.scrollLeft = 891;
+    fireEvent.scroll(rail);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Scroll left',
+      }),
+    );
+    expect(rail.scrollTo).toHaveBeenLastCalledWith({
+      left: 360,
       behavior: 'smooth',
     });
   });

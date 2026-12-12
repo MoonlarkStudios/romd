@@ -31,11 +31,27 @@ export function PosterCard({
   playLaterAction,
 }: PosterCardProps) {
   const reveal = caption === 'reveal';
+  const poster = reveal
+    ? title.artwork?.find((item) => item.role === 'Poster' && item.url)
+    : undefined;
+  const width = poster?.width ?? poster?.originalWidth;
+  const height = poster?.height ?? poster?.originalHeight;
+  const aspect =
+    width && height && width > 0 && height > 0
+      ? Math.min(1.5, Math.max(0.55, width / height))
+      : undefined;
 
   return (
     <Box
       component="li"
       className="romd-poster"
+      style={
+        aspect
+          ? {
+              '--romd-poster-aspect': aspect,
+            }
+          : undefined
+      }
     >
       <Box
         component={TitleLink}

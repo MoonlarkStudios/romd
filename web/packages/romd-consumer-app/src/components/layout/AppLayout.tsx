@@ -24,6 +24,10 @@ const navItems = [
     path: '/library',
   },
   {
+    label: 'Collections',
+    path: '/collections',
+  },
+  {
     label: 'Consoles',
     path: '/systems',
   },
@@ -34,6 +38,7 @@ const mainContentId = 'main-content';
 const titleSectionPaths = {
   home: '/',
   browse: '/library',
+  collections: '/collections',
   systems: '/systems',
 } as const;
 
@@ -41,7 +46,7 @@ function isNavActive(path: string, pathname: string, state: unknown): boolean {
   if (pathname.startsWith('/titles/'))
     return path === titleSectionPaths[readReturnContext(state).section];
   if (path === '/') {
-    return pathname === '/' || pathname === '/play-later' || pathname.startsWith('/collections');
+    return pathname === '/' || pathname === '/play-later';
   }
 
   return pathname === path || pathname.startsWith(`${path}/`);

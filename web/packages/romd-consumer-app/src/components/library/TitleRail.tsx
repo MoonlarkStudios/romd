@@ -6,7 +6,7 @@ import type {
 } from '@romd/consumer-api-client';
 import { TextSkeleton } from '@romd/consumer-ui';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { TitleCardContext } from '../navigation/TitleCardContext';
 import { PosterCard } from './PosterCard';
@@ -16,12 +16,20 @@ type RailTitle = ConsumerTitleCard | ConsumerCollectionTitle | RecentlyPlayedTit
 interface TitleRailProps {
   title: string;
   subtitle?: string | null;
+  action?: ReactNode;
   seeAllTo?: string;
   seeAllLabel?: string;
   titles: RailTitle[];
 }
 
-export function TitleRail({ title, subtitle, seeAllTo, seeAllLabel, titles }: TitleRailProps) {
+export function TitleRail({
+  title,
+  subtitle,
+  action,
+  seeAllTo,
+  seeAllLabel,
+  titles,
+}: TitleRailProps) {
   const railRef = useRef<HTMLUListElement | null>(null);
 
   const railId = useId();
@@ -72,19 +80,20 @@ export function TitleRail({ title, subtitle, seeAllTo, seeAllLabel, titles }: Ti
       return;
     }
 
-    const first = element.children[0] as HTMLElement | undefined;
-    const second = element.children[1] as HTMLElement | undefined;
-    if (!first || !second) return;
-    const stride = second.offsetLeft - first.offsetLeft;
-    if (stride <= 0) return;
-    const pageSize = Math.max(1, Math.floor(element.clientWidth / stride));
-    const currentCard =
+    // Different releases can have portrait, square, or landscape boxes on the same shelf.
+    const offsets = Array.from(element.children, (child) => (child as HTMLElement).offsetLeft);
+    const starts = offsets.map((left) => left - offsets[0]);
+    const { scrollLeft, clientWidth, scrollWidth } = element;
+    const destination =
       direction > 0
-        ? Math.floor(element.scrollLeft / stride)
-        : Math.ceil(element.scrollLeft / stride);
-    const target = (currentCard + direction * pageSize) * stride;
+        ? (starts.filter((x) => x > scrollLeft + 1 && x <= scrollLeft + clientWidth).at(-1) ??
+          starts.find((x) => x > scrollLeft + 1) ??
+          scrollWidth)
+        : (starts.find((x) => x < scrollLeft - 1 && x >= scrollLeft - clientWidth) ??
+          starts.filter((x) => x < scrollLeft - 1).at(-1) ??
+          0);
     element.scrollTo({
-      left: Math.max(0, Math.min(target, element.scrollWidth - element.clientWidth)),
+      left: Math.max(0, Math.min(destination, scrollWidth - clientWidth)),
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
         ? 'instant'
         : 'smooth',
@@ -127,16 +136,17 @@ export function TitleRail({ title, subtitle, seeAllTo, seeAllLabel, titles }: Ti
             {seeAllLabel}
           </Anchor>
         )}
-        {subtitle && (
-          <Text
-            size="sm"
-            c="dimmed"
-            lineClamp={1}
-          >
-            {subtitle}
-          </Text>
-        )}
+        {action}
       </Group>
+      {subtitle && (
+        <Text
+          className="romd-body"
+          c="dimmed"
+          lineClamp={2}
+        >
+          {subtitle}
+        </Text>
+      )}
 
       <Box className="romd-rail-wrap">
         <RailArrow

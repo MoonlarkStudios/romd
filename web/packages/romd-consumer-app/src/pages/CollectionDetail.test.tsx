@@ -10,6 +10,65 @@ vi.mock('../hooks/useConsumerLibrary', () => ({
 }));
 
 describe('CollectionDetail', () => {
+  it('preserves the curator introduction and play order across pages even without art', () => {
+    vi.mocked(useCollectionDetail).mockReturnValue({
+      data: {
+        id: 'series',
+        name: 'Quest',
+        description: 'Take the left path.',
+        itemCount: 2,
+      },
+    } as ReturnType<typeof useCollectionDetail>);
+    const game = {
+      system: {
+        key: 'nes',
+        name: 'NES',
+        compactLabel: 'NES',
+      },
+      releaseCount: 1,
+    };
+    vi.mocked(useCollectionTitles).mockReturnValue({
+      data: {
+        pages: [
+          {
+            items: [
+              {
+                ...game,
+                name: 'Z game',
+                id: 'z',
+              },
+            ],
+          },
+          {
+            items: [
+              {
+                ...game,
+                name: 'A game',
+                id: 'a',
+              },
+            ],
+          },
+        ],
+      },
+    } as unknown as ReturnType<typeof useCollectionTitles>);
+    render(<CollectionDetail />);
+    const rows = screen.getAllByRole('listitem');
+    expect(rows).toHaveLength(2);
+    expect(screen.getByText('Take the left path.')).toBeVisible();
+    expect(rows[0]).toHaveTextContent(/01.*Z game/);
+    expect(rows[1]).toHaveTextContent(/02.*A game/);
+    expect(
+      screen.getByRole('link', {
+        name: 'View first game',
+      }),
+    ).toHaveAttribute('href', '/titles/z');
+    expect(
+      screen.getByRole('link', {
+        name: 'Collections',
+      }),
+    ).toHaveAttribute('href', '/collections');
+  });
+
   it('keeps the Home link and draws the shelf shape while the shelf loads', async () => {
     vi.mocked(useCollectionDetail).mockReturnValue({
       isLoading: true,

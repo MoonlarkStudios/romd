@@ -45,9 +45,9 @@ describe('AppLayout search', () => {
       titleReturn: {
         href: '/collections/favorites',
         label: 'Favorites',
-        section: 'home',
+        section: 'collections',
       },
-      active: 'Home',
+      active: 'Collections',
     },
     {
       titleReturn: {
@@ -107,6 +107,7 @@ describe('AppLayout search', () => {
       ).toEqual([
         'Home',
         'Browse',
+        'Collections',
         'Consoles',
       ]);
     }

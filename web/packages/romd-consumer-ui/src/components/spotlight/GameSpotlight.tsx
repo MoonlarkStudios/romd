@@ -12,6 +12,7 @@ export interface GameSpotlightProps {
   poster?: ReactNode;
   /** Replaces the visible text title. */
   logo?: ReactNode;
+  eyebrow?: ReactNode;
   metadata?: ReactNode;
   /** Host-owned call to action, such as a router link or an inert preview button. */
   actions?: ReactNode;
@@ -27,6 +28,7 @@ export function GameSpotlight({
   art,
   poster,
   logo,
+  eyebrow,
   metadata,
   actions,
 }: GameSpotlightProps) {
@@ -46,6 +48,7 @@ export function GameSpotlight({
               minWidth: 0,
             }}
           >
+            {eyebrow}
             <Title
               order={headingOrder}
               className="romd-hero"

@@ -134,7 +134,7 @@ describe('TitleDetail', () => {
     {
       href: '/collections/favorites',
       label: 'Favorites',
-      section: 'home',
+      section: 'collections',
     },
   ])('uses the explicit return destination after changing tabs: $label', (titleReturn) => {
     vi.mocked(useTitleDetail).mockReturnValue({

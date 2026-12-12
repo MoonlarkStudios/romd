@@ -1,0 +1,175 @@
+.crumbs,
+.count {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  color: var(--romd-text-muted);
+}
+.crumbs a {
+  color: inherit;
+  text-decoration: none;
+}
+.crumbs a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  color: var(--romd-accent);
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: clamp(2rem, 5vw, 6rem);
+  align-items: start;
+}
+.intro {
+  background:
+    radial-gradient(ellipse at 50% 0%, var(--romd-accent-glow), transparent 70%),
+    var(--romd-portal-surface);
+  border-radius: var(--mantine-radius-lg);
+  border: 1px solid var(--romd-border-subtle);
+}
+.deck {
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  padding: clamp(2rem, 4vw, 4rem) 0 1rem;
+}
+.deck > div {
+  grid-area: 1 / 1;
+  width: 33%;
+  aspect-ratio: var(--romd-poster-aspect);
+  border-radius: var(--mantine-radius-md);
+  overflow: hidden;
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--romd-surface-deepest) 75%, transparent);
+  background: var(--romd-panel);
+  border: 1px solid var(--romd-border-subtle);
+}
+.deck > div:nth-child(2) {
+  transform: translate(-68%, 6%) rotate(-12deg) scale(0.85);
+  z-index: -1;
+}
+.deck > div:nth-child(3) {
+  transform: translate(68%, 6%) rotate(12deg) scale(0.85);
+  z-index: -1;
+}
+.deck > div:nth-child(2):last-child {
+  transform: translate(36%, 4%) rotate(9deg) scale(0.94);
+}
+.deck > div:first-child:has(+ div:last-child) {
+  transform: translate(-36%, 0) rotate(-6deg);
+}
+.copy {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+  padding: clamp(1.2rem, 3vw, 2.5rem);
+  overflow-wrap: anywhere;
+}
+.copy p {
+  margin: 0;
+  white-space: pre-line;
+}
+.copy a {
+  margin-top: var(--mantine-spacing-xs);
+}
+.count,
+.number {
+  color: var(--romd-accent);
+}
+.games {
+  min-width: 0;
+}
+.list {
+  margin-block: var(--mantine-spacing-md);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  border-top: 1px solid var(--romd-border-subtle);
+}
+.row:last-child {
+  border-bottom: 1px solid var(--romd-border-subtle);
+}
+.game {
+  text-decoration: none;
+  flex: 1;
+  display: grid;
+  grid-template-columns: 2rem clamp(4.25rem, 6vw, 5rem) 1fr;
+  align-items: center;
+  gap: var(--mantine-spacing-md);
+  padding: var(--mantine-spacing-md) 0;
+  min-width: 0;
+  color: inherit;
+}
+.game:focus-visible,
+.crumbs a:focus-visible {
+  outline: 2px solid var(--romd-accent);
+  outline-offset: 2px;
+}
+.number {
+  font-family: var(--romd-font-mono);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.text {
+  display: grid;
+  gap: 5px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.poster {
+  aspect-ratio: var(--romd-poster-aspect);
+  border-radius: var(--mantine-radius-sm);
+  overflow: hidden;
+  background: var(--romd-panel);
+}
+.game:is(:hover, :focus-visible) .text > :nth-child(2) {
+  color: var(--romd-accent);
+}
+@media (max-width: 55em) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mantine-spacing-xl);
+  }
+  .intro {
+    display: flex;
+    align-items: center;
+  }
+  .deck {
+    flex: 0 0 42%;
+    padding: var(--mantine-spacing-lg) 0;
+  }
+}
+@media (max-width: 40em) {
+  .intro {
+    display: block;
+  }
+  .deck {
+    margin: auto;
+    max-width: 18rem;
+    padding: var(--mantine-spacing-xl) 0 0;
+  }
+  .row {
+    gap: 2px;
+  }
+  .game {
+    gap: var(--mantine-spacing-xs);
+    grid-template-columns: 3rem minmax(0, 1fr);
+    align-items: start;
+  }
+  .poster {
+    grid-column: 1 / 2;
+    grid-row: 2;
+    width: 3rem;
+  }
+  .number {
+    grid-column: 1;
+    grid-row: 1;
+    width: 3rem;
+  }
+  .text {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+}

@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../test/utils/render';
 import { Shelves } from './Shelves';
@@ -84,7 +84,7 @@ describe('Shelves', () => {
           id: 'collection-1',
           name: 'SNES Favorites',
           description: 'Top shelf',
-          itemCount: '12',
+          itemCount: 12,
         },
       ],
     } as ReturnType<typeof useCollections>);
@@ -124,6 +124,14 @@ describe('Shelves', () => {
 
     vi.mocked(useCollectionTitles).mockReturnValue({
       data: {
+        pages: [],
+      },
+    } as unknown as ReturnType<typeof useCollectionTitles>);
+  });
+
+  it('leads with the first collection and its introduction ahead of ratings', () => {
+    vi.mocked(useCollectionTitles).mockReturnValue({
+      data: {
         pages: [
           {
             items: [
@@ -149,9 +157,32 @@ describe('Shelves', () => {
         ],
       },
     } as ReturnType<typeof useCollectionTitles>);
+    render(<Shelves />);
+    expect(
+      screen.getByRole('heading', {
+        name: 'EarthBound',
+      }),
+    ).toBeVisible();
+    expect(
+      within(
+        screen.getByRole('region', {
+          name: 'Featured games',
+        }),
+      ).getByText('Top shelf'),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('link', {
+        name: 'Open collection',
+      }),
+    ).toHaveAttribute('href', '/collections/collection-1');
+    expect(
+      screen.getByRole('link', {
+        name: 'View game',
+      }),
+    ).toHaveAttribute('href', '/titles/title-collection');
   });
 
-  it('renders discovery, collections, and distinct game choices', () => {
+  it('falls back to rated games when the lead shelf has no playable entries', () => {
     render(<Shelves />);
 
     expect(
@@ -161,10 +192,10 @@ describe('Shelves', () => {
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('link', {
+      screen.queryByRole('heading', {
         name: 'SNES Favorites',
       }),
-    ).toHaveAttribute('href', '/collections/collection-1');
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole('heading', {
         name: 'Shelves',
@@ -204,12 +235,192 @@ describe('Shelves', () => {
     ).toHaveAttribute('href', '/titles/title-rated');
     expect(
       screen.getByRole('link', {
-        name: 'EarthBound',
+        name: 'All collections',
       }),
-    ).toBeInTheDocument();
+    ).toHaveAttribute('href', '/collections');
   });
 
-  it('shows Play Later as the first shelf below the featured game', () => {
+  it('links to all collections but only highlights up to five featured ones', () => {
+    const collections = Array.from(
+      {
+        length: 7,
+      },
+      (_, i) => ({
+        id: String(i),
+        name: `Library pick ${i}`,
+        isFeatured: i > 0,
+        itemCount: 1,
+      }),
+    );
+    vi.mocked(useCollections).mockReturnValue({
+      data: collections,
+    } as ReturnType<typeof useCollections>);
+    vi.mocked(useCollectionTitles).mockImplementation(
+      (id) =>
+        ({
+          data: {
+            pages: [
+              {
+                items: [
+                  {
+                    id: `game-${id}`,
+                    name: `Game ${id}`,
+                    system: {
+                      key: 'snes',
+                      name: 'SNES',
+                      compactLabel: 'SNES',
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        }) as unknown as ReturnType<typeof useCollectionTitles>,
+    );
+    render(<Shelves />);
+    expect(
+      screen.getAllByRole('link', {
+        name: /Library pick/,
+      }),
+    ).toHaveLength(5);
+    expect(
+      screen.getByRole('button', {
+        name: 'Show Game 1',
+      }),
+    ).toHaveAttribute('aria-current', 'true');
+    expect(
+      screen.getByRole('button', {
+        name: 'Show Game 2',
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', {
+        name: 'Show Game 3',
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('heading', {
+        level: 2,
+      })[1],
+    ).toHaveTextContent('Library pick 2');
+    expect(
+      screen.getByRole('link', {
+        name: 'Library pick 2',
+      }),
+    ).toHaveAttribute('href', '/collections/2');
+    expect(vi.mocked(useCollectionTitles).mock.calls.flatMap(([id]) => id)).not.toContain('6');
+    expect(screen.queryByText('Library pick 0')).not.toBeInTheDocument();
+    expect(screen.queryByText('Library pick 6')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('link', {
+        name: 'All 7 collections',
+      }),
+    ).toHaveAttribute('href', '/collections');
+  });
+
+  it('keeps the other shelves when a request fails and deduplicates overlapping spotlights', () => {
+    vi.mocked(useCollections).mockReturnValue({
+      data: [
+        {
+          id: 'offline',
+          name: 'Unreachable',
+        },
+        {
+          id: 'one',
+          name: 'Family Night',
+        },
+        {
+          id: 'two',
+          name: 'Adventures',
+        },
+      ],
+    } as ReturnType<typeof useCollections>);
+    const system = {
+      key: 'nes',
+      name: 'NES',
+      compactLabel: 'NES',
+    };
+    const shared = {
+      id: 'shared',
+      name: 'One',
+      system,
+      releaseCount: 1,
+    };
+    vi.mocked(useCollectionTitles).mockImplementation(
+      (id) =>
+        (id === 'offline'
+          ? {
+              isError: true,
+              refetch: vi.fn(),
+            }
+          : {
+              data: {
+                pages: [
+                  {
+                    items: [
+                      shared,
+                      {
+                        ...shared,
+                        id: `second-${id}`,
+                        name: `More from ${id}`,
+                      },
+                    ],
+                  },
+                ],
+              },
+            }) as unknown as ReturnType<typeof useCollectionTitles>,
+    );
+    render(<Shelves />);
+    expect(screen.getByText('Games in Unreachable could not be loaded.')).toBeVisible();
+    expect(
+      screen.getByRole('link', {
+        name: 'Open collection',
+      }),
+    ).toHaveAttribute('href', '/collections/one');
+    expect(
+      screen.getByRole('button', {
+        name: 'Show One',
+      }),
+    ).toHaveAttribute('aria-current', 'true');
+    expect(
+      screen.getByRole('button', {
+        name: 'Show More from one',
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', {
+        name: 'Show More from two',
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getAllByRole('link', {
+        name: 'One',
+      }),
+    ).toHaveLength(2);
+  });
+
+  it('keeps the directory accessible without promoting an unfeatured collection', () => {
+    vi.mocked(useCollections).mockReturnValue({
+      data: [
+        {
+          id: 'bonus',
+          name: 'Bonus games',
+          isFeatured: false,
+          itemCount: 3,
+        },
+      ],
+    } as ReturnType<typeof useCollections>);
+    render(<Shelves />);
+    expect(useCollectionTitles).toHaveBeenCalledWith(undefined);
+    expect(screen.queryByText('Bonus games')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('link', {
+        name: 'All collections',
+      }),
+    ).toHaveAttribute('href', '/collections');
+  });
+
+  it('shows Play Later before Recently Played', () => {
     const system = {
       key: 'snes',
       name: 'SNES',
@@ -258,7 +469,7 @@ describe('Shelves', () => {
         .getAllByRole('heading', {
           level: 2,
         })
-        .slice(0, 4)
+        .slice(0, 5)
         .map((heading) => heading.textContent),
     ).toEqual([
       'Chrono Trigger',
@@ -305,7 +516,7 @@ describe('Shelves', () => {
         .getAllByRole('heading', {
           level: 2,
         })
-        .slice(0, 2)
+        .slice(0, 3)
         .map((heading) => heading.textContent),
     ).toEqual([
       'Chrono Trigger',
@@ -336,7 +547,7 @@ describe('Shelves', () => {
         .getAllByRole('heading', {
           level: 2,
         })
-        .slice(0, 2)
+        .slice(0, 3)
         .map((heading) => heading.textContent),
     ).toEqual([
       'Chrono Trigger',

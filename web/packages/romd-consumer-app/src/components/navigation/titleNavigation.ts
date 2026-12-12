@@ -12,12 +12,13 @@ export interface TitleCardReturn {
 export interface ReturnContext {
   href: string;
   label: string;
-  section: 'home' | 'browse' | 'systems';
+  section: 'home' | 'browse' | 'systems' | 'collections';
   scroll?: {
     y: number;
     rails: Record<string, number>;
   };
   titleCard?: TitleCardReturn;
+  collectionsSearch?: string;
 }
 export const DestinationNavigationName = createContext<string | null>(null);
 const systemDetailPath = /^\/systems\/[A-Za-z0-9_-]+$/;
@@ -41,16 +42,18 @@ export function readReturnContext(state: unknown): ReturnContext {
   const section =
     path === '/library'
       ? 'browse'
-      : path === '/' || path === '/play-later' || /^\/collections\/[A-Za-z0-9_-]+$/.test(path)
+      : path === '/' || path === '/play-later'
         ? 'home'
-        : systemDetailPath.test(path)
-          ? 'systems'
-          : null;
+        : /^\/collections\/[A-Za-z0-9_-]+$/.test(path)
+          ? 'collections'
+          : systemDetailPath.test(path)
+            ? 'systems'
+            : null;
   if (!section) return fallback;
   const { titleCard: savedCard, browseCard, ...entry } = candidate;
   const titleCard = savedCard ?? (section === 'browse' ? browseCard : undefined);
   const validTitleCard =
-    (section === 'browse' || section === 'systems' || path === '/') &&
+    (section === 'browse' || section === 'systems' || section === 'collections' || path === '/') &&
     titleCard &&
     typeof titleCard.titleId === 'string' &&
     typeof titleCard.entryKey === 'string' &&
@@ -81,6 +84,15 @@ export function readReturnContext(state: unknown): ReturnContext {
   };
 }
 
+export function collectionsSearch(state: unknown) {
+  const entry = state as {
+    collectionsSearch?: unknown;
+    restoreTitleReturn?: ReturnContext;
+  } | null;
+  const search = entry?.collectionsSearch ?? entry?.restoreTitleReturn?.collectionsSearch;
+  return typeof search === 'string' && search.startsWith('?') ? search : '';
+}
+
 export function titleOrigin(
   location: {
     pathname: string;
@@ -103,12 +115,17 @@ export function titleOrigin(
       label: 'Play Later',
       section: 'home',
     };
-  if (/^\/collections\/[A-Za-z0-9_-]+$/.test(location.pathname))
+  if (/^\/collections\/[A-Za-z0-9_-]+$/.test(location.pathname)) {
+    const search = collectionsSearch(location.state);
     return {
+      ...(search && {
+        collectionsSearch: search,
+      }),
       href: `${location.pathname}${location.search}${location.hash}`,
       label: destinationName ?? 'Collection',
-      section: 'home',
+      section: 'collections',
     };
+  }
   if (systemDetailPath.test(location.pathname))
     return {
       href: `${location.pathname}${location.search}${location.hash}`,

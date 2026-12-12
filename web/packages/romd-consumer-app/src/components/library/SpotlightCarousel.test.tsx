@@ -157,6 +157,78 @@ describe('SpotlightCarousel', () => {
     ).toHaveAttribute('href', '/titles/chrono');
   });
 
+  it('uses a published backdrop and the text title when hero and logo slots are empty', () => {
+    const title: ConsumerTitleCard = {
+      id: 'chrono',
+      name: 'Chrono Trigger',
+      system,
+      releaseCount: 1,
+      artwork: [
+        {
+          ...artwork('Hero'),
+          url: null,
+        },
+        artwork('Backdrop'),
+        {
+          ...artwork('Logo'),
+          url: null,
+        },
+      ],
+    };
+    const { container } = render(
+      <SpotlightCarousel
+        titles={[
+          title,
+        ]}
+      />,
+    );
+    expect(container.querySelector('.romd-home-spotlight-art img')).toHaveAttribute(
+      'src',
+      expect.stringContaining('backdrop/960.webp'),
+    );
+    expect(
+      screen.getByRole('heading', {
+        name: 'Chrono Trigger',
+      }),
+    ).toHaveTextContent('Chrono Trigger');
+    expect(container.querySelector('.romd-home-spotlight-logo')).toBeNull();
+  });
+
+  it('tries the backdrop once after a failed hero before falling back to the poster', async () => {
+    const title: ConsumerTitleCard = {
+      id: 'chrono',
+      name: 'Chrono Trigger',
+      system,
+      releaseCount: 1,
+      artwork: [
+        artwork('Hero'),
+        artwork('Backdrop'),
+        artwork('Poster'),
+      ],
+    };
+    const { container } = render(
+      <SpotlightCarousel
+        titles={[
+          title,
+        ]}
+      />,
+    );
+    const region = container.querySelector('.romd-home-spotlight-art') as HTMLElement;
+    const hero = within(region).getByRole('presentation');
+    expect(hero).toHaveAttribute('src', expect.stringContaining('hero/960.webp'));
+    fireEvent.error(hero);
+    await waitFor(() =>
+      expect(region.querySelector('img')).toHaveAttribute(
+        'src',
+        expect.stringContaining('backdrop/960.webp'),
+      ),
+    );
+    fireEvent.error(within(region).getByRole('presentation'));
+    await waitFor(() =>
+      expect(container.querySelector('.romd-home-spotlight-poster img')).toBeInTheDocument(),
+    );
+  });
+
   it('shows the text title beside the poster when a title has no hero or logo', () => {
     const title: ConsumerTitleCard = {
       id: 'earthbound',
