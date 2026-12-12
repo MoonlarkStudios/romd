@@ -1,66 +1,113 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="sans-serif" font-weight="bold">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="Arial, sans-serif" font-weight="bold" text-anchor="middle">
   <title>Game Boy</title>
+  <desc>Original gray Game Boy with a green LCD, burgundy A and B buttons and angled Select and Start keys.</desc>
   <defs>
-    <linearGradient id="silver" x2="0" y2="1">
-      <stop stop-color="#fcf8ec"/>
-      <stop offset=".45" stop-color="#d3d5d2"/>
-      <stop offset="1" stop-color="#939ca4"/>
+    <linearGradient id="case" x2="1" y2=".08">
+      <stop stop-color="#b5b1ae"/>
+      <stop offset=".045" stop-color="#f0ede5"/>
+      <stop offset=".8" stop-color="#e3dfda"/>
+      <stop offset=".97" stop-color="#cfcac6"/>
+      <stop offset="1" stop-color="#aaa6a6"/>
     </linearGradient>
+    <linearGradient id="bezel" x2="0" y2="1">
+      <stop stop-color="#878590"/>
+      <stop offset="1" stop-color="#61616e"/>
+    </linearGradient>
+    <linearGradient id="lcd" x2="0" y2="1">
+      <stop stop-color="#718346"/>
+      <stop offset=".22" stop-color="#9cac55"/>
+      <stop offset="1" stop-color="#b1bb64"/>
+    </linearGradient>
+    <radialGradient id="cherry" cx=".34" cy=".2" r=".86">
+      <stop stop-color="#ce3169"/>
+      <stop offset=".63" stop-color="#9f134a"/>
+      <stop offset="1" stop-color="#670832"/>
+    </radialGradient>
     <linearGradient id="rubber" x2="0" y2="1">
-      <stop stop-color="#59636e"/>
-      <stop offset=".45" stop-color="#3d444c"/>
-      <stop offset="1" stop-color="#272e38"/>
+      <stop stop-color="#aba6a7"/>
+      <stop offset="0.5" stop-color="#8f8b90"/>
+      <stop offset="1" stop-color="#55555f"/>
     </linearGradient>
-    <linearGradient id="gloss" x2="0" y2="1">
-      <stop stop-color="#fff" stop-opacity=".4"/>
-      <stop offset=".45" stop-color="#fff" stop-opacity="0"/>
-      <stop offset="1" stop-color="#101823" stop-opacity=".35"/>
+    <linearGradient id="pad" x2="0" y2="1">
+      <stop stop-color="#404149"/>
+      <stop offset="0.5" stop-color="#202228"/>
+      <stop offset="1" stop-color="#101114"/>
     </linearGradient>
+    <linearGradient id="dimple" x2="0" y2="1">
+      <stop stop-color="#0c0e14"/>
+      <stop offset="1" stop-color="#505158"/>
+    </linearGradient>
+    <path id="cross" d="M-11-33H11V-11H33V11H11V33H-11V11H-33V-11H-11Z"/>
+    <path id="shell" d="M144 4H256Q263 4 263 12V182Q263 213 231 213H144Q137 213 137 206V12Q137 4 144 4Z"/>
+    <g id="vent">
+      <rect width="3.7" height="20" rx="1.85" fill="#b6b1ac" stroke="#f5f3eb" stroke-width=".75"/>
+      <rect x=".5" y=".7" width="1.7" height="17" rx=".85" fill="#3e3c40"/>
+    </g>
   </defs>
-  <path d="M138 6H262Q274 6 274 18V169Q274 208 235 208H138Q126 208 126 196V18Q126 6 138 6Z" fill="#838994" stroke="#111920" stroke-width="3" transform="translate(0 6)"/>
-  <path d="M138 6H262Q274 6 274 18V169Q274 208 235 208H138Q126 208 126 196V18Q126 6 138 6Z" fill="url(#silver)" stroke="#ffffff" stroke-opacity=".38" stroke-width="2"/>
-  <path d="M140 22H260V84Q260 102 241 102H140Z" fill="#535867" stroke="#222736" stroke-width="2"/>
-  <circle cx="150" cy="55" r="3" fill="#ff7068"/>
-  <rect x="161" y="30" width="78" height="62" rx="4" fill="#94b481" stroke="#151c24" stroke-width="3"/>
-  <path d="M166 33h47.58l-33.48 56h-14.1Z" fill="#fff" opacity=".08"/>
-  <path d="M166 76.5h68" stroke="#15212e" opacity=".17" stroke-width="2"/>
-  <g transform="translate(161 137) scale(0.62)">
-    <path d="M-13-36h26v23h23v26H13v23h-26v-23h-23v-26h23Z" stroke="#13191f" stroke-linejoin="round" stroke-width="5" fill="#222730"/>
-    <circle r="9" fill="#161b1e" stroke="#59616a" stroke-width="1.5"/>
-  </g>
-  <g fill="url(#rubber)">
-    <rect id="dpadUp" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(161 137) scale(0.62) rotate(0)"/>
-    <rect id="dpadRight" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(161 137) scale(0.62) rotate(90)"/>
-    <rect id="dpadDown" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(161 137) scale(0.62) rotate(180)"/>
-    <rect id="dpadLeft" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(161 137) scale(0.62) rotate(270)"/>
-  </g>
-  <g transform="translate(161 137) scale(0.62)" fill="#aeb6be">
-    <path d="M0-29l6 8H-6zM0 29l6-8H-6zM-29 0l8-6V6zM29 0l-8-6V6z"/>
-  </g>
-  <path d="M224 145l29-14" stroke="#232d37" stroke-width="34" stroke-linecap="round" opacity=".16"/>
-  <g fill="#a42d60" stroke="#161b25" stroke-width="2">
-    <circle cx="253" cy="132" r="14" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="a" cx="253" cy="131" r="11"/>
-    <use href="#a" fill="url(#gloss)" stroke="none"/>
-  </g>
-  <text x="253" y="135.2" fill="#fff" font-size="12" text-anchor="middle" >A</text>
-  <g fill="#a42d60" stroke="#161b25" stroke-width="2">
-    <circle cx="224" cy="146" r="14" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="b" cx="224" cy="145" r="11"/>
-    <use href="#b" fill="url(#gloss)" stroke="none"/>
-  </g>
-  <text x="224" y="149.2" fill="#fff" font-size="12" text-anchor="middle" >B</text>
-  <g fill="#4b535e" stroke="#101720" stroke-width="2">
-    <rect id="select" x="174" y="174.5" width="22" height="9" rx="4.5" transform="rotate(-17 185 179)"/>
-    <use href="#select" fill="url(#gloss)" stroke="none"/>
+
+  <use href="#shell" y="2.6" fill="#8b8788" stroke="#1a1b20" stroke-width="1.8"/>
+  <use href="#shell" fill="url(#case)" stroke="#faf6f0" stroke-width=".8"/>
+  <path d="M137 15H263M145 4V15M255 4V15" stroke="#8e8b8c" stroke-width="1.5"/>
+  <path d="M137 16H263M146 5V15M256 5V15" stroke="#f8f6f0"/>
+  <rect x="150" y="6" width="25" height="6" rx="3" fill="#c9c5c3" stroke="#fff" stroke-width=".55"/>
+  <text x="162.5" y="10.8" fill="#f5f3eb" font-size="4.5">◂ OFF·ON</text>
+
+  <!-- Dot matrix display and screen surround -->
+  <path d="M149 23H251Q256 23 256 28V85Q256 107 235 107H149Q144 107 144 102V28Q144 23 149 23Z" fill="url(#bezel)" stroke="#55535c"/>
+  <path d="M149 27H176M238 27H251" stroke="#83134c"/>
+  <path d="M149 29H176M238 29H251" stroke="#242776"/>
+  <text x="207" y="29.5" font-size="4" font-weight="normal" fill="#e8e6e7" textLength="58" lengthAdjust="spacingAndGlyphs">DOT MATRIX WITH STEREO SOUND</text>
+  <rect x="164" y="33" width="72" height="64" rx=".7" fill="url(#lcd)" stroke="#505248" stroke-width="1.5"/>
+  <path d="M165 34H235V36H168V96H165Z" fill="#48542e" opacity=".48"/>
+  <circle cx="153" cy="55" r="2.5" fill="#f76155" stroke="#502f37" stroke-width=".8"/>
+  <text x="153" y="62" font-size="3.4" fill="#e0dddd">BATTERY</text>
+  <g fill="#29296f">
+    <text x="159" y="117" font-size="6.7" textLength="30" lengthAdjust="spacingAndGlyphs">Nintendo</text>
+    <text x="196" y="117" font-style="italic" font-size="9" textLength="42" lengthAdjust="spacingAndGlyphs">GAME BOY</text>
+    <text x="220" y="117" font-size="3.5">TM</text>
   </g>
 
-  <g fill="#4b535e" stroke="#101720" stroke-width="2">
-    <rect id="start" x="203" y="174.5" width="22" height="9" rx="4.5" transform="rotate(-17 214 179)"/>
-    <use href="#start" fill="url(#gloss)" stroke="none"/>
+  <g transform="translate(162 153) scale(0.445)">
+    <use href="#cross" y="1" stroke="#10121a" stroke-width="6" stroke-linejoin="round"/>
+    <use href="#cross" fill="url(#pad)" stroke="url(#pad)" stroke-width="2" stroke-linejoin="round"/>
+    <use href="#cross" fill="none" stroke="#fff" stroke-opacity=".25" stroke-linejoin="round"/>
+    <circle r="7" fill="url(#dimple)"/>
+  </g>
+  <g fill="#fff" fill-opacity=".045">
+    <rect id="dpadUp" transform="translate(162 153) scale(0.445)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadRight" transform="translate(162 153) scale(0.445) rotate(90)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadDown" transform="translate(162 153) scale(0.445) rotate(180)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadLeft" transform="translate(162 153) scale(0.445) rotate(270)" x="-11" y="-33" width="22" height="22" rx="2"/>
+  </g>
+  <path transform="translate(162 153) scale(0.445)" d="M0-30L8-22H4V-16H-4V-22H-8ZM30 0L22 8V4H16V-4H22V-8Z
+    M0 30L-8 22H-4V16H4V22H8ZM-30 0L-22-8V-4H-16V4H-22V8Z" fill="#151821" stroke="#797e86" stroke-linejoin="round"/>
+  <path d="M228 157L249 147" stroke="#beb8b6" stroke-width="21" stroke-linecap="round"/>
+  <g fill="url(#cherry)" stroke="#5b1934" stroke-width="1.5">
+    <circle id="b" transform="translate(228 156.5) scale(.65)" r="12"/>
+    <circle id="a" transform="translate(249 146.5) scale(.65)" r="12"/>
+  </g>
+  <g fill="#232467" font-size="7.5" transform="rotate(-25 228 156)">
+    <text x="228" y="172">B</text>
+    <text x="251" y="172">A</text>
   </g>
 
-  <text x="185" y="193" fill="#263137" font-size="7" text-anchor="middle" >SELECT</text>
-  <text x="214" y="193" fill="#263137" font-size="7" text-anchor="middle" >START</text>
-  <path d="M239 174l4 10m1-12 4 10m1-12 4 10m1-12 4 10" stroke="#272b35" stroke-opacity=".55" stroke-width="3" stroke-linecap="round"/>
+  <path d="M183 184L193 180M204 184L214 180" stroke="#c0bbba" stroke-width="9" stroke-linecap="round"/>
+  <g fill="url(#rubber)" stroke="#4c4a52" stroke-width="1.6">
+    <rect id="select" transform="translate(188 182) rotate(-23) scale(.55)" x="-14" y="-5" width="28" height="10" rx="5"/>
+    <rect id="start" transform="translate(209 182) rotate(-23) scale(.55)" x="-14" y="-5" width="28" height="10" rx="5"/>
+  </g>
+  <g fill="#25266a" font-size="5">
+    <text transform="translate(188 182) rotate(-23)" y="10">SELECT</text>
+    <text transform="translate(209 182) rotate(-23)" y="10">START</text>
+  </g>
+  <g transform="translate(218 193) rotate(-26)">
+    <use href="#vent"/>
+    <use href="#vent" x="6.3"/>
+    <use href="#vent" x="12.6"/>
+    <use href="#vent" x="18.9"/>
+    <use href="#vent" x="25.2"/>
+    <use href="#vent" x="31.5"/>
+  </g>
+  <rect x="191" y="207" width="18" height="4" rx="2" stroke="#c1bbb9" stroke-width=".7" fill="none"/>
+  <path d="M198 211V214M200 211V214M202 211V214" stroke="#8d888b"/>
 </svg>

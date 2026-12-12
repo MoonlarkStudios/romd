@@ -1,75 +1,115 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="sans-serif" font-weight="bold">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="Arial, sans-serif" font-weight="bold" text-anchor="middle">
   <title>Game Boy Advance</title>
+  <desc>Indigo Game Boy Advance with translucent shoulder buttons, silver controls, and round Start and Select keys on the left.</desc>
   <defs>
-    <linearGradient id="purple" x2="0" y2="1">
-      <stop stop-color="#8a83da"/>
-      <stop offset=".45" stop-color="#514ba6"/>
-      <stop offset="1" stop-color="#353577"/>
+    <linearGradient id="indigo" x2="0" y2="1">
+      <stop stop-color="#827ecd"/>
+      <stop offset=".19" stop-color="#514d9e"/>
+      <stop offset=".68" stop-color="#46448d"/>
+      <stop offset=".92" stop-color="#5956a3"/>
+      <stop offset="1" stop-color="#36346d"/>
     </linearGradient>
-    <linearGradient id="rubber" x2="0" y2="1">
-      <stop stop-color="#59636e"/>
-      <stop offset=".45" stop-color="#3d444c"/>
-      <stop offset="1" stop-color="#272e38"/>
+    <linearGradient id="clear" x2="0" y2="1">
+      <stop stop-color="#f2f0ef"/>
+      <stop offset=".27" stop-color="#c5c4ce"/>
+      <stop offset=".67" stop-color="#a09fac"/>
+      <stop offset="1" stop-color="#777788"/>
     </linearGradient>
-    <linearGradient id="gloss" x2="0" y2="1">
-      <stop stop-color="#fff" stop-opacity=".4"/>
-      <stop offset=".45" stop-color="#fff" stop-opacity="0"/>
-      <stop offset="1" stop-color="#101823" stop-opacity=".35"/>
+    <linearGradient id="lens" x2="0" y2="1">
+      <stop stop-color="#34363c"/>
+      <stop offset=".53" stop-color="#14171c"/>
+      <stop offset="1" stop-color="#272933"/>
     </linearGradient>
+    <linearGradient id="screen" x2=".62" y2="1">
+      <stop stop-color="#7a897f"/>
+      <stop offset=".3" stop-color="#a7b3a5"/>
+      <stop offset="1" stop-color="#93a597"/>
+    </linearGradient>
+    <radialGradient id="silver" cx=".34" cy=".2" r=".86">
+      <stop stop-color="#fffef5"/>
+      <stop offset=".58" stop-color="#d9d9d6"/>
+      <stop offset="1" stop-color="#ababb1"/>
+    </radialGradient>
+    <linearGradient id="pad" x2="0" y2="1">
+      <stop stop-color="#fcfbf5"/>
+      <stop offset="0.5" stop-color="#e0ded9"/>
+      <stop offset="1" stop-color="#bdbbc1"/>
+    </linearGradient>
+    <linearGradient id="dimple" x2="0" y2="1">
+      <stop stop-color="#acacb2"/>
+      <stop offset="1" stop-color="#f6f6f4"/>
+    </linearGradient>
+    <path id="cross" d="M-11-33H11V-11H33V11H11V33H-11V11H-33V-11H-11Z"/>
+    <path id="case" d="M119 8H281Q295 8 305 14Q329 28 362 32Q370 33 371 43Q379 95 379 151
+      Q379 177 356 183L309 196Q294 203 277 205Q200 216 123 205Q106 203 91 196L44 183
+      Q21 177 21 151Q21 95 29 43Q30 33 38 32Q71 28 95 14Q105 8 119 8Z"/>
+    <path id="rail" d="M30 47Q23 45 23 53Q16 103 16 151Q16 179 39 183L49 180Z"/>
+    <path id="slots" d="M307 142L345 132M307 149.5L345 139.5M307 157L345 147M307 164.5L345 154.5M307 172L345 162"/>
+    <g id="keyWell">
+      <rect x="-35" y="-7" width="42" height="14" rx="7" fill="#413f85" stroke="#6866b4" transform="rotate(13)"/>
+      <circle r="6.4" fill="#292753"/>
+    </g>
   </defs>
-  <g fill="#a5afc2" stroke="#101720" stroke-width="2">
-    <rect id="l" x="41.5" y="13" width="89" height="26" rx="13" transform="rotate(-7 86 26)"/>
-    <use href="#l" fill="url(#gloss)" stroke="none"/>
+
+  <!-- Shoulder keys and translucent side rails -->
+  <g fill="url(#clear)" stroke="#747584" stroke-width="1.5">
+    <path id="l" transform="translate(25 9) scale(.8)" d="M0 40Q-5 36 4 24Q12 12 29 10L91 0Q96-1 97 4Q62 23 16 29Q7 30 5 40Z"/>
+    <path id="r" transform="translate(375 9) scale(-.8 .8)" d="M0 40Q-5 36 4 24Q12 12 29 10L91 0Q96-1 97 4Q62 23 16 29Q7 30 5 40Z"/>
+    <use href="#rail"/>
+    <use href="#rail" transform="translate(400 0) scale(-1 1)"/>
   </g>
-  <text x="86" y="30.48" fill="#263137" font-size="14" text-anchor="middle" transform="rotate(-7 86 26)">L</text>
-  <g fill="#a5afc2" stroke="#101720" stroke-width="2">
-    <rect id="r" x="269.5" y="13" width="89" height="26" rx="13" transform="rotate(7 314 26)"/>
-    <use href="#r" fill="url(#gloss)" stroke="none"/>
+  <use href="#case" y="3" fill="#292552" stroke="#171523" stroke-width="2"/>
+  <use href="#case" fill="url(#indigo)" stroke="#8681c6" stroke-width="1.5"/>
+  <g fill="#39394b" font-size="10">
+    <text x="56" y="26" transform="rotate(-10 56 27)">L</text>
+    <text x="344" y="26" transform="rotate(10 344 27)">R</text>
   </g>
-  <text x="314" y="30.48" fill="#263137" font-size="14" text-anchor="middle" transform="rotate(7 314 26)">R</text>
-  <path d="M112 35Q200-7 288 35L339 42Q387 54 389 108Q389 163 344 179L306 179Q282 207 200 207Q118 207 94 179L56 179Q11 163 11 108Q13 54 61 42Z" fill="#353767" stroke="#111920" stroke-width="3" transform="translate(0 6)"/>
-  <path d="M112 35Q200-7 288 35L339 42Q387 54 389 108Q389 163 344 179L306 179Q282 207 200 207Q118 207 94 179L56 179Q11 163 11 108Q13 54 61 42Z" fill="url(#purple)" stroke="#ffffff" stroke-opacity=".38" stroke-width="2"/>
-  <rect x="99" y="33" width="202" height="153" rx="23" fill="#202233" stroke="#222449" stroke-width="3"/>
-  <rect x="111" y="48" width="178" height="118" rx="4" fill="#2c3a49" stroke="#151c24" stroke-width="3"/>
-  <path d="M116 51h108.58l-63.72 112h-44.86Z" fill="#fff" opacity=".08"/>
-  <path d="M116 136.5h168" stroke="#15212e" opacity=".17" stroke-width="2"/>
-  <circle cx="332" cy="64" r="4" fill="#bce684"/>
-  <g transform="translate(58 104) scale(0.9)">
-    <path d="M-13-36h26v23h23v26H13v23h-26v-23h-23v-26h23Z" stroke="#13191f" stroke-linejoin="round" stroke-width="5" fill="#222730"/>
-    <circle r="9" fill="#161b1e" stroke="#59616a" stroke-width="1.5"/>
-  </g>
-  <g fill="url(#rubber)">
-    <rect id="dpadUp" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(58 104) scale(0.9) rotate(0)"/>
-    <rect id="dpadRight" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(58 104) scale(0.9) rotate(90)"/>
-    <rect id="dpadDown" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(58 104) scale(0.9) rotate(180)"/>
-    <rect id="dpadLeft" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(58 104) scale(0.9) rotate(270)"/>
-  </g>
-  <g transform="translate(58 104) scale(0.9)" fill="#aeb6be">
-    <path d="M0-29l6 8H-6zM0 29l6-8H-6zM-29 0l8-6V6zM29 0l-8-6V6z"/>
-  </g>
-  <g fill="#abb2c1" stroke="#161b25" stroke-width="2">
-    <circle cx="361" cy="94" r="18" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="a" cx="361" cy="93" r="15"/>
-    <use href="#a" fill="url(#gloss)" stroke="none"/>
-  </g>
-  <text x="361" y="98.6" fill="#263137" font-size="16" text-anchor="middle" >A</text>
-  <g fill="#abb2c1" stroke="#161b25" stroke-width="2">
-    <circle cx="324" cy="113" r="18" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
-    <circle id="b" cx="324" cy="112" r="15"/>
-    <use href="#b" fill="url(#gloss)" stroke="none"/>
-  </g>
-  <text x="324" y="117.6" fill="#263137" font-size="16" text-anchor="middle" >B</text>
-  <g fill="#b4bfcb" stroke="#101720" stroke-width="2">
-    <rect id="start" x="69" y="142.5" width="16" height="11" rx="5.5"/>
-    <use href="#start" fill="url(#gloss)" stroke="none"/>
+  <rect x="177" y="17" width="46" height="11" rx="5.5" fill="#514c97" stroke="#9390d9"/>
+  <text x="200" y="25" fill="#28264e" font-size="8" textLength="38" lengthAdjust="spacingAndGlyphs">Nintendo</text>
+  <circle cx="319" cy="47" r="4.4" fill="#232434" stroke="#817fc2"/>
+  <circle cx="319" cy="47" r="2.5" fill="#b6eb5b"/>
+  <text x="340" y="49.5" fill="#c7c6ec" font-size="6.8">POWER</text>
+
+  <path d="M123 37Q200 30 277 37Q290 38 291 52L296 155Q297 179 277 183Q200 201 123 183Q103 179 104 155L109 52Q110 38 123 37Z" fill="url(#lens)" stroke="#131320" stroke-width="2"/>
+  <rect x="121" y="51" width="158" height="105" rx="1" fill="url(#screen)" stroke="#111319" stroke-width="2"/>
+  <path d="M122 52H234L166 155H122Z" fill="#fcfff7" opacity=".075"/>
+  <g fill="#dddedb" font-style="italic">
+    <text x="174" y="180" font-size="12" textLength="50" lengthAdjust="spacingAndGlyphs">GAME BOY</text>
+    <text x="226" y="179" font-size="8.5" textLength="52" lengthAdjust="spacingAndGlyphs">ADVANCE</text>
   </g>
 
-  <g fill="#b4bfcb" stroke="#101720" stroke-width="2">
-    <rect id="select" x="69" y="160.5" width="16" height="11" rx="5.5"/>
-    <use href="#select" fill="url(#gloss)" stroke="none"/>
+  <g transform="translate(67 96) scale(0.68)">
+    <use href="#cross" y="1" stroke="#10121a" stroke-width="6" stroke-linejoin="round"/>
+    <use href="#cross" fill="url(#pad)" stroke="url(#pad)" stroke-width="2" stroke-linejoin="round"/>
+    <use href="#cross" fill="none" stroke="#fff" stroke-opacity=".25" stroke-linejoin="round"/>
+    <circle r="7" fill="url(#dimple)"/>
   </g>
-
-  <text x="53" y="151" fill="#f0f1f6" font-size="8" text-anchor="middle" >START</text>
-  <text x="51" y="169" fill="#f0f1f6" font-size="8" text-anchor="middle" >SELECT</text>
-  <path d="M326 156l7-15m2 17 7-15m2 17 7-15m2 17 7-15" stroke="#2b3058" stroke-width="4" stroke-linecap="round"/>
+  <g fill="#fff" fill-opacity=".045">
+    <rect id="dpadUp" transform="translate(67 96) scale(0.68)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadRight" transform="translate(67 96) scale(0.68) rotate(90)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadDown" transform="translate(67 96) scale(0.68) rotate(180)" x="-11" y="-33" width="22" height="22" rx="2"/>
+    <rect id="dpadLeft" transform="translate(67 96) scale(0.68) rotate(270)" x="-11" y="-33" width="22" height="22" rx="2"/>
+  </g>
+  <use href="#keyWell" x="92" y="146"/>
+  <use href="#keyWell" x="92" y="166"/>
+  <circle cx="318" cy="103" r="13" fill="#24234c"/>
+  <circle cx="352" cy="91" r="13" fill="#24234c"/>
+  <g fill="url(#silver)">
+    <circle id="start" transform="translate(92 146) scale(.55)" r="9.8"/>
+    <circle id="select" transform="translate(92 166) scale(.55)" r="9.8"/>
+    <circle id="b" transform="translate(318 103) scale(.8)" r="14.5"/>
+    <circle id="a" transform="translate(352 91) scale(.8)" r="14.5"/>
+  </g>
+  <g fill="#54535e" font-size="12">
+    <text x="318" y="107.5">B</text>
+    <text x="352" y="95.5">A</text>
+  </g>
+  <g font-size="6.7" fill="#e1e0f5">
+    <text transform="translate(92 146) rotate(13)" x="-20" y="2" textLength="21" lengthAdjust="spacingAndGlyphs">START</text>
+    <text transform="translate(92 166) rotate(13)" x="-20" y="2" textLength="24" lengthAdjust="spacingAndGlyphs">SELECT</text>
+  </g>
+  <g fill="none" stroke-width="3.2" stroke-linecap="round">
+    <use href="#slots" y="1" stroke="#8b85c4"/>
+    <use href="#slots" stroke="#211f48"/>
+  </g>
 </svg>
