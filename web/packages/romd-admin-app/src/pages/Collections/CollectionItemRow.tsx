@@ -10,7 +10,6 @@ import {
   Textarea,
   Tooltip,
 } from '@mantine/core';
-import { notifications } from '@mantine/notifications';
 import type { CollectionItem } from '@romd/admin-api-client';
 import { IconArrowDown, IconArrowUp, IconNote, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
@@ -39,18 +38,17 @@ export function CollectionItemRow({
 }: CollectionItemRowProps) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState(item.note ?? '');
+  const [noteError, setNoteError] = useState<string>();
   const [savingNote, setSavingNote] = useState(false);
 
   const handleSaveNote = async () => {
+    setNoteError(undefined);
     setSavingNote(true);
     try {
       await onSaveNote(noteDraft.trim() || null);
       setNoteOpen(false);
-    } catch {
-      notifications.show({
-        color: 'red',
-        message: 'Failed to save the note.',
-      });
+    } catch (error) {
+      setNoteError(error instanceof Error ? error.message : 'Failed to save the note.');
     } finally {
       setSavingNote(false);
     }
@@ -134,6 +132,8 @@ export function CollectionItemRow({
             <Popover
               opened={noteOpen}
               onChange={setNoteOpen}
+              closeOnClickOutside={!savingNote}
+              closeOnEscape={!savingNote}
               width={280}
               position="bottom-end"
               withArrow
@@ -146,6 +146,7 @@ export function CollectionItemRow({
                     variant="subtle"
                     color={item.note ? 'blue' : 'gray'}
                     onClick={() => {
+                      setNoteError(undefined);
                       setNoteDraft(item.note ?? '');
                       setNoteOpen(true);
                     }}
@@ -158,6 +159,8 @@ export function CollectionItemRow({
                 <Stack gap="xs">
                   <Textarea
                     label="Note"
+                    disabled={savingNote}
+                    error={noteError}
                     autosize
                     minRows={2}
                     maxRows={5}
@@ -172,6 +175,7 @@ export function CollectionItemRow({
                     <Button
                       variant="subtle"
                       size="xs"
+                      disabled={savingNote}
                       onClick={() => setNoteOpen(false)}
                     >
                       Cancel

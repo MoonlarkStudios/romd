@@ -13,7 +13,6 @@ import {
   TextInput,
   Title,
 } from '@mantine/core';
-import { notifications } from '@mantine/notifications';
 import type { Library, LibraryConfiguration, RatingBoard } from '@romd/admin-api-client';
 import { useEffect, useState } from 'react';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
@@ -90,11 +89,6 @@ export function LibraryRules({
             },
           });
           setSaved(JSON.stringify(form));
-          notifications.show({
-            title: 'Library saved',
-            message: 'Publish the library when you are ready to share these changes.',
-            color: 'green',
-          });
         } catch {
           /* Mutation error is displayed beside the save action. */
         }
@@ -394,9 +388,14 @@ export function LibraryRules({
         >
           <Text
             size="sm"
+            role="status"
             c="dimmed"
           >
-            {dirty ? 'You have unsaved changes.' : 'All changes saved.'}
+            {update.isPending
+              ? 'Saving…'
+              : dirty
+                ? 'You have unsaved changes.'
+                : 'All changes saved.'}
           </Text>
           <Group>
             <Button

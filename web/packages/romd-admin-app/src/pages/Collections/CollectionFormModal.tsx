@@ -11,7 +11,6 @@ import {
   Textarea,
   TextInput,
 } from '@mantine/core';
-import { notifications } from '@mantine/notifications';
 import type { CollectionItem, CollectionSummary } from '@romd/admin-api-client';
 import { IconAlertCircle } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -128,17 +127,9 @@ export function CollectionFormModal({
           collectionId: collection.id,
           request,
         });
-        notifications.show({
-          message: 'Collection updated.',
-          color: 'green',
-        });
         onSaved?.(updated.id);
       } else {
         const created = await createCollection.mutateAsync(request);
-        notifications.show({
-          message: 'Collection created.',
-          color: 'green',
-        });
         onSaved?.(created.id);
       }
       onClose();

@@ -49,6 +49,12 @@ export const userKeys = {
   all: [
     'users',
   ] as const,
+  detail: (userId: string) =>
+    [
+      ...userKeys.all,
+      'detail',
+      userId,
+    ] as const,
   lists: () =>
     [
       ...userKeys.all,
@@ -137,11 +143,7 @@ export function useUserDirectory(
 
 export function useUser(userId: string) {
   return useQuery({
-    queryKey: [
-      ...userKeys.all,
-      'detail',
-      userId,
-    ],
+    queryKey: userKeys.detail(userId),
     queryFn: async () => {
       const response = await getUser({
         path: {
@@ -271,7 +273,7 @@ export function useAssignUserLibrary() {
       });
       if (response.error) {
         if (response.response?.status === 412)
-          void queryClient.invalidateQueries({
+          await queryClient.invalidateQueries({
             queryKey: userKeys.all,
           });
         throw new ApiClientError(
@@ -281,8 +283,9 @@ export function useAssignUserLibrary() {
       }
       return response.data as User;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({
+    onSuccess: (account) => {
+      queryClient.setQueryData(userKeys.detail(account.id), account);
+      void queryClient.invalidateQueries({
         queryKey: userKeys.all,
       });
     },

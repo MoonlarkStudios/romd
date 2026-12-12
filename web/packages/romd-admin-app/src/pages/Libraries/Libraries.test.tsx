@@ -917,6 +917,118 @@ describe('audience libraries', () => {
       }),
     );
   });
+  it('links a dashboard publication filter to its exact set of libraries and preserves it on return', async () => {
+    vi.mocked(listLibraries).mockResolvedValue({
+      data: finalPage([
+        library,
+        {
+          ...library,
+          id: 'unpublished',
+          name: 'Updated',
+          updatedAt: '2026-11-01T00:00:00Z',
+        },
+        {
+          ...library,
+          id: 'draft',
+          name: 'New audience',
+          lastMaterializedAt: null,
+          needsMaterialization: true,
+        },
+        {
+          ...library,
+          id: 'invalid',
+          name: 'Broken rules',
+          configurationState: 'Invalid',
+          needsMaterialization: true,
+        },
+      ]),
+    } as Awaited<ReturnType<typeof listLibraries>>);
+    render(
+      <Routes>
+        <Route
+          path="/libraries"
+          element={<Libraries />}
+        />
+        <Route
+          path="/libraries/:libraryId"
+          element={<LibraryWorkspace />}
+        />
+      </Routes>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/libraries?status=unpublished',
+          ],
+        },
+      },
+    );
+    expect(
+      await screen.findByRole('link', {
+        name: /Updated/,
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('link', {
+        name: /New audience/,
+      }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('link', {
+        name: /Kids|Broken rules/,
+      }),
+    ).toBeNull();
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', {
+        name: 'Publication status',
+      }),
+      'invalid',
+    );
+    expect(
+      screen.queryByRole('link', {
+        name: /Updated|New audience|Kids/,
+      }),
+    ).toBeNull();
+    await userEvent.type(
+      screen.getByRole('textbox', {
+        name: 'Search libraries',
+      }),
+      'Broken',
+    );
+    await userEvent.click(
+      screen.getByRole('link', {
+        name: /Broken rules/,
+      }),
+    );
+    expect(
+      await screen.findByRole('link', {
+        name: 'Back to libraries',
+      }),
+    ).toHaveAttribute('href', '/libraries?q=Broken&status=invalid');
+  });
+
+  it('retains the direct title section when choosing an audience', async () => {
+    render(<Libraries />, {
+      routerOptions: {
+        initialEntries: [
+          '/libraries?inspect=t1&titleReturn=%2Ftitles%2Ft1%2Freleases%3Frelease%3Dr1',
+        ],
+      },
+    });
+    expect(
+      await screen.findByRole('link', {
+        name: /Kids/,
+      }),
+    ).toHaveAttribute(
+      'href',
+      '/libraries/kids?tab=preview&inspect=t1&titleReturn=%2Ftitles%2Ft1%2Freleases%3Frelease%3Dr1',
+    );
+    expect(
+      screen.getByRole('link', {
+        name: 'Back to title',
+      }),
+    ).toHaveAttribute('href', '/titles/t1/releases?release=r1');
+  });
+
   it('links audience cards to an addressable workspace and filters by name', async () => {
     render(<Libraries />);
     expect(
@@ -1091,6 +1203,7 @@ describe('audience libraries', () => {
         }),
       ),
     );
+    expect(await screen.findByText('All changes saved.')).toHaveAttribute('role', 'status');
   });
 
   it('saves rating changes in Games without discarding handpicked games', async () => {

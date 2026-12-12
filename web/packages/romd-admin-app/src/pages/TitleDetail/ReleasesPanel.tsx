@@ -9,7 +9,6 @@ import {
   Title,
   UnstyledButton,
 } from '@mantine/core';
-import { notifications } from '@mantine/notifications';
 import { IconChevronRight } from '@tabler/icons-react';
 import { useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
@@ -103,13 +102,24 @@ export function ReleasesPanel({
   const canReviewDiscSets = hasRole('Admin');
   const discSets = useTitleDiscSets(titleId, canReviewDiscSets);
   const tracking = useSetTitleTracking();
+  const [pinResult, setPinResult] = useState<{
+    titleId: string;
+    releaseId: string;
+    outcome: 'pinned' | 'automatic' | 'failed';
+  }>();
   const preferred = releases.find(
     (release) =>
       !!preference?.preferredCatalogReleaseId &&
       release.catalogReleaseId === preference.preferredCatalogReleaseId,
   );
 
-  const setPin = (pinnedCatalogReleaseId: string | null) =>
+  const setPin = (pinnedCatalogReleaseId: string | null) => {
+    if (!linked) return;
+    const target = {
+      titleId,
+      releaseId: linked.id,
+    };
+    setPinResult(undefined);
     tracking.mutate(
       {
         titleId,
@@ -117,21 +127,19 @@ export function ReleasesPanel({
         pinnedCatalogReleaseId,
       },
       {
-        onSuccess: () => {
-          notifications.show({
-            message: pinnedCatalogReleaseId
-              ? 'Preferred release pinned'
-              : 'Automatic release preference restored',
-            color: 'green',
-          });
-        },
+        onSuccess: () =>
+          setPinResult({
+            ...target,
+            outcome: pinnedCatalogReleaseId ? 'pinned' : 'automatic',
+          }),
         onError: () =>
-          notifications.show({
-            message: 'Could not update release preference. Try again.',
-            color: 'red',
+          setPinResult({
+            ...target,
+            outcome: 'failed',
           }),
       },
     );
+  };
 
   const regions = [
     ...new Set(releases.flatMap((release) => releaseRegions(release.region))),
@@ -201,6 +209,11 @@ export function ReleasesPanel({
               preference={preference}
               canManageTitles={canManageTitles}
               savingPreference={tracking.isPending}
+              preferenceResult={
+                pinResult?.titleId === titleId && pinResult.releaseId === selected.id
+                  ? pinResult.outcome
+                  : undefined
+              }
               onSetPin={setPin}
               discSets={canReviewDiscSets ? discSets.data : undefined}
               onReviewDiscSet={(id) => {

@@ -18,6 +18,7 @@ import type { AssembledReferenceCatalog } from '../../utils/referenceCatalog';
 import { TitleDetail } from './index';
 
 const permissions = vi.hoisted(() => ({
+  canManageUsers: false,
   canManageTitles: true,
 }));
 vi.mock('../../hooks/usePermissions', () => ({
@@ -25,7 +26,7 @@ vi.mock('../../hooks/usePermissions', () => ({
     canUploadRoms: true,
     canManageTitles: permissions.canManageTitles,
     canTriggerEnrichment: true,
-    canManageUsers: false,
+    canManageUsers: permissions.canManageUsers,
     role: 'Manager',
     hasRole: (role: string) =>
       [
@@ -382,6 +383,7 @@ function renderTitleDetail(search = '', catalogReturnTo?: string, section?: stri
 describe('TitleDetail', () => {
   beforeEach(() => {
     permissions.canManageTitles = true;
+    permissions.canManageUsers = false;
     mockGetTitle.mockResolvedValue({
       data: title,
       error: undefined,
@@ -506,6 +508,36 @@ describe('TitleDetail', () => {
 
   afterEach(() => {
     vi.resetAllMocks();
+  });
+
+  it('allows an administrator to inspect a direct title without losing the selected section', async () => {
+    permissions.canManageUsers = true;
+    renderTitleDetail('', undefined, 'ratings');
+    expect(
+      await screen.findByRole('link', {
+        name: 'Inspect in a library',
+      }),
+    ).toHaveAttribute(
+      'href',
+      '/libraries?inspect=title-1&titleReturn=%2Ftitles%2Ftitle-1%2Fratings',
+    );
+  });
+
+  it('keeps audience inspection out of a manager’s title workflow', async () => {
+    renderTitleDetail('', '/catalog?view=review&title=title-1', 'ratings');
+    expect(
+      await screen.findByRole('link', {
+        name: 'Back to review',
+      }),
+    ).toBeVisible();
+    await screen.findByRole('heading', {
+      name: title.name,
+    });
+    expect(
+      screen.queryByRole('link', {
+        name: 'Inspect in a library',
+      }),
+    ).toBeNull();
   });
 
   it('opens Metadata at the canonical title URL', async () => {

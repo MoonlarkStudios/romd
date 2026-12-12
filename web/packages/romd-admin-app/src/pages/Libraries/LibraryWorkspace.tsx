@@ -29,7 +29,6 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useDiscardEpoch } from '../../components/Administration/DraftGuard';
 import { UnsavedChanges } from '../../components/Administration/UnsavedChanges';
-import { libraryInspectionPath, reviewReturnPath } from '../../components/Title/reviewHandoff';
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useAuth } from '../../contexts/AuthContext';
@@ -54,6 +53,7 @@ import { LibraryPeople } from './LibraryPeople';
 import { LibraryPreview } from './LibraryPreview';
 import { LibraryPublicationProgress, LibraryPublishDialog } from './LibraryPublishDialog';
 import { LibraryRules } from './LibraryRules';
+import { libraryDirectory } from './libraryNavigation';
 import { awaitsFirstPublication, needsLibraryRefresh, publicationStatus } from './libraryRefresh';
 
 const tabs = [
@@ -112,6 +112,16 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
         queryKey: libraryManagementKeys.previews(),
       });
       void cache.invalidateQueries({
+        queryKey: libraryManagementKeys.lists(),
+      });
+      void cache.invalidateQueries({
+        queryKey: libraryManagementKeys.visibilityForAllTitles(),
+        predicate: (query) => query.queryKey.at(-1) === libraryId,
+      });
+      void cache.invalidateQueries({
+        queryKey: libraryManagementKeys.diagnosticsFor(libraryId),
+      });
+      void cache.invalidateQueries({
         queryKey: libraryPublicationReviewKey(libraryId),
       });
     }
@@ -143,10 +153,14 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
     });
   };
   const active = tabs.find((t) => t === params.get('tab')) ?? 'overview';
-  const inspect = params.get('inspect');
-  const returnToReview = reviewReturnPath(params.get('reviewReturn'));
-  const librariesPath =
-    inspect && returnToReview ? libraryInspectionPath(inspect, returnToReview) : '/libraries';
+  const {
+    inspect,
+    origin,
+    originLabel,
+    directoryPath: librariesPath,
+    status: directoryStatus,
+    search,
+  } = libraryDirectory(params);
   const [dirty, setDirty] = useState(false);
   const [discardSettings, setDiscardSettings] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -222,16 +236,20 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
           leftSection={<IconArrowLeft size={15} />}
           px={0}
         >
-          {inspect && returnToReview ? 'Choose another library' : 'All libraries'}
+          {inspect
+            ? 'Choose another library'
+            : directoryStatus || search
+              ? 'Back to libraries'
+              : 'All libraries'}
         </Button>
-        {returnToReview && (
+        {origin && (
           <Button
             component={Link}
-            to={returnToReview}
+            to={origin}
             variant="subtle"
             size="compact-sm"
           >
-            Back to review
+            {originLabel}
           </Button>
         )}
       </Group>

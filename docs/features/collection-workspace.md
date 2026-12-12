@@ -2,28 +2,48 @@
 
 Collections are ordered lists you can reuse across audience libraries. Open
 **Collections** in the admin app to create one or edit an existing collection.
+Edits affect every attached library. Each library's access rules still apply.
+System collections are read-only. **Audiences** and **Preview** require Admin
+access.
 
-- **Build** lets you search beside the ordered collection, add up to 24 games
-  at a time, change order, and edit per-game notes. Search starts with local
-  games. Turn off **Local files only** to search the full catalog. Use **Add to
-  libraries** to choose several destinations in one step. Smaller screens offer
-  a **Find games** and **Collection** toggle. Both lists show the title's selected
-  cover. Edit details and artwork from the workspace header.
-- **Audiences** lets you attach the collection to libraries and inspect their visible / total
-  game counts and featured placement. Unlink an audience using the same unlink
-  icon as the library view; other attachments retain their order and featured
-  settings. Library links open attachment management.
-- **Preview** shows owned games and their selected covers for an attached
-  audience. Investigate a game using the library evaluator for rating and ownership
-  explanations. The preview uses the published audience while changes wait for
-  publication. A library that has never been published or has an invalid policy
-  cannot be previewed.
+## Build the collection
 
-Edits save immediately and affect every attached library. Batch additions are
-individual requests, not an atomic operation: successful additions remain saved,
-while failed and unattempted games remain selected. System collections stay
-read-only. Existing role permissions still apply; audience management and preview
-require Admin access.
+In **Build**, search beside the ordered collection, add up to 24 games at a
+time, change their order and edit notes. Search starts with local games. Turn
+off **Local files only** to search the full catalog. On smaller screens, switch
+between **Find games** and **Collection**. Both lists show the title's selected
+cover. Edit details and artwork from the workspace header.
+
+Each addition saves separately. If a batch stops, successful additions remain
+saved and the remaining games stay selected for retry. If a note fails to save,
+the editor keeps your text and shows the error beside it.
+
+## Attach audiences
+
+Choose **Add to libraries** in **Build**, or open **Audiences**. Search by
+library name and select one or more destinations. The workspace confirms how
+many libraries were updated. If some fail, check the message for each library
+and retry the remaining selection.
+
+**Audiences** shows how many games are visible in each library and whether the
+collection is featured. Open the library name to manage placement. The unlink
+icon detaches just that library. Other attachments retain their order and
+featured settings.
+
+## Investigate a missing game
+
+1. In **Preview**, choose an attached **Library**. The shelf shows owned games
+   in the published audience. Publish a draft or repair invalid library rules
+   before previewing it.
+2. Under **Game visibility**, choose **Investigate a game**. You can select
+   any game in the collection, including one missing from the shelf. Switch
+   libraries to compare the same game across audiences.
+3. Compare **Published library** with **Current saved rules**. Saved changes
+   take effect at publication. An eligible game without owned releases stays
+   off the collection shelf, even if the library allows missing games.
+4. Follow **Open ratings** or **Open releases** to investigate. **Back to
+   collection preview** restores the audience and game. Use **Review library
+   policy** to edit the audience's game rules.
 
 See [audience libraries](library-audience-workspace.md) for assignment and
 publication, or [Your first library](first-library.md) for the complete setup.

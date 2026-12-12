@@ -259,6 +259,70 @@ describe('Catalog tracking affordance', () => {
         },
       });
     });
+    expect(await screen.findByText('1 title tracked.')).toHaveAttribute('role', 'status');
+    expect(screen.getByText('0 selected')).toBeInTheDocument();
+    await user.click(
+      screen.getByRole('checkbox', {
+        name: 'Select loaded titles',
+      }),
+    );
+    expect(screen.queryByText('1 title tracked.')).not.toBeInTheDocument();
+  });
+
+  it('keeps a failed batch selected for retry and reports the actual number changed', async () => {
+    mockSearchCatalog.mockResolvedValue({
+      data: {
+        ...catalogPage,
+        items: [
+          catalogTitle,
+          {
+            ...catalogTitle,
+            id: 'title-2',
+            name: 'Another game',
+          },
+          {
+            ...catalogTitle,
+            id: 'title-3',
+            name: 'Already tracked',
+            isTracked: true,
+          },
+        ],
+      },
+    });
+    mockBatchSetTitleTracking.mockResolvedValueOnce({
+      error: {
+        status: 500,
+      },
+    });
+    const user = userEvent.setup();
+    renderCatalog('/catalog?view=all');
+    await user.click(
+      await screen.findByRole('checkbox', {
+        name: 'Select loaded titles',
+      }),
+    );
+    const track = screen.getByRole('button', {
+      name: 'Track',
+    });
+    await user.click(track);
+    expect(await screen.findByText('Could not track titles. Try again.')).toHaveAttribute(
+      'role',
+      'alert',
+    );
+    expect(screen.getByText('3 selected')).toBeVisible();
+    await user.click(track);
+    expect(await screen.findByText('2 titles tracked.')).toBeVisible();
+    expect(screen.queryByText('Could not track titles. Try again.')).not.toBeInTheDocument();
+    expect(mockBatchSetTitleTracking).toHaveBeenCalledTimes(2);
+    expect(mockBatchSetTitleTracking).toHaveBeenLastCalledWith({
+      body: {
+        titleIds: [
+          'title-1',
+          'title-2',
+        ],
+        tracked: true,
+      },
+    });
   });
 
   it('forwards the tracked filter to catalog search', async () => {
@@ -351,7 +415,7 @@ describe('Catalog tracking affordance', () => {
         ],
       },
     });
-    mockBatchSetTitleTracking.mockResolvedValue({
+    mockBatchSetTitleTracking.mockResolvedValueOnce({
       error: {
         status: 500,
       },
@@ -376,8 +440,17 @@ describe('Catalog tracking affordance', () => {
         exact: true,
       }),
     );
-    expect(await screen.findByText('Could not untrack titles. Try again.')).toBeInTheDocument();
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByText('Could not untrack titles. Try again.')).toBeVisible();
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: 'Untrack',
+      }),
+    );
+    expect(await screen.findByText('1 title untracked.')).toHaveAttribute('role', 'status');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mockBatchSetTitleTracking).toHaveBeenCalledTimes(2);
   });
 
   it('clears selection when changing catalog scope', async () => {

@@ -2,6 +2,7 @@ import { Alert, Anchor, Breadcrumbs, Button, Skeleton, Stack, Text, Title } from
 import { useLayoutEffect } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
 import {
+  collectionPreviewReturnPath,
   libraryInspectionPath,
   libraryPreviewReturnPath,
   reviewReturnPath,
@@ -47,11 +48,13 @@ function TitlePage({
   titleId: string;
   section: ReturnType<typeof titleRoute>['section'];
 }) {
-  const { state, hash } = useLocation();
+  const { state, hash, pathname, search } = useLocation();
   const returnTo: unknown = state?.catalogReturnTo;
   const returnToReview = reviewReturnPath(returnTo);
   const { canManageUsers } = usePermissions();
   const returnToLibrary = canManageUsers && libraryPreviewReturnPath(state?.libraryReturnTo);
+  const returnToCollection =
+    canManageUsers && collectionPreviewReturnPath(state?.collectionReturnTo);
   const catalog =
     typeof returnTo === 'string' && /^\/catalog(?:\?|$)/.test(returnTo) ? returnTo : '/catalog';
   const query = useTitleDetail(titleId);
@@ -89,14 +92,16 @@ function TitlePage({
       <Breadcrumbs aria-label="Breadcrumb">
         <Anchor
           component={Link}
-          to={returnToLibrary || catalog}
+          to={returnToLibrary || returnToCollection || catalog}
           size="sm"
         >
           {returnToLibrary
             ? 'Back to library preview'
-            : returnToReview
-              ? 'Back to review'
-              : 'Catalog'}
+            : returnToCollection
+              ? 'Back to collection preview'
+              : returnToReview
+                ? 'Back to review'
+                : 'Catalog'}
         </Anchor>
         {title && (
           <Anchor
@@ -139,10 +144,10 @@ function TitlePage({
             titleId={titleId}
             compact={section === 'artwork'}
           />
-          {canManageUsers && returnToReview && (
+          {canManageUsers && !returnToLibrary && !returnToCollection && (
             <Button
               component={Link}
-              to={libraryInspectionPath(titleId, returnToReview)}
+              to={libraryInspectionPath(titleId, returnToReview ?? `${pathname}${search}${hash}`)}
               variant="light"
               size="compact-sm"
               style={{

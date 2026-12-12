@@ -1,28 +1,23 @@
 import { Alert, Badge, Button, Group, Loader, Select, Stack, Text, Title } from '@mantine/core';
-import {
-  type CollectionItem,
-  type Library,
-  type LibraryEvaluationTitle,
-  previewLibraryConfiguration,
-} from '@romd/admin-api-client';
-import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
-import { Link } from 'react-router';
+import type { Library } from '@romd/admin-api-client';
+import { Link, useSearchParams } from 'react-router';
 import { GameCover } from '../../components/GameCover';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import type { CollectionDetailView as CollectionDetail } from '../../hooks/api/useCollectionManagement';
 import { useLibraryPreview } from '../../hooks/api/useLibraryExperience';
-import { libraryManagementKeys, useLibrary } from '../../hooks/api/useLibraryManagement';
-import { collectPages } from '../../utils/collectPages';
-import { exclusionReasons } from '../Libraries/libraryEvaluation';
+import { useLibrary, useLibraryTitleVisibility } from '../../hooks/api/useLibraryManagement';
+import { GameVisibility } from '../Libraries/GameVisibility';
 import { awaitsFirstPublication, needsLibraryRefresh } from '../Libraries/libraryRefresh';
 import { useCollectionPlacements } from './CollectionAudiences';
 import classes from './Collections.module.css';
 
 export function CollectionPreview({ collection }: { collection: CollectionDetail }) {
   const placements = useCollectionPlacements(collection.id);
-  const [selected, setSelected] = useState<string | null>(null);
-  const audience = placements.data?.find((p) => p.libraryId === selected) ?? placements.data?.[0];
+  const [params, setParams] = useSearchParams();
+  const selected = params.get('library');
+  const audience = selected
+    ? placements.data?.find((p) => p.libraryId === selected)
+    : placements.data?.[0];
   const library = useLibrary(audience?.libraryId ?? null);
   return (
     <Stack gap="lg">
@@ -40,7 +35,15 @@ export function CollectionPreview({ collection }: { collection: CollectionDetail
           <Select
             label="Library"
             value={audience.libraryId}
-            onChange={setSelected}
+            onChange={(id) => {
+              if (!id) return;
+              const next = new URLSearchParams(params);
+              next.set('library', id);
+              setParams(next, {
+                replace: true,
+                preventScrollReset: true,
+              });
+            }}
             allowDeselect={false}
             data={(placements.data ?? []).map((p) => ({
               value: p.libraryId,
@@ -61,6 +64,17 @@ export function CollectionPreview({ collection }: { collection: CollectionDetail
         </Alert>
       ) : placements.isPending ? (
         <Loader size="sm" />
+      ) : !audience && selected && placements.data?.length ? (
+        <Alert color="yellow">
+          This library is no longer attached to the collection.{' '}
+          <Button
+            variant="subtle"
+            component={Link}
+            to="?tab=preview"
+          >
+            Choose another library
+          </Button>
+        </Alert>
       ) : !audience ? (
         <div className={classes.panel}>
           <Text c="dimmed">Attach this collection to a library to preview it.</Text>
@@ -136,9 +150,11 @@ function AudienceGames({
   library: Library;
 }) {
   const preview = useLibraryPreview(library.id, collection.id);
-  const [inspect, setInspect] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const inspect = params.get('inspect');
   const items = preview.data?.pages.flatMap((p) => p.items) ?? [];
   const chosen = collection.items.find((t) => t.titleId === inspect);
+  const visibility = useLibraryTitleVisibility(library.id, chosen?.titleId ?? null);
   return (
     <>
       <div className={classes.panel}>
@@ -172,7 +188,10 @@ function AudienceGames({
             below to see how the library rules apply.
           </Text>
         ) : (
-          <div className={classes.previewGrid}>
+          <section
+            className={classes.previewGrid}
+            aria-label="Published games"
+          >
             {items.map((game) => (
               <div key={game.id}>
                 <GameCover
@@ -195,7 +214,7 @@ function AudienceGames({
                 </Text>
               </div>
             ))}
-          </div>
+          </section>
         )}
         {preview.hasNextPage && (
           <Button
@@ -221,127 +240,54 @@ function AudienceGames({
             placeholder="Choose a collection game"
             searchable
             clearable
-            value={inspect}
-            onChange={setInspect}
+            clearButtonProps={{
+              'aria-label': 'Clear game',
+              'aria-hidden': false,
+              tabIndex: 0,
+            }}
+            value={chosen?.titleId ?? null}
+            onChange={(id) => {
+              const next = new URLSearchParams(params);
+              next.set('library', library.id);
+              if (id) next.set('inspect', id);
+              else next.delete('inspect');
+              setParams(next, {
+                replace: true,
+                preventScrollReset: true,
+              });
+            }}
             data={collection.items.map((t) => ({
               value: t.titleId,
               label: t.titleName,
             }))}
           />
-          {chosen && (
-            <GameExplanation
-              key={`${library.id}-${chosen.titleId}`}
-              library={library}
-              item={chosen}
-            />
-          )}
-        </Stack>
-      </div>
-    </>
-  );
-}
-
-function GameExplanation({ library, item }: { library: Library; item: CollectionItem }) {
-  const query = useQuery({
-    queryKey: [
-      ...libraryManagementKeys.all,
-      'collection-explanation',
-      library.id,
-      library.configuration,
-      item.titleId,
-      item.titleName,
-    ],
-    retry: false,
-    queryFn: async ({ signal }): Promise<LibraryEvaluationTitle | null> => {
-      const configuration = library.configuration;
-      if (!configuration) throw new Error('The library policy is unavailable.');
-      const items = await collectPages(async (cursor) => {
-        const response = await previewLibraryConfiguration({
-          path: {
-            libraryId: library.id,
-          },
-          body: {
-            configuration,
-            view: 'all',
-            query: item.titleName.slice(0, 200),
-            cursor,
-            limit: 100,
-          },
-          signal,
-        });
-        if (response.error || !response.data)
-          throw new Error('Could not evaluate this game. The catalog may still be updating.');
-        return response.data.page;
-      });
-      return items.find((candidate) => candidate.id === item.titleId) ?? null;
-    },
-  });
-  return (
-    <Stack gap="sm">
-      {query.isError ? (
-        <Alert color="red">
-          {query.error.message}{' '}
-          <Button
-            variant="subtle"
-            onClick={() => query.refetch()}
-          >
-            Retry
-          </Button>
-        </Alert>
-      ) : query.isPending ? (
-        <Group>
-          <Loader size="sm" />
-          <Text size="sm">Checking saved rules…</Text>
-        </Group>
-      ) : !query.data ? (
-        <Text c="dimmed">
-          This title was not found in the current catalog evaluation. Open its metadata to
-          investigate.
-        </Text>
-      ) : (
-        <>
-          <Text fw={600}>
-            {query.data.isEligible && query.data.isOwned
-              ? `Visible to ${library.name}`
-              : `Hidden from ${library.name}`}
-          </Text>
-          <Text size="sm">
-            {query.data.reason
-              ? (exclusionReasons[query.data.reason] ?? query.data.reason)
-              : !query.data.isOwned
-                ? 'The game is eligible, but there is no owned release to show in a collection.'
-                : query.data.isPlayable
-                  ? 'An owned release has all required files. Device compatibility is checked separately.'
-                  : 'The game is visible, but its owned release files are incomplete.'}
-          </Text>
-          {query.data.ratingCategory && (
+          {inspect && !chosen && (
             <Text
               size="sm"
               c="dimmed"
             >
-              Selected rating: {query.data.ratingBoard?.toUpperCase()} · {query.data.ratingCategory}
-              {query.data.ratingAge != null ? ` · age ${query.data.ratingAge}` : ''}
+              This game is no longer in the collection.
             </Text>
           )}
-        </>
-      )}
-      <Group>
-        <Button
-          component={Link}
-          to={`/libraries/${library.id}?tab=games`}
-          variant="light"
-          {...workspaceActionProps}
-        >
-          Review library policy
-        </Button>
-        <Button
-          component={Link}
-          to={`/titles/${item.titleId}`}
-          variant="subtle"
-        >
-          Inspect title and releases
-        </Button>
-      </Group>
-    </Stack>
+          {chosen && (
+            <>
+              <GameVisibility
+                visibility={visibility}
+                collection
+              />
+              <Button
+                component={Link}
+                to={`/libraries/${library.id}?tab=games`}
+                variant="subtle"
+                w="fit-content"
+                {...workspaceActionProps}
+              >
+                Review library policy
+              </Button>
+            </>
+          )}
+        </Stack>
+      </div>
+    </>
   );
 }

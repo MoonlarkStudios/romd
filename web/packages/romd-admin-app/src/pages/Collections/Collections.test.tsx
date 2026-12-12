@@ -1,13 +1,13 @@
 import { MantineProvider } from '@mantine/core';
 import type { CollectionSummary, SystemResource } from '@romd/admin-api-client';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CollectionDetailView as CollectionDetail } from '../../hooks/api/useCollectionManagement';
 import { completePage } from '../../test/fixtures/referencePages';
 import { render } from '../../test/utils/render';
-import { collectionPage, evaluationPage, finalPage } from '../../test/workspacePages';
+import { collectionPage, finalPage } from '../../test/workspacePages';
 import { defaultLibraryConfiguration } from '../Libraries/libraryOptions';
 import { CollectionAudiences } from './CollectionAudiences';
 import { CollectionWorkspace } from './CollectionWorkspace';
@@ -40,8 +40,9 @@ vi.mock('@romd/admin-api-client', async () => {
     listLibraries: vi.fn(),
     createCollectionItem: vi.fn(),
     updateCollection: vi.fn(),
+    updateCollectionItemNote: vi.fn(),
     replaceCollectionItemOrder: vi.fn(),
-    previewLibraryConfiguration: vi.fn(),
+    getLibraryTitleVisibility: vi.fn(),
     getCollection: vi.fn(),
     createCollection: vi.fn(),
     listAdminSystems: vi.fn(),
@@ -55,6 +56,7 @@ import {
   createCollectionItem,
   getCollection,
   getLibrary,
+  getLibraryTitleVisibility,
   getMe,
   listAdminSystems,
   listCatalogTitles,
@@ -63,10 +65,10 @@ import {
   listLibraries,
   listLibraryAttachments,
   listLibraryPreviewTitles,
-  previewLibraryConfiguration,
   replaceCollectionItemOrder,
   replaceLibraryAttachments,
   updateCollection,
+  updateCollectionItemNote,
 } from '@romd/admin-api-client';
 
 const mockListCollections = listCollections as ReturnType<typeof vi.fn>;
@@ -687,6 +689,50 @@ describe('Collections', () => {
         }),
       ),
     );
+    expect(await screen.findByText('Collection details saved.')).toHaveAttribute('role', 'status');
+  });
+
+  it('keeps a failed note and its retry in the editor', async () => {
+    vi.mocked(updateCollectionItemNote).mockResolvedValue({
+      error: {
+        detail: 'Note could not be saved.',
+      },
+    } as Awaited<ReturnType<typeof updateCollectionItemNote>>);
+    render(
+      <Routes>
+        <Route
+          path="/collections/:collectionId"
+          element={<CollectionWorkspace />}
+        />
+      </Routes>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/collections/rpgs',
+          ],
+        },
+      },
+    );
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Edit note for Chrono Trigger',
+      }),
+    );
+    const note = await screen.findByLabelText('Note');
+    await userEvent.type(note, ' favorite');
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Save',
+      }),
+    );
+    expect(await screen.findByText('Note could not be saved.')).toBeVisible();
+    expect(note).toHaveValue('A classic favorite');
+    expect(
+      screen.getByRole('button', {
+        name: 'Save',
+      }),
+    ).toBeEnabled();
+    expect(screen.queryByText('Some changes could not be saved')).toBeNull();
   });
 
   it('keeps failed multi-add selections and reports partial success', async () => {
@@ -857,23 +903,21 @@ describe('Collections', () => {
   });
 
   it('previews the selected audience and explains a hidden collection game', async () => {
-    vi.mocked(previewLibraryConfiguration).mockResolvedValue({
-      data: evaluationPage({
-        items: [
-          {
-            id: 't2',
-            isEligible: false,
-            isOwned: false,
-            reason: 'ContentRating',
-            ratingBoard: 'Esrb',
-            ratingCategory: 'T',
-            ratingAge: 13,
-          },
-        ],
-        nextCursor: null,
-        hasNextPage: false,
-      }),
-    } as never);
+    vi.mocked(getLibraryTitleVisibility).mockResolvedValue({
+      data: {
+        titleId: 't2',
+        titleName: 'Final Fantasy VI',
+        hasPublication: true,
+        isPublished: false,
+        needsPublish: false,
+        isEligible: false,
+        isOwned: false,
+        reason: 'ContentRating',
+        ratingBoard: 'Esrb',
+        ratingCategory: 'T',
+        ratingAge: 13,
+      },
+    } as Awaited<ReturnType<typeof getLibraryTitleVisibility>>);
     render(
       <Routes>
         <Route
@@ -889,7 +933,13 @@ describe('Collections', () => {
         },
       },
     );
-    expect(await screen.findByText('Chrono Trigger')).toBeInTheDocument();
+    expect(
+      within(
+        await screen.findByRole('region', {
+          name: 'Published games',
+        }),
+      ).getByText('Chrono Trigger'),
+    ).toBeVisible();
     expect(listLibraryPreviewTitles).toHaveBeenCalledWith(
       expect.objectContaining({
         path: {
@@ -915,13 +965,122 @@ describe('Collections', () => {
         hidden: true,
       }),
     );
-    expect(await screen.findByText('Hidden from Kids')).toBeInTheDocument();
+    expect(await screen.findByText('Hidden from this audience')).toBeInTheDocument();
+    expect(getLibraryTitleVisibility).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: {
+          libraryId: 'kids',
+          titleId: 't2',
+        },
+      }),
+    );
+    expect(
+      screen.getByRole('link', {
+        name: 'Open ratings',
+      }),
+    ).toHaveAttribute('href', '/titles/t2/ratings');
     expect(screen.getByText('Exceeds the content-rating ceiling')).toBeInTheDocument();
     expect(
       screen.getByRole('link', {
         name: 'Review library policy',
       }),
     ).toHaveAttribute('href', '/libraries/kids?tab=games');
+  });
+  it.each([
+    {
+      published: true,
+      eligible: false,
+      owned: false,
+      current: 'Visible to this audience',
+      saved: 'Excluded',
+    },
+    {
+      published: false,
+      eligible: true,
+      owned: true,
+      current: 'Hidden from this audience',
+      saved: 'Eligible and owned',
+    },
+    {
+      published: false,
+      eligible: true,
+      owned: false,
+      current: 'Hidden from this audience',
+      saved: 'Eligible without owned files',
+    },
+  ])('compares the published result with $saved in a bookmarked collection preview', async ({
+    published,
+    eligible,
+    owned,
+    current,
+    saved,
+  }) => {
+    vi.mocked(getLibraryTitleVisibility).mockResolvedValue({
+      data: {
+        titleId: 't2',
+        titleName: 'Final Fantasy VI',
+        hasPublication: true,
+        isPublished: published,
+        needsPublish: true,
+        isEligible: eligible,
+        isOwned: owned,
+        reason: eligible ? null : 'ManualExclude',
+        ratingBoard: null,
+        ratingCategory: null,
+        ratingAge: null,
+      },
+    } as Awaited<ReturnType<typeof getLibraryTitleVisibility>>);
+    render(
+      <Routes>
+        <Route
+          path="/collections/:collectionId"
+          element={<CollectionWorkspace />}
+        />
+      </Routes>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/collections/rpgs?tab=preview&library=kids&inspect=t2',
+          ],
+        },
+      },
+    );
+    expect(await screen.findByText(current)).toBeVisible();
+    expect(screen.getByText(saved)).toBeVisible();
+    expect(screen.getByText('Publish changes to update what this audience can see.')).toBeVisible();
+    if (eligible && !owned)
+      expect(screen.getByText(/Only games with owned releases/)).toBeVisible();
+  });
+  it('avoids checking the wrong audience after a bookmarked placement is detached', async () => {
+    render(
+      <Routes>
+        <Route
+          path="/collections/:collectionId"
+          element={<CollectionWorkspace />}
+        />
+      </Routes>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/collections/rpgs?tab=preview&library=removed&inspect=t2',
+          ],
+        },
+      },
+    );
+    expect(await screen.findByText(/no longer attached/)).toBeVisible();
+    expect(getLibraryTitleVisibility).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole('link', {
+        name: 'Choose another library',
+      }),
+    );
+    expect(
+      within(
+        await screen.findByRole('region', {
+          name: 'Published games',
+        }),
+      ).getByText('Chrono Trigger'),
+    ).toBeVisible();
   });
   it('detaches an audience while preserving other collection placements and refreshes audiences', async () => {
     vi.mocked(listLibraryAttachments).mockResolvedValue({

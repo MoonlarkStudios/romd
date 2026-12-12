@@ -11,7 +11,6 @@ import {
   Text,
   TextInput,
 } from '@mantine/core';
-import { notifications } from '@mantine/notifications';
 import { listCollectionLibraryPlacements, listLibraryAttachments } from '@romd/admin-api-client';
 import { IconSearch, IconUnlink } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
@@ -136,10 +135,12 @@ export function CollectionAttachmentDialog({
   collectionId,
   opened,
   onClose,
+  onAttached,
 }: {
   collectionId: string;
   opened: boolean;
   onClose: () => void;
+  onAttached: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   return (
@@ -155,11 +156,7 @@ export function CollectionAttachmentDialog({
         collectionId={collectionId}
         onBusyChange={setBusy}
         onAttached={(message) => {
-          notifications.show({
-            title: 'Collection added',
-            message,
-            color: 'teal',
-          });
+          onAttached(message);
           onClose();
         }}
       />
