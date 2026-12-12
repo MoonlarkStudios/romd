@@ -1,4 +1,4 @@
-import type { BindingChange, PadBinding } from '@romd/player-protocol';
+import type { BindingChange, BindingRow, PadBinding } from '@romd/player-protocol';
 import {
   IconArrowRight,
   IconArrowsExchange,
@@ -10,8 +10,9 @@ import {
   IconRestore,
   IconTrash,
 } from '@tabler/icons-react';
-import { useEffect, useRef } from 'react';
+import { type PointerEvent, useEffect, useRef, useState } from 'react';
 import type { EditorBindings } from '../../controls/editor';
+import { ControllerDiagram } from '../controls/ControllerDiagram';
 import { FaceButtonGlyph } from './PadGlyphs';
 import classes from './PlayerShell.module.css';
 import type { BindingEdit, useBindingEditor } from './useBindingEditor';
@@ -89,12 +90,39 @@ export function PlayerControls({
   onChange,
   scope,
 }: Props) {
-  const { players, pads, touch } = bindings;
+  const { players, pads, touch, system, targets } = bindings;
+  const [focused, setFocused] = useState<BindingRow | null>(null);
+  const [hovered, setHovered] = useState<BindingRow | null>(null);
   const { slot, groups } = players[player];
   const standard = slot === null || navigator.getGamepads?.()[slot]?.mapping === 'standard';
   const { edit, begin, cancel } = editor;
+  const preview = edit ? ('row' in edit ? edit.row : null) : (hovered ?? focused);
+  const target = preview ? targets.get(preview.id) : undefined;
+  const previewRow = (row: BindingRow) => ({
+    onFocus: () => {
+      setHovered(null);
+      setFocused(row);
+    },
+    onBlur: () => setFocused(null),
+    onPointerMove: (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') setHovered(row);
+    },
+    onPointerLeave: () => setHovered(null),
+  });
   return (
-    <>
+    <div
+      className={classes.controlsBody}
+      data-editing={!!edit || undefined}
+    >
+      {(!edit || target) && (
+        <ControllerDiagram
+          system={system}
+          label={scope?.system ?? system.toUpperCase()}
+          name={preview?.name}
+          target={target}
+          editing={!!edit}
+        />
+      )}
       {edit?.action === 'assign' ? (
         <ControllerPicker
           bindings={bindings}
@@ -280,6 +308,7 @@ export function PlayerControls({
                 >
                   <button
                     type="button"
+                    {...previewRow(row)}
                     className={`${classes.setting} ${classes.bindingGrid}`}
                     onClick={(event) =>
                       begin(event.currentTarget, {
@@ -301,6 +330,7 @@ export function PlayerControls({
                   </button>
                   <button
                     type="button"
+                    {...previewRow(row)}
                     className={classes.unmap}
                     aria-label={`Clear ${row.name}`}
                     onClick={(event) =>
@@ -356,7 +386,7 @@ export function PlayerControls({
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -567,7 +597,10 @@ function BindingEditor({
           </div>
         ) : listening ? (
           <>
-            <div className={classes.preview}>
+            <div
+              className={classes.preview}
+              data-listening=""
+            >
               <IconDeviceGamepad2 aria-hidden="true" />
               {slot === null ? 'Press a key' : 'Press a button, move a stick or press a key'}
             </div>

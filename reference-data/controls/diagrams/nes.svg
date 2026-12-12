@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="sans-serif" font-weight="bold">
+  <title>Nintendo Entertainment System</title>
+  <defs>
+    <linearGradient id="silver" x2="0" y2="1">
+      <stop stop-color="#fcf8ec"/>
+      <stop offset=".45" stop-color="#d3d5d2"/>
+      <stop offset="1" stop-color="#939ca4"/>
+    </linearGradient>
+    <linearGradient id="rubber" x2="0" y2="1">
+      <stop stop-color="#59636e"/>
+      <stop offset=".45" stop-color="#3d444c"/>
+      <stop offset="1" stop-color="#272e38"/>
+    </linearGradient>
+    <linearGradient id="gloss" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".4"/>
+      <stop offset=".45" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#101823" stop-opacity=".35"/>
+    </linearGradient>
+  </defs>
+  <path d="M25 28H375Q388 28 388 41V173Q388 186 375 186H25Q12 186 12 173V41Q12 28 25 28Z" fill="#808a96" stroke="#111920" stroke-width="3" transform="translate(0 6)"/>
+  <path d="M25 28H375Q388 28 388 41V173Q388 186 375 186H25Q12 186 12 173V41Q12 28 25 28Z" fill="url(#silver)" stroke="#ffffff" stroke-opacity=".38" stroke-width="2"/>
+  <rect x="25" y="53" width="350" height="120" rx="5" fill="#22252a"/>
+  <path d="M138 60h108m-108 18h108m-108 83h108" stroke="#7b8187" stroke-width="12" stroke-linecap="round"/>
+  <g transform="translate(81 115) scale(1.12)">
+    <path d="M-13-36h26v23h23v26H13v23h-26v-23h-23v-26h23Z" stroke="#13191f" stroke-linejoin="round" stroke-width="5" fill="#222730"/>
+    <circle r="9" fill="#161b1e" stroke="#59616a" stroke-width="1.5"/>
+  </g>
+  <g fill="url(#rubber)">
+    <rect id="dpadUp" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(81 115) scale(1.12) rotate(0)"/>
+    <rect id="dpadRight" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(81 115) scale(1.12) rotate(90)"/>
+    <rect id="dpadDown" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(81 115) scale(1.12) rotate(180)"/>
+    <rect id="dpadLeft" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(81 115) scale(1.12) rotate(270)"/>
+  </g>
+  <g transform="translate(81 115) scale(1.12)" fill="#aeb6be">
+    <path d="M0-29l6 8H-6zM0 29l6-8H-6zM-29 0l8-6V6zM29 0l-8-6V6z"/>
+  </g>
+  <rect x="131" y="111" width="122" height="34" rx="7" fill="#d3d6cf"/>
+  <text x="164" y="103" fill="#fd8478" font-size="12" text-anchor="middle" >SELECT</text>
+  <text x="219" y="103" fill="#fd8478" font-size="12" text-anchor="middle" >START</text>
+  <g fill="#31363d" stroke="#101720" stroke-width="2">
+    <rect id="select" x="145.5" y="121.5" width="37" height="13" rx="6.5"/>
+    <use href="#select" fill="url(#gloss)" stroke="none"/>
+  </g>
+
+  <g fill="#31363d" stroke="#101720" stroke-width="2">
+    <rect id="start" x="200.5" y="121.5" width="37" height="13" rx="6.5"/>
+    <use href="#start" fill="url(#gloss)" stroke="none"/>
+  </g>
+
+  <g fill="#e3dfd3">
+    <rect x="262" y="91" width="49" height="51" rx="6"/>
+    <rect x="318" y="91" width="49" height="51" rx="6"/>
+  </g>
+  <g fill="#e44345" stroke="#161b25" stroke-width="2">
+    <circle cx="286" cy="117" r="22" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="b" cx="286" cy="116" r="19"/>
+    <use href="#b" fill="url(#gloss)" stroke="none"/>
+  </g>
+
+  <g fill="#e44345" stroke="#161b25" stroke-width="2">
+    <circle cx="342" cy="117" r="22" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="a" cx="342" cy="116" r="19"/>
+    <use href="#a" fill="url(#gloss)" stroke="none"/>
+  </g>
+
+  <text x="298" y="164" fill="#fa6b65" font-size="20" text-anchor="middle" >B</text>
+  <text x="354" y="164" fill="#fa6b65" font-size="20" text-anchor="middle" >A</text>
+  <path d="M319 68h43" stroke="#ea554f" stroke-width="4"/>
+</svg>

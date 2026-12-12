@@ -1,10 +1,10 @@
-.page { max-width: 980px; margin-inline: auto; }
+.page { max-width: 1270px; margin-inline: auto; }
 .page h1, .page h2 { margin: 0; overflow-wrap: anywhere; }
 .page h1 { margin-bottom: var(--mantine-spacing-xs); }
+.field { margin: 0; padding: 0; border: 0; min-width: 0; }
 .layout {
-  margin: 0; padding: 0; border: 0; min-width: 0;
   display: grid;
-  grid-template-columns: minmax(238px, 1fr) minmax(0, 1.9fr);
+  grid-template-columns: minmax(238px, 1fr) minmax(0, 3fr);
   gap: var(--mantine-spacing-xl);
   align-items: start;
 }
@@ -45,10 +45,11 @@
   border-radius: var(--mantine-radius-lg);
   background: var(--romd-panel);
   border: 1px solid var(--romd-border-subtle);
-  height: clamp(490px, calc(100dvh - 220px), 900px);
+  height: clamp(510px, calc(100dvh - 220px), 900px);
   padding: var(--mantine-spacing-md);
 }
-@media (max-width: 48em) {
+@media (max-width: 48em), (max-height: 32em) and (max-width: 64em) {
+  .page:has(.layout[data-open]) .intro { display: none; }
   .layout { grid-template-columns: minmax(0,1fr); }
   .layout:not([data-open]) .pane, .layout[data-open] .list { display: none; }
   .layout .pane { grid-column: 1; padding: var(--mantine-spacing-xs); }

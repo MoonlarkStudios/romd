@@ -280,7 +280,10 @@ function Settings({ account }: { account: string }) {
         >
           Player controls
         </Title>
-        <Text c="dimmed">
+        <Text
+          className={classes.intro}
+          c="dimmed"
+        >
           System controls apply to every game except those you customize. Changes are saved for your
           account in this browser.
         </Text>
@@ -294,88 +297,92 @@ function Settings({ account }: { account: string }) {
         </Text>
       )}
       <fieldset
-        className={classes.layout}
+        className={classes.field}
         aria-label="Player controls"
-        data-open={opened || undefined}
         onKeyDown={keydown}
       >
         <div
-          className={classes.list}
-          ref={list}
-          inert={!!editor.edit}
+          className={classes.layout}
+          data-open={opened || undefined}
         >
-          <h2 className="romd-eyebrow">Systems</h2>
-          {targets.systems.map(choice)}
-          <h2 className="romd-eyebrow">Game overrides</h2>
-          {targets.games.length ? (
-            targets.games.map(choice)
-          ) : (
-            <Text
-              size="sm"
-              c="dimmed"
-            >
-              Choose “Customize this game” in the pause menu to give a game its own controls.
-            </Text>
-          )}
-        </div>
-        <section
-          className={`${shell.menuPane} ${classes.pane}`}
-          aria-label="Edit controls"
-          ref={pane}
-        >
-          <div className={shell.paneHeader}>
-            <button
-              type="button"
-              className={shell.paneBack}
-              aria-label={editor.edit ? 'Back to controls' : 'Choose a system'}
-              onClick={back}
-            >
-              <IconArrowLeft
-                size={22}
-                aria-hidden="true"
-              />
-            </button>
-            <h2 className="romd-section-heading">
-              {target.profile.game?.name ?? target.system.name}
-            </h2>
+          <div
+            className={classes.list}
+            ref={list}
+            inert={!!editor.edit}
+          >
+            <h2 className="romd-eyebrow">Systems</h2>
+            {targets.systems.map(choice)}
+            <h2 className="romd-eyebrow">Game overrides</h2>
+            {targets.games.length ? (
+              targets.games.map(choice)
+            ) : (
+              <Text
+                size="sm"
+                c="dimmed"
+              >
+                Choose “Customize this game” in the pause menu to give a game its own controls.
+              </Text>
+            )}
           </div>
-          <PlayerControls
-            key={target.profile.game?.id ?? target.system.key}
-            standalone
-            bindings={editorBindings(target.system.key, bindings)}
-            editor={editor}
-            player={player}
-            onPlayer={setPlayer}
-            scope={{
-              system: target.system.name,
-              game: target.profile.game?.name,
-              override: selection.override,
-              saved: selection.saved,
-              onSwitch: target.profile.game
-                ? () => {
-                    const result = inheritControls(target.profile);
-                    if (result.issue) {
-                      setSelection({
-                        ...selection,
-                        issue: result.issue,
+          <section
+            className={`${shell.menuPane} ${classes.pane}`}
+            aria-label="Edit controls"
+            ref={pane}
+          >
+            <div className={shell.paneHeader}>
+              <button
+                type="button"
+                className={shell.paneBack}
+                aria-label={editor.edit ? 'Back to controls' : 'Choose a system'}
+                onClick={back}
+              >
+                <IconArrowLeft
+                  size={22}
+                  aria-hidden="true"
+                />
+              </button>
+              <h2 className="romd-section-heading">
+                {target.profile.game?.name ?? target.system.name}
+              </h2>
+            </div>
+            <PlayerControls
+              key={target.profile.game?.id ?? target.system.key}
+              standalone
+              bindings={editorBindings(target.system.key, bindings)}
+              editor={editor}
+              player={player}
+              onPlayer={setPlayer}
+              scope={{
+                system: target.system.name,
+                game: target.profile.game?.name,
+                override: selection.override,
+                saved: selection.saved,
+                onSwitch: target.profile.game
+                  ? () => {
+                      const result = inheritControls(target.profile);
+                      if (result.issue) {
+                        setSelection({
+                          ...selection,
+                          issue: result.issue,
+                        });
+                        return;
+                      }
+                      setTargets(listTargets(account));
+                      setTarget({
+                        system: target.system,
+                        profile: controlProfile(account, target.system.key),
                       });
-                      return;
+                      setSelection(result);
+                      requestAnimationFrame(focusPane);
                     }
-                    setTargets(listTargets(account));
-                    setTarget({
-                      system: target.system,
-                      profile: controlProfile(account, target.system.key),
-                    });
-                    setSelection(result);
-                    requestAnimationFrame(focusPane);
-                  }
-                : undefined,
-            }}
-            onChange={(change) =>
-              setSelection(editControls(target.profile, selection, bindings.layout, change))
-            }
-          />
-        </section>
+                  : undefined,
+              }}
+              onChange={(change) =>
+                setSelection(editControls(target.profile, selection, bindings.layout, change))
+              }
+            />
+          </section>
+        </div>
       </fieldset>
     </Stack>
   );

@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="sans-serif" font-weight="bold">
+  <title>Game Boy Advance</title>
+  <defs>
+    <linearGradient id="purple" x2="0" y2="1">
+      <stop stop-color="#8a83da"/>
+      <stop offset=".45" stop-color="#514ba6"/>
+      <stop offset="1" stop-color="#353577"/>
+    </linearGradient>
+    <linearGradient id="rubber" x2="0" y2="1">
+      <stop stop-color="#59636e"/>
+      <stop offset=".45" stop-color="#3d444c"/>
+      <stop offset="1" stop-color="#272e38"/>
+    </linearGradient>
+    <linearGradient id="gloss" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".4"/>
+      <stop offset=".45" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#101823" stop-opacity=".35"/>
+    </linearGradient>
+  </defs>
+  <g fill="#a5afc2" stroke="#101720" stroke-width="2">
+    <rect id="l" x="41.5" y="13" width="89" height="26" rx="13" transform="rotate(-7 86 26)"/>
+    <use href="#l" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="86" y="30.48" fill="#263137" font-size="14" text-anchor="middle" transform="rotate(-7 86 26)">L</text>
+  <g fill="#a5afc2" stroke="#101720" stroke-width="2">
+    <rect id="r" x="269.5" y="13" width="89" height="26" rx="13" transform="rotate(7 314 26)"/>
+    <use href="#r" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="314" y="30.48" fill="#263137" font-size="14" text-anchor="middle" transform="rotate(7 314 26)">R</text>
+  <path d="M112 35Q200-7 288 35L339 42Q387 54 389 108Q389 163 344 179L306 179Q282 207 200 207Q118 207 94 179L56 179Q11 163 11 108Q13 54 61 42Z" fill="#353767" stroke="#111920" stroke-width="3" transform="translate(0 6)"/>
+  <path d="M112 35Q200-7 288 35L339 42Q387 54 389 108Q389 163 344 179L306 179Q282 207 200 207Q118 207 94 179L56 179Q11 163 11 108Q13 54 61 42Z" fill="url(#purple)" stroke="#ffffff" stroke-opacity=".38" stroke-width="2"/>
+  <rect x="99" y="33" width="202" height="153" rx="23" fill="#202233" stroke="#222449" stroke-width="3"/>
+  <rect x="111" y="48" width="178" height="118" rx="4" fill="#2c3a49" stroke="#151c24" stroke-width="3"/>
+  <path d="M116 51h108.58l-63.72 112h-44.86Z" fill="#fff" opacity=".08"/>
+  <path d="M116 136.5h168" stroke="#15212e" opacity=".17" stroke-width="2"/>
+  <circle cx="332" cy="64" r="4" fill="#bce684"/>
+  <g transform="translate(58 104) scale(0.9)">
+    <path d="M-13-36h26v23h23v26H13v23h-26v-23h-23v-26h23Z" stroke="#13191f" stroke-linejoin="round" stroke-width="5" fill="#222730"/>
+    <circle r="9" fill="#161b1e" stroke="#59616a" stroke-width="1.5"/>
+  </g>
+  <g fill="url(#rubber)">
+    <rect id="dpadUp" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(58 104) scale(0.9) rotate(0)"/>
+    <rect id="dpadRight" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(58 104) scale(0.9) rotate(90)"/>
+    <rect id="dpadDown" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(58 104) scale(0.9) rotate(180)"/>
+    <rect id="dpadLeft" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(58 104) scale(0.9) rotate(270)"/>
+  </g>
+  <g transform="translate(58 104) scale(0.9)" fill="#aeb6be">
+    <path d="M0-29l6 8H-6zM0 29l6-8H-6zM-29 0l8-6V6zM29 0l-8-6V6z"/>
+  </g>
+  <g fill="#abb2c1" stroke="#161b25" stroke-width="2">
+    <circle cx="361" cy="94" r="18" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="a" cx="361" cy="93" r="15"/>
+    <use href="#a" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="361" y="98.6" fill="#263137" font-size="16" text-anchor="middle" >A</text>
+  <g fill="#abb2c1" stroke="#161b25" stroke-width="2">
+    <circle cx="324" cy="113" r="18" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="b" cx="324" cy="112" r="15"/>
+    <use href="#b" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="324" y="117.6" fill="#263137" font-size="16" text-anchor="middle" >B</text>
+  <g fill="#b4bfcb" stroke="#101720" stroke-width="2">
+    <rect id="start" x="69" y="142.5" width="16" height="11" rx="5.5"/>
+    <use href="#start" fill="url(#gloss)" stroke="none"/>
+  </g>
+
+  <g fill="#b4bfcb" stroke="#101720" stroke-width="2">
+    <rect id="select" x="69" y="160.5" width="16" height="11" rx="5.5"/>
+    <use href="#select" fill="url(#gloss)" stroke="none"/>
+  </g>
+
+  <text x="53" y="151" fill="#f0f1f6" font-size="8" text-anchor="middle" >START</text>
+  <text x="51" y="169" fill="#f0f1f6" font-size="8" text-anchor="middle" >SELECT</text>
+  <path d="M326 156l7-15m2 17 7-15m2 17 7-15m2 17 7-15" stroke="#2b3058" stroke-width="4" stroke-linecap="round"/>
+</svg>

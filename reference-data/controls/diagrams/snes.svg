@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="sans-serif" font-weight="bold">
+  <title>Super Nintendo</title>
+  <defs>
+    <linearGradient id="silver" x2="0" y2="1">
+      <stop stop-color="#fcf8ec"/>
+      <stop offset=".45" stop-color="#d3d5d2"/>
+      <stop offset="1" stop-color="#939ca4"/>
+    </linearGradient>
+    <linearGradient id="rubber" x2="0" y2="1">
+      <stop stop-color="#59636e"/>
+      <stop offset=".45" stop-color="#3d444c"/>
+      <stop offset="1" stop-color="#272e38"/>
+    </linearGradient>
+    <linearGradient id="gloss" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".4"/>
+      <stop offset=".45" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#101823" stop-opacity=".35"/>
+    </linearGradient>
+  </defs>
+  <g fill="#878f9d" stroke="#101720" stroke-width="2">
+    <rect id="l" x="48.5" y="6.5" width="103" height="29" rx="14.5" transform="rotate(-6 100 21)"/>
+    <use href="#l" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="100" y="26.12" fill="#fff" font-size="16" text-anchor="middle" transform="rotate(-6 100 21)">L</text>
+  <g fill="#878f9d" stroke="#101720" stroke-width="2">
+    <rect id="r" x="248.5" y="6.5" width="103" height="29" rx="14.5" transform="rotate(6 300 21)"/>
+    <use href="#r" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="300" y="26.12" fill="#fff" font-size="16" text-anchor="middle" transform="rotate(6 300 21)">R</text>
+  <path d="M98 36Q200 29 302 36A80 80 0 1 1 249 176H151A80 80 0 1 1 98 36Z" fill="#808a96" stroke="#111920" stroke-width="3" transform="translate(0 6)"/>
+  <path d="M98 36Q200 29 302 36A80 80 0 1 1 249 176H151A80 80 0 1 1 98 36Z" fill="url(#silver)" stroke="#ffffff" stroke-opacity=".38" stroke-width="2"/>
+  <circle cx="96" cy="115" r="63" fill="#bcc1c4" stroke="#e7ebec" stroke-width="3"/>
+  <g transform="translate(96 115) scale(1.2)">
+    <path d="M-13-36h26v23h23v26H13v23h-26v-23h-23v-26h23Z" stroke="#13191f" stroke-linejoin="round" stroke-width="5" fill="#222730"/>
+    <circle r="9" fill="#161b1e" stroke="#59616a" stroke-width="1.5"/>
+  </g>
+  <g fill="url(#rubber)">
+    <rect id="dpadUp" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(96 115) scale(1.2) rotate(0)"/>
+    <rect id="dpadRight" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(96 115) scale(1.2) rotate(90)"/>
+    <rect id="dpadDown" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(96 115) scale(1.2) rotate(180)"/>
+    <rect id="dpadLeft" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(96 115) scale(1.2) rotate(270)"/>
+  </g>
+  <g transform="translate(96 115) scale(1.2)" fill="#aeb6be">
+    <path d="M0-29l6 8H-6zM0 29l6-8H-6zM-29 0l8-6V6zM29 0l-8-6V6z"/>
+  </g>
+  <circle cx="304" cy="115" r="68" fill="#646e78"/>
+  <path d="M263 115l41-41m0 82 41-41" stroke="#b3b7b6" stroke-width="46" stroke-linecap="round"/>
+  <g fill="#31363d" stroke="#101720" stroke-width="2">
+    <rect id="select" x="160" y="123" width="32" height="12" rx="6" transform="rotate(-30 176 129)"/>
+    <use href="#select" fill="url(#gloss)" stroke="none"/>
+  </g>
+
+  <g fill="#31363d" stroke="#101720" stroke-width="2">
+    <rect id="start" x="206" y="123" width="32" height="12" rx="6" transform="rotate(-30 222 129)"/>
+    <use href="#start" fill="url(#gloss)" stroke="none"/>
+  </g>
+
+  <text x="175" y="155" fill="#263137" font-size="10" text-anchor="middle" >SELECT</text>
+  <text x="222" y="155" fill="#263137" font-size="10" text-anchor="middle" >START</text>
+  <g fill="#e6474c" stroke="#161b25" stroke-width="2">
+    <circle cx="345" cy="116" r="21" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="a" cx="345" cy="115" r="18"/>
+    <use href="#a" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="345" y="120.6" fill="#fff" font-size="16" text-anchor="middle" >A</text>
+  <g fill="#f7cf5c" stroke="#161b25" stroke-width="2">
+    <circle cx="304" cy="157" r="21" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="b" cx="304" cy="156" r="18"/>
+    <use href="#b" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="304" y="161.6" fill="#263137" font-size="16" text-anchor="middle" >B</text>
+  <g fill="#4e91da" stroke="#161b25" stroke-width="2">
+    <circle cx="304" cy="75" r="21" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="x" cx="304" cy="74" r="18"/>
+    <use href="#x" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="304" y="79.6" fill="#fff" font-size="16" text-anchor="middle" >X</text>
+  <g fill="#2c9b75" stroke="#161b25" stroke-width="2">
+    <circle cx="263" cy="116" r="21" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="y" cx="263" cy="115" r="18"/>
+    <use href="#y" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="263" y="120.6" fill="#fff" font-size="16" text-anchor="middle" >Y</text>
+</svg>

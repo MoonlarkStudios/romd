@@ -85,6 +85,7 @@ const ids = {
 interface ActionGroup {
   label: string;
   actions: {
+    key?: keyof typeof catalog.actions;
     id: number;
     name: string;
   }[];
@@ -133,6 +134,7 @@ function buildGroups(system: keyof typeof ids): ActionGroup[] {
         if (id === undefined) throw new Error(`Missing EmulatorJS action for ${system}.${key}`);
         return {
           id,
+          key,
           name: catalog.actions[key],
         };
       }),

@@ -1356,6 +1356,11 @@ describe('BrowserPlayer', () => {
         const first = pane.getByRole('button', {
           name: /^A Bottom/,
         });
+        const highlighted = () =>
+          pane.getByRole('img', {
+            name: 'SNES controller, A highlighted',
+          });
+        expect(highlighted().querySelector('use')?.getAttribute('href')).toMatch(/#a$/);
         expect(first).toHaveFocus();
         await tap(0);
         expect(
@@ -1366,7 +1371,9 @@ describe('BrowserPlayer', () => {
         await tap(1);
         expect(first).toHaveFocus();
         await tap(0);
+        expect(highlighted()).toBeVisible();
         await tap(3);
+        expect(highlighted()).toBeVisible();
         expect(
           pane.getByRole('button', {
             name: 'Apply',

@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="sans-serif" font-weight="bold">
+  <title>Nintendo 64</title>
+  <defs>
+    <linearGradient id="silver" x2="0" y2="1">
+      <stop stop-color="#fcf8ec"/>
+      <stop offset=".45" stop-color="#d3d5d2"/>
+      <stop offset="1" stop-color="#939ca4"/>
+    </linearGradient>
+    <linearGradient id="rubber" x2="0" y2="1">
+      <stop stop-color="#59636e"/>
+      <stop offset=".45" stop-color="#3d444c"/>
+      <stop offset="1" stop-color="#272e38"/>
+    </linearGradient>
+    <linearGradient id="gloss" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".4"/>
+      <stop offset=".45" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#101823" stop-opacity=".35"/>
+    </linearGradient>
+  </defs>
+  <g fill="#7c848c" stroke="#101720" stroke-width="2">
+    <rect id="l" x="51" y="6.5" width="78" height="27" rx="13.5" transform="rotate(-6 90 20)"/>
+    <use href="#l" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="90" y="24.8" fill="#fff" font-size="15" text-anchor="middle" transform="rotate(-6 90 20)">L</text>
+  <g fill="#7c848c" stroke="#101720" stroke-width="2">
+    <rect id="r" x="271" y="6.5" width="78" height="27" rx="13.5" transform="rotate(6 310 20)"/>
+    <use href="#r" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="310" y="24.8" fill="#fff" font-size="15" text-anchor="middle" transform="rotate(6 310 20)">R</text>
+  <g fill="#555f68" stroke="#101720" stroke-width="2">
+    <rect id="z" x="174" y="11.5" width="52" height="33" rx="16.5"/>
+    <use href="#z" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="200" y="34.08" fill="#fff" font-size="19" text-anchor="middle" >Z</text>
+  <path d="M200 47v14" stroke="#cad4d4" stroke-width="2" stroke-dasharray="3 3"/>
+  <path d="M31 85C34 44 62 27 102 34Q150 47 166 51Q200 59 234 51Q250 47 298 34C338 27 366 44 369 85Q376 140 368 183C361 214 338 204 330 185L308 140C292 129 268 122 245 135C226 147 227 196 210 205Q200 211 190 205C173 196 174 147 155 135C132 122 108 129 92 140L70 185C62 204 39 214 32 183Q24 140 31 85Z" fill="#77818b" stroke="#111920" stroke-width="3" transform="translate(0 6)"/>
+  <path d="M31 85C34 44 62 27 102 34Q150 47 166 51Q200 59 234 51Q250 47 298 34C338 27 366 44 369 85Q376 140 368 183C361 214 338 204 330 185L308 140C292 129 268 122 245 135C226 147 227 196 210 205Q200 211 190 205C173 196 174 147 155 135C132 122 108 129 92 140L70 185C62 204 39 214 32 183Q24 140 31 85Z" fill="url(#silver)" stroke="#ffffff" stroke-opacity=".38" stroke-width="2"/>
+  <circle cx="86" cy="89" r="43" fill="#a4adb4" stroke="#e1e7e4" stroke-width="2"/>
+  <g transform="translate(86 89) scale(0.89)">
+    <path d="M-13-36h26v23h23v26H13v23h-26v-23h-23v-26h23Z" stroke="#13191f" stroke-linejoin="round" stroke-width="5" fill="#222730"/>
+    <circle r="9" fill="#161b1e" stroke="#59616a" stroke-width="1.5"/>
+  </g>
+  <g fill="url(#rubber)">
+    <rect id="dpadUp" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(86 89) scale(0.89) rotate(0)"/>
+    <rect id="dpadRight" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(86 89) scale(0.89) rotate(90)"/>
+    <rect id="dpadDown" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(86 89) scale(0.89) rotate(180)"/>
+    <rect id="dpadLeft" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(86 89) scale(0.89) rotate(270)"/>
+  </g>
+  <g transform="translate(86 89) scale(0.89)" fill="#aeb6be">
+    <path d="M0-29l6 8H-6zM0 29l6-8H-6zM-29 0l8-6V6zM29 0l-8-6V6z"/>
+  </g>
+  <g fill="#eb474e" stroke="#161b25" stroke-width="2">
+    <circle cx="200" cy="84" r="17" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="start" cx="200" cy="83" r="14"/>
+    <use href="#start" fill="url(#gloss)" stroke="none"/>
+  </g>
+
+  <text x="200" y="63" fill="#263137" font-size="9" text-anchor="middle" >START</text>
+  <g fill="#2cae79" stroke="#161b25" stroke-width="2">
+    <circle cx="253" cy="87" r="18" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="b" cx="253" cy="86" r="15"/>
+    <use href="#b" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="253" y="91.6" fill="#fff" font-size="16" text-anchor="middle" >B</text>
+  <g fill="#3977cd" stroke="#161b25" stroke-width="2">
+    <circle cx="278" cy="114" r="19" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="a" cx="278" cy="113" r="16"/>
+    <use href="#a" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="278" y="118.6" fill="#fff" font-size="16" text-anchor="middle" >A</text>
+  <g fill="#f7cf5c" stroke="#161b25" stroke-width="2">
+    <circle cx="321" cy="59" r="14.5" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="cUp" cx="321" cy="58" r="11.5"/>
+    <use href="#cUp" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <path d="M321 52l6 10h-12z" transform="rotate(0 321 58)" fill="#70512b"/>
+  <g fill="#f7cf5c" stroke="#161b25" stroke-width="2">
+    <circle cx="321" cy="106" r="14.5" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="cDown" cx="321" cy="105" r="11.5"/>
+    <use href="#cDown" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <path d="M321 99l6 10h-12z" transform="rotate(180 321 105)" fill="#70512b"/>
+  <g fill="#f7cf5c" stroke="#161b25" stroke-width="2">
+    <circle cx="297.5" cy="82.5" r="14.5" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="cLeft" cx="297.5" cy="81.5" r="11.5"/>
+    <use href="#cLeft" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <path d="M297.5 75.5l6 10h-12z" transform="rotate(-90 297.5 81.5)" fill="#70512b"/>
+  <g fill="#f7cf5c" stroke="#161b25" stroke-width="2">
+    <circle cx="344.5" cy="82.5" r="14.5" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="cRight" cx="344.5" cy="81.5" r="11.5"/>
+    <use href="#cRight" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <path d="M344.5 75.5l6 10h-12z" transform="rotate(90 344.5 81.5)" fill="#70512b"/>
+  <text x="321" y="86" fill="#263137" font-size="13" text-anchor="middle" >C</text>
+  <path d="M186 105H214L236 127V153L214 175H186L164 153V127Z" fill="#374049" stroke="#82898e" stroke-width="3"/>
+  <g fill="#bbc4c6">
+    <path id="stickUp" transform="translate(200 140) rotate(0)" d="M-11-23Q0-19 11-23L0-34Z"/>
+    <path id="stickRight" transform="translate(200 140) rotate(90)" d="M-11-23Q0-19 11-23L0-34Z"/>
+    <path id="stickDown" transform="translate(200 140) rotate(180)" d="M-11-23Q0-19 11-23L0-34Z"/>
+    <path id="stickLeft" transform="translate(200 140) rotate(270)" d="M-11-23Q0-19 11-23L0-34Z"/>
+  </g>
+  <circle cx="200" cy="141" r="20" fill="#778089" stroke="#121a24" stroke-width="2"/>
+  <circle cx="200" cy="138" r="18" fill="url(#silver)" stroke="#eff0ed" stroke-width="2"/>
+  <g fill="none" stroke="#758189" stroke-width="1.4"><circle cx="200" cy="138" r="12"/><circle cx="200" cy="138" r="8"/></g>
+</svg>

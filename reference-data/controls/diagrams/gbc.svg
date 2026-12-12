@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="sans-serif" font-weight="bold">
+  <title>Game Boy Color</title>
+  <defs>
+    <linearGradient id="yellow" x2="0" y2="1">
+      <stop stop-color="#fbdb67"/>
+      <stop offset=".45" stop-color="#e99139"/>
+      <stop offset="1" stop-color="#d5662c"/>
+    </linearGradient>
+    <linearGradient id="rubber" x2="0" y2="1">
+      <stop stop-color="#59636e"/>
+      <stop offset=".45" stop-color="#3d444c"/>
+      <stop offset="1" stop-color="#272e38"/>
+    </linearGradient>
+    <linearGradient id="gloss" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".4"/>
+      <stop offset=".45" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#101823" stop-opacity=".35"/>
+    </linearGradient>
+  </defs>
+  <path d="M142 9Q200 1 258 9Q276 11 276 29V182Q276 197 259 201Q200 217 141 201Q124 196 124 182V29Q124 11 142 9Z" fill="#ae5721" stroke="#111920" stroke-width="3" transform="translate(0 6)"/>
+  <path d="M142 9Q200 1 258 9Q276 11 276 29V182Q276 197 259 201Q200 217 141 201Q124 196 124 182V29Q124 11 142 9Z" fill="url(#yellow)" stroke="#ffffff" stroke-opacity=".38" stroke-width="2"/>
+  <path d="M140 22H260V84Q260 102 241 102H140Z" fill="#232930" stroke="#222736" stroke-width="2"/>
+  <circle cx="150" cy="55" r="3" fill="#ff7068"/>
+  <rect x="161" y="30" width="78" height="62" rx="4" fill="#2c3a49" stroke="#151c24" stroke-width="3"/>
+  <path d="M166 33h47.58l-33.48 56h-14.1Z" fill="#fff" opacity=".08"/>
+  <path d="M166 76.5h68" stroke="#15212e" opacity=".17" stroke-width="2"/>
+  <g transform="translate(161 137) scale(0.62)">
+    <path d="M-13-36h26v23h23v26H13v23h-26v-23h-23v-26h23Z" stroke="#13191f" stroke-linejoin="round" stroke-width="5" fill="#222730"/>
+    <circle r="9" fill="#161b1e" stroke="#59616a" stroke-width="1.5"/>
+  </g>
+  <g fill="url(#rubber)">
+    <rect id="dpadUp" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(161 137) scale(0.62) rotate(0)"/>
+    <rect id="dpadRight" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(161 137) scale(0.62) rotate(90)"/>
+    <rect id="dpadDown" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(161 137) scale(0.62) rotate(180)"/>
+    <rect id="dpadLeft" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(161 137) scale(0.62) rotate(270)"/>
+  </g>
+  <g transform="translate(161 137) scale(0.62)" fill="#aeb6be">
+    <path d="M0-29l6 8H-6zM0 29l6-8H-6zM-29 0l8-6V6zM29 0l-8-6V6z"/>
+  </g>
+  <path d="M224 145l29-14" stroke="#232d37" stroke-width="34" stroke-linecap="round" opacity=".16"/>
+  <g fill="#31363d" stroke="#161b25" stroke-width="2">
+    <circle cx="253" cy="132" r="14" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="a" cx="253" cy="131" r="11"/>
+    <use href="#a" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="253" y="135.2" fill="#fff" font-size="12" text-anchor="middle" >A</text>
+  <g fill="#31363d" stroke="#161b25" stroke-width="2">
+    <circle cx="224" cy="146" r="14" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="b" cx="224" cy="145" r="11"/>
+    <use href="#b" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="224" y="149.2" fill="#fff" font-size="12" text-anchor="middle" >B</text>
+  <g fill="#4b535e" stroke="#101720" stroke-width="2">
+    <rect id="select" x="174" y="174.5" width="22" height="9" rx="4.5" transform="rotate(-17 185 179)"/>
+    <use href="#select" fill="url(#gloss)" stroke="none"/>
+  </g>
+
+  <g fill="#4b535e" stroke="#101720" stroke-width="2">
+    <rect id="start" x="203" y="174.5" width="22" height="9" rx="4.5" transform="rotate(-17 214 179)"/>
+    <use href="#start" fill="url(#gloss)" stroke="none"/>
+  </g>
+
+  <text x="185" y="193" fill="#263137" font-size="7" text-anchor="middle" >SELECT</text>
+  <text x="214" y="193" fill="#263137" font-size="7" text-anchor="middle" >START</text>
+  <path d="M239 174l4 10m1-12 4 10m1-12 4 10m1-12 4 10" stroke="#272b35" stroke-opacity=".55" stroke-width="3" stroke-linecap="round"/>
+</svg>

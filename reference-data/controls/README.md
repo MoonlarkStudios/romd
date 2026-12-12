@@ -21,11 +21,30 @@ ID. Keep device assignments, key codes, player shortcuts, runtime defaults
 and persistence in the client. See the
 [browser player adapter](../../docs/architecture/browser-player.md#console-buttons-and-emulator-inputs).
 
+## Drawing a controller
+
+The [diagrams](diagrams) directory contains a standalone SVG for each
+supported system, named after its canonical key. Each uses a 400 by 220
+view box. The drawings can be rendered directly with no web dependencies.
+
+Each physical button has one shape with its action key as the SVG ID.
+For example, the N64 diagram has separate `cUp`, `stickUp` and `dpadUp`
+shapes. To highlight a control, draw that shape again over the artwork
+in the same view box. The shape owns its transform and inherits its paint
+from its parent so the client can supply a highlight color and outline.
+Keep gradients and decorative IDs distinct from action keys.
+
+Disk commands and emulator shortcuts have no physical target. Leave
+the diagram unlit for these actions. The browser's
+[diagram tests](../../web/packages/romd-consumer-app/src/components/controls/ControllerDiagram.test.tsx)
+verify the targets for each supported system.
+
 ## Adding a system
 
 Use a key from the [system catalog](../catalog/systems.json). Reuse groups
 with the same actions and order. Add an action key when a button has a
 distinct meaning, and keep existing keys stable when revising text.
+Add a matching SVG with the physical button IDs.
 Update each supporting client's adapter and test the mapping against the
 runtime. The browser's [layout tests](../../web/packages/romd-consumer-app/src/controls/emulatorjs/actions.test.ts)
 check the shared references and the supported web layouts.

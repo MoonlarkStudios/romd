@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" font-family="sans-serif" font-weight="bold">
+  <title>Genesis / Mega Drive</title>
+  <defs>
+    <linearGradient id="dark" x2="0" y2="1">
+      <stop stop-color="#56616d"/>
+      <stop offset=".45" stop-color="#333a44"/>
+      <stop offset="1" stop-color="#1b2028"/>
+    </linearGradient>
+    <linearGradient id="rubber" x2="0" y2="1">
+      <stop stop-color="#59636e"/>
+      <stop offset=".45" stop-color="#3d444c"/>
+      <stop offset="1" stop-color="#272e38"/>
+    </linearGradient>
+    <linearGradient id="gloss" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".4"/>
+      <stop offset=".45" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#101823" stop-opacity=".35"/>
+    </linearGradient>
+  </defs>
+  <g fill="#444b53" stroke="#101720" stroke-width="2">
+    <rect id="mode" x="240.5" y="6.5" width="69" height="23" rx="11.5" transform="rotate(-8 275 18)"/>
+    <use href="#mode" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="275" y="21.84" fill="#eee" font-size="12" text-anchor="middle" transform="rotate(-8 275 18)">MODE</text>
+  <path d="M20 113C32 40 70 14 129 29Q200 49 271 29C330 14 368 40 380 113C398 210 367 221 325 183C279 145 257 149 200 149S121 145 75 183C33 221 2 210 20 113Z" fill="#151a20" stroke="#111920" stroke-width="3" transform="translate(0 6)"/>
+  <path d="M20 113C32 40 70 14 129 29Q200 49 271 29C330 14 368 40 380 113C398 210 367 221 325 183C279 145 257 149 200 149S121 145 75 183C33 221 2 210 20 113Z" fill="url(#dark)" stroke="#ffffff" stroke-opacity=".38" stroke-width="2"/>
+  <path d="M42 147C57 105 70 48 124 51Q195 59 262 49C318 33 360 66 361 134" stroke="#8794a0" stroke-opacity=".38" stroke-width="2" fill="none"/>
+  <circle cx="92" cy="104" r="58" fill="#252932" stroke="#59616c" stroke-width="3"/>
+  <g transform="translate(92 104) scale(1.17)">
+    <path d="M-13-36h26v23h23v26H13v23h-26v-23h-23v-26h23Z" stroke="#13191f" stroke-linejoin="round" stroke-width="5" fill="#222730"/>
+    <circle r="9" fill="#161b1e" stroke="#59616a" stroke-width="1.5"/>
+  </g>
+  <g fill="url(#rubber)">
+    <rect id="dpadUp" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(92 104) scale(1.17) rotate(0)"/>
+    <rect id="dpadRight" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(92 104) scale(1.17) rotate(90)"/>
+    <rect id="dpadDown" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(92 104) scale(1.17) rotate(180)"/>
+    <rect id="dpadLeft" x="-11" y="-34" width="22" height="24" rx="2" transform="translate(92 104) scale(1.17) rotate(270)"/>
+  </g>
+  <g transform="translate(92 104) scale(1.17)" fill="#aeb6be">
+    <path d="M0-29l6 8H-6zM0 29l6-8H-6zM-29 0l8-6V6zM29 0l-8-6V6z"/>
+  </g>
+  <g fill="#e15d58" stroke="#101720" stroke-width="2">
+    <rect id="start" x="165.5" y="95" width="55" height="16" rx="8"/>
+    <use href="#start" fill="url(#gloss)" stroke="none"/>
+  </g>
+
+  <text x="193" y="85" fill="#edf1ef" font-size="12" text-anchor="middle" >START</text>
+  <g fill="#77808d" stroke="#161b25" stroke-width="2">
+    <circle cx="245" cy="84" r="17" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="x" cx="245" cy="83" r="14"/>
+    <use href="#x" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="245" y="87.9" fill="#fff" font-size="14" text-anchor="middle" >X</text>
+  <g fill="#77808d" stroke="#161b25" stroke-width="2">
+    <circle cx="287" cy="68" r="17" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="y" cx="287" cy="67" r="14"/>
+    <use href="#y" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="287" y="71.9" fill="#fff" font-size="14" text-anchor="middle" >Y</text>
+  <g fill="#77808d" stroke="#161b25" stroke-width="2">
+    <circle cx="329" cy="65" r="17" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="z" cx="329" cy="64" r="14"/>
+    <use href="#z" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="329" y="68.9" fill="#fff" font-size="14" text-anchor="middle" >Z</text>
+  <g fill="#31363d" stroke="#161b25" stroke-width="2">
+    <circle cx="251" cy="128" r="22" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="a" cx="251" cy="127" r="19"/>
+    <use href="#a" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="251" y="132.6" fill="#fff" font-size="16" text-anchor="middle" >A</text>
+  <g fill="#31363d" stroke="#161b25" stroke-width="2">
+    <circle cx="296" cy="112" r="22" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="b" cx="296" cy="111" r="19"/>
+    <use href="#b" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="296" y="116.6" fill="#fff" font-size="16" text-anchor="middle" >B</text>
+  <g fill="#31363d" stroke="#161b25" stroke-width="2">
+    <circle cx="341" cy="109" r="22" fill="#10151b" stroke="#fff" stroke-opacity=".22"/>
+    <circle id="c" cx="341" cy="108" r="19"/>
+    <use href="#c" fill="url(#gloss)" stroke="none"/>
+  </g>
+  <text x="341" y="113.6" fill="#fff" font-size="16" text-anchor="middle" >C</text>
+</svg>

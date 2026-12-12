@@ -510,16 +510,42 @@ button.setting { cursor: pointer; }
   }
 }
 
+.menuPane:has(.controlsBody) {
+  container-type: inline-size;
+  max-width: 960px;
+}
+.menuPane > .controlsBody {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  gap: var(--mantine-spacing-sm);
+}
+.controlsBody > .setting { align-self: center; }
+@media (min-width: 66em) {
+  .menu[data-pane='controls'] {
+    --edge: clamp(32px, 4vw, 80px);
+    grid-template-columns: clamp(274px, 25vw, 390px) minmax(0, 1fr);
+    column-gap: 3vw;
+  }
+}
+@media (max-height: 34em) and (min-width: 36em) {
+  .menu[data-pane='controls'] { grid-template-columns: minmax(0, 1fr); }
+  .menu[data-pane='controls'] .menuPanel { display: none; }
+  .menu[data-pane='controls'] .menuPane { grid-column: 1; justify-self: center; }
+}
 /* Keep the selected player and column labels in view as bindings scroll. */
-.menuPane > .bindingList {
+.controlsBody > .bindingList {
   display: flex;
   flex-direction: column;
   flex-shrink: 1;
+  align-self: center;
+  width: 100%;
   gap: var(--mantine-spacing-xs);
   max-width: 520px;
-  min-height: 0;
+  min-height: 280px;
 }
-.menuPane > .bindingList[hidden] { display: none; }
+.controlsBody > .bindingList[hidden] { display: none; }
 .players {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -630,6 +656,7 @@ button.setting { cursor: pointer; }
   flex-wrap: wrap;
 }
 .preview > svg { flex: none; }
+.preview[data-listening] { flex-wrap: nowrap; }
 .bindingEditor .slotAction:focus { background: var(--romd-focus-gradient); color: var(--romd-on-accent); }
 @media (max-width: 30em), (min-width: 45em) and (max-width: 56em) {
   .bindingHead svg, .controllerLabel { display: none; }
@@ -640,8 +667,11 @@ button.setting { cursor: pointer; }
   .bindingGrid .key { padding: 2px; }
 }
 @media (max-height: 32em) {
-  .menuPane > .bindingList { gap: 4px; min-height: 224px; }
+  .controlsBody > .bindingList { gap: 4px; min-height: 250px; }
   .menu[data-pane='controls'] .paneHeader { padding-bottom: 0; }
+  .bindingEditor.setting { padding: var(--mantine-spacing-sm); gap: 6px; }
+  .bindingEditor .preview { margin-block: 4px; padding: var(--mantine-spacing-xs); }
+  .bindingEditor .slotActions { padding-block: 2px; }
 }
 
 .scope {
@@ -666,10 +696,36 @@ button.setting { cursor: pointer; }
 .scope .slotAction { padding-inline: var(--mantine-spacing-xs); max-width: 46%; }
 .scope .slotAction:focus { background: var(--romd-focus-gradient); color: var(--romd-on-accent); }
 .bindingEditor { overflow-wrap: anywhere; }
-.menuPane > .bindingList { min-height: 320px; }
+@container (min-width: 640px) {
+  .menuPane > .controlsBody {
+    flex-direction: row;
+    justify-content: center;
+    gap: clamp(14px, 3cqw, 32px);
+  }
+  .controlsBody > .bindingList, .controlsBody > .setting {
+    flex: 1 0 55%;
+    min-width: 366px;
+    max-width: 520px;
+  }
+  .controlsBody > .bindingList { align-self: stretch; }
+  .controlsBody > .setting { align-self: safe center; }
+}
 .bindingList .savesList { min-height: 80px; }
 @media (max-width: 31em), (min-width: 45em) and (max-width: 58em), (max-height: 32em) {
   .scope { padding: 4px 8px; gap: 6px; }
   .scope > svg { display: none; }
   .scope .slotAction, .scope strong { font-size: var(--romd-metadata-size); }
+}
+
+/* Keep the selected button in view while waiting for input on a small screen. */
+@container (max-width: 639px) {
+  .controlsBody[data-editing] { justify-content: safe center; }
+  .bindingEditor.setting { padding: var(--mantine-spacing-sm); gap: 6px; }
+  .bindingEditor .preview {
+    margin-block: 4px;
+    padding: var(--mantine-spacing-xs);
+    font-size: var(--romd-body-size);
+  }
+  .bindingEditor .settingNote { font-size: var(--romd-metadata-size); }
+  .bindingEditor .slotActions { padding: 2px 0; }
 }

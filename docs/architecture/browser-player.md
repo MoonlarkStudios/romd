@@ -396,6 +396,15 @@ keeps the translation separate from the components and the stored layout.
   groups or editing one button preserves unrelated mappings, including
   older entries that are no longer shown.
 
+[ControllerDiagram](../../web/packages/romd-consumer-app/src/components/controls/ControllerDiagram.tsx)
+uses the [shared SVGs](../../reference-data/controls/README.md#drawing-a-controller)
+in both editors. Each action ID resolves to a catalog key, independent
+of its display name or the input assigned to it. Hover or focus highlights
+the physical control. The editor keeps that target through capture,
+confirmation and clearing. The diagram adds no navigation stops. The
+browser loads the SVG as a same-origin file so it can reuse the target
+shape by fragment ID.
+
 EmulatorJS 4.2.3 reports generic RetroPad names for `segaMD`. The
 [Genesis Plus GX input mapping](https://github.com/libretro/Genesis-Plus-GX/blob/master/libretro/libretro.c#L451-L486)
 makes RetroPad Y, B, A correspond to Genesis A, B, C. L, X, R correspond to

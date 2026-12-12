@@ -1,0 +1,77 @@
+.diagram {
+  --light: color-mix(in srgb, var(--romd-accent) 75%, white);
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  display: grid;
+  justify-items: center;
+  place-content: center;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse closest-side, var(--romd-accent-soft), transparent);
+}
+.diagram::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: radial-gradient(circle, var(--romd-border) 1px, transparent 1px);
+  background-size: 14px 14px;
+  mask-image: radial-gradient(ellipse, black 28%, transparent 74%);
+}
+.diagram svg {
+  overflow: visible;
+  width: 100%;
+  height: clamp(86px, 15dvh, 160px);
+  filter: drop-shadow(0 8px 9px var(--romd-panel-muted));
+}
+.diagram[data-editing] svg { height: clamp(92px, 19dvh, 180px); }
+.diagram figcaption {
+  display: none;
+  color: var(--romd-text-muted);
+  align-items: center;
+  text-align: center;
+  gap: var(--mantine-spacing-xs);
+  margin-top: var(--mantine-spacing-lg);
+}
+.diagram figcaption span {
+  color: var(--romd-accent);
+  border-left: 1px solid var(--romd-border-strong);
+  padding-left: var(--mantine-spacing-xs);
+  font-weight: 600;
+}
+.diagram[data-target] image { filter: brightness(.78); }
+.highlight {
+  stroke: var(--light);
+  stroke-width: 5;
+  stroke-linejoin: round;
+  fill: var(--romd-accent);
+  fill-opacity: .08;
+  filter: drop-shadow(0 0 6px var(--romd-accent)) saturate(1.8) brightness(1.15);
+}
+.edge {
+  stroke: var(--romd-surface-deepest);
+  stroke-width: 9;
+  fill: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .highlight { animation: lightUp var(--romd-duration-screen) var(--romd-ease-emphasized); }
+}
+@keyframes lightUp {
+  from { fill-opacity: .92; stroke-width: 8; }
+}
+@container (min-width: 640px) {
+  .diagram {
+    flex: 1 1 44%;
+    align-self: stretch;
+  }
+  .diagram svg, .diagram[data-editing] svg {
+    height: auto;
+    max-height: 44dvh;
+    max-width: 430px;
+  }
+  .diagram figcaption { display: flex; }
+}

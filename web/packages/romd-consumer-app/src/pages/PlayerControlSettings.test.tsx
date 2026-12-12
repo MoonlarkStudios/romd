@@ -97,3 +97,57 @@ it('keeps Genesis and N64 action names in the capture, save and clear flows', as
   fireEvent.click(button('Genesis / Mega Drive'));
   expect(button(/^C Bottom P/)).toBeVisible();
 });
+
+it('follows the console action through focus, pointer preview, capture and confirmation', async () => {
+  mount();
+  await screen.findByText('All NES games');
+  fireEvent.click(button('Nintendo 64'));
+  await waitFor(() => expect(button('Player 1')).toHaveFocus());
+  const highlight = (action: string, name: string) => {
+    const diagram = screen.getByRole('img', {
+      name: `Nintendo 64 controller, ${name} highlighted`,
+    });
+    expect(diagram.querySelector('use')?.getAttribute('href')).toMatch(new RegExp(`#${action}$`));
+  };
+  const stick = button(/^Stick up L stick/);
+  fireEvent.focus(stick);
+  highlight('stickUp', 'Stick up');
+  fireEvent.pointerMove(button('Clear D-pad up'), {
+    pointerType: 'mouse',
+  });
+  highlight('dpadUp', 'D-pad up');
+  fireEvent.pointerLeave(button('Clear D-pad up'));
+  highlight('stickUp', 'Stick up');
+  fireEvent.click(button(/^C up R stick/));
+  highlight('cUp', 'C up');
+  fireEvent.keyDown(button('Cancel'), {
+    key: 'k',
+    keyCode: 75,
+  });
+  highlight('cUp', 'C up');
+  fireEvent.click(button('Save for Nintendo 64'));
+  highlight('cUp', 'C up');
+  fireEvent.focus(button('Clear Rewind'));
+  expect(
+    screen
+      .getByRole('img', {
+        name: 'Nintendo 64 controller',
+      })
+      .querySelector('use'),
+  ).toBeNull();
+  fireEvent.click(button('Genesis / Mega Drive'));
+  fireEvent.click(button('Clear C'));
+  expect(
+    screen.getByRole('img', {
+      name: 'Genesis / Mega Drive controller, C highlighted',
+    }),
+  ).toBeVisible();
+  fireEvent.click(button('Cancel'));
+  fireEvent.click(button('NES'));
+  fireEvent.click(button('Clear Swap disks'));
+  expect(
+    screen.queryByRole('img', {
+      name: /NES controller/,
+    }),
+  ).not.toBeInTheDocument();
+});
