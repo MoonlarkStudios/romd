@@ -58,6 +58,9 @@ export function PosterCard({
         to={`/titles/${title.id}`}
         cardLinkRole="cover"
         aria-label={title.name}
+        data-controller-default
+        data-controller-label={title.name}
+        data-controller-system={title.system.compactLabel}
         aria-description={!reveal && showSystem ? title.system.name : undefined}
         className={reveal ? 'romd-shelf-cover' : undefined}
         style={{

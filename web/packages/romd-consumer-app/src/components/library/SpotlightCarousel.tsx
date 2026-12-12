@@ -54,6 +54,7 @@ export function SpotlightCarousel({ titles }: { titles: SpotlightTitle[] }) {
           duration: reducedMotion ? 0 : undefined,
         }}
         withControls={multiple}
+        withKeyboardEvents={false}
         controlSize={44}
         nextControlIcon={<IconChevronRight size={24} />}
         previousControlIcon={<IconChevronLeft size={24} />}
@@ -122,7 +123,10 @@ export function SpotlightCarousel({ titles }: { titles: SpotlightTitle[] }) {
 /** The featured block's full-bleed frame while its games load. */
 export function SpotlightCarouselSkeleton() {
   return (
-    <Box className="romd-spotlight-carousel">
+    <Box
+      className="romd-spotlight-carousel"
+      data-controller-loading
+    >
       <GameSpotlightSkeleton />
     </Box>
   );
@@ -224,6 +228,8 @@ function TitleSpotlight({
                 featuredTitleId: title.id,
               }}
               onClick={onOpen}
+              data-controller-default
+              data-controller-label={title.name}
               variant="default"
               className="romd-spotlight-details"
             >
@@ -235,6 +241,7 @@ function TitleSpotlight({
                 variant="default"
                 component={Link}
                 to={`/collections/${collection.id}`}
+                data-controller-label={collection.name}
               >
                 Open collection
               </Button>

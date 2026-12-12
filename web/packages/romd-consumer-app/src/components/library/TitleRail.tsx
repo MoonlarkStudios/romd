@@ -101,7 +101,10 @@ export function TitleRail({
   };
 
   return (
-    <Stack gap="xs">
+    <Stack
+      gap="xs"
+      data-controller-shelf={title}
+    >
       <Group
         align="baseline"
         gap="sm"
@@ -116,6 +119,7 @@ export function TitleRail({
               component={Link}
               to={seeAllTo}
               className="romd-shelf-heading-link"
+              data-controller-more
             >
               {title}
               <IconChevronRight
@@ -132,6 +136,7 @@ export function TitleRail({
             component={Link}
             to={seeAllTo}
             aria-label={`${seeAllLabel} in ${title}`}
+            data-controller-more
           >
             {seeAllLabel}
           </Anchor>

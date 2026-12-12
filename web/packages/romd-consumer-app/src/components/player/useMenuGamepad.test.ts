@@ -1,6 +1,6 @@
 import { renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { selectMenuFocus, stepMenuFocus, useMenuGamepad } from './useMenuGamepad';
+import { selectMenuFocus, stepMenuFocus, useMenuGamepad, usePortalGamepad } from './useMenuGamepad';
 
 interface FakePad {
   index: number;
@@ -215,6 +215,211 @@ describe('useMenuGamepad', () => {
     ];
     nextFrame();
     expect(onInput).not.toHaveBeenCalled();
+  });
+
+  it('keeps portal shortcuts out of playback menus', () => {
+    const input = vi.fn();
+    renderHook(() => useMenuGamepad(true, input));
+    pads[0].pressed = [
+      2,
+      3,
+    ];
+    nextFrame();
+    expect(input).not.toHaveBeenCalled();
+  });
+
+  describe('usePortalGamepad', () => {
+    beforeEach(() => {
+      vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('repeats both directions but only acts once per face or shoulder press', () => {
+      const input = vi.fn();
+      renderHook(() => usePortalGamepad(true, input, vi.fn()));
+      for (const index of [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        9,
+        15,
+        13,
+      ]) {
+        pads[0].pressed = [
+          index,
+        ];
+        nextFrame(0);
+        nextFrame(349);
+        nextFrame(350);
+        nextFrame(480);
+        nextFrame(485);
+        pads[0].pressed = [];
+        nextFrame(500);
+      }
+      expect(input.mock.calls.flat()).toEqual([
+        'select',
+        'back',
+        'alternate',
+        'search',
+        'earlier',
+        'later',
+        'start',
+        'right',
+        'right',
+        'right',
+        'down',
+        'down',
+        'down',
+      ]);
+    });
+
+    it('chooses one dominant axis with a stable diagonal and gives the D-pad priority', () => {
+      const input = vi.fn();
+      renderHook(() => usePortalGamepad(true, input, vi.fn()));
+      pads[0].axes = [
+        0.48,
+        -0.32,
+      ];
+      nextFrame();
+      pads[0].axes = [
+        0.83,
+        -0.65,
+      ];
+      nextFrame(10);
+      pads[0].axes = [
+        0.69,
+        -0.71,
+      ];
+      nextFrame(20);
+      pads[0].axes = [
+        0.58,
+        -0.85,
+      ];
+      nextFrame(30);
+      pads[0].pressed = [
+        14,
+      ];
+      nextFrame(40);
+      nextFrame(390);
+      pads[0].pressed = [];
+      nextFrame(500);
+      nextFrame(975);
+      expect(input.mock.calls.flat()).toEqual([
+        'right',
+        'up',
+        'left',
+        'left',
+      ]);
+    });
+
+    it('sleeps with no standard pads and resumes on a first direction, never a held action', () => {
+      const input = vi.fn();
+      const disconnected = vi.fn();
+      const [first] = pads;
+      pads = [
+        {
+          ...first,
+          index: 1,
+          mapping: '',
+        },
+      ];
+      const { unmount } = renderHook(() => usePortalGamepad(true, input, disconnected));
+      expect(frames).toHaveLength(0);
+      expect(disconnected).not.toHaveBeenCalled();
+      first.pressed = [
+        0,
+        12,
+      ];
+      pads.push(first);
+      window.dispatchEvent(new Event('gamepadconnected'));
+      nextFrame();
+      expect(input).toHaveBeenCalledExactlyOnceWith('up');
+      pads.push({
+        ...first,
+        index: 2,
+        pressed: [],
+      });
+      nextFrame();
+      pads.splice(1, 1);
+      nextFrame();
+      expect(disconnected).not.toHaveBeenCalled();
+      pads = [];
+      nextFrame();
+      expect(disconnected).toHaveBeenCalledTimes(1);
+      expect(frames).toHaveLength(0);
+
+      first.pressed = [
+        1,
+      ];
+      pads.push(first);
+      window.dispatchEvent(new Event('gamepadconnected'));
+      nextFrame();
+      expect(input).toHaveBeenCalledTimes(1);
+      first.pressed = [];
+      nextFrame();
+      first.pressed = [
+        1,
+      ];
+      nextFrame();
+      expect(input).toHaveBeenLastCalledWith('back');
+      unmount();
+      window.dispatchEvent(new Event('gamepadconnected'));
+      expect(frames).toHaveLength(0);
+    });
+
+    it('cancels the next frame when a command synchronously unmounts the view', () => {
+      const input = vi.fn();
+      const { unmount } = renderHook(() => usePortalGamepad(true, input, vi.fn()));
+      input.mockImplementationOnce(unmount);
+      pads[0].pressed = [
+        0,
+      ];
+      nextFrame();
+      expect(input).toHaveBeenCalledExactlyOnceWith('select');
+      expect(frames).toHaveLength(0);
+    });
+
+    it('releases repeats on blur and treats held controls as resting on return', () => {
+      const input = vi.fn();
+      const disconnected = vi.fn();
+      pads[0].pressed = [
+        0,
+      ];
+      renderHook(() => usePortalGamepad(true, input, disconnected));
+      nextFrame();
+      pads[0].pressed = [
+        15,
+      ];
+      nextFrame(10);
+      window.dispatchEvent(new Event('blur'));
+      pads[0].pressed = [
+        1,
+        15,
+      ];
+      window.dispatchEvent(new Event('gamepadconnected'));
+      expect(frames).toHaveLength(0);
+      window.dispatchEvent(new Event('focus'));
+      nextFrame(500);
+      expect(input).toHaveBeenCalledExactlyOnceWith('right');
+      pads[0].pressed = [];
+      nextFrame(510);
+      pads[0].pressed = [
+        1,
+      ];
+      nextFrame(520);
+      expect(input).toHaveBeenLastCalledWith('back');
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(frames).toHaveLength(0);
+      pads = [];
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(disconnected).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

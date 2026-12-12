@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useEffectEvent } from 'react';
 import { readGamepads } from '../../controls/gamepads';
 
 export type MenuPadInput =
@@ -12,6 +12,9 @@ export type MenuPadInput =
   | 'earlier'
   | 'later';
 
+export type PortalPadInput = MenuPadInput | 'search' | 'alternate';
+
+type Repeat = 'horizontal' | 'vertical' | 'portal';
 const STICK_THRESHOLD = 0.5;
 // Standard gamepad layout: the bottom face button selects and the right one
 // goes back, whatever letters the controller prints on them. Pads the browser
@@ -19,7 +22,7 @@ const STICK_THRESHOLD = 0.5;
 const BUTTON_INPUTS: ReadonlyArray<
   readonly [
     number,
-    MenuPadInput,
+    PortalPadInput,
   ]
 > = [
   [
@@ -29,6 +32,14 @@ const BUTTON_INPUTS: ReadonlyArray<
   [
     1,
     'back',
+  ],
+  [
+    2,
+    'alternate',
+  ],
+  [
+    3,
+    'search',
   ],
   [
     4,
@@ -60,60 +71,94 @@ const BUTTON_INPUTS: ReadonlyArray<
   ],
 ];
 
-function readPad(pad: Gamepad) {
-  const buttons = new Set<MenuPadInput>();
+function readPad(pad: Gamepad, portal: boolean, previous?: ReadonlySet<PortalPadInput>) {
+  const buttons = new Set<PortalPadInput>();
   for (const [index, input] of BUTTON_INPUTS) {
     const button = pad.buttons[index];
     if (button?.pressed || button?.value >= 0.5) buttons.add(input);
   }
   const [x = 0, y = 0] = pad.axes;
-  const stick = new Set<MenuPadInput>();
+  const stick = new Set<PortalPadInput>();
   if (y < -STICK_THRESHOLD) stick.add('up');
   if (y > STICK_THRESHOLD) stick.add('down');
   if (x < -STICK_THRESHOLD) stick.add('left');
   if (x > STICK_THRESHOLD) stick.add('right');
+  // Navigate by one axis at a time. A slight bias towards the previous
+  // direction keeps a diagonal stick from oscillating across adjacent shelves.
+  if (portal && stick.size > 1) {
+    const horizontal = x > 0 ? 'right' : 'left';
+    const vertical = y > 0 ? 'down' : 'up';
+    const bias = previous?.has(horizontal) ? 0.12 : previous?.has(vertical) ? -0.12 : 0;
+    stick.delete(Math.abs(x) + bias > Math.abs(y) ? vertical : horizontal);
+  }
   return {
     buttons,
     stick,
   };
 }
 
-/** Reports controller presses while one of ROMD's menus is open: once per
- * press unless an axis repeats for scrolling or scrubbing.
- * Whatever is held when the menu opens, such as the shortcut that opened it, is
- * ignored until it is let go. Only pads with the standard layout count. */
+/** The player keeps independent axes and its original menu commands. */
 export function useMenuGamepad(
   active: boolean,
   onInput: (input: MenuPadInput) => void,
   repeat?: 'horizontal' | 'vertical',
 ): void {
-  const onInputRef = useRef(onInput);
-  useEffect(() => {
-    onInputRef.current = onInput;
-  });
+  usePadNavigation(
+    active,
+    (input) => {
+      if (input !== 'search' && input !== 'alternate') onInput(input);
+    },
+    repeat,
+  );
+}
 
+/** Browse with either axis. Stop polling while the portal is in the
+ * background or there are no standard controllers exposed by the browser. */
+export function usePortalGamepad(
+  active: boolean,
+  onInput: (input: PortalPadInput) => void,
+  onDisconnect: () => void,
+): void {
+  usePadNavigation(active, onInput, 'portal', onDisconnect);
+}
+
+function usePadNavigation(
+  active: boolean,
+  onInput: (input: PortalPadInput) => void,
+  repeat?: Repeat,
+  onDisconnect?: () => void,
+) {
+  const press = useEffectEvent(onInput);
+  const disconnect = useEffectEvent(() => onDisconnect?.());
   useEffect(() => {
     if (!active || typeof navigator.getGamepads !== 'function') return;
+    const portal = repeat === 'portal';
     const previous = new Map<number, ReturnType<typeof readPad>>();
     const repeats = new Map<
       number,
       Map<
-        MenuPadInput,
+        PortalPadInput,
         {
           since: number;
           next: number;
         }
       >
     >();
-    let frame = 0;
+    let frame: number | undefined;
     let opening = true;
-    const poll = (now = 0) => {
+    let focused = !portal || document.hasFocus();
+    const poll = (now: number) => {
+      // A command can synchronously unmount this view. Schedule first so its
+      // cleanup can cancel the pending frame even during that command.
+      frame = window.requestAnimationFrame(poll);
+      const hadPads = previous.size > 0;
       const connected = new Set<number>();
+      let sent = false;
       for (const pad of readGamepads() ?? []) {
         if (pad.mapping !== 'standard') continue;
         connected.add(pad.index);
-        const held = readPad(pad);
-        const before = previous.get(pad.index);
+        const before = opening ? undefined : previous.get(pad.index);
+        const held = readPad(pad, portal, before?.stick);
         previous.set(pad.index, held);
         if (!before) {
           repeats.set(pad.index, new Map());
@@ -124,18 +169,26 @@ export function useMenuGamepad(
         const verticalPad = held.buttons.has('up') || held.buttons.has('down');
         for (const [, input] of BUTTON_INPUTS) {
           const horizontal = input === 'left' || input === 'right';
-          // Chrome can expose a pad to the portal on its first press. That
-          // direction is new input; a held action must not activate the menu.
-          if (!before && !horizontal && input !== 'up' && input !== 'down') continue;
+          const vertical = input === 'up' || input === 'down';
+          // Browsers can expose a pad on its first press. A direction can
+          // move focus, but a held action must not activate the new screen.
+          if (!before && !horizontal && !vertical) continue;
           const button = held.buttons.has(input);
-          const stick = held.stick.has(input) && !(horizontal ? horizontalPad : verticalPad);
+          const dpad = portal
+            ? horizontalPad || verticalPad
+            : horizontal
+              ? horizontalPad
+              : verticalPad;
+          const stick = held.stick.has(input) && !dpad;
           // Track physical sources separately: a held stick must never mask
           // a fresh D-pad press. Releasing the D-pad must not re-arm that stick.
           if ((button && !before?.buttons.has(input)) || (stick && !before?.stick.has(input))) {
-            onInputRef.current(input);
+            if (portal && sent) continue;
+            press(input);
+            sent = true;
             if (
-              (repeat === 'horizontal' && horizontal) ||
-              (repeat === 'vertical' && (input === 'up' || input === 'down'))
+              (horizontal && (portal || repeat === 'horizontal')) ||
+              (vertical && (portal || repeat === 'vertical'))
             )
               due?.set(input, {
                 since: now,
@@ -145,25 +198,62 @@ export function useMenuGamepad(
             due?.delete(input);
           } else {
             const timer = due?.get(input);
-            if (timer && now >= timer.next) {
-              onInputRef.current(input);
-              // Accelerate across the timeline, keep text rows readable.
-              timer.next = now + (repeat === 'vertical' ? 135 : now - timer.since > 1200 ? 45 : 90);
+            if (timer && now >= timer.next && (!portal || !sent)) {
+              press(input);
+              sent = true;
+              // Accelerate only when scrubbing the player's timeline.
+              timer.next =
+                now + (repeat !== 'horizontal' ? 135 : now - timer.since > 1200 ? 45 : 90);
             }
           }
         }
       }
+      opening = false;
       for (const index of previous.keys()) {
         if (!connected.has(index)) {
           previous.delete(index);
           repeats.delete(index);
         }
       }
-      frame = window.requestAnimationFrame(poll);
+      if (portal && !connected.size) {
+        window.cancelAnimationFrame(frame);
+        frame = undefined;
+        if (hadPads) disconnect();
+      }
     };
-    poll();
-    opening = false;
-    return () => window.cancelAnimationFrame(frame);
+    const pause = () => {
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      frame = undefined;
+      opening = true;
+    };
+    const resume = () => {
+      if (frame === undefined && focused && !document.hidden) poll(performance.now());
+    };
+    const visibility = () => (document.hidden ? pause() : resume());
+    const blur = () => {
+      focused = false;
+      pause();
+    };
+    const focus = () => {
+      focused = true;
+      resume();
+    };
+    if (!portal) {
+      poll(performance.now());
+      return pause;
+    }
+    window.addEventListener('gamepadconnected', resume);
+    window.addEventListener('blur', blur);
+    window.addEventListener('focus', focus);
+    document.addEventListener('visibilitychange', visibility);
+    resume();
+    return () => {
+      pause();
+      window.removeEventListener('gamepadconnected', resume);
+      window.removeEventListener('blur', blur);
+      window.removeEventListener('focus', focus);
+      document.removeEventListener('visibilitychange', visibility);
+    };
   }, [
     active,
     repeat,

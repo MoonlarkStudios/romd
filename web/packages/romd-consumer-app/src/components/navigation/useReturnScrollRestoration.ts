@@ -179,6 +179,7 @@ export function useReturnScrollRestoration() {
       passive: true,
     });
     window.addEventListener('keydown', stop);
+    window.addEventListener('romd-controller-input', stop);
     window.addEventListener('pointerdown', stop);
     return () => {
       stop();
@@ -186,6 +187,7 @@ export function useReturnScrollRestoration() {
       window.removeEventListener('wheel', stop);
       window.removeEventListener('touchstart', stop);
       window.removeEventListener('keydown', stop);
+      window.removeEventListener('romd-controller-input', stop);
       window.removeEventListener('pointerdown', stop);
     };
   }, [

@@ -1,4 +1,4 @@
-import { Stack, Text, Title } from '@mantine/core';
+import { Button, Group, Stack, Text, Title } from '@mantine/core';
 import { getConsumerServerIdentity } from '@romd/consumer-api-client';
 import { systemKeys } from '@romd/foundation/catalog';
 import {
@@ -9,8 +9,17 @@ import {
   IconKeyboard,
 } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
-import { type KeyboardEvent, useEffect, useEffectEvent, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from 'react';
 import { TestControllerButton } from '../components/controls/ControllerTester';
+import { topLayer } from '../components/navigation/spatialNavigation';
+import { FaceButtonGlyph } from '../components/player/PadGlyphs';
 import { PlayerControls } from '../components/player/PlayerControls';
 import shell from '../components/player/PlayerShell.module.css';
 import { useBindingEditor } from '../components/player/useBindingEditor';
@@ -36,6 +45,7 @@ import {
   readControls,
 } from '../controls/profiles';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { useHistoryBack } from '../hooks/useHistoryBack';
 import classes from './PlayerControlSettings.module.css';
 
 export function PlayerControlSettings() {
@@ -56,6 +66,12 @@ export function PlayerControlSettings() {
       return controlAccount(data.instanceId, user.id);
     },
   });
+  const leave = useHistoryBack('/');
+  useMenuGamepad(account.isError || !account.data || !user, (input) => {
+    if (topLayer()) return;
+    if (input === 'back') leave();
+    if (input === 'select' && account.isError && !account.isFetching) void account.refetch();
+  });
   if (account.isError)
     return (
       <StatusState
@@ -75,6 +91,7 @@ export function PlayerControlSettings() {
     <Settings
       key={account.data}
       account={account.data}
+      leave={leave}
     />
   );
 }
@@ -116,7 +133,7 @@ function listTargets(account: string) {
   }
 }
 
-function Settings({ account }: { account: string }) {
+function Settings({ account, leave }: { account: string; leave: () => void }) {
   const [targets, setTargets] = useState(() => listTargets(account));
   const [target, setTarget] = useState<Target>(
     () => targets.systems.find((item) => item.system.key === systemKeys.Nes) ?? targets.systems[0],
@@ -137,8 +154,24 @@ function Settings({ account }: { account: string }) {
         layout: shortcuts.layout ?? selection.legacyShortcuts ?? null,
       })
     : undefined;
-  const focusList = () =>
-    list.current?.querySelector<HTMLButtonElement>('[aria-current="true"]')?.focus();
+  const focusList = useCallback(
+    () => list.current?.querySelector<HTMLButtonElement>('[aria-current="true"]')?.focus(),
+    [],
+  );
+  useEffect(() => {
+    const mode = document.documentElement.dataset.navigationInput;
+    if (mode !== 'controller' && mode !== 'arrows') return;
+    // The Account menu can still be fading out while this route mounts.
+    const layer = topLayer();
+    if (
+      !layer ||
+      (layer.matches('[role="menu"]') &&
+        !document.querySelector('[aria-haspopup="menu"][aria-expanded="true"]'))
+    )
+      focusList();
+  }, [
+    focusList,
+  ]);
   const focusPane = () =>
     pane.current
       ?.querySelector<HTMLButtonElement>('[data-actions="players"] [aria-pressed="true"]')
@@ -182,9 +215,14 @@ function Settings({ account }: { account: string }) {
   ]);
 
   const move = (input: MenuPadInput) => {
+    if (topLayer()) return;
     const inside = pane.current?.contains(document.activeElement);
-    if (input === 'back') return back();
-    if (!inside && !list.current?.contains(document.activeElement)) {
+    const inList = list.current?.contains(document.activeElement);
+    if (input === 'back') {
+      if (editor.edit || inside || (opened && !inList)) return back();
+      return leave();
+    }
+    if (!inside && !inList) {
       if (opened) focusPane();
       else focusList();
       return;
@@ -222,7 +260,7 @@ function Settings({ account }: { account: string }) {
   useMenuGamepad(!editor.listening && !editor.testing, move, editor.edit ? undefined : 'vertical');
   const keydown = (event: KeyboardEvent) => {
     if (editor.listening) return editor.captureKey(event);
-    if (editor.edit && event.repeat) {
+    if (event.repeat && (editor.edit || event.key === 'Escape')) {
       event.preventDefault();
       return;
     }
@@ -290,12 +328,38 @@ function Settings({ account }: { account: string }) {
       gap="lg"
     >
       <div>
-        <Title
-          order={1}
-          className="romd-page-heading"
+        <Group
+          justify="space-between"
+          gap="xs"
         >
-          Player controls
-        </Title>
+          <Title
+            order={1}
+            className="romd-page-heading"
+          >
+            Player controls
+          </Title>
+          {!editor.edit && (
+            <Button
+              variant="subtle"
+              color="gray"
+              leftSection={<IconArrowLeft size={16} />}
+              rightSection={
+                <Group
+                  component="span"
+                  gap={6}
+                  aria-hidden="true"
+                >
+                  <FaceButtonGlyph lit="right" />
+                  <kbd className={shell.key}>Esc</kbd>
+                </Group>
+              }
+              onClick={() => move('back')}
+              onKeyDown={keydown}
+            >
+              Back
+            </Button>
+          )}
+        </Group>
         <Text
           className={classes.intro}
           c="dimmed"

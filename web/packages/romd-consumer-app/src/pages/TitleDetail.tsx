@@ -159,6 +159,8 @@ export function TitleDetail() {
       },
       {
         preventScrollReset: true,
+        // Moving across tabs with the pad shouldn't create a history entry per step.
+        replace: document.documentElement.hasAttribute('data-navigation-input'),
         state: location.state,
       },
     );
@@ -477,6 +479,7 @@ function TitleBackButton({ returnTo }: { returnTo: ReturnContext }) {
       leftSection={<IconArrowLeft size={16} />}
       component={Link}
       to={returnTo.href}
+      data-controller-back
       state={{
         restoreTitleReturn: returnTo,
       }}
@@ -637,6 +640,7 @@ function HeroActions({
     color: 'mint',
     className: classes.primaryAction,
     'aria-label': action,
+    'data-controller-default': true,
     'aria-describedby': hasVersions ? captionId : undefined,
   };
   const label = (

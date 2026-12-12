@@ -101,6 +101,10 @@
   min-width: 0;
   color: inherit;
 }
+:global(html[data-navigation-input]) .game:focus {
+  border-radius: var(--mantine-radius-md);
+  background: var(--romd-accent-soft);
+}
 .game:focus-visible,
 .crumbs a:focus-visible {
   outline: 2px solid var(--romd-accent);

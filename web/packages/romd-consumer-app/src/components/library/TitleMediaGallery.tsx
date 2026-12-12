@@ -63,6 +63,7 @@ export function TitleMediaGallery({ name, images }: { name: string; images: Gall
       })}
       <Modal
         opened={Boolean(selected)}
+        data-controller-gallery
         onClose={() => setSelectedUrl(null)}
         centered
         size="xl"

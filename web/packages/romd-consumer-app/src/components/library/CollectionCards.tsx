@@ -42,6 +42,8 @@ export function CollectionCards({ collections }: { collections: ConsumerCollecti
         <li key={collection.id}>
           <Link
             className={classes.card}
+            data-controller-default
+            data-controller-label={collection.name}
             to={`/collections/${collection.id}`}
             state={{
               collectionsSearch: location.search,

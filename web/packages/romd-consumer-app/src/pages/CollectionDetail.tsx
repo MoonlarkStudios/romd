@@ -190,6 +190,8 @@ export function CollectionDetail() {
                       <TitleCardContext value={game}>
                         <TitleLink
                           className={classes.game}
+                          data-controller-default
+                          data-controller-label={game.name}
                           to={`/titles/${game.id}`}
                         >
                           <span

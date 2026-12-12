@@ -77,6 +77,8 @@ export function TitleListRow({ title, matchedName, playLaterAction }: TitleListR
           <Text
             component={TitleLink}
             to={`/titles/${title.id}`}
+            data-controller-default
+            data-controller-label={title.name}
             fw={800}
             truncate
             style={{

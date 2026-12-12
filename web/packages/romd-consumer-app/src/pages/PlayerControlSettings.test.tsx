@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { Route, Routes } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { accountBindings } from '../controls/account';
 import { controlAccount, controlProfile, readControls, saveControls } from '../controls/profiles';
@@ -16,24 +17,126 @@ const button = (name: string | RegExp) =>
   screen.getByRole('button', {
     name,
   });
-const mount = () =>
-  renderWithProviders(<PlayerControlSettings />, {
-    auth: {
-      isAuthenticated: true,
-      isLoading: false,
-      error: null,
-      user: {
-        id: 'user',
-        email: 'a@example.org',
-        username: 'A',
-        roles: [],
+const mount = (
+  initialEntries = [
+    '/player-controls',
+  ],
+) =>
+  renderWithProviders(
+    <Routes>
+      <Route
+        path="/"
+        element={<p>Home</p>}
+      />
+      <Route
+        path="/library"
+        element={<p>Library</p>}
+      />
+      <Route
+        path="/player-controls"
+        element={<PlayerControlSettings />}
+      />
+    </Routes>,
+    {
+      routerOptions: {
+        initialEntries,
       },
-      login: vi.fn(),
-      logout: vi.fn(),
-      retry: vi.fn(),
+      auth: {
+        isAuthenticated: true,
+        isLoading: false,
+        error: null,
+        user: {
+          id: 'user',
+          email: 'a@example.org',
+          username: 'A',
+          roles: [],
+        },
+        login: vi.fn(),
+        logout: vi.fn(),
+        retry: vi.fn(),
+      },
     },
-  });
+  );
 afterEach(() => localStorage.clear());
+
+it('backs out of capture, controls and the list one level at a time without losing context', async () => {
+  mount([
+    '/library?q=sonic',
+    '/player-controls',
+  ]);
+  await screen.findByText('All NES games');
+  fireEvent.click(button('SNES'));
+  await waitFor(() => expect(button('Player 1')).toHaveFocus());
+  fireEvent.click(button(/^A Bottom/));
+  fireEvent.keyDown(button('Cancel'), {
+    key: 'Escape',
+  });
+  expect(button(/^A Bottom/)).toHaveFocus();
+  fireEvent.keyDown(button(/^A Bottom/), {
+    key: 'Escape',
+  });
+  await waitFor(() => expect(button('SNES')).toHaveFocus());
+  fireEvent.keyDown(button('SNES'), {
+    key: 'Escape',
+    repeat: true,
+  });
+  expect(button('SNES')).toHaveFocus();
+  fireEvent.keyDown(button('SNES'), {
+    key: 'Escape',
+  });
+  expect(await screen.findByText('Library')).toBeVisible();
+});
+
+it('starts at the current system for controllers and lets Back leave a deep link', async () => {
+  const back = {
+    pressed: false,
+  };
+  const getGamepads = vi.fn(() => [
+    {
+      mapping: 'standard',
+      index: 0,
+      axes: [],
+      buttons: [
+        {
+          pressed: false,
+        },
+        back,
+      ],
+    },
+  ]);
+  Object.defineProperty(navigator, 'getGamepads', {
+    configurable: true,
+    value: getGamepads,
+  });
+  document.documentElement.dataset.navigationInput = 'controller';
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  Object.defineProperty(dialog, 'getClientRects', {
+    value: () => [
+      new DOMRect(0, 0, 240, 180),
+    ],
+  });
+  try {
+    mount();
+    await screen.findByText('All NES games');
+    expect(button('NES')).toHaveFocus();
+    document.body.append(dialog);
+    getGamepads.mockClear();
+    back.pressed = true;
+    await waitFor(() => expect(getGamepads).toHaveBeenCalled());
+    expect(button('NES')).toHaveFocus();
+    dialog.remove();
+    getGamepads.mockClear();
+    back.pressed = false;
+    await waitFor(() => expect(getGamepads).toHaveBeenCalled());
+    back.pressed = true;
+    expect(await screen.findByText('Home')).toBeVisible();
+  } finally {
+    dialog.remove();
+    delete document.documentElement.dataset.navigationInput;
+    Reflect.deleteProperty(navigator, 'getGamepads');
+  }
+});
 
 it('edits system controls before launching, then removes an override only after confirmation', async () => {
   const account = await controlAccount('installation', 'user');

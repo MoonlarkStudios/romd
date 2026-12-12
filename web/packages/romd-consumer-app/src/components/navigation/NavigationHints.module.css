@@ -1,0 +1,159 @@
+/* Directional focus belongs to the current input only. Keep native Tab/hover
+   treatments when someone switches back to a pointer or a keyboard form. */
+:global(html[data-navigation-input]) {
+  --romd-hint-height: calc(3.75rem + env(safe-area-inset-bottom, 0px));
+  scroll-padding-block: 5rem calc(var(--romd-hint-height) + 1rem);
+}
+:global(html[data-navigation-input] .romd-consumer-shell main) {
+  padding-bottom: var(--romd-hint-height);
+}
+:global(html[data-navigation-input] .romd-play-later-undo) {
+  bottom: calc(var(--romd-hint-height) + var(--mantine-spacing-sm));
+}
+:global(html[data-navigation-input] .romd-rail) {
+  mask-image: none;
+  scroll-snap-type: none;
+}
+:global(html[data-navigation-input] .romd-rail-wrap .romd-rail-arrow) {
+  opacity: 0;
+  pointer-events: none;
+}
+:global(html[data-navigation-input] .romd-shelf-cover:not(:has([data-artwork-missing])) .romd-shelf-name) {
+  visibility: hidden;
+}
+:global(html[data-navigation-input] .romd-poster:has(> a:first-child:focus-visible)) {
+  outline: none;
+}
+:global(html[data-navigation-input] :is(.romd-consumer-shell, .romd-auth-shell, [role='dialog'], [role='menu']) :is(a, button, summary, input, select, textarea):focus),
+:global(html[data-navigation-input] input[type='radio']:focus + span) {
+  outline: 3px solid var(--romd-accent);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px var(--romd-bg);
+  scroll-margin-inline: var(--mantine-spacing-md);
+}
+:global(html[data-navigation-input] body :is(.romd-consumer-shell, [role='dialog'], [role='menu']) :is([role='tab'], [role='menuitem']):focus) {
+  outline-offset: -3px;
+  background-color: var(--romd-accent-soft);
+  box-shadow: none;
+}
+:global(html[data-navigation-input] [role='tabpanel'] :focus) {
+  scroll-margin-block-start: 4rem;
+}
+.bar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 199;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mantine-spacing-lg);
+  min-height: var(--romd-hint-height);
+  padding: var(--mantine-spacing-xs) var(--romd-content-gutter) calc(var(--mantine-spacing-xs) + env(safe-area-inset-bottom, 0px));
+  background: color-mix(in srgb, var(--romd-bg) 94%, transparent);
+  backdrop-filter: blur(20px);
+  border-top: 1px solid var(--romd-border);
+  pointer-events: none;
+}
+.context, .actions, .actions > span {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.context {
+  min-width: 0;
+  gap: var(--mantine-spacing-sm);
+}
+.context > svg {
+  color: var(--romd-accent);
+  flex-shrink: 0;
+}
+.context > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.actions {
+  gap: clamp(0.75rem, 2vw, 2rem);
+  color: var(--romd-text-strong);
+}
+.actions > span {
+  gap: 6px;
+}
+.actions svg [data-lit] {
+  color: var(--romd-accent);
+}
+.shoulders svg + svg { margin-inline-start: -6px; }
+.actions kbd {
+  font: inherit;
+  font-family: var(--romd-font-mono);
+  font-size: var(--romd-metadata-size);
+  color: var(--romd-accent);
+  padding: 2px 6px;
+  border-radius: var(--mantine-radius-xs);
+  border: 1px solid var(--romd-accent-line);
+  background: var(--romd-accent-soft);
+}
+@media (max-width: 62em) {
+  .actions .shoulders { display: none; }
+  .context > span + span { display: none; }
+}
+@media (max-width: 48em) {
+  .bar { flex-direction: column; justify-content: center; gap: 4px; }
+  .context { max-width: 100%; }
+  .context > svg { display: none; }
+  .actions { gap: var(--mantine-spacing-xs); }
+  .actions > span { gap: 2px; font-size: var(--romd-metadata-size); }
+  .actions kbd { padding: 1px 3px; }
+  :global(html[data-navigation-input]) { --romd-hint-height: calc(4.5rem + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 24em), (max-height: 30em) {
+  .actions > span:nth-last-child(n+3) { display: none; }
+}
+:global(body:has([role='dialog'])) .bar { display: none; }
+/* Only the compact keyboard has room for an additional command strip.
+   Keep other dialog footers and full-height sheets unobstructed. */
+@media (min-height: 38em) {
+  :global(body:has([data-controller-keyboard])) .bar { display: flex; z-index: 205; }
+}
+
+.links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--mantine-spacing-sm);
+  margin-block: var(--mantine-spacing-xs) var(--mantine-spacing-xl);
+}
+.links a {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-md);
+  color: var(--romd-text-strong);
+  background: var(--romd-surface-raised);
+  border: 1px solid var(--romd-border-subtle);
+  border-radius: var(--mantine-radius-md);
+  text-decoration: none;
+}
+.links a:is(:hover, :focus-visible) {
+  background: var(--romd-accent-soft);
+  border-color: var(--romd-accent);
+}
+.links svg, .shortcuts [data-lit] { color: var(--romd-accent); flex-shrink: 0; }
+.shortcuts { margin: 0; }
+.shortcuts > div {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr 5rem 9rem;
+  min-height: 2.65rem;
+  border-top: 1px solid var(--romd-border-subtle);
+}
+.shortcuts dd { display: flex; justify-content: center; margin: 0; }
+.shortcuts dd:last-child { justify-content: end; text-align: end; }
+.actions svg circle:not([data-lit]), .shortcuts svg circle:not([data-lit]) {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+}
+.actions svg:has(circle), .shortcuts svg:has(circle) { height: 1.6em; width: 1.6em; }
+@media (max-width: 32em) {
+  .links a { padding: var(--mantine-spacing-xs); gap: 6px; }
+  .shortcuts > div { grid-template-columns: 1fr 4.5rem 5rem; }
+}
