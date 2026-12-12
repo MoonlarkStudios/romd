@@ -1,3 +1,5 @@
+using Romd.Admin.Application.Dashboard.Queries.GetSystemHealth;
+using Romd.Application.Common.Cqrs;
 using Romd.Hosting.Dashboard;
 using Romd.Contracts.Management.Models;
 using Romd.Host.Authorization;
@@ -21,7 +23,10 @@ public static class DashboardEndpoints
         return app;
     }
 
-    private static async Task<IResult> GetStatusBar(DashboardStatsCache cache, CancellationToken ct)
+    private static async Task<IResult> GetStatusBar(
+        DashboardStatsCache cache,
+        IQueryHandler<GetSystemHealthQuery, SystemHealth> handler,
+        CancellationToken ct)
     {
         var storage = await cache.GetStorageAsync(ct);
         if (storage.IsError)
@@ -29,7 +34,7 @@ public static class DashboardEndpoints
         var coverage = await cache.GetCoverageAsync(ct);
         if (coverage.IsError)
             return coverage.Errors.ToProblem();
-        var health = await cache.GetHealthAsync(ct);
+        var health = await cache.GetHealthAsync(handler, ct);
         return health.Match<IResult>(value => Results.Ok(new DashboardStatusBar(storage.Value, coverage.Value, value)),
             errors => errors.ToProblem());
     }
@@ -56,9 +61,10 @@ public static class DashboardEndpoints
 
     private static async Task<IResult> GetHealth(
         DashboardStatsCache cache,
+        IQueryHandler<GetSystemHealthQuery, SystemHealth> handler,
         CancellationToken ct)
     {
-        var result = await cache.GetHealthAsync(ct);
+        var result = await cache.GetHealthAsync(handler, ct);
         return result.Match(
             stats => Results.Ok(stats),
             errors => errors.ToProblem());

@@ -3,7 +3,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using Romd.Admin.Application.Dashboard.Queries.GetCoverageStats;
+using Romd.Admin.Application.Dashboard.Queries.GetRomStatusCounts;
+using Romd.Admin.Application.Dashboard.Queries.GetSystemHealth;
+using Romd.Admin.Application.Ingestion.Jobs;
+using Romd.Admin.Application.Source.Rom;
 using Romd.Application.Common.Cqrs;
+using Romd.Application.Common.Security;
+using Romd.Domain.Identity;
 using Romd.Contracts.Management.Models;
 using Romd.Hosting.Dashboard;
 using Shouldly;
@@ -13,6 +19,43 @@ namespace Romd.Hosting.IntegrationTests.Hosting;
 
 public sealed class DashboardStatsCacheTests
 {
+    [Fact]
+    public async Task GetHealthAsync_SharesRomCountsButResolvesFailuresForEachCaller()
+    {
+        var roms = Substitute.For<IRomRepository>();
+        roms.GetStatusCountsAsync(Arg.Any<CancellationToken>()).Returns(new RomStatusCounts(8, 5, 4));
+        var services = new ServiceCollection();
+        services.AddSingleton(roms);
+        services.AddScoped<IQueryHandler<GetRomStatusCountsQuery, RomStatusCounts>, GetRomStatusCountsQueryHandler>();
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        var cache = new DashboardStatsCache(provider.GetRequiredService<IServiceScopeFactory>(), new ManualClock(),
+            Substitute.For<IHostApplicationLifetime>());
+
+        var admin = Substitute.For<ICurrentUser>();
+        admin.UserId.Returns(Guid.NewGuid());
+        admin.HasRole(RomdRoleType.Admin).Returns(true);
+        admin.HasRole(RomdRoleType.Manager).Returns(true);
+        var contributor = Substitute.For<ICurrentUser>();
+        contributor.UserId.Returns(Guid.NewGuid());
+
+        var jobs = Substitute.For<IJobRepository>();
+        jobs.CountFailedAsync(new JobVisibilityScope(null, true, false)).Returns(21);
+        jobs.CountFailedAsync(new JobVisibilityScope(contributor.UserId, false, false)).Returns(3);
+
+        var adminHealth = await cache.GetHealthAsync(new GetSystemHealthQueryHandler(admin, jobs), CancellationToken.None);
+        var contributorHealth = await cache.GetHealthAsync(new GetSystemHealthQueryHandler(contributor, jobs), CancellationToken.None);
+
+        adminHealth.Value.FailedJobCount.ShouldBe(21);
+        contributorHealth.Value.FailedJobCount.ShouldBe(3);
+        contributorHealth.Value.TotalRoms.ShouldBe(8);
+        contributorHealth.Value.IdentifiedCount.ShouldBe(5);
+        contributorHealth.Value.UnidentifiedCount.ShouldBe(3);
+        contributorHealth.Value.RoutedCount.ShouldBe(4);
+        contributorHealth.Value.UnroutedCount.ShouldBe(1);
+        await roms.Received(1).GetStatusCountsAsync(Arg.Any<CancellationToken>());
+        await roms.DidNotReceive().GetStatsAsync(Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task GetAsync_ConcurrentCallers_ShareCalculationAndCacheUntilExpiry()
     {

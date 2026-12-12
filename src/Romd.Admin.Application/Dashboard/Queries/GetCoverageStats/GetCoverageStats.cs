@@ -20,15 +20,11 @@ public sealed class GetCoverageStatsQueryHandler(
         // (ADR docs/decisions/admin-use-case-transaction-event-boundaries.md, "DbContext Concurrency").
         // Reads are per-query consistent only; cross-query consistency is not promised.
         var coverage = await romRepository.GetCoverageBreakdownAsync(ct);
-        var dats = await datRepository.GetAllAsync(ct);
+        var lastDatRefreshAt = await datRepository.GetLatestActiveImportAtAsync(ct);
 
         decimal coverageHealthPercent = coverage.ExpectedTitleCount > 0
             ? Math.Round((decimal)coverage.LocalPayloadTitleCount / coverage.ExpectedTitleCount * 100, 1)
             : 0m;
-
-        var lastDatRefreshAt = dats.Count > 0
-            ? dats.Max(d => d.ImportedAt)
-            : (DateTimeOffset?)null;
 
         return new CoverageStats
         {

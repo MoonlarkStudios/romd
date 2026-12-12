@@ -23,17 +23,32 @@ public sealed class JobRepository : IJobRepository
         .Where(row => row.JobType != ProviderIdentityFingerprintRefreshJob.Type)
         .Include(row => ((MediaReconciliationJobEntity)row).Definition).ThenInclude(definition => definition.Outcome);
 
-    public async Task<IReadOnlyList<Job>> ListAsync(JobListFilter filter, CancellationToken ct = default)
+    private IQueryable<JobEntity> VisibleJobs(Guid? ownerId, bool includeAdminOnly)
     {
         var query = ReadableJobs().AsNoTracking();
+        if (!includeAdminOnly)
+            query = query.Where(job => !JobVisibility.AdminOnlyJobTypes.Contains(job.JobType));
+        if (ownerId is { } owner)
+            query = query.Where(job => job.CreatedByUserId == owner);
+        return query;
+    }
+
+    private static IQueryable<JobEntity> FailedJobs(IQueryable<JobEntity> jobs) =>
+        jobs.Where(job => job.Phase == "Failed");
+
+    public Task<int> CountFailedAsync(JobVisibilityScope visibility, CancellationToken ct = default) =>
+        visibility.Empty
+            ? Task.FromResult(0)
+            : FailedJobs(VisibleJobs(visibility.OwnerId, visibility.IncludeAdminOnly))
+                .CountAsync(job => !job.IsArchived, ct);
+
+    public async Task<IReadOnlyList<Job>> ListAsync(JobListFilter filter, CancellationToken ct = default)
+    {
         if (filter.Empty)
             return [];
+        var query = VisibleJobs(filter.OwnerId, filter.IncludeMediaConvergence);
         if (filter.CorrelationId is { } correlation)
             query = query.Where(job => job.CorrelationId == correlation);
-        if (!filter.IncludeMediaConvergence)
-            query = query.Where(job => !JobVisibility.AdminOnlyJobTypes.Contains(job.JobType));
-        if (filter.OwnerId is { } owner)
-            query = query.Where(job => job.CreatedByUserId == owner);
         if (filter.Archive != "all")
             query = query.Where(job => job.IsArchived == (filter.Archive == "archived"));
         if (!string.IsNullOrWhiteSpace(filter.Search))
@@ -60,7 +75,7 @@ public sealed class JobRepository : IJobRepository
                 (!media.Contains(job.JobType) || job.NextAttemptAtUtc == null)),
             "completed" => query.Where(job => job.Phase == "Completed" && job.ErrorsJson == "[]"),
             "partial" => query.Where(job => job.Phase == "CompletedWithErrors" || (job.Phase == "Completed" && job.ErrorsJson != "[]")),
-            "failed" => query.Where(job => job.Phase == "Failed"),
+            "failed" => FailedJobs(query),
             "cancelled" => query.Where(job => job.Phase == "Cancelled"),
             "superseded" => query.Where(job => job.Phase == "Superseded"),
             "deferred" => query.Where(job => job.Phase == "Deferred" ||

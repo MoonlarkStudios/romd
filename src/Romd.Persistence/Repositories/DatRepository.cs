@@ -128,6 +128,11 @@ public sealed class DatRepository : IDatRepository, ITitleSourceAssignmentStore
         return entity?.ToDomain();
     }
 
+    public Task<DateTimeOffset?> GetLatestActiveImportAtAsync(CancellationToken cancellationToken = default) =>
+        _context.DatFiles
+            .Where(d => d.Lifecycle == nameof(DatFileLifecycle.Active))
+            .MaxAsync(d => (DateTimeOffset?)d.CreatedAt, cancellationToken);
+
     public async Task<IReadOnlyList<DatFile>> GetAllAsync(CancellationToken cancellationToken = default)
     {
         var entities = await _context.DatFiles

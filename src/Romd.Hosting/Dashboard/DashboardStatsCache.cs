@@ -1,8 +1,10 @@
 using ErrorOr;
 using Romd.Application.Common.Cqrs;
 using Romd.Admin.Application.Dashboard.Queries.GetCoverageStats;
+using Romd.Admin.Application.Dashboard.Queries.GetRomStatusCounts;
 using Romd.Admin.Application.Dashboard.Queries.GetStorageStats;
 using Romd.Admin.Application.Dashboard.Queries.GetSystemHealth;
+using Romd.Admin.Application.Source.Rom;
 using Romd.Contracts.Management.Models;
 
 namespace Romd.Hosting.Dashboard;
@@ -15,21 +17,31 @@ public sealed class DashboardStatsCache
 {
     private readonly Entry<GetStorageStatsQuery, StorageStats> _storage;
     private readonly Entry<GetCoverageStatsQuery, CoverageStats> _coverage;
-    private readonly Entry<GetSystemHealthQuery, SystemHealth> _health;
+    private readonly Entry<GetRomStatusCountsQuery, RomStatusCounts> _romCounts;
 
     public DashboardStatsCache(IServiceScopeFactory scopes, TimeProvider clock, IHostApplicationLifetime lifetime)
     {
         _storage = new(scopes, clock, lifetime.ApplicationStopping);
         _coverage = new(scopes, clock, lifetime.ApplicationStopping);
-        _health = new(scopes, clock, lifetime.ApplicationStopping);
+        _romCounts = new(scopes, clock, lifetime.ApplicationStopping);
     }
 
     public Task<ErrorOr<StorageStats>> GetStorageAsync(CancellationToken ct) => _storage.GetAsync(ct);
     public Task<ErrorOr<CoverageStats>> GetCoverageAsync(CancellationToken ct) => _coverage.GetAsync(ct);
-    public Task<ErrorOr<SystemHealth>> GetHealthAsync(CancellationToken ct) => _health.GetAsync(ct);
+
+    public async Task<ErrorOr<SystemHealth>> GetHealthAsync(
+        IQueryHandler<GetSystemHealthQuery, SystemHealth> handler, CancellationToken ct)
+    {
+        // Only the ROM totals are global. Resolve job visibility in the caller's scope.
+        var counts = await _romCounts.GetAsync(ct);
+        if (counts.IsError)
+            return counts.Errors;
+        return await handler.HandleAsync(new GetSystemHealthQuery(counts.Value), ct);
+    }
+
     public void InvalidateStorage() => _storage.Invalidate();
     public void InvalidateCoverage() => _coverage.Invalidate();
-    public void InvalidateHealth() => _health.Invalidate();
+    public void InvalidateHealth() => _romCounts.Invalidate();
 
     private sealed class Entry<TQuery, TResult>(IServiceScopeFactory scopes, TimeProvider clock, CancellationToken stopping)
         where TQuery : IQuery<TResult>, new()
