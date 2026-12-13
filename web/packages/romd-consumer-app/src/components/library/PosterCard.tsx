@@ -16,6 +16,7 @@ type PosterTitle = ConsumerTitleCard | ConsumerCollectionTitle | RecentlyPlayedT
 interface PosterCardProps {
   title: PosterTitle;
   position?: string;
+  collectionId?: string;
   /** Rails reveal the name on hover or focus; grids always show it below the cover. */
   caption: 'reveal' | 'below';
   /** Shown below the name in grids; leave it out where every title shares a system. */
@@ -27,6 +28,7 @@ interface PosterCardProps {
 export function PosterCard({
   title,
   position,
+  collectionId,
   caption,
   showSystem = true,
   matchedName,
@@ -59,6 +61,7 @@ export function PosterCard({
         component={TitleLink}
         to={`/titles/${title.id}`}
         cardLinkRole="cover"
+        collectionId={collectionId}
         aria-label={title.name}
         data-controller-default
         data-controller-label={title.name}

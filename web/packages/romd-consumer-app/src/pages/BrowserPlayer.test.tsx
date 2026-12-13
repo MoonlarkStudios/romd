@@ -1938,6 +1938,8 @@ describe('BrowserPlayer', () => {
       });
       fireEvent.click(checkpoint);
       expect(await screen.findByRole('alert')).toHaveTextContent('Your game is still open');
+      expect(checkpoint).toHaveAccessibleName('Retry save & quit');
+      expect(checkpoint).toHaveFocus();
       expect(bridgeHarness.shutdown).not.toHaveBeenCalled();
       expect(bridgeHarness.requestSaves).toHaveBeenCalledWith({
         action: 'save-state',

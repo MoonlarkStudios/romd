@@ -1,7 +1,13 @@
 import { getConsumerServerIdentity } from '@romd/consumer-api-client';
 import { controlAccount } from '../controls/profiles';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
-import { findResume, rememberSave, requestedResume, resumeIntent } from './browserResume';
+import {
+  findResume,
+  previewSave,
+  rememberSave,
+  requestedResume,
+  resumeIntent,
+} from './browserResume';
 import { createBrowserSaveId } from './browserSaveIdentity';
 
 vi.mock('@romd/consumer-api-client', async (original) => ({
@@ -65,8 +71,9 @@ describe('title resume', () => {
     expect(getConsumerServerIdentity).not.toHaveBeenCalled();
     const account = await controlAccount('server', 'user');
     rememberSave(account, title.releases[0], hash, 50);
-    expect(await check('other', null)).toBeNull();
     expect(await check('user', 'two')).toBeNull();
+    expect(getConsumerServerIdentity).not.toHaveBeenCalled();
+    expect(await check('other', null)).toBeNull();
     rememberSave(
       account,
       {
@@ -79,6 +86,19 @@ describe('title resume', () => {
     expect(await check('user', 'one')).toBeNull();
     expect(document.querySelector('iframe')).toBeNull();
   });
+  it('treats a stalled player as unavailable and removes the preview frame', async () => {
+    vi.useFakeTimers();
+    try {
+      const preview = previewSave(capability, 'snes9x', hash, new AbortController().signal);
+      expect(document.querySelector('iframe')).toBeTruthy();
+      vi.advanceTimersByTime(4000);
+      await expect(preview).rejects.toThrow('Unable to check');
+      expect(document.querySelector('iframe')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('previews the latest played version in an isolated frame and never persists a thumbnail', async () => {
     const account = await controlAccount('server', 'user');
     rememberSave(account, title.releases[0], 'b'.repeat(64), 10);

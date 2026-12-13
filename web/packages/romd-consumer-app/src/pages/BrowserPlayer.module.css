@@ -164,6 +164,10 @@
 .leaving { position: absolute; inset: 0; display: grid; place-items: center; background: var(--romd-panel-strong); }
 .leaveDialog, .leaveDialog .leaveHeader { background: var(--romd-surface-deep); }
 .leaveDialog { border: 1px solid var(--romd-border); border-radius: var(--mantine-radius-lg); padding: var(--mantine-spacing-xs); }
+@media (max-width: 36em) {
+  .leaveActions { flex-direction: column; align-items: stretch; gap: var(--mantine-spacing-xs); }
+  .leaveActions button { width: 100%; min-height: 44px; }
+}
 .leaveActions button:focus { outline: 2px solid var(--romd-accent); outline-offset: 3px; }
 
 /* Native runtime fallback, only while the portal doesn't own the controls. */

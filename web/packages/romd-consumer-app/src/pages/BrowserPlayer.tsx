@@ -254,6 +254,12 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const [canCheckpoint, setCanCheckpoint] = useState(false);
   const [savingExit, setSavingExit] = useState(false);
   const [saveError, setSaveError] = useState(false);
+  const checkpointButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (saveError) checkpointButton.current?.focus();
+  }, [
+    saveError,
+  ]);
   const [showLeaveDialog, setShowLeaveDialog] = useState(false);
   const leaveActionsRef = useRef<HTMLDivElement | null>(null);
   const [isLeaving, setIsLeaving] = useState(false);
@@ -1289,11 +1295,12 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
             </Button>
             {offerCheckpoint && (
               <Button
+                ref={checkpointButton}
                 loading={savingExit}
                 disabled={isLeaving}
                 onClick={() => void confirmLeave(true)}
               >
-                Save &amp; quit
+                {saveError ? 'Retry save & quit' : 'Save & quit'}
               </Button>
             )}
             <Button

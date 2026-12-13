@@ -797,6 +797,29 @@ describe('PlayerBridge', () => {
     };
   }
 
+  it('reports unavailable storage separately from an empty resume preview', async () => {
+    const { bridge, port } = initializedBridge();
+    vi.stubGlobal('indexedDB', undefined);
+    try {
+      port.receive({
+        type: 'resume-preview',
+        saveId,
+        core: 'fceumm',
+      });
+      await vi.waitFor(() =>
+        expect(lastMessage(port)).toMatchObject({
+          type: 'event',
+          event: 'error',
+          code: 'save-storage-failed',
+        }),
+      );
+      expect(createObjectURL).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      bridge.dispose();
+    }
+  });
+
   it.each([
     true,
     false,

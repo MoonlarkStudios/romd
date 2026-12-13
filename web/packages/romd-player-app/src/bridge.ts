@@ -251,19 +251,7 @@ export class PlayerBridge {
         return;
       // Use a dedicated one-shot frame. No game can be loaded on this port.
       this.acceptedLoad = true;
-      void previewResume(
-        this.dependencies.window.indexedDB,
-        message.saveId,
-        message.core,
-        this.config.emulatorJs.version,
-      )
-        .catch(() => null)
-        .then((point) =>
-          this.post({
-            type: 'resume-preview',
-            point,
-          }),
-        );
+      void this.sendResumePreview(message.saveId, message.core);
       return;
     }
     if (message.type === 'enable-transport') {
@@ -440,6 +428,23 @@ export class PlayerBridge {
     }
     this.load(message);
   };
+
+  private async sendResumePreview(saveId: string, core: string): Promise<void> {
+    try {
+      const point = await previewResume(
+        this.dependencies.window.indexedDB,
+        saveId,
+        core,
+        this.config.emulatorJs.version,
+      );
+      this.post({
+        type: 'resume-preview',
+        point,
+      });
+    } catch {
+      this.sendError('save-storage-failed', 'Unable to read browser saves.');
+    }
+  }
 
   private load(message: PlayerLoadMessage): void {
     try {

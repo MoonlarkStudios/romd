@@ -11,11 +11,12 @@ import {
 
 interface TitleLinkProps extends LinkProps {
   cardLinkRole?: TitleCardLinkRole;
+  collectionId?: string;
 }
 
 /** Canonical title/play URLs with per-entry return context. Modified clicks remain normal links. */
 export const TitleLink = forwardRef<HTMLAnchorElement, TitleLinkProps>(function TitleLink(
-  { onClick, state, cardLinkRole = 'title', ...props },
+  { onClick, state, cardLinkRole = 'title', collectionId, ...props },
   ref,
 ) {
   const location = useLocation();
@@ -25,6 +26,7 @@ export const TitleLink = forwardRef<HTMLAnchorElement, TitleLinkProps>(function 
   const titlePreview = useContext(TitlePreviewContext);
   const titleCard = card && props.to === `/titles/${card.id}` ? card : null;
   const origin = titleOrigin(location, name);
+  if (collectionId && location.pathname === '/') origin.collectionId = collectionId;
   const navigationState = {
     ...state,
     titleReturn: origin,

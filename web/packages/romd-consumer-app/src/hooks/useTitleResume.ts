@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../contexts/AuthContext';
-import { findResume } from '../services/browserResume';
+import { findResume, ResumePreviewError } from '../services/browserResume';
 import type { PlayerCapabilityResult } from '../services/playerBridge';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
 
@@ -30,10 +30,19 @@ export function useTitleResume(
     ],
     enabled: !!(userId && title && capability),
     retry: false,
+    networkMode: 'always',
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     gcTime: 0,
     staleTime: 0,
     queryFn: ({ signal }) =>
       userId && title && capability ? findResume(title, release, userId, capability, signal) : null,
   });
-  return result.isError ? null : (result.data ?? null);
+  return {
+    resume: result.data ?? null,
+    failedReleaseId:
+      result.error instanceof ResumePreviewError ? result.error.releaseId : undefined,
+    checking: result.isFetching,
+    retry: result.isError ? () => void result.refetch() : undefined,
+  };
 }

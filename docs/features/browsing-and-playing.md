@@ -16,8 +16,10 @@ between the grid and list. If no games match, an action such as **Search all
 systems** removes one filter and keeps your search. Open a title to see its
 description, artwork and releases. Open a screenshot to fill the window and
 step through images with Left and Right on the keyboard or controller. The
-game page also shows other games from the collection you opened, in the
-curator's order. Elsewhere, look for related games by genre or system.
+game page also shows nearby games in the curator's order when you open a
+collection or choose a game from its featured shelf on **Home**. Back takes
+you to the page where you started. Elsewhere, look for related games by genre
+or system.
 
 A **title** is the game; a **release** is a particular version, such as a region
 or revision. Use the **Releases** tab when you want a specific version. A
@@ -47,13 +49,14 @@ the list. It reappears when your library gives you access again.
 In a supported browser game, open the pause menu and choose **Quit game**,
 then **Save & quit**. This replaces a dedicated resume point. The quick slot
 and four numbered slots stay separate. If saving fails, the game stays open.
-Use **Keep playing** to go back or leave without making a new snapshot.
+Use **Retry save & quit** to try again or **Keep playing** to go back.
 
 Open the game page again in this browser. **Resume** shows the latest
 compatible snapshot, including a quick or numbered save if it is newer.
 Choose **Resume game** in the player to restore it. **Start normally** boots
-the same version using its usual in-game save. Choose a different version to
-check its saves instead. The pause menu's **Saves** panel also lets you load,
+the same version using its usual in-game save. If the browser cannot check
+for a snapshot, choose **Check again** to retry before starting. Choose a
+different version to check its saves instead. The pause menu's **Saves** panel also lets you load,
 download and delete the resume point.
 
 The game page learns about existing snapshots after you run that version

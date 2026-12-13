@@ -20,6 +20,18 @@ export interface TitleResume {
   point: ResumePreview;
 }
 
+// Once the account and file match, keep the same version selected even if
+// the player cannot read its snapshot. A normal start must use that version.
+export class ResumePreviewError extends Error {
+  readonly releaseId: string;
+  constructor(releaseId: string, cause: unknown) {
+    super('Unable to check the browser save.', {
+      cause,
+    });
+    this.releaseId = releaseId;
+  }
+}
+
 export function resumeIntent(resume: TitleResume) {
   const { slot, savedAt } = resume.point;
   return {
@@ -103,10 +115,13 @@ function readLocator(account: string, release: ConsumerRelease) {
   }
 }
 
-function hasSavedGames() {
+function hasSavedGames(releases: ConsumerRelease[]) {
+  const ids = new Set(releases.map((release) => release.id));
   try {
-    for (let i = 0; i < localStorage.length; i++)
-      if (localStorage.key(i)?.startsWith(prefix)) return true;
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(prefix) && ids.has(key.slice(key.lastIndexOf('.') + 1))) return true;
+    }
   } catch {
     // Storage can be unavailable in a private window.
   }
@@ -121,24 +136,30 @@ export async function findResume(
   signal: AbortSignal,
 ): Promise<TitleResume | null> {
   const core = browserPlaybackCore(title.system.key, capability.cores);
-  if (!core || !hasSavedGames()) return null;
+  if (!core) return null;
+  const candidates = title.releases.filter(
+    (release) =>
+      (!requested || release.id === requested) &&
+      getBrowserPlaybackPreflight(title, release, capability.cores).status === 'playable',
+  );
+  if (!candidates.length || !hasSavedGames(candidates)) return null;
   const { data } = await getConsumerServerIdentity({
-    signal,
+    signal: AbortSignal.any([
+      signal,
+      AbortSignal.timeout(4000),
+    ]),
   });
-  if (!data?.instanceId || signal.aborted) return null;
+  if (!data?.instanceId) throw new Error('Unable to check the save account.');
   const account = await controlAccount(data.instanceId, userId);
-  const latest = title.releases
-    .filter(
-      (release) =>
-        (!requested || release.id === requested) &&
-        getBrowserPlaybackPreflight(title, release, capability.cores).status === 'playable',
-    )
+  const latest = candidates
     .map((release) => readLocator(account, release))
     .filter((locator) => locator !== undefined)
     .sort((a, b) => b.savedAt - a.savedAt)[0];
   if (!latest) return null;
   const saveId = await createBrowserSaveId(data.instanceId, userId, latest.sha256);
-  const point = await previewSave(capability, core, saveId, signal);
+  const point = await previewSave(capability, core, saveId, signal).catch((error: unknown) => {
+    throw new ResumePreviewError(latest.releaseId, error);
+  });
   return point
     ? {
         releaseId: latest.releaseId,
@@ -156,22 +177,26 @@ export function previewSave(
   signal: AbortSignal,
 ): Promise<ResumePreview | null> {
   const origin = capability.playerOrigin;
-  if (signal.aborted || new URL(origin).origin === location.origin) return Promise.resolve(null);
-  return new Promise((resolve) => {
+  const unavailable = new Error('Unable to check the browser save.');
+  if (signal.aborted || new URL(origin).origin === location.origin)
+    return Promise.reject(unavailable);
+  return new Promise((resolve, reject) => {
     const frame = document.createElement('iframe');
     frame.hidden = true;
     frame.title = 'Checking local save';
     frame.referrerPolicy = 'no-referrer';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     const { port1, port2 } = new MessageChannel();
-    const cancel = () => finish(null);
+    const cancel = () => finish(undefined);
     const timeout = setTimeout(cancel, 4000);
-    function finish(point: ResumePreview | null) {
+    function finish(point: ResumePreview | null | undefined) {
       clearTimeout(timeout);
       signal.removeEventListener('abort', cancel);
       port1.close();
       frame.remove();
-      resolve(point);
+      // Only an explicit empty preview confirms that there is no compatible save.
+      if (point === undefined) reject(unavailable);
+      else resolve(point);
     }
     let sent = false;
     port1.onmessage = (event) => {

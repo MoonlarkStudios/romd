@@ -8,7 +8,7 @@ interface ReleaseVersionMenuProps {
   releases: ConsumerRelease[];
   selectedRelease: ConsumerRelease;
   defaultReleaseId: string | null;
-  captionId: string;
+  captionId?: string;
   onSelectRelease: (id: string) => void;
 }
 
@@ -29,6 +29,7 @@ export function ReleaseVersionMenu({
           size="md"
           color="mint"
           aria-label="Choose version"
+          title="Choose version"
           aria-describedby={captionId}
           className={classes.trigger}
         >

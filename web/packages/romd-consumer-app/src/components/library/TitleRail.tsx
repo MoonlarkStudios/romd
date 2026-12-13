@@ -57,6 +57,7 @@ interface TitleRailProps {
   subtitle?: string | null;
   action?: ReactNode;
   seeAllTo?: string;
+  collectionId?: string;
   seeAllLabel?: string;
   titles: RailTitle[];
 }
@@ -66,6 +67,7 @@ export function TitleRail({
   subtitle,
   action,
   seeAllTo,
+  collectionId,
   seeAllLabel,
   titles,
 }: TitleRailProps) {
@@ -231,6 +233,7 @@ export function TitleRail({
             >
               <PosterCard
                 title={railTitle}
+                collectionId={collectionId}
                 position={`${index + 1} / ${titleCount}`}
                 caption="reveal"
               />

@@ -1,4 +1,4 @@
-import { ActionIcon, Group, Modal, Stack, Text, Title } from '@mantine/core';
+import { ActionIcon, Button, Group, Modal, Stack, Text, Title } from '@mantine/core';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { useId, useState } from 'react';
 import type { GalleryImage } from '../../utils/titleGallery';
@@ -41,14 +41,36 @@ export function TitleMediaGallery({
             key={group}
             aria-labelledby={headingId}
           >
-            <Title
-              order={2}
-              id={headingId}
-              className="romd-section-heading"
+            <Group
+              justify="space-between"
               mb="md"
+              gap="xs"
             >
-              {group}
-            </Title>
+              <Title
+                order={2}
+                id={headingId}
+                className="romd-section-heading"
+              >
+                {group}
+              </Title>
+              {preview && items.length > 5 && (
+                <Button
+                  variant="subtle"
+                  color="mint"
+                  size="md"
+                  aria-label={`View all ${items.length} ${group.toLowerCase()}`}
+                  onClick={() => setSelectedUrl(items[0].url)}
+                  rightSection={
+                    <IconChevronRight
+                      size={16}
+                      aria-hidden
+                    />
+                  }
+                >
+                  View all {items.length}
+                </Button>
+              )}
+            </Group>
             <div
               className={
                 preview ? classes.strip : screenshots ? classes.screenshots : classes.artwork
@@ -68,14 +90,6 @@ export function TitleMediaGallery({
                     loading="lazy"
                   />
                   {!screenshots && <span>{image.label}</span>}
-                  {preview && position === 4 && items.length > 5 && (
-                    <span
-                      aria-hidden
-                      className={classes.remaining}
-                    >
-                      +{items.length - 5}
-                    </span>
-                  )}
                 </button>
               ))}
             </div>

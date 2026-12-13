@@ -6,7 +6,17 @@ import {
 } from '@romd/consumer-ui';
 import { consumerServerOrigin } from '../api/server';
 import '@romd/consumer-ui/styles.css';
-import { Accordion, Badge, Button, Group, Skeleton, Stack, Tabs, Text } from '@mantine/core';
+import {
+  Accordion,
+  Badge,
+  Button,
+  Group,
+  Skeleton,
+  Stack,
+  Tabs,
+  Text,
+  Tooltip,
+} from '@mantine/core';
 import { useReducedMotion } from '@mantine/hooks';
 import type {
   ConsumerRelease,
@@ -19,10 +29,17 @@ import {
   IconCheck,
   IconDownload,
   IconPlayerPlayFilled,
-  IconPlayerSkipBack,
+  IconRefresh,
 } from '@tabler/icons-react';
 import { type ReactNode, useContext, useEffect, useId, useState } from 'react';
-import { Link, useLocation, useOutletContext, useParams, useSearchParams } from 'react-router';
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useOutletContext,
+  useParams,
+  useSearchParams,
+} from 'react-router';
 import { ArtworkFallback } from '../components/library/ArtworkFallback';
 import { ArtworkImage } from '../components/library/ArtworkImage';
 import { DiscSetDownloads } from '../components/library/DiscSetDownloads';
@@ -88,7 +105,14 @@ export function TitleDetail() {
   const [expandedRelease, setExpandedRelease] = useState<string | null>(null);
   const [downloadRelease, setDownloadRelease] = useState<string | null>(null);
   const title = titleQuery.data;
-  const resume = useTitleResume(title, params.get('release'), capability.data);
+  const navigate = useNavigate();
+  const requestedRelease = title?.releases.find((item) => item.id === params.get('release'));
+  const {
+    resume,
+    checking: checkingSave,
+    failedReleaseId,
+    retry,
+  } = useTitleResume(title, requestedRelease?.id ?? null, capability.data);
   const playLater = usePlayLaterMembership(
     title
       ? [
@@ -175,8 +199,8 @@ export function TitleDetail() {
       },
     );
   const selectedRelease =
-    title.releases.find((release) => release.id === params.get('release')) ??
-    title.releases.find((release) => release.id === resume?.releaseId) ??
+    requestedRelease ??
+    title.releases.find((release) => release.id === (resume?.releaseId ?? failedReleaseId)) ??
     title.releases.find((release) => release.id === title.defaultReleaseId) ??
     title.releases[0] ??
     null;
@@ -208,7 +232,16 @@ export function TitleDetail() {
                 ? resume
                 : null
             }
-            checking={capability.isLoading}
+            onResume={(path, save) =>
+              void navigate(path, {
+                state: {
+                  ...resumeIntent(save),
+                  titleReturn: returnTo,
+                },
+              })
+            }
+            retry={retry}
+            checking={checkingSave ? 'save' : capability.isLoading ? 'player' : undefined}
             playLaterAction={
               <PlayLaterButton
                 title={title}
@@ -640,6 +673,7 @@ function SavedFrame({ image }: { image: Blob }) {
   ) : null;
 }
 
+const startNormallyHelp = 'Skip the snapshot. Your in-game saves are still available.';
 const saveTime = new Intl.DateTimeFormat(undefined, {
   month: 'short',
   day: 'numeric',
@@ -654,7 +688,9 @@ interface HeroActionsProps {
   defaultReleaseId: string | null;
   selectedRelease: ConsumerRelease | null;
   playback: ReturnType<typeof getBrowserPlaybackPreflight> | null;
-  checking: boolean;
+  onResume: (path: string, save: TitleResume) => void;
+  retry?: () => void;
+  checking?: 'save' | 'player';
   playLaterAction: ReactNode;
   onSelectRelease: (releaseId: string) => void;
   onDownload: () => void;
@@ -668,6 +704,8 @@ function HeroActions({
   selectedRelease,
   playback,
   checking,
+  onResume,
+  retry,
   playLaterAction,
   onSelectRelease,
   onDownload,
@@ -689,13 +727,23 @@ function HeroActions({
 
   const playable = playback?.status === 'playable';
   const hasVersions = releases.length > 1;
-  const action = checking
-    ? 'Checking play availability'
+  const launchLabel = retry
+    ? 'Check again'
     : resume
       ? 'Resume'
       : playable
         ? 'Play Now'
         : 'Download';
+  const action =
+    checking === 'save'
+      ? 'Checking browser save'
+      : checking === 'player'
+        ? 'Checking play availability'
+        : launchLabel;
+  const slot = resume?.point.slot;
+  const source =
+    slot === 'quick' ? 'Quick save' : slot && slot !== 'resume' ? `Slot ${slot}` : null;
+  const hasCaption = !checking && (hasVersions || resume || retry);
   const playPath = `/titles/${title.id}/releases/${selectedRelease.id}/play`;
   const primaryProps = {
     size: 'md',
@@ -706,17 +754,29 @@ function HeroActions({
     'data-controller-label': title.name,
     'data-controller-system': title.system.compactLabel,
     'data-controller-select': action,
-    'aria-describedby': hasVersions || resume ? captionId : undefined,
+    'aria-describedby': hasCaption ? captionId : undefined,
   };
   const label = (
     <span className={classes.actionLabel}>
-      <span>{action}</span>
-      {(hasVersions || resume) && (
+      <span className={classes.actionVerb}>
+        {resume && (
+          <IconPlayerPlayFilled
+            size={16}
+            aria-hidden
+          />
+        )}
+        {action}
+      </span>
+      {hasCaption && (
         <span
           id={captionId}
           className={classes.versionCaption}
         >
+          {retry && (
+            <span className={classes.checkFailure}>Couldn’t check the save in this browser.</span>
+          )}
           {hasVersions && releaseVersionCaption(selectedRelease, releases)}
+          {source && (hasVersions ? ` · ${source}` : source)}
           {resume && (
             <span className={classes.saveTime}>
               Saved{' '}
@@ -740,12 +800,30 @@ function HeroActions({
         className={classes.primaryGroup}
         data-split={hasVersions || undefined}
         data-resume={resume ? true : undefined}
+        data-save-action={resume || retry || checking === 'save' ? true : undefined}
+        data-controller-loading={checking ? true : undefined}
       >
         {checking ? (
           <Button
             {...primaryProps}
-            loading
+            aria-busy
             disabled
+          >
+            {label}
+          </Button>
+        ) : retry ? (
+          <Button
+            {...primaryProps}
+            leftSection={<IconRefresh size={18} />}
+            onClick={retry}
+          >
+            {label}
+          </Button>
+        ) : resume ? (
+          <Button
+            {...primaryProps}
+            onClick={() => onResume(playPath, resume)}
+            leftSection={resume.point.thumbnail && <SavedFrame image={resume.point.thumbnail} />}
           >
             {label}
           </Button>
@@ -754,14 +832,7 @@ function HeroActions({
             {...primaryProps}
             component={TitleLink}
             to={playPath}
-            state={resume ? resumeIntent(resume) : undefined}
-            leftSection={
-              resume?.point.thumbnail ? (
-                <SavedFrame image={resume.point.thumbnail} />
-              ) : (
-                <IconPlayerPlayFilled size={18} />
-              )
-            }
+            leftSection={<IconPlayerPlayFilled size={18} />}
           >
             {label}
           </Button>
@@ -781,27 +852,40 @@ function HeroActions({
             releases={releases}
             selectedRelease={selectedRelease}
             defaultReleaseId={defaultReleaseId}
-            captionId={captionId}
+            captionId={hasCaption ? captionId : undefined}
             onSelectRelease={onSelectRelease}
           />
         )}
       </Button.Group>
       <Group
         gap="xs"
-        className={resume ? classes.resumeActions : undefined}
+        className={resume || (retry && playable) ? classes.resumeActions : undefined}
       >
-        {resume && (
-          <Button
-            component={TitleLink}
-            to={playPath}
-            variant="default"
-            size="md"
-            leftSection={<IconPlayerSkipBack size={18} />}
+        {(resume || retry) && playable && !checking && (
+          <Tooltip
+            label={startNormallyHelp}
+            events={{
+              hover: true,
+              focus: true,
+              touch: true,
+            }}
+            position="bottom"
+            multiline
+            w={240}
+            withArrow
           >
-            Start normally
-          </Button>
+            <Button
+              component={TitleLink}
+              to={playPath}
+              variant="default"
+              size="md"
+              aria-description={startNormallyHelp}
+            >
+              Start normally
+            </Button>
+          </Tooltip>
         )}
-        {playable && (
+        {(playable || retry) && (
           <Button
             size="md"
             component="a"

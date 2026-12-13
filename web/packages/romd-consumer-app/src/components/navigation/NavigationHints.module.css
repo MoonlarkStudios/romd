@@ -132,6 +132,11 @@
   .actions .search { display: none; }
   .actions svg:has(circle) { height: 1.4em; width: 1.4em; }
 }
+/* Short landscape screens have room for a single line of controller hints. */
+@media (min-width: 36em) and (max-height: 31em) {
+  :global(html[data-navigation-input]) { --romd-hint-height: calc(3rem + env(safe-area-inset-bottom, 0px)); }
+  .bar { flex-direction: row; justify-content: space-between; gap: var(--mantine-spacing-md); }
+}
 @media (max-width: 21em) {
   .actions > span:nth-last-child(n+3) { display: none; }
 }
