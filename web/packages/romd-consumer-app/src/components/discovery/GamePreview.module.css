@@ -1,0 +1,204 @@
+.stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  height: var(--preview-height, clamp(12rem, 28svh, 19rem));
+  background:
+    radial-gradient(ellipse at 78% 45%, var(--romd-accent-glow), transparent 58%),
+    var(--romd-portal-bg);
+}
+.scene,
+.landscape,
+.landscape::after {
+  position: absolute;
+  inset: 0;
+}
+.scene {
+  display: flex;
+  align-items: center;
+  isolation: isolate;
+}
+.landscape {
+  z-index: -1;
+  left: 18%;
+}
+.landscape::after {
+  content: "";
+  background:
+    linear-gradient(
+      90deg,
+      var(--romd-portal-bg),
+      color-mix(in srgb, var(--romd-portal-bg) 75%, transparent) 23%,
+      transparent 70%
+    ),
+    linear-gradient(0deg, var(--romd-portal-bg), transparent 42%);
+}
+.landscape img {
+  object-fit: cover;
+}
+.info {
+  width: 60%;
+  display: grid;
+  gap: var(--mantine-spacing-sm);
+  padding-inline-start: var(--romd-content-gutter);
+}
+.name {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  min-width: 0;
+}
+.name span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.name img {
+  object-fit: contain;
+  object-position: left center;
+}
+.name:has(img),
+.name:has([data-artwork-missing]) {
+  height: clamp(4rem, 11svh, 7.5rem);
+  width: min(100%, 25rem);
+}
+.facts {
+  text-shadow: 0 1px 4px var(--romd-bg);
+  white-space: pre-wrap;
+  text-wrap: balance;
+}
+.cover {
+  position: absolute;
+  inset: 8% 8% 10% 60%;
+  filter: drop-shadow(0 10px 14px var(--romd-surface-deepest));
+}
+.stage[data-variant="series"] {
+  height: clamp(11rem, min(22vw, 28svh), 21rem);
+}
+.stage[data-variant="pick"] {
+  height: clamp(14rem, 42svh, 25rem);
+}
+.stage[data-variant="pick"] .cover {
+  inset: 12% 5% 12% 58%;
+}
+.stage[data-variant="pick"] .landscape {
+  opacity: 0.5;
+}
+.stage[data-variant="pick"] .info {
+  width: 56%;
+  padding: var(--mantine-spacing-lg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scene {
+    animation: reveal var(--romd-duration-chrome) var(--romd-ease-standard);
+  }
+}
+@keyframes reveal {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (max-width: 48em) {
+  .stage {
+    height: 11rem;
+  }
+  .info {
+    width: 75%;
+    gap: var(--mantine-spacing-xs);
+  }
+  .scene[data-cover] .info {
+    width: 60%;
+  }
+  .cover {
+    right: 3%;
+  }
+  .stage[data-variant="pick"] {
+    height: clamp(13rem, 43svh, 19rem);
+  }
+  .stage[data-variant="series"] {
+    height: 12rem;
+  }
+  .facts {
+    font-size: var(--mantine-font-size-sm);
+  }
+  .stage[data-variant="pick"] .name span {
+    -webkit-line-clamp: 4;
+  }
+  .name span {
+    font-size: var(--mantine-h3-font-size);
+  }
+}
+@media (max-height: 30em) {
+  .stage[data-variant="pick"] {
+    height: auto;
+    min-height: 10rem;
+  }
+  .stage[data-variant="pick"] .scene {
+    position: relative;
+    min-height: 10rem;
+  }
+  .stage[data-variant="pick"] .name span {
+    -webkit-line-clamp: 2;
+  }
+  .stage[data-variant="pick"] .info {
+    gap: var(--mantine-spacing-xs);
+    padding-block: var(--mantine-spacing-xs);
+  }
+}
+
+.stage[data-variant="series"] .landscape {
+  left: 0;
+  opacity: 0.48;
+  filter: blur(4px);
+}
+.stage[data-variant="series"] .landscape::after {
+  background:
+    linear-gradient(90deg, var(--romd-portal-surface), transparent),
+    linear-gradient(0deg, var(--romd-portal-surface), transparent 60%);
+}
+.stage[data-variant="series"] .scene[data-cover] .info {
+  width: 54%;
+  padding: 0 0 0 var(--mantine-spacing-lg);
+}
+.stage[data-variant="series"] .cover {
+  inset: 9% 5% 8% 57%;
+}
+
+.stage[data-variant="series"] .name:has(img) {
+  height: clamp(4rem, 7vw, 6rem);
+}
+.stage[data-variant="series"] .name span {
+  font-size: var(--mantine-h4-font-size);
+  -webkit-line-clamp: 3;
+}
+.stage[data-variant="series"] .facts {
+  color: inherit;
+  font-size: var(--mantine-font-size-sm);
+}
+.stage[data-variant="pick"] .info > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.stage[data-variant="series"] .name:has([data-artwork-missing]) {
+  height: auto;
+}
+@media (max-width: 48em) {
+  .stage[data-variant="browse"] .name:has(img) {
+    height: 4.5rem;
+  }
+  .stage[data-variant="pick"] .scene {
+    position: relative;
+    min-height: inherit;
+  }
+  .stage[data-variant="pick"] {
+    height: auto;
+    min-height: clamp(11rem, 36svh, 18rem);
+  }
+}

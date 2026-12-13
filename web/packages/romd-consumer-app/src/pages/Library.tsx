@@ -23,6 +23,13 @@ import {
 } from '@tabler/icons-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
+import classes from '../components/discovery/Browse.module.css';
+import { DiscoveryStrip, systemLabel } from '../components/discovery/DiscoveryStrip';
+import { GamePreview } from '../components/discovery/GamePreview';
+import { CollectionMatches, Recents } from '../components/discovery/SearchResults';
+import { SurpriseMe } from '../components/discovery/SurpriseMe';
+import { useCoverPreview } from '../components/discovery/useCoverPreview';
+import { useRecentSearches } from '../components/discovery/useRecentSearches';
 import { PlayLaterButton } from '../components/library/PlayLaterButton';
 import { PosterCard } from '../components/library/PosterCard';
 import { PosterGridSkeleton } from '../components/library/PosterGridSkeleton';
@@ -34,6 +41,7 @@ import {
   type ConsumerCatalogSearchParams,
   useCatalogSearch,
   useCurrentLibrary,
+  usePlatforms,
 } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useRefreshLibrary } from '../hooks/useLibraryRefresh';
@@ -74,6 +82,9 @@ export function Library() {
   const urlQuery = urlSearchParams.get('q') ?? '';
   const searchTerm = urlQuery.trim();
   const [query, setQuery] = useState(urlQuery);
+  const history = useRecentSearches();
+  const [showHistory, setShowHistory] = useState(false);
+  const { previewId, events } = useCoverPreview(location.search);
   const searchInput = useRef<HTMLInputElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersId = useId();
@@ -99,6 +110,26 @@ export function Library() {
   const library = libraryQuery.data;
   const platforms = library?.platforms ?? [];
   const genres = library?.genres ?? [];
+  const systems = usePlatforms('name', {
+    limit: 100,
+    enabled: platforms.length > 0,
+  });
+  const consoles = new Map(
+    systems.data?.pages.flatMap((page) =>
+      page.items.map(
+        (system) =>
+          [
+            system.key,
+            system,
+          ] as const,
+      ),
+    ),
+  );
+  const systemOptions = platforms.map((facet) => ({
+    value: facet.id,
+    label: systemLabel(facet, consoles.get(facet.id)),
+    name: facet.name,
+  }));
 
   const catalogSearchParams: ConsumerCatalogSearchParams = {
     query: searchTerm || undefined,
@@ -202,6 +233,37 @@ export function Library() {
     );
   }
 
+  const preview = titles.find((title) => title.id === previewId) ?? titles[0];
+  const cinematic = viewMode === 'grid' && !searchTerm && !!preview && !catalogQuery.isError;
+  const scopedName =
+    [
+      searchTerm,
+      ...activeFilters.map((f) => f.label),
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'All games';
+  const surprise = (
+    <SurpriseMe
+      source={{
+        filters: catalogSearchParams,
+      }}
+      games={titles}
+      cursor={catalogQuery.data?.pages.at(-1)?.nextCursor}
+      disabled={draftPending || refreshing || catalogQuery.isError}
+      label={scopedName}
+      size={compactToolbar ? 'md' : 'sm'}
+    />
+  );
+  function submitSearch(term: string) {
+    history.remember(term);
+    setShowHistory(false);
+    commitQuery.cancel();
+    setQuery(term);
+    setSearchParams(withSearchQuery(urlSearchParams, term), {
+      replace: true,
+    });
+  }
+
   const controlSize = compactToolbar ? 'md' : 'sm';
   const filterFields = (
     <>
@@ -219,10 +281,15 @@ export function Library() {
         openOnFocus={false}
         value={systemKey}
         onChange={(value) => updateFilter('systemKey', value)}
-        data={platforms.map((platform) => ({
-          value: platform.id,
-          label: platform.name,
-        }))}
+        data={systemOptions}
+        renderOption={({ option }) =>
+          platforms.find((facet) => facet.id === option.value)?.name ?? option.label
+        }
+        filter={({ search }) =>
+          systemOptions.filter((option) =>
+            `${option.name} ${option.label}`.toLowerCase().includes(search.trim().toLowerCase()),
+          )
+        }
       />
       <Select
         size={controlSize}
@@ -309,55 +376,111 @@ export function Library() {
   );
 
   return (
-    <Stack gap="var(--romd-page-gap)">
-      <Stack gap={compactToolbar ? 'sm' : 'var(--romd-page-gap)'}>
+    <Stack
+      gap="md"
+      className={classes.browse}
+      onClickCapture={(event) => {
+        if (event.target instanceof Element && event.target.closest('[data-title-card-link]'))
+          history.remember(searchTerm);
+      }}
+    >
+      {cinematic && (
+        <div
+          className={classes.preview}
+          aria-hidden
+        >
+          <GamePreview
+            game={preview}
+            eyebrow={<span className={`romd-eyebrow ${classes.eyebrow}`}>Browse games</span>}
+          />
+        </div>
+      )}
+      <Stack
+        className={classes.toolbar}
+        data-preview={cinematic || undefined}
+      >
+        {cinematic && library && (library.platforms.length > 0 || library.genres.length > 0) && (
+          <DiscoveryStrip
+            library={library}
+            consoles={consoles}
+            games={titles}
+            systemKey={systemKey}
+            genre={genre}
+            onFilter={updateFilter}
+          />
+        )}
         <Group
+          display={
+            cinematic && !compactToolbar && !showCount && selectionCount <= 1 ? 'none' : undefined
+          }
           align={compactToolbar ? 'center' : 'baseline'}
           justify={compactToolbar ? 'space-between' : 'flex-start'}
           gap="sm"
         >
-          <Title
-            order={1}
-            className="romd-page-heading romd-browse-heading"
-          >
-            Browse games
-          </Title>
-          {compactToolbar ? viewSwitch : resultSummary}
+          {!cinematic && (
+            <Title
+              order={1}
+              className="romd-page-heading romd-browse-heading"
+            >
+              Browse games
+            </Title>
+          )}
+          {compactToolbar ? (
+            <>
+              {cinematic && surprise}
+              {viewSwitch}
+            </>
+          ) : (
+            resultSummary
+          )}
         </Group>
 
+        {cinematic && <VisuallyHidden component="h1">Browse games</VisuallyHidden>}
         <Stack
           component="search"
           gap="sm"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setShowHistory(false);
+          }}
         >
           <Box
             className="romd-browse-toolbar"
             data-compact={compactToolbar || undefined}
           >
-            <TextInput
-              size={controlSize}
-              ref={searchInput}
+            <form
               className="romd-browse-search"
-              type="search"
-              enterKeyHint="search"
-              placeholder="Find games"
-              aria-label="Search"
-              leftSection={<IconSearch size={16} />}
-              rightSectionPointerEvents="all"
-              rightSection={
-                query && (
-                  <CloseButton
-                    size="sm"
-                    aria-label="Clear search"
-                    onClick={() => {
-                      changeQuery('');
-                      searchInput.current?.focus();
-                    }}
-                  />
-                )
-              }
-              value={query}
-              onChange={(event) => changeQuery(event.currentTarget.value)}
-            />
+              data-controller-search
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitSearch(query.trim());
+              }}
+            >
+              <TextInput
+                size={controlSize}
+                ref={searchInput}
+                type="search"
+                enterKeyHint="search"
+                placeholder="Find games and collections"
+                onFocus={() => setShowHistory(true)}
+                aria-label="Search"
+                leftSection={<IconSearch size={16} />}
+                rightSectionPointerEvents="all"
+                rightSection={
+                  query && (
+                    <CloseButton
+                      size="sm"
+                      aria-label="Clear search"
+                      onClick={() => {
+                        changeQuery('');
+                        searchInput.current?.focus();
+                      }}
+                    />
+                  )
+                }
+                value={query}
+                onChange={(event) => changeQuery(event.currentTarget.value)}
+              />
+            </form>
             {compactToolbar ? (
               <Button
                 size={controlSize}
@@ -385,8 +508,20 @@ export function Library() {
               data={searchTerm ? searchSortOptions : sortOptions}
               allowDeselect={false}
             />
-            {!compactToolbar && viewSwitch}
+            {!compactToolbar && (
+              <div className={classes.actions}>
+                {surprise}
+                {viewSwitch}
+              </div>
+            )}
           </Box>
+          {compactToolbar && !cinematic && titles.length > 0 && <Group>{surprise}</Group>}
+          {showHistory && !query.trim() && (
+            <Recents
+              history={history}
+              select={submitSearch}
+            />
+          )}
           {compactToolbar && (
             <Box
               id={filtersId}
@@ -427,6 +562,13 @@ export function Library() {
         </Stack>
       </Stack>
 
+      {searchTerm && !draftPending && !activeFilters.length && (
+        <CollectionMatches
+          showGamesHeading
+          term={searchTerm}
+          onSelect={() => history.remember(searchTerm)}
+        />
+      )}
       {catalogQuery.isError ? (
         <StatusState
           kind="error"
@@ -476,13 +618,16 @@ export function Library() {
       ) : viewMode === 'grid' ? (
         <SimpleGrid
           component="ul"
-          className="romd-plain-list romd-browse-results"
+          {...events}
+          className={`romd-plain-list romd-browse-results ${classes.grid}`}
           aria-busy={refreshing || undefined}
           cols={{
             base: 2,
             xs: 3,
-            md: 4,
-            xl: 6,
+            sm: 4,
+            md: 5,
+            lg: 6,
+            xl: 7,
           }}
           spacing="lg"
         >

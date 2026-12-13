@@ -13,11 +13,15 @@ vi.mock('../hooks/useBrowserPlaybackCapability', () => ({
 }));
 
 vi.mock('../hooks/useConsumerLibrary', () => ({
+  usePlatforms: vi.fn(() => ({})),
+  useCollections: vi.fn(() => ({
+    data: [],
+  })),
   useCurrentLibrary: vi.fn(),
   useCatalogSearch: vi.fn(),
 }));
 
-import { useCatalogSearch, useCurrentLibrary } from '../hooks/useConsumerLibrary';
+import { useCatalogSearch, useCollections, useCurrentLibrary } from '../hooks/useConsumerLibrary';
 
 function NavigationProbe() {
   const location = useLocation();
@@ -108,6 +112,76 @@ describe('Library', () => {
       isFetchingNextPage: false,
       fetchNextPage: vi.fn(),
     } as ReturnType<typeof useCatalogSearch>);
+  });
+
+  it('keeps matching collections reachable when no game matches the query', () => {
+    vi.mocked(useCollections).mockReturnValue({
+      data: [
+        {
+          id: 'one',
+          name: 'Couch classics',
+          description: 'Family night',
+          itemCount: 8,
+        },
+      ],
+    } as ReturnType<typeof useCollections>);
+    vi.mocked(useCatalogSearch).mockReturnValue({
+      data: {
+        pages: [
+          {
+            items: [],
+            hasNextPage: false,
+          },
+        ],
+        pageParams: [
+          undefined,
+        ],
+      },
+    } as unknown as ReturnType<typeof useCatalogSearch>);
+    render(<Library />, {
+      routerOptions: {
+        initialEntries: [
+          '/library?q=family',
+        ],
+      },
+    });
+    expect(
+      screen.getByRole('link', {
+        name: /Couch classics/,
+      }),
+    ).toHaveAttribute('href', '/collections/one');
+    expect(
+      screen.getByRole('button', {
+        name: 'Surprise me',
+      }),
+    ).toBeDisabled();
+    vi.mocked(useCollections).mockReturnValue({
+      data: [],
+    } as unknown as ReturnType<typeof useCollections>);
+  });
+
+  it('filters in place from the visual system and genre strip', () => {
+    render(<Library />);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /Nintendo Entertainment System 4 games/,
+      }),
+    );
+    expect(vi.mocked(useCatalogSearch).mock.lastCall?.[0].systemKey).toBe('platform-1');
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Genres',
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Platformer',
+      }),
+    );
+    expect(vi.mocked(useCatalogSearch).mock.lastCall?.[0]).toMatchObject({
+      systemKey: 'platform-1',
+      genre: 'Platformer',
+    });
   });
 
   it('uses rows and announces progress when the saved list layout loads', () => {

@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Link, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../../test/utils/render';
+import { SurpriseMe } from '../discovery/SurpriseMe';
 import { AppLayout } from '../layout/AppLayout';
 import { type PortalPadInput, usePortalGamepad } from '../player/useMenuGamepad';
 
@@ -491,6 +492,118 @@ describe('Portal navigation', () => {
     await waitFor(() => expect(within(screen.getByRole('main')).getByText('Two')).toHaveFocus());
   });
 
+  it('opens universal search over a collection filter with the pad and preserves the local draft', async () => {
+    render(
+      <Routes>
+        <Route element={<AppLayout />}>
+          <Route
+            path="/collections"
+            element={
+              <input
+                type="search"
+                aria-label="Filter collections"
+                defaultValue="old"
+              />
+            }
+          />
+        </Route>
+      </Routes>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/collections',
+          ],
+        },
+      },
+    );
+    press('search');
+    const keyboard = await screen.findByRole('dialog', {
+      name: 'Find a game or collection',
+    });
+    expect(within(keyboard).getByLabelText('Keyboard entry')).toHaveValue('');
+    expect(
+      screen.getByRole('dialog', {
+        name: 'Search games and collections',
+        hidden: true,
+      }),
+    ).toBeInTheDocument();
+    press('back');
+    await waitFor(() =>
+      expect(
+        screen.getByRole('searchbox', {
+          name: 'Search',
+        }),
+      ).toHaveFocus(),
+    );
+    press('back');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByLabelText('Filter collections')).toHaveValue('old');
+  });
+
+  it('allows a controller to reroll and return to the picker without opening a game', async () => {
+    const games = [
+      'first',
+      'next',
+      'last',
+    ].map((id) => ({
+      id,
+      name: id,
+      releaseCount: 1,
+      system: {
+        key: 'nes',
+        name: 'NES',
+        compactLabel: 'NES',
+      },
+    }));
+    render(
+      <Routes>
+        <Route element={<AppLayout />}>
+          <Route
+            path="/library"
+            element={
+              <SurpriseMe
+                source={{
+                  filters: {},
+                }}
+                games={games}
+                label="All games"
+              />
+            }
+          />
+        </Route>
+      </Routes>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/library',
+          ],
+        },
+      },
+    );
+    const trigger = screen.getByRole('button', {
+      name: 'Surprise me',
+    });
+    press('down');
+    expect(trigger).toHaveFocus();
+    press('select');
+    const link = await screen.findByRole('link', {
+      name: 'View game',
+    });
+    await waitFor(() => expect(link).toHaveFocus());
+    const first = link.getAttribute('href');
+    const another = screen.getByRole('button', {
+      name: 'Pick another',
+    });
+    another.dataset.cell = '1 0';
+    press('right');
+    expect(another).toHaveFocus();
+    press('select');
+    expect(link).not.toHaveAttribute('href', first);
+    expect(another).toHaveFocus();
+    press('back');
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
   it('opens a gamepad keyboard from Home, supports erase and submits once with Start', async () => {
     render(<Shell />);
     press('search');

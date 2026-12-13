@@ -1,0 +1,59 @@
+.browse {
+  --preview-height: clamp(10.5rem, 25svh, 19rem);
+}
+.preview {
+  margin: calc(-1 * var(--mantine-spacing-xl)) calc(-1 * var(--romd-content-gutter)) 0;
+}
+.eyebrow {
+  color: var(--romd-accent);
+  margin: 0;
+}
+.toolbar {
+  gap: var(--mantine-spacing-sm);
+}
+.toolbar[data-preview] {
+  margin-top: calc(-1 * var(--mantine-spacing-xs));
+}
+.actions {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+}
+@media (min-width: 56em) and (min-height: 42em) {
+  /* The same cover should stay put as the active input changes. Size the grid
+     from the available TV height and reserve the bottom shortcut bar. */
+  .browse .grid {
+    grid-template-columns: repeat(auto-fill, minmax(clamp(8rem, 19svh, 12.5rem), 1fr));
+  }
+  :global(html[data-navigation-input]) .browse:has(.preview) :global(.romd-poster-caption) {
+    display: none;
+  }
+  .preview {
+    position: sticky;
+    top: var(--app-shell-header-height);
+    z-index: 4;
+  }
+  .browse:has(.preview) :is(a, button, input) {
+    /* Directional navigation already reserves the header via scroll-padding. */
+    scroll-margin-top: var(--preview-height);
+  }
+  :global(html:not([data-navigation-input])) .browse:has(.preview) :is(a, button, input) {
+    scroll-margin-top: calc(
+      var(--app-shell-header-height) +
+      var(--preview-height) +
+      var(--mantine-spacing-md)
+    );
+  }
+}
+@media (max-width: 48em) {
+  .actions {
+    margin-inline-start: 0;
+    flex-wrap: wrap;
+  }
+}
+@media (max-height: 30em) {
+  .preview {
+    display: none;
+  }
+}

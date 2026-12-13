@@ -9,6 +9,8 @@ import { type FormEvent, type MouseEvent, Suspense, useEffect, useState } from '
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../contexts/AuthContext';
 import { useBrowserPlaybackCapability } from '../../hooks/useBrowserPlaybackCapability';
+import { InstantSearch } from '../discovery/SearchResults';
+import { useRecentSearches } from '../discovery/useRecentSearches';
 import { ControllerKeyboard } from '../navigation/ControllerKeyboard';
 import { PortalNavigation } from '../navigation/PortalNavigation';
 import { QuickMenu } from '../navigation/QuickMenu';
@@ -65,6 +67,7 @@ export function AppLayout() {
   useBrowserPlaybackCapability();
   useReturnScrollRestoration();
   const [keyboard, setKeyboard] = useState<HTMLInputElement>();
+  const history = useRecentSearches();
   const [searchOpened, setSearchOpened] = useState(false);
   const [search, setSearch] = useState('');
   const featuredGame = useState<ConsumerTitleCard | null>(null);
@@ -92,7 +95,11 @@ export function AppLayout() {
 
   const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const query = search.trim();
+    showResults(search.trim());
+  };
+
+  const showResults = (query: string) => {
+    history.remember(query);
     navigate(query ? `/library?q=${encodeURIComponent(query)}` : '/library');
     close();
     setSearchOpened(false);
@@ -294,7 +301,8 @@ export function AppLayout() {
       <Modal
         opened={searchOpened}
         onClose={() => setSearchOpened(false)}
-        title="Search your games"
+        title="Search games and collections"
+        size="lg"
         centered
       >
         <search>
@@ -303,7 +311,6 @@ export function AppLayout() {
             onSubmit={handleSearchSubmit}
             data-controller-search
             w="100%"
-            maw={480}
             style={{
               justifySelf: 'center',
             }}
@@ -332,7 +339,7 @@ export function AppLayout() {
                 data-autofocus
                 value={search}
                 onChange={(event) => setSearch(event.currentTarget.value)}
-                placeholder="Search games"
+                placeholder="Find a game or collection"
                 aria-label="Search"
                 style={{
                   flex: 1,
@@ -366,13 +373,20 @@ export function AppLayout() {
             </Group>
           </Box>
         </search>
-        <Text
-          size="xs"
-          c="dimmed"
-          mt="sm"
-        >
-          Press Enter to search your library.
-        </Text>
+        {searchOpened && (
+          <Stack mt="md">
+            <InstantSearch
+              query={search}
+              select={showResults}
+              history={history}
+              open={() => {
+                history.remember(search);
+                close();
+                setSearchOpened(false);
+              }}
+            />
+          </Stack>
+        )}
       </Modal>
 
       {keyboard && (
@@ -425,7 +439,9 @@ export function AppLayout() {
           px="var(--romd-content-gutter)"
           py="xl"
           maw={
-            location.pathname === '/' || /^\/titles\/[^/]+$/.test(location.pathname)
+            location.pathname === '/' ||
+            location.pathname === '/library' ||
+            /^\/titles\/[^/]+$/.test(location.pathname)
               ? 'none'
               : 'var(--romd-content-max)'
           }
