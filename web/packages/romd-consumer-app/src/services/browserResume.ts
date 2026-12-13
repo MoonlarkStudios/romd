@@ -151,22 +151,28 @@ export async function findResume(
   });
   if (!data?.instanceId) throw new Error('Unable to check the save account.');
   const account = await controlAccount(data.instanceId, userId);
-  const latest = candidates
+  const locators = candidates
     .map((release) => readLocator(account, release))
     .filter((locator) => locator !== undefined)
-    .sort((a, b) => b.savedAt - a.savedAt)[0];
-  if (!latest) return null;
-  const saveId = await createBrowserSaveId(data.instanceId, userId, latest.sha256);
-  const point = await previewSave(capability, core, saveId, signal).catch((error: unknown) => {
-    throw new ResumePreviewError(latest.releaseId, error);
-  });
-  return point
-    ? {
-        releaseId: latest.releaseId,
+    .sort((a, b) => b.savedAt - a.savedAt);
+  // A locator can outlive its compatible player state. Only an explicit
+  // empty preview permits checking the next version. Errors must offer retry.
+  const checked = new Set<string>();
+  for (const locator of locators) {
+    if (checked.has(locator.sha256)) continue;
+    checked.add(locator.sha256);
+    const saveId = await createBrowserSaveId(data.instanceId, userId, locator.sha256);
+    const point = await previewSave(capability, core, saveId, signal).catch((error: unknown) => {
+      throw new ResumePreviewError(locator.releaseId, error);
+    });
+    if (point)
+      return {
+        releaseId: locator.releaseId,
         saveId,
         point,
-      }
-    : null;
+      };
+  }
+  return null;
 }
 
 /** One bounded, read-only handshake. No ROM, signed URLs or account identifiers. */

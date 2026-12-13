@@ -99,10 +99,7 @@ describe('title resume', () => {
     }
   });
 
-  it('previews the latest played version in an isolated frame and never persists a thumbnail', async () => {
-    const account = await controlAccount('server', 'user');
-    rememberSave(account, title.releases[0], 'b'.repeat(64), 10);
-    rememberSave(account, title.releases[1], hash, 50);
+  function mockPreviewChannel() {
     const port = {
       postMessage: vi.fn(),
       close: vi.fn(),
@@ -115,7 +112,10 @@ describe('title resume', () => {
         port2 = {};
       },
     );
-    const check = findResume(title, null, 'user', capability, new AbortController().signal);
+    return port;
+  }
+
+  async function greet(port: ReturnType<typeof mockPreviewChannel>) {
     await vi.waitFor(() => expect(document.querySelector('iframe')).toBeTruthy());
     port.onmessage?.({
       data: {
@@ -128,6 +128,65 @@ describe('title resume', () => {
         emulatorJs: capability.emulatorJs,
       },
     });
+  }
+
+  it('skips an empty preview without overriding an explicit version or masking a failed check', async () => {
+    const account = await controlAccount('server', 'user');
+    rememberSave(account, title.releases[0], 'b'.repeat(64), 10);
+    rememberSave(account, title.releases[1], hash, 50);
+    const port = mockPreviewChannel();
+    const check = (version: string | null) =>
+      findResume(title, version, 'user', capability, new AbortController().signal);
+    const empty = {
+      data: {
+        type: 'resume-preview',
+        point: null,
+      },
+    };
+    const pinned = check('two');
+    await greet(port);
+    port.onmessage?.(empty);
+    expect(await pinned).toBeNull();
+
+    const failure = check(null);
+    await greet(port);
+    port.onmessage?.({
+      data: {
+        type: 'error',
+      },
+    });
+    await expect(failure).rejects.toMatchObject({
+      releaseId: 'two',
+    });
+
+    const fallback = check(null);
+    await greet(port);
+    port.onmessage?.(empty);
+    await greet(port);
+    port.onmessage?.({
+      data: {
+        type: 'resume-preview',
+        point: {
+          slot: 'resume',
+          savedAt: 10,
+        },
+      },
+    });
+    await expect(fallback).resolves.toMatchObject({
+      releaseId: 'one',
+      saveId: await createBrowserSaveId('server', 'user', 'b'.repeat(64)),
+    });
+    expect(port.postMessage).toHaveBeenCalledTimes(4);
+    expect(document.querySelector('iframe')).toBeNull();
+  });
+
+  it('previews the latest played version in an isolated frame and never persists a thumbnail', async () => {
+    const account = await controlAccount('server', 'user');
+    rememberSave(account, title.releases[0], 'b'.repeat(64), 10);
+    rememberSave(account, title.releases[1], hash, 50);
+    const port = mockPreviewChannel();
+    const check = findResume(title, null, 'user', capability, new AbortController().signal);
+    await greet(port);
     const saveId = await createBrowserSaveId('server', 'user', hash);
     expect(port.postMessage).toHaveBeenCalledWith({
       type: 'resume-preview',
