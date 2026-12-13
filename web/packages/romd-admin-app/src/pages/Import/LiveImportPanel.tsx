@@ -2,6 +2,8 @@ import { Alert, Badge, Button, Group, Modal, Progress, Stack, Text, Title } from
 import { useDisclosure } from '@mantine/hooks';
 import type { JobUploadJob } from '@romd/admin-api-client';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import { jobCancellationCopy } from '../../components/Jobs/jobResults';
 import workspace from '../../components/Workspace/Workspace.module.css';
 import { useCancelJob } from '../../hooks/api/useJobActions';
 import { formatDuration } from '../../utils/format';
@@ -29,11 +31,14 @@ export function LiveImportPanel({ job }: { job: JobUploadJob }) {
   }, []);
   const total = Number(job.phase === 'IngestingDats' ? job.datsDiscovered : job.romsDiscovered);
   const processed = Number(job.phase === 'IngestingDats' ? job.datsProcessed : job.romsProcessed);
+  const discovered = Number(job.datsDiscovered) + Number(job.romsDiscovered);
   const measurable =
     [
       'IngestingDats',
       'IngestingRoms',
-    ].includes(job.phase) && total > 0;
+    ].includes(job.phase) &&
+    total > 0 &&
+    Number.isFinite(processed);
   const elapsed = job.startedAt
     ? Math.max(0, (now - new Date(job.startedAt).getTime()) / 1000)
     : null;
@@ -84,14 +89,15 @@ export function LiveImportPanel({ job }: { job: JobUploadJob }) {
             {retryReason && <> {retryReason}</>}
           </Text>
         )}
-        <Progress
-          aria-label={measurable ? 'Files processed' : 'Processing activity'}
-          value={measurable ? (processed / total) * 100 : 100}
-          striped={!measurable}
-          animated={!waiting}
-          size="sm"
-          color="teal"
-        />
+        {measurable && (
+          <Progress
+            aria-label="Files processed"
+            value={(processed / total) * 100}
+            animated={!waiting}
+            size="sm"
+            color="teal"
+          />
+        )}
         <Group
           justify="space-between"
           align="flex-start"
@@ -106,7 +112,9 @@ export function LiveImportPanel({ job }: { job: JobUploadJob }) {
             <Text size="sm">
               {measurable
                 ? `${processed.toLocaleString()} of ${total.toLocaleString()} files processed`
-                : `${(Number(job.datsDiscovered) + Number(job.romsDiscovered)).toLocaleString()} files discovered`}
+                : Number.isFinite(discovered)
+                  ? `${discovered.toLocaleString()} files discovered`
+                  : 'Waiting for file counts'}
             </Text>
             {job.currentItem && (
               <Text
@@ -120,14 +128,23 @@ export function LiveImportPanel({ job }: { job: JobUploadJob }) {
               </Text>
             )}
           </Stack>
-          <Button
-            variant="subtle"
-            color="gray"
-            onClick={open}
-            disabled={cancel.isSuccess}
-          >
-            Cancel import
-          </Button>
+          <Group gap="xs">
+            <Button
+              component={Link}
+              variant="light"
+              to={`/jobs/${job.id}`}
+            >
+              View job details
+            </Button>
+            <Button
+              variant="subtle"
+              color="gray"
+              onClick={open}
+              disabled={cancel.isSuccess}
+            >
+              Cancel import
+            </Button>
+          </Group>
         </Group>
         {cancel.isSuccess && (
           <Text
@@ -146,9 +163,7 @@ export function LiveImportPanel({ job }: { job: JobUploadJob }) {
           centered
         >
           <Stack>
-            <Text size="sm">
-              Files already stored will remain. Unprocessed files will be discarded.
-            </Text>
+            <Text size="sm">{jobCancellationCopy(job)}</Text>
             {cancel.isError && <Alert color="red">Cancellation failed. Try again.</Alert>}
             <Group justify="flex-end">
               <Button

@@ -14,7 +14,6 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { useElementSize, useLocalStorage } from '@mantine/hooks';
-import { notifications } from '@mantine/notifications';
 import {
   IconBookmark,
   IconBookmarkOff,
@@ -72,6 +71,7 @@ export function TitlesLens({
   const [launching, setLaunching] = useState(false);
   const [confirmUntrack, setConfirmUntrack] = useState(false);
   const mutation = useSetTitlesTracking();
+  const { reset: resetTracking } = mutation;
   const [searchParams] = useSearchParams();
   const { state, pathname, search } = useLocation();
   const navigate = useNavigate();
@@ -98,11 +98,16 @@ export function TitlesLens({
   const previousFilterIdentity = useRef(filterIdentity);
   useEffect(() => {
     if (previousFilterIdentity.current === filterIdentity) return;
-    previousFilterIdentity.current = filterIdentity;
     setSelectedIds(new Set());
     setConfirmUntrack(false);
+    // Keep the write lock across filter changes, then clear the previous scope's result.
+    if (mutation.isPending) return;
+    previousFilterIdentity.current = filterIdentity;
+    resetTracking();
   }, [
     filterIdentity,
+    mutation.isPending,
+    resetTracking,
   ]);
   const catalogParams = {
     query: filters.filters.query || undefined,
@@ -153,6 +158,7 @@ export function TitlesLens({
   const toggle = useCallback(
     (id: string) => {
       if (bulkBusy) return;
+      resetTracking();
       setSelectedIds((previous) => {
         const next = new Set(previous);
         if (next.has(id)) next.delete(id);
@@ -162,6 +168,7 @@ export function TitlesLens({
     },
     [
       bulkBusy,
+      resetTracking,
     ],
   );
   const setTracked = (tracked: boolean) => {
@@ -176,16 +183,7 @@ export function TitlesLens({
         onSuccess: () => {
           setSelectedIds(new Set());
           setConfirmUntrack(false);
-          notifications.show({
-            message: `${titleIds.length} ${titleIds.length === 1 ? 'title' : 'titles'} ${tracked ? 'tracked' : 'untracked'}`,
-            color: 'teal',
-          });
         },
-        onError: () =>
-          notifications.show({
-            message: 'Could not update tracking. Try again.',
-            color: 'red',
-          }),
       },
     );
   };
@@ -205,11 +203,12 @@ export function TitlesLens({
       disabled={updating || mutation.isPending || !titles.length}
       checked={titles.length > 0 && selected.length === titles.length}
       indeterminate={selected.length > 0 && selected.length < titles.length}
-      onChange={(event) =>
+      onChange={(event) => {
+        resetTracking();
         setSelectedIds(
           event.currentTarget.checked ? new Set(titles.map((item) => item.id)) : new Set(),
-        )
-      }
+        );
+      }}
     />
   );
   return (
@@ -340,7 +339,10 @@ export function TitlesLens({
                     disabled={
                       !selected.some((item) => item.isTracked) || mutation.isPending || updating
                     }
-                    onClick={() => setConfirmUntrack(true)}
+                    onClick={() => {
+                      resetTracking();
+                      setConfirmUntrack(true);
+                    }}
                   >
                     Untrack
                   </Button>
@@ -350,7 +352,10 @@ export function TitlesLens({
                       variant="subtle"
                       color="gray"
                       disabled={!selected.length || mutation.isPending}
-                      onClick={() => setSelectedIds(new Set())}
+                      onClick={() => {
+                        resetTracking();
+                        setSelectedIds(new Set());
+                      }}
                     >
                       <IconX size={16} />
                     </ActionIcon>
@@ -358,6 +363,25 @@ export function TitlesLens({
                 </Group>
               )}
 
+              {canManageTitles && mutation.isSuccess && (
+                <Text
+                  role="status"
+                  size="sm"
+                >
+                  {mutation.variables.titleIds.length.toLocaleString()}{' '}
+                  {mutation.variables.titleIds.length === 1 ? 'title' : 'titles'}{' '}
+                  {mutation.variables.tracked ? 'tracked' : 'untracked'}.
+                </Text>
+              )}
+              {canManageTitles && mutation.isError && mutation.variables.tracked && (
+                <Text
+                  role="alert"
+                  size="sm"
+                  c="red"
+                >
+                  Could not track titles. Try again.
+                </Text>
+              )}
               <Group
                 gap="xs"
                 wrap="nowrap"

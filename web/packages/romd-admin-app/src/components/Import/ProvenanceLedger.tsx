@@ -14,16 +14,30 @@ import {
   TextInput,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import { notifications } from '@mantine/notifications';
-import type { JobItem } from '@romd/admin-api-client';
-import { IconChevronLeft, IconChevronRight, IconDownload, IconSearch } from '@tabler/icons-react';
-import { useState } from 'react';
+import type { JobItem, JobUploadJob } from '@romd/admin-api-client';
+import {
+  IconArrowUpRight,
+  IconChevronLeft,
+  IconChevronRight,
+  IconDownload,
+  IconSearch,
+  IconX,
+} from '@tabler/icons-react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useJobItems } from '../../hooks/api/useJobItems';
 import { usePermissions } from '../../hooks/usePermissions';
 import { authenticatedDownload } from '../../utils/download';
 import { formatBytes } from '../../utils/format';
-import { importResultTarget, receiptFilters, uploadImportUrl } from './importReceiptLinks';
+import {
+  importHistoryState,
+  importReceiptUrl,
+  importResultTarget,
+  receiptFilters,
+  uploadImportUrl,
+} from './importReceiptLinks';
+
+import classes from './ProvenanceLedger.module.css';
 
 const OUTCOMES: Record<
   string,
@@ -67,12 +81,16 @@ const OUTCOME_REASON_LABELS: Partial<Record<string, string>> = {
 function NextStep({
   item,
   destination,
+  history,
   canRoute,
+  canManageDiscs,
   canUploadAgain,
 }: {
   item: JobItem;
   destination: (path: string) => string;
+  history: ReturnType<typeof importHistoryState>;
   canRoute: boolean;
+  canManageDiscs: boolean;
   canUploadAgain: boolean;
 }) {
   if (item.currentStatus === 'Unavailable')
@@ -95,6 +113,7 @@ function NextStep({
         <Anchor
           component={Link}
           size="sm"
+          state={history}
           to={destination(`/roms?tab=attention&dat=${item.datFileId}`)}
         >
           Route this catalog
@@ -108,7 +127,8 @@ function NextStep({
         <Anchor
           component={Link}
           size="sm"
-          to={`/systems/${systemKey}?tab=sources&dat=${item.datFileId}`}
+          state={history}
+          to={destination(`/systems/${systemKey}?tab=sources&dat=${item.datFileId}`)}
         >
           {item.currentSystemKey && item.currentSystemKey !== item.systemKey
             ? 'Open current system'
@@ -129,6 +149,7 @@ function NextStep({
         <Anchor
           component={Link}
           size="sm"
+          state={history}
           to={destination(`/roms/${item.romFileId}?tab=all`)}
         >
           Review stored file
@@ -145,6 +166,8 @@ function NextStep({
     );
   }
   if (item.reason === 'DiscDescriptorKept') {
+    if (!canManageDiscs)
+      return <Text size="sm">Ask an administrator to review disc descriptors.</Text>;
     return (
       <Anchor
         component={Link}
@@ -158,7 +181,7 @@ function NextStep({
   if (item.outcome === 'rejected' || item.outcome === 'failed') {
     const guidance =
       item.reason === 'OutsideTrackedSelection'
-        ? 'Review the tracked selection.'
+        ? 'Check that this file matches a tracked title.'
         : item.reason === 'NoCatalogMatch'
           ? 'Check that the matching DAT is installed.'
           : item.reason === 'UnsupportedArchive'
@@ -190,6 +213,7 @@ function NextStep({
           key={title.id}
           component={Link}
           size="sm"
+          state={canRoute ? history : undefined}
           to={
             canRoute
               ? destination(
@@ -224,17 +248,112 @@ function NextStep({
   );
 }
 
+type ImportTotals = Pick<
+  JobUploadJob,
+  'romsIngested' | 'romsDeduplicated' | 'romsRejected' | 'trackedOnly' | 'datsSucceeded'
+>;
+
+function FileTotals({
+  totals,
+  filter,
+  onFilter,
+}: {
+  totals: ImportTotals;
+  filter: string;
+  onFilter?: (next: string) => void;
+}) {
+  const counts = [
+    {
+      outcome: 'ingested',
+      count: totals.romsIngested,
+      label: 'stored',
+      color: 'teal',
+    },
+    {
+      outcome: 'deduplicated',
+      count: totals.romsDeduplicated,
+      label: 'already stored',
+      color: 'gray',
+    },
+    {
+      outcome: 'rejected',
+      count: totals.romsRejected,
+      label: totals.trackedOnly ? 'skipped' : 'not stored',
+      color: totals.trackedOnly ? 'blue' : 'orange',
+    },
+  ];
+  const catalogs = totals.datsSucceeded ?? 0;
+  return (
+    <Group
+      gap="xs"
+      role="group"
+      aria-label="Import totals"
+    >
+      {counts.map(({ outcome, count, label, color }) => {
+        if (!count) return null;
+        const active = filter === outcome;
+        const text = `${count.toLocaleString()} ${label}`;
+        if (!onFilter)
+          return (
+            <Text
+              key={outcome}
+              size="sm"
+            >
+              {text}
+            </Text>
+          );
+        return (
+          <Button
+            key={outcome}
+            size="compact-sm"
+            aria-pressed={active}
+            color={color}
+            variant={active ? 'filled' : 'light'}
+            rightSection={
+              active ? (
+                <IconX
+                  aria-hidden
+                  size={14}
+                />
+              ) : undefined
+            }
+            onClick={() => onFilter(active ? 'all' : outcome)}
+          >
+            {text}
+          </Button>
+        );
+      })}
+      {catalogs > 0 && (
+        <Text size="sm">
+          {catalogs.toLocaleString()} {catalogs === 1 ? 'catalog' : 'catalogs'}
+        </Text>
+      )}
+    </Group>
+  );
+}
+
 export function ProvenanceLedger({
   jobId,
+  totals,
   addressable = false,
   canUploadAgain = true,
+  historyUrl,
 }: {
   jobId: string;
+  totals?: ImportTotals;
   addressable?: boolean;
   canUploadAgain?: boolean;
+  historyUrl?: string;
 }) {
   const location = useLocation();
-  const { canManageTitles } = usePermissions();
+  const history = importHistoryState(
+    historyUrl
+      ? {
+          historyUrl,
+        }
+      : location.state,
+  );
+  const { canManageTitles, canManageUsers, canUploadRoms } = usePermissions();
   const navigate = useNavigate();
   const params = new URLSearchParams(location.search);
   const [filter, setFilter] = useState(() => {
@@ -245,31 +364,37 @@ export function ProvenanceLedger({
     addressable ? (params.get('fileQuery')?.slice(0, 200) ?? '') : '',
   );
   const [term] = useDebouncedValue(search, 250);
-  const [paging, setPaging] = useState<{
-    key: string;
-    cursors: (string | undefined)[];
-  }>({
-    key: '',
-    cursors: [
-      undefined,
-    ],
-  });
-  const key = `${jobId}:${filter}:${term}`;
-  const cursors =
-    paging.key === key
-      ? paging.cursors
-      : [
-          undefined,
-        ];
+  const [exportError, setExportError] = useState<'csv' | 'json'>();
+  const [exporting, setExporting] = useState(false);
+  const [cursors, setCursors] = useState<(string | undefined)[]>(() => [
+    addressable ? params.get('fileCursor') || undefined : undefined,
+  ]);
+  const cursor = cursors.at(-1);
+  const itemId = addressable ? params.get('fileItem') : null;
+  const returnRow = useRef<HTMLTableRowElement>(null);
   const query = useJobItems(jobId, filter === 'all' ? undefined : filter, {
-    cursor: cursors.at(-1),
+    cursor,
     search: term || undefined,
   });
-  const updateFilters = (nextFilter: string, nextSearch: string) => {
+  useEffect(() => {
+    if (itemId && query.isSuccess) returnRow.current?.focus();
+  }, [
+    itemId,
+    query.isSuccess,
+  ]);
+
+  const updateFilters = (
+    nextFilter: string,
+    nextSearch: string,
+    pages: (string | undefined)[] = [
+      undefined,
+    ],
+  ) => {
     setFilter(nextFilter);
     setSearch(nextSearch);
+    setCursors(pages);
     if (addressable) {
-      const next = receiptFilters(nextFilter, nextSearch);
+      const next = receiptFilters(nextFilter, nextSearch, pages.at(-1));
       void navigate(
         {
           search: next.toString(),
@@ -282,41 +407,90 @@ export function ProvenanceLedger({
         },
       );
     }
-    setPaging({
-      key: '',
-      cursors: [
-        undefined,
-      ],
-    });
   };
   const exportItems = async (format: 'csv' | 'json') => {
+    setExportError(undefined);
+    setExporting(true);
     try {
       await authenticatedDownload(
         `/api/jobs/${jobId}/item-export?format=${format}`,
         `import.${format}`,
       );
     } catch {
-      notifications.show({
-        color: 'red',
-        message: 'Export failed.',
-      });
+      setExportError(format);
+    } finally {
+      setExporting(false);
     }
   };
-  if (!query.isError && query.data?.items.length === 0 && filter === 'all' && !search && !term) {
+  const noFiles =
+    !query.isError &&
+    query.data?.items.length === 0 &&
+    filter === 'all' &&
+    !search &&
+    !term &&
+    !cursor;
+  const hasTotals = !!(
+    totals?.romsIngested ||
+    totals?.romsDeduplicated ||
+    totals?.romsRejected ||
+    totals?.datsSucceeded
+  );
+  const summary = (hasTotals || historyUrl) && (
+    <Group
+      justify="space-between"
+      gap="xs"
+    >
+      {hasTotals && totals && (
+        <FileTotals
+          totals={totals}
+          filter={filter}
+          onFilter={noFiles ? undefined : (value) => updateFilters(value, search)}
+        />
+      )}
+      {historyUrl && (
+        <Anchor
+          component={Link}
+          size="sm"
+          to={importReceiptUrl(jobId, filter, search, cursor)}
+          state={history}
+        >
+          <Group gap={4}>
+            Full receipt{' '}
+            <IconArrowUpRight
+              size={15}
+              aria-hidden
+            />
+          </Group>
+        </Anchor>
+      )}
+    </Group>
+  );
+  if (noFiles)
     return (
-      <Text
-        size="sm"
-        c="dimmed"
-      >
-        No file outcomes were recorded.
-      </Text>
+      <Stack gap="xs">
+        {summary}
+        <Text
+          size="sm"
+          c="dimmed"
+        >
+          No file outcomes were recorded.
+        </Text>
+        {!!totals?.romsRejected && (
+          <Text size="sm">
+            {totals.trackedOnly
+              ? 'Check which titles are tracked before importing skipped files again.'
+              : 'Check that the matching DAT is installed before importing unmatched files again.'}
+          </Text>
+        )}
+      </Stack>
     );
-  }
-
-  const destination = (path: string) => importResultTarget(path, jobId, filter, search);
   return (
-    <Stack gap="md">
-      <Group gap="sm">
+    <Stack
+      gap="sm"
+      className={classes.ledger}
+    >
+      {summary}
+      <div className={classes.toolbar}>
         <TextInput
           aria-label="Search imported files"
           placeholder="Search file paths"
@@ -324,9 +498,7 @@ export function ProvenanceLedger({
           value={search}
           maxLength={200}
           onChange={(event) => updateFilters(filter, event.currentTarget.value)}
-          style={{
-            flex: '1 1 220px',
-          }}
+          className={classes.search}
         />
         <Select
           aria-label="Filter outcomes"
@@ -342,7 +514,7 @@ export function ProvenanceLedger({
               label: meta.label,
             })),
           ]}
-          w={220}
+          allowDeselect={false}
         />
         <Menu>
           <Menu.Target>
@@ -350,16 +522,42 @@ export function ProvenanceLedger({
               variant="subtle"
               color="gray"
               aria-label="Export details"
+              size="lg"
+              loading={exporting}
             >
               <IconDownload size={18} />
             </ActionIcon>
           </Menu.Target>
           <Menu.Dropdown>
+            <Menu.Label>All files in this import</Menu.Label>
             <Menu.Item onClick={() => void exportItems('csv')}>Download CSV</Menu.Item>
             <Menu.Item onClick={() => void exportItems('json')}>Download JSON</Menu.Item>
           </Menu.Dropdown>
         </Menu>
-      </Group>
+      </div>
+      {cursor && (cursors[0] || query.isError || query.data?.items.length === 0) && (
+        <Button
+          variant="subtle"
+          size="xs"
+          w="fit-content"
+          onClick={() => updateFilters(filter, search)}
+        >
+          First page
+        </Button>
+      )}
+      {exportError && (
+        <Alert
+          color="red"
+          title={`Could not download ${exportError.toUpperCase()}`}
+        >
+          <Button
+            variant="subtle"
+            onClick={() => void exportItems(exportError)}
+          >
+            Retry download
+          </Button>
+        </Alert>
+      )}
       {query.isError ? (
         <Alert
           color="red"
@@ -389,137 +587,138 @@ export function ProvenanceLedger({
         </Text>
       ) : (
         <>
-          <Table.ScrollContainer minWidth={650}>
-            <Table
-              layout="fixed"
-              verticalSpacing="sm"
-              highlightOnHover
-              aria-label="Import results"
-            >
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th w="48%">File</Table.Th>
-                  <Table.Th w="20%">Outcome</Table.Th>
-                  <Table.Th w="32%">Matches or next step</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {query.data.items.map((item) => {
-                  const meta = OUTCOMES[item.outcome] ?? {
-                    label: item.outcome,
-                    color: 'gray',
-                  };
-                  return (
-                    <Table.Tr
-                      key={item.id}
-                      style={{
-                        verticalAlign: 'top',
-                        overflowWrap: 'anywhere',
-                      }}
-                    >
-                      <Table.Td>
-                        <Stack gap={4}>
-                          {item.romFileId && item.currentStatus !== 'Unavailable' ? (
-                            <Anchor
-                              component={Link}
-                              size="sm"
-                              to={destination(`/roms/${item.romFileId}?tab=all`)}
-                            >
-                              {item.fileName}
-                            </Anchor>
-                          ) : (
-                            <Text size="sm">{item.fileName}</Text>
-                          )}
+          <Table
+            className={classes.results}
+            layout="fixed"
+            verticalSpacing="sm"
+            highlightOnHover
+            aria-label="Import results"
+          >
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th w="48%">File</Table.Th>
+                <Table.Th w="20%">Outcome</Table.Th>
+                <Table.Th w="32%">Matches or next step</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {query.data.items.map((item) => {
+                const destination = (path: string) =>
+                  importResultTarget(path, jobId, receiptFilters(filter, term, cursor, item.id));
+                const meta = OUTCOMES[item.outcome] ?? {
+                  label: item.outcome,
+                  color: 'gray',
+                };
+                return (
+                  <Table.Tr
+                    key={item.id}
+                    ref={item.id === itemId ? returnRow : undefined}
+                    tabIndex={item.id === itemId ? -1 : undefined}
+                    style={{
+                      verticalAlign: 'top',
+                      overflowWrap: 'anywhere',
+                    }}
+                  >
+                    <Table.Td>
+                      <Stack gap={4}>
+                        {item.romFileId && item.currentStatus !== 'Unavailable' ? (
+                          <Anchor
+                            component={Link}
+                            size="sm"
+                            state={history}
+                            to={destination(`/roms/${item.romFileId}?tab=all`)}
+                          >
+                            {item.fileName}
+                          </Anchor>
+                        ) : (
+                          <Text size="sm">{item.fileName}</Text>
+                        )}
+                        <Text
+                          size="xs"
+                          c="dimmed"
+                        >
+                          {formatBytes(item.sizeBytes)}
+                        </Text>
+                        {item.error && (
                           <Text
                             size="xs"
-                            c="dimmed"
+                            c="red"
                           >
-                            {formatBytes(item.sizeBytes)}
+                            {item.error}
                           </Text>
-                          {item.error && (
-                            <Text
-                              size="xs"
-                              c="red"
-                            >
-                              {item.error}
-                            </Text>
-                          )}
-                        </Stack>
-                      </Table.Td>
-                      <Table.Td>
-                        <Badge
-                          size="sm"
-                          variant="light"
-                          color={meta.color}
-                          styles={{
-                            root: {
-                              height: 'auto',
-                              minHeight: 'var(--badge-height)',
-                              textAlign: 'left',
-                            },
-                            label: {
-                              whiteSpace: 'normal',
-                            },
-                          }}
-                        >
-                          {(item.reason && OUTCOME_REASON_LABELS[item.reason]) || meta.label}
-                        </Badge>
-                      </Table.Td>
-                      <Table.Td>
-                        <NextStep
-                          item={item}
-                          destination={destination}
-                          canRoute={canManageTitles}
-                          canUploadAgain={canUploadAgain}
-                        />
-                      </Table.Td>
-                    </Table.Tr>
-                  );
-                })}
-              </Table.Tbody>
-            </Table>
-          </Table.ScrollContainer>
+                        )}
+                      </Stack>
+                    </Table.Td>
+                    <Table.Td>
+                      <Badge
+                        size="sm"
+                        variant="light"
+                        color={meta.color}
+                        styles={{
+                          root: {
+                            height: 'auto',
+                            minHeight: 'var(--badge-height)',
+                            textAlign: 'left',
+                          },
+                          label: {
+                            whiteSpace: 'normal',
+                          },
+                        }}
+                      >
+                        {(item.reason && OUTCOME_REASON_LABELS[item.reason]) || meta.label}
+                      </Badge>
+                    </Table.Td>
+                    <Table.Td>
+                      <NextStep
+                        item={item}
+                        destination={destination}
+                        history={history}
+                        canRoute={canManageTitles}
+                        canManageDiscs={canManageUsers}
+                        canUploadAgain={canUploadAgain && canUploadRoms}
+                      />
+                    </Table.Td>
+                  </Table.Tr>
+                );
+              })}
+            </Table.Tbody>
+          </Table>
+
           <Group justify="space-between">
             <Text
               size="xs"
               c="dimmed"
             >
-              Page {cursors.length} · {query.data.items.length}{' '}
-              {query.data.items.length === 1 ? 'file' : 'files'}
+              {!cursors[0] && `Page ${cursors.length} · `}
+              {query.data.items.length} {query.data.items.length === 1 ? 'file' : 'files'}
             </Text>
-            <Group gap="xs">
-              <Button
-                variant="default"
-                size="xs"
-                leftSection={<IconChevronLeft size={14} />}
-                disabled={cursors.length === 1}
-                onClick={() =>
-                  setPaging({
-                    key,
-                    cursors: cursors.slice(0, -1),
-                  })
-                }
-              >
-                Previous
-              </Button>
-              <Button
-                variant="default"
-                size="xs"
-                rightSection={<IconChevronRight size={14} />}
-                disabled={!query.data.hasNextPage || !query.data.nextCursor}
-                onClick={() =>
-                  setPaging({
-                    key,
-                    cursors: [
+            {(cursors.length > 1 || query.data.hasNextPage) && (
+              <Group gap="xs">
+                <Button
+                  variant="default"
+                  size="xs"
+                  leftSection={<IconChevronLeft size={14} />}
+                  disabled={cursors.length === 1 || term !== search}
+                  onClick={() => updateFilters(filter, search, cursors.slice(0, -1))}
+                >
+                  Previous
+                </Button>
+                <Button
+                  variant="default"
+                  size="xs"
+                  rightSection={<IconChevronRight size={14} />}
+                  disabled={term !== search || !query.data.hasNextPage || !query.data.nextCursor}
+                  onClick={() =>
+                    updateFilters(filter, search, [
                       ...cursors,
-                      query.data?.nextCursor ?? undefined,
-                    ],
-                  })
-                }
-              >
-                Next
-              </Button>
-            </Group>
+                      query.data.nextCursor ?? undefined,
+                    ])
+                  }
+                >
+                  Next
+                </Button>
+              </Group>
+            )}
           </Group>
         </>
       )}

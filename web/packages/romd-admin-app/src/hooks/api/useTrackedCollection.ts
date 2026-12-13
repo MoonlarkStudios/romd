@@ -37,8 +37,10 @@ export const trackedCollectionKeys = {
 export function useTrackedCollectionStats() {
   return useQuery({
     queryKey: trackedCollectionKeys.stats(),
-    queryFn: async () => {
-      const response = await getTrackedCollectionStats();
+    queryFn: async ({ signal }) => {
+      const response = await getTrackedCollectionStats({
+        signal,
+      });
       if (response.error || !response.data)
         throw new Error('Failed to fetch tracked collection stats');
       return response.data as TrackedCollectionStats;

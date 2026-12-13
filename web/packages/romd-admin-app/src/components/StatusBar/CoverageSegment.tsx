@@ -18,12 +18,16 @@ export function CoverageSegment({ coverage }: CoverageSegmentProps) {
     <Popover
       position="top-start"
       shadow="lg"
-      width={320}
+      width="min(320px, calc(100vw - 16px))"
       closeOnClickOutside
     >
       <Popover.Target>
         <UnstyledButton
-          px="sm"
+          aria-label={`File coverage ${percent.toFixed(1)}%`}
+          px={{
+            base: 8,
+            xs: 'sm',
+          }}
           h="100%"
           style={{
             borderRadius: 0,
@@ -38,10 +42,11 @@ export function CoverageSegment({ coverage }: CoverageSegmentProps) {
               color="var(--mantine-color-dimmed)"
             />
             <Text
+              visibleFrom="sm"
               size="xs"
               c="dimmed"
             >
-              {percent.toFixed(1)}%
+              File coverage {percent.toFixed(1)}%
             </Text>
           </Group>
         </UnstyledButton>
@@ -85,13 +90,14 @@ function CoverageDetail({
           fw={600}
           mb={4}
         >
-          Collection Coverage
+          Tracked file coverage
         </Text>
         <Text
           size="xs"
           c="dimmed"
         >
-          {localPayload.toLocaleString()} of {expected.toLocaleString()} known titles
+          {localPayload.toLocaleString()} of {expected.toLocaleString()} tracked titles with
+          matching files
         </Text>
       </div>
 
@@ -133,7 +139,7 @@ function CoverageDetail({
                 size="xs"
                 c="dimmed"
               >
-                Complete ({complete})
+                All files ({complete})
               </Text>
             </Group>
             <Group gap={4}>
@@ -149,7 +155,7 @@ function CoverageDetail({
                 size="xs"
                 c="dimmed"
               >
-                Partial ({partial})
+                Some files ({partial})
               </Text>
             </Group>
             <Group gap={4}>
@@ -165,7 +171,7 @@ function CoverageDetail({
                 size="xs"
                 c="dimmed"
               >
-                Missing ({missing})
+                No files ({missing})
               </Text>
             </Group>
           </Group>

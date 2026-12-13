@@ -21,7 +21,9 @@ export function HealthIndicator({ health, isLoading, isError }: HealthIndicatorP
         ? 'unavailable'
         : unidentified > 0 || unrouted > 0
           ? 'needs attention'
-          : 'identified & routed';
+          : health.totalRoms === 0
+            ? 'no files'
+            : 'identified & routed';
   const observed = !isLoading && !isError && !unavailable;
   const color = !observed ? 'gray' : status === 'needs attention' ? 'orange' : 'green';
   const unidentifiedLabel = `${unidentified.toLocaleString()} unidentified ROM${unidentified === 1 ? '' : 's'}`;
@@ -42,13 +44,24 @@ export function HealthIndicator({ health, isLoading, isError }: HealthIndicatorP
         ? 'Library counts could not be refreshed. The previous counts are stale.'
         : 'Library identification and routing counts are unavailable.';
 
+  const compact =
+    status === 'needs attention'
+      ? `${(unidentified + unrouted).toLocaleString()} to review`
+      : observed
+        ? health?.totalRoms === 0
+          ? 'No files'
+          : 'ROMs clear'
+        : status;
   return (
     <Tooltip label={details}>
       <UnstyledButton
         component={Link}
         to={observed && status === 'needs attention' ? '/roms?tab=attention' : '/roms?tab=all'}
         aria-label={`Library: ${label}`}
-        px="sm"
+        px={{
+          base: 6,
+          xs: 'sm',
+        }}
         h="100%"
         style={{
           display: 'flex',
@@ -65,6 +78,14 @@ export function HealthIndicator({ health, isLoading, isError }: HealthIndicatorP
             color={`var(--mantine-color-${color}-light-color)`}
           />
           <Text
+            size="xs"
+            c="dimmed"
+            hiddenFrom="sm"
+          >
+            {compact}
+          </Text>
+          <Text
+            visibleFrom="sm"
             size="xs"
             c="dimmed"
           >

@@ -126,8 +126,8 @@ export function CollectionBuild({
       await action();
       setMessage(success);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save this change.');
       if (rethrow) throw e;
+      setError(e instanceof Error ? e.message : 'Could not save this change.');
     } finally {
       running.current = false;
       setBusy(false);

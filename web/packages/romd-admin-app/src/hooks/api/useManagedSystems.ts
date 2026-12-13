@@ -36,7 +36,10 @@ const orderSystemsByName = (systems: ManagedSystem[]) =>
     ...systems,
   ].sort((a, b) => bySystemName.compare(a.name, b.name));
 
-export function useManagedSystems(query = '', { enabled = true, orderByName = !!query } = {}) {
+export function useManagedSystems(
+  query = '',
+  { enabled = true, orderByName = !!query, pollProcessing = true } = {},
+) {
   return useQuery({
     queryKey: query
       ? [
@@ -65,7 +68,9 @@ export function useManagedSystems(query = '', { enabled = true, orderByName = !!
       });
     },
     refetchInterval: (query) =>
-      query.state.data?.some((x) => x.enabled && x.state === 'Processing') ? 3000 : false,
+      pollProcessing && query.state.data?.some((x) => x.enabled && x.state === 'Processing')
+        ? 3000
+        : false,
   });
 }
 export function useManagedSystemDetails(systemKey: string | undefined) {

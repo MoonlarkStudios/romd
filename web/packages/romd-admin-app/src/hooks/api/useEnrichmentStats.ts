@@ -27,8 +27,10 @@ export function useEnrichmentStats(options?: UseEnrichmentStatsOptions) {
 
   return useQuery({
     queryKey: enrichmentStatsKeys.stats(),
-    queryFn: async () => {
-      const response = await getEnrichmentStats();
+    queryFn: async ({ signal }) => {
+      const response = await getEnrichmentStats({
+        signal,
+      });
       if (response.error || !response.data) {
         throw new Error('Failed to fetch enrichment stats');
       }

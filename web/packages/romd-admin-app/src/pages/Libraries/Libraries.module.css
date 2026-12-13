@@ -40,3 +40,18 @@
 .mobilePanels { display: none; }
 @media (max-width: 1100px) { .gamesWorkspace { display: block; } .mobilePanels { display: flex; } .mobileHidden { display: none; } .resultsPanel { padding: 18px; } }
 @media (min-width: 1101px) { .changeSummary { position: sticky; top: calc(var(--app-shell-header-height, 60px) + 12px); z-index: 1; border: 1px solid var(--mantine-color-default-border); } }
+
+.comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: var(--mantine-spacing-md);
+  padding-block: var(--mantine-spacing-sm);
+  border-block: 1px solid var(--mantine-color-default-border);
+}
+.comparisonItem { min-width: 0; overflow-wrap: anywhere; }
+.comparisonIcon {
+  margin-inline-end: 6px;
+  vertical-align: text-bottom;
+  color: var(--mantine-color-dimmed);
+}
+.comparisonIcon[data-positive] { color: var(--mantine-primary-color-light-color); }

@@ -61,3 +61,12 @@ describe('Header', () => {
     expect(toggle).toHaveBeenCalledOnce();
   });
 });
+
+it('opens the same search palette as the keyboard shortcut', async () => {
+  const { spotlight } = await import('@mantine/spotlight');
+  const open = vi.spyOn(spotlight, 'open');
+  renderHeader();
+  await userEvent.click(screen.getByLabelText('Search or jump to'));
+  expect(open).toHaveBeenCalledOnce();
+  open.mockRestore();
+});

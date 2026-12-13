@@ -36,6 +36,7 @@ public interface IDatRepository
     Task<DatFile?> GetActiveBySourceIdAsync(int datSourceId, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<DatFile>> GetAllAsync(CancellationToken cancellationToken = default);
+    Task<DateTimeOffset?> GetLatestActiveImportAtAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
     ///     Gets a DAT by id together with the size of its stored source file (left-joined from CAS).

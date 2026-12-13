@@ -294,10 +294,31 @@ public sealed class RomRepository : IRomRepository
         return new PagedList<RomFile>(items, nextCursor, hasNextPage);
     }
 
+    public async Task<RomStatusCounts> GetStatusCountsAsync(CancellationToken cancellationToken = default)
+    {
+        // Count distinct held identities, even when several DAT entries match the same ROM.
+        // Only cataloged ROMs require an effective source link.
+        var identified = _context.DatRoms.Where(rom => rom.RomFileId != null).Select(rom => rom.RomFileId);
+        var cataloged =
+            from link in _context.EffectiveTitleSourceLinks()
+            join game in _context.DatGames on link.SourceEntryId equals game.SourceEntryId
+            join rom in _context.DatRoms on game.Id equals rom.DatGameId
+            where rom.RomFileId != null
+            select rom.RomFileId;
+
+        // One statement keeps the subsets consistent while imports are committing.
+        var counts = await _context.RomFiles
+            .GroupBy(_ => 1)
+            .Select(files => new RomStatusCounts(files.Count(), identified.Distinct().Count(), cataloged.Distinct().Count()))
+            .SingleOrDefaultAsync(cancellationToken);
+
+        return counts ?? new RomStatusCounts(0, 0, 0);
+    }
+
     public async Task<CollectionStats> GetStatsAsync(CancellationToken cancellationToken = default)
     {
-        int totalRomFiles = await _context.RomFiles.CountAsync(cancellationToken);
-        var sizeTotals = totalRomFiles > 0
+        var counts = await GetStatusCountsAsync(cancellationToken);
+        var sizeTotals = counts.TotalRomFiles > 0
             ? await _context.RomContent()
                 .GroupBy(_ => 1)
                 .Select(g => new
@@ -310,31 +331,14 @@ public sealed class RomRepository : IRomRepository
         long totalSize = sizeTotals?.Size ?? 0L;
         long totalSizeOnDisk = sizeTotals?.SizeOnDisk ?? 0L;
 
-        int unidentifiedCount = await _context.RomFiles
-            .Where(rf => !_context.DatRoms.Any(r => r.RomFileId == rf.Id))
-            .CountAsync(cancellationToken);
-
-        // Count the distinct held ROM identities reached from effective catalog links.
-        // Starting at the links avoids nested correlated EXISTS for each stored ROM.
-        int catalogedCount = await (
-                from link in _context.EffectiveTitleSourceLinks()
-                join game in _context.DatGames on link.SourceEntryId equals game.SourceEntryId
-                join rom in _context.DatRoms on game.Id equals rom.DatGameId
-                where rom.RomFileId != null
-                select rom.RomFileId)
-            .Distinct()
-            .CountAsync(cancellationToken);
-
-        int unroutedCount = totalRomFiles - unidentifiedCount - catalogedCount;
-
         var platformBreakdown = await GetPlatformBreakdownAsync(cancellationToken);
 
         return new CollectionStats
         {
-            TotalRomFiles = totalRomFiles,
-            UnidentifiedCount = unidentifiedCount,
-            UnroutedCount = unroutedCount,
-            CatalogedCount = catalogedCount,
+            TotalRomFiles = counts.TotalRomFiles,
+            UnidentifiedCount = counts.UnidentifiedCount,
+            UnroutedCount = counts.UnroutedCount,
+            CatalogedCount = counts.CatalogedCount,
             TotalSizeBytes = totalSize,
             TotalSizeOnDiskBytes = totalSizeOnDisk,
             PlatformBreakdown = platformBreakdown
@@ -507,10 +511,6 @@ public sealed class RomRepository : IRomRepository
 
     public async Task<CoverageBreakdown> GetCoverageBreakdownAsync(CancellationToken cancellationToken = default)
     {
-        // Coverage is measured against the curated (tracked) set, not the entire DAT catalog:
-        // the denominator is tracked titles and the numerator is tracked titles that are owned.
-        int expectedTitleCount = await _context.TrackedTitles.CountAsync(cancellationToken);
-
         // Aggregate each tracked title's effective ROM rows once. Correlated counts here
         // are duplicated into every outer predicate by SQL translation, multiplying work
         // across the entire tracked collection on every statistics refresh.
@@ -523,15 +523,23 @@ public sealed class RomRepository : IRomRepository
             into roms
             select new
             {
+                TitleId = roms.Key,
                 TotalDatRoms = roms.Count(),
                 MatchedDatRoms = roms.Count(rom => rom.RomFileId != null)
             };
 
-        var counts = await titleRomCounts
-            .GroupBy(x => 1)
+        // Include tracked titles without effective ROMs in the same snapshot as the numerator.
+        var trackedCounts =
+            from tracked in _context.TrackedTitles
+            join total in titleRomCounts on tracked.TitleId equals total.TitleId into totals
+            from total in totals.DefaultIfEmpty()
+            select total;
+        var counts = await trackedCounts
+            .GroupBy(_ => 1)
             .Select(g => new
             {
-                Complete = g.Count(x => x.MatchedDatRoms == x.TotalDatRoms),
+                Expected = g.Count(),
+                Complete = g.Count(x => x.TotalDatRoms > 0 && x.MatchedDatRoms == x.TotalDatRoms),
                 Partial = g.Count(x => x.MatchedDatRoms > 0 && x.MatchedDatRoms < x.TotalDatRoms)
             })
             .FirstOrDefaultAsync(cancellationToken);
@@ -539,7 +547,7 @@ public sealed class RomRepository : IRomRepository
         int completeCount = counts?.Complete ?? 0;
         int partialCount = counts?.Partial ?? 0;
 
-        return new CoverageBreakdown(expectedTitleCount, completeCount + partialCount, completeCount, partialCount);
+        return new CoverageBreakdown(counts?.Expected ?? 0, completeCount + partialCount, completeCount, partialCount);
     }
 
     public async Task<IReadOnlyList<PlatformBreakdown>> GetPlatformBreakdownAsync(

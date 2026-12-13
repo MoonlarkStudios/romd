@@ -1,0 +1,12 @@
+@media (max-width: 47.99em) {
+  .exceptionCount {
+    position: absolute;
+    top: 0;
+    right: 0;
+    padding-inline: 4px;
+    background: var(--mantine-color-orange-3);
+    color: var(--mantine-color-dark-9);
+  }
+  .exceptionCount svg { display: none; }
+  .exceptionCount [data-position="left"] { display: none; }
+}

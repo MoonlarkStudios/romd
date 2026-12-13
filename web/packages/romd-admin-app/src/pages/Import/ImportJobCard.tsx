@@ -1,4 +1,5 @@
 import { Alert, Button, Group, Loader, Text } from '@mantine/core';
+import { Link } from 'react-router';
 import { ImportReceipt } from '../../components/Import/ImportReceipt';
 import { useJob } from '../../hooks/api/useJobs';
 import { LiveImportPanel } from './LiveImportPanel';
@@ -10,18 +11,36 @@ import { LiveImportPanel } from './LiveImportPanel';
  */
 export function ImportJobCard({ jobId, onDismiss }: { jobId: string; onDismiss: () => void }) {
   const { data: job, isError, refetch } = useJob(jobId);
-  if (isError)
+  if (isError || (job && job.jobType !== 'upload'))
     return (
       <Alert
         color="red"
         title="Import status unavailable"
       >
-        <Button
-          variant="subtle"
-          onClick={() => void refetch()}
-        >
-          Retry status
-        </Button>
+        <Group gap="sm">
+          <Button
+            component={Link}
+            variant="light"
+            to={`/jobs/${jobId}`}
+          >
+            View job details
+          </Button>
+          {isError && (
+            <Button
+              variant="subtle"
+              onClick={() => void refetch()}
+            >
+              Retry status
+            </Button>
+          )}
+          <Button
+            variant="subtle"
+            color="gray"
+            onClick={onDismiss}
+          >
+            Dismiss
+          </Button>
+        </Group>
       </Alert>
     );
 
@@ -38,8 +57,6 @@ export function ImportJobCard({ jobId, onDismiss }: { jobId: string; onDismiss: 
       </Group>
     );
   }
-
-  if (job.jobType !== 'upload') return null;
 
   return job.isTerminal ? (
     <ImportReceipt

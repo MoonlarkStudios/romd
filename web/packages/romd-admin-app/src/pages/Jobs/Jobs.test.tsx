@@ -145,6 +145,92 @@ describe('media convergence history', () => {
 });
 
 describe('job history', () => {
+  it('keeps the selected filters visible when the mobile controls are collapsed', async () => {
+    render(<Jobs />, {
+      routerOptions: {
+        initialEntries: [
+          '/jobs?outcome=failed&archive=archived&type=upload&search=pack',
+        ],
+      },
+    });
+    const toggle = screen.getByRole('button', {
+      name: 'Filters (3)',
+    });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('Failed · Upload · Archived')).toBeInTheDocument();
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('Outcome')).toHaveValue('failed');
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Reset filters',
+      }),
+    );
+    await userEvent.click(toggle);
+    expect(toggle).toHaveTextContent(/^Filters$/);
+    expect(screen.queryByText('Failed · Upload · Archived')).not.toBeInTheDocument();
+  });
+
+  it('keeps URL dates visible when collapsed and clears the date range and cursor on reset', async () => {
+    const user = userEvent.setup();
+    render(<Jobs />, {
+      routerOptions: {
+        initialEntries: [
+          '/jobs?from=2026-09-01&before=2026-09-03&cursor=older',
+        ],
+      },
+    });
+    const dates = screen.getByRole('button', {
+      name: 'Dates (2)',
+    });
+    expect(dates).toHaveAttribute('aria-expanded', 'false');
+    expect(
+      screen.getByText('Created · From 2026-09-01 UTC · Before 2026-09-03 UTC'),
+    ).toBeInTheDocument();
+    const createdBefore = screen.getByLabelText('Created before (UTC)');
+    expect(createdBefore).not.toBeVisible();
+    expect(screen.getByText(/Archived jobs are retained/)).not.toBeVisible();
+    await user.click(dates);
+    expect(dates).toHaveAttribute('aria-expanded', 'true');
+    expect(createdBefore).toBeVisible();
+    expect(createdBefore).toHaveValue('2026-09-03');
+    expect(screen.getByText(/Archived jobs are retained/)).toBeVisible();
+    fireEvent.change(createdBefore, {
+      target: {
+        value: '2026-09-05',
+      },
+    });
+    expect(history).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        from: '2026-09-01T00:00:00Z',
+        before: '2026-09-05T00:00:00Z',
+        cursor: undefined,
+      }),
+    );
+    await user.click(dates);
+    expect(
+      screen.getByText('Created · From 2026-09-01 UTC · Before 2026-09-05 UTC'),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Reset filters',
+      }),
+    );
+    expect(screen.getByLabelText('Search jobs')).toHaveFocus();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Reset filters',
+      }),
+    ).not.toBeInTheDocument();
+    expect(history).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        from: undefined,
+        before: undefined,
+        cursor: undefined,
+      }),
+    );
+  });
+
   it('reads URL filters and links directly to a job', () => {
     render(<Jobs />, {
       routerOptions: {
@@ -222,14 +308,51 @@ describe('job history', () => {
       }),
     );
   });
-  it('disables pagination when the server has no next page', () => {
+  it('only offers older results when the server has another page', () => {
     state.nextCursor = null;
     render(<Jobs />);
     expect(
-      screen.getByRole('button', {
+      screen.queryByRole('button', {
         name: 'Older results',
       }),
-    ).toBeDisabled();
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Newest results',
+      }),
+    ).not.toBeInTheDocument();
+  });
+  it('can return to newest results from an empty last page without losing the filters', async () => {
+    state.nextCursor = null;
+    state.items = [];
+    render(<Jobs />, {
+      routerOptions: {
+        initialEntries: [
+          '/jobs?cursor=last&outcome=failed',
+        ],
+      },
+    });
+    expect(
+      screen.queryByRole('button', {
+        name: 'Older results',
+      }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Newest results',
+      }),
+    );
+    expect(history).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        cursor: undefined,
+        outcome: 'failed',
+      }),
+    );
+    expect(
+      screen.queryByRole('button', {
+        name: 'Newest results',
+      }),
+    ).not.toBeInTheDocument();
   });
   it('shows failed reads as errors, not empty history', async () => {
     state.available = false;
@@ -269,6 +392,15 @@ describe('job history', () => {
     await userEvent.click(
       await screen.findByRole('menuitem', {
         name: 'Archive',
+      }),
+    );
+    expect(archive).not.toHaveBeenCalled();
+    expect(
+      within(await screen.findByRole('dialog')).getByText(/30 days before scheduled deletion/),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Confirm archive',
       }),
     );
     expect(archive).toHaveBeenCalledExactlyOnceWith('u1');
@@ -361,7 +493,7 @@ describe('job table selection', () => {
       }),
     );
     expect(
-      await screen.findByText('2 eligible jobs will be updated. 1 selected jobs will be skipped.'),
+      await screen.findByText('2 eligible jobs will be updated. 1 selected job will be skipped.'),
     ).toBeInTheDocument();
     await userEvent.click(
       await screen.findByRole('button', {
@@ -395,6 +527,85 @@ describe('job table selection', () => {
     ).toBePartiallyChecked();
   });
 
+  it('reveals actions for keyboard selections and returns focus when clearing them', async () => {
+    const user = userEvent.setup();
+    render(<Jobs />);
+    const page = screen.getByRole('checkbox', {
+      name: 'Select this page',
+    });
+    const row = screen.getByRole('checkbox', {
+      name: 'Select Import pack.zip',
+    });
+    expect(
+      screen.queryByRole('button', {
+        name: 'Actions',
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Clear selection',
+      }),
+    ).not.toBeInTheDocument();
+    page.focus();
+    await user.tab();
+    expect(row).toHaveFocus();
+    await user.keyboard(' ');
+    expect(row).toBeChecked();
+    expect(row).toHaveFocus();
+    expect(
+      screen.getByRole('button', {
+        name: 'Actions',
+      }),
+    ).toBeEnabled();
+    await user.tab({
+      shift: true,
+    });
+    await user.tab({
+      shift: true,
+    });
+    expect(
+      screen.getByRole('button', {
+        name: 'Clear selection',
+      }),
+    ).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(page).toHaveFocus();
+    expect(page).not.toBeChecked();
+    expect(row).not.toBeChecked();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Actions',
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('explains selections with no available bulk action and still lets users clear them', async () => {
+    state.items = [
+      {
+        ...job,
+        isArchived: true,
+      },
+    ];
+    render(<Jobs />);
+    await userEvent.click(
+      screen.getByRole('checkbox', {
+        name: 'Select this page',
+      }),
+    );
+    expect(
+      screen.queryByRole('button', {
+        name: 'Actions',
+      }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('No available actions')).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Clear selection',
+      }),
+    );
+    expect(screen.queryByText('No available actions')).not.toBeInTheDocument();
+  });
+
   it('clears selection on pagination and filter changes', async () => {
     render(<Jobs />);
     await userEvent.click(
@@ -408,11 +619,11 @@ describe('job table selection', () => {
       }),
     );
     expect(
-      screen.getByRole('button', {
+      screen.queryByRole('button', {
         name: 'Actions',
         exact: true,
       }),
-    ).toBeDisabled();
+    ).not.toBeInTheDocument();
     await userEvent.click(
       screen.getByRole('checkbox', {
         name: 'Select this page',
@@ -425,11 +636,11 @@ describe('job table selection', () => {
       'completed',
     );
     expect(
-      screen.getByRole('button', {
+      screen.queryByRole('button', {
         name: 'Actions',
         exact: true,
       }),
-    ).toBeDisabled();
+    ).not.toBeInTheDocument();
   });
 
   it('cancels only selected active jobs after confirmation', async () => {
@@ -605,4 +816,163 @@ describe('job table selection', () => {
     expect(await screen.findByText('1 succeeded · 0 skipped · 0 failed.')).toBeInTheDocument();
     expect(archive).toHaveBeenCalledOnce();
   });
+});
+
+it('keeps the related group when resetting filters within a batch', async () => {
+  render(<Jobs />, {
+    routerOptions: {
+      initialEntries: [
+        '/jobs?correlationId=sample&outcome=failed&cursor=older',
+      ],
+    },
+  });
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Reset filters',
+    }),
+  );
+  expect(history).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      correlationId: 'sample',
+      outcome: undefined,
+      cursor: undefined,
+    }),
+  );
+  expect(
+    screen.getByRole('button', {
+      name: 'Clear group',
+    }),
+  ).toBeVisible();
+});
+
+it('opens exact related history, clears the group and resets paging', async () => {
+  render(<Jobs />, {
+    routerOptions: {
+      initialEntries: [
+        '/jobs?correlationId=sample&archive=all&cursor=next',
+      ],
+    },
+  });
+  expect(history).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      correlationId: 'sample',
+      archive: 'all',
+      cursor: 'next',
+    }),
+  );
+  expect(
+    screen.getAllByRole('link', {
+      name: 'Import results',
+    })[0],
+  ).toHaveAttribute('href', '/jobs/u1#import-results');
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Clear group',
+    }),
+  );
+  expect(history).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      correlationId: undefined,
+      archive: 'all',
+      cursor: undefined,
+    }),
+  );
+});
+
+it('keeps single action failures visible in job history', async () => {
+  archive.mockRejectedValueOnce(new Error('The job changed.'));
+  render(<Jobs />);
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Actions for Import pack.zip',
+    }),
+  );
+  await userEvent.click(
+    await screen.findByRole('menuitem', {
+      name: 'Archive',
+    }),
+  );
+  await userEvent.click(
+    await screen.findByRole('button', {
+      name: 'Confirm archive',
+    }),
+  );
+  expect(await screen.findByText('The job changed.')).toBeInTheDocument();
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Dismiss action result',
+    }),
+  );
+  expect(screen.queryByText('The job changed.')).not.toBeInTheDocument();
+});
+
+it('keeps partial outcomes readable and separates the date from the full local time', () => {
+  const createdAt = '2026-10-02T15:20:10Z';
+  state.items = [
+    {
+      ...job,
+      phase: 'CompletedWithErrors',
+      hasErrors: true,
+      createdAt,
+    },
+  ];
+  render(<Jobs />);
+  const badges = screen.getAllByTitle('Completed with errors');
+  expect(badges).toHaveLength(2);
+  for (const badge of badges) {
+    expect(within(badge).getByText('With errors')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(badge).getByText('Completed with errors')).toBeInTheDocument();
+  }
+  const date = new Date(createdAt);
+  const stamp = screen.getByText(date.toLocaleDateString());
+  expect(stamp).toHaveAttribute('datetime', createdAt);
+  expect(within(stamp).getByText(date.toLocaleTimeString())).toBeInTheDocument();
+});
+
+it('confirms a single server-folder move cancellation with source-specific consequences', async () => {
+  state.items = [
+    {
+      ...job,
+      jobType: 'upload',
+      phase: 'Copying',
+      isTerminal: false,
+      importMove: true,
+      importSourcePath: '/drop',
+    },
+  ];
+  render(<Jobs />);
+  const user = userEvent.setup();
+  const open = async () => {
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Actions for Import pack.zip',
+      }),
+    );
+    await user.click(
+      await screen.findByRole('menuitem', {
+        name: 'Cancel',
+      }),
+    );
+    return within(
+      await screen.findByRole('dialog', {
+        name: 'Cancel job?',
+      }),
+    );
+  };
+  const first = await open();
+  expect(first.getByText(/cannot restore originals already removed/)).toBeInTheDocument();
+  await user.click(
+    first.getByRole('button', {
+      name: 'Keep job',
+    }),
+  );
+  expect(cancel).not.toHaveBeenCalled();
+  const second = await open();
+  expect(cancel).not.toHaveBeenCalled();
+  await user.click(
+    second.getByRole('button', {
+      name: 'Confirm cancellation',
+    }),
+  );
+  expect(cancel).toHaveBeenCalledExactlyOnceWith('u1');
 });

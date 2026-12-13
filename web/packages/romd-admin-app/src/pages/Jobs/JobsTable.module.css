@@ -1,22 +1,50 @@
+.container { container-type: inline-size; min-width: 0; }
 .table { composes: table from "../../components/Workspace/WorkspaceTable.module.css"; }
 .selection { width: 32px; }
 .job { min-width: 170px; overflow-wrap: anywhere; }
 .link { color: inherit; text-decoration: none; font-weight: 550; }
-.link:hover { color: var(--mantine-color-teal-6); text-decoration: underline; }
+.link:hover, .link:focus-visible { color: var(--mantine-color-teal-6); text-decoration: underline; }
 .outcome { width: 150px; min-width: 150px; }
-.result { width: 120px; }
-.created { width: 145px; }
+.result { width: 190px; overflow-wrap: anywhere; }
+.created { width: 132px; white-space: nowrap; }
 .duration { width: 80px; white-space: nowrap; }
 .actions { width: 40px; }
 .mobile { display: none; }
-@media (max-width: 1000px) { .created, .duration { display: none; } }
-@media (max-width: 650px) {
+@container (max-width: 920px) { .created, .duration { display: none; } }
+@container (max-width: 660px) {
   .result, .outcome { display: none; }
-  .mobile { display: block; margin-top: 5px; }
+  .mobile { display: grid; gap: var(--mantine-spacing-xs); margin-top: var(--mantine-spacing-xs); }
   .job { min-width: 0; }
-  .table td, .table th { padding: 9px 4px; }
+  .table { --workspace-cell-padding-inline: 4px; }
 }
 
-.toolbar { height: 36px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.toolbar { min-height: 36px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .count { white-space: nowrap; }
-@media (max-width: 650px) { .updated { display: none; } }
+@container (max-width: 660px) { .updated { display: none; } }
+
+.filters { container-type: inline-size; min-width: 0; border: 0; padding: 0; margin: 0; }
+.filterRow {
+  display: grid;
+  align-items: end;
+  grid-template-columns: minmax(0, 1fr) 212px 230px 130px auto;
+  gap: var(--mantine-spacing-sm);
+}
+.filterRow > *, .advanced > * { min-width: 0; }
+.filterToggle, .filterSummary { display: none; }
+.advanced { display: contents; }
+.datePanel, .dateSummary, .filterSummary { grid-column: 1 / -1; overflow-wrap: anywhere; }
+@container (max-width: 888px) {
+  .filterRow { grid-template-columns: minmax(0, 1fr) auto; gap: var(--mantine-spacing-xs); }
+  .dateToggle, .dateSummary { display: none; }
+  .filterSummary { display: block; }
+  .filterToggle { display: inline-flex; }
+  .advanced { display: none; }
+  .filters[data-expanded] .advanced {
+    grid-column: 1 / -1;
+    display: grid;
+    gap: var(--mantine-spacing-xs);
+    grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  }
+  .dates { gap: var(--mantine-spacing-xs); }
+  .dates > * { flex: 1 1 145px; min-width: 0; }
+}

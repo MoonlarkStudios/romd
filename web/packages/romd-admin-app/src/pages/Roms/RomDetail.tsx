@@ -18,9 +18,12 @@ import { getRom } from '@romd/admin-api-client';
 import { IconArrowLeft, IconDots, IconTrash } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { HashRow } from '../../components/HashRow';
-import { importReceiptReturn } from '../../components/Import/importReceiptLinks';
+import {
+  importHistoryState,
+  importReceiptReturn,
+} from '../../components/Import/importReceiptLinks';
 import { RomDownloadButtons } from '../../components/RomDownloadButtons';
 import workspace from '../../components/Workspace/Workspace.module.css';
 import { romKeys, useDeleteRom } from '../../hooks/api/useRoms';
@@ -31,11 +34,15 @@ export function RomDetail() {
   const { romId = '' } = useParams();
   const [params] = useSearchParams();
   const receipt = importReceiptReturn(params);
+  const { state } = useLocation();
+  const history = receipt ? importHistoryState(state) : undefined;
   const backParams = new URLSearchParams(params);
   if (!backParams.has('tab')) backParams.set('tab', 'all');
+  const importParams = new URLSearchParams(backParams);
+  importParams.set('fromFile', romId);
   const back = receipt ?? `/roms?${backParams}`;
   const navigate = useNavigate();
-  const { canManageTitles } = usePermissions();
+  const { canManageTitles, canUploadRoms } = usePermissions();
   const deletion = useDeleteRom();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const query = useQuery({
@@ -72,6 +79,7 @@ export function RomDetail() {
         <Button
           component={Link}
           to={back}
+          state={history}
           variant="subtle"
           color="gray"
           p={0}
@@ -112,12 +120,7 @@ export function RomDetail() {
               >
                 <Title
                   order={1}
-                  style={{
-                    overflowWrap: 'anywhere',
-                    fontSize: 18,
-                    fontWeight: 600,
-                    lineHeight: 1.5,
-                  }}
+                  className={workspace.heading}
                 >
                   {rom.originalFilename}
                 </Title>
@@ -152,6 +155,35 @@ export function RomDetail() {
                 )}
               </Group>
             </Group>
+            {rom.status.toLowerCase() === 'unidentified' && (
+              <Group gap="sm">
+                <Text size="sm">Import a matching DAT to identify this file by checksum.</Text>
+                {canUploadRoms && (
+                  <Button
+                    component={Link}
+                    variant="light"
+                    state={history}
+                    to={`/roms/import?${importParams}`}
+                  >
+                    Import a DAT
+                  </Button>
+                )}
+              </Group>
+            )}
+            {rom.status.toLowerCase() === 'unrouted' && (
+              <Group gap="sm">
+                <Text size="sm">
+                  Check that a matching catalog is active and assigned to a system.
+                </Text>
+                <Button
+                  component={Link}
+                  variant="light"
+                  to="/roms?tab=attention"
+                >
+                  Review unrouted DATs
+                </Button>
+              </Group>
+            )}
             <section>
               <Stack gap="md">
                 <Title
@@ -385,6 +417,7 @@ export function RomDetail() {
                         onSuccess: () =>
                           navigate(back, {
                             replace: true,
+                            state: history,
                           }),
                       })
                     }

@@ -1,22 +1,17 @@
 import { Spotlight, spotlight } from '@mantine/spotlight';
 import {
-  IconBook,
-  IconDashboard,
+  IconChecklist,
   IconDatabase,
   IconDeviceGamepad2,
-  IconInbox,
-  IconLibrary,
   IconSearch,
-  IconSettings,
-  IconStackBack,
   IconUpload,
   IconUsers,
-  IconWorld,
 } from '@tabler/icons-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { usePlatforms } from '../hooks/api/usePlatforms';
 import { usePermissions } from '../hooks/usePermissions';
+import { workspaceSections } from './layout/destinations';
 
 interface SpotlightAction {
   id: string;
@@ -33,132 +28,45 @@ export function SpotlightSearch() {
   const [query, setQuery] = useState('');
 
   const navigationActions: SpotlightAction[] = useMemo(() => {
-    const all: (SpotlightAction & {
-      visible: boolean;
-    })[] = [
+    const all = workspaceSections({
+      canManageUsers,
+      canManageTitles,
+    }).flatMap((section) => section.items);
+    all.push(
       {
-        id: 'dashboard',
-        label: 'Dashboard',
-        description: 'View system overview and stats',
-        leftSection: <IconDashboard size={18} />,
-        onClick: () => navigate('/'),
-        visible: true,
+        path: '/roms?tab=all',
+        label: 'All files',
+        description: 'Search imported ROM filenames',
+        icon: IconDatabase,
       },
       {
-        id: 'catalog',
-        label: 'Catalog',
-        description: 'View and manage game titles',
-        leftSection: <IconBook size={18} />,
-        onClick: () => navigate('/catalog'),
-        visible: true,
-      },
-      {
-        id: 'inbox',
-        label: 'ROMs needing attention',
-        description: 'Route unrouted DATs and review unidentified files',
-        leftSection: <IconInbox size={18} />,
-        onClick: () => navigate('/roms?tab=attention'),
-        visible: canUploadRoms,
-      },
-      {
-        id: 'rom-files',
-        label: 'ROMs',
-        description: 'Search imported ROM filenames and inspect files',
-        leftSection: <IconDatabase size={18} />,
-        onClick: () => navigate('/roms?tab=all'),
-        visible: true,
-      },
-      {
-        id: 'systems',
-        label: 'Systems',
-        description: 'Browse systems, sources, and scoped titles',
-        leftSection: <IconDeviceGamepad2 size={18} />,
-        onClick: () => navigate('/systems'),
-        visible: true,
-      },
-      {
-        id: 'collections',
-        label: 'Collections',
-        description: 'Curate cross-system collections',
-        leftSection: <IconStackBack size={18} />,
-        onClick: () => navigate('/collections'),
-        visible: canUploadRoms,
-      },
-      {
-        id: 'libraries',
-        label: 'Libraries',
-        description: 'Manage library access and materialization',
-        leftSection: <IconLibrary size={18} />,
-        onClick: () => navigate('/libraries'),
-        visible: canManageTitles,
-      },
-      {
-        id: 'upload',
-        label: 'Import ROMs',
-        description: 'Upload ROMs, archives, and DAT catalogs',
-        leftSection: <IconUpload size={18} />,
-        onClick: () => navigate('/roms/import'),
-        visible: canUploadRoms,
-      },
-      {
-        id: 'storage',
-        label: 'Storage',
-        description: 'View CAS size and compression metrics',
-        leftSection: <IconDatabase size={18} />,
-        onClick: () => navigate('/storage'),
-        visible: true,
-      },
-      {
-        id: 'taxonomy',
-        label: 'Reference data',
-        description: 'Manage regions and languages',
-        leftSection: <IconWorld size={18} />,
-        onClick: () => navigate('/reference-data'),
-        visible: canManageTitles,
-      },
-      {
-        id: 'users',
-        label: 'Users',
-        description: 'Manage user access',
-        leftSection: <IconUsers size={18} />,
-        onClick: () => navigate('/users'),
-        visible: canManageUsers,
-      },
-      {
-        id: 'account',
+        path: '/account',
         label: 'My account',
         description: 'Password and active sessions',
-        leftSection: <IconUsers size={18} />,
-        onClick: () => navigate('/account'),
-        visible: true,
+        icon: IconUsers,
       },
-      {
-        id: 'integrations',
-        label: 'Integrations',
-        description: 'Configure metadata and artwork providers',
-        leftSection: <IconSettings size={18} />,
-        onClick: () => navigate('/integrations'),
-        visible: canManageUsers,
-      },
-      {
-        id: 'audit',
-        label: 'Audit log',
-        description: 'Review administrative changes',
-        leftSection: <IconSettings size={18} />,
-        onClick: () => navigate('/audit'),
-        visible: canManageUsers,
-      },
-      {
-        id: 'settings',
-        label: 'Settings',
-        description: 'Configure installation automation',
-        leftSection: <IconSettings size={18} />,
-        onClick: () => navigate('/settings'),
-        visible: canManageUsers,
-      },
-    ];
-
-    return all.filter((action) => action.visible).map(({ visible: _visible, ...action }) => action);
+    );
+    if (canUploadRoms)
+      all.push({
+        path: '/roms/import',
+        label: 'Import ROMs',
+        description: 'Upload ROMs, archives and DAT catalogs',
+        icon: IconUpload,
+      });
+    if (canManageTitles)
+      all.push({
+        path: '/catalog?view=review',
+        label: 'Needs review',
+        description: 'Review catalog matches and artwork',
+        icon: IconChecklist,
+      });
+    return all.map(({ path, label, description, icon: Icon }) => ({
+      id: path,
+      label,
+      description,
+      leftSection: <Icon size={18} />,
+      onClick: () => navigate(path),
+    }));
   }, [
     navigate,
     canUploadRoms,
@@ -191,7 +99,7 @@ export function SpotlightSearch() {
         .map((platform) => ({
           id: `system:${platform.key}`,
           label: platform.name,
-          description: `Open the ${platform.compactLabel} system hub`,
+          description: `Open the ${platform.compactLabel || platform.name} system hub`,
           leftSection: <IconDeviceGamepad2 size={18} />,
           onClick: () => navigate(`/systems/${platform.key}`),
         }));

@@ -1,62 +1,79 @@
-import { Anchor, Progress, Table, Text } from '@mantine/core';
+import { Group, Progress, Text } from '@mantine/core';
 import type { Job } from '@romd/admin-api-client';
 import { Link } from 'react-router';
 import { JobStatusBadge } from '../../components/Jobs/JobStatusBadge';
-import { getJobTitle, getJobTypeConfig } from '../../components/Jobs/jobTypeRegistry';
+import { jobResultUrl } from '../../components/Jobs/jobResults';
+import { getJobOutcome, getJobTitle } from '../../components/Jobs/jobTypeRegistry';
+import classes from './Dashboard.module.css';
 import { formatRelativeTime } from './utils';
 
 export function OverviewJobs({ jobs }: { jobs: Job[] }) {
   return (
-    <Table.ScrollContainer minWidth={440}>
-      <Table verticalSpacing="sm">
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>Job</Table.Th>
-            <Table.Th>Status</Table.Th>
-            <Table.Th>Progress</Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {jobs.map((job) => (
-            <Table.Tr key={job.id}>
-              <Table.Td>
-                <Anchor
-                  component={Link}
-                  to={`/jobs/${job.id}`}
+    <div>
+      {jobs.map((job) => {
+        const running = getJobOutcome(job) === 'running';
+        const progress = Math.round(Number(job.progressPercent ?? 0));
+        return (
+          <Link
+            key={job.id}
+            to={jobResultUrl(job)}
+            className={classes.job}
+          >
+            <Group
+              justify="space-between"
+              wrap="nowrap"
+              gap="xs"
+            >
+              <Text
+                size="sm"
+                fw={550}
+                className={classes.jobTitle}
+              >
+                {getJobTitle(job)}
+              </Text>
+              {running ? (
+                <Text
                   size="sm"
+                  c="dimmed"
                 >
-                  {getJobTitle(job)}
-                </Anchor>
+                  {progress}%
+                </Text>
+              ) : (
+                <JobStatusBadge job={job} />
+              )}
+            </Group>
+            {running && (
+              <Progress
+                value={progress}
+                aria-label={`${getJobTitle(job)} progress`}
+                size="sm"
+                color="teal"
+              />
+            )}
+            <Group
+              justify="space-between"
+              gap={4}
+            >
+              {running && (
                 <Text
                   size="xs"
                   c="dimmed"
                 >
-                  {getJobTypeConfig(job.jobType).label}
-                  {job.createdAt && ` · ${formatRelativeTime(job.createdAt)}`}
+                  Running
                 </Text>
-              </Table.Td>
-              <Table.Td>
-                <JobStatusBadge job={job} />
-              </Table.Td>
-              <Table.Td>
-                {!job.isTerminal ? (
-                  <>
-                    <Text size="xs">{Math.round(Number(job.progressPercent ?? 0))}%</Text>
-                    <Progress
-                      aria-label="Job progress"
-                      value={Number(job.progressPercent ?? 0)}
-                      color="teal"
-                      size="xs"
-                    />
-                  </>
-                ) : (
-                  '—'
-                )}
-              </Table.Td>
-            </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
-    </Table.ScrollContainer>
+              )}
+              {job.createdAt && (
+                <Text
+                  size="xs"
+                  c="dimmed"
+                >
+                  Created {formatRelativeTime(job.createdAt)}
+                </Text>
+              )}
+            </Group>
+          </Link>
+        );
+      })}
+    </div>
   );
 }

@@ -10,6 +10,11 @@ ROMD supplies no games or BIOS files. You provide your own collection. A DAT
 catalog describes expected releases and their checksums; importing a DAT does
 not download any games.
 
+On a new server the Dashboard guides the initial administrator through system
+setup, catalog readiness, importing and publication. If the catalog is still
+processing, let it finish before importing games. You can also include the DAT
+in the same upload as your games.
+
 ## 1. Add a system and a catalog
 
 Open **Systems → Add system**, search for a system, and choose **Add to your
@@ -37,9 +42,9 @@ folder**. ROMD clears stored files from the drop folder and leaves files that
 need review. For automatic checks and one-off copies through the Admin API, see
 [the server configuration](../self-hosting/configuration.md#path-import).
 
-Wait for the job to complete and inspect its file outcomes. ROMD matches
-content against the catalog by checksum. Import failures or unmatched files
-need review; a completed upload alone does not mean every file was accepted.
+Follow the import in **Activity** and open its results. ROMD matches content
+against the catalog by checksum. The default settings skip unmatched ROMs.
+Check the rejected and skipped counts even when the upload completed.
 
 Open **Catalog → Tracked titles** to review your collection. Use **All titles**
 to find other catalog entries and choose titles to track. Tracking is your

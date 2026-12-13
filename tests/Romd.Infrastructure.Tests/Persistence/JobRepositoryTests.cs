@@ -50,6 +50,43 @@ public sealed class JobRepositoryTests
     }
 
     [Fact]
+    public async Task CountFailedAsync_CountsAllVisibleActiveFailuresWithoutPartialOrArchivedJobs()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var db = database.Context;
+        var owner = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        db.Users.AddRange(new RomdUser { Id = owner, UserName = "owner" }, new RomdUser { Id = other, UserName = "other" });
+        var now = DateTimeOffset.UtcNow;
+        var uploads = Enumerable.Range(0, 103).Select(index =>
+        {
+            var job = UploadJob.Create($"pack-{index}.zip", createdAt: now, createdByUserId: index == 0 ? other : owner);
+            job.Fail("test failure", failedAt: now);
+            if (index == 1)
+                job.Archive(archivedAt: now);
+            return UploadJobEntity.FromDomain(job);
+        });
+        db.AddRange(uploads);
+        var partial = UploadJob.Create("partial.zip", createdAt: now, createdByUserId: owner);
+        partial.Start("partial", startedAt: now);
+        partial.BeginClassification();
+        partial.BeginDatIngestion();
+        partial.RecordDatResult(false, now, "unreadable");
+        partial.BeginRomIngestion();
+        partial.Complete(now);
+        db.Add(UploadJobEntity.FromDomain(partial));
+        await db.SaveChangesAsync();
+        var repository = new JobRepository(db, TimeProvider.System);
+
+        (await repository.CountFailedAsync(new JobVisibilityScope(owner, false, false))).ShouldBe(101);
+        (await repository.CountFailedAsync(new JobVisibilityScope(other, false, false))).ShouldBe(1);
+        (await repository.CountFailedAsync(new JobVisibilityScope(null, false, false))).ShouldBe(102);
+        var filter = new JobListFilter(null, null, "failed", null, "active", null, null, null, null, 200);
+        (await repository.ListAsync(filter)).Count.ShouldBe(102);
+        (await repository.CountFailedAsync(new JobVisibilityScope(null, false, true))).ShouldBe(0);
+    }
+
+    [Fact]
     public async Task ListAsync_TiedTimestamps_PagesWithoutDuplicatesAndHonorsFilters()
     {
         await using var database = await CreateDatabaseAsync();

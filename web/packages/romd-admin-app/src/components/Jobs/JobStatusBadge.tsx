@@ -1,16 +1,25 @@
-import { Badge } from '@mantine/core';
+import { Badge, VisuallyHidden } from '@mantine/core';
 import type { Job } from '@romd/admin-api-client';
 import { getJobOutcome, jobOutcomes } from './jobTypeRegistry';
 
 export function JobStatusBadge({ job }: { job: Job }) {
-  const status = jobOutcomes[getJobOutcome(job)];
+  const outcome = getJobOutcome(job);
+  const status = jobOutcomes[outcome];
   return (
     <Badge
+      title={outcome === 'partial' ? status.label : undefined}
       color={status.color}
       size="sm"
       variant="light"
     >
-      {status.label}
+      {outcome === 'partial' ? (
+        <>
+          <span aria-hidden="true">With errors</span>
+          <VisuallyHidden>{status.label}</VisuallyHidden>
+        </>
+      ) : (
+        status.label
+      )}
     </Badge>
   );
 }

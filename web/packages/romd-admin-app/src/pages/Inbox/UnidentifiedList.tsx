@@ -1,8 +1,7 @@
 import { Alert, Box, Button, Group, Paper, Text } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
-import { notifications } from '@mantine/notifications';
 import type { Rom } from '@romd/admin-api-client';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 import { EmptyState } from '../../components/EmptyState';
 import { DEFAULT_ROW_HEIGHT, VirtualList } from '../../components/power-ui';
 import { useDeleteRom } from '../../hooks/api/useRoms';
@@ -12,38 +11,24 @@ import { useLibraryData } from '../Library/useLibraryData';
 
 /**
  * The unidentified-files tray: stored ROMs that matched no DAT entry.
- * Reuses the Library row/detail components; heavy bulk operations stay
- * on the ROM Library page.
  */
 export function UnidentifiedList() {
   const { canManageTitles } = usePermissions();
   const isMobile = useMediaQuery('(max-width: 768px)');
-  const navigate = useNavigate();
   const [params] = useSearchParams();
+  const next = new URLSearchParams(params);
+  next.set('tab', 'attention');
 
   const libraryData = useLibraryData('Unidentified');
   const deleteRomMutation = useDeleteRom();
 
-  const handleDelete = async (rom: Rom) => {
+  const handleDelete = (rom: Rom) => {
     if (
       !canManageTitles ||
       !window.confirm(`Delete ${rom.originalFilename}? This cannot be undone.`)
     )
       return;
-    try {
-      await deleteRomMutation.mutateAsync(rom.id);
-      notifications.show({
-        title: 'File deleted',
-        message: `${rom.originalFilename} has been removed.`,
-        color: 'green',
-      });
-    } catch {
-      notifications.show({
-        title: 'Delete failed',
-        message: 'Failed to delete the file. Please try again.',
-        color: 'red',
-      });
-    }
+    deleteRomMutation.mutate(rom.id);
   };
 
   return (
@@ -54,6 +39,16 @@ export function UnidentifiedList() {
         overflow: 'hidden',
       }}
     >
+      {deleteRomMutation.isError && (
+        <Alert
+          color="red"
+          withCloseButton
+          closeButtonLabel="Dismiss deletion error"
+          onClose={() => deleteRomMutation.reset()}
+        >
+          Could not delete the file. Open its actions to try again.
+        </Alert>
+      )}
       {libraryData.isError && (
         <Alert color="red">
           Unidentified files could not be loaded.
@@ -101,19 +96,17 @@ export function UnidentifiedList() {
                 renderItem={(rom: Rom, _index: number, isSelected: boolean) => (
                   <RomRow
                     rom={rom}
+                    to={`/roms/${rom.id}?${next}`}
                     isSelected={isSelected}
-                    onDelete={canManageTitles ? handleDelete : undefined}
+                    onDelete={
+                      canManageTitles && !deleteRomMutation.isPending ? handleDelete : undefined
+                    }
                     compact={isMobile}
                   />
                 )}
                 isLoading={libraryData.isLoading}
                 emptyContent={!libraryData.isError && <EmptyState title="No unidentified files" />}
                 height="100%"
-                onItemClick={(rom: Rom) => {
-                  const next = new URLSearchParams(params);
-                  next.set('tab', 'attention');
-                  navigate(`/roms/${rom.id}?${next}`);
-                }}
                 onScrollEnd={libraryData.hasMore ? libraryData.loadMore : undefined}
                 striped
                 highlightOnHover
@@ -133,9 +126,19 @@ export function UnidentifiedList() {
               size="xs"
               c="dimmed"
             >
-              {libraryData.items.length.toLocaleString()} files
-              {libraryData.hasMore && ' • Scroll for more'}
+              {libraryData.items.length.toLocaleString()}{' '}
+              {libraryData.items.length === 1 ? 'file' : 'files'} loaded
             </Text>
+            {libraryData.hasMore && (
+              <Button
+                size="compact-xs"
+                variant="subtle"
+                loading={libraryData.isFetchingNextPage}
+                onClick={() => void libraryData.loadMore()}
+              >
+                Load more files
+              </Button>
+            )}
           </Group>
         </Box>
       </Group>

@@ -61,7 +61,8 @@ export function useImportSession() {
       ? rawBatch
       : undefined;
   const [staged, setStaged] = useState<StagedFile[]>([]);
-  const [defaultPlatformId, setDefaultPlatformId] = useState<string | null>(null);
+  const origin = params.get('systemKey');
+  const [selectedSystem, setDefaultPlatformId] = useState<string | null>();
   const [allowUnidentified, setAllowUnidentified] = useState(false);
   const [trackMatchedTitles, setTrackMatchedTitles] = useState(true);
   const [trackedOnly, setTrackedOnly] = useState(false);
@@ -220,7 +221,7 @@ export function useImportSession() {
     );
   };
 
-  const startImport = async () => {
+  const startImport = async (defaultPlatformId?: string | null) => {
     if (!staged.length || busy.current) return;
     busy.current = true;
     setIsStarting(true);
@@ -366,7 +367,8 @@ export function useImportSession() {
     removeFile,
     removeInvalidFiles,
     clearStaged,
-    defaultPlatformId,
+    origin,
+    selectedSystem,
     setDefaultPlatformId,
     allowUnidentified,
     setAllowUnidentified,
@@ -381,6 +383,8 @@ export function useImportSession() {
     retryPending: !!planRef.current,
     cancelUpload: () => abortRef.current?.abort(),
     activeJobIds,
+    batchId,
+    batchJobs,
     selectedJobId: jobId && activeJobIds.includes(jobId) ? jobId : activeJobIds[0],
     jobNames,
     hasMoreJobs: batch.hasNextPage,

@@ -38,6 +38,7 @@ it.each([
       isError={false}
     />,
   );
+  expect(screen.getByText(`${unidentifiedCount + unroutedCount} to review`)).toBeInTheDocument();
   expect(
     screen.getByRole('link', {
       name: `Library: ${label}`,

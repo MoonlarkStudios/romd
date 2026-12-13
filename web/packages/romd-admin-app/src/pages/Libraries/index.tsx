@@ -5,6 +5,7 @@ import {
   Group,
   Modal,
   MultiSelect,
+  NativeSelect,
   Radio,
   Select,
   SimpleGrid,
@@ -24,13 +25,13 @@ import {
 } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { reviewReturnPath } from '../../components/Title/reviewHandoff';
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useCreateLibrary, useLibraries } from '../../hooks/api/useLibraryManagement';
 import { usePlatforms } from '../../hooks/api/usePlatforms';
 import classes from './Libraries.module.css';
 import { TitleOverridePicker } from './libraryForm';
+import { libraryDirectory } from './libraryNavigation';
 import {
   allTitlesLibraryConfiguration,
   defaultLibraryConfiguration,
@@ -45,15 +46,20 @@ export function Libraries() {
   const libraries = useLibraries();
   const create = useCreateLibrary();
   const navigate = useNavigate();
-  const [params] = useSearchParams();
-  const inspect = params.get('inspect');
-  const returnToReview = reviewReturnPath(params.get('reviewReturn'));
-  const inspection = new URLSearchParams({
-    tab: 'preview',
-  });
-  if (inspect) inspection.set('inspect', inspect);
-  if (returnToReview) inspection.set('reviewReturn', returnToReview);
-  const [search, setSearch] = useState('');
+  const [params, setParams] = useSearchParams();
+  const { inspect, origin, originLabel, status, search, workspaceSearch } =
+    libraryDirectory(params);
+  const filter = (q: string, publication: string) => {
+    const next = new URLSearchParams(params);
+    if (q) next.set('q', q);
+    else next.delete('q');
+    if (publication) next.set('status', publication);
+    else next.delete('status');
+    setParams(next, {
+      replace: true,
+      preventScrollReset: true,
+    });
+  };
   const [opened, setOpened] = useState(false);
   const [name, setName] = useState('');
   const [ratingAge, setRatingAge] = useState<MaxMinimumAgeValue>('18');
@@ -69,9 +75,13 @@ export function Libraries() {
       setSelection(value);
     }
   };
-  const filtered = (libraries.data ?? []).filter((l) =>
-    l.name.toLowerCase().includes(search.toLowerCase()),
-  );
+  const filtered = (libraries.data ?? []).filter((library) => {
+    if (!library.name.toLowerCase().includes(search.toLowerCase())) return false;
+    const state = publicationStatus(library);
+    if (status === 'unpublished') return state === 'Draft' || state === 'Unpublished changes';
+    if (status === 'invalid') return state === 'Needs attention';
+    return true;
+  });
   return (
     <div className={classes.page}>
       <div className={classes.hero}>
@@ -117,14 +127,14 @@ export function Libraries() {
           >
             Choose a library to inspect this game.
           </Text>
-          {returnToReview && (
+          {origin && (
             <Button
               component={Link}
-              to={returnToReview}
+              to={origin}
               variant="subtle"
               size="compact-sm"
             >
-              Back to review
+              {originLabel}
             </Button>
           )}
         </Group>
@@ -141,14 +151,40 @@ export function Libraries() {
             ? `${filtered.length} ${filtered.length === 1 ? 'library' : 'libraries'}`
             : 'Libraries'}
         </Text>
-        <TextInput
-          aria-label="Search libraries"
-          placeholder="Find a library"
-          leftSection={<IconSearch size={16} />}
-          value={search}
-          onChange={(e) => setSearch(e.currentTarget.value)}
-          w={250}
-        />
+        <Group
+          gap="xs"
+          maw="100%"
+        >
+          <NativeSelect
+            maw="100%"
+            aria-label="Publication status"
+            value={status}
+            onChange={(event) => filter(search, event.currentTarget.value)}
+            data={[
+              {
+                value: '',
+                label: 'All libraries',
+              },
+              {
+                value: 'unpublished',
+                label: 'Drafts and unpublished changes',
+              },
+              {
+                value: 'invalid',
+                label: 'Invalid library rules',
+              },
+            ]}
+          />
+          <TextInput
+            aria-label="Search libraries"
+            placeholder="Find a library"
+            leftSection={<IconSearch size={16} />}
+            value={search}
+            onChange={(e) => filter(e.currentTarget.value, status)}
+            w={250}
+            maw="100%"
+          />
+        </Group>
       </Group>
       {libraries.isError ? (
         <Alert
@@ -178,13 +214,13 @@ export function Libraries() {
         </Stack>
       ) : filtered.length === 0 ? (
         <div className={classes.empty}>
-          <Title order={3}>{search ? 'No matching libraries' : 'No libraries yet'}</Title>
-          {search && (
+          <Title order={3}>{search || status ? 'No matching libraries' : 'No libraries yet'}</Title>
+          {(search || status) && (
             <Button
               variant="subtle"
-              onClick={() => setSearch('')}
+              onClick={() => filter('', '')}
             >
-              Clear search
+              Clear filters
             </Button>
           )}
         </div>
@@ -193,7 +229,7 @@ export function Libraries() {
           {filtered.map((library) => (
             <li key={library.id}>
               <Link
-                to={`/libraries/${library.id}${inspect ? `?${inspection}` : ''}`}
+                to={`/libraries/${library.id}${workspaceSearch}`}
                 className={classes.libraryRow}
               >
                 <div>

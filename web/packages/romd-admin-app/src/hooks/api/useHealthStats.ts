@@ -39,6 +39,8 @@ export function useHealthStats() {
       }
       return mapHealthStats(response.data as SystemHealth);
     },
-    staleTime: Number.POSITIVE_INFINITY,
+    // File counts receive realtime signals. The per-user failure count also changes on archive.
+    staleTime: 10_000,
+    refetchInterval: 30_000,
   });
 }

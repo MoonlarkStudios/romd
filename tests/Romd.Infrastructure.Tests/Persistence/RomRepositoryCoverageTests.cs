@@ -43,8 +43,10 @@ public sealed class RomRepositoryCoverageTests : IDisposable
         await SeedCoverageGraphAsync(db);
         var repository = Romd.PostgreSql.TestSupport.MediaTestServices.CreateRomRepository(db);
 
+        _commands.Clear();
         var coverage = await repository.GetCoverageBreakdownAsync();
 
+        _commands.Commands.ShouldHaveSingleItem();
         // Tracked: title 1 (owned) + title 2 (unowned). Title 3 is owned but untracked → excluded.
         coverage.ExpectedTitleCount.ShouldBe(2);
         coverage.LocalPayloadTitleCount.ShouldBe(1);
@@ -124,6 +126,59 @@ public sealed class RomRepositoryCoverageTests : IDisposable
         coverage.LocalPayloadTitleCount.ShouldBe(0);
         coverage.CompleteTitleCount.ShouldBe(0);
         coverage.PartialTitleCount.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task GetStatusCountsAsync_ReadsOneSnapshotAndMatchesFileFilters()
+    {
+        using var db = CreateDb();
+        var repository = MediaTestServices.CreateRomRepository(db);
+        (await repository.GetStatusCountsAsync()).ShouldBe(new RomStatusCounts(0, 0, 0));
+
+        await SeedCoverageGraphAsync(db);
+        db.Files.Add(new FileEntityPersistence { Id = 2, Sha256 = NewSha256(2), Size = 1, SizeOnDisk = 1 });
+        db.StageOriginalRom(new OriginalRomFixture
+        {
+            Id = 2,
+            OriginalFilename = "unmatched.sfc",
+            FileId = 2,
+            Sha1 = NewSha1(2),
+            Md5 = NewMd5(2),
+            Crc32 = Crc32.FromUInt32(2),
+            CreatedAt = DateTimeOffset.UtcNow,
+            CreatedByUserId = Guid.NewGuid()
+        });
+        await db.PublishOriginalRomsAsync();
+        await db.SaveChangesAsync();
+
+        _commands.Clear();
+        var counts = await repository.GetStatusCountsAsync();
+        _commands.Commands.ShouldHaveSingleItem();
+        counts.ShouldBe(new RomStatusCounts(2, 1, 1));
+        (await repository.ListAsync(RomCatalogStatus.Cataloged)).Items.Count.ShouldBe(counts.CatalogedCount);
+        (await repository.ListAsync(RomCatalogStatus.Unidentified)).Items.Count.ShouldBe(counts.UnidentifiedCount);
+
+        await db.CatalogSources.ExecuteUpdateAsync(setters => setters.SetProperty(s => s.Status, "Disabled"));
+        counts = await repository.GetStatusCountsAsync();
+        counts.ShouldBe(new RomStatusCounts(2, 1, 0));
+        (await repository.ListAsync(RomCatalogStatus.Unrouted)).Items.Count.ShouldBe(counts.UnroutedCount);
+        (await repository.ListAsync(RomCatalogStatus.Unidentified)).Items.Count.ShouldBe(counts.UnidentifiedCount);
+    }
+
+    [Fact]
+    public async Task GetLatestActiveImportAtAsync_ReturnsOnlyActiveDatTimestamp()
+    {
+        using var db = CreateDb();
+        var repository = new DatRepository(db, TimeProvider.System);
+        (await repository.GetLatestActiveImportAtAsync()).ShouldBeNull();
+        await SeedCoverageGraphAsync(db);
+        var importedAt = await db.DatFiles.Select(d => d.CreatedAt).SingleAsync();
+
+        _commands.Clear();
+        (await repository.GetLatestActiveImportAtAsync()).ShouldBe(importedAt);
+        _commands.Commands.ShouldHaveSingleItem().ShouldContain("max(");
+        await db.DatFiles.ExecuteUpdateAsync(setters => setters.SetProperty(d => d.Lifecycle, "PendingActivation"));
+        (await repository.GetLatestActiveImportAtAsync()).ShouldBeNull();
     }
 
     [Fact]

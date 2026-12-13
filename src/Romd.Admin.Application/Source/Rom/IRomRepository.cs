@@ -49,6 +49,7 @@ public interface IRomRepository
         int limit = 50,
         CancellationToken cancellationToken = default);
 
+    Task<RomStatusCounts> GetStatusCountsAsync(CancellationToken cancellationToken = default);
     Task<CollectionStats> GetStatsAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<PlatformBreakdown>> GetPlatformBreakdownAsync(
         CancellationToken cancellationToken = default);

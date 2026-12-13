@@ -2,7 +2,9 @@ import { MantineProvider } from '@mantine/core';
 import {
   assignUserLibrary,
   assignUserRole,
+  getLibraryAccountAccess,
   getUser,
+  type Library,
   listLibraries,
   type User,
   updateUser,
@@ -27,6 +29,7 @@ vi.mock('../../contexts/AuthContext', () => ({
 }));
 vi.mock('@romd/admin-api-client', async () => ({
   ...(await vi.importActual('@romd/admin-api-client')),
+  getLibraryAccountAccess: vi.fn(),
   getUser: vi.fn(),
   listLibraries: vi.fn(),
   updateUser: vi.fn(),
@@ -40,6 +43,7 @@ const account: User = {
     'User',
   ],
   libraryId: null,
+  assignmentRevision: 'reviewed',
   createdAt: '2026-01-01T00:00:00Z',
   updatedAt: null,
 };
@@ -164,4 +168,241 @@ it('saves email independently and preserves the draft on failure', async () => {
   expect(email).toHaveValue('draft@example.com');
   expect(assignUserRole).not.toHaveBeenCalled();
   expect(assignUserLibrary).not.toHaveBeenCalled();
+});
+
+const currentLibrary: Library = {
+  id: 'family',
+  name: 'Family',
+  configurationState: 'Valid',
+  lastMaterializedAt: '2026-10-02T00:00:00Z',
+  createdAt: '2026-10-01T00:00:00Z',
+  itemCount: 1,
+  needsMaterialization: false,
+  isDefault: false,
+  exportFormats: [],
+};
+
+async function openAssignment() {
+  vi.mocked(getUser).mockResolvedValue({
+    data: {
+      ...account,
+      libraryId: currentLibrary.id,
+    },
+  } as Awaited<ReturnType<typeof getUser>>);
+  vi.mocked(listLibraries).mockResolvedValue({
+    data: finalPage([
+      currentLibrary,
+      {
+        ...currentLibrary,
+        id: 'kids',
+        name: 'Kids',
+        lastMaterializedAt: null,
+        needsMaterialization: true,
+      },
+      {
+        ...currentLibrary,
+        id: 'guests',
+        name: 'Guests',
+      },
+    ]),
+  } as Awaited<ReturnType<typeof listLibraries>>);
+  const { cache } = mount();
+  await userEvent.click(
+    await screen.findByRole('tab', {
+      name: 'Access',
+    }),
+  );
+  const input = await screen.findByLabelText('Assigned library', {
+    selector: 'input',
+  });
+  await waitFor(() => expect(input).toHaveValue('Family'));
+  return {
+    input,
+    cache,
+  };
+}
+
+it('checks the current assignment from effective access without changing the account', async () => {
+  vi.mocked(getLibraryAccountAccess).mockResolvedValue({
+    data: {
+      state: 'Unassigned',
+      libraryId: null,
+      libraryName: null,
+      publishedAt: null,
+      ownedGames: null,
+      selectedGameVisible: null,
+    },
+  } as Awaited<ReturnType<typeof getLibraryAccountAccess>>);
+  mount();
+  await userEvent.click(
+    await screen.findByRole('button', {
+      name: 'Check access',
+    }),
+  );
+  expect(await screen.findByText('This account has no assigned library.')).toBeVisible();
+  expect(getLibraryAccountAccess).toHaveBeenCalledWith(
+    expect.objectContaining({
+      path: {
+        userId: 'member',
+      },
+    }),
+  );
+  expect(
+    screen.queryByRole('link', {
+      name: 'Open account',
+    }),
+  ).toBeNull();
+  expect(assignUserLibrary).not.toHaveBeenCalled();
+});
+
+it('requires review of the affected account, draft and sessions before a move', async () => {
+  const { input } = await openAssignment();
+  await userEvent.click(input);
+  await userEvent.click(
+    await screen.findByRole('option', {
+      name: 'Kids',
+      hidden: true,
+    }),
+  );
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Save library',
+    }),
+  );
+  expect(await screen.findByText('Move member@example.com from Family to Kids.')).toBeVisible();
+  expect(screen.getByText(/access after the library is published/)).toBeVisible();
+  expect(screen.getByText(/active sessions for this account will end/)).toBeVisible();
+  expect(assignUserLibrary).not.toHaveBeenCalled();
+  const response = {
+    data: {
+      ...account,
+      libraryId: 'kids',
+      assignmentRevision: 'updated',
+    },
+  };
+  vi.mocked(getUser).mockResolvedValue(response as Awaited<ReturnType<typeof getUser>>);
+  vi.mocked(assignUserLibrary).mockResolvedValue(
+    response as Awaited<ReturnType<typeof assignUserLibrary>>,
+  );
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Move account',
+    }),
+  );
+  expect(await screen.findByText(/Consumer library saved/)).toBeVisible();
+  expect(assignUserLibrary).toHaveBeenCalledWith({
+    path: {
+      userId: 'member',
+    },
+    headers: {
+      'If-Match': '"reviewed"',
+    },
+    body: {
+      libraryId: 'kids',
+    },
+  });
+  expect(input).toHaveValue('Kids');
+  expect(
+    screen.getByRole('button', {
+      name: 'Save library',
+    }),
+  ).toBeDisabled();
+});
+
+it('keeps a cancelled unassignment as an unsaved change', async () => {
+  const { input } = await openAssignment();
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Unassign library',
+    }),
+  );
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Save library',
+    }),
+  );
+  expect(
+    await screen.findByText(
+      /Remove member@example.com from Family. They will have no library access/,
+    ),
+  ).toBeVisible();
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Cancel',
+    }),
+  );
+  expect(assignUserLibrary).not.toHaveBeenCalled();
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Discard library change',
+    }),
+  );
+  expect(input).toHaveValue('Family');
+});
+
+it('submits the reviewed revision after a refresh and recovers from a concurrent move', async () => {
+  const { input, cache } = await openAssignment();
+  await userEvent.click(input);
+  await userEvent.click(
+    await screen.findByRole('option', {
+      name: 'Kids',
+      hidden: true,
+    }),
+  );
+  const external = {
+    ...account,
+    libraryId: 'guests',
+    assignmentRevision: 'external',
+  };
+  act(() =>
+    cache.setQueryData(
+      [
+        'users',
+        'detail',
+        'member',
+      ],
+      external,
+    ),
+  );
+  vi.mocked(getUser).mockResolvedValue({
+    data: external,
+  } as Awaited<ReturnType<typeof getUser>>);
+  vi.mocked(assignUserLibrary).mockResolvedValue({
+    error: {
+      detail: 'Stale revision.',
+    },
+    response: new Response(null, {
+      status: 412,
+    }),
+  } as Awaited<ReturnType<typeof assignUserLibrary>>);
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Save library',
+    }),
+  );
+  expect(await screen.findByText('Move member@example.com from Family to Kids.')).toBeVisible();
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Move account',
+    }),
+  );
+  await userEvent.click(
+    await screen.findByRole('button', {
+      name: 'Review current assignment',
+    }),
+  );
+  expect(assignUserLibrary).toHaveBeenCalledWith(
+    expect.objectContaining({
+      headers: {
+        'If-Match': '"reviewed"',
+      },
+    }),
+  );
+  expect(assignUserLibrary).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(input).toHaveValue('Guests'));
+  expect(
+    screen.getByRole('button', {
+      name: 'Save library',
+    }),
+  ).toBeDisabled();
 });

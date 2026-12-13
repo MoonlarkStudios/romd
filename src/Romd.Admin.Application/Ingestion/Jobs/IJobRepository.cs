@@ -15,7 +15,10 @@ public interface IJobRepository
     /// </summary>
     Task<Job?> GetByIdAsync(Guid id, CancellationToken ct = default);
 
-    /// <summary>Internal health sampling; HTTP collections use ListAsync and explicit visibility.</summary>
+    /// <summary>Counts visible, non-archived failed jobs across the entire history.</summary>
+    Task<int> CountFailedAsync(JobVisibilityScope visibility, CancellationToken ct = default);
+
+    /// <summary>Internal sampling. HTTP collections use ListAsync and explicit visibility.</summary>
     Task<IReadOnlyList<Job>> GetRecentAsync(int limit = 50, bool includeArchived = false, CancellationToken ct = default);
     /// <summary>Changes only archive columns, with terminal state and visibility rechecked by the database.</summary>
     Task<Job?> SetArchivedAsync(Guid jobId, bool isArchived, JobVisibilityScope visibility, CancellationToken ct = default);

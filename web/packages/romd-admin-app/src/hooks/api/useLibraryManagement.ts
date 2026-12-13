@@ -52,10 +52,14 @@ export const libraryManagementKeys = {
       ...libraryManagementKeys.all,
       'evaluation',
     ] as const,
-  visibility: (titleId: string) =>
+  visibilityForAllTitles: () =>
     [
       ...libraryManagementKeys.all,
       'visibility',
+    ] as const,
+  visibility: (titleId: string) =>
+    [
+      ...libraryManagementKeys.visibilityForAllTitles(),
       titleId,
     ] as const,
   detail: (libraryId: string) =>
@@ -73,11 +77,15 @@ export const libraryManagementKeys = {
       ...libraryManagementKeys.discSetOptions(),
       libraryId,
     ] as const,
-  diagnostics: (libraryId: string, titleId: string) =>
+  diagnosticsFor: (libraryId: string) =>
     [
       ...libraryManagementKeys.all,
       'diagnostics',
       libraryId,
+    ] as const,
+  diagnostics: (libraryId: string, titleId: string) =>
+    [
+      ...libraryManagementKeys.diagnosticsFor(libraryId),
       titleId,
     ] as const,
 };
@@ -230,6 +238,7 @@ export function useLibraryTitleVisibility(libraryId: string, titleId: string | n
       libraryId,
     ],
     enabled: titleId !== null,
+    staleTime: 0,
     queryFn: async ({ signal }) => {
       const response = await getLibraryTitleVisibility({
         path: {

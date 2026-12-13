@@ -34,6 +34,7 @@ export function CollectionWorkspace() {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [attaching, setAttaching] = useState(false);
+  const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   const previousResetKey = useRef(collectionId);
@@ -44,6 +45,7 @@ export function CollectionWorkspace() {
     setDeleting(false);
     setAttaching(false);
     setBusy(false);
+    setNotice(undefined);
   }, [
     collectionId,
   ]);
@@ -150,7 +152,10 @@ export function CollectionWorkspace() {
                 variant="light"
                 {...workspaceActionProps}
                 disabled={busy}
-                onClick={() => setEditing(true)}
+                onClick={() => {
+                  setNotice(undefined);
+                  setEditing(true);
+                }}
               >
                 Edit details & artwork
               </Button>
@@ -216,11 +221,20 @@ export function CollectionWorkspace() {
           )}
         </Group>
       )}
+      {notice && (
+        <Text
+          role="status"
+          size="sm"
+        >
+          {notice}
+        </Text>
+      )}
       <Tabs
         value={tab}
         onChange={(value) => {
           if (value && !busy) {
             const next = new URLSearchParams(params);
+            setNotice(undefined);
             next.set('tab', value);
             setParams(next);
           }
@@ -264,7 +278,14 @@ export function CollectionWorkspace() {
           collection={detail}
           canEdit={canEdit}
           onBusyChange={setBusy}
-          onAttach={permissions.canManageUsers ? () => setAttaching(true) : undefined}
+          onAttach={
+            permissions.canManageUsers
+              ? () => {
+                  setNotice(undefined);
+                  setAttaching(true);
+                }
+              : undefined
+          }
         />
       )}
       {tab === 'audiences' && (
@@ -283,11 +304,13 @@ export function CollectionWorkspace() {
           key={`attach-${collectionId}`}
           collectionId={collectionId}
           opened={attaching}
+          onAttached={setNotice}
           onClose={() => setAttaching(false)}
         />
       )}
       <CollectionFormModal
         opened={editing}
+        onSaved={() => setNotice('Collection details saved.')}
         onClose={() => setEditing(false)}
         collection={detail}
         coverChoices={detail.items}

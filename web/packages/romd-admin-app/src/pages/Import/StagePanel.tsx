@@ -36,6 +36,13 @@ export function StagePanel(props: ReturnType<typeof useImportSession>) {
   const openFiles = useRef<(() => void) | null>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const platforms = usePlatforms();
+  const { origin, selectedSystem } = props;
+  const originSystem = platforms.data?.find((system) => system.key === origin);
+  const defaultPlatformId =
+    selectedSystem === undefined ? (originSystem?.key ?? null) : selectedSystem;
+  const needsOrigin = props.hasDats && !!origin && selectedSystem === undefined;
+  const checkingSystem = needsOrigin && platforms.isPending;
+  const unknownSystem = needsOrigin && !originSystem && !platforms.isPending;
   const { canManageTitles } = usePermissions();
   const { staged, isStarting, uploadProgress: progress, retryPending } = props;
   const locked = isStarting || retryPending;
@@ -48,6 +55,15 @@ export function StagePanel(props: ReturnType<typeof useImportSession>) {
         >
           Files to import
         </Title>
+        {originSystem && (
+          <Text
+            size="sm"
+            c="dimmed"
+          >
+            Opened from {originSystem.name}. ROMD matches ROMs by checksum across systems. You can
+            change the system for DAT catalogs before uploading.
+          </Text>
+        )}
         {!locked && (
           <Dropzone
             onDrop={props.addFiles}
@@ -231,11 +247,29 @@ export function StagePanel(props: ReturnType<typeof useImportSession>) {
               canKeepUnmatched={canManageTitles}
               disabled={locked}
             />
+            {props.hasDats && !locked && (platforms.isError || unknownSystem) && (
+              <Alert
+                color="orange"
+                title={platforms.isError ? 'Could not load systems' : 'Original system unavailable'}
+              >
+                <Text size="sm">
+                  Choose a system below or leave the field empty to route catalogs by their headers.
+                </Text>
+                {platforms.isError && (
+                  <Button
+                    variant="subtle"
+                    onClick={() => void platforms.refetch()}
+                  >
+                    Retry systems
+                  </Button>
+                )}
+              </Alert>
+            )}
             {props.hasDats && (
               <Select
                 label="Assign catalogs to system"
                 placeholder="Let ROMD route by header"
-                value={props.defaultPlatformId}
+                value={defaultPlatformId}
                 onChange={props.setDefaultPlatformId}
                 data={(platforms.data ?? []).map((platform) => ({
                   value: platform.key,
@@ -326,8 +360,8 @@ export function StagePanel(props: ReturnType<typeof useImportSession>) {
                 {...workspaceActionProps}
                 leftSection={<IconUpload size={16} />}
                 loading={isStarting}
-                disabled={!!props.stagingIssue && !retryPending}
-                onClick={() => void props.startImport()}
+                disabled={(!!props.stagingIssue || checkingSystem) && !retryPending}
+                onClick={() => void props.startImport(defaultPlatformId)}
               >
                 {retryPending
                   ? 'Retry remaining uploads'

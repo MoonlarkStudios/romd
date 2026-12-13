@@ -1,0 +1,18 @@
+.inventory {
+  container-type: inline-size;
+}
+
+.compactDetails {
+  display: none;
+}
+
+@container (max-width: 40rem) {
+  .secondary {
+    display: none;
+  }
+
+  .compactDetails {
+    display: block;
+    margin-block-start: var(--mantine-spacing-xs);
+  }
+}

@@ -1,12 +1,27 @@
-import { Alert, Button, Group, Skeleton, Stack, Text, Title } from '@mantine/core';
-import { notifications } from '@mantine/notifications';
+import {
+  ActionIcon,
+  Alert,
+  Anchor,
+  Button,
+  Group,
+  Menu,
+  Modal,
+  Skeleton,
+  Stack,
+  Text,
+  Title,
+} from '@mantine/core';
 import type { Dat } from '@romd/admin-api-client';
-import { IconInboxOff, IconTrash } from '@tabler/icons-react';
+import { IconArrowLeft, IconDots, IconInboxOff, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { AsyncBoundary } from '../../components/AsyncBoundary';
 import { EmptyState } from '../../components/EmptyState';
-import { importReceiptReturn } from '../../components/Import/importReceiptLinks';
+import {
+  importHistoryState,
+  importReceiptReturn,
+} from '../../components/Import/importReceiptLinks';
+import workspace from '../../components/Workspace/Workspace.module.css';
 import { useUnroutedDats } from '../../hooks/api/useDats';
 import { usePlatforms } from '../../hooks/api/usePlatforms';
 import { useLibraryStats, usePurgeUnidentifiedRoms } from '../../hooks/api/useRoms';
@@ -14,77 +29,50 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { NewSystemModal } from './NewSystemModal';
 import { UnidentifiedList } from './UnidentifiedList';
 import { UnroutedDatCard } from './UnroutedDatCard';
+import { useRoutingResults } from './useRoutingResults';
 
-/**
- * Team-wide triage tray: unrouted DATs (with the ROMs blocked behind them)
- * and unidentified files. Every item resolved here permanently teaches the
- * system — assignments can be remembered as aliases for future auto-routing.
- */
 export function Inbox({ embedded = false }: { embedded?: boolean }) {
   const [params, setParams] = useSearchParams();
   const datId = params.get('dat');
   const receipt = importReceiptReturn(params);
+  const history = importHistoryState(useLocation().state);
   const { canManageTitles } = usePermissions();
   const unroutedQuery = useUnroutedDats();
   const platformsQuery = usePlatforms();
   const statsQuery = useLibraryStats();
   const purgeMutation = usePurgeUnidentifiedRoms();
+  const [confirmPurge, setConfirmPurge] = useState(false);
+  const [creation, setCreation] = useState<{
+    target: Dat;
+    rememberAlias: boolean;
+  } | null>(null);
+  const { results, onAssigned, dismiss } = useRoutingResults();
 
-  const [newSystemTarget, setNewSystemTarget] = useState<Dat | null>(null);
-  const [newSystemRememberAlias, setNewSystemRememberAlias] = useState(true);
-
-  const unidentifiedCount = Number(statsQuery.data?.unidentifiedCount ?? 0);
-  const unroutedCount = Number(statsQuery.data?.unroutedCount ?? 0);
+  const stats = statsQuery.isSuccess ? statsQuery.data : undefined;
   const unroutedDats = unroutedQuery.data ?? [];
-  const targetDats = datId ? unroutedDats.filter((dat) => dat.id === datId) : unroutedDats;
-
-  const isLoaded = unroutedQuery.isSuccess && statsQuery.isSuccess;
+  const targetDats = unroutedDats.filter(
+    (dat) =>
+      (!datId || dat.id === datId) &&
+      (!unroutedQuery.isFetching || !results.some((result) => result.dat.id === dat.id)),
+  );
   const allCaughtUp =
-    isLoaded &&
+    unroutedQuery.isSuccess &&
     !datId &&
     unroutedDats.length === 0 &&
-    unidentifiedCount === 0 &&
-    unroutedCount === 0;
-
-  const handleCreateSystem = (summary: Dat, rememberAlias: boolean) => {
-    setNewSystemRememberAlias(rememberAlias);
-    setNewSystemTarget(summary);
-  };
-
-  const handlePurgeInbox = async () => {
-    const confirmed = window.confirm(
-      `Delete all ${unidentifiedCount.toLocaleString()} unidentified files? This cannot be undone.`,
-    );
-    if (!confirmed) return;
-    try {
-      const result = await purgeMutation.mutateAsync();
-      const deleted = Number(result.deletedCount);
-      const reclaimed = Number(result.reclaimedFileCount);
-      notifications.show({
-        title: 'Inbox cleared',
-        message:
-          `Removed ${deleted.toLocaleString()} unidentified file${deleted === 1 ? '' : 's'}` +
-          (reclaimed > 0
-            ? `; reclaimed ${reclaimed.toLocaleString()} stored file${reclaimed === 1 ? '' : 's'}.`
-            : '.'),
-        color: 'green',
-      });
-    } catch {
-      notifications.show({
-        title: 'Clear failed',
-        message: 'Failed to clear the inbox. Please try again.',
-        color: 'red',
-      });
-    }
-  };
+    stats?.unidentifiedCount === 0 &&
+    stats.unroutedCount === 0;
 
   return (
-    <Stack gap="xl">
+    <Stack gap="lg">
       {receipt && (
         <Button
           component={Link}
           to={receipt}
+          state={history}
           variant="subtle"
+          color="gray"
+          p={0}
+          leftSection={<IconArrowLeft size={15} />}
           w="fit-content"
         >
           Back to import results
@@ -96,32 +84,88 @@ export function Inbox({ embedded = false }: { embedded?: boolean }) {
           <Button
             variant="subtle"
             onClick={() =>
-              setParams((prior) => {
-                const next = new URLSearchParams(prior);
-                next.delete('dat');
-                return next;
-              })
+              setParams(
+                (prior) => {
+                  const next = new URLSearchParams(prior);
+                  next.delete('dat');
+                  return next;
+                },
+                {
+                  state: history,
+                },
+              )
             }
           >
             Show all catalogs
           </Button>
         </Group>
       )}
-      {datId && unroutedQuery.isSuccess && targetDats.length === 0 && (
-        <Alert color="gray">This catalog has been routed or is no longer available.</Alert>
-      )}
+      {datId &&
+        unroutedQuery.isSuccess &&
+        targetDats.length === 0 &&
+        !results.some((result) => result.dat.id === datId) && (
+          <Alert color="gray">This catalog has been routed or is no longer available.</Alert>
+        )}
       {!embedded && (
-        <Stack gap={0}>
-          <Title order={2}>Inbox</Title>
-          <Text
-            size="sm"
-            c="dimmed"
-          >
-            Team-wide triage — route incoming DATs, review unidentified files
-          </Text>
-        </Stack>
+        <Title
+          order={1}
+          className={workspace.heading}
+        >
+          Inbox
+        </Title>
       )}
-
+      {results.map(({ dat, system, saving, error }) => (
+        <Alert
+          key={dat.id}
+          color={error ? 'orange' : 'teal'}
+          title={error ? 'Catalog assigned, alias not saved' : 'Catalog assigned'}
+          role={error ? 'alert' : 'status'}
+          withCloseButton={!saving}
+          closeButtonLabel="Dismiss assignment result"
+          onClose={() => dismiss(dat.id)}
+        >
+          <Stack gap="xs">
+            <Text size="sm">
+              {dat.name} assigned to{' '}
+              <Anchor
+                component={Link}
+                to={`/systems/${system.key}`}
+                size="sm"
+              >
+                {system.name}
+              </Anchor>
+              .
+            </Text>
+            {saving && <Text size="sm">Saving alias…</Text>}
+            {error && (
+              <Group gap="sm">
+                <Text size="sm">{error}</Text>
+                <Button
+                  variant="default"
+                  size="xs"
+                  onClick={() => onAssigned(dat, system, true)}
+                >
+                  Retry alias
+                </Button>
+              </Group>
+            )}
+          </Stack>
+        </Alert>
+      ))}
+      {purgeMutation.isSuccess && (
+        <Alert
+          role="status"
+          color="teal"
+          withCloseButton
+          closeButtonLabel="Dismiss deletion result"
+          onClose={() => purgeMutation.reset()}
+        >
+          Removed {purgeMutation.data.deletedCount.toLocaleString()} unidentified{' '}
+          {purgeMutation.data.deletedCount === 1 ? 'file' : 'files'}.
+          {purgeMutation.data.reclaimedFileCount > 0 &&
+            ` Reclaimed ${purgeMutation.data.reclaimedFileCount.toLocaleString()} stored ${purgeMutation.data.reclaimedFileCount === 1 ? 'file' : 'files'}.`}
+        </Alert>
+      )}
       {allCaughtUp ? (
         <EmptyState
           icon={<IconInboxOff size={48} />}
@@ -130,34 +174,63 @@ export function Inbox({ embedded = false }: { embedded?: boolean }) {
         />
       ) : (
         <>
-          <Stack gap="sm">
-            <Group
-              justify="space-between"
-              align="baseline"
+          {!datId && statsQuery.isError && (
+            <Alert
+              color="red"
+              title="File counts unavailable"
             >
-              <Text
-                size="xs"
-                c="dimmed"
-                tt="uppercase"
-                fw={700}
-                style={{
-                  letterSpacing: '0.5px',
-                }}
+              <Button
+                variant="subtle"
+                onClick={() => void statsQuery.refetch()}
               >
-                Unrouted DATs ({targetDats.length})
-              </Text>
-              {!datId && unroutedCount > 0 && (
+                Retry file counts
+              </Button>
+            </Alert>
+          )}
+          {!datId && stats && (stats.unroutedCount > 0 || stats.unidentifiedCount > 0) && (
+            <Group gap="sm">
+              {stats.unroutedCount > 0 && (
                 <Button
                   component={Link}
                   to="/roms?tab=all&status=unrouted"
-                  variant="subtle"
-                  size="xs"
+                  variant="light"
                 >
-                  Review {unroutedCount.toLocaleString()} unrouted{' '}
-                  {unroutedCount === 1 ? 'file' : 'files'}
+                  Review {stats.unroutedCount.toLocaleString()} unrouted{' '}
+                  {stats.unroutedCount === 1 ? 'file' : 'files'}
+                </Button>
+              )}
+              {stats.unidentifiedCount > 0 && (
+                <Button
+                  component={Link}
+                  to="/roms?tab=all&status=unidentified"
+                  variant="light"
+                >
+                  Review {stats.unidentifiedCount.toLocaleString()} unidentified{' '}
+                  {stats.unidentifiedCount === 1 ? 'file' : 'files'}
                 </Button>
               )}
             </Group>
+          )}
+          <Stack gap="sm">
+            <Title
+              order={2}
+              className={workspace.sectionHeading}
+            >
+              Unrouted DATs{unroutedQuery.isSuccess && ` (${targetDats.length.toLocaleString()})`}
+            </Title>
+            {platformsQuery.isError && canManageTitles && targetDats.length > 0 && (
+              <Alert
+                color="red"
+                title="Systems unavailable"
+              >
+                <Button
+                  variant="subtle"
+                  onClick={() => void platformsQuery.refetch()}
+                >
+                  Retry systems
+                </Button>
+              </Alert>
+            )}
             <AsyncBoundary
               query={unroutedQuery}
               loadingFallback={
@@ -167,11 +240,13 @@ export function Inbox({ embedded = false }: { embedded?: boolean }) {
                 />
               }
               emptyFallback={
-                <EmptyState
-                  title="No unrouted DATs"
-                  description="Uploaded DATs that can't route themselves by header name will appear here."
-                  size="sm"
-                />
+                !datId && (
+                  <EmptyState
+                    title="No unrouted DATs"
+                    description="Catalogs that ROMD cannot match by header name will appear here."
+                    size="sm"
+                  />
+                )
               }
             >
               {() => (
@@ -182,7 +257,13 @@ export function Inbox({ embedded = false }: { embedded?: boolean }) {
                       summary={summary}
                       platforms={platformsQuery.data ?? []}
                       canRoute={canManageTitles}
-                      onCreateSystem={handleCreateSystem}
+                      onAssigned={onAssigned}
+                      onCreateSystem={(target, rememberAlias) =>
+                        setCreation({
+                          target,
+                          rememberAlias,
+                        })
+                      }
                     />
                   ))}
                 </Stack>
@@ -192,45 +273,110 @@ export function Inbox({ embedded = false }: { embedded?: boolean }) {
 
           {!datId && (
             <Stack gap="sm">
-              <Group
-                justify="space-between"
-                align="center"
-              >
-                <Text
-                  size="xs"
-                  c="dimmed"
-                  tt="uppercase"
-                  fw={700}
-                  style={{
-                    letterSpacing: '0.5px',
-                  }}
+              <Group justify="space-between">
+                <Title
+                  order={2}
+                  className={workspace.sectionHeading}
                 >
-                  Unidentified files ({unidentifiedCount.toLocaleString()})
-                </Text>
-                {canManageTitles && unidentifiedCount > 0 && (
-                  <Button
-                    size="xs"
-                    variant="light"
-                    color="red"
-                    leftSection={<IconTrash size={14} />}
-                    onClick={handlePurgeInbox}
-                    loading={purgeMutation.isPending}
-                  >
-                    Delete all
-                  </Button>
+                  Unidentified files{stats && ` (${stats.unidentifiedCount.toLocaleString()})`}
+                </Title>
+                {canManageTitles && stats && stats.unidentifiedCount > 0 && (
+                  <Menu position="bottom-end">
+                    <Menu.Target>
+                      <ActionIcon
+                        aria-label="Unidentified file actions"
+                        variant="subtle"
+                        color="gray"
+                      >
+                        <IconDots size={18} />
+                      </ActionIcon>
+                    </Menu.Target>
+                    <Menu.Dropdown>
+                      <Menu.Item
+                        color="red"
+                        leftSection={<IconTrash size={16} />}
+                        onClick={() => {
+                          purgeMutation.reset();
+                          setConfirmPurge(true);
+                        }}
+                      >
+                        Delete all unidentified files
+                      </Menu.Item>
+                    </Menu.Dropdown>
+                  </Menu>
                 )}
               </Group>
-              <UnidentifiedList />
+              {stats?.unidentifiedCount === 0 ? (
+                <Text
+                  size="sm"
+                  c="dimmed"
+                >
+                  No unidentified files.
+                </Text>
+              ) : (
+                <>
+                  <Text
+                    size="sm"
+                    c="dimmed"
+                  >
+                    Open a file to check its hashes. Import a matching DAT to identify files by
+                    checksum.
+                  </Text>
+                  <UnidentifiedList />
+                </>
+              )}
             </Stack>
           )}
         </>
       )}
 
-      <NewSystemModal
-        target={newSystemTarget}
-        rememberAlias={newSystemRememberAlias}
-        onClose={() => setNewSystemTarget(null)}
-      />
+      {creation && (
+        <NewSystemModal
+          {...creation}
+          onAssigned={onAssigned}
+          onClose={() => setCreation(null)}
+        />
+      )}
+      <Modal
+        opened={confirmPurge}
+        onClose={() => {
+          if (!purgeMutation.isPending) setConfirmPurge(false);
+        }}
+        title="Delete all unidentified files?"
+        centered
+      >
+        <Stack>
+          <Text size="sm">
+            This deletes every unidentified file across the server, including files outside the
+            visible list. This cannot be undone.
+          </Text>
+          {purgeMutation.isError && (
+            <Alert color="red">Could not delete the files. Try again.</Alert>
+          )}
+          <Group justify="flex-end">
+            <Button
+              variant="default"
+              disabled={purgeMutation.isPending}
+              onClick={() => setConfirmPurge(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              color="red"
+              disabled={!stats?.unidentifiedCount || !canManageTitles}
+              loading={purgeMutation.isPending}
+              onClick={() =>
+                purgeMutation.mutate(undefined, {
+                  onSuccess: () => setConfirmPurge(false),
+                })
+              }
+            >
+              Delete all {stats?.unidentifiedCount.toLocaleString()}{' '}
+              {stats?.unidentifiedCount === 1 ? 'file' : 'files'}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </Stack>
   );
 }

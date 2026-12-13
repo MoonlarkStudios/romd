@@ -24,6 +24,7 @@ export function ReleaseInspector({
   preference,
   canManageTitles,
   savingPreference,
+  preferenceResult,
   onSetPin,
   discSets,
   onReviewDiscSet,
@@ -37,6 +38,7 @@ export function ReleaseInspector({
   preference?: ReleasePreference;
   canManageTitles: boolean;
   savingPreference: boolean;
+  preferenceResult?: 'pinned' | 'automatic' | 'failed';
   onSetPin: (catalogReleaseId: string | null) => void;
   discSets?: DiscSet[];
   onReviewDiscSet: (id: string) => void;
@@ -106,6 +108,24 @@ export function ReleaseInspector({
               >
                 {pinned ? 'Use automatic preference' : 'Use as preferred'}
               </Button>
+              {preferenceResult === 'failed' ? (
+                <Text
+                  role="alert"
+                  c="red"
+                  size="sm"
+                >
+                  Could not update release preference. Try again.
+                </Text>
+              ) : preferenceResult ? (
+                <Text
+                  role="status"
+                  size="sm"
+                >
+                  {preferenceResult === 'pinned'
+                    ? 'Preferred release pinned.'
+                    : 'Automatic release preference restored.'}
+                </Text>
+              ) : null}
               {!canonicalId ? (
                 <Text
                   size="xs"

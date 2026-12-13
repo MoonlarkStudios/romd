@@ -14,6 +14,24 @@ namespace Romd.Infrastructure.Tests.Persistence;
 
 public sealed partial class MediaReconciliationSchemaTests
 {
+    [Fact]
+    public async Task CountFailedAsync_HidesMediaFailuresFromNonAdminCallers()
+    {
+        var (db, graph) = await SetupAsync();
+        await using var owned = db;
+        var claim = await AcceptExecutionAsync(db, new MediaReconciliationSubject.LogicalRom(graph.RomId), conversion: true);
+        using (JobExecutionFenceScope.Enter(claim.Job.Id, claim.FenceToken, TimeProvider.System))
+        {
+            var execution = Execution(db, StoppedCustody(), PolicyDecision(TargetDecoder, true));
+            (await execution.FinishAsync(claim.Job.Id, 1, MediaReconciliationOutcomeKind.Failed, "fixture-failure", true))
+                .IsError.ShouldBeFalse();
+        }
+
+        var repository = new JobRepository(db, TimeProvider.System);
+        (await repository.CountFailedAsync(new JobVisibilityScope(null, true, false))).ShouldBe(1);
+        (await repository.CountFailedAsync(new JobVisibilityScope(null, false, false))).ShouldBe(0);
+    }
+
     [Theory]
     [InlineData("LogicalRom")]
     [InlineData("Representation")]

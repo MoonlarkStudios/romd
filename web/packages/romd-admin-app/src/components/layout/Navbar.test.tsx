@@ -11,23 +11,20 @@ const permissions = vi.hoisted(() => ({
 }));
 const counts = vi.hoisted(() => ({
   unidentified: 2,
-  dats: 1,
+  unrouted: 1,
   success: true,
 }));
 vi.mock('../../hooks/usePermissions', () => ({
   usePermissions: () => permissions,
 }));
-vi.mock('../../hooks/api/useDats', () => ({
-  useUnroutedDats: () => ({
-    isSuccess: counts.success,
-    data: Array(counts.dats).fill({}),
-  }),
-}));
-vi.mock('../../hooks/api/useRoms', () => ({
-  useLibraryStats: () => ({
+vi.mock('../../hooks/api/useDashboardStatusBar', () => ({
+  useDashboardStatusBar: () => ({
     isSuccess: counts.success,
     data: {
-      unidentifiedCount: counts.unidentified,
+      health: {
+        unidentifiedCount: counts.unidentified,
+        unroutedCount: counts.unrouted,
+      },
     },
   }),
 }));
@@ -39,7 +36,7 @@ beforeEach(() => {
   });
   Object.assign(counts, {
     unidentified: 2,
-    dats: 1,
+    unrouted: 1,
     success: true,
   });
 });
@@ -98,6 +95,11 @@ it('does not expose privileged navigation to a read-only user', () => {
   render(<Navbar />);
   expect(
     screen.queryByRole('link', {
+      name: 'Systems',
+    }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('link', {
       name: 'Users',
     }),
   ).not.toBeInTheDocument();
@@ -123,7 +125,7 @@ it('does not expose privileged navigation to a read-only user', () => {
   ).toBeInTheDocument();
   for (const name of [
     'Dashboard',
-    'Systems',
+    'Collections',
     'Catalog',
     'Jobs',
     'Storage',
@@ -140,6 +142,11 @@ it('shows Collections to contributors but reserves Reference data for managers a
     canManageUsers: false,
   });
   render(<Navbar />);
+  expect(
+    screen.queryByRole('link', {
+      name: 'Systems',
+    }),
+  ).not.toBeInTheDocument();
   expect(
     screen.getByRole('link', {
       name: 'Collections',
@@ -192,7 +199,7 @@ it.each([
 });
 it('hides zero attention counts', () => {
   counts.unidentified = 0;
-  counts.dats = 0;
+  counts.unrouted = 0;
   render(<Navbar />);
   expect(screen.queryByText('0')).not.toBeInTheDocument();
 });

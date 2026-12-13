@@ -1,13 +1,28 @@
-import { Anchor, Badge, Button, Group, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core';
+import {
+  ActionIcon,
+  Alert,
+  Anchor,
+  Button,
+  Group,
+  Stack,
+  Text,
+  Title,
+  Tooltip,
+} from '@mantine/core';
 import type { EnrichmentWorkbenchCounts } from '@romd/admin-api-client';
-import { IconRefresh, IconUpload } from '@tabler/icons-react';
+import { IconExternalLink, IconRefresh, IconUpload } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { type TitleStatus, titleStatusLabels } from '../../components/Title/enrichmentPresentation';
 import workspace from '../../components/Workspace/Workspace.module.css';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
+import { Attention } from './Attention';
+import { Capacity } from './Capacity';
+import { CollectionProgress } from './CollectionProgress';
+import classes from './Dashboard.module.css';
 import { FirstLibrary } from './FirstLibrary';
 import { OverviewJobs } from './OverviewJobs';
 import { OverviewSection } from './OverviewSection';
+import { Quality } from './Quality';
 import { useOverview } from './useOverview';
 
 /** Workspace views in chip order; Settled is deliberately not counted here. */
@@ -37,54 +52,38 @@ export function Dashboard() {
   const model = useOverview();
   const {
     health,
+    systems,
     enrichment,
-    enrichmentCounts,
     collection,
     running,
     queued,
-    failed,
     audit,
     permissions,
     consumerPortalUrl,
     assignedLibrary,
   } = model;
-  const firstRun = assignedLibrary?.starterSetupComplete === false;
-  const issues = [
-    {
-      label: 'Unidentified files',
-      count: health.data?.unidentifiedCount ?? 0,
-      to: '/roms?status=unidentified',
-      scope: 'Files',
-      visible: permissions.canUploadRoms,
-    },
-    {
-      label: 'Files without a destination',
-      count: health.data?.unroutedCount ?? 0,
-      to: '/roms?status=unrouted',
-      scope: 'Files',
-      visible: permissions.canUploadRoms,
-    },
-  ].filter((issue) => issue.visible && issue.count > 0);
-  const attention = {
-    isPending: health.isPending || failed.isPending,
-    isError: health.isError || failed.isError,
-    dataUpdatedAt: Math.min(health.dataUpdatedAt, failed.dataUpdatedAt),
-    refetch: () =>
-      Promise.allSettled([
-        health.refetch(),
-        failed.refetch(),
-      ]),
-  };
-  const stats = collection.data;
-  const trackedTitles = Number(enrichmentCounts.data?.total ?? 0);
+  const starter =
+    assignedLibrary.data?.starterSetupComplete === false ? assignedLibrary.data : undefined;
+
+  // Independent snapshots can briefly contain the same job as it starts running.
+  const active = running.isSuccess ? running.data.items : [];
+  const waiting = queued.isSuccess ? queued.data.items : [];
+  const jobs = [
+    ...active,
+    ...waiting.filter((job) => !active.some((item) => item.id === job.id)),
+  ];
+  const hasJobs = jobs.length > 0;
+  const showProgress =
+    !starter || collection.isError || !!Number(collection.data?.trackedTitleCount);
   return (
     <Stack
-      className={workspace.page}
-      gap="lg"
+      className={`${workspace.page} ${classes.dashboard}`}
+      gap="md"
     >
       <Group
         className={workspace.hero}
         justify="space-between"
+        gap="xs"
       >
         <Title
           order={1}
@@ -92,25 +91,37 @@ export function Dashboard() {
         >
           Dashboard
         </Title>
-        <Group gap="sm">
-          {consumerPortalUrl && !firstRun && (
-            <Button
+        <Group
+          gap="xs"
+          className={classes.heroActions}
+        >
+          {consumerPortalUrl && !starter && (
+            <Anchor
               component="a"
               href={consumerPortalUrl}
-              variant="default"
+              size="sm"
+              mr={4}
+              aria-label="Open consumer portal"
             >
-              Open consumer portal
-            </Button>
+              <Group gap={5}>
+                <span className={classes.portalLabel}>Open consumer portal</span>
+                <span className={classes.portalCompact}>Consumer portal</span>
+                <IconExternalLink size={15} />
+              </Group>
+            </Anchor>
           )}
-          <Button
-            variant="default"
-            leftSection={<IconRefresh size={16} />}
-            loading={model.refreshing}
-            onClick={() => void model.refresh()}
-          >
-            Refresh
-          </Button>
-          {permissions.canUploadRoms && !firstRun && (
+          <Tooltip label="Refresh">
+            <ActionIcon
+              variant="default"
+              size="lg"
+              aria-label="Refresh"
+              loading={model.refreshing}
+              onClick={() => void model.refresh()}
+            >
+              <IconRefresh size={17} />
+            </ActionIcon>
+          </Tooltip>
+          {permissions.canUploadRoms && (!starter || systems.isError || health.isError) && (
             <Button
               component={Link}
               to="/roms/import"
@@ -122,349 +133,116 @@ export function Dashboard() {
           )}
         </Group>
       </Group>
-      {firstRun && (
+      {starter && systems.isSuccess && health.isSuccess && (
         <FirstLibrary
-          library={assignedLibrary}
+          library={starter}
           health={health.data}
+          systems={systems.data}
         />
       )}
-      <OverviewSection
-        title="Needs attention"
-        query={attention}
-      >
-        {!issues.length && !failed.data?.items.length ? (
-          <Group>
-            <Badge
-              color="teal"
-              variant="light"
-            >
-              No outstanding items
-            </Badge>
-            <Text
-              size="sm"
-              c="dimmed"
-            >
-              No issues in the file and failed-job summaries available to you.
-            </Text>
-          </Group>
-        ) : (
-          <Stack>
-            {!!issues.length && (
-              <Table.ScrollContainer minWidth={430}>
-                <Table verticalSpacing="sm">
-                  <Table.Thead>
-                    <Table.Tr>
-                      <Table.Th>Issue</Table.Th>
-                      <Table.Th>Scope</Table.Th>
-                      <Table.Th>Count</Table.Th>
-                      <Table.Th>Action</Table.Th>
-                    </Table.Tr>
-                  </Table.Thead>
-                  <Table.Tbody>
-                    {issues.map((issue) => (
-                      <Table.Tr key={issue.label}>
-                        <Table.Td>{issue.label}</Table.Td>
-                        <Table.Td>
-                          <Text
-                            size="sm"
-                            c="dimmed"
-                          >
-                            {issue.scope}
-                          </Text>
-                        </Table.Td>
-                        <Table.Td>
-                          <Badge
-                            color="orange"
-                            variant="light"
-                          >
-                            {issue.count.toLocaleString()}
-                          </Badge>
-                        </Table.Td>
-                        <Table.Td>
-                          <Anchor
-                            component={Link}
-                            to={issue.to}
-                            size="sm"
-                            aria-label={`Review ${issue.label.toLowerCase()}`}
-                          >
-                            Review
-                          </Anchor>
-                        </Table.Td>
-                      </Table.Tr>
-                    ))}
-                  </Table.Tbody>
-                </Table>
-              </Table.ScrollContainer>
-            )}
-            {!!failed.data?.items.length && (
-              <Stack gap="xs">
-                <Group justify="space-between">
-                  <Text
-                    fw={600}
-                    size="sm"
+      {assignedLibrary.isError && (
+        <Alert color="orange">
+          Your assigned library could not be loaded.{' '}
+          <Button
+            variant="subtle"
+            size="compact-sm"
+            onClick={() => void assignedLibrary.refetch()}
+          >
+            Retry library
+          </Button>
+        </Alert>
+      )}
+      <div className={classes.overview}>
+        <Attention model={model} />
+        {(!starter ||
+          hasJobs ||
+          running.isError ||
+          queued.isError ||
+          health.data?.totalRoms !== 0) && (
+          <Stack
+            className={workspace.panel}
+            gap="sm"
+          >
+            <Group justify="space-between">
+              <Title
+                order={2}
+                className={workspace.sectionHeading}
+              >
+                Background jobs
+              </Title>
+              <Anchor
+                component={Link}
+                to="/jobs"
+                size="sm"
+              >
+                All jobs
+              </Anchor>
+            </Group>
+            <Group gap="lg">
+              {[
+                {
+                  query: running,
+                  outcome: 'running',
+                  name: 'Running',
+                },
+                {
+                  query: queued,
+                  outcome: 'queued',
+                  name: 'Queued',
+                },
+              ].map(({ query, outcome, name }) =>
+                query.isError ? (
+                  <Button
+                    key={outcome}
+                    color="red"
+                    variant="subtle"
+                    size="compact-sm"
+                    onClick={() => void query.refetch()}
                   >
-                    Recent failed jobs
-                  </Text>
+                    {name} unavailable
+                  </Button>
+                ) : (
                   <Anchor
                     component={Link}
-                    to="/jobs?outcome=failed"
+                    key={outcome}
+                    to={`/jobs?outcome=${outcome}`}
                     size="sm"
                   >
-                    View failed jobs
+                    {name} · {query.isPending ? '…' : query.data.items.length}
+                    {query.data?.hasNextPage ? '+' : ''}
                   </Anchor>
-                </Group>
-                <OverviewJobs jobs={failed.data.items} />
-                {failed.data.nextCursor && (
-                  <Text
-                    size="xs"
-                    c="dimmed"
-                  >
-                    Showing the latest five. More failed jobs are available in Jobs.
-                  </Text>
-                )}
-              </Stack>
+                ),
+              )}
+            </Group>
+            {hasJobs ? (
+              <OverviewJobs jobs={jobs.slice(0, 3)} />
+            ) : (
+              running.isSuccess &&
+              queued.isSuccess && (
+                <Text
+                  size="sm"
+                  c="dimmed"
+                >
+                  No jobs are running.
+                </Text>
+              )
             )}
+            {jobs.length > 3 && (
+              <Text
+                size="xs"
+                c="dimmed"
+              >
+                Showing three jobs. Open a queue for the full list.
+              </Text>
+            )}
+            {permissions.canManageUsers && <Capacity />}
           </Stack>
         )}
-      </OverviewSection>
-      {permissions.canManageTitles && (
-        <OverviewSection
-          title="Enrichment"
-          query={enrichmentCounts}
-          action={
-            <Anchor
-              component={Link}
-              to="/catalog?view=review"
-              size="sm"
-            >
-              Open review queue
-            </Anchor>
-          }
-        >
-          <SimpleGrid
-            cols={{
-              base: 2,
-              sm: 4,
-            }}
-          >
-            {enrichmentViews.map((view) => (
-              <Stack
-                key={view.status}
-                gap={4}
-              >
-                <Anchor
-                  component={Link}
-                  to={`/catalog?view=review&state=${view.status}`}
-                  size="sm"
-                >
-                  {titleStatusLabels[view.status]}
-                </Anchor>
-                <Text
-                  size="xl"
-                  fw={650}
-                >
-                  {Number(enrichmentCounts.data?.[view.count] ?? 0).toLocaleString()}
-                </Text>
-              </Stack>
-            ))}
-          </SimpleGrid>
-          <Group gap="xl">
-            <Text size="sm">
-              {trackedTitles.toLocaleString()} tracked {trackedTitles === 1 ? 'title' : 'titles'}
-            </Text>
-            <Text
-              size="sm"
-              c="dimmed"
-            >
-              A title can appear in more than one count.
-            </Text>
-          </Group>
-        </OverviewSection>
-      )}
-      <SimpleGrid
-        cols={{
-          base: 1,
-          lg: 2,
-        }}
-      >
-        <OverviewSection
-          title="Running"
-          query={running}
-          action={
-            <Anchor
-              component={Link}
-              to="/jobs?outcome=running"
-              size="sm"
-            >
-              View running jobs
-            </Anchor>
-          }
-        >
-          {running.data?.items.length ? (
-            <OverviewJobs jobs={running.data.items} />
-          ) : (
-            <Text
-              c="dimmed"
-              size="sm"
-            >
-              No jobs are running.
-            </Text>
-          )}
-          {running.data?.nextCursor && (
-            <Text
-              size="xs"
-              c="dimmed"
-            >
-              Showing the latest five running jobs.
-            </Text>
-          )}
-        </OverviewSection>
-        <OverviewSection
-          title="Queued"
-          query={queued}
-          action={
-            <Anchor
-              component={Link}
-              to="/jobs?outcome=queued"
-              size="sm"
-            >
-              View queue
-            </Anchor>
-          }
-        >
-          {queued.data?.items.length ? (
-            <OverviewJobs jobs={queued.data.items} />
-          ) : (
-            <Text
-              c="dimmed"
-              size="sm"
-            >
-              The queue is empty.
-            </Text>
-          )}
-          {queued.data?.nextCursor && (
-            <Text
-              size="xs"
-              c="dimmed"
-            >
-              Showing the latest five queued jobs.
-            </Text>
-          )}
-        </OverviewSection>
-      </SimpleGrid>
-      <OverviewSection
-        title="Collection progress"
-        query={collection}
-        action={
-          <Anchor
-            component={Link}
-            to="/catalog?view=tracked"
-            size="sm"
-          >
-            Open tracked catalog
-          </Anchor>
-        }
-      >
-        {Number(stats?.trackedTitleCount ?? 0) === 0 ? (
-          <Text c="dimmed">Track titles in Catalog to define your collection goals.</Text>
-        ) : (
-          <SimpleGrid
-            cols={{
-              base: 1,
-              sm: 3,
-            }}
-          >
-            <Stack gap={4}>
-              <Text
-                size="sm"
-                c="dimmed"
-              >
-                Tracked titles with a complete release
-              </Text>
-              <Text
-                size="xl"
-                fw={650}
-              >
-                {Number(stats?.satisfiedTitleCount ?? 0).toLocaleString()} /{' '}
-                {Number(stats?.trackedTitleCount ?? 0).toLocaleString()}
-              </Text>
-              <Text size="sm">{Number(stats?.completionPercent ?? 0).toFixed(1)}% complete</Text>
-            </Stack>
-            <Stack gap={4}>
-              <Text
-                size="sm"
-                c="dimmed"
-              >
-                Without a complete release
-              </Text>
-              <Text
-                size="xl"
-                fw={650}
-              >
-                {Number(stats?.missingTitleCount ?? 0).toLocaleString()}
-              </Text>
-              <Anchor
-                component={Link}
-                to="/catalog?view=missing"
-                size="sm"
-              >
-                Review missing releases
-              </Anchor>
-            </Stack>
-            <Stack gap={4}>
-              <Text
-                size="sm"
-                c="dimmed"
-              >
-                Preferred release missing
-              </Text>
-              <Text
-                size="xl"
-                fw={650}
-              >
-                {Number(stats?.upgradeTitleCount ?? 0).toLocaleString()}
-              </Text>
-              <Anchor
-                component={Link}
-                to="/catalog?view=upgrades"
-                size="sm"
-              >
-                Review preferred releases
-              </Anchor>
-            </Stack>
-          </SimpleGrid>
-        )}
-      </OverviewSection>
-      <OverviewSection
-        title="Metadata quality"
-        query={enrichment}
-        action={
-          <Anchor
-            component={Link}
-            to="/catalog?view=tracked"
-            size="sm"
-          >
-            Open catalog
-          </Anchor>
-        }
-      >
-        <Group gap="xl">
-          <Text>
-            <strong>{Number(enrichment.data?.completed ?? 0).toLocaleString()}</strong> successfully
-            enriched
-          </Text>
-          <Text>
-            <strong>{Number(enrichment.data?.pending ?? 0).toLocaleString()}</strong> pending
-          </Text>
-          <Text
-            c="dimmed"
-            size="sm"
-          >
-            Tracked titles only. Failed attempts and unresolved matches are excluded from success.
-          </Text>
-        </Group>
-      </OverviewSection>
-      {permissions.canManageUsers && (
+      </div>
+      {showProgress && <CollectionProgress collection={collection} />}
+      {permissions.canManageTitles && showProgress && <Curation model={model} />}
+      {showProgress && <Quality enrichment={enrichment} />}
+      {permissions.canManageUsers && (!starter || audit.isError || !!audit.data?.items.length) && (
         <OverviewSection
           title="Recent administrative changes"
           query={audit}
@@ -521,5 +299,62 @@ export function Dashboard() {
         </OverviewSection>
       )}
     </Stack>
+  );
+}
+function Curation({ model }: { model: ReturnType<typeof useOverview> }) {
+  const counts = model.enrichmentCounts;
+  const tracked = Number(counts.data?.total ?? 0);
+  return (
+    <OverviewSection
+      title="Enrichment"
+      query={counts}
+      action={
+        <Anchor
+          component={Link}
+          to="/catalog?view=review"
+          size="sm"
+        >
+          Open review queue
+        </Anchor>
+      }
+    >
+      <div className={classes.metrics}>
+        {enrichmentViews.map(({ status, count }) => (
+          <Link
+            key={status}
+            className={classes.metric}
+            aria-label={titleStatusLabels[status]}
+            aria-describedby={`status-count-${status}`}
+            to={`/catalog?view=review&state=${status}`}
+          >
+            <Text
+              c="dimmed"
+              className={classes.metricLabel}
+              size="sm"
+            >
+              {titleStatusLabels[status]}
+            </Text>
+            <Text
+              id={`status-count-${status}`}
+              size="lg"
+              fw={600}
+            >
+              {Number(counts.data?.[count] ?? 0).toLocaleString()}
+            </Text>
+          </Link>
+        ))}
+      </div>
+      <Group gap="xs">
+        <Text size="xs">
+          {tracked.toLocaleString()} tracked {tracked === 1 ? 'title' : 'titles'}
+        </Text>
+        <Text
+          size="xs"
+          c="dimmed"
+        >
+          A title can appear in more than one count.
+        </Text>
+      </Group>
+    </OverviewSection>
   );
 }

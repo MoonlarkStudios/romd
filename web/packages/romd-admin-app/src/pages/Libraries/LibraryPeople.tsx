@@ -1,139 +1,16 @@
-import {
-  Alert,
-  Badge,
-  Button,
-  Group,
-  Modal,
-  Select,
-  Skeleton,
-  Stack,
-  Text,
-  Title,
-} from '@mantine/core';
+import { Alert, Badge, Button, Group, Select, Skeleton, Stack, Text, Title } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import { getLibraryAccountAccess, type Library, type User } from '@romd/admin-api-client';
-import { useQuery } from '@tanstack/react-query';
+import type { Library, User } from '@romd/admin-api-client';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { TitleSearchSelect } from '../../components/TitleSearchSelect';
-import { ApiClientError, useLibraries } from '../../hooks/api/useLibraryManagement';
-import { useAssignUserLibrary, userKeys, useUserDirectory } from '../../hooks/api/useUsers';
+import {
+  AccountAccess,
+  LibraryAssignmentDialog,
+  type LibraryChange,
+} from '../../components/Users/LibraryAssignment';
+import { useLibraries } from '../../hooks/api/useLibraryManagement';
+import { useUserDirectory } from '../../hooks/api/useUsers';
 import classes from './Libraries.module.css';
-
-const unavailableAccess: Record<string, string> = {
-  Unassigned: 'This account has no assigned library.',
-  NeedsPublication: 'This library is waiting for its first publication.',
-  InvalidRules: 'Repair the library rules to restore access.',
-  Suspended: 'This account is suspended.',
-  ActivationRequired: 'This account still needs to be activated.',
-};
-
-function AccountAccess({ account, close }: { account: User; close: () => void }) {
-  const [titleId, setTitleId] = useState<string | null>(null);
-  const query = useQuery({
-    queryKey: [
-      ...userKeys.all,
-      'library-access',
-      account.id,
-      titleId,
-    ],
-    queryFn: async ({ signal }) => {
-      const result = await getLibraryAccountAccess({
-        path: {
-          userId: account.id,
-        },
-        query: {
-          titleId: titleId ?? undefined,
-        },
-        signal,
-      });
-      if (result.error || !result.data) throw new Error('Could not check library access.');
-      return result.data;
-    },
-    staleTime: 0,
-  });
-  const access = query.data;
-  return (
-    <Modal
-      opened
-      onClose={close}
-      title="Check library access"
-    >
-      <Stack gap="sm">
-        <Text fw={600}>{account.email}</Text>
-        {query.isPending && (
-          <Skeleton
-            h={70}
-            aria-label="Checking library access"
-          />
-        )}
-        {query.isError && (
-          <Alert color="red">
-            {query.error.message}
-            <Button
-              variant="subtle"
-              onClick={() => void query.refetch()}
-            >
-              Retry
-            </Button>
-          </Alert>
-        )}
-        {access && (
-          <>
-            {access.libraryName && <Text size="sm">{access.libraryName}</Text>}
-            {access.state !== 'Available' ? (
-              <Alert>{unavailableAccess[access.state] ?? 'This library is unavailable.'}</Alert>
-            ) : (
-              <>
-                <Text size="sm">
-                  {access.ownedGames === 0
-                    ? 'Published library with no owned games'
-                    : `${access.ownedGames} owned ${access.ownedGames === 1 ? 'game' : 'games'} visible`}
-                </Text>
-                {access.publishedAt && (
-                  <Text
-                    size="xs"
-                    c="dimmed"
-                  >
-                    Published {new Date(access.publishedAt).toLocaleString()}
-                  </Text>
-                )}
-              </>
-            )}
-          </>
-        )}
-        {(access?.state === 'Available' || titleId) && (
-          <TitleSearchSelect
-            label="Check a game"
-            placeholder="Search the catalog"
-            localFirst
-            withinPortal={false}
-            value={titleId}
-            onChange={setTitleId}
-          />
-        )}
-        {access?.selectedGameVisible != null && (
-          <Text
-            size="sm"
-            role="status"
-          >
-            {access.selectedGameVisible
-              ? 'This game is visible to this account.'
-              : 'This game is hidden from this account.'}
-          </Text>
-        )}
-        <Button
-          component={Link}
-          to={`/users/${account.id}`}
-          variant="subtle"
-          w="fit-content"
-        >
-          Open account
-        </Button>
-      </Stack>
-    </Modal>
-  );
-}
 
 export function LibraryPeople({ library }: { library: Library }) {
   const [pages, setPages] = useState<(string | undefined)[]>([
@@ -154,12 +31,9 @@ export function LibraryPeople({ library }: { library: Library }) {
     term.length >= 2,
   );
   const libraries = useLibraries();
-  const assign = useAssignUserLibrary();
   const [selected, setSelected] = useState<User>();
-  const [change, setChange] = useState<{
-    account: User;
-    destination: string | null;
-  }>();
+  const [change, setChange] = useState<LibraryChange>();
+  const [notice, setNotice] = useState<string>();
   const [checking, setChecking] = useState<User>();
   const waitingForSearch = term !== search.trim() || matches.isFetching;
   const candidates = waitingForSearch
@@ -174,16 +48,16 @@ export function LibraryPeople({ library }: { library: Library }) {
       : candidates;
   const libraryName = (id?: string | null) =>
     libraries.data?.find((item) => item.id === id)?.name ?? 'the current library';
-  const assignmentChanged = assign.error instanceof ApiClientError && assign.error.status === 412;
   const clearSelection = () => {
     setChange(undefined);
     setSelected(undefined);
     setSearch('');
   };
-  const startChange = (account: User, destination: string | null) => {
-    assign.reset();
+  const startChange = (account: User, destination: Library | null) => {
+    setNotice(undefined);
     setChange({
       account,
+      currentLibrary: destination ? libraryName(account.libraryId) : library.name,
       destination,
     });
   };
@@ -200,7 +74,20 @@ export function LibraryPeople({ library }: { library: Library }) {
       className={classes.panel}
       gap="md"
     >
-      <Title order={3}>People in this audience</Title>
+      <Title
+        order={3}
+        className={classes.sectionHeading}
+      >
+        People in this audience
+      </Title>
+      {notice && (
+        <Text
+          size="sm"
+          role="status"
+        >
+          {notice}
+        </Text>
+      )}
       {roster.isError && (
         <Alert color="red">
           Could not load audience members.
@@ -311,7 +198,7 @@ export function LibraryPeople({ library }: { library: Library }) {
         <Button
           disabled={!selected?.assignmentRevision || library.configurationState !== 'Valid'}
           onClick={() => {
-            if (selected) startChange(selected, library.id);
+            if (selected) startChange(selected, library);
           }}
         >
           Assign
@@ -338,80 +225,28 @@ export function LibraryPeople({ library }: { library: Library }) {
       </Button>
       {checking && (
         <AccountAccess
+          showAccountLink
           account={checking}
           close={() => setChecking(undefined)}
         />
       )}
       {change && (
-        <Modal
-          opened
-          onClose={() => setChange(undefined)}
-          title={
-            change.destination
-              ? change.account.libraryId
-                ? 'Move to another library'
-                : 'Assign library'
-              : 'Unassign library'
-          }
-          closeOnClickOutside={!assign.isPending}
-          closeOnEscape={!assign.isPending}
-          withCloseButton={!assign.isPending}
-        >
-          <Stack gap="sm">
-            <Text size="sm">
-              {change.destination
-                ? change.account.libraryId
-                  ? `Move ${change.account.email} from ${libraryName(change.account.libraryId)} to ${library.name}.`
-                  : `Assign ${change.account.email} to ${library.name}.`
-                : `Remove ${change.account.email} from ${library.name}. They will have no library access.`}
-            </Text>
-            {change.destination && !library.lastMaterializedAt && (
-              <Alert>This person will get access after the library is published.</Alert>
-            )}
-            <Text
-              size="sm"
-              c="dimmed"
-            >
-              Any active sessions for this account will end. The person will need to sign in again.
-            </Text>
-            {assign.isError && <Alert color="red">{assign.error.message}</Alert>}
-            <Group justify="end">
-              <Button
-                variant="default"
-                disabled={assign.isPending}
-                onClick={() => setChange(undefined)}
-              >
-                Cancel
-              </Button>
-              {assignmentChanged ? (
-                <Button onClick={clearSelection}>Review current assignment</Button>
-              ) : (
-                <Button
-                  color={change.destination ? undefined : 'red'}
-                  loading={assign.isPending}
-                  onClick={() =>
-                    assign.mutate(
-                      {
-                        userId: change.account.id,
-                        libraryId: change.destination,
-                        expectedRevision: change.account.assignmentRevision,
-                      },
-                      {
-                        onSuccess: clearSelection,
-                      },
-                    )
-                  }
-                >
-                  {change.destination
-                    ? change.account.libraryId
-                      ? 'Move account'
-                      : 'Assign account'
-                    : 'Unassign account'}
-                </Button>
-              )}
-            </Group>
-          </Stack>
-        </Modal>
+        <LibraryAssignmentDialog
+          change={change}
+          close={() => setChange(undefined)}
+          reviewCurrent={() => {
+            clearSelection();
+            setNotice('The assignment changed. Check the refreshed list or search again.');
+          }}
+          saved={(account) => {
+            clearSelection();
+            setNotice(
+              account.libraryId
+                ? `${account.email} assigned to ${library.name}.`
+                : `${account.email} removed from ${library.name}.`,
+            );
+          }}
+        />
       )}
     </Stack>
   );

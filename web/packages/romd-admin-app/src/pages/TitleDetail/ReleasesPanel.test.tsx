@@ -285,6 +285,7 @@ describe('ReleasesPanel', () => {
     ]);
   });
   it('puts the preferred release first and pins using its canonical ID', async () => {
+    mutate.mockImplementationOnce((_, callbacks) => callbacks.onSuccess());
     render(
       <ReleasesPanel
         titleId="title"
@@ -324,9 +325,23 @@ describe('ReleasesPanel', () => {
       },
       expect.any(Object),
     );
+    const inspector = screen.getByRole('complementary', {
+      name: 'European release',
+    });
+    expect(within(inspector).getByText('Preferred release pinned.')).toHaveAttribute(
+      'role',
+      'status',
+    );
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Shared release',
+      }),
+    );
+    expect(screen.queryByText('Preferred release pinned.')).not.toBeInTheDocument();
   });
 
   it('can reset an explicit pin without untracking the title', async () => {
+    mutate.mockImplementationOnce((_, callbacks) => callbacks.onSuccess());
     render(
       <ReleasesPanel
         titleId="title"
@@ -356,6 +371,44 @@ describe('ReleasesPanel', () => {
       },
       expect.any(Object),
     );
+    expect(screen.getByText('Automatic release preference restored.')).toHaveAttribute(
+      'role',
+      'status',
+    );
+  });
+
+  it('keeps the release selected and replaces the local error when retrying a pin succeeds', async () => {
+    const user = userEvent.setup();
+    mutate
+      .mockImplementationOnce((_, callbacks) => callbacks.onError())
+      .mockImplementationOnce((_, callbacks) => callbacks.onSuccess());
+    render(
+      <ReleasesPanel
+        titleId="title"
+        releases={releases}
+      />,
+    );
+    await user.click(
+      screen.getByRole('button', {
+        name: 'European release',
+      }),
+    );
+    const inspector = within(
+      screen.getByRole('complementary', {
+        name: 'European release',
+      }),
+    );
+    const button = inspector.getByRole('button', {
+      name: 'Use as preferred',
+    });
+    await user.click(button);
+    expect(inspector.getByRole('alert')).toHaveTextContent(
+      'Could not update release preference. Try again.',
+    );
+    await user.click(button);
+    expect(inspector.queryByRole('alert')).not.toBeInTheDocument();
+    expect(inspector.getByText('Preferred release pinned.')).toBeVisible();
+    expect(mutate).toHaveBeenCalledTimes(2);
   });
 
   it('disables pinning if the release has no canonical ID', async () => {

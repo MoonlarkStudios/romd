@@ -1,6 +1,7 @@
 import {
   ActionIcon,
   Alert,
+  Anchor,
   Button,
   Checkbox,
   Group,
@@ -12,18 +13,18 @@ import {
 } from '@mantine/core';
 import type { Job } from '@romd/admin-api-client';
 import { IconChevronDown, IconX } from '@tabler/icons-react';
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { EmptyState } from '../../components/EmptyState';
 import { JobActions } from '../../components/Jobs/JobActions';
 import { JobStatusBadge } from '../../components/Jobs/JobStatusBadge';
 import { canPerformJobAction, type JobAction } from '../../components/Jobs/jobActionEligibility';
 import { formatJobDuration } from '../../components/Jobs/jobFormatting';
+import { jobResultSummary, jobResultUrl } from '../../components/Jobs/jobResults';
 import {
   getJobOutcome,
   getJobTitle,
   getJobTypeConfig,
-  mediaReconciliationSummary,
 } from '../../components/Jobs/jobTypeRegistry';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import type { useJobOperations } from '../../hooks/useJobOperations';
@@ -38,54 +39,44 @@ const actionLabels: Record<JobAction, string> = {
   cancel: 'Cancel',
 };
 
-function JobResult({ job }: { job: Job }) {
-  const mediaSummary = mediaReconciliationSummary(job);
-  if (getJobOutcome(job) === 'running')
-    return (
-      <Stack gap={3}>
-        <Text size="xs">
-          {job.phase} · {Math.round(Number(job.progressPercent ?? 0))}%
-        </Text>
-        <Progress
-          value={Number(job.progressPercent ?? 0)}
-          size="xs"
-          aria-label="Job progress"
-        />
-        {mediaSummary && (
-          <Text
-            size="xs"
-            c="dimmed"
-          >
-            {mediaSummary}
-          </Text>
-        )}
-      </Stack>
-    );
-  if (mediaSummary)
-    return (
-      <Text
-        size="xs"
-        c={job.isTerminal && job.hasErrors ? 'red' : 'dimmed'}
-      >
-        {mediaSummary}
-      </Text>
-    );
-  if (job.hasErrors)
-    return (
-      <Text
-        size="xs"
-        c="red"
-      >
-        {job.errors?.length ?? 0} errors · View details
-      </Text>
-    );
+function JobResult({ job, historyUrl }: { job: Job; historyUrl: string }) {
+  const summary = jobResultSummary(job);
   return (
-    <Text
-      size="xs"
-      c="dimmed"
-    >
-      {job.isArchived ? 'Archived' : job.isTerminal ? 'View details' : 'Waiting to start'}
-    </Text>
+    <Stack gap={3}>
+      {getJobOutcome(job) === 'running' && !job.nextAttemptAt && (
+        <>
+          <Text size="xs">
+            {job.phase} · {Math.round(Number(job.progressPercent ?? 0))}%
+          </Text>
+          <Progress
+            value={Number(job.progressPercent ?? 0)}
+            size="xs"
+            aria-label="Job progress"
+          />
+        </>
+      )}
+      {summary && <Text size="xs">{summary}</Text>}
+      {job.isTerminal && (
+        <Anchor
+          component={Link}
+          to={jobResultUrl(job)}
+          state={{
+            historyUrl,
+          }}
+          size="xs"
+        >
+          {job.jobType === 'upload' ? 'Import results' : 'View details'}
+        </Anchor>
+      )}
+      {job.isArchived && (
+        <Text
+          size="xs"
+          c="dimmed"
+        >
+          Archived
+        </Text>
+      )}
+    </Stack>
   );
 }
 
@@ -103,6 +94,7 @@ export const JobTableRow = memo(function JobTableRow({
   historyUrl: string;
 }) {
   const busy = operations.actionsPending;
+  const created = job.createdAt ? new Date(job.createdAt) : null;
   return (
     <tr data-selected={selected || undefined}>
       <td>
@@ -131,17 +123,37 @@ export const JobTableRow = memo(function JobTableRow({
         </Text>
         <div className={classes.mobile}>
           <JobStatusBadge job={job} />
-          <JobResult job={job} />
+          <JobResult
+            job={job}
+            historyUrl={historyUrl}
+          />
         </div>
       </td>
       <td className={classes.outcome}>
         <JobStatusBadge job={job} />
       </td>
       <td className={classes.result}>
-        <JobResult job={job} />
+        <JobResult
+          job={job}
+          historyUrl={historyUrl}
+        />
       </td>
       <td className={classes.created}>
-        {job.createdAt ? new Date(job.createdAt).toLocaleString() : '—'}
+        {created ? (
+          <time dateTime={job.createdAt}>
+            {created.toLocaleDateString()}
+            <Text
+              component="span"
+              display="block"
+              size="xs"
+              c="dimmed"
+            >
+              {created.toLocaleTimeString()}
+            </Text>
+          </time>
+        ) : (
+          '—'
+        )}
       </td>
       <td className={classes.duration}>{formatJobDuration(job)}</td>
       <td>
@@ -167,6 +179,7 @@ export function JobsTable({
   const { hasRole } = usePermissions();
   const manager = hasRole('Manager');
   const admin = hasRole('Admin');
+  const selectPage = useRef<HTMLInputElement>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmation, setConfirmation] = useState<JobAction | null>(null);
   const [result, setResult] = useState<BatchResult | null>(null);
@@ -218,10 +231,13 @@ export function JobsTable({
     }
   };
   return (
-    <Stack gap="sm">
+    <Stack
+      gap="sm"
+      className={classes.container}
+    >
       <section
         className={classes.toolbar}
-        aria-label="Selection actions"
+        aria-label={selected.length ? 'Selection actions' : 'Job count'}
       >
         <Group
           gap="sm"
@@ -229,9 +245,12 @@ export function JobsTable({
         >
           <Text
             size="sm"
+            role="status"
             className={classes.count}
           >
-            {selected.length ? `${selected.length} selected` : `${jobs.length} jobs on this page`}
+            {selected.length
+              ? `${selected.length} selected`
+              : `${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'} on this page`}
           </Text>
           <Text
             size="xs"
@@ -241,60 +260,71 @@ export function JobsTable({
             {updatedAt ? `Updated ${new Date(updatedAt).toLocaleTimeString()}` : ''}
           </Text>
         </Group>
-        <Group
-          gap={4}
-          wrap="nowrap"
-        >
-          <Menu
-            position="bottom-end"
-            shadow="md"
-            width={230}
+        {selected.length > 0 && (
+          <Group
+            gap={4}
+            wrap="nowrap"
           >
-            <Menu.Target>
-              <Button
-                {...workspaceActionProps}
-                variant="light"
-                size="xs"
-                disabled={busy || !selected.length}
-                rightSection={<IconChevronDown size={14} />}
+            {Object.values(counts).some(Boolean) ? (
+              <Menu
+                position="bottom-end"
+                shadow="md"
+                width={230}
               >
-                Actions
-              </Button>
-            </Menu.Target>
-            <Menu.Dropdown>
-              {(
-                [
-                  'archive',
-                  'retry',
-                  'cancel',
-                ] as const
-              ).map(
-                (action) =>
-                  counts[action] > 0 && (
-                    <Menu.Item
-                      key={action}
-                      color={action === 'cancel' ? 'red' : undefined}
-                      onClick={() => setConfirmation(action)}
-                    >
-                      {actionLabels[action]} selected ({counts[action]})
-                    </Menu.Item>
-                  ),
-              )}
-              {!Object.values(counts).some(Boolean) && (
-                <Menu.Item disabled>No available actions</Menu.Item>
-              )}
-            </Menu.Dropdown>
-          </Menu>
-          <ActionIcon
-            aria-label="Clear selection"
-            variant="subtle"
-            color="gray"
-            disabled={busy || !selected.length}
-            onClick={() => setSelectedIds(new Set())}
-          >
-            <IconX size={16} />
-          </ActionIcon>
-        </Group>
+                <Menu.Target>
+                  <Button
+                    {...workspaceActionProps}
+                    variant="light"
+                    size="xs"
+                    disabled={busy}
+                    rightSection={<IconChevronDown size={14} />}
+                  >
+                    Actions
+                  </Button>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  {(
+                    [
+                      'archive',
+                      'retry',
+                      'cancel',
+                    ] as const
+                  ).map(
+                    (action) =>
+                      counts[action] > 0 && (
+                        <Menu.Item
+                          key={action}
+                          color={action === 'cancel' ? 'red' : undefined}
+                          onClick={() => setConfirmation(action)}
+                        >
+                          {actionLabels[action]} selected ({counts[action]})
+                        </Menu.Item>
+                      ),
+                  )}
+                </Menu.Dropdown>
+              </Menu>
+            ) : (
+              <Text
+                size="xs"
+                c="dimmed"
+              >
+                No available actions
+              </Text>
+            )}
+            <ActionIcon
+              aria-label="Clear selection"
+              variant="subtle"
+              color="gray"
+              disabled={busy}
+              onClick={() => {
+                setSelectedIds(new Set());
+                selectPage.current?.focus();
+              }}
+            >
+              <IconX size={16} />
+            </ActionIcon>
+          </Group>
+        )}
       </section>
       {result && (
         <Alert
@@ -348,6 +378,7 @@ export function JobsTable({
             <tr>
               <th className={classes.selection}>
                 <Checkbox
+                  ref={selectPage}
                   aria-label="Select this page"
                   disabled={busy || !jobs.length}
                   checked={!!jobs.length && selected.length === jobs.length}
@@ -394,8 +425,9 @@ export function JobsTable({
         {confirmation && (
           <Stack>
             <Text>
-              {counts[confirmation]} eligible jobs will be updated.{' '}
-              {selected.length - counts[confirmation]} selected jobs will be skipped.
+              {counts[confirmation]} eligible {counts[confirmation] === 1 ? 'job' : 'jobs'} will be
+              updated. {selected.length - counts[confirmation]} selected{' '}
+              {selected.length - counts[confirmation] === 1 ? 'job' : 'jobs'} will be skipped.
             </Text>
             {confirmation === 'archive' && (
               <Text size="sm">

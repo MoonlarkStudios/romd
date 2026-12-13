@@ -98,9 +98,9 @@ describe('enrichment cancellation', () => {
     await act(async () => {
       await result.current.operations.onCancel(job);
     });
-    expect(notify).toHaveBeenCalledExactlyOnceWith(
+    expect(result.current.operations.feedback).toEqual(
       expect.objectContaining({
-        title: 'Failed to cancel',
+        failed: true,
         message: 'The job has finished.',
       }),
     );
@@ -117,9 +117,9 @@ describe('media job operations', () => {
       await result.current.operations.onCancel(job);
     });
     expect(cancel).toHaveBeenCalledWith(job.id);
-    expect(notify).toHaveBeenCalledWith(
+    expect(result.current.operations.feedback).toEqual(
       expect.objectContaining({
-        title: 'Cancellation requested',
+        failed: false,
         message: expect.stringContaining('remains active'),
       }),
     );
@@ -141,11 +141,8 @@ describe('media job operations', () => {
       );
     });
     expect(result.current.location.pathname).toBe(`/jobs/${target}`);
-    expect(notify).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: 'Media retry accepted',
-      }),
-    );
+    expect(notify).not.toHaveBeenCalled();
+    expect(result.current.operations.feedback).toBeNull();
     expect(result.current.operations.retryingId).toBeNull();
   });
   it('keeps the current page and surfaces a failed retry', async () => {
@@ -160,9 +157,9 @@ describe('media job operations', () => {
       );
     });
     expect(result.current.location.pathname).toBe('/jobs/old');
-    expect(notify).toHaveBeenCalledWith(
+    expect(result.current.operations.feedback).toEqual(
       expect.objectContaining({
-        title: 'Retry failed',
+        failed: true,
         message: 'The source is unavailable.',
       }),
     );

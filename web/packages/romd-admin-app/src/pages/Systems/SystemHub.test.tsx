@@ -73,6 +73,7 @@ vi.mock('@romd/admin-api-client', async () => ({
   triggerSystemBulkEnrichment: vi.fn(),
 }));
 const access = vi.hoisted(() => ({
+  canUploadRoms: true,
   canManageSources: true,
   canEditReferenceData: true,
   canManageTitles: false,
@@ -418,6 +419,22 @@ it('hides manual replacement from users below Manager on the direct Updates rout
   ).toBeVisible();
   expect(screen.queryByTestId('dat-upload-zone')).not.toBeInTheDocument();
   expect(listDatSubscriptions).not.toHaveBeenCalled();
+});
+
+it('returns contributors to Catalog when the Systems list is unavailable', async () => {
+  access.role = 'Contributor';
+  access.canManageSources = false;
+  hub('/systems/psx?tab=titles', '/systems?q=psx');
+  expect(
+    await screen.findByRole('link', {
+      name: 'Back to Catalog',
+    }),
+  ).toHaveAttribute('href', '/catalog');
+  expect(
+    screen.queryByRole('link', {
+      name: 'All systems',
+    }),
+  ).not.toBeInTheDocument();
 });
 
 it('keeps the filtered Systems return destination when switching detail tabs', async () => {
@@ -843,6 +860,32 @@ it.each([
   expect(queueArtworkCompletion).not.toHaveBeenCalled();
   expect(triggerSystemBulkEnrichment).not.toHaveBeenCalled();
 });
+it('keeps the selected system and tab when opening the importer', async () => {
+  hub();
+  expect(
+    await screen.findByRole('link', {
+      name: 'Import ROMs',
+    }),
+  ).toHaveAttribute('href', '/roms/import?systemKey=psx&systemTab=sources');
+});
+
+it('keeps the exact receipt return link through the source redirect', async () => {
+  hub(
+    '/systems/psx?tab=sources&dat=manual&importJob=job-1&fileOutcome=dat_routed&fileQuery=title&fileCursor=page2&fileItem=row1',
+  );
+  await screen.findByRole('heading', {
+    name: manual.name,
+  });
+  expect(
+    screen.getByRole('link', {
+      name: 'Back to import results',
+    }),
+  ).toHaveAttribute(
+    'href',
+    '/jobs/job-1?fileOutcome=dat_routed&fileQuery=title&fileCursor=page2&fileItem=row1#import-results',
+  );
+});
+
 it('opens only the requested source entries and preserves the deep link', async () => {
   hub('/systems/psx?tab=sources&dat=manual&sourceTitle=title');
   await screen.findByRole('heading', {

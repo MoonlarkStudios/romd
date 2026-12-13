@@ -1,5 +1,12 @@
 namespace Romd.Admin.Application.Source.Rom;
 
+/// <summary>Distinct held ROMs and their nested subsets, read from one database snapshot.</summary>
+public sealed record RomStatusCounts(int TotalRomFiles, int IdentifiedCount, int CatalogedCount)
+{
+    public int UnidentifiedCount => TotalRomFiles - IdentifiedCount;
+    public int UnroutedCount => IdentifiedCount - CatalogedCount;
+}
+
 /// <summary>
 ///     Statistics about the ROM collection including status breakdowns.
 /// </summary>

@@ -1,4 +1,4 @@
-import { Alert, Button, Group, Skeleton, Stack, Text, Title } from '@mantine/core';
+import { Alert, Button, Group, Skeleton, Stack, Title } from '@mantine/core';
 import type { ReactNode } from 'react';
 import workspace from '../../components/Workspace/Workspace.module.css';
 
@@ -26,6 +26,11 @@ export function OverviewSection({
     >
       <Group justify="space-between">
         <Title
+          title={
+            query.dataUpdatedAt > 0 && !query.isError
+              ? `Updated ${new Date(query.dataUpdatedAt).toLocaleString()}`
+              : undefined
+          }
           order={2}
           className={workspace.sectionHeading}
         >
@@ -51,14 +56,6 @@ export function OverviewSection({
         </Alert>
       ) : (
         children
-      )}
-      {!query.isPending && !query.isError && query.dataUpdatedAt > 0 && (
-        <Text
-          size="xs"
-          c="dimmed"
-        >
-          Updated {new Date(query.dataUpdatedAt).toLocaleTimeString()}
-        </Text>
       )}
     </Stack>
   );
