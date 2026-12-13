@@ -8,9 +8,9 @@ using Romd.Admin.Application.Catalog;
 using Romd.Admin.Application.Libraries;
 using Romd.Application.Common.Ids;
 using Romd.Contracts.Management.Libraries;
+using Romd.Domain.Catalog.Ratings;
 using Romd.Domain.Libraries;
 using Romd.Persistence;
-using Romd.Persistence.Entities;
 
 using LibraryConfiguration = Romd.Domain.Libraries.LibraryConfiguration;
 
@@ -139,27 +139,35 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         // requested page need a full projection for ownership and playability.
         while (true)
         {
-            var metadata = await context.Titles.AsNoTracking()
+            // Limit titles before joining their ratings. Keep games separate so multiple
+            // boards and multiple sources never multiply each other's rows.
+            var metadata = await context.Titles.AsNoTracking().AsSingleQuery()
                 .Where(title => title.Id > lastTitleId).OrderBy(title => title.Id)
-                .Select(title => new EvaluationTitle(title.Id, title.Name, title.PlatformId, title.Genre,
-                    context.TrackedTitles.Any(tracked => tracked.TitleId == title.Id)))
-                .Take(titleBatchSize).ToListAsync(ct);
+                .Take(titleBatchSize)
+                .Select(title => new
+                {
+                    title.Id,
+                    title.Name,
+                    title.PlatformId,
+                    title.Genre,
+                    IsTracked = context.TrackedTitles.Any(tracked => tracked.TitleId == title.Id),
+                    Ratings = title.ContentRatings.Select(rating => new ContentRating
+                    {
+                        Board = (RatingBoard)rating.Board,
+                        Code = rating.Code,
+                        Designation = (RatingDesignation)rating.Designation,
+                        MinimumAge = rating.MinimumAge,
+                        SourceId = rating.SourceId
+                    }).ToArray()
+                }).ToListAsync(ct);
             if (metadata.Count == 0)
                 break;
-            var ids = Array.AsReadOnly(metadata.Select(title => title.Id).ToArray());
-            var loaded = await dataProvider.GetCandidatesAsync(ReadScope(ids), ct);
-            var candidatesById = loaded.ToDictionary(title => title.TitleId);
-            var missingIds = metadata.Where(title => !candidatesById.ContainsKey(title.Id))
-                .Select(title => title.Id).ToArray();
-            var missingRatings = (missingIds.Length == 0 ? [] : await context.TitleContentRatings.AsNoTracking()
-                .Where(rating => missingIds.Contains(rating.TitleId)).ToListAsync(ct))
-                .ToLookup((TitleContentRatingEntity rating) => rating.TitleId);
+            var games = await dataProvider.GetPreviewGamesAsync(metadata.Select(title => title.Id).ToArray(), ct);
 
             foreach (var title in metadata)
             {
-                var candidate = candidatesById.GetValueOrDefault(title.Id) ?? new TitleCandidates(
-                    title.Id, title.PlatformId, title.Genre,
-                    missingRatings[title.Id].Select(rating => rating.ToDomain()).ToArray(), [], title.IsTracked);
+                var candidate = new TitleCandidates(title.Id, title.PlatformId, title.Genre,
+                    title.Ratings, games.GetValueOrDefault(title.Id) ?? [], title.IsTracked);
                 bool wasEligible = MaterializedLibraryProjectionBuilder.GetExclusionReason(candidate, library.Configuration) is null;
                 string? reason = MaterializedLibraryProjectionBuilder.GetExclusionReason(candidate, configuration);
                 bool isEligible = reason is null;

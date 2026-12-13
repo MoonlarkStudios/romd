@@ -205,12 +205,7 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         var items = await collections.GetItemDetailsAsync(seed.Collection);
         items.Select(entry => entry.PosterUrl).ShouldBe(page.Items.Select(entry => entry.CoverUrl));
 
-        var candidates = Substitute.For<ILibraryCandidateReader>();
-        candidates.GetCandidatesAsync(Arg.Any<LibraryConfiguration>(), Arg.Any<CancellationToken>())
-            .Returns(titles.Values.Select(title => new TitleCandidates(title.Id, title.PlatformId, null,
-                [new ContentRating { Board = RatingBoard.Esrb, Code = "E", MinimumAge = 0,
-                    Designation = RatingDesignation.Rated, SourceId = "user" }],
-                [new GameCandidate(title.Id, title.Id, 1, null, true, true, [1], [], [])], true)).ToList());
+        var candidates = await SeedPreviewCandidatesAsync(context);
         var evaluator = EvaluationService(context, candidates);
         var rules = (await evaluator.EvaluateAsync(seed.Second, new LibraryConfiguration(), "matching", null, 0, default)).Value;
         var handpicked = new LibraryConfiguration
@@ -243,13 +238,7 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         await context.Libraries.Where(l => l.Id == seed.First).ExecuteUpdateAsync(s => s.SetProperty(
             l => l.ConfigurationJson, System.Text.Json.JsonSerializer.Serialize(
                 new LibraryConfiguration { IncludeUntrackedTitles = true })));
-        var titles = await context.Titles.OrderBy(t => t.Id).ToListAsync();
-        var provider = Substitute.For<ILibraryCandidateReader>();
-        provider.GetCandidatesAsync(Arg.Is<LibraryConfiguration>(c => c.IncludeUntrackedTitles), Arg.Any<CancellationToken>())
-            .Returns(titles.Select((t, index) => new TitleCandidates(t.Id, t.PlatformId, null,
-                [new ContentRating { Board = RatingBoard.Esrb, Code = "E", MinimumAge = 0,
-                    Designation = RatingDesignation.Rated, SourceId = "user" }],
-                [new GameCandidate(t.Id, t.Id, 1, null, true, true, [1], [], [])], index == 0)).ToList());
+        var provider = await SeedPreviewCandidatesAsync(context, trackSecond: false);
         var catalog = Substitute.For<ICatalogProjectionService>();
         catalog.GetPlatformIdsNeedingRebuildAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<int>());
         var evaluator = new LibraryDraftEvaluator(context, new LibraryRepository(context), provider, catalog);
@@ -269,13 +258,7 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         var seed = await SeedAsync();
         await SetAsync(seed.First, [(seed.Collection, true)]);
         await using var context = CreateContext();
-        var titles = await context.Titles.OrderBy(t => t.Id).ToListAsync();
-        var provider = Substitute.For<ILibraryCandidateReader>();
-        provider.GetCandidatesAsync(Arg.Any<LibraryConfiguration>(), Arg.Any<CancellationToken>())
-            .Returns(titles.Select((t, index) => new TitleCandidates(t.Id, t.PlatformId, null,
-                [new ContentRating { Board = RatingBoard.Esrb, Code = index == 0 ? "E" : "T",
-                    MinimumAge = index == 0 ? 0 : 13, Designation = RatingDesignation.Rated, SourceId = "user" }],
-                [new GameCandidate(t.Id, t.Id, 1, null, true, true, [1], [], [])], true)).ToList());
+        var provider = await SeedPreviewCandidatesAsync(context);
         var catalog = Substitute.For<ICatalogProjectionService>();
         catalog.GetPlatformIdsNeedingRebuildAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<int>());
         var evaluator = new LibraryDraftEvaluator(context, new LibraryRepository(context), provider, catalog);
@@ -311,6 +294,7 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         var evaluator = new LibraryDraftEvaluator(context, new LibraryRepository(context), provider, catalog);
         var result = await evaluator.EvaluateAsync(seed.First, new(), "matching", null, 0, default);
         result.FirstError.Code.ShouldBe("Libraries.CatalogUpdating");
+        await provider.DidNotReceive().GetPreviewGamesAsync(Arg.Any<IReadOnlyList<int>>(), Arg.Any<CancellationToken>());
         await provider.DidNotReceive().GetCandidatesAsync(Arg.Any<LibraryConfiguration>(), Arg.Any<CancellationToken>());
     }
 
@@ -324,7 +308,36 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         var result = await evaluator.EvaluateAsync(1,
             new() { ContentRatingPolicy = new() { MaxMinimumAge = -1 } }, "matching", null, 0, default);
         result.FirstError.Code.ShouldBe("Libraries.InvalidConfiguration");
+        await provider.DidNotReceive().GetPreviewGamesAsync(Arg.Any<IReadOnlyList<int>>(), Arg.Any<CancellationToken>());
         await provider.DidNotReceive().GetCandidatesAsync(Arg.Any<LibraryConfiguration>(), Arg.Any<CancellationToken>());
+    }
+
+    private static async Task<ILibraryCandidateReader> SeedPreviewCandidatesAsync(RomdDbContext context, bool trackSecond = true)
+    {
+        var ids = await context.Titles.OrderBy(title => title.Id).Select(title => title.Id).ToArrayAsync();
+        var now = DateTimeOffset.UtcNow;
+        foreach (int id in ids)
+        {
+            if (trackSecond || id == ids[0])
+                context.TrackedTitles.Add(new() { TitleId = id, CreatedAt = now, UpdatedAt = now });
+            context.TitleContentRatings.Add(new()
+            {
+                TitleId = id,
+                Board = (int)RatingBoard.Esrb,
+                Code = id == ids[0] ? "E" : "T",
+                MinimumAge = id == ids[0] ? 0 : 13,
+                Designation = (int)RatingDesignation.Rated,
+                SourceId = "user",
+                CreatedAt = now
+            });
+        }
+        await context.SaveChangesAsync();
+
+        var provider = Substitute.For<ILibraryCandidateReader>();
+        provider.GetPreviewGamesAsync(Arg.Is<IReadOnlyList<int>>(batch => batch.SequenceEqual(ids)), Arg.Any<CancellationToken>())
+            .Returns(ids.ToDictionary(id => id,
+                id => (IReadOnlyList<GameCandidate>)[new GameCandidate(id, id, 1, null, true, true, [1], [], [])]));
+        return provider;
     }
 
     private async Task SetAsync(int libraryId, IReadOnlyList<(int, bool)> items)

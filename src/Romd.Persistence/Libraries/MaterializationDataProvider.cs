@@ -8,6 +8,37 @@ namespace Romd.Persistence.Libraries;
 
 public sealed class MaterializationDataProvider(RomdDbContext context) : IMaterializationDataProvider
 {
+    public async Task<IReadOnlyDictionary<int, IReadOnlyList<GameCandidate>>> GetPreviewGamesAsync(
+        IReadOnlyList<int> titleIds,
+        CancellationToken ct = default)
+    {
+        var rows = await (
+            from link in context.EffectiveTitleSourceLinks()
+            where titleIds.Contains(link.TitleId)
+            join game in context.DatGames on link.SourceEntryId equals game.SourceEntryId
+            join releaseSource in context.CatalogReleaseSources
+                on new { game.SourceEntryId, ProviderClaimKey = game.Id.ToString() }
+                equals new { releaseSource.SourceEntryId, releaseSource.ProviderClaimKey }
+                into releaseSourceJoin
+            from releaseSource in releaseSourceJoin.DefaultIfEmpty()
+            select new
+            {
+                link.TitleId,
+                game.Id,
+                game.DatFileId,
+                game.Revision,
+                CatalogReleaseId = (int?)releaseSource.CatalogReleaseId,
+                HasOwned = context.DatRoms.Any(rom => rom.DatGameId == game.Id && rom.RomFileId != null),
+                HasMissing = context.DatRoms.Any(rom => rom.DatGameId == game.Id && rom.RomFileId == null)
+            }).ToListAsync(ct);
+
+        return rows.GroupBy(row => row.TitleId).ToDictionary(
+            group => group.Key,
+            group => (IReadOnlyList<GameCandidate>)group.Select(row => new GameCandidate(
+                row.Id, row.CatalogReleaseId, row.DatFileId, row.Revision,
+                row.HasOwned, row.HasOwned && !row.HasMissing, [row.DatFileId], [], [])).ToArray());
+    }
+
     public async Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(
         LibraryConfiguration config,
         CancellationToken ct = default)

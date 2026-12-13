@@ -7,6 +7,7 @@ using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryTitleVisibility;
 using Romd.Admin.Application.Libraries.Queries.ReviewLibraryPublication;
 using Romd.Application.Common.Ids;
+using Romd.Domain.Catalog.Ratings;
 using Romd.Domain.Hashing;
 using Romd.Domain.Libraries;
 using Romd.Infrastructure.Libraries;
@@ -99,6 +100,8 @@ public sealed partial class LibraryExperienceRepositoryTests
         review.RemovedExamples.ShouldHaveSingleItem().Reason.ShouldBe("ContentRating");
         review.ShelvesEmptiedExamples.ShouldBe(["First shelf"]);
         commands.CandidateScopes.Select(ids => ids.Length).ShouldBe([3, 3, 2]);
+        commands.ScopePredicateCounts.ShouldAllBe(count => count >= 4,
+            "the materialization reader scopes the ROM, region and language aggregates to the same titles");
         (await libraries.GetByIdAsync(1))!.MaterializationRevision.ShouldBe(review.Revision);
 
         await using (var writer = CreateContext())
@@ -194,10 +197,70 @@ public sealed partial class LibraryExperienceRepositoryTests
         commands.CandidateScopes.Count.ShouldBe(2);
         commands.CandidateScopes[0].ShouldBe(Enumerable.Range(1, 256));
         commands.CandidateScopes[1].ShouldBe(Enumerable.Range(257, 44));
-        commands.ScopePredicateCounts.ShouldAllBe(count => count >= 4,
-            "the title-id scope applies to the main candidate relation and ROM/region/language child aggregates");
+        commands.ScopePredicateCounts.ShouldBe([1, 1]);
+        commands.RatingReads.ShouldBe(2);
+        commands.StandaloneRatingReads.ShouldBe(0);
+        commands.RegionOrLanguageReads.ShouldBe(0);
         context.ChangeTracker.Entries().ShouldBeEmpty();
         context.Database.CurrentTransaction.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task DraftEvaluation_MixedBatches_ReadsRatingsWithTitlesAndKeepsPartialOwnership()
+    {
+        await SeedEvaluationTitlesAsync(5);
+        await SeedDuplicateEvaluationSourcesAsync(2);
+        await using (var seed = CreateContext())
+        {
+            seed.TitleContentRatings.Add(new()
+            {
+                TitleId = 1,
+                Board = (int)RatingBoard.Pegi,
+                Code = "16",
+                MinimumAge = 16,
+                Designation = (int)RatingDesignation.Rated,
+                SourceId = "user",
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            seed.DatRoms.Add(new()
+            {
+                DatGameId = 1,
+                Name = "missing.nes",
+                Size = 1,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            await seed.TitleContentRatings.Where(rating => rating.TitleId == 4).ExecuteDeleteAsync();
+            await seed.DatRoms.Where(rom => rom.DatGameId == 3 || rom.DatGameId == 4).ExecuteDeleteAsync();
+            await seed.SaveChangesAsync();
+        }
+
+        var commands = new EvaluationScopeInterceptor();
+        await using var context = new RomdDbContext(new DbContextOptionsBuilder<RomdDbContext>()
+            .UseNpgsql(database.ConnectionString).UseOpenIddict().AddInterceptors(commands).Options);
+        var evaluator = EvaluationService(context, new MaterializationDataProvider(context), batchSize: 3);
+        var configuration = DraftEvaluationConfiguration() with { IncludeUntrackedTitles = true, ShowMissingGames = true };
+        var result = (await evaluator.EvaluateAsync(1, configuration, "all", null, 0, default)).Value;
+
+        result.MatchingCount.ShouldBe(2);
+        var items = result.Page.Items;
+        items.Select(item => DecodeEvaluationId(item.Id)).ShouldBe([1, 2, 3, 4, 5]);
+        items[0].RatingBoard.ShouldBe("Pegi");
+        items[0].RatingAge.ShouldBe(16);
+        items[0].IsOwned.ShouldBeTrue();
+        items[0].IsPlayable.ShouldBeFalse();
+        items[1].IsEligible.ShouldBeTrue();
+        items[1].IsOwned.ShouldBeFalse();
+        items[1].IsPlayable.ShouldBeFalse();
+        items[2].Reason.ShouldBe("NoLinkedRelease");
+        items[2].RatingCategory.ShouldBe("E");
+        items[3].Reason.ShouldBe("UnknownRatingNeedsReview");
+        items[3].RatingCategory.ShouldBeNull();
+        items[4].Reason.ShouldBe("NoLinkedRelease");
+        items[4].RatingCategory.ShouldBe("T");
+        commands.CandidateScopes.Select(ids => ids.Length).ShouldBe([3, 2]);
+        commands.RatingReads.ShouldBe(2);
+        commands.StandaloneRatingReads.ShouldBe(0);
+        commands.RegionOrLanguageReads.ShouldBe(0);
     }
 
     private async Task SeedDuplicateEvaluationSourcesAsync(int titleCount)
@@ -308,18 +371,21 @@ public sealed partial class LibraryExperienceRepositoryTests
         public List<int> TitleCounts { get; } = [];
         public List<int> CollapsedReleaseCounts { get; } = [];
 
-        public async Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(LibraryConfiguration config, CancellationToken ct = default)
+        public Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(LibraryConfiguration config, CancellationToken ct = default) =>
+            inner.GetCandidatesAsync(config, ct);
+
+        public async Task<IReadOnlyDictionary<int, IReadOnlyList<GameCandidate>>> GetPreviewGamesAsync(
+            IReadOnlyList<int> titleIds, CancellationToken ct = default)
         {
-            var candidates = await inner.GetCandidatesAsync(config, ct);
+            var candidates = await inner.GetPreviewGamesAsync(titleIds, ct);
             TitleCounts.Add(candidates.Count);
-            foreach (var title in candidates)
+            foreach (var (id, games) in candidates)
             {
-                title.Candidates.Count.ShouldBe(2);
-                title.Candidates.Select(candidate => candidate.CatalogReleaseId).Distinct().ShouldHaveSingleItem()
-                    .ShouldBe(title.TitleId);
+                games.Count.ShouldBe(2);
+                games.Select(candidate => candidate.CatalogReleaseId).Distinct().ShouldHaveSingleItem().ShouldBe(id);
             }
-            var unrestricted = new LibraryConfiguration { IncludeUntrackedTitles = true };
-            CollapsedReleaseCounts.Add(MaterializedLibraryProjectionBuilder.Build(1, candidates, unrestricted).Releases.Count);
+            var titles = candidates.Select(pair => new TitleCandidates(pair.Key, 1, null, [], pair.Value, true)).ToArray();
+            CollapsedReleaseCounts.Add(MaterializedLibraryProjectionBuilder.Build(1, titles, LibraryConfiguration.AllOwnedTitles).Releases.Count);
             return candidates;
         }
     }
@@ -328,12 +394,23 @@ public sealed partial class LibraryExperienceRepositoryTests
     {
         public List<int[]> CandidateScopes { get; } = [];
         public List<int> ScopePredicateCounts { get; } = [];
+        public int RatingReads { get; private set; }
+        public int StandaloneRatingReads { get; private set; }
+        public int RegionOrLanguageReads { get; private set; }
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
             CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.Contains("\"DatGameRegions\"", StringComparison.Ordinal) &&
-                command.CommandText.Contains("\"DatGames\"", StringComparison.Ordinal))
+            if (command.CommandText.Contains("\"TitleContentRatings\"", StringComparison.Ordinal))
+            {
+                RatingReads++;
+                if (!command.CommandText.Contains("\"Titles\"", StringComparison.Ordinal))
+                    StandaloneRatingReads++;
+            }
+            if (command.CommandText.Contains("\"DatGameRegions\"", StringComparison.Ordinal) ||
+                command.CommandText.Contains("\"DatGameLanguages\"", StringComparison.Ordinal))
+                RegionOrLanguageReads++;
+            if (command.CommandText.Contains("\"DatGames\"", StringComparison.Ordinal))
             {
                 var scopedIds = command.Parameters.Cast<DbParameter>()
                     .Single(parameter => parameter.Value is IEnumerable<int>);

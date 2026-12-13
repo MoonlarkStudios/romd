@@ -125,22 +125,30 @@ public sealed class LibraryPreviewScenario(int iterations = 5) : IScenario
         public int BatchCount { get; private set; }
         private int lastId;
 
-        public async Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(LibraryConfiguration config, CancellationToken ct = default)
+        public Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(LibraryConfiguration config, CancellationToken ct = default) =>
+            throw new InvalidOperationException("Draft previews must use the bounded preview reader.");
+
+        public async Task<IReadOnlyDictionary<int, IReadOnlyList<GameCandidate>>> GetPreviewGamesAsync(
+            IReadOnlyList<int> titleIds, CancellationToken ct = default)
         {
-            if (!config.IncludeUntrackedTitles || config.TitleSelectionMode != LibraryTitleSelectionMode.IncludeOnly ||
-                config.IncludeTitleIds.Count is < 1 || config.IncludeTitleIds.Count > size || config.IncludeTitleIds[0] <= lastId)
+            if (titleIds.Count is < 1 || titleIds.Count > size || titleIds[0] <= lastId)
                 throw new InvalidOperationException("Candidate request is not a bounded title keyset scope.");
-            lastId = config.IncludeTitleIds[^1];
-            RequestedTitles += config.IncludeTitleIds.Count;
+            lastId = titleIds[^1];
+            RequestedTitles += titleIds.Count;
             BatchCount++;
-            var candidates = await inner.GetCandidatesAsync(config, ct);
+            var candidates = await inner.GetPreviewGamesAsync(titleIds, ct);
             MaximumTitles = Math.Max(MaximumTitles, candidates.Count);
-            MaximumCandidates = Math.Max(MaximumCandidates, candidates.Sum(title => title.Candidates.Count));
+            MaximumCandidates = Math.Max(MaximumCandidates, candidates.Values.Sum(games => games.Count));
             if (verifyShape)
-                foreach (var title in candidates)
-                    if (title.Candidates.Count != 2 || title.Candidates.Select(c => c.CatalogReleaseId).Distinct().Count() != 1 ||
-                        title.Candidates[0].CatalogReleaseId != title.TitleId)
+            {
+                var linked = titleIds.Where(id => LibraryPreviewDataset.HasCandidates(id - 1)).ToArray();
+                if (candidates.Count != linked.Length)
+                    throw new InvalidOperationException("Preview fixture linked title count changed.");
+                foreach (int id in linked)
+                    if (!candidates.TryGetValue(id, out var games) || games.Count != 2 ||
+                        games.Any(game => game.CatalogReleaseId != id))
                         throw new InvalidOperationException("Preview fixture lost duplicate-source canonical release assertions.");
+            }
             return candidates;
         }
     }

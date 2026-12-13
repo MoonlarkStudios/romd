@@ -303,23 +303,21 @@ public sealed partial class LibraryExperienceRepositoryTests
     {
         public List<int[]> Batches { get; } = [];
 
-        public async Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(LibraryConfiguration config, CancellationToken ct = default)
+        public Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(LibraryConfiguration config, CancellationToken ct = default) =>
+            throw new InvalidOperationException("Draft previews must use the bounded preview reader.");
+
+        public async Task<IReadOnlyDictionary<int, IReadOnlyList<GameCandidate>>> GetPreviewGamesAsync(
+            IReadOnlyList<int> titleIds, CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
-            config.IncludeUntrackedTitles.ShouldBeTrue();
-            config.TitleSelectionMode.ShouldBe(LibraryTitleSelectionMode.IncludeOnly);
-            var ids = config.IncludeTitleIds.ToArray();
+            var ids = titleIds.ToArray();
             ids.Length.ShouldBeInRange(1, maximumBatchSize);
             ids.ShouldAllBe(id => id > 0);
             Batches.Add(ids);
             if (onRead is not null)
                 await onRead(ids);
-            return ids.Where(id => id % 4 != 3).Select(id => new TitleCandidates(id, 1, null,
-                [new ContentRating
-                {
-                    Board = RatingBoard.Esrb, Code = id % 4 == 1 ? "T" : "E", MinimumAge = id % 4 == 1 ? 13 : 0,
-                    Designation = RatingDesignation.Rated, SourceId = "user"
-                }], [new GameCandidate(id, id, 1, null, true, true, [1], [], [])], id % 4 != 0)).ToArray();
+            return ids.Where(id => id % 4 != 3).ToDictionary(id => id,
+                id => (IReadOnlyList<GameCandidate>)[new GameCandidate(id, id, 1, null, true, true, [1], [], [])]);
         }
     }
 }
