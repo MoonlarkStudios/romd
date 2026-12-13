@@ -52,17 +52,18 @@ function RailBackdrop({ title }: { title?: RailTitle }) {
   );
 }
 
-interface TitleRailProps {
+interface TitleRailProps<T extends RailTitle> {
   title: string;
   subtitle?: string | null;
   action?: ReactNode;
   seeAllTo?: string;
   collectionId?: string;
   seeAllLabel?: string;
-  titles: RailTitle[];
+  titles: T[];
+  renderCard?: (title: T, position: string) => ReactNode;
 }
 
-export function TitleRail({
+export function TitleRail<T extends RailTitle>({
   title,
   subtitle,
   action,
@@ -70,7 +71,8 @@ export function TitleRail({
   collectionId,
   seeAllLabel,
   titles,
-}: TitleRailProps) {
+  renderCard,
+}: TitleRailProps<T>) {
   const railRef = useRef<HTMLUListElement | null>(null);
 
   const railId = useId();
@@ -155,7 +157,9 @@ export function TitleRail({
       data-controller-shelf={title}
       className="romd-art-shelf"
     >
-      <RailBackdrop title={preview ? titles.find((game) => game.id === preview) : undefined} />
+      {!renderCard && (
+        <RailBackdrop title={preview ? titles.find((game) => game.id === preview) : undefined} />
+      )}
       <Group
         align="baseline"
         gap="sm"
@@ -231,12 +235,16 @@ export function TitleRail({
               key={railTitle.id}
               value={railTitle}
             >
-              <PosterCard
-                title={railTitle}
-                collectionId={collectionId}
-                position={`${index + 1} / ${titleCount}`}
-                caption="reveal"
-              />
+              {renderCard ? (
+                renderCard(railTitle, `${index + 1} / ${titleCount}`)
+              ) : (
+                <PosterCard
+                  title={railTitle}
+                  collectionId={collectionId}
+                  position={`${index + 1} / ${titleCount}`}
+                  caption="reveal"
+                />
+              )}
             </TitleCardContext>
           ))}
         </Box>

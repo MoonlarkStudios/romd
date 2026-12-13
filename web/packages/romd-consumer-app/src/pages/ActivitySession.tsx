@@ -1,13 +1,17 @@
-import { Badge, Button, Group, Paper, Stack, Text, Title } from '@mantine/core';
+import { Button, Group, Stack, Title, VisuallyHidden } from '@mantine/core';
 import { IconArrowLeft, IconTrash } from '@tabler/icons-react';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
+import { GamePreview } from '../components/discovery/GamePreview';
+import { TitleCardContext } from '../components/navigation/TitleCardContext';
 import { TitleLink } from '../components/navigation/TitleLink';
 import { StatusState } from '../components/status/StatusState';
 import { useTitleDetail } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useHistoryBack } from '../hooks/useHistoryBack';
 import { usePlaySession } from '../hooks/usePlayActivity';
+import { clockFormat, formatDuration, historyCard, playDay, playDevice } from '../utils/playTime';
+import classes from './Activity.module.css';
 import { type HistoryDeletion, HistoryDeletionDialog } from './HistoryDeletionDialog';
 
 export function ActivitySession() {
@@ -15,7 +19,7 @@ export function ActivitySession() {
   const goBack = useHistoryBack('/activity');
   const sessionQuery = usePlaySession(sessionId);
   const titleQuery = useTitleDetail(sessionQuery.data?.titleId);
-  useDocumentTitle(titleQuery.data?.name ?? 'Play session');
+  useDocumentTitle(titleQuery.data ? `Play session · ${titleQuery.data.name}` : 'Play session');
   const session = sessionQuery.data;
 
   if (sessionQuery.isLoading) {
@@ -32,8 +36,12 @@ export function ActivitySession() {
     );
   }
 
+  const game = historyCard(titleQuery.data);
   return (
-    <Stack gap="var(--romd-page-gap)">
+    <Stack
+      className={classes.detail}
+      gap="lg"
+    >
       <Button
         variant="subtle"
         color="gray"
@@ -43,66 +51,83 @@ export function ActivitySession() {
       >
         Back
       </Button>
-      <Stack gap={4}>
+      <div>
+        <div className="romd-eyebrow">{playDay(session.startedAt)}</div>
         <Title
           order={1}
           className="romd-page-heading"
         >
-          {titleQuery.data?.name ?? 'Play session'}
+          Play session{game && <VisuallyHidden> · {game.name}</VisuallyHidden>}
         </Title>
-        <Text c="dimmed">Session {session.sessionId}</Text>
-      </Stack>
-      <Paper
-        p="lg"
-        withBorder
-        style={{
-          background: 'var(--romd-panel-strong)',
-        }}
-      >
-        <Stack gap="md">
-          <Group>
-            <Text fw={700}>Status</Text>
-            <Badge color={session.endedAt ? 'gray' : 'bronze'}>
-              {session.endedAt ? 'Ended' : 'Open'}
-            </Badge>
-          </Group>
-          <Detail
-            label="Client"
-            value={session.clientId}
+      </div>
+      {game && (
+        <div
+          className={classes.scene}
+          aria-hidden
+        >
+          <GamePreview
+            game={game}
+            variant="series"
           />
-          <Detail
-            label="Started"
-            value={formatInstant(session.startedAt)}
-          />
-          <Detail
-            label="Ended"
-            value={session.endedAt ? formatInstant(session.endedAt) : 'Not reported'}
-          />
-          <Detail
-            label="Active duration"
-            value={formatDuration(session.activeDurationSeconds)}
-          />
-          <Detail
-            label="Title"
-            value={
-              <Text
-                component={TitleLink}
-                to={`/titles/${session.titleId}`}
-              >
-                {titleQuery.data?.name ?? session.titleId}
-              </Text>
-            }
-          />
-          <Detail
-            label="Release ID"
-            value={session.releaseId}
-          />
-        </Stack>
-      </Paper>
-      <RemoveSession
-        key={session.sessionId}
-        sessionId={session.sessionId}
-      />
+        </div>
+      )}
+      {titleQuery.isError && (
+        <StatusState
+          kind="error"
+          message="Game details could not be loaded."
+          onRetry={() => void titleQuery.refetch()}
+        />
+      )}
+      <dl className={classes.facts}>
+        <div>
+          <dt>Time played</dt>
+          <dd>{formatDuration(session.activeDurationSeconds)}</dd>
+        </div>
+        <div>
+          <dt>Played on</dt>
+          <dd>{playDevice(session.clientId)}</dd>
+        </div>
+        <div>
+          <dt>Started</dt>
+          <dd>
+            <time dateTime={session.startedAt}>
+              {clockFormat.format(new Date(session.startedAt))}
+            </time>
+          </dd>
+        </div>
+        <div>
+          <dt>Ended</dt>
+          <dd>
+            {session.endedAt ? (
+              <time dateTime={session.endedAt}>
+                {playDay(session.endedAt) !== playDay(session.startedAt) &&
+                  `${playDay(session.endedAt)} · `}
+                {clockFormat.format(new Date(session.endedAt))}
+              </time>
+            ) : (
+              'End not recorded'
+            )}
+          </dd>
+        </div>
+      </dl>
+      <Group justify="space-between">
+        {game && (
+          <TitleCardContext value={game}>
+            <Button
+              component={TitleLink}
+              data-controller-default
+              to={`/titles/${session.titleId}`}
+              size="md"
+            >
+              View game
+            </Button>
+          </TitleCardContext>
+        )}
+        <RemoveSession
+          key={session.sessionId}
+          sessionId={session.sessionId}
+        />
+      </Group>
     </Stack>
   );
 }
@@ -138,30 +163,4 @@ function RemoveSession({ sessionId }: { sessionId: string }) {
       />
     </>
   );
-}
-
-function Detail({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <Group
-      justify="space-between"
-      align="flex-start"
-    >
-      <Text c="dimmed">{label}</Text>
-      <Text component="div">{value}</Text>
-    </Group>
-  );
-}
-
-function formatInstant(value: string): string {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'long',
-  }).format(new Date(value));
-}
-
-function formatDuration(value: number | null | undefined): string {
-  if (value == null) return 'Not reported';
-  const hours = Math.floor(value / 3600);
-  const minutes = Math.floor((value % 3600) / 60);
-  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
 }

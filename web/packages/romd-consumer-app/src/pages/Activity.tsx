@@ -1,28 +1,18 @@
-import {
-  ActionIcon,
-  Alert,
-  Box,
-  Button,
-  Group,
-  Menu,
-  Paper,
-  Stack,
-  Table,
-  Text,
-  Title,
-  VisuallyHidden,
-} from '@mantine/core';
+import { ActionIcon, Button, Group, Menu, Stack, Text, Title } from '@mantine/core';
 import type { PlaySession } from '@romd/consumer-api-client';
-import { IconDots } from '@tabler/icons-react';
-import { useState } from 'react';
+import { IconArrowLeft, IconChevronDown, IconClock, IconDots } from '@tabler/icons-react';
+import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import { ArtworkFallback } from '../components/library/ArtworkFallback';
 import { ArtworkImage } from '../components/library/ArtworkImage';
+import { TitleCardContext } from '../components/navigation/TitleCardContext';
 import { TitleLink } from '../components/navigation/TitleLink';
 import { StatusState } from '../components/status/StatusState';
 import { useTitleDetail } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { usePlaySessions } from '../hooks/usePlayActivity';
+import { clockFormat, historyCard, historyDays, playDevice, recordedTime } from '../utils/playTime';
+import classes from './Activity.module.css';
 import { type HistoryDeletion, HistoryDeletionDialog } from './HistoryDeletionDialog';
 
 export function Activity() {
@@ -31,6 +21,7 @@ export function Activity() {
   const [pendingDeletion, requestDeletion] = useState<HistoryDeletion | null>(null);
   const sessions = sessionsQuery.data?.pages.flatMap((page) => page.items) ?? [];
 
+  const days = historyDays(sessions);
   if (sessionsQuery.isLoading) return <StatusState kind="loading" />;
   if (sessionsQuery.isError && !sessionsQuery.data) {
     return (
@@ -43,28 +34,27 @@ export function Activity() {
   }
 
   return (
-    <Stack gap="var(--romd-page-gap)">
+    <Stack
+      gap="lg"
+      className={classes.page}
+    >
+      <Link
+        to="/my-games"
+        className={classes.back}
+      >
+        <IconArrowLeft size={16} />
+        My Games
+      </Link>
       <Group
         justify="space-between"
-        align="flex-end"
+        gap="xs"
       >
-        <Stack gap={6}>
-          <Text
-            className="romd-eyebrow"
-            c="dimmed"
-          >
-            Your activity
-          </Text>
-          <Title
-            order={1}
-            className="romd-page-heading"
-          >
-            Play history
-          </Title>
-          <Text c="dimmed">
-            Revisit the games you’ve played and the time you’ve spent with them.
-          </Text>
-        </Stack>
+        <Title
+          order={1}
+          className="romd-page-heading"
+        >
+          Play history
+        </Title>
         {sessions.length > 0 && (
           <Menu position="bottom-end">
             <Menu.Target>
@@ -107,69 +97,35 @@ export function Activity() {
           }
         />
       ) : (
-        <Paper
-          withBorder
-          radius="md"
-          style={{
-            overflow: 'hidden',
-            background: 'var(--romd-panel-strong)',
-          }}
-        >
-          <Group
-            justify="space-between"
-            px="lg"
-            py="md"
+        <>
+          <section
+            aria-label="Play history"
+            className={classes.timeline}
           >
-            <Text fw={600}>Recent sessions</Text>
-            <Text
-              size="sm"
-              c="dimmed"
-            >
-              Newest first
-            </Text>
-          </Group>
-          <Table.ScrollContainer minWidth={660}>
-            <Table
-              verticalSpacing="md"
-              horizontalSpacing="lg"
-              highlightOnHover
-              aria-label="Play history"
-            >
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Game</Table.Th>
-                  <Table.Th>Played</Table.Th>
-                  <Table.Th>Play time</Table.Th>
-                  <Table.Th>Played on</Table.Th>
-                  <Table.Th>
-                    <VisuallyHidden>Actions</VisuallyHidden>
-                  </Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {sessions.map((session) => (
-                  <SessionRow
-                    key={session.sessionId}
-                    session={session}
-                    onDelete={() =>
-                      requestDeletion({
-                        kind: 'session',
-                        sessionId: session.sessionId,
-                      })
-                    }
-                  />
-                ))}
-              </Table.Tbody>
-            </Table>
-          </Table.ScrollContainer>
-          <Group
-            justify="space-between"
-            px="lg"
-            py="md"
-            style={{
-              borderTop: '1px solid var(--romd-border)',
-            }}
-          >
+            {Array.from(days, ([day, entries]) => (
+              <section
+                key={day}
+                className={classes.day}
+              >
+                <Title
+                  order={2}
+                  className="romd-section-heading"
+                >
+                  {day}
+                </Title>
+                <ul className="romd-plain-list">
+                  {Array.from(entries, ([titleId, group]) => (
+                    <GameSessions
+                      key={titleId}
+                      entries={group}
+                      requestDeletion={requestDeletion}
+                    />
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </section>
+          <Group justify="space-between">
             <Text
               size="sm"
               c="dimmed"
@@ -188,20 +144,14 @@ export function Activity() {
             )}
           </Group>
           {sessionsQuery.isError && (
-            <Alert
-              color="red"
-              m="md"
-            >
-              More history could not be loaded.{' '}
-              <Button
-                variant="subtle"
-                onClick={() => void sessionsQuery.fetchNextPage()}
-              >
-                Try again
-              </Button>
-            </Alert>
+            <StatusState
+              kind="error"
+              message="More history could not be loaded."
+              onRetry={() => void sessionsQuery.fetchNextPage()}
+              retrying={sessionsQuery.isFetchingNextPage}
+            />
           )}
-        </Paper>
+        </>
       )}
 
       <HistoryDeletionDialog
@@ -212,164 +162,190 @@ export function Activity() {
   );
 }
 
-function SessionRow({ session, onDelete }: { session: PlaySession; onDelete: () => void }) {
-  // The shared query cache deduplicates repeated games across sessions and pages.
+function GameSessions({
+  entries,
+  requestDeletion,
+}: {
+  entries: PlaySession[];
+  requestDeletion: (target: HistoryDeletion) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const disclosureId = useId();
+  const session = entries[0];
   const title = useTitleDetail(session.titleId);
-  const name = title.data?.name ?? (title.isLoading ? 'Loading game…' : 'Game unavailable');
-  const date = new Date(session.startedAt);
+  const game = historyCard(title.data);
+  const name = game?.name ?? (title.isLoading ? 'Loading game…' : 'Game unavailable');
+  const multiple = entries.length > 1;
+  const device = Array.from(new Set(entries.map((entry) => playDevice(entry.clientId)))).join(
+    ' · ',
+  );
+  const time = recordedTime(entries);
+  function options(entry: PlaySession) {
+    return (
+      <SessionMenu
+        session={entry}
+        name={multiple ? `${name} at ${clockFormat.format(new Date(entry.startedAt))}` : name}
+        onDelete={() =>
+          requestDeletion({
+            kind: 'session',
+            sessionId: entry.sessionId,
+          })
+        }
+      />
+    );
+  }
   return (
-    <Table.Tr>
-      <Table.Th
-        scope="row"
-        fw="inherit"
-      >
-        <Group
-          wrap="nowrap"
-          gap="md"
-        >
-          <Box
-            w={44}
-            style={{
-              flexShrink: 0,
-              borderRadius: 'var(--mantine-radius-sm)',
-              overflow: 'hidden',
-            }}
+    <li
+      className={classes.group}
+      data-navigation-entry={session.sessionId}
+    >
+      <div className={classes.row}>
+        <TitleCardContext value={game}>
+          <TitleLink
+            className={classes.entry}
+            aria-label={name}
+            aria-description={`${game?.system.name ?? ''} · ${device} · ${time}`}
+            to={`/titles/${session.titleId}`}
+            data-controller-default
+            data-controller-label={name}
+            data-controller-select="View game"
+            data-controller-system={game?.system.compactLabel}
           >
-            <ArtworkImage
-              artwork={title.data?.artwork}
-              fallback={
-                <ArtworkFallback
-                  name={name}
-                  fontSize={20}
+            <div className={classes.cover}>
+              <ArtworkImage
+                artwork={game?.artwork}
+                style={{
+                  height: '100%',
+                }}
+                fullImagePosition="center"
+                fallback={
+                  <ArtworkFallback
+                    name={name}
+                    fontSize={20}
+                  />
+                }
+              />
+            </div>
+            <div className={classes.copy}>
+              <span className="romd-card-title">{name}</span>
+              <div className={`romd-metadata ${classes.meta}`}>
+                {game && <span>{game.system.compactLabel}</span>}
+                <span>{device}</span>
+                {!multiple && (
+                  <time dateTime={session.startedAt}>
+                    {clockFormat.format(new Date(session.startedAt))}
+                  </time>
+                )}
+              </div>
+            </div>
+            <div className={classes.duration}>
+              <span>
+                <IconClock
+                  size={16}
+                  aria-hidden
                 />
-              }
-            />
-          </Box>
-          <Stack
-            gap={4}
-            style={{
-              minWidth: 0,
-            }}
+                {time}
+              </span>
+              {!multiple && !session.endedAt && session.activeDurationSeconds != null && (
+                <span className="romd-metadata">End not recorded</span>
+              )}
+            </div>
+          </TitleLink>
+        </TitleCardContext>
+        {title.isError && (
+          <Button
+            variant="subtle"
+            size="compact-xs"
+            onClick={() => void title.refetch()}
           >
-            <Text
-              component={TitleLink}
-              to={`/titles/${session.titleId}`}
-              fw={600}
-              style={{
-                color: 'inherit',
-                textDecoration: 'none',
-              }}
-            >
-              {name}
-            </Text>
-            <Text
-              size="xs"
-              c="dimmed"
-            >
-              {title.data?.system.name ?? '—'}
-            </Text>
-            {title.isError && (
-              <Button
-                size="compact-xs"
-                variant="subtle"
-                w="fit-content"
-                onClick={() => void title.refetch()}
-              >
-                Retry game details
-              </Button>
-            )}
-          </Stack>
-        </Group>
-      </Table.Th>
-      <Table.Td>
-        <Stack gap={3}>
-          <Text
-            component="time"
-            dateTime={session.startedAt}
-            size="sm"
-            style={{
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {new Intl.DateTimeFormat(undefined, {
-              dateStyle: 'medium',
-            }).format(date)}
-          </Text>
-          <Text
-            size="xs"
-            c="dimmed"
-          >
-            {new Intl.DateTimeFormat(undefined, {
-              timeStyle: 'short',
-            }).format(date)}
-          </Text>
-        </Stack>
-      </Table.Td>
-      <Table.Td>
-        <Text
-          size="sm"
-          style={{
-            whiteSpace: 'nowrap',
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
-          {formatDuration(session.activeDurationSeconds)}
-        </Text>
-        {!session.endedAt && (
-          <Text
-            size="xs"
-            c="dimmed"
-          >
-            End not recorded
-          </Text>
+            Retry game details
+          </Button>
         )}
-      </Table.Td>
-      <Table.Td>
-        <Text
-          size="sm"
-          c="dimmed"
+
+        {multiple ? (
+          <Button
+            variant="subtle"
+            color="gray"
+            className={classes.toggle}
+            aria-expanded={expanded}
+            aria-controls={disclosureId}
+            rightSection={
+              <IconChevronDown
+                size={16}
+                aria-hidden
+              />
+            }
+            onClick={() => setExpanded((current) => !current)}
+          >
+            {entries.length} sessions
+          </Button>
+        ) : (
+          options(session)
+        )}
+      </div>
+      {multiple && (
+        <ol
+          id={disclosureId}
+          hidden={!expanded}
+          className={`romd-plain-list ${classes.sessions}`}
         >
-          {session.clientId === 'romd.web'
-            ? 'Browser'
-            : session.clientId === 'romd.console'
-              ? 'ROMD Console'
-              : 'Other device'}
-        </Text>
-      </Table.Td>
-      <Table.Td>
-        <Menu position="bottom-end">
-          <Menu.Target>
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              aria-label={`Session options for ${name}`}
-            >
-              <IconDots size={18} />
-            </ActionIcon>
-          </Menu.Target>
-          <Menu.Dropdown>
-            <Menu.Item
-              component={Link}
-              to={`/activity/sessions/${session.sessionId}`}
-            >
-              Session details
-            </Menu.Item>
-            <Menu.Item
-              color="red"
-              onClick={onDelete}
-            >
-              Remove from history
-            </Menu.Item>
-          </Menu.Dropdown>
-        </Menu>
-      </Table.Td>
-    </Table.Tr>
+          {expanded &&
+            entries.map((entry) => (
+              <li key={entry.sessionId}>
+                <time dateTime={entry.startedAt}>
+                  {clockFormat.format(new Date(entry.startedAt))}
+                </time>
+                <span className="romd-metadata">{playDevice(entry.clientId)}</span>
+                <span>
+                  {recordedTime([
+                    entry,
+                  ])}
+                  {!entry.endedAt && entry.activeDurationSeconds != null && ' · End not recorded'}
+                </span>
+                {options(entry)}
+              </li>
+            ))}
+        </ol>
+      )}
+    </li>
   );
 }
 
-function formatDuration(seconds: number | null | undefined): string {
-  if (seconds == null) return 'Not recorded';
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+function SessionMenu({
+  name,
+  session,
+  onDelete,
+}: {
+  name: string;
+  session: PlaySession;
+  onDelete: () => void;
+}) {
+  return (
+    <Menu position="bottom-end">
+      <Menu.Target>
+        <ActionIcon
+          variant="subtle"
+          color="gray"
+          size="lg"
+          aria-label={`Session options for ${name}`}
+        >
+          <IconDots size={18} />
+        </ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Item
+          component={Link}
+          to={`/activity/sessions/${session.sessionId}`}
+        >
+          Session details
+        </Menu.Item>
+        <Menu.Item
+          color="red"
+          onClick={onDelete}
+        >
+          Remove from history
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  );
 }

@@ -2,6 +2,7 @@ import { Button, Group, Stack, Title } from '@mantine/core';
 import type { ConsumerCollectionTitle } from '@romd/consumer-api-client';
 import { TextSkeleton } from '@romd/consumer-ui';
 import { IconArrowRight, IconChevronRight, IconStack2 } from '@tabler/icons-react';
+import { useEffect } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
 import { GamePreview } from '../components/discovery/GamePreview';
 import { SurpriseMe } from '../components/discovery/SurpriseMe';
@@ -20,7 +21,9 @@ import {
 import { StatusState } from '../components/status/StatusState';
 import { useCollectionDetail, useCollectionTitles } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { useRecentlyPlayed } from '../hooks/usePlayActivity';
 import { usePlayLaterMembership } from '../hooks/usePlayLater';
+import { seriesPosition } from '../utils/series';
 import classes from './CollectionDetail.module.css';
 
 function Poster({ game }: { game: ConsumerCollectionTitle }) {
@@ -77,8 +80,27 @@ export function CollectionDetail() {
   const membership = usePlayLaterMembership(query.data?.pages);
   const games = query.data?.pages.flatMap((page) => page.items) ?? [];
   const first = games[0];
+  const recent = useRecentlyPlayed(18, !!collection);
+  const position = seriesPosition(
+    games,
+    recent.isError ? [] : (recent.data ?? []),
+    query.hasNextPage,
+  );
+  const { last, next } = position ?? {};
+  // Include the immediate successor when the last play sits at a page boundary.
+  const { hasNextPage, isFetching, isError, fetchNextPage } = query;
+  useEffect(() => {
+    if (last && !next && hasNextPage && !isFetching && !isError) void fetchNextPage();
+  }, [
+    last,
+    next,
+    hasNextPage,
+    isFetching,
+    isError,
+    fetchNextPage,
+  ]);
   const { previewId, events } = useCoverPreview(collectionId ?? '');
-  const preview = games.find((g) => g.id === previewId) ?? first;
+  const preview = games.find((g) => g.id === previewId) ?? last ?? first;
   const total = collection?.itemCount ?? games.length;
   if (detail.isError || (!detail.isLoading && !collection))
     return (
@@ -127,25 +149,65 @@ export function CollectionDetail() {
                   {collection.name}
                 </Title>
                 {collection.description && <p className="romd-body">{collection.description}</p>}
+                {last && (
+                  <div className={classes.visit}>
+                    <TitleCardContext value={last}>
+                      <TitleLink
+                        to={`/titles/${last.id}`}
+                        data-controller-default
+                        data-controller-label={`Last played · ${last.name}`}
+                        aria-label={`Last played ${last.name}`}
+                        cardLinkRole="details"
+                        data-controller-select="View game"
+                      >
+                        <span className="romd-eyebrow">Last played</span>
+                        <span>{last.name}</span>
+                        <IconChevronRight
+                          size={16}
+                          aria-hidden
+                        />
+                      </TitleLink>
+                    </TitleCardContext>
+                    {next && (
+                      <TitleCardContext value={next}>
+                        <TitleLink
+                          to={`/titles/${next.id}`}
+                          aria-label={`Next in order ${next.name}`}
+                          cardLinkRole="details"
+                          data-controller-select="View game"
+                        >
+                          <span className="romd-eyebrow">Next in order</span>
+                          <span>{next.name}</span>
+                          <IconChevronRight
+                            size={16}
+                            aria-hidden
+                          />
+                        </TitleLink>
+                      </TitleCardContext>
+                    )}
+                  </div>
+                )}
                 {first && (
                   <Group
                     gap="xs"
                     className={classes.buttons}
                   >
-                    <TitleCardContext value={first}>
-                      <Button
-                        component={TitleLink}
-                        aria-label="View first game"
-                        to={`/titles/${first.id}`}
-                        cardLinkRole="details"
-                        variant="default"
-                        className="romd-spotlight-details"
-                        rightSection={<IconArrowRight size={17} />}
-                        size="md"
-                      >
-                        First game
-                      </Button>
-                    </TitleCardContext>
+                    {first.id !== last?.id && (
+                      <TitleCardContext value={first}>
+                        <Button
+                          component={TitleLink}
+                          aria-label="View first game"
+                          to={`/titles/${first.id}`}
+                          cardLinkRole="details"
+                          variant="default"
+                          className="romd-spotlight-details"
+                          rightSection={<IconArrowRight size={17} />}
+                          size="md"
+                        >
+                          First game
+                        </Button>
+                      </TitleCardContext>
+                    )}
                     <SurpriseMe
                       games={games}
                       label={collection.name}
@@ -210,7 +272,7 @@ export function CollectionDetail() {
                       <TitleCardContext value={game}>
                         <TitleLink
                           className={classes.game}
-                          data-controller-default
+                          data-controller-default={(!last && index === 0) || undefined}
                           data-controller-label={game.name}
                           data-controller-system={game.system.compactLabel}
                           data-controller-position={`${index + 1} / ${total}`}
@@ -228,6 +290,9 @@ export function CollectionDetail() {
                           </div>
                           <div className={classes.text}>
                             <span className="romd-metadata">
+                              {game.id === last?.id && (
+                                <strong className={classes.last}>Last played · </strong>
+                              )}
                               {game.system.compactLabel}
                               {game.releaseDate && ` · ${game.releaseDate.slice(0, 4)}`}
                             </span>

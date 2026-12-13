@@ -88,6 +88,14 @@ export function PortalNavigation({
   useLayoutEffect(() => {
     if (!mode) return;
     document.documentElement.dataset.navigationInput = mode;
+    // The first directional input can land before the hint bar reserves its space.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused.closest('main') && isTarget(focused))
+      focused.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+        behavior: 'instant',
+      });
     return () => {
       delete document.documentElement.dataset.navigationInput;
     };

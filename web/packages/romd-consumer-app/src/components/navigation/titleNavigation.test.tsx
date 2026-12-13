@@ -49,7 +49,7 @@ describe('title return context', () => {
     });
   });
 
-  it('preserves filtered Browse and treats activity as Home', () => {
+  it('preserves filtered Browse and returns to the personal history', () => {
     expect(
       titleOrigin(
         {
@@ -75,8 +75,8 @@ describe('title return context', () => {
         null,
       ),
     ).toMatchObject({
-      href: '/',
-      section: 'home',
+      href: '/activity',
+      section: 'personal',
     });
   });
 
@@ -107,7 +107,7 @@ describe('title return context', () => {
     ).toBe('');
   });
 
-  it('does not restore an activity page scroll position onto Home', () => {
+  it('restores the activity scroll position on the history page', () => {
     render(
       <>
         <TitleLink to="/titles/game">Details</TitleLink>
@@ -129,13 +129,32 @@ describe('title return context', () => {
     );
     const location = JSON.parse(screen.getByTestId('location').textContent ?? '');
     expect(location.state.titleReturn).toEqual({
-      href: '/',
-      label: 'Home',
-      section: 'home',
+      href: '/activity',
+      label: 'Play history',
+      section: 'personal',
+      scroll: {
+        y: window.scrollY,
+        rails: {},
+      },
     });
   });
 
   it.each([
+    {
+      href: '/my-games',
+      label: 'My Games',
+      section: 'personal',
+    },
+    {
+      href: '/activity/sessions/a-1',
+      label: 'Play session',
+      section: 'personal',
+    },
+    {
+      href: '/play-later',
+      label: 'Play Later',
+      section: 'personal',
+    },
     {
       href: '/collections/favorites',
       label: 'Weekend favorites',
