@@ -26,6 +26,33 @@ public sealed class MaterializedLibraryProjectionBuilderTests
     }
 
     [Fact]
+    public void GetExclusionReason_DuplicateSources_CombinesOwnershipOnlyWithinOneRelease()
+    {
+        var owned = NewCandidate(1, 1, true, true, catalogReleaseId: 10);
+        var missing = NewCandidate(2, 2, false, false, catalogReleaseId: 10);
+        var config = new LibraryConfiguration { ExcludedDatIds = [1] };
+
+        var shared = NewTitle(owned, missing);
+        MaterializedLibraryProjectionBuilder.GetExclusionReason(shared, config).ShouldBeNull();
+        MaterializedLibraryProjectionBuilder.Build(7, [shared], config).Titles.Single().IsPlayable.ShouldBeTrue();
+
+        var distinct = NewTitle(owned, missing with { CatalogReleaseId = 20 });
+        MaterializedLibraryProjectionBuilder.GetExclusionReason(distinct, config).ShouldBe("MissingRom");
+        MaterializedLibraryProjectionBuilder.Build(7, [distinct], config).Titles.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void GetExclusionReason_EmptySourceList_DoesNotOverrideAnExcludedDuplicate()
+    {
+        var owned = NewCandidate(1, 1, true, true, catalogReleaseId: 10);
+        var title = NewTitle(owned, owned with { DatGameId = 2, SourceDatFileIds = [] });
+        var config = new LibraryConfiguration { ExcludedDatIds = [1] };
+
+        MaterializedLibraryProjectionBuilder.GetExclusionReason(title, config).ShouldBe("ExcludedDat");
+        MaterializedLibraryProjectionBuilder.Build(7, [title], config).Titles.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void Build_EligibleTitle_PreservesEligibleAndBlockedReleaseRows()
     {
         var title = NewTitle(

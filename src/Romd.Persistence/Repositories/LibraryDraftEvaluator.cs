@@ -131,11 +131,12 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         int savedCount = 0, matchingCount = 0, addedCount = 0, removedCount = 0;
         int lastTitleId = 0;
         var removalReasons = new Dictionary<string, int>(StringComparer.Ordinal);
-        var filtered = new List<(int Id, LibraryEvaluationTitle Item)>(limit + 1);
+        var filtered = new List<(int Id, LibraryEvaluationTitle Item)>(limit);
+        bool hasNextPage = false;
         string? term = search?.Trim();
 
-        // Exact comparison counts still inspect every title. Only one bounded title batch
-        // and the requested page survive at once; released projections are title-local.
+        // Exact counts need both policies for every title. Only eligible rows on the
+        // requested page need a full projection for ownership and playability.
         while (true)
         {
             var metadata = await context.Titles.AsNoTracking()
@@ -159,25 +160,23 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                 var candidate = candidatesById.GetValueOrDefault(title.Id) ?? new TitleCandidates(
                     title.Id, title.PlatformId, title.Genre,
                     missingRatings[title.Id].Select(rating => rating.ToDomain()).ToArray(), [], title.IsTracked);
-                bool wasEligible = MaterializedLibraryProjectionBuilder.Build(libraryId, [candidate], library.Configuration)
-                    .Titles.Count != 0;
-                var projected = MaterializedLibraryProjectionBuilder.Build(libraryId, [candidate], configuration)
-                    .Titles.FirstOrDefault();
-                bool isEligible = projected is not null;
-                string? reason = isEligible ? null : MaterializedLibraryProjectionBuilder.GetExclusionReason(candidate, configuration);
+                bool wasEligible = MaterializedLibraryProjectionBuilder.GetExclusionReason(candidate, library.Configuration) is null;
+                string? reason = MaterializedLibraryProjectionBuilder.GetExclusionReason(candidate, configuration);
+                bool isEligible = reason is null;
                 if (wasEligible)
                     savedCount++;
                 if (isEligible)
                     matchingCount++;
                 if (isEligible && !wasEligible)
                     addedCount++;
-                if (wasEligible && !isEligible)
+                if (wasEligible && reason is not null)
                 {
                     removedCount++;
-                    string removalReason = reason ?? "NoEligibleRelease";
-                    removalReasons[removalReason] = removalReasons.GetValueOrDefault(removalReason) + 1;
+                    removalReasons[reason] = removalReasons.GetValueOrDefault(reason) + 1;
                 }
 
+                if (hasNextPage || title.Id <= afterId)
+                    continue;
                 bool matchesView = view switch
                 {
                     "matching" => isEligible,
@@ -186,9 +185,17 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                     "excluded" => !isEligible,
                     _ => true
                 };
-                if (filtered.Count > limit || title.Id <= afterId || !matchesView ||
-                    !string.IsNullOrEmpty(term) && !title.Name.Contains(term, StringComparison.OrdinalIgnoreCase))
+                if (!matchesView || !string.IsNullOrEmpty(term) && !title.Name.Contains(term, StringComparison.OrdinalIgnoreCase))
                     continue;
+                if (filtered.Count == limit)
+                {
+                    hasNextPage = true;
+                    continue;
+                }
+
+                var projected = isEligible
+                    ? MaterializedLibraryProjectionBuilder.Build(libraryId, [candidate], configuration).Titles.Single()
+                    : null;
                 var basis = ContentRatingPolicyEvaluator.Evaluate(configuration.ContentRatingPolicy, candidate.ContentRatings).Basis;
                 filtered.Add((title.Id, new LibraryEvaluationTitle(IdCoder.Encode(title.Id), title.Name,
                     string.Empty, null, wasEligible, isEligible, projected?.IsOwned ?? false, projected?.IsPlayable ?? false,
@@ -201,7 +208,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         }
         // Exact comparison counts require eligibility across the catalog. Artwork and
         // collection counts do not: resolve those only for the displayed page.
-        var pageIds = filtered.Take(limit).Select(r => r.Id).ToArray();
+        var pageIds = filtered.Select(r => r.Id).ToArray();
         var pageMetadata = await context.Titles.Where(t => pageIds.Contains(t.Id)).Select(t => new
         {
             t.Id,
@@ -210,7 +217,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                 context.LibraryCollections.Any(a => a.LibraryId == libraryId && a.CollectionId == i.CollectionId))
         }).ToDictionaryAsync(t => t.Id, ct);
         var posters = await new ArtworkReader(context).ResolvePosterUrlsAsync(pageIds, ct);
-        var items = filtered.Take(limit).Select(r =>
+        var items = filtered.Select(r =>
         {
             var detail = pageMetadata[r.Id];
             return r.Item with
@@ -226,8 +233,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
             new Page<LibraryEvaluationTitle>
             {
                 Items = items,
-                HasNextPage = filtered.Count > limit,
-                NextCursor = filtered.Count > limit ? KeysetCursor.Encode(new IntegerPosition(filtered[limit - 1].Id), fingerprint) : null
+                HasNextPage = hasNextPage,
+                NextCursor = hasNextPage ? KeysetCursor.Encode(new IntegerPosition(filtered[^1].Id), fingerprint) : null
             });
     }
 

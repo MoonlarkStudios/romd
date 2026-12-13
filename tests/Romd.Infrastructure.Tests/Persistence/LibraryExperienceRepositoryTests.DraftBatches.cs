@@ -78,6 +78,24 @@ public sealed partial class LibraryExperienceRepositoryTests
     }
 
     [Fact]
+    public async Task DraftEvaluation_FullSearchPageWithOnlyNonmatchingRowsLeft_KeepsGlobalCountsWithoutCursor()
+    {
+        await SeedEvaluationTitlesAsync(12);
+        await using var context = CreateContext();
+        var evaluator = EvaluationService(context, new BoundedEvaluationCandidates(), batchSize: 3);
+
+        var result = await evaluator.EvaluateAsync(1, DraftEvaluationConfiguration(), "matching", "Game 000",
+            0, default, limit: 5);
+
+        result.IsError.ShouldBeFalse();
+        result.Value.Page.Items.Select(item => DecodeEvaluationId(item.Id)).ShouldBe([1, 2, 5, 6, 9]);
+        result.Value.Page.HasNextPage.ShouldBeFalse();
+        result.Value.Page.NextCursor.ShouldBeNull();
+        result.Value.MatchingCount.ShouldBe(6);
+        result.Value.RemovalReasons.ShouldHaveSingleItem().ShouldBe(new("Untracked", 3));
+    }
+
+    [Fact]
     public async Task DraftEvaluation_ConcurrentChangesAfterFirstBatch_UsesOneSnapshotForAllCountsAndRows()
     {
         await SeedEvaluationTitlesAsync(600);

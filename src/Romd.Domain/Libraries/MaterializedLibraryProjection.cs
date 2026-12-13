@@ -115,9 +115,19 @@ public static class MaterializedLibraryProjectionBuilder
         var titleReason = GetTitleBlockReason(title, config);
         if (titleReason is not null)
             return titleReason;
-        var releases = CollapseReleaseCandidates(title.Candidates, config);
-        if (releases.Count == 0)
+        if (title.Candidates.Count == 0)
             return "NoLinkedRelease";
+
+        // Collapse unions source IDs and ownership. A candidate with an allowed source
+        // that already qualifies cannot lose eligibility when its duplicates are merged.
+        foreach (var candidate in title.Candidates)
+        {
+            if (candidate.SourceDatFileIds.Count > 0 && GetReleaseBlockReason(candidate, config) is null)
+                return null;
+        }
+
+        // An allowed source and the owned ROMs can come from different assertions.
+        var releases = CollapseReleaseCandidates(title.Candidates, config);
         if (releases.Any(r => GetReleaseBlockReason(r, config) is null))
             return null;
         return releases.All(r => GetReleaseBlockReason(r, config) == "ExcludedDat")
@@ -197,7 +207,7 @@ public static class MaterializedLibraryProjectionBuilder
 
     private static string? GetReleaseBlockReason(GameCandidate candidate, LibraryConfiguration config)
     {
-        if (candidate.SourceDatFileIds.Count > 0 &&
+        if (config.ExcludedDatIds.Count > 0 && candidate.SourceDatFileIds.Count > 0 &&
             candidate.SourceDatFileIds.All(config.ExcludedDatIds.Contains))
         {
             return "ExcludedDat";

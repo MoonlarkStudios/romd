@@ -43,7 +43,7 @@ public sealed class LibraryPreviewScenario(int iterations = 5) : IScenario
                 Notes = report.Notes.Concat(new[] {
                 $"Actual Titles={context.Manifest.RowCounts["Titles"]}; batches/request={batches}; " +
                 $"maximum loaded candidate titles={maximumTitles}; maximum release-source candidates={maximumCandidates}; " +
-                "retained page rows<=49 (48 returned + next-page sentinel).",
+                "retained page rows<=48; the next match only sets HasNextPage.",
                 "All views, case-insensitive search, late afterId, cursor continuation and exact counts verified against " +
                 "independent deterministic expectations; duplicate source ownership survives excluded first DAT.",
                 "Allocations are whole-operation totals; sampled working set includes JIT/EF/SQL capture and prior cases, " +
