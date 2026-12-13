@@ -78,6 +78,24 @@ public sealed partial class LibraryExperienceRepositoryTests
     }
 
     [Fact]
+    public async Task DraftEvaluation_FullSearchPageWithOnlyNonmatchingRowsLeft_KeepsGlobalCountsWithoutCursor()
+    {
+        await SeedEvaluationTitlesAsync(12);
+        await using var context = CreateContext();
+        var evaluator = EvaluationService(context, new BoundedEvaluationCandidates(), batchSize: 3);
+
+        var result = await evaluator.EvaluateAsync(1, DraftEvaluationConfiguration(), "matching", "Game 000",
+            0, default, limit: 5);
+
+        result.IsError.ShouldBeFalse();
+        result.Value.Page.Items.Select(item => DecodeEvaluationId(item.Id)).ShouldBe([1, 2, 5, 6, 9]);
+        result.Value.Page.HasNextPage.ShouldBeFalse();
+        result.Value.Page.NextCursor.ShouldBeNull();
+        result.Value.MatchingCount.ShouldBe(6);
+        result.Value.RemovalReasons.ShouldHaveSingleItem().ShouldBe(new("Untracked", 3));
+    }
+
+    [Fact]
     public async Task DraftEvaluation_ConcurrentChangesAfterFirstBatch_UsesOneSnapshotForAllCountsAndRows()
     {
         await SeedEvaluationTitlesAsync(600);
@@ -285,23 +303,21 @@ public sealed partial class LibraryExperienceRepositoryTests
     {
         public List<int[]> Batches { get; } = [];
 
-        public async Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(LibraryConfiguration config, CancellationToken ct = default)
+        public Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(LibraryConfiguration config, CancellationToken ct = default) =>
+            throw new InvalidOperationException("Draft previews must use the bounded preview reader.");
+
+        public async Task<IReadOnlyDictionary<int, IReadOnlyList<GameCandidate>>> GetPreviewGamesAsync(
+            IReadOnlyList<int> titleIds, CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
-            config.IncludeUntrackedTitles.ShouldBeTrue();
-            config.TitleSelectionMode.ShouldBe(LibraryTitleSelectionMode.IncludeOnly);
-            var ids = config.IncludeTitleIds.ToArray();
+            var ids = titleIds.ToArray();
             ids.Length.ShouldBeInRange(1, maximumBatchSize);
             ids.ShouldAllBe(id => id > 0);
             Batches.Add(ids);
             if (onRead is not null)
                 await onRead(ids);
-            return ids.Where(id => id % 4 != 3).Select(id => new TitleCandidates(id, 1, null,
-                [new ContentRating
-                {
-                    Board = RatingBoard.Esrb, Code = id % 4 == 1 ? "T" : "E", MinimumAge = id % 4 == 1 ? 13 : 0,
-                    Designation = RatingDesignation.Rated, SourceId = "user"
-                }], [new GameCandidate(id, id, 1, null, true, true, [1], [], [])], id % 4 != 0)).ToArray();
+            return ids.Where(id => id % 4 != 3).ToDictionary(id => id,
+                id => (IReadOnlyList<GameCandidate>)[new GameCandidate(id, id, 1, null, true, true, [1], [], [])]);
         }
     }
 }

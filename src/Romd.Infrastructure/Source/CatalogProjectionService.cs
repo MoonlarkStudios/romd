@@ -294,8 +294,7 @@ public sealed class CatalogProjectionService(
                     .First()
                     .ProviderClaimKey);
 
-        var groups = claims
-            .GroupBy(claim => BuildReleaseFingerprint(platformId, claim).Value);
+        var groups = claims.GroupBy(claim => BuildReleaseFingerprint(platformId, claim));
 
         var desired = new List<DesiredRelease>();
 
@@ -322,8 +321,6 @@ public sealed class CatalogProjectionService(
                 .Select(claim => claim.AssertedTitleId)
                 .Distinct()
                 .Count() > 1;
-
-            var fingerprint = BuildReleaseFingerprint(platformId, representative);
 
             var files = BuildDesiredFiles(members);
 
@@ -354,8 +351,8 @@ public sealed class CatalogProjectionService(
                 .ToList();
 
             desired.Add(new DesiredRelease(
-                fingerprint.Value,
-                fingerprint.PrimarySha1,
+                group.Key.Value,
+                group.Key.PrimarySha1,
                 catalogTitleId,
                 representative.Name,
                 representative.Region,

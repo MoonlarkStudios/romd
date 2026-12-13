@@ -242,6 +242,28 @@ public sealed partial class CatalogProjectionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RebuildPlatformAsync_ReversedRomOrderAcrossDats_KeepsOneSetFingerprint()
+    {
+        using var db = CreateDb();
+        SeedTitle(db, titleId: 10);
+        SeedMappedGame(db, datFileId: 1, gameId: 1, romId: 1, titleId: 10, NewSha1(0x22));
+        SeedMappedGame(db, datFileId: 2, gameId: 2, romId: 2, titleId: 10, NewSha1(0x11));
+        db.DatRoms.AddRange(
+            new DatRomEntity { Id = 3, DatGameId = 1, Name = "sidecar.bin", Size = 1024, Sha1 = NewSha1(0x11) },
+            new DatRomEntity { Id = 4, DatGameId = 2, Name = "sidecar.bin", Size = 1024, Sha1 = NewSha1(0x22) });
+        await db.SaveChangesAsync();
+
+        (await CreateService(db).RebuildPlatformAsync(PlatformId)).ShouldBeTrue();
+
+        var release = await db.CatalogReleases.AsNoTracking().SingleAsync();
+        // SHA-256 of the two ordinally sorted, pipe-separated r:<sha1> entries.
+        release.Fingerprint.ShouldBe("sha1-set-v1:fbeb5bfa2345b0a976d31a296a1325f95924dcb4c743a320424634c9aa3fcbbd");
+        release.PrimarySha1.ShouldBeNull();
+        release.SourceCount.ShouldBe(2);
+        release.FileCount.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task RebuildPlatformAsync_DuplicateFileFingerprint_PreservesClaimThenProvenanceOrdering()
     {
         using var db = CreateDb();

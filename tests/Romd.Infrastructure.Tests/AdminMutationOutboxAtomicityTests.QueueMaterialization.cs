@@ -363,6 +363,9 @@ public sealed partial class AdminMutationOutboxAtomicityTests
     private sealed class QueueMaterializationDataProvider(IMaterializationDataProvider inner, QueueOperationGate? gate)
         : IMaterializationDataProvider
     {
+        public Task<IReadOnlyDictionary<int, IReadOnlyList<GameCandidate>>> GetPreviewGamesAsync(
+            IReadOnlyList<int> titleIds, CancellationToken ct = default) => inner.GetPreviewGamesAsync(titleIds, ct);
+
         public async Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(LibraryConfiguration config,
             CancellationToken ct = default)
         {

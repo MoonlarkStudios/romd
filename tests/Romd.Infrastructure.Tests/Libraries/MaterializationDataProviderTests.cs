@@ -172,6 +172,12 @@ public sealed class MaterializationDataProviderTests : IDisposable
         var candidate = results.Single(title => title.TitleId == 3).Candidates.Single();
         candidate.HasOwnedRoms.ShouldBeFalse();
         candidate.IsComplete.ShouldBeFalse();
+
+        var preview = (await provider.GetPreviewGamesAsync([3])).ShouldHaveSingleItem();
+        preview.Key.ShouldBe(3);
+        var game = preview.Value.ShouldHaveSingleItem();
+        game.HasOwnedRoms.ShouldBeFalse();
+        game.IsComplete.ShouldBeFalse();
     }
 
     [Fact]
@@ -246,6 +252,21 @@ public sealed class MaterializationDataProviderTests : IDisposable
         candidates.Count.ShouldBe(2);
         candidates.Single(candidate => candidate.DatGameId == 1).CatalogReleaseId.ShouldBe(500);
         candidates.Single(candidate => candidate.DatGameId == 2).CatalogReleaseId.ShouldBeNull();
+
+        var preview = (await provider.GetPreviewGamesAsync([1]))[1];
+        preview.OrderBy(game => game.DatGameId).Select(game => game.CatalogReleaseId).ShouldBe([500, null]);
+    }
+
+    [Fact]
+    public async Task GetPreviewGamesAsync_IncludesUntrackedTitlesButOmitsDisabledSources()
+    {
+        using var db = CreateDb();
+        await db.TrackedTitles.ExecuteDeleteAsync();
+        var provider = new MaterializationDataProvider(db);
+        (await provider.GetPreviewGamesAsync([1]))[1].ShouldHaveSingleItem();
+
+        await db.CatalogSources.ExecuteUpdateAsync(set => set.SetProperty(source => source.Status, "Disabled"));
+        (await provider.GetPreviewGamesAsync([1])).ShouldBeEmpty();
     }
 
     [Fact]
