@@ -63,6 +63,7 @@ vi.mock('../hooks/usePlayActivity', () => ({
   }),
 }));
 vi.mock('../hooks/useConsumerLibrary', () => ({
+  usePlatforms: () => ({}),
   useCurrentLibrary: () => ({
     data: {
       counts: {

@@ -3,6 +3,9 @@ import type { ConsumerCollectionTitle } from '@romd/consumer-api-client';
 import { TextSkeleton } from '@romd/consumer-ui';
 import { IconArrowRight, IconChevronRight, IconStack2 } from '@tabler/icons-react';
 import { Link, useLocation, useParams } from 'react-router';
+import { GamePreview } from '../components/discovery/GamePreview';
+import { SurpriseMe } from '../components/discovery/SurpriseMe';
+import { useCoverPreview } from '../components/discovery/useCoverPreview';
 import { ArtworkFallback } from '../components/library/ArtworkFallback';
 import { ArtworkImage } from '../components/library/ArtworkImage';
 import { gameCount } from '../components/library/CollectionCards';
@@ -24,6 +27,7 @@ function Poster({ game }: { game: ConsumerCollectionTitle }) {
   return (
     <ArtworkImage
       artwork={game.artwork}
+      fullImagePosition="center"
       fallback={
         <ArtworkFallback
           name={game.name}
@@ -73,6 +77,9 @@ export function CollectionDetail() {
   const membership = usePlayLaterMembership(query.data?.pages);
   const games = query.data?.pages.flatMap((page) => page.items) ?? [];
   const first = games[0];
+  const { previewId, events } = useCoverPreview(collectionId ?? '');
+  const preview = games.find((g) => g.id === previewId) ?? first;
+  const total = collection?.itemCount ?? games.length;
   if (detail.isError || (!detail.isLoading && !collection))
     return (
       <Stack gap="xl">
@@ -95,16 +102,12 @@ export function CollectionDetail() {
               className={classes.intro}
               aria-labelledby="collection-name"
             >
-              {first && (
-                <div
-                  className={classes.deck}
-                  aria-hidden
-                >
-                  {games.slice(0, 3).map((game) => (
-                    <div key={game.id}>
-                      <Poster game={game} />
-                    </div>
-                  ))}
+              {preview && (
+                <div aria-hidden>
+                  <GamePreview
+                    game={preview}
+                    variant="series"
+                  />
                 </div>
               )}
               <div className={classes.copy}>
@@ -125,19 +128,33 @@ export function CollectionDetail() {
                 </Title>
                 {collection.description && <p className="romd-body">{collection.description}</p>}
                 {first && (
-                  <TitleCardContext value={first}>
-                    <Button
-                      component={TitleLink}
-                      to={`/titles/${first.id}`}
-                      cardLinkRole="details"
-                      variant="default"
-                      className="romd-spotlight-details"
-                      rightSection={<IconArrowRight size={17} />}
-                      size="md"
-                    >
-                      View first game
-                    </Button>
-                  </TitleCardContext>
+                  <Group
+                    gap="xs"
+                    className={classes.buttons}
+                  >
+                    <TitleCardContext value={first}>
+                      <Button
+                        component={TitleLink}
+                        aria-label="View first game"
+                        to={`/titles/${first.id}`}
+                        cardLinkRole="details"
+                        variant="default"
+                        className="romd-spotlight-details"
+                        rightSection={<IconArrowRight size={17} />}
+                        size="md"
+                      >
+                        First game
+                      </Button>
+                    </TitleCardContext>
+                    <SurpriseMe
+                      games={games}
+                      label={collection.name}
+                      cursor={query.data?.pages.at(-1)?.nextCursor}
+                      source={{
+                        collectionId: collection.id,
+                      }}
+                    />
+                  </Group>
                 )}
               </div>
             </section>
@@ -181,7 +198,10 @@ export function CollectionDetail() {
                 >
                   Play order
                 </Title>
-                <ol className={`romd-plain-list ${classes.list}`}>
+                <ol
+                  {...events}
+                  className={`romd-plain-list ${classes.list}`}
+                >
                   {games.map((game, index) => (
                     <li
                       key={game.id}
@@ -193,7 +213,7 @@ export function CollectionDetail() {
                           data-controller-default
                           data-controller-label={game.name}
                           data-controller-system={game.system.compactLabel}
-                          data-controller-position={`${index + 1} / ${games.length}`}
+                          data-controller-position={`${index + 1} / ${total}`}
                           data-controller-select="View game"
                           to={`/titles/${game.id}`}
                         >

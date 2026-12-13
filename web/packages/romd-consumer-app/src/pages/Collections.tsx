@@ -2,20 +2,12 @@ import { Button, CloseButton, Group, Select, Stack, Text, TextInput, Title } fro
 import { IconSearch } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { useNavigationType, useSearchParams } from 'react-router';
+import { matchingCollections } from '../components/discovery/collectionSearch';
 import { CollectionCards } from '../components/library/CollectionCards';
 import { PosterGridSkeleton } from '../components/library/PosterGridSkeleton';
 import { StatusState } from '../components/status/StatusState';
 import { useCollections } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-
-const fold = (value: string) =>
-  value
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
-
 export function Collections() {
   useDocumentTitle('Collections');
   const [params, setParams] = useSearchParams();
@@ -42,19 +34,9 @@ export function Collections() {
   };
   const result = useCollections();
   const all = result.data ?? [];
-  const terms = fold(query).split(' ');
-  const visible = all.filter((c) => {
-    if (featured && c.isFeatured === false) return false;
-    const text = fold(
-      [
-        c.name,
-        c.description,
-        c.system?.name,
-        c.system?.compactLabel,
-      ].join(' '),
-    );
-    return terms.every((term) => text.includes(term));
-  });
+  const visible = matchingCollections(all, query).filter(
+    (c) => !featured || c.isFeatured !== false,
+  );
   if (alphabetical)
     visible.sort((a, b) =>
       a.name.localeCompare(b.name, undefined, {

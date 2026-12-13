@@ -209,7 +209,10 @@ export function PortalNavigation({
   }, []);
 
   function search(controller: boolean) {
-    const field = document.querySelector<HTMLInputElement>('main input[type="search"]');
+    const field =
+      location.pathname === '/library'
+        ? document.querySelector<HTMLInputElement>('main input[type="search"]')
+        : null;
     if (field) {
       focusControl(field);
       if (controller) openKeyboard(field);
@@ -327,7 +330,7 @@ export function PortalNavigation({
       target.closest('input, textarea, select, [contenteditable="true"], [role="menu"]')
     ) {
       const verticalSearch =
-        target.matches('main input[type="search"]') &&
+        target.matches('main input[type="search"], [data-controller-search] input') &&
         (event.key === 'ArrowDown' || event.key === 'ArrowUp');
       if (!verticalSearch) return release();
     }
