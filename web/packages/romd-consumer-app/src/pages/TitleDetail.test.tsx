@@ -1,9 +1,16 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { Outlet, Route, Routes } from 'react-router';
+import { Outlet, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TitlePreviewContext } from '../components/navigation/TitleCardContext';
 import { useBrowserPlaybackCapability } from '../hooks/useBrowserPlaybackCapability';
-import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
+import {
+  useCatalogSearch,
+  useCollectionDetail,
+  useCollectionTitles,
+  useIssueReleaseManifest,
+  useTitleDetail,
+} from '../hooks/useConsumerLibrary';
+import { useTitleResume } from '../hooks/useTitleResume';
 import { ConsumerGameUnavailableError } from '../services/libraryErrors';
 import { render } from '../test/utils/render';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
@@ -14,8 +21,15 @@ vi.mock('../components/library/DiscSetDownloads', () => ({
 }));
 
 vi.mock('../hooks/useConsumerLibrary', () => ({
+  useCatalogSearch: vi.fn(() => ({})),
+  useCollectionTitles: vi.fn(() => ({})),
+  useCollectionDetail: vi.fn(() => ({})),
   useIssueReleaseManifest: vi.fn(),
   useTitleDetail: vi.fn(),
+}));
+
+vi.mock('../hooks/useTitleResume', () => ({
+  useTitleResume: vi.fn(),
 }));
 
 vi.mock('../hooks/useBrowserPlaybackCapability', () => ({
@@ -27,6 +41,12 @@ describe('TitleDetail', () => {
 
   beforeEach(() => {
     issueManifest.mockClear();
+    vi.mocked(useTitleResume).mockReturnValue({
+      failedReleaseId: undefined,
+      resume: null,
+      checking: false,
+      retry: undefined,
+    });
     vi.mocked(useBrowserPlaybackCapability).mockReturnValue({
       data: {
         status: 'available',
@@ -943,6 +963,361 @@ describe('TitleDetail', () => {
         name: /Media/,
       }),
     ).not.toBeInTheDocument();
+  });
+
+  it('promotes the saved version over the default, keeping a normal launch available', () => {
+    const title = createTitle();
+    title.releases.push({
+      ...title.releases[0],
+      id: 'release-2',
+      regions: [
+        'Europe',
+      ],
+    });
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+    } as ReturnType<typeof useTitleDetail>);
+    vi.mocked(useTitleResume).mockReturnValue({
+      failedReleaseId: undefined,
+      checking: false,
+      retry: undefined,
+      resume: {
+        saveId: 'a'.repeat(64),
+        releaseId: 'release-2',
+        point: {
+          slot: 'quick',
+          savedAt: 1760000000000,
+        },
+      },
+    });
+    function PlayerDestination() {
+      const { state } = useLocation();
+      return (
+        <output>
+          {state.resume.releaseId} {state.resume.slot} {state.titleReturn.href}
+        </output>
+      );
+    }
+    render(
+      <Routes>
+        <Route
+          path="/titles/:titleId"
+          element={<TitleDetail />}
+        />
+        <Route
+          path="/titles/:titleId/releases/:releaseId/play"
+          element={<PlayerDestination />}
+        />
+      </Routes>,
+      {
+        routerOptions: {
+          initialEntries: [
+            {
+              pathname: '/titles/title-1',
+              state: {
+                titleReturn: {
+                  href: '/collections/series',
+                },
+              },
+            },
+          ],
+        },
+      },
+    );
+    const resume = screen.getByRole('button', {
+      name: 'Resume',
+    });
+    expect(resume).not.toHaveAttribute('href');
+    expect(resume.textContent).toBe('Resume');
+    const version = screen.getByRole('button', {
+      name: 'Choose version',
+      description: 'Europe · Rev 1',
+    });
+    expect(version).toHaveTextContent('Europe · Rev 1');
+    expect(resume).toHaveAccessibleDescription(/Europe · Rev 1/);
+    expect(screen.getByText(/Quick save/)).toBeVisible();
+    expect(resume).toHaveAccessibleDescription(/Quick save/);
+    expect(resume).toHaveAttribute('data-controller-select', 'Resume');
+    expect(resume).toHaveAccessibleDescription(/This browser/);
+    expect(
+      screen.getByRole('link', {
+        name: 'Start normally',
+      }),
+    ).toHaveAttribute('href', '/titles/title-1/releases/release-2/play');
+    fireEvent.click(resume);
+    expect(screen.getByText('release-2 quick /collections/series')).toBeVisible();
+  });
+
+  it('keeps a numbered save out of the button label and omits the selector for one version', () => {
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: createTitle(),
+    } as ReturnType<typeof useTitleDetail>);
+    vi.mocked(useTitleResume).mockReturnValue({
+      failedReleaseId: undefined,
+      checking: false,
+      retry: undefined,
+      resume: {
+        saveId: 'a'.repeat(64),
+        releaseId: 'release-1',
+        point: {
+          slot: '3',
+          savedAt: 1760000000000,
+        },
+      },
+    });
+    render(<TitleDetail />);
+    const resume = screen.getByRole('button', {
+      name: 'Resume',
+    });
+    expect(resume.textContent).toBe('Resume');
+    expect(resume).toHaveAccessibleDescription(/Slot 3.*This browser/);
+    expect(
+      screen.queryByRole('button', {
+        name: 'Choose version',
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('prevents a fresh start during a save check and offers an explicit retry on failure', () => {
+    const title = createTitle();
+    title.releases.push({
+      ...title.releases[0],
+      id: 'release-2',
+      regions: [
+        'Europe',
+      ],
+    });
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+    } as ReturnType<typeof useTitleDetail>);
+    vi.mocked(useTitleResume).mockReturnValue({
+      failedReleaseId: undefined,
+      resume: null,
+      checking: true,
+      retry: undefined,
+    });
+    const { rerender } = render(<TitleDetail />);
+    expect(
+      screen.getByRole('button', {
+        name: 'Checking browser save',
+      }),
+    ).toBeDisabled();
+    expect(
+      screen.queryByRole('link', {
+        name: /Play Now|Start normally/,
+      }),
+    ).toBeNull();
+    const retry = vi.fn();
+    vi.mocked(useTitleResume).mockReturnValue({
+      failedReleaseId: 'release-2',
+      resume: null,
+      checking: false,
+      retry,
+    });
+    rerender(<TitleDetail />);
+    const check = screen.getByRole('button', {
+      name: 'Check again',
+    });
+    expect(check).toHaveAccessibleDescription(/Couldn’t check the save/);
+    expect(
+      screen.getByRole('link', {
+        name: 'Start normally',
+      }),
+    ).toHaveAttribute('href', '/titles/title-1/releases/release-2/play');
+    fireEvent.click(check);
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it('offers the entire gallery from a named action and preserves the fifth thumbnail', async () => {
+    const title = createTitle();
+    for (let n = 2; n <= 7; n++)
+      title.media.push({
+        id: String(n),
+        type: 'Screenshot',
+        url: `/media/test${n}`,
+        isPrimary: false,
+      });
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+    } as ReturnType<typeof useTitleDetail>);
+    render(<TitleDetail />);
+    expect(
+      screen.getAllByRole('button', {
+        name: /View screenshot/,
+      }),
+    ).toHaveLength(5);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'View all 7 screenshots',
+      }),
+    );
+    const viewer = within(await screen.findByRole('dialog'));
+    expect(viewer.getByText('1 of 7')).toBeVisible();
+    fireEvent.click(
+      viewer.getByRole('button', {
+        name: 'Previous image',
+      }),
+    );
+    expect(viewer.getByText('7 of 7')).toBeVisible();
+  });
+
+  it('finds the next game across a collection page boundary while keeping Back on Home', () => {
+    const title = createTitle();
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+    } as ReturnType<typeof useTitleDetail>);
+    const before = {
+      ...title,
+      id: 'before',
+      name: 'Earlier game',
+      releaseCount: 1,
+    };
+    const after = {
+      ...before,
+      id: 'after',
+      name: 'Next game',
+    };
+    const fetchNextPage = vi.fn();
+    const members = (items: (typeof before)[], hasNextPage: boolean) =>
+      vi.mocked(useCollectionTitles).mockReturnValue({
+        data: {
+          pages: [
+            {
+              items: [
+                before,
+              ],
+            },
+            {
+              items,
+            },
+          ],
+        },
+        hasNextPage,
+        fetchNextPage,
+      } as unknown as ReturnType<typeof useCollectionTitles>);
+    try {
+      members([], true);
+      const { rerender } = render(<TitleDetail />, {
+        routerOptions: {
+          initialEntries: [
+            {
+              pathname: '/titles/title-1',
+              state: {
+                titleReturn: {
+                  href: '/',
+                  collectionId: 'series',
+                },
+              },
+            },
+          ],
+        },
+      });
+      expect(fetchNextPage).toHaveBeenCalledOnce();
+      expect(screen.queryByText(/More from/)).toBeNull();
+      members(
+        [
+          {
+            ...title,
+            releaseCount: 1,
+          },
+        ],
+        true,
+      );
+      rerender(<TitleDetail />);
+      expect(
+        screen.getByRole('link', {
+          name: 'Home',
+        }),
+      ).toHaveAttribute('href', '/');
+      expect(
+        screen.getByRole('link', {
+          name: /More from/,
+        }),
+      ).toHaveAttribute('href', '/collections/series');
+      members(
+        [
+          {
+            ...title,
+            releaseCount: 1,
+          },
+          after,
+        ],
+        false,
+      );
+      rerender(<TitleDetail />);
+      expect(
+        screen.getByRole('link', {
+          name: 'Next game',
+        }),
+      ).toHaveAttribute('href', '/titles/after');
+    } finally {
+      vi.mocked(useCollectionTitles).mockReturnValue({} as ReturnType<typeof useCollectionTitles>);
+    }
+  });
+
+  it('keeps the originating series in curator order, with its note and without the current title', () => {
+    const title = createTitle();
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+    } as ReturnType<typeof useTitleDetail>);
+    vi.mocked(useCollectionDetail).mockReturnValue({
+      data: {
+        name: 'The series',
+        description: 'Begin with the originals.',
+      },
+    } as ReturnType<typeof useCollectionDetail>);
+    vi.mocked(useCatalogSearch).mockClear();
+    const items = [
+      'Third',
+      'First',
+      'Second',
+    ].map((name, index) => ({
+      ...title,
+      name,
+      id: `title-${index}`,
+      releaseCount: 1,
+    }));
+    vi.mocked(useCollectionTitles).mockReturnValue({
+      data: {
+        pages: [
+          {
+            items,
+          },
+        ],
+      },
+    } as unknown as ReturnType<typeof useCollectionTitles>);
+    try {
+      render(<TitleDetail />, {
+        routerOptions: {
+          initialEntries: [
+            {
+              pathname: '/titles/title-1',
+              state: {
+                titleReturn: {
+                  href: '/collections/series',
+                  label: 'The series',
+                },
+              },
+            },
+          ],
+        },
+      });
+      expect(screen.getByText('Begin with the originals.')).toBeVisible();
+      expect(
+        screen
+          .getAllByRole('link', {
+            name: /Third|First|Second/,
+          })
+          .map((link) => link.getAttribute('aria-label')),
+      ).toEqual([
+        'Third',
+        'Second',
+      ]);
+      expect(useCatalogSearch).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(useCollectionDetail).mockReturnValue({} as ReturnType<typeof useCollectionDetail>);
+      vi.mocked(useCollectionTitles).mockReturnValue({} as ReturnType<typeof useCollectionTitles>);
+    }
   });
 
   it('does not offer play before the browser capability check completes', () => {

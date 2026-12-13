@@ -19,6 +19,8 @@ export interface ReturnContext {
   };
   titleCard?: TitleCardReturn;
   collectionsSearch?: string;
+  /** The curated shelf can differ from the destination of the Back button. */
+  collectionId?: string;
 }
 export const DestinationNavigationName = createContext<string | null>(null);
 const systemDetailPath = /^\/systems\/[A-Za-z0-9_-]+$/;
@@ -50,7 +52,7 @@ export function readReturnContext(state: unknown): ReturnContext {
             ? 'systems'
             : null;
   if (!section) return fallback;
-  const { titleCard: savedCard, browseCard, ...entry } = candidate;
+  const { titleCard: savedCard, browseCard, collectionId, ...entry } = candidate;
   const titleCard = savedCard ?? (section === 'browse' ? browseCard : undefined);
   const validTitleCard =
     (section === 'browse' || section === 'systems' || section === 'collections' || path === '/') &&
@@ -63,6 +65,11 @@ export function readReturnContext(state: unknown): ReturnContext {
       titleCard.linkRole === 'details');
   return {
     ...entry,
+    ...(path === '/' && typeof collectionId === 'string' && /^[A-Za-z0-9_-]+$/.test(collectionId)
+      ? {
+          collectionId,
+        }
+      : {}),
     ...(validTitleCard
       ? {
           titleCard,

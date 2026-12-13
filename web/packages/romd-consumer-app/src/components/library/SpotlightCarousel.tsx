@@ -230,6 +230,7 @@ function TitleSpotlight({
             <Button
               size="md"
               component={TitleLink}
+              collectionId={collection?.id}
               to={`/titles/${title.id}`}
               state={{
                 featuredTitleId: title.id,

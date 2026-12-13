@@ -32,15 +32,22 @@ const parent = httpServer((_request, response) => {
     <script type="module">
       import {createPlayerBridge} from '${playerOrigin}/@fs${root}web/packages/romd-consumer-app/src/services/playerBridge.ts';
       import {createBrowserSaveId} from '${playerOrigin}/@fs${root}web/packages/romd-consumer-app/src/services/browserSaveIdentity.ts';
-      window.start = async (owner, recoverOlderSaves = false) => {
+      import {previewSave} from '${playerOrigin}/@fs${root}web/packages/romd-consumer-app/src/services/browserResume.ts';
+      window.start = async (owner, recoverOlderSaves = false, resume = false) => {
         const frame = document.querySelector('iframe');
         const saveId = await createBrowserSaveId('${serverInstanceId}', owner, '${contentSha256}');
         const blob = new Blob([Uint8Array.from(atob('${rom.toString('base64')}'), c => c.charCodeAt(0))]);
         const capability = {playerOrigin:'${playerOrigin}', emulatorJs:{version:'4.2.3',source:'cdn',dataPath:'https://cdn.emulatorjs.org/4.2.3/data/'},cores:['fceumm']};
+        const point = resume && await previewSave(capability, 'fceumm', saveId, new AbortController().signal);
+        if (resume && point?.slot !== 'resume') throw new Error('Missing resume point after restart');
         window.bridge = createPlayerBridge(frame, capability,
-          {core:'fceumm',displayName:'Synthetic save isolation',saveId,recoverOlderSaves,
+          {...(point && {resume: {slot: point.slot, savedAt: point.savedAt}}), core:'fceumm',displayName:'Synthetic save isolation',saveId,recoverOlderSaves,
             verifiedFile:{blob,sha256:'${contentSha256}',relativePath:'fixture.nes'}},
-          event => {window.lastEvent = event;});
+          event => {
+            if (event.event === 'game-started') window.started = true;
+            if (event.type === 'saves') window.saves = event;
+            if (event.event === 'error') window.bridgeError = event.message;
+          });
         // Surface bridge rejection as a test failure, including before readiness.
         window.bridge.ready.catch(error => {window.bridgeError = error.message;});
         frame.src = '${playerOrigin}/';
@@ -76,15 +83,27 @@ try {
   const observe = page => page.on('pageerror', error => browserErrors.push(error.message));
   observe(page);
 
-  async function prepare(page, owner, recovery = false) {
+  // As in packaged qualification, allow the pinned emulator's wake lock only
+  // for this ephemeral pair of origins. Treat all browser errors as failures.
+  async function allowWakeLock(page) {
+    const permissions = await context.newCDPSession(page);
+    // launchPersistentContext owns the default context of this disposable process.
+    await permissions.send('Browser.setPermission', {
+      permission: {name: 'screen-wake-lock'}, setting: 'granted',
+      origin: parentOrigin, embeddedOrigin: playerOrigin,
+    });
+  }
+  await allowWakeLock(page);
+
+  async function prepare(page, owner, recovery = false, resume = false) {
     await page.goto(parentOrigin);
     await page.waitForFunction(() => typeof window.start === 'function');
-    const name = await page.evaluate(([owner, recovery]) => window.start(owner, recovery), [owner, recovery]);
-    return { name, frame: page.frameLocator('iframe'), child: () => page.frames().find(frame => frame.url().startsWith(playerOrigin)) };
+    const name = await page.evaluate(args => window.start(...args), [owner, recovery, resume]);
+    return { name, resume, frame: page.frameLocator('iframe'), child: () => page.frames().find(frame => frame.url().startsWith(playerOrigin)) };
   }
   async function play(page, session) {
-    await session.frame.getByRole('button', { name: 'Start game', exact: true }).click();
-    await page.waitForFunction(() => window.lastEvent?.event === 'game-started' || window.bridgeError);
+    await session.frame.getByRole('button', { name: session.resume ? 'Resume game' : 'Start game', exact: true }).click();
+    await page.waitForFunction(() => window.started || window.bridgeError);
     assert.equal(await page.evaluate(() => window.bridgeError), undefined);
     await session.child().waitForFunction(() => window.EJS_emulator?.gameManager?.getSaveFile()?.length > 0);
   }
@@ -155,6 +174,9 @@ try {
   assert.deepEqual(await state(accountA, contentSha256), legacy.state);
   const pathA = await accountA.child().evaluate(() => window.EJS_emulator.gameManager.getSaveFilePath());
   assert.ok(pathA.includes(accountA.name));
+  await page.waitForFunction(() => window.saves);
+  assert.equal(await page.evaluate(async () =>
+    (await window.bridge.requestSaves({action: 'save-state', slot: 'resume'})).ok), true);
   const secondPage = await context.newPage();
   observe(secondPage);
   secondPage.setDefaultTimeout(45_000);
@@ -190,6 +212,7 @@ try {
   context = await launch();
   const restored = await context.newPage();
   observe(restored);
+  await allowWakeLock(restored);
   restored.setDefaultTimeout(45_000);
   const returnedA = await prepare(restored, 'account-a');
   await play(restored, returnedA); // Existing account data does not prompt again.
@@ -199,6 +222,12 @@ try {
   assert.equal(await returnedA.child().evaluate(() => window.EJS_emulator.gameManager.getSaveFile()[0]), (retainedSave[0] + 1) & 255);
   assert.deepEqual(await state(returnedA, contentSha256), legacy.state);
   await restored.evaluate(() => window.bridge.shutdown());
+  const resumed = await prepare(restored, 'account-a', false, true);
+  await play(restored, resumed);
+  // A normal boot increments the counter. Only loading the original snapshot
+  // can bring it back to the moment saved before the browser was closed.
+  assert.equal(await resumed.child().evaluate(() => window.EJS_emulator.gameManager.getSaveFile(true)[0]), 43);
+  await restored.evaluate(() => window.bridge.shutdown());
   const recovery = await prepare(restored, 'account-a', true);
   await recovery.frame.getByRole('heading', { name: 'Older shared saves found' }).waitFor();
   assert.equal(await recovery.frame.getByRole('button', { name: 'Copy older saves into my account' }).isDisabled(), true);
@@ -206,7 +235,7 @@ try {
   await play(restored, recovery);
   assert.deepEqual(await state(recovery), legacy.state);
   assert.deepEqual(browserErrors, [], 'Unexpected browser errors during save isolation');
-  console.log('Save isolation passed: separate accounts and paths, explicit recovery, exact backup download, preserved originals, conflict protection and browser restart.');
+  console.log('Save isolation passed: separate accounts and paths, explicit recovery, exact backup download, preserved originals, conflict protection and resume after browser restart.');
 } finally {
   if (context) await context.close();
   if (vite) await vite.close();

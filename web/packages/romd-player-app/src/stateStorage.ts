@@ -17,7 +17,9 @@ export interface StateDetails {
   emulatorJs: string;
 }
 
-type StateRuntime = Pick<StateDetails, 'core' | 'emulatorJs'>;
+type StateRuntime = Pick<StateDetails, 'core' | 'emulatorJs'> & {
+  savedAt?: number;
+};
 
 export interface StoredState extends StateDetails {
   slot: string;
@@ -94,7 +96,9 @@ export async function openStateStorage(factory: IDBFactory, saveId: string): Pro
           const recorded = metadata?.result as StateDetails | undefined;
           if (
             runtime &&
-            (recorded?.core !== runtime.core || recorded?.emulatorJs !== runtime.emulatorJs)
+            (recorded?.core !== runtime.core ||
+              recorded?.emulatorJs !== runtime.emulatorJs ||
+              (runtime.savedAt !== undefined && recorded.savedAt !== runtime.savedAt))
           )
             return null;
           const stored: unknown = request.result;

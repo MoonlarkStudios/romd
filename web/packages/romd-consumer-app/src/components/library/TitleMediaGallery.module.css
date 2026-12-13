@@ -30,7 +30,7 @@
 .artwork .thumbnail { width: max-content; max-width: min(100%, 18rem); }
 .artwork img { height: 9rem; width: auto; object-position: left bottom; }
 .artwork span { display: block; margin-top: var(--mantine-spacing-xs); color: var(--romd-text-muted); font-size: var(--mantine-font-size-sm); }
-.fullImage { display: block; width: 100%; height: min(58dvh, 34rem); object-fit: contain; }
+
 @media (max-width: 48em) {
   .screenshots, .artwork {
     display: grid;
@@ -39,6 +39,19 @@
   }
   .screenshots .thumbnail:only-child { grid-column: 1 / -1; }
   .artwork img { height: 6.5rem; }
-  .viewerBody { padding-inline: 0; }
-  .fullImage { height: min(85vw, 58dvh); }
 }
+
+.strip { display: flex; gap: var(--mantine-spacing-md); overflow-x: auto; padding: var(--mantine-spacing-xs); margin: calc(-1 * var(--mantine-spacing-xs)); scroll-snap-type: x proximity; }
+.strip .thumbnail { flex: 1 0 min(100%, 13rem); max-width: 26rem; align-self: center; scroll-snap-align: center; }
+.strip img { width: 100%; height: auto; max-height: 19.5rem; }
+.thumbnail img { transition: filter var(--romd-duration-focus) var(--romd-ease-standard); }
+.thumbnail:is(:hover,:focus-visible) img { filter: brightness(1.12); }
+.viewer { display: flex; flex-direction: column; height: 100dvh; background: var(--romd-surface-deepest); }
+.viewerHeader { background: transparent; padding-inline: var(--mantine-spacing-lg); }
+.viewerBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0; }
+.fullImage { display: block; width: 100%; flex: 1; min-height: 0; object-fit: contain; }
+.viewerControls { padding-block: var(--mantine-spacing-xs); }
+@media (prefers-reduced-motion: no-preference) {
+  .fullImage { animation: reveal var(--romd-duration-enter) var(--romd-ease-standard); }
+}
+@keyframes reveal { from { opacity: 0; } }

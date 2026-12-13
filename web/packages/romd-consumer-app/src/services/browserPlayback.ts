@@ -239,6 +239,10 @@ function toBrowserPlaybackSize(value: string): number | null {
   }
 }
 
+export function browserPlaybackCore(systemKey: string, availableCores: readonly string[]) {
+  return findPlatformMapping(systemKey, availableCores)?.core;
+}
+
 export function hasBrowserPlaybackPlatform(
   systemKey: string,
   availableCores: readonly string[],

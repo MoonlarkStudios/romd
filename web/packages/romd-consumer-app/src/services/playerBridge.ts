@@ -17,6 +17,7 @@ import {
   type PlayerTimelineMessage,
   type PlayerTransportMessage,
   parsePlayerToParentMessage,
+  type ResumePoint,
   SHIPWEB_RUNTIME,
   type TransportCommand,
 } from '@romd/player-protocol';
@@ -57,6 +58,7 @@ export interface PlayerBridgeLoad {
   verifiedFile: Pick<VerifiedDownload, 'blob' | 'sha256' | 'relativePath'>;
   saveId: string;
   recoverOlderSaves?: boolean;
+  resume?: ResumePoint;
   controls?: InitialLayout;
 }
 
@@ -343,6 +345,16 @@ export function createPlayerBridge(
         });
       // Save states are managed from ROMD's menu, so they follow the shell too.
       savesNegotiated = shellNegotiated && message.features?.includes('session-saves') === true;
+      const resumeEnabled = savesNegotiated && message.features?.includes('session-resume');
+      if (load.resume && !resumeEnabled) {
+        settleFailure(
+          new PlayerBridgeError(
+            'This player cannot resume a saved game. Return to the game page to start normally.',
+            'resume-unavailable',
+          ),
+        );
+        return;
+      }
       if (savesNegotiated)
         port?.postMessage({
           type: 'enable-saves',
@@ -372,6 +384,12 @@ export function createPlayerBridge(
         displayName: load.displayName,
         contentSha256: sha256,
         saveId: load.saveId,
+        ...(resumeEnabled && {
+          resumeEnabled: true,
+        }),
+        ...(load.resume && {
+          resume: load.resume,
+        }),
         recoverOlderSaves: load.recoverOlderSaves === true,
         relativePath,
         rom: blob,
@@ -388,6 +406,7 @@ export function createPlayerBridge(
       return;
     }
 
+    if (message.type === 'resume-preview') return;
     if (message.type === 'transport' || message.type === 'timeline') {
       if (transportNegotiated && shellReady && !exited) onEvent(message);
       return;
@@ -608,7 +627,23 @@ export function createPlayerBridge(
       id,
       ...request,
     });
-    return new Promise<PlayerSavesResult>((resolve) => savesPending.set(id, resolve));
+    return new Promise<PlayerSavesResult>((resolve) => {
+      if (request.action !== 'save-state' || request.slot !== 'resume') {
+        savesPending.set(id, resolve);
+        return;
+      }
+      // A blocked browser store must not strand a player in the quit dialog.
+      const timer = setTimeout(() => {
+        savesPending.delete(id);
+        resolve({
+          ok: false,
+        });
+      }, shutdownTimeoutMs);
+      savesPending.set(id, (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      });
+    });
   };
   return {
     ready,

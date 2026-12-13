@@ -147,6 +147,7 @@ describe('PlayerBridge', () => {
           'session-layouts',
           'session-sound',
           'session-saves',
+          'session-resume',
           'session-transport',
         ],
         protocol: 2,
@@ -795,6 +796,131 @@ describe('PlayerBridge', () => {
         ),
     };
   }
+
+  it('reports unavailable storage separately from an empty resume preview', async () => {
+    const { bridge, port } = initializedBridge();
+    vi.stubGlobal('indexedDB', undefined);
+    try {
+      port.receive({
+        type: 'resume-preview',
+        saveId,
+        core: 'fceumm',
+      });
+      await vi.waitFor(() =>
+        expect(lastMessage(port)).toMatchObject({
+          type: 'event',
+          event: 'error',
+          code: 'save-storage-failed',
+        }),
+      );
+      expect(createObjectURL).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      bridge.dispose();
+    }
+  });
+
+  it.each([
+    true,
+    false,
+  ])('restores only the exact previewed slot before reporting gameplay (unchanged %s)', async (unchanged) => {
+    // Let IndexedDB complete its own transactions during setup and overwrite.
+    vi.useRealTimers();
+    Object.defineProperty(window, 'indexedDB', {
+      configurable: true,
+      value: new IDBFactory(),
+    });
+    const point = {
+      slot: 'resume',
+      savedAt: 12345,
+    };
+    const storage = await openStateStorage(window.indexedDB, saveId);
+    const details = {
+      core: 'fceumm',
+      emulatorJs: '4.2.3',
+      savedAt: point.savedAt,
+      thumbnail: null,
+    };
+    const bytes = new Uint8Array([
+      1,
+      2,
+      3,
+    ]);
+    await storage.write('resume', bytes, details);
+    await storage.write('quick', bytes, {
+      ...details,
+      savedAt: 12346,
+      core: 'snes9x',
+    });
+    await storage.write('1', bytes, {
+      ...details,
+      savedAt: 12347,
+      emulatorJs: '4.1.0',
+    });
+    const preview = initializedBridge();
+    preview.port.receive({
+      type: 'resume-preview',
+      saveId,
+      core: 'fceumm',
+    });
+    await vi.waitFor(() =>
+      expect(lastMessage(preview.port)).toEqual({
+        type: 'resume-preview',
+        point,
+      }),
+    );
+    expect(createObjectURL).not.toHaveBeenCalled();
+    preview.bridge.dispose();
+    if (!unchanged)
+      await storage.write('resume', bytes, {
+        ...details,
+        savedAt: 12348,
+      });
+    storage.close();
+    vi.useFakeTimers();
+    const { bridge, port } = initializedBridge();
+    for (const type of [
+      'enable-controls',
+      'enable-shell',
+      'enable-saves',
+    ])
+      port.receive({
+        type,
+      });
+    port.receive(
+      validLoad({
+        resumeEnabled: true,
+        resume: point,
+      }),
+    );
+    const { emulator } = savesEmulator();
+    window.EJS_emulator = emulator;
+    window.EJS_ready?.();
+    window.EJS_onGameStart?.();
+    expect(port.messages).not.toContainEqual({
+      type: 'event',
+      event: 'game-started',
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    if (unchanged) {
+      expect(emulator.gameManager.loadState).toHaveBeenCalledWith(bytes);
+      expect(port.messages).toContainEqual({
+        type: 'event',
+        event: 'game-started',
+      });
+    } else {
+      expect(emulator.gameManager.loadState).not.toHaveBeenCalled();
+      expect(lastMessage(port)).toMatchObject({
+        event: 'error',
+        code: 'resume-unavailable',
+      });
+      expect(port.messages).not.toContainEqual({
+        type: 'event',
+        event: 'game-started',
+      });
+    }
+    bridge.dispose();
+  });
 
   function startWithSaves(port: StubMessagePort) {
     Object.defineProperty(window, 'indexedDB', {

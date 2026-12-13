@@ -43,13 +43,88 @@
 
 .releaseContent { width: 100%; max-width: 800px; }
 
-.heroActions { width: fit-content; max-width: 100%; }
-.primaryGroup { max-width: 100%; }
-.primaryAction { flex: 1; min-width: 0; min-height: 44px; height: auto; padding-block: var(--mantine-spacing-xs); }
-.primaryGroup[data-split] { width: 21rem; }
-.primaryGroup[data-split] .primaryAction { --button-justify: flex-start; }
-.actionLabel { display: grid; text-align: start; white-space: normal; overflow-wrap: anywhere; }
-.versionCaption { font-size: var(--mantine-font-size-sm); font-weight: 400; line-height: 1.35; }
-@container romd-detail (max-width: 48em) {
-  .heroActions, .primaryGroup[data-split] { width: 100%; }
+.page :global(.romd-game-metadata) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mantine-spacing-xs) var(--mantine-spacing-md); }
+.heroActions { width: min(100%, 24rem); }
+.primaryGroup {
+  display: flex;
+  align-items: stretch;
+  gap: var(--mantine-spacing-sm);
+  width: 100%;
 }
+.primaryGroup > :global(.mantine-Button-root) {
+  min-height: 3.75rem;
+  height: auto;
+}
+.primaryAction { flex: 0 0 auto; min-width: 10rem; font-size: var(--romd-card-title-size); }
+.primaryGroup[data-resume] .primaryAction[data-with-left-section] { padding-inline: 5px var(--mantine-spacing-md); min-width: 12rem; }
+.primaryGroup[data-resume] .primaryAction :global(.mantine-Button-label) { flex: 1 0 auto; justify-content: center; gap: 6px; }
+.savedFrame {
+  width: clamp(3rem, 15cqw, 4rem);
+  aspect-ratio: 4 / 3;
+  border-radius: var(--mantine-radius-xs);
+  object-fit: contain;
+  background: var(--romd-surface-deepest);
+}
+.saveCaption { margin-block-start: 5px; color: var(--romd-text-muted); text-shadow: 0 1px 3px var(--romd-bg); line-height: 1.4; }
+.saveCaption time, .saveCaption span { white-space: nowrap; }
+.secondaryActions :global(.mantine-Button-root) {
+  min-height: 44px;
+  padding-inline: var(--mantine-spacing-xs);
+  font-size: var(--mantine-font-size-sm);
+}
+@container romd-detail (max-width: 48em) {
+  .page :global(.romd-game-metadata), .primaryGroup { justify-content: center; }
+  .heroActions { align-items: center; }
+}
+@container romd-detail (max-width: 26em) {
+  .primaryAction, .primaryGroup[data-resume] .primaryAction[data-with-left-section] { flex: 1 0 auto; min-width: 0; padding-inline: var(--mantine-spacing-xs); }
+  .primaryGroup[data-resume] .primaryAction[data-with-left-section] { padding-inline-start: 5px; }
+  .primaryGroup[data-resume] :global(.mantine-Button-section) { margin-inline-end: 6px; }
+  .secondaryActions { width: 100%; gap: 0; }
+  .secondaryActions :global(.mantine-Button-root) { flex: 1 1 auto; padding-inline: 4px; }
+  .secondaryActions :global(.mantine-Button-section) { display: none; }
+}
+
+/* In landscape put Back above the cover and reserve the other column for play.
+   Keep the primary control clear of both the app header and controller hints. */
+@media (min-width: 30em) and (max-height: 31em) {
+  .page :global(.romd-detail-hero) {
+    display: grid;
+    grid-template-columns: clamp(7rem, 20cqw, 11rem) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    gap: var(--mantine-spacing-xs) var(--mantine-spacing-lg);
+    min-height: 0;
+    padding: var(--mantine-spacing-md);
+  }
+  .page :global(.romd-detail-hero[data-has-backdrop]) { padding-top: var(--mantine-spacing-xs); }
+  .page :global(.romd-detail-back) { position: static; margin: 0; justify-self: center; max-width: 100%; }
+  .page :global(.romd-detail-identity) { display: contents; }
+  .page :global(.romd-detail-hero .romd-detail-poster) {
+    display: block;
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: center;
+    width: min(100%, 6rem);
+  }
+  .page :global(.romd-detail-hero[data-has-backdrop] .romd-detail-shade) {
+    background: linear-gradient(90deg, color-mix(in srgb, var(--romd-bg) 82%, transparent) 30%, transparent),
+      linear-gradient(0deg, var(--romd-bg), transparent);
+  }
+  .page :global(.romd-detail-hero .romd-detail-copy) {
+    grid-column: 2;
+    grid-row: 1 / -1;
+    width: 100%;
+    gap: var(--mantine-spacing-xs);
+    text-align: start;
+  }
+  .page :global(.romd-detail-copy h1) { font-size: var(--romd-page-heading-size); overflow-wrap: anywhere; }
+  .page :global(.romd-detail-logo) { object-position: left; height: clamp(2.5rem, 100svh - 20rem, 3.75rem); margin: 0; }
+  .page :global(.romd-game-metadata) { justify-content: flex-start; }
+  .page :global(.romd-detail-actions), .page :global(.romd-detail-actions .mantine-Group-root) { justify-content: flex-start; }
+  .primaryGroup { justify-content: flex-start; }
+  .heroActions { align-items: flex-start; }
+}
+
+.discovery { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mantine-spacing-xl); margin-top: var(--mantine-spacing-xl); }
+.discovery:empty { display: none; }
+.discovery :global(.romd-rail) > * { flex-basis: calc(clamp(10rem, 16vw, 15rem) * var(--romd-poster-aspect, 0.72)); }

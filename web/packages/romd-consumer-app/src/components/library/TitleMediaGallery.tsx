@@ -1,15 +1,24 @@
-import { ActionIcon, Group, Modal, Stack, Text, Title } from '@mantine/core';
+import { ActionIcon, Button, Group, Modal, Stack, Text, Title } from '@mantine/core';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { useId, useState } from 'react';
 import type { GalleryImage } from '../../utils/titleGallery';
 import classes from './TitleMediaGallery.module.css';
 
-export function TitleMediaGallery({ name, images }: { name: string; images: GalleryImage[] }) {
+export function TitleMediaGallery({
+  name,
+  images,
+  preview = false,
+}: {
+  name: string;
+  images: GalleryImage[];
+  preview?: boolean;
+}) {
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
   const headingIdPrefix = useId();
   const index = images.findIndex((image) => image.url === selectedUrl);
   const selected = images[index];
   const canStep = images.length > 1;
+  if (!images.length) return null;
 
   function step(direction: number) {
     setSelectedUrl(images[(index + direction + images.length) % images.length].url);
@@ -32,16 +41,42 @@ export function TitleMediaGallery({ name, images }: { name: string; images: Gall
             key={group}
             aria-labelledby={headingId}
           >
-            <Title
-              order={2}
-              id={headingId}
-              className="romd-section-heading"
+            <Group
+              justify="space-between"
               mb="md"
+              gap="xs"
             >
-              {group}
-            </Title>
-            <div className={screenshots ? classes.screenshots : classes.artwork}>
-              {items.map((image, position) => (
+              <Title
+                order={2}
+                id={headingId}
+                className="romd-section-heading"
+              >
+                {group}
+              </Title>
+              {preview && items.length > 5 && (
+                <Button
+                  variant="subtle"
+                  color="mint"
+                  size="md"
+                  aria-label={`View all ${items.length} ${group.toLowerCase()}`}
+                  onClick={() => setSelectedUrl(items[0].url)}
+                  rightSection={
+                    <IconChevronRight
+                      size={16}
+                      aria-hidden
+                    />
+                  }
+                >
+                  View all {items.length}
+                </Button>
+              )}
+            </Group>
+            <div
+              className={
+                preview ? classes.strip : screenshots ? classes.screenshots : classes.artwork
+              }
+            >
+              {(preview ? items.slice(0, 5) : items).map((image, position) => (
                 <button
                   key={image.url}
                   type="button"
@@ -65,10 +100,12 @@ export function TitleMediaGallery({ name, images }: { name: string; images: Gall
         opened={Boolean(selected)}
         data-controller-gallery
         onClose={() => setSelectedUrl(null)}
-        centered
-        size="xl"
-        xOffset="var(--mantine-spacing-xs)"
+        fullScreen
+        padding={0}
+        radius={0}
         classNames={{
+          content: classes.viewer,
+          header: classes.viewerHeader,
           body: classes.viewerBody,
         }}
         title={selected?.label}
@@ -85,6 +122,7 @@ export function TitleMediaGallery({ name, images }: { name: string; images: Gall
         {selected && (
           <>
             <img
+              key={selected.url}
               className={classes.fullImage}
               src={selected.url}
               alt={`${name} — ${selected.label}`}
@@ -93,7 +131,7 @@ export function TitleMediaGallery({ name, images }: { name: string; images: Gall
               <Group
                 justify="center"
                 gap="md"
-                mt="sm"
+                className={classes.viewerControls}
               >
                 <ActionIcon
                   variant="subtle"

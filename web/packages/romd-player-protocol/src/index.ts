@@ -107,6 +107,9 @@ export interface PlayerLoadMessage {
   contentSha256: string;
   saveId: string;
   recoverOlderSaves: boolean;
+  /** Opt-in keeps older portals from receiving an unrecognized slot. */
+  resumeEnabled?: true;
+  resume?: ResumePoint;
   relativePath: string;
   rom: Blob;
 }
@@ -149,6 +152,7 @@ export interface PlayerSoundMessage {
 /** Where a save state is kept. `earlier` is the single state EmulatorJS's own
  * toolbar stored before ROMD's menu took its place; it can only be loaded. */
 export const PLAYER_SAVE_SLOTS = [
+  'resume',
   'quick',
   '1',
   '2',
@@ -186,6 +190,32 @@ export interface PlayerSavedState {
   slot: PlayerSaveSlot;
   /** Milliseconds since the epoch, or null when the time was not recorded. */
   savedAt: number | null;
+  thumbnail?: Blob;
+}
+
+export interface ResumePoint {
+  slot: Exclude<PlayerSaveSlot, 'earlier'>;
+  savedAt: number;
+}
+
+export function parseResumePoint(value: unknown): ResumePoint | null {
+  if (
+    !isRecord(value) ||
+    !isOneOf(PLAYER_SAVE_SLOTS, value.slot) ||
+    value.slot === 'earlier' ||
+    typeof value.savedAt !== 'number' ||
+    !Number.isSafeInteger(value.savedAt) ||
+    value.savedAt <= 0 ||
+    value.savedAt > 8_640_000_000_000_000
+  )
+    return null;
+  return {
+    slot: value.slot,
+    savedAt: value.savedAt,
+  };
+}
+
+export interface ResumePreview extends ResumePoint {
   thumbnail?: Blob;
 }
 
@@ -339,6 +369,11 @@ export type BindingChange =
     };
 
 export type ParentToPlayerMessage =
+  | {
+      type: 'resume-preview';
+      saveId: string;
+      core: string;
+    }
   | ({
       type: 'enable-layouts';
     } & InitialLayout)
@@ -405,6 +440,10 @@ export interface PlayerErrorEventMessage {
 
 export type PlayerEventMessage = PlayerLifecycleEventMessage | PlayerErrorEventMessage;
 export type PlayerToParentMessage =
+  | {
+      type: 'resume-preview';
+      point: ResumePreview | null;
+    }
   | PlayerBindingsMessage
   | PlayerTransportMessage
   | PlayerTimelineMessage
@@ -552,13 +591,27 @@ export function parseParentToPlayerMessage(value: unknown): ParentToPlayerMessag
       : null;
   }
 
+  if (value.type === 'resume-preview') {
+    return isSha256(value.saveId) &&
+      isBoundedString(value.core, 1, PLAYER_PROTOCOL_LIMITS.coreLength)
+      ? {
+          type: value.type,
+          saveId: value.saveId,
+          core: value.core,
+        }
+      : null;
+  }
+
   if (value.type === 'shutdown') {
     return {
       type: 'shutdown',
     };
   }
 
+  const resume = parseResumePoint(value.resume);
   if (
+    (value.resumeEnabled !== undefined && value.resumeEnabled !== true) ||
+    (value.resume !== undefined && (!resume || !value.resumeEnabled || value.recoverOlderSaves)) ||
     value.type !== 'load' ||
     !isBoundedString(value.core, 1, PLAYER_PROTOCOL_LIMITS.coreLength) ||
     !isBoundedString(value.displayName, 1, PLAYER_PROTOCOL_LIMITS.displayNameLength) ||
@@ -578,6 +631,12 @@ export function parseParentToPlayerMessage(value: unknown): ParentToPlayerMessag
     displayName: value.displayName,
     contentSha256: value.contentSha256,
     saveId: value.saveId,
+    ...(value.resumeEnabled && {
+      resumeEnabled: true as const,
+    }),
+    ...(resume && {
+      resume,
+    }),
     recoverOlderSaves: value.recoverOlderSaves,
     relativePath: value.relativePath,
     rom: value.rom,
@@ -589,6 +648,35 @@ export function parsePlayerToParentMessage(value: unknown): PlayerToParentMessag
     return null;
   }
 
+  if (value.type === 'resume-preview') {
+    const raw = value.point;
+    if (raw === null)
+      return {
+        type: value.type,
+        point: null,
+      };
+    const point = parseResumePoint(raw);
+    if (!point || !isRecord(raw)) return null;
+    const image = raw.thumbnail;
+    if (image === undefined)
+      return {
+        type: value.type,
+        point,
+      };
+    if (
+      !(image instanceof Blob) ||
+      image.type !== 'image/png' ||
+      image.size > PLAYER_PROTOCOL_LIMITS.thumbnailBytes
+    )
+      return null;
+    return {
+      type: value.type,
+      point: {
+        ...point,
+        thumbnail: image,
+      },
+    };
+  }
   if (value.type === 'transport') {
     const { rewind, fastForward, speeding, rewindMode } = value;
     return (rewindMode === undefined || rewindMode === 'auto' || rewindMode === 'off') &&

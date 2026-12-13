@@ -1,5 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readReturnContext } from '../components/navigation/titleNavigation';
 import { render } from '../test/utils/render';
 import { Shelves } from './Shelves';
 
@@ -127,6 +129,58 @@ describe('Shelves', () => {
         pages: [],
       },
     } as unknown as ReturnType<typeof useCollectionTitles>);
+  });
+
+  it.each([
+    'View game',
+    'EarthBound',
+  ])('keeps the Home return target and shelf identity from %s', (name) => {
+    function Destination() {
+      const origin = readReturnContext(useLocation().state);
+      return (
+        <output>
+          {origin.href} {origin.collectionId}
+        </output>
+      );
+    }
+    vi.mocked(useCollectionTitles).mockReturnValue({
+      data: {
+        pages: [
+          {
+            items: [
+              {
+                id: 'earthbound',
+                name: 'EarthBound',
+                system: {
+                  key: 'snes',
+                  name: 'SNES',
+                  compactLabel: 'SNES',
+                },
+                releaseCount: 1,
+              },
+            ],
+          },
+        ],
+      },
+    } as unknown as ReturnType<typeof useCollectionTitles>);
+    render(
+      <Routes>
+        <Route
+          index
+          element={<Shelves />}
+        />
+        <Route
+          path="/titles/:titleId"
+          element={<Destination />}
+        />
+      </Routes>,
+    );
+    fireEvent.click(
+      screen.getByRole('link', {
+        name,
+      }),
+    );
+    expect(screen.getByText('/ collection-1')).toBeVisible();
   });
 
   it('leads with the first collection and its introduction ahead of ratings', () => {

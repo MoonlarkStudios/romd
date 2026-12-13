@@ -75,6 +75,7 @@ function Shelf({
   return (
     <TitleRail
       title={collection.name}
+      collectionId={collection.id}
       subtitle={collection.description}
       seeAllTo={`/collections/${collection.id}`}
       titles={games}
