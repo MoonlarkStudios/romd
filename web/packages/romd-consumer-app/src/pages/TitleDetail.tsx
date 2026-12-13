@@ -14,8 +14,14 @@ import type {
   ConsumerTitleDetail,
 } from '@romd/consumer-api-client';
 import { SHIPWEB_RUNTIME } from '@romd/player-protocol';
-import { IconArrowLeft, IconCheck, IconDownload, IconPlayerPlayFilled } from '@tabler/icons-react';
-import { type ReactNode, useContext, useId, useState } from 'react';
+import {
+  IconArrowLeft,
+  IconCheck,
+  IconDownload,
+  IconPlayerPlayFilled,
+  IconPlayerSkipBack,
+} from '@tabler/icons-react';
+import { type ReactNode, useContext, useEffect, useId, useState } from 'react';
 import { Link, useLocation, useOutletContext, useParams, useSearchParams } from 'react-router';
 import { ArtworkFallback } from '../components/library/ArtworkFallback';
 import { ArtworkImage } from '../components/library/ArtworkImage';
@@ -23,6 +29,7 @@ import { DiscSetDownloads } from '../components/library/DiscSetDownloads';
 import { PlayLaterButton } from '../components/library/PlayLaterButton';
 import { ReleaseManifestPanel } from '../components/library/ReleaseManifestPanel';
 import { ReleaseVersionMenu } from '../components/library/ReleaseVersionMenu';
+import { TitleDiscovery } from '../components/library/TitleDiscovery';
 import { TitleMediaGallery } from '../components/library/TitleMediaGallery';
 import {
   type FeaturedGameSelection,
@@ -36,10 +43,12 @@ import { useBrowserPlaybackCapability } from '../hooks/useBrowserPlaybackCapabil
 import { useTitleDetail } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { usePlayLaterMembership } from '../hooks/usePlayLater';
+import { useTitleResume } from '../hooks/useTitleResume';
 import {
   type BrowserPlaybackPreflight,
   getBrowserPlaybackPreflight,
 } from '../services/browserPlayback';
+import { resumeIntent, type TitleResume } from '../services/browserResume';
 import { getDownloadVerificationUnavailableReason } from '../services/downloadVerification';
 import { ConsumerGameUnavailableError } from '../services/libraryErrors';
 import type { PlayerCapabilityResult } from '../services/playerBridge';
@@ -79,6 +88,7 @@ export function TitleDetail() {
   const [expandedRelease, setExpandedRelease] = useState<string | null>(null);
   const [downloadRelease, setDownloadRelease] = useState<string | null>(null);
   const title = titleQuery.data;
+  const resume = useTitleResume(title, params.get('release'), capability.data);
   const playLater = usePlayLaterMembership(
     title
       ? [
@@ -166,6 +176,7 @@ export function TitleDetail() {
     );
   const selectedRelease =
     title.releases.find((release) => release.id === params.get('release')) ??
+    title.releases.find((release) => release.id === resume?.releaseId) ??
     title.releases.find((release) => release.id === title.defaultReleaseId) ??
     title.releases[0] ??
     null;
@@ -192,6 +203,11 @@ export function TitleDetail() {
             defaultReleaseId={title.defaultReleaseId ?? null}
             selectedRelease={selectedRelease}
             playback={playback}
+            resume={
+              playback?.status === 'playable' && resume?.releaseId === selectedRelease?.id
+                ? resume
+                : null
+            }
             checking={capability.isLoading}
             playLaterAction={
               <PlayLaterButton
@@ -282,6 +298,18 @@ export function TitleDetail() {
                 )}
               </dl>
             )}
+          </div>
+          <div className={classes.discovery}>
+            <TitleMediaGallery
+              key={title.id}
+              name={title.name}
+              images={media.filter((image) => image.group === 'Screenshots')}
+              preview
+            />
+            <TitleDiscovery
+              title={title}
+              origin={returnTo}
+            />
           </div>
         </Tabs.Panel>
         <Tabs.Panel
@@ -594,7 +622,33 @@ function getCapabilityGatedPreflight(
   return getBrowserPlaybackPreflight(title, release, capabilityResult.capability.cores);
 }
 
+function SavedFrame({ image }: { image: Blob }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const source = URL.createObjectURL(image);
+    setUrl(source);
+    return () => URL.revokeObjectURL(source);
+  }, [
+    image,
+  ]);
+  return url ? (
+    <img
+      className={classes.savedFrame}
+      src={url}
+      alt=""
+    />
+  ) : null;
+}
+
+const saveTime = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
 interface HeroActionsProps {
+  resume: TitleResume | null;
   title: Pick<ConsumerTitleDetail, 'id' | 'name' | 'system'>;
   releases: ConsumerRelease[];
   defaultReleaseId: string | null;
@@ -607,6 +661,7 @@ interface HeroActionsProps {
 }
 
 function HeroActions({
+  resume,
   title,
   releases,
   defaultReleaseId,
@@ -634,7 +689,14 @@ function HeroActions({
 
   const playable = playback?.status === 'playable';
   const hasVersions = releases.length > 1;
-  const action = checking ? 'Checking play availability' : playable ? 'Play Now' : 'Download';
+  const action = checking
+    ? 'Checking play availability'
+    : resume
+      ? 'Resume'
+      : playable
+        ? 'Play Now'
+        : 'Download';
+  const playPath = `/titles/${title.id}/releases/${selectedRelease.id}/play`;
   const primaryProps = {
     size: 'md',
     color: 'mint',
@@ -644,17 +706,26 @@ function HeroActions({
     'data-controller-label': title.name,
     'data-controller-system': title.system.compactLabel,
     'data-controller-select': action,
-    'aria-describedby': hasVersions ? captionId : undefined,
+    'aria-describedby': hasVersions || resume ? captionId : undefined,
   };
   const label = (
     <span className={classes.actionLabel}>
       <span>{action}</span>
-      {hasVersions && (
+      {(hasVersions || resume) && (
         <span
           id={captionId}
           className={classes.versionCaption}
         >
-          {releaseVersionCaption(selectedRelease, releases)}
+          {hasVersions && releaseVersionCaption(selectedRelease, releases)}
+          {resume && (
+            <span className={classes.saveTime}>
+              Saved{' '}
+              <time dateTime={new Date(resume.point.savedAt).toISOString()}>
+                {saveTime.format(resume.point.savedAt)}
+              </time>{' '}
+              <span className={classes.storageLabel}>This browser</span>
+            </span>
+          )}
         </span>
       )}
     </span>
@@ -668,6 +739,7 @@ function HeroActions({
       <Button.Group
         className={classes.primaryGroup}
         data-split={hasVersions || undefined}
+        data-resume={resume ? true : undefined}
       >
         {checking ? (
           <Button
@@ -681,8 +753,15 @@ function HeroActions({
           <Button
             {...primaryProps}
             component={TitleLink}
-            to={`/titles/${title.id}/releases/${selectedRelease.id}/play`}
-            leftSection={<IconPlayerPlayFilled size={18} />}
+            to={playPath}
+            state={resume ? resumeIntent(resume) : undefined}
+            leftSection={
+              resume?.point.thumbnail ? (
+                <SavedFrame image={resume.point.thumbnail} />
+              ) : (
+                <IconPlayerPlayFilled size={18} />
+              )
+            }
           >
             {label}
           </Button>
@@ -707,7 +786,21 @@ function HeroActions({
           />
         )}
       </Button.Group>
-      <Group gap="xs">
+      <Group
+        gap="xs"
+        className={resume ? classes.resumeActions : undefined}
+      >
+        {resume && (
+          <Button
+            component={TitleLink}
+            to={playPath}
+            variant="default"
+            size="md"
+            leftSection={<IconPlayerSkipBack size={18} />}
+          >
+            Start normally
+          </Button>
+        )}
         {playable && (
           <Button
             size="md"

@@ -20,6 +20,7 @@ import type { PlayerRuntimeConfig } from './config';
 import { createSessionControls } from './controls';
 import { repairGamepads } from './gamepads';
 import { watchControllerStart } from './launchPad';
+import { previewResume } from './resume';
 import { prepareBrowserSaves } from './saveRecovery';
 import {
   browserSaveName,
@@ -115,7 +116,9 @@ export class PlayerBridge {
   private saves: SessionSaves | null = null;
   private stateStorage: Promise<StateStorage> | null = null;
   private savesWork: Promise<void> = Promise.resolve();
-  private loaded: Pick<PlayerLoadMessage, 'core' | 'saveId'> | null = null;
+  private loaded: Pick<PlayerLoadMessage, 'core' | 'saveId' | 'resumeEnabled'> | null = null;
+  private pendingResume?: PlayerLoadMessage['resume'];
+  private restoring = false;
   private controlRequests = 0;
   private readonly allowedParents: Set<string>;
   private readonly shutdownAdapter: EmulatorJsShutdownAdapter;
@@ -218,6 +221,7 @@ export class PlayerBridge {
                   'session-layouts',
                   'session-sound',
                   'session-saves',
+                  'session-resume',
                   'session-transport',
                 ]
               : []),
@@ -242,6 +246,26 @@ export class PlayerBridge {
       return;
     }
 
+    if (message.type === 'resume-preview') {
+      if (this.acceptedLoad || this.shipWebFrame || !this.config.cores.includes(message.core))
+        return;
+      // Use a dedicated one-shot frame. No game can be loaded on this port.
+      this.acceptedLoad = true;
+      void previewResume(
+        this.dependencies.window.indexedDB,
+        message.saveId,
+        message.core,
+        this.config.emulatorJs.version,
+      )
+        .catch(() => null)
+        .then((point) =>
+          this.post({
+            type: 'resume-preview',
+            point,
+          }),
+        );
+      return;
+    }
     if (message.type === 'enable-transport') {
       this.transportEnabled = true;
       this.rewindMode = message.mode ?? 'auto';
@@ -392,6 +416,10 @@ export class PlayerBridge {
     }
 
     this.acceptedLoad = true;
+    if (message.resume && (this.shipWebFrame || !this.savesEnabled || !this.shellEnabled)) {
+      this.failResume();
+      return;
+    }
     if (this.shipWebFrame) {
       try {
         this.shipWebSession = startShipWeb(
@@ -417,6 +445,7 @@ export class PlayerBridge {
     try {
       this.displayName = message.displayName;
       this.loaded = message;
+      this.pendingResume = message.resume;
       this.romUrl = this.dependencies.createObjectURL(message.rom);
       this.dependencies.document.title = `${message.displayName} — ROMD Player`;
       this.setStatus(`Loading ${message.displayName}…`);
@@ -462,7 +491,7 @@ export class PlayerBridge {
         .trim();
       playerWindow.EJS_backgroundColor = 'transparent';
       playerWindow.EJS_alignStartButton = 'center';
-      playerWindow.EJS_startButtonName = 'Start game';
+      playerWindow.EJS_startButtonName = message.resume ? 'Resume game' : 'Start game';
       playerWindow.EJS_Buttons = {
         cacheManager: false,
       };
@@ -581,8 +610,15 @@ export class PlayerBridge {
     }, CORE_LOADING_TIMEOUT_MS);
   };
 
+  private failResume(): void {
+    this.failLoading(
+      'resume-unavailable',
+      'This save point could not be restored. Return to the game page to check your saves or start normally.',
+    );
+  }
+
   private readonly handleGameStart = (): void => {
-    if (!this.ready || this.failed || this.exited) {
+    if (!this.ready || this.failed || this.exited || this.restoring) {
       return;
     }
     if (this.coreTimer !== undefined) {
@@ -591,6 +627,36 @@ export class PlayerBridge {
     }
     this.stopControllerStart?.();
     this.stopControllerStart = undefined;
+    const resume = this.pendingResume;
+    if (resume) {
+      this.pendingResume = undefined;
+      this.restoring = true;
+      this.saves = createSessionSaves(
+        this.dependencies.window.EJS_emulator,
+        this.config.emulatorJs.version,
+        this.dependencies,
+      );
+      this.queueSavesWork(async () => {
+        const result = await this.changeSaves(
+          {
+            type: 'saves-request',
+            id: 0,
+            action: 'load-state',
+            slot: resume.slot,
+          },
+          resume.savedAt,
+        ).catch(() => failedSaves);
+        this.restoring = false;
+        if (this.savePreparation.signal.aborted || this.exited || this.failed) return;
+        if (!result.ok) this.failResume();
+        else this.finishStart();
+      });
+      return;
+    }
+    this.finishStart();
+  };
+
+  private finishStart(): void {
     this.setStatus('');
     this.dependencies.document.body.dataset.playing = 'true';
     this.postEvent('game-started');
@@ -659,8 +725,12 @@ export class PlayerBridge {
         });
     }
     // Save states are reached from ROMD's menu, so they follow the shell.
-    if ((this.savesEnabled || this.transportEnabled) && this.shell && !this.saves) {
-      this.saves = createSessionSaves(
+    if (
+      (this.savesEnabled || this.transportEnabled) &&
+      this.shell &&
+      this.gameSaveExists === undefined
+    ) {
+      this.saves ??= createSessionSaves(
         this.dependencies.window.EJS_emulator,
         this.config.emulatorJs.version,
         this.dependencies,
@@ -678,7 +748,7 @@ export class PlayerBridge {
         this.rewindMode,
       );
     }
-  };
+  }
 
   private queueSavesWork(work: () => Promise<void>): void {
     this.savesWork = this.savesWork.then(work).catch(() => undefined);
@@ -726,10 +796,14 @@ export class PlayerBridge {
     );
   }
 
-  private async changeSaves(message: PlayerSavesRequestMessage): Promise<SavesOutcome> {
+  private async changeSaves(
+    message: PlayerSavesRequestMessage,
+    savedAt?: number,
+  ): Promise<SavesOutcome> {
     const saves = this.saves;
     const loaded = this.loaded;
     if (!saves || !loaded || !this.savesEnabled || this.transport?.browsing) return failedSaves;
+    if ('slot' in message && message.slot === 'resume' && !loaded.resumeEnabled) return failedSaves;
     const storage = await this.states(loaded.saveId);
     const done = (ok: boolean): SavesOutcome => ({
       ok: ok && this.saves === saves,
@@ -759,8 +833,14 @@ export class PlayerBridge {
             : await storage.read(message.slot, {
                 core: loaded.core,
                 emulatorJs: this.config.emulatorJs.version,
+                savedAt,
               });
-        if (!state || this.saves !== saves) return failedSaves;
+        if (
+          !state?.byteLength ||
+          this.saves !== saves ||
+          (savedAt !== undefined && saves.captureState().byteLength !== state.byteLength)
+        )
+          return failedSaves;
         await this.keepGameSave();
         if (this.saves !== saves) return failedSaves;
         saves.loadState(state);
@@ -779,6 +859,7 @@ export class PlayerBridge {
         // the game runs, with no frame held yet: its thumbnail may be a few
         // frames later, or missing.
         const state = saves.captureState();
+        if (!state.byteLength) return failedSaves;
         await saves.captureFrame();
         await storage.write(message.slot, state, {
           savedAt: Date.now(),
@@ -828,8 +909,9 @@ export class PlayerBridge {
     const loaded = this.loaded;
     if (!this.saves || !loaded) return;
     const storage = await this.states(loaded.saveId);
-    const states: PlayerSavedState[] = (await storage.list()).map(
-      ({ slot, savedAt, thumbnail }) => ({
+    const states: PlayerSavedState[] = (await storage.list())
+      .filter((state) => state.slot !== 'resume' || loaded.resumeEnabled)
+      .map(({ slot, savedAt, thumbnail }) => ({
         slot: slot as PlayerSavedState['slot'],
         savedAt,
         ...(thumbnail && {
@@ -842,8 +924,7 @@ export class PlayerBridge {
             },
           ),
         }),
-      }),
-    );
+      }));
     if (await hasNativeState(this.dependencies.window.indexedDB, loaded.saveId))
       states.push({
         slot: 'earlier',

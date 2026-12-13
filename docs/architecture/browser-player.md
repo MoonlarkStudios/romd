@@ -190,8 +190,8 @@ Sequence:
 
 ### Session controls and shell
 
-Seven optional features extend protocol v2 without a version change. The
-player lists them in `hello.features`, the parent opts in before `load`, and
+Optional features extend protocol v2 without a version change. The
+player lists them in `hello.features`, the parent opts in before or during `load`, and
 the player sends the matching messages only after that opt-in. A peer that
 lacks a feature keeps the behavior it had before.
 
@@ -237,6 +237,19 @@ lacks a feature keeps the behavior it had before.
   and its emulator `fileName` for an export. It too is asked for only alongside
   the shell.
 
+- **`session-resume`** adds a separate resume slot for **Save & quit**.
+  The portal opts in with `resumeEnabled` on `load` alongside session saves.
+  The portal remembers a per-account, per-installation release reference
+  with the verified digest and save time. It derives the save identity again
+  for the signed-in account. A one-shot player frame accepts
+  `resume-preview { saveId, core }` instead of a ROM load. It returns the
+  newest matching slot, timestamp and optional PNG for that core and emulator
+  version. No state bytes leave the player during preview. A resume launch
+  verifies the game as usual and checks the resulting save identity against
+  the selection. The player reads the chosen slot and timestamp atomically,
+  keeps the previous game save, and restores the snapshot before reporting
+  `game-started`. A changed or missing snapshot fails the launch. Normal
+  play and older-save recovery do not request a restore.
 - **`session-transport`** adds the Timeline and momentary 2× fast-forward.
   After `enable-transport`, the frame reports `transport { rewind, fastForward, speeding }`
   and includes `rewindMode` when the core supports recording.

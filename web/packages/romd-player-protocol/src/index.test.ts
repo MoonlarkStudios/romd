@@ -1305,3 +1305,109 @@ describe('controller layout messages', () => {
     }
   });
 });
+
+describe('resume protocol', () => {
+  const point = {
+    slot: 'resume',
+    savedAt: 1780000000000,
+  };
+  it('accepts a bounded preview and an explicitly negotiated launch', () => {
+    const preview = {
+      type: 'resume-preview',
+      point: {
+        ...point,
+        thumbnail: new Blob(
+          [
+            'image',
+          ],
+          {
+            type: 'image/png',
+          },
+        ),
+      },
+    };
+    expect(parsePlayerToParentMessage(preview)).toEqual(preview);
+    const launch = {
+      ...validLoadMessage(),
+      resumeEnabled: true,
+      resume: point,
+    };
+    expect(parseParentToPlayerMessage(launch)).toEqual(launch);
+    expect(
+      parseParentToPlayerMessage({
+        ...launch,
+        resumeEnabled: undefined,
+      }),
+    ).toBeNull();
+    expect(
+      parseParentToPlayerMessage({
+        ...launch,
+        recoverOlderSaves: true,
+      }),
+    ).toBeNull();
+    expect(
+      parseParentToPlayerMessage({
+        type: 'resume-preview',
+        core: 'snes9x',
+        saveId: 'bad',
+      }),
+    ).toBeNull();
+    expect(
+      parsePlayerToParentMessage({
+        type: 'resume-preview',
+        point: {
+          ...point,
+          thumbnail: new Blob(
+            [
+              'text',
+            ],
+            {
+              type: 'text/html',
+            },
+          ),
+        },
+      }),
+    ).toBeNull();
+  });
+  it.each([
+    {
+      slot: 'earlier',
+    },
+    {
+      slot: '5',
+    },
+    {
+      savedAt: 0,
+    },
+    {
+      savedAt: null,
+    },
+    {
+      savedAt: NaN,
+    },
+    {
+      savedAt: Infinity,
+    },
+    {
+      savedAt: 1.5,
+    },
+  ])('rejects invalid checkpoints %o', (invalid) => {
+    const resume = {
+      ...point,
+      ...invalid,
+    };
+    expect(
+      parseParentToPlayerMessage({
+        ...validLoadMessage(),
+        resumeEnabled: true,
+        resume,
+      }),
+    ).toBeNull();
+    expect(
+      parsePlayerToParentMessage({
+        type: 'resume-preview',
+        point: resume,
+      }),
+    ).toBeNull();
+  });
+});

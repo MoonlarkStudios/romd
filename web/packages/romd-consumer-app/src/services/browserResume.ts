@@ -1,0 +1,223 @@
+import { type ConsumerRelease, getConsumerServerIdentity } from '@romd/consumer-api-client';
+import {
+  PLAYER_PROTOCOL_VERSION,
+  parsePlayerToParentMessage,
+  parseResumePoint,
+  type ResumePoint,
+  type ResumePreview,
+} from '@romd/player-protocol';
+import { controlAccount } from '../controls/profiles';
+import type { ConsumerTitleDetail } from '../types/consumerTitle';
+import { browserPlaybackCore, getBrowserPlaybackPreflight } from './browserPlayback';
+import { createBrowserSaveId } from './browserSaveIdentity';
+import type { PlayerCapability } from './playerBridge';
+
+const prefix = 'romd.resume.v1.';
+
+export interface TitleResume {
+  releaseId: string;
+  saveId: string;
+  point: ResumePreview;
+}
+
+export function resumeIntent(resume: TitleResume) {
+  const { slot, savedAt } = resume.point;
+  return {
+    resume: {
+      slot,
+      savedAt,
+      releaseId: resume.releaseId,
+      saveId: resume.saveId,
+    },
+  };
+}
+
+/** A return through browser history must still match the newly verified file. */
+export function requestedResume(
+  state: unknown,
+  releaseId: string,
+  saveId: string,
+): ResumePoint | undefined {
+  if (!state || typeof state !== 'object' || !('resume' in state)) return;
+  const resume = state.resume;
+  const point = parseResumePoint(resume);
+  if (
+    !point ||
+    !resume ||
+    typeof resume !== 'object' ||
+    !('saveId' in resume) ||
+    resume.saveId !== saveId ||
+    !('releaseId' in resume) ||
+    resume.releaseId !== releaseId
+  )
+    throw new Error(
+      'This save belongs to a different game or account. Return to the game page to start normally.',
+    );
+  return point;
+}
+
+// Only a locator lives in the portal. The title API provides SHA-1, but the
+// player save identity needs the SHA-256 verified during a previous launch.
+export function rememberSave(
+  account: string,
+  release: ConsumerRelease,
+  sha256: string,
+  savedAt: number | null,
+) {
+  try {
+    const key = `${prefix + account}.${release.id}`;
+    if (!savedAt) localStorage.removeItem(key);
+    else
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          sha256,
+          sha1: release.originalRom?.sha1 ?? null,
+          savedAt,
+        }),
+      );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readLocator(account: string, release: ConsumerRelease) {
+  try {
+    const item = JSON.parse(localStorage.getItem(`${prefix + account}.${release.id}`) ?? 'null');
+    if (
+      !item ||
+      typeof item.sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(item.sha256) ||
+      item.sha1 !== (release.originalRom?.sha1 ?? null) ||
+      !Number.isSafeInteger(item.savedAt)
+    )
+      return;
+    return {
+      releaseId: release.id,
+      sha256: String(item.sha256),
+      savedAt: Number(item.savedAt),
+    };
+  } catch {
+    return;
+  }
+}
+
+function hasSavedGames() {
+  try {
+    for (let i = 0; i < localStorage.length; i++)
+      if (localStorage.key(i)?.startsWith(prefix)) return true;
+  } catch {
+    // Storage can be unavailable in a private window.
+  }
+  return false;
+}
+
+export async function findResume(
+  title: ConsumerTitleDetail,
+  requested: string | null,
+  userId: string,
+  capability: PlayerCapability,
+  signal: AbortSignal,
+): Promise<TitleResume | null> {
+  const core = browserPlaybackCore(title.system.key, capability.cores);
+  if (!core || !hasSavedGames()) return null;
+  const { data } = await getConsumerServerIdentity({
+    signal,
+  });
+  if (!data?.instanceId || signal.aborted) return null;
+  const account = await controlAccount(data.instanceId, userId);
+  const latest = title.releases
+    .filter(
+      (release) =>
+        (!requested || release.id === requested) &&
+        getBrowserPlaybackPreflight(title, release, capability.cores).status === 'playable',
+    )
+    .map((release) => readLocator(account, release))
+    .filter((locator) => locator !== undefined)
+    .sort((a, b) => b.savedAt - a.savedAt)[0];
+  if (!latest) return null;
+  const saveId = await createBrowserSaveId(data.instanceId, userId, latest.sha256);
+  const point = await previewSave(capability, core, saveId, signal);
+  return point
+    ? {
+        releaseId: latest.releaseId,
+        saveId,
+        point,
+      }
+    : null;
+}
+
+/** One bounded, read-only handshake. No ROM, signed URLs or account identifiers. */
+export function previewSave(
+  capability: PlayerCapability,
+  core: string,
+  saveId: string,
+  signal: AbortSignal,
+): Promise<ResumePreview | null> {
+  const origin = capability.playerOrigin;
+  if (signal.aborted || new URL(origin).origin === location.origin) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const frame = document.createElement('iframe');
+    frame.hidden = true;
+    frame.title = 'Checking local save';
+    frame.referrerPolicy = 'no-referrer';
+    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    const { port1, port2 } = new MessageChannel();
+    const cancel = () => finish(null);
+    const timeout = setTimeout(cancel, 4000);
+    function finish(point: ResumePreview | null) {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', cancel);
+      port1.close();
+      frame.remove();
+      resolve(point);
+    }
+    let sent = false;
+    port1.onmessage = (event) => {
+      const message = parsePlayerToParentMessage(event.data);
+      if (sent && message?.type === 'resume-preview') return finish(message.point);
+      if (
+        sent ||
+        message?.type !== 'hello' ||
+        !message.features?.includes('session-resume') ||
+        !message.cores.includes(core) ||
+        message.emulatorJs.version !== capability.emulatorJs.version ||
+        message.emulatorJs.source !== capability.emulatorJs.source
+      )
+        return cancel();
+      sent = true;
+      port1.postMessage({
+        type: 'resume-preview',
+        core,
+        saveId,
+      });
+    };
+    signal.addEventListener('abort', cancel, {
+      once: true,
+    });
+    frame.addEventListener('error', cancel, {
+      once: true,
+    });
+    frame.addEventListener(
+      'load',
+      () => {
+        frame.contentWindow?.postMessage(
+          {
+            type: 'init',
+            protocol: PLAYER_PROTOCOL_VERSION,
+          },
+          origin,
+          [
+            port2,
+          ],
+        );
+      },
+      {
+        once: true,
+      },
+    );
+    frame.src = `${origin}/`;
+    document.body.appendChild(frame);
+  });
+}

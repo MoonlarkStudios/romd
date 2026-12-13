@@ -4,12 +4,21 @@ import { useId, useState } from 'react';
 import type { GalleryImage } from '../../utils/titleGallery';
 import classes from './TitleMediaGallery.module.css';
 
-export function TitleMediaGallery({ name, images }: { name: string; images: GalleryImage[] }) {
+export function TitleMediaGallery({
+  name,
+  images,
+  preview = false,
+}: {
+  name: string;
+  images: GalleryImage[];
+  preview?: boolean;
+}) {
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
   const headingIdPrefix = useId();
   const index = images.findIndex((image) => image.url === selectedUrl);
   const selected = images[index];
   const canStep = images.length > 1;
+  if (!images.length) return null;
 
   function step(direction: number) {
     setSelectedUrl(images[(index + direction + images.length) % images.length].url);
@@ -40,8 +49,12 @@ export function TitleMediaGallery({ name, images }: { name: string; images: Gall
             >
               {group}
             </Title>
-            <div className={screenshots ? classes.screenshots : classes.artwork}>
-              {items.map((image, position) => (
+            <div
+              className={
+                preview ? classes.strip : screenshots ? classes.screenshots : classes.artwork
+              }
+            >
+              {(preview ? items.slice(0, 5) : items).map((image, position) => (
                 <button
                   key={image.url}
                   type="button"
@@ -55,6 +68,14 @@ export function TitleMediaGallery({ name, images }: { name: string; images: Gall
                     loading="lazy"
                   />
                   {!screenshots && <span>{image.label}</span>}
+                  {preview && position === 4 && items.length > 5 && (
+                    <span
+                      aria-hidden
+                      className={classes.remaining}
+                    >
+                      +{items.length - 5}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -65,10 +86,12 @@ export function TitleMediaGallery({ name, images }: { name: string; images: Gall
         opened={Boolean(selected)}
         data-controller-gallery
         onClose={() => setSelectedUrl(null)}
-        centered
-        size="xl"
-        xOffset="var(--mantine-spacing-xs)"
+        fullScreen
+        padding={0}
+        radius={0}
         classNames={{
+          content: classes.viewer,
+          header: classes.viewerHeader,
           body: classes.viewerBody,
         }}
         title={selected?.label}
@@ -85,6 +108,7 @@ export function TitleMediaGallery({ name, images }: { name: string; images: Gall
         {selected && (
           <>
             <img
+              key={selected.url}
               className={classes.fullImage}
               src={selected.url}
               alt={`${name} — ${selected.label}`}
@@ -93,7 +117,7 @@ export function TitleMediaGallery({ name, images }: { name: string; images: Gall
               <Group
                 justify="center"
                 gap="md"
-                mt="sm"
+                className={classes.viewerControls}
               >
                 <ActionIcon
                   variant="subtle"

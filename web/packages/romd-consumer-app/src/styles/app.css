@@ -412,3 +412,21 @@ body.romd-consumer {
   .romd-spotlight-pagination { bottom: 0; }
   .romd-spotlight-controls { top: auto; bottom: 0; }
 }
+
+/* Keep the boxes legible while a settled selection colours its own shelf. */
+.romd-art-shelf { position: relative; isolation: isolate; }
+.romd-rail-backdrop {
+  position: absolute;
+  pointer-events: none;
+  inset: -1.25rem 0;
+  z-index: -1;
+  opacity: .32;
+  overflow: hidden;
+  mask-image: linear-gradient(transparent, black 28%, black 72%, transparent);
+}
+.romd-rail-backdrop::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, var(--romd-bg), transparent 72%, var(--romd-bg)); }
+.romd-rail-backdrop img { width: 100%; height: 100%; object-fit: cover; }
+@media (prefers-reduced-motion: no-preference) {
+  .romd-rail-backdrop { animation: shelf-enter var(--romd-duration-chrome) var(--romd-ease-standard); }
+}
+@keyframes shelf-enter { from { opacity: 0; } }

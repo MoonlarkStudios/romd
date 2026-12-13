@@ -15,6 +15,7 @@ import {
   type PlayerBindingsMessage,
   type PlayerEventName,
   type PlayerTransportMessage,
+  type ResumePoint,
   SHIPWEB_PLAYER_PATH,
   SHIPWEB_RUNTIME,
   type TimelineMoment,
@@ -89,6 +90,7 @@ import {
   getBrowserPlaybackPreflight,
   getBrowserPlaybackSupport,
 } from '../services/browserPlayback';
+import { rememberSave, requestedResume } from '../services/browserResume';
 import { createBrowserSaveId } from '../services/browserSaveIdentity';
 import {
   getDownloadVerificationUnavailableReason,
@@ -103,6 +105,7 @@ import {
   type PlayerCapability,
 } from '../services/playerBridge';
 import { getShipWebPlaybackSupport } from '../services/shipWebPlayback';
+import type { ConsumerTitleDetail } from '../types/consumerTitle';
 import classes from './BrowserPlayer.module.css';
 
 type PlayerStatus =
@@ -149,6 +152,8 @@ interface PlayerSession {
   file: VerifiedDownload;
   fileName: string;
   saveId: string;
+  resume?: ResumePoint;
+  release: ConsumerTitleDetail['releases'][number];
   profile: ControlProfile;
   recoverOlderSaves: boolean;
 }
@@ -246,6 +251,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const leaveIntentRef = useRef<{
     resume: boolean;
   } | null>(null);
+  const [canCheckpoint, setCanCheckpoint] = useState(false);
+  const [savingExit, setSavingExit] = useState(false);
+  const [saveError, setSaveError] = useState(false);
   const [showLeaveDialog, setShowLeaveDialog] = useState(false);
   const leaveActionsRef = useRef<HTMLDivElement | null>(null);
   const [isLeaving, setIsLeaving] = useState(false);
@@ -412,7 +420,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     stageNotice,
   ]);
   // A controller reached the leave dialog through ROMD's menu, so it can answer it.
-  useMenuGamepad(shellActive && showLeaveDialog && !isLeaving, (input) => {
+  useMenuGamepad(shellActive && showLeaveDialog && !isLeaving && !savingExit, (input) => {
     if (input === 'left' || input === 'up') stepMenuFocus(leaveActionsRef.current, -1);
     if (input === 'right' || input === 'down') stepMenuFocus(leaveActionsRef.current, 1);
     if (input === 'select') selectMenuFocus(leaveActionsRef.current);
@@ -510,6 +518,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       resume,
     };
     if (resume) playerBridgeRef.current?.control('pause');
+    setSaveError(false);
     setShowLeaveDialog(true);
   }, [
     controlsAvailable,
@@ -568,6 +577,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       setTimelineBusy(false);
       setTimelineError(null);
       setSaves(null);
+      setCanCheckpoint(false);
       setShortcutsShown(false);
       setOverlay('none');
       setIsPaused(false);
@@ -669,6 +679,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           return;
         }
 
+        let resume: ResumePoint | undefined;
         let saveId: string;
         let account: string;
         try {
@@ -678,6 +689,8 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
             userId,
             verification.file.sha256,
           );
+          if (!shipWeb && !recoverOlderSaves)
+            resume = requestedResume(navigationState, release.id, saveId);
         } catch (error) {
           revokeVerifiedDownload(verification.file);
           throw error;
@@ -694,6 +707,8 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           file: verification.file,
           fileName: getBrowserPlaybackFileName(verification.file),
           saveId,
+          resume,
+          release,
           profile: controlProfile(account, title.system.key, {
             id: saveId,
             name: getBrowserPlaybackGameName(title, release),
@@ -723,6 +738,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     [
       clearVerifiedFile,
       issueManifest,
+      navigationState,
       playActivity,
       release,
       replaceVerifiedFile,
@@ -783,6 +799,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         displayName: playerSession.displayName,
         verifiedFile: playerSession.file,
         saveId: playerSession.saveId,
+        ...(playerSession.resume && {
+          resume: playerSession.resume,
+        }),
         controls: {
           layout: playbackLayout(controls, shortcuts),
           importLegacy: controls.importLegacy,
@@ -802,6 +821,13 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           return;
         }
         if (event.type === 'saves') {
+          const latest = Math.max(0, ...event.states.map((state) => state.savedAt ?? 0));
+          rememberSave(
+            playerSession.profile.account,
+            playerSession.release,
+            playerSession.file.sha256,
+            latest || null,
+          );
           setSaves({
             states: event.states,
             gameSave: event.gameSave,
@@ -935,19 +961,28 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       },
     );
     playerBridgeRef.current = bridge;
-    void bridge.ready.catch((error: unknown) => {
-      if (!active || playerBridgeRef.current !== bridge) {
-        return;
-      }
-      playerBridgeRef.current = null;
-      setPlayerSession(null);
-      clearVerifiedFile();
-      setPlayerStatus({
-        status: 'failed',
-        message:
-          error instanceof Error ? error.message : 'The browser player failed to initialize.',
+    void bridge.ready
+      .then((hello) => {
+        if (
+          active &&
+          playerBridgeRef.current === bridge &&
+          hello.features?.includes('session-resume')
+        )
+          setCanCheckpoint(true);
+      })
+      .catch((error: unknown) => {
+        if (!active || playerBridgeRef.current !== bridge) {
+          return;
+        }
+        playerBridgeRef.current = null;
+        setPlayerSession(null);
+        clearVerifiedFile();
+        setPlayerStatus({
+          status: 'failed',
+          message:
+            error instanceof Error ? error.message : 'The browser player failed to initialize.',
+        });
       });
-    });
 
     return () => {
       active = false;
@@ -979,7 +1014,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   };
 
   const keepPlaying = () => {
-    if (isLeaving) return;
+    if (isLeaving || savingExit) return;
     const intent = leaveIntentRef.current;
     leaveIntentRef.current = null;
     if (navigationBlocker.state === 'blocked') navigationBlocker.reset();
@@ -989,8 +1024,36 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     if (overlay === 'none' || overlay === 'controls') playerFrameRef.current?.focus();
   };
 
-  const confirmLeave = async () => {
-    if (!leaveIntentRef.current || isLeaving) return;
+  const confirmLeave = async (checkpoint = false) => {
+    if (!leaveIntentRef.current || isLeaving || savingExit) return;
+    if (checkpoint) {
+      const bridge = playerBridgeRef.current;
+      if (!bridge || !playerSession) return;
+      setSavingExit(true);
+      setSaveError(false);
+      const result = await bridge
+        .requestSaves({
+          action: 'save-state',
+          slot: 'resume',
+        })
+        .catch(() => ({
+          ok: false,
+        }));
+      setSavingExit(false);
+      if (playerBridgeRef.current !== bridge) return;
+      if (
+        !result.ok ||
+        !rememberSave(
+          playerSession.profile.account,
+          playerSession.release,
+          playerSession.file.sha256,
+          Date.now(),
+        )
+      ) {
+        setSaveError(true);
+        return;
+      }
+    }
     const proceed = navigationBlocker.state === 'blocked' ? navigationBlocker.proceed : null;
     navigationShutdownRef.current = true;
     if (!(await stopPlayback())) {
@@ -1008,6 +1071,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       });
   };
 
+  const offerCheckpoint = canCheckpoint && !!saves && shellAvailable;
   const isPlaying = playerStatus.status === 'playing';
   const isReady = playerStatus.status === 'awaiting-start';
   const isRecovering = playerStatus.status === 'recovering-saves';
@@ -1192,13 +1256,23 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         }}
         title="Leave this game?"
         centered
-        size="sm"
-        closeOnEscape={!isLeaving}
-        closeOnClickOutside={!isLeaving}
-        withCloseButton={!isLeaving}
+        size={offerCheckpoint ? 'lg' : 'sm'}
+        closeOnEscape={!isLeaving && !savingExit}
+        closeOnClickOutside={!isLeaving && !savingExit}
+        withCloseButton={!isLeaving && !savingExit}
       >
         <Stack gap="lg">
-          <Text>Unsaved progress may be lost when you leave.</Text>
+          <Text>
+            {offerCheckpoint
+              ? 'Save this moment to resume from the game page in this browser. Your quick save and numbered slots stay separate.'
+              : 'Unsaved progress may be lost when you leave.'}
+          </Text>
+          {saveError && (
+            <Text role="alert">
+              Couldn’t confirm a resume point. Your game is still open. Try again or save in the
+              game before leaving.
+            </Text>
+          )}
           <Group
             ref={leaveActionsRef}
             className={classes.leaveActions}
@@ -1208,13 +1282,24 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
               variant="subtle"
               color="gray"
               loading={isLeaving}
+              disabled={savingExit}
               onClick={() => void confirmLeave()}
             >
-              Leave game
+              {offerCheckpoint ? 'Leave without saving' : 'Leave game'}
             </Button>
+            {offerCheckpoint && (
+              <Button
+                loading={savingExit}
+                disabled={isLeaving}
+                onClick={() => void confirmLeave(true)}
+              >
+                Save &amp; quit
+              </Button>
+            )}
             <Button
               data-autofocus
-              disabled={isLeaving}
+              variant={offerCheckpoint ? 'default' : 'filled'}
+              disabled={isLeaving || savingExit}
               onClick={keepPlaying}
             >
               Keep playing
@@ -1272,7 +1357,13 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                 {showLaunchPad && (isReady || isRecovering || playerStatus.status === 'failed') ? (
                   <span className={`romd-eyebrow ${classes.padHint}`}>
                     <FaceButtonGlyph lit="bottom" />
-                    {isRecovering || recoverFocused ? 'Select' : isReady ? 'Start' : 'Retry'}
+                    {isRecovering || recoverFocused
+                      ? 'Select'
+                      : isReady
+                        ? playerSession?.resume
+                          ? 'Resume'
+                          : 'Start'
+                        : 'Retry'}
                   </span>
                 ) : (
                   isReady && <span className={`romd-eyebrow ${classes.ready}`}>Ready</span>

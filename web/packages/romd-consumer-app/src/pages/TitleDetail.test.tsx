@@ -3,7 +3,14 @@ import { Outlet, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TitlePreviewContext } from '../components/navigation/TitleCardContext';
 import { useBrowserPlaybackCapability } from '../hooks/useBrowserPlaybackCapability';
-import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
+import {
+  useCatalogSearch,
+  useCollectionDetail,
+  useCollectionTitles,
+  useIssueReleaseManifest,
+  useTitleDetail,
+} from '../hooks/useConsumerLibrary';
+import { useTitleResume } from '../hooks/useTitleResume';
 import { ConsumerGameUnavailableError } from '../services/libraryErrors';
 import { render } from '../test/utils/render';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
@@ -14,8 +21,15 @@ vi.mock('../components/library/DiscSetDownloads', () => ({
 }));
 
 vi.mock('../hooks/useConsumerLibrary', () => ({
+  useCatalogSearch: vi.fn(() => ({})),
+  useCollectionTitles: vi.fn(() => ({})),
+  useCollectionDetail: vi.fn(() => ({})),
   useIssueReleaseManifest: vi.fn(),
   useTitleDetail: vi.fn(),
+}));
+
+vi.mock('../hooks/useTitleResume', () => ({
+  useTitleResume: vi.fn(() => null),
 }));
 
 vi.mock('../hooks/useBrowserPlaybackCapability', () => ({
@@ -943,6 +957,109 @@ describe('TitleDetail', () => {
         name: /Media/,
       }),
     ).not.toBeInTheDocument();
+  });
+
+  it('promotes the saved version over the default, keeping a normal launch available', () => {
+    const title = createTitle();
+    title.releases.push({
+      ...title.releases[0],
+      id: 'release-2',
+      regions: [
+        'Europe',
+      ],
+    });
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+    } as ReturnType<typeof useTitleDetail>);
+    vi.mocked(useTitleResume).mockReturnValue({
+      saveId: 'a'.repeat(64),
+      releaseId: 'release-2',
+      point: {
+        slot: 'quick',
+        savedAt: 1760000000000,
+      },
+    });
+    try {
+      render(<TitleDetail />);
+      const resume = screen.getByRole('link', {
+        name: 'Resume',
+      });
+      expect(resume).toHaveAttribute('href', '/titles/title-1/releases/release-2/play');
+      expect(resume).toHaveAttribute('data-controller-select', 'Resume');
+      expect(resume).toHaveAccessibleDescription(/This browser/);
+      expect(
+        screen.getByRole('link', {
+          name: 'Start normally',
+        }),
+      ).toHaveAttribute('href', '/titles/title-1/releases/release-2/play');
+    } finally {
+      vi.mocked(useTitleResume).mockReturnValue(null);
+    }
+  });
+
+  it('keeps the originating series in curator order, with its note and without the current title', () => {
+    const title = createTitle();
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+    } as ReturnType<typeof useTitleDetail>);
+    vi.mocked(useCollectionDetail).mockReturnValue({
+      data: {
+        name: 'The series',
+        description: 'Begin with the originals.',
+      },
+    } as ReturnType<typeof useCollectionDetail>);
+    vi.mocked(useCatalogSearch).mockClear();
+    const items = [
+      'Third',
+      'First',
+      'Second',
+    ].map((name, index) => ({
+      ...title,
+      name,
+      id: `title-${index}`,
+      releaseCount: 1,
+    }));
+    vi.mocked(useCollectionTitles).mockReturnValue({
+      data: {
+        pages: [
+          {
+            items,
+          },
+        ],
+      },
+    } as unknown as ReturnType<typeof useCollectionTitles>);
+    try {
+      render(<TitleDetail />, {
+        routerOptions: {
+          initialEntries: [
+            {
+              pathname: '/titles/title-1',
+              state: {
+                titleReturn: {
+                  href: '/collections/series',
+                  label: 'The series',
+                },
+              },
+            },
+          ],
+        },
+      });
+      expect(screen.getByText('Begin with the originals.')).toBeVisible();
+      expect(
+        screen
+          .getAllByRole('link', {
+            name: /Third|First|Second/,
+          })
+          .map((link) => link.getAttribute('aria-label')),
+      ).toEqual([
+        'Third',
+        'Second',
+      ]);
+      expect(useCatalogSearch).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(useCollectionDetail).mockReturnValue({} as ReturnType<typeof useCollectionDetail>);
+      vi.mocked(useCollectionTitles).mockReturnValue({} as ReturnType<typeof useCollectionTitles>);
+    }
   });
 
   it('does not offer play before the browser capability check completes', () => {

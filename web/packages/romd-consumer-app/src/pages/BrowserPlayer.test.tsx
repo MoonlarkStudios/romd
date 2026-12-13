@@ -126,6 +126,9 @@ describe('BrowserPlayer', () => {
     activityHarness.put.mockResolvedValue(undefined);
     bridgeHarness.create.mockReturnValue({
       ready: Promise.resolve({
+        features: [
+          'session-resume',
+        ],
         type: 'hello',
         protocol: 2,
         emulatorJs: {
@@ -1920,6 +1923,30 @@ describe('BrowserPlayer', () => {
       within(savesPane()).getByRole('button', {
         name,
       });
+
+    it('keeps the paused game on a failed checkpoint and waits for the separate slot on retry', async () => {
+      const { emit } = await startShellSession();
+      reportSaves([]);
+      emit('menu-requested');
+      emit('paused');
+      fireEvent.click(menuItem('Quit game'));
+      const checkpoint = await screen.findByRole('button', {
+        name: 'Save & quit',
+      });
+      bridgeHarness.requestSaves.mockResolvedValueOnce({
+        ok: false,
+      });
+      fireEvent.click(checkpoint);
+      expect(await screen.findByRole('alert')).toHaveTextContent('Your game is still open');
+      expect(bridgeHarness.shutdown).not.toHaveBeenCalled();
+      expect(bridgeHarness.requestSaves).toHaveBeenCalledWith({
+        action: 'save-state',
+        slot: 'resume',
+      });
+      savesSucceed();
+      fireEvent.click(checkpoint);
+      await waitFor(() => expect(bridgeHarness.shutdown).toHaveBeenCalledOnce());
+    });
 
     it('offers Saves once the player reports its states, and saves to an empty slot at once', async () => {
       savesSucceed();

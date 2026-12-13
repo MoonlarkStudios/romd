@@ -9,9 +9,48 @@ import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { TitleCardContext } from '../navigation/TitleCardContext';
+import { ArtworkImage } from './ArtworkImage';
 import { PosterCard } from './PosterCard';
 
 type RailTitle = ConsumerTitleCard | ConsumerCollectionTitle | RecentlyPlayedTitle;
+
+/** Wait for browsing to settle before requesting a full-width image. */
+function RailBackdrop({ title }: { title?: RailTitle }) {
+  const [visible, setVisible] = useState<string>();
+  const role = title?.artwork?.some((item) => item.role === 'Backdrop' && item.url)
+    ? 'Backdrop'
+    : title?.artwork?.some((item) => item.role === 'Hero' && item.url)
+      ? 'Hero'
+      : null;
+  const id = role ? title?.id : undefined;
+  useEffect(() => {
+    if (!id) {
+      setVisible(undefined);
+      return;
+    }
+    const timer = setTimeout(() => setVisible(id), 350);
+    return () => clearTimeout(timer);
+  }, [
+    id,
+  ]);
+  if (!role || !id || visible !== id) return null;
+  return (
+    <div
+      className="romd-rail-backdrop"
+      aria-hidden
+    >
+      <ArtworkImage
+        artwork={title?.artwork}
+        artworkRole={role}
+        style={{
+          height: '100%',
+          aspectRatio: 'auto',
+        }}
+        fallback={null}
+      />
+    </div>
+  );
+}
 
 interface TitleRailProps {
   title: string;
@@ -33,6 +72,14 @@ export function TitleRail({
   const railRef = useRef<HTMLUListElement | null>(null);
 
   const railId = useId();
+  const [preview, setPreview] = useState<string>();
+  function previewCover(target: EventTarget | null) {
+    setPreview(
+      target instanceof Element
+        ? target.closest<HTMLElement>('[data-title-card-link]')?.dataset.titleCardLink
+        : undefined,
+    );
+  }
   const [edges, setEdges] = useState({
     left: false,
     right: false,
@@ -104,7 +151,9 @@ export function TitleRail({
     <Stack
       gap="xs"
       data-controller-shelf={title}
+      className="romd-art-shelf"
     >
+      <RailBackdrop title={preview ? titles.find((game) => game.id === preview) : undefined} />
       <Group
         align="baseline"
         gap="sm"
@@ -166,6 +215,12 @@ export function TitleRail({
           data-left={edges.left || undefined}
           data-right={edges.right || undefined}
           ref={railRef}
+          onFocus={(event) => previewCover(event.target)}
+          onBlur={() => setPreview(undefined)}
+          onPointerOver={(event) => {
+            if (event.pointerType === 'mouse') previewCover(event.target);
+          }}
+          onPointerLeave={() => setPreview(undefined)}
           data-navigation-rail={seeAllTo ?? title}
           className="romd-rail romd-plain-list"
         >

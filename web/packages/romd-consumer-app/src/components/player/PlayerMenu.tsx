@@ -108,6 +108,7 @@ function downloadFile(file: Blob, name: string) {
 
 function slotLabel(slot: PlayerSaveSlot): string {
   if (slot === 'quick') return 'Quick save';
+  if (slot === 'resume') return 'Resume point';
   return slot === 'earlier' ? 'Earlier save state' : `Slot ${slot}`;
 }
 
@@ -860,6 +861,11 @@ export function PlayerMenu({
               Pick an empty slot to save in this browser. Choose a snapshot to load or download it.
             </p>
             {[
+              ...(saves.states.some((state) => state.slot === 'resume')
+                ? [
+                    'resume' as const,
+                  ]
+                : []),
               ...SAVE_SLOTS,
               ...(saves.states.some((state) => state.slot === 'earlier')
                 ? [

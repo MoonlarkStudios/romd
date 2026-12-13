@@ -14,7 +14,10 @@ names first. You can also sort by title or rating. Use **Filters & view** to
 narrow the results by system, genre or release availability, or to switch
 between the grid and list. If no games match, an action such as **Search all
 systems** removes one filter and keeps your search. Open a title to see its
-description, artwork and releases.
+description, artwork and releases. Open a screenshot to fill the window and
+step through images with Left and Right on the keyboard or controller. The
+game page also shows other games from the collection you opened, in the
+curator's order. Elsewhere, look for related games by genre or system.
 
 A **title** is the game; a **release** is a particular version, such as a region
 or revision. Use the **Releases** tab when you want a specific version. A
@@ -26,7 +29,7 @@ can differ between releases of the same title.
 Choose **Play Later** on a game's title page or use its bookmark in **Browse**.
 On a desktop Browse grid, hover over a cover or move keyboard focus to it to
 reveal the bookmark. Filled bookmarks mark saved games. When you have saved
-games, **Play Later** appears as the first shelf on **Home**. Choose **See all**
+games, **Play Later** appears on **Home**. Choose **See all**
 for the full list, newest additions first.
 
 Your list is private to your account and follows you when you sign in to the
@@ -38,6 +41,24 @@ list, choose **Undo** to restore the game you just removed.
 
 If a title becomes unavailable in your published library, it disappears from
 the list. It reappears when your library gives you access again.
+
+## Resume a game
+
+In a supported browser game, open the pause menu and choose **Quit game**,
+then **Save & quit**. This replaces a dedicated resume point. The quick slot
+and four numbered slots stay separate. If saving fails, the game stays open.
+Use **Keep playing** to go back or leave without making a new snapshot.
+
+Open the game page again in this browser. **Resume** shows the latest
+compatible snapshot, including a quick or numbered save if it is newer.
+Choose **Resume game** in the player to restore it. **Start normally** boots
+the same version using its usual in-game save. Choose a different version to
+check its saves instead. The pause menu's **Saves** panel also lets you load,
+download and delete the resume point.
+
+The game page learns about existing snapshots after you run that version
+with a resume-capable player. Play history alone cannot restore progress on
+another device. Closing a browser tab does not create a resume point.
 
 ## Download
 
@@ -65,8 +86,8 @@ button. The game
 blurs behind the menu, which has **Resume**, **Controls**, **Audio**,
 **Saves**, **Full screen** and **Quit game**; move through it with the arrow keys and
 Enter, and press Esc to resume. **Controls** opens the key and controller
-mappings. **Quit game** asks before it closes the session, so save your
-progress in the game first.
+mappings. **Quit game** asks before it closes the session. If **Save & quit**
+is unavailable, save in the game first.
 
 **Audio** shows the current volume and opens a pane beside the menu with
 **Volume** and **Mute**. Press Enter or the right arrow to go in, the left and
