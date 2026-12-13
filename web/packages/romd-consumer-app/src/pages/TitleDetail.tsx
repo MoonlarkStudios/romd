@@ -159,6 +159,8 @@ export function TitleDetail() {
       },
       {
         preventScrollReset: true,
+        // Moving across tabs with the pad shouldn't create a history entry per step.
+        replace: document.documentElement.hasAttribute('data-navigation-input'),
         state: location.state,
       },
     );
@@ -185,7 +187,7 @@ export function TitleDetail() {
         transitionEnabled={transitionEnabled}
         actions={
           <HeroActions
-            titleId={title.id}
+            title={title}
             releases={title.releases}
             defaultReleaseId={title.defaultReleaseId ?? null}
             selectedRelease={selectedRelease}
@@ -238,9 +240,7 @@ export function TitleDetail() {
                   <ArtworkImage
                     artwork={title.artwork}
                     alt={`${title.name} box art`}
-                    style={{
-                      aspectRatio: '3 / 4',
-                    }}
+                    fullImagePosition="center"
                     fallback={<ArtworkFallback name={title.name} />}
                   />
                 </div>
@@ -440,6 +440,7 @@ function TitleOverview({
             title && (
               <ArtworkImage
                 artwork={title.artwork}
+                fullImagePosition="center"
                 priority
                 fallback={<ArtworkFallback name={title.name} />}
               />
@@ -478,6 +479,7 @@ function TitleBackButton({ returnTo }: { returnTo: ReturnContext }) {
       leftSection={<IconArrowLeft size={16} />}
       component={Link}
       to={returnTo.href}
+      data-controller-back
       state={{
         restoreTitleReturn: returnTo,
       }}
@@ -593,7 +595,7 @@ function getCapabilityGatedPreflight(
 }
 
 interface HeroActionsProps {
-  titleId: string;
+  title: Pick<ConsumerTitleDetail, 'id' | 'name' | 'system'>;
   releases: ConsumerRelease[];
   defaultReleaseId: string | null;
   selectedRelease: ConsumerRelease | null;
@@ -605,7 +607,7 @@ interface HeroActionsProps {
 }
 
 function HeroActions({
-  titleId,
+  title,
   releases,
   defaultReleaseId,
   selectedRelease,
@@ -638,6 +640,10 @@ function HeroActions({
     color: 'mint',
     className: classes.primaryAction,
     'aria-label': action,
+    'data-controller-default': true,
+    'data-controller-label': title.name,
+    'data-controller-system': title.system.compactLabel,
+    'data-controller-select': action,
     'aria-describedby': hasVersions ? captionId : undefined,
   };
   const label = (
@@ -675,7 +681,7 @@ function HeroActions({
           <Button
             {...primaryProps}
             component={TitleLink}
-            to={`/titles/${titleId}/releases/${selectedRelease.id}/play`}
+            to={`/titles/${title.id}/releases/${selectedRelease.id}/play`}
             leftSection={<IconPlayerPlayFilled size={18} />}
           >
             {label}

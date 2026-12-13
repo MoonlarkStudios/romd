@@ -4,11 +4,14 @@ import type { ConsumerTitleCard } from '@romd/consumer-api-client';
 import { romdLayout } from '@romd/foundation';
 import romdWordmark from '@romd/foundation/brand/romd-wordmark.svg';
 import romdWordmarkDark from '@romd/foundation/brand/romd-wordmark-cream.svg';
-import { IconSearch } from '@tabler/icons-react';
+import { IconArrowRight, IconKeyboard, IconSearch } from '@tabler/icons-react';
 import { type FormEvent, type MouseEvent, Suspense, useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../contexts/AuthContext';
 import { useBrowserPlaybackCapability } from '../../hooks/useBrowserPlaybackCapability';
+import { ControllerKeyboard } from '../navigation/ControllerKeyboard';
+import { PortalNavigation } from '../navigation/PortalNavigation';
+import { QuickMenu } from '../navigation/QuickMenu';
 import { readReturnContext } from '../navigation/titleNavigation';
 import { useReturnScrollRestoration } from '../navigation/useReturnScrollRestoration';
 import { StatusState } from '../status/StatusState';
@@ -24,6 +27,10 @@ const navItems = [
     path: '/library',
   },
   {
+    label: 'Collections',
+    path: '/collections',
+  },
+  {
     label: 'Consoles',
     path: '/systems',
   },
@@ -34,6 +41,7 @@ const mainContentId = 'main-content';
 const titleSectionPaths = {
   home: '/',
   browse: '/library',
+  collections: '/collections',
   systems: '/systems',
 } as const;
 
@@ -41,7 +49,7 @@ function isNavActive(path: string, pathname: string, state: unknown): boolean {
   if (pathname.startsWith('/titles/'))
     return path === titleSectionPaths[readReturnContext(state).section];
   if (path === '/') {
-    return pathname === '/' || pathname === '/play-later' || pathname.startsWith('/collections');
+    return pathname === '/' || pathname === '/play-later';
   }
 
   return pathname === path || pathname.startsWith(`${path}/`);
@@ -56,6 +64,7 @@ export function AppLayout() {
   // between shelves when play history arrives without cancelling its transfer.
   useBrowserPlaybackCapability();
   useReturnScrollRestoration();
+  const [keyboard, setKeyboard] = useState<HTMLInputElement>();
   const [searchOpened, setSearchOpened] = useState(false);
   const [search, setSearch] = useState('');
   const featuredGame = useState<ConsumerTitleCard | null>(null);
@@ -121,12 +130,21 @@ export function AppLayout() {
     >
       <a
         className="romd-body romd-skip-link"
+        data-controller-skip
         href={`#${mainContentId}`}
         onClick={skipToContent}
       >
         Skip to content
       </a>
-      <AppShell.Header>
+      <PortalNavigation
+        sections={navItems}
+        sectionIndex={navItems.findIndex((item) =>
+          isNavActive(item.path, location.pathname, location.state),
+        )}
+        closeDrawer={close}
+        openKeyboard={setKeyboard}
+      />
+      <AppShell.Header data-controller-header>
         <Box
           h="100%"
           px={romdLayout.headerPadding}
@@ -151,6 +169,7 @@ export function AppLayout() {
               wrap="nowrap"
             >
               <Burger
+                data-controller-action="drawer"
                 aria-label={opened ? 'Close navigation' : 'Open navigation'}
                 opened={opened}
                 onClick={toggle}
@@ -164,6 +183,7 @@ export function AppLayout() {
                 component={Link}
                 to="/"
                 className="romd-brand"
+                data-controller-skip
                 aria-label="ROMD home"
                 style={{
                   textDecoration: 'none',
@@ -255,11 +275,13 @@ export function AppLayout() {
                 color="gray"
                 size={romdLayout.headerControlSize}
                 aria-label="Search games"
+                data-controller-action="search"
                 onClick={() => setSearchOpened(true)}
               >
                 <IconSearch size={20} />
               </ActionIcon>
             )}
+            <QuickMenu />
             <AccountMenu
               key={user?.id}
               user={user}
@@ -279,6 +301,7 @@ export function AppLayout() {
           <Box
             component="form"
             onSubmit={handleSearchSubmit}
+            data-controller-search
             w="100%"
             maw={480}
             style={{
@@ -321,6 +344,25 @@ export function AppLayout() {
                   font: 'inherit',
                 }}
               />
+              <ActionIcon
+                type="button"
+                variant="subtle"
+                color="gray"
+                aria-label="Open on-screen keyboard"
+                onClick={(event) => {
+                  const input = event.currentTarget.form?.querySelector('input');
+                  if (input) setKeyboard(input);
+                }}
+              >
+                <IconKeyboard size={19} />
+              </ActionIcon>
+              <ActionIcon
+                type="submit"
+                variant="light"
+                aria-label="Submit search"
+              >
+                <IconArrowRight size={18} />
+              </ActionIcon>
             </Group>
           </Box>
         </search>
@@ -333,11 +375,18 @@ export function AppLayout() {
         </Text>
       </Modal>
 
+      {keyboard && (
+        <ControllerKeyboard
+          input={keyboard}
+          onClose={() => setKeyboard(undefined)}
+        />
+      )}
       <AppShell.Navbar
         aria-label="Main"
         p="md"
         hiddenFrom="sm"
         inert={!opened}
+        data-controller-drawer={opened || undefined}
       >
         <Stack
           component="ul"

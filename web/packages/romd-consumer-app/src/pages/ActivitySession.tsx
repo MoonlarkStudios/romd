@@ -1,22 +1,21 @@
 import { Badge, Button, Group, Paper, Stack, Text, Title } from '@mantine/core';
 import { IconArrowLeft, IconTrash } from '@tabler/icons-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { TitleLink } from '../components/navigation/TitleLink';
 import { StatusState } from '../components/status/StatusState';
 import { useTitleDetail } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useHistoryBack } from '../hooks/useHistoryBack';
-import { useDeletePlaySession, usePlaySession } from '../hooks/usePlayActivity';
+import { usePlaySession } from '../hooks/usePlayActivity';
+import { type HistoryDeletion, HistoryDeletionDialog } from './HistoryDeletionDialog';
 
 export function ActivitySession() {
   const { sessionId } = useParams();
-  const navigate = useNavigate();
   const goBack = useHistoryBack('/activity');
   const sessionQuery = usePlaySession(sessionId);
   const titleQuery = useTitleDetail(sessionQuery.data?.titleId);
   useDocumentTitle(titleQuery.data?.name ?? 'Play session');
-  const deleteSession = useDeletePlaySession();
   const session = sessionQuery.data;
 
   if (sessionQuery.isLoading) {
@@ -32,20 +31,6 @@ export function ActivitySession() {
       />
     );
   }
-
-  const remove = async () => {
-    if (
-      !window.confirm(
-        'Permanently delete this server-side play session? Local client history is unaffected.',
-      )
-    ) {
-      return;
-    }
-    await deleteSession.mutateAsync(session.sessionId);
-    navigate('/activity', {
-      replace: true,
-    });
-  };
 
   return (
     <Stack gap="var(--romd-page-gap)">
@@ -114,17 +99,44 @@ export function ActivitySession() {
           />
         </Stack>
       </Paper>
+      <RemoveSession
+        key={session.sessionId}
+        sessionId={session.sessionId}
+      />
+    </Stack>
+  );
+}
+
+// Changing session details must also discard the previous confirmation.
+function RemoveSession({ sessionId }: { sessionId: string }) {
+  const navigate = useNavigate();
+  const [target, setTarget] = useState<HistoryDeletion | null>(null);
+  return (
+    <>
       <Button
         color="red"
         variant="light"
         leftSection={<IconTrash size={16} />}
-        loading={deleteSession.isPending}
-        onClick={() => void remove()}
+        onClick={() =>
+          setTarget({
+            kind: 'session',
+            sessionId,
+          })
+        }
         w="fit-content"
       >
         Delete session
       </Button>
-    </Stack>
+      <HistoryDeletionDialog
+        target={target}
+        onClose={() => setTarget(null)}
+        onDeleted={() =>
+          void navigate('/activity', {
+            replace: true,
+          })
+        }
+      />
+    </>
   );
 }
 

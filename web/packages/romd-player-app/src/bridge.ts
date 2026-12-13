@@ -19,6 +19,7 @@ import { createSessionBindings } from './bindings';
 import type { PlayerRuntimeConfig } from './config';
 import { createSessionControls } from './controls';
 import { repairGamepads } from './gamepads';
+import { watchControllerStart } from './launchPad';
 import { prepareBrowserSaves } from './saveRecovery';
 import {
   browserSaveName,
@@ -94,6 +95,7 @@ const defaultDependencies = (): PlayerBridgeDependencies => ({
 });
 
 export class PlayerBridge {
+  private stopControllerStart: (() => void) | undefined;
   private disposeGamepads: (() => void) | null = null;
   private controlsEnabled = false;
   private controls: ReturnType<typeof createSessionControls> = null;
@@ -556,6 +558,7 @@ export class PlayerBridge {
     if (!button) return;
     button.setAttribute('role', 'button');
     button.tabIndex = 0;
+    this.stopControllerStart = watchControllerStart(button, this.dependencies.window);
     button.addEventListener('keydown', (event) => {
       if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
         event.preventDefault();
@@ -568,6 +571,8 @@ export class PlayerBridge {
     if (!this.ready || this.coreTimer !== undefined || this.failed || this.exited) {
       return;
     }
+    this.stopControllerStart?.();
+    this.stopControllerStart = undefined;
     this.coreTimer = this.dependencies.setTimeout(() => {
       this.failLoading(
         'core-loading-timeout',
@@ -584,6 +589,8 @@ export class PlayerBridge {
       this.dependencies.clearTimeout(this.coreTimer);
       this.coreTimer = undefined;
     }
+    this.stopControllerStart?.();
+    this.stopControllerStart = undefined;
     this.setStatus('');
     this.dependencies.document.body.dataset.playing = 'true';
     this.postEvent('game-started');
@@ -893,6 +900,8 @@ export class PlayerBridge {
   };
 
   private disposeShell(): void {
+    this.stopControllerStart?.();
+    this.stopControllerStart = undefined;
     this.bindings?.dispose();
     this.bindings = null;
     this.transport?.dispose();

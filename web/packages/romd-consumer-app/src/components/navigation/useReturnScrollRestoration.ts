@@ -8,13 +8,15 @@ export function useReturnScrollRestoration() {
   const location = useLocation();
   const navigationType = useNavigationType();
   const previousLocation = useRef<Location | null>(null);
-  const consolePositions = useRef(new Map<string, number>());
+  const pagePositions = useRef(new Map<string, number>());
   const consoleListKey = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const previous = previousLocation.current;
     const changedPage = previous?.pathname !== location.pathname;
     previousLocation.current = location;
     const isConsoleList = location.pathname === '/systems';
+    const isCollectionPage =
+      location.pathname === '/collections' || location.pathname.startsWith('/collections/');
     const isConsolePage = isConsoleList || location.pathname.startsWith('/systems/');
     const explicitConsoleReturn = isConsoleList && location.state?.restoreConsoleList === true;
     const previousConsoleCard = isConsoleList
@@ -27,15 +29,15 @@ export function useReturnScrollRestoration() {
           previous?.pathname === `/systems/${encodeURIComponent(previousConsoleCard.systemKey)}`
         ? previousConsoleCard
         : undefined;
-    const positions = consolePositions.current;
+    const positions = pagePositions.current;
     const savedKey =
       consoleCard?.entryKey ??
       (explicitConsoleReturn
         ? consoleListKey.current
-        : isConsolePage && navigationType === 'POP'
+        : (isConsolePage || isCollectionPage) && navigationType === 'POP'
           ? location.key
           : undefined);
-    const consolePosition = savedKey === undefined ? undefined : positions.get(savedKey);
+    const pagePosition = savedKey === undefined ? undefined : positions.get(savedKey);
     const explicitReturn = location.state?.restoreTitleReturn;
     const previousTitle =
       navigationType === 'POP' && previous?.pathname.startsWith('/titles/')
@@ -53,13 +55,20 @@ export function useReturnScrollRestoration() {
     const titleCard = returningToOrigin ? context?.titleCard : undefined;
     const scroll: ReturnContext['scroll'] =
       (returningToOrigin ? context?.scroll : undefined) ??
-      (consolePosition !== undefined
+      (pagePosition !== undefined
         ? {
-            y: consolePosition,
+            y: pagePosition,
             rails: {},
           }
         : undefined);
-    if (!scroll && changedPage && (isConsolePage || location.pathname.startsWith('/titles/'))) {
+    if (
+      !scroll &&
+      changedPage &&
+      (isConsolePage ||
+        isCollectionPage ||
+        previous?.pathname.startsWith('/collections') ||
+        location.pathname.startsWith('/titles/'))
+    ) {
       window.scrollTo(0, 0);
     }
     // A new page starts reading from its content; a return puts focus back on the card that left.
@@ -68,19 +77,19 @@ export function useReturnScrollRestoration() {
         preventScroll: true,
       });
     }
-    const rememberConsolePosition = () => {
+    const rememberPagePosition = () => {
       positions.set(location.key, window.scrollY);
     };
     const stopRemembering = () => {
-      window.removeEventListener('scroll', rememberConsolePosition);
-      window.removeEventListener('click', rememberConsolePosition, true);
+      window.removeEventListener('scroll', rememberPagePosition);
+      window.removeEventListener('click', rememberPagePosition, true);
     };
     if (isConsoleList) {
       consoleListKey.current = location.key;
     }
-    if (isConsolePage) {
+    if (isConsolePage || isCollectionPage) {
       positions.delete(location.key);
-      rememberConsolePosition();
+      rememberPagePosition();
       // Keep recent browser entries in this session, including the latest console list.
       if (positions.size > 32) {
         const oldest = [
@@ -88,11 +97,11 @@ export function useReturnScrollRestoration() {
         ].find((key) => key !== consoleListKey.current);
         if (oldest !== undefined) positions.delete(oldest);
       }
-      window.addEventListener('scroll', rememberConsolePosition, {
+      window.addEventListener('scroll', rememberPagePosition, {
         passive: true,
       });
       // Read the departing position before a link can replace the page or the scroll event arrives.
-      window.addEventListener('click', rememberConsolePosition, true);
+      window.addEventListener('click', rememberPagePosition, true);
     }
     const savedScroll =
       scroll &&
@@ -157,7 +166,7 @@ export function useReturnScrollRestoration() {
       if ((scrollRestored && focusRestored) || Date.now() >= deadline) return;
       timer = setTimeout(restore, 50);
     };
-    if (navigationType === 'POP' && (consolePosition !== undefined || consoleCard)) {
+    if (navigationType === 'POP' && (pagePosition !== undefined || consoleCard)) {
       // Let the browser finish its history traversal before restoring the SPA position.
       timer = setTimeout(restore, 0);
     } else {
@@ -170,6 +179,7 @@ export function useReturnScrollRestoration() {
       passive: true,
     });
     window.addEventListener('keydown', stop);
+    window.addEventListener('romd-controller-input', stop);
     window.addEventListener('pointerdown', stop);
     return () => {
       stop();
@@ -177,6 +187,7 @@ export function useReturnScrollRestoration() {
       window.removeEventListener('wheel', stop);
       window.removeEventListener('touchstart', stop);
       window.removeEventListener('keydown', stop);
+      window.removeEventListener('romd-controller-input', stop);
       window.removeEventListener('pointerdown', stop);
     };
   }, [

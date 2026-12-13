@@ -1,3 +1,4 @@
+import { watchLaunchPad } from './launchPad';
 import { copyOlderSaves, inspectOlderSaves } from './saveStorage';
 
 /** Before core startup, offer explicit recovery of the old, unowned shared data. */
@@ -61,7 +62,18 @@ export async function prepareBrowserSaves(
     proceed.textContent = recovery.hasCurrentSaves
       ? 'Continue with my saves'
       : 'Start with separate saves';
+    const stopPad = watchLaunchPad(panel, window, (action) => {
+      if (action === 'start' || proceed.disabled) return;
+      const controls = Array.from(panel.querySelectorAll<HTMLElement>('a[href], button:enabled'));
+      const focused = document.activeElement;
+      const current = focused instanceof HTMLElement ? controls.indexOf(focused) : -1;
+      if (current < 0) return proceed.focus();
+      if (action === 'select') return controls[current].click();
+      const step = action === 'up' ? -1 : 1;
+      controls[(current + step + controls.length) % controls.length]?.focus();
+    });
     const finish = () => {
+      stopPad?.();
       panel.remove();
       for (const url of urls) URL.revokeObjectURL(url);
       signal.removeEventListener('abort', finish);

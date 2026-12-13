@@ -351,6 +351,108 @@ describe('PlayerBridge', () => {
     bridge.dispose();
   });
 
+  it.each([
+    0,
+    9,
+  ])('starts once on a fresh, focused press of standard gamepad button %s', (index) => {
+    const { bridge, port } = initializedBridge();
+    port.receive(validLoad());
+    const button = document.createElement('div');
+    button.className = 'ejs_start_button';
+    document.querySelector('#game')?.appendChild(button);
+    const clicked = vi.fn();
+    button.addEventListener('click', clicked);
+    window.EJS_emulator = new StubEmulator();
+    let pressed = true;
+    let mapping = 'standard';
+    const sample = vi.fn(() => [
+      {
+        index: 2,
+        mapping,
+        buttons: Array.from(
+          {
+            length: 17,
+          },
+          (_, i) => ({
+            pressed: pressed && i === index,
+          }),
+        ),
+      },
+    ]);
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    Object.defineProperty(navigator, 'getGamepads', {
+      configurable: true,
+      value: sample,
+    });
+    try {
+      window.EJS_ready?.();
+      vi.advanceTimersByTime(32);
+      expect(clicked).not.toHaveBeenCalled();
+      pressed = false;
+      vi.advanceTimersByTime(32);
+      mapping = '';
+      pressed = true;
+      vi.advanceTimersByTime(32);
+      mapping = 'standard';
+      window.dispatchEvent(new Event('gamepadconnected'));
+      vi.advanceTimersByTime(32);
+      expect(clicked).not.toHaveBeenCalled();
+      pressed = false;
+      vi.advanceTimersByTime(32);
+      focused.mockReturnValue(false);
+      pressed = true;
+      vi.advanceTimersByTime(32);
+      focused.mockReturnValue(true);
+      window.dispatchEvent(new Event('focus'));
+      vi.advanceTimersByTime(32);
+      expect(clicked).not.toHaveBeenCalled();
+      pressed = false;
+      vi.advanceTimersByTime(32);
+      pressed = true;
+      vi.advanceTimersByTime(32);
+      expect(clicked).toHaveBeenCalledOnce();
+      sample.mockClear();
+      vi.advanceTimersByTime(100);
+      expect(sample).not.toHaveBeenCalled();
+    } finally {
+      focused.mockRestore();
+      Reflect.deleteProperty(navigator, 'getGamepads');
+      bridge.dispose();
+    }
+  });
+
+  it('stops listening for controller launch when the player shuts down before start', () => {
+    const { bridge, port } = initializedBridge();
+    port.receive(validLoad());
+    const button = document.createElement('div');
+    button.className = 'ejs_start_button';
+    document.querySelector('#game')?.appendChild(button);
+    window.EJS_emulator = new StubEmulator();
+    const sample = vi.fn(() => []);
+    Object.defineProperty(navigator, 'getGamepads', {
+      configurable: true,
+      value: sample,
+    });
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    try {
+      window.EJS_ready?.();
+      vi.advanceTimersByTime(32);
+      expect(sample).toHaveBeenCalledOnce();
+      port.receive({
+        type: 'shutdown',
+      });
+      sample.mockClear();
+      window.dispatchEvent(new Event('gamepadconnected'));
+      window.dispatchEvent(new Event('focus'));
+      vi.advanceTimersByTime(32);
+      expect(sample).not.toHaveBeenCalled();
+    } finally {
+      focused.mockRestore();
+      Reflect.deleteProperty(navigator, 'getGamepads');
+      bridge.dispose();
+    }
+  });
+
   it('repairs gamepads at ready without controls opt-in and stops polling on shutdown', () => {
     const { bridge, port } = initializedBridge();
     port.receive(validLoad());

@@ -1,158 +1,253 @@
-import { Button, Group, SimpleGrid, Skeleton, Stack, Text, Title } from '@mantine/core';
+import { Button, Group, Stack, Title } from '@mantine/core';
+import type { ConsumerCollectionTitle } from '@romd/consumer-api-client';
 import { TextSkeleton } from '@romd/consumer-ui';
-import { IconArrowLeft, IconRefresh } from '@tabler/icons-react';
-import { Link, useParams } from 'react-router';
-import { PosterCard } from '../components/library/PosterCard';
+import { IconArrowRight, IconChevronRight, IconStack2 } from '@tabler/icons-react';
+import { Link, useLocation, useParams } from 'react-router';
+import { ArtworkFallback } from '../components/library/ArtworkFallback';
+import { ArtworkImage } from '../components/library/ArtworkImage';
+import { gameCount } from '../components/library/CollectionCards';
+import { PlayLaterButton } from '../components/library/PlayLaterButton';
 import { PosterGridSkeleton } from '../components/library/PosterGridSkeleton';
-import { DestinationNavigationName } from '../components/navigation/titleNavigation';
+import { TitleCardContext } from '../components/navigation/TitleCardContext';
+import { TitleLink } from '../components/navigation/TitleLink';
+import {
+  collectionsSearch,
+  DestinationNavigationName,
+} from '../components/navigation/titleNavigation';
 import { StatusState } from '../components/status/StatusState';
 import { useCollectionDetail, useCollectionTitles } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { usePlayLaterMembership } from '../hooks/usePlayLater';
+import classes from './CollectionDetail.module.css';
 
-export function CollectionDetail() {
-  const { collectionId } = useParams();
-  const collectionQuery = useCollectionDetail(collectionId);
-  useDocumentTitle(collectionQuery.data?.name);
-  const titlesQuery = useCollectionTitles(collectionId, {
-    limit: 24,
-  });
-
-  const titles = titlesQuery.data?.pages.flatMap((page) => page.items) ?? [];
-  if (collectionQuery.isError || (!collectionQuery.isLoading && !collectionQuery.data)) {
-    return (
-      <Stack gap="var(--romd-page-gap)">
-        <HomeBackButton />
-        <StatusState
-          kind="error"
-          message="This collection could not be loaded."
-          onRetry={() => void collectionQuery.refetch()}
-          retrying={collectionQuery.isRefetching}
-        />
-      </Stack>
-    );
-  }
-
+function Poster({ game }: { game: ConsumerCollectionTitle }) {
   return (
-    <DestinationNavigationName value={collectionQuery.data?.name ?? null}>
-      <Stack gap="var(--romd-page-gap)">
-        <HomeBackButton />
-
-        {collectionQuery.data ? (
-          <Stack gap={4}>
-            <Text className="romd-eyebrow">Shelf</Text>
-            <Title
-              order={1}
-              className="romd-page-heading"
-            >
-              {collectionQuery.data.name}
-            </Title>
-            <Text
-              size="sm"
-              c="dimmed"
-            >
-              {collectionQuery.data.description ??
-                collectionQuery.data.system?.name ??
-                'Collection'}
-            </Text>
-          </Stack>
-        ) : (
-          <Stack
-            gap={4}
-            className="romd-loading-placeholder"
-          >
-            <TextSkeleton
-              typeRole="romd-eyebrow"
-              width="3rem"
-            />
-            <TextSkeleton
-              typeRole="romd-page-heading"
-              width="16rem"
-            />
-            <Text
-              component="div"
-              size="sm"
-              className="romd-text-skeleton"
-              aria-hidden
-            >
-              <Skeleton
-                width="12rem"
-                height="0.75em"
-                radius="sm"
-              />
-            </Text>
-          </Stack>
-        )}
-
-        {collectionQuery.isLoading || (titles.length === 0 && titlesQuery.isLoading) ? (
-          <StatusState
-            kind="loading"
-            label={collectionQuery.isLoading ? 'Loading shelf' : 'Loading games'}
-            skeleton={<PosterGridSkeleton />}
-          />
-        ) : titlesQuery.isError ? (
-          <StatusState
-            kind="error"
-            message="Collection titles could not be loaded."
-            onRetry={() => void titlesQuery.refetch()}
-            retrying={titlesQuery.isRefetching}
-          />
-        ) : titles.length === 0 ? (
-          <StatusState
-            kind="empty"
-            title="This shelf is empty"
-            message="No titles are listed in this collection."
-          />
-        ) : (
-          <SimpleGrid
-            component="ul"
-            className="romd-plain-list"
-            cols={{
-              base: 2,
-              xs: 3,
-              md: 4,
-              xl: 6,
-            }}
-            spacing="lg"
-          >
-            {titles.map((title) => (
-              <PosterCard
-                key={title.id}
-                title={title}
-                caption="below"
-              />
-            ))}
-          </SimpleGrid>
-        )}
-
-        {titlesQuery.hasNextPage && (
-          <Group justify="center">
-            <Button
-              leftSection={<IconRefresh size={16} />}
-              onClick={() => titlesQuery.fetchNextPage()}
-              loading={titlesQuery.isFetchingNextPage}
-              variant="light"
-            >
-              Load more
-            </Button>
-          </Group>
-        )}
-      </Stack>
-    </DestinationNavigationName>
+    <ArtworkImage
+      artwork={game.artwork}
+      fallback={
+        <ArtworkFallback
+          name={game.name}
+          fontSize={24}
+        />
+      }
+      style={{
+        height: '100%',
+        width: '100%',
+      }}
+    />
   );
 }
 
-function HomeBackButton() {
+function Breadcrumbs() {
+  const search = collectionsSearch(useLocation().state);
   return (
-    <Group>
-      <Button
-        variant="subtle"
-        color="gray"
-        leftSection={<IconArrowLeft size={16} />}
-        component={Link}
-        to="/"
+    <nav
+      aria-label="Breadcrumb"
+      className={classes.crumbs}
+    >
+      <Link to="/">Home</Link>
+      <IconChevronRight
+        size={14}
+        aria-hidden
+      />
+      <Link
+        to={{
+          pathname: '/collections',
+          search,
+        }}
       >
-        Home
-      </Button>
-    </Group>
+        Collections
+      </Link>
+    </nav>
+  );
+}
+
+export function CollectionDetail() {
+  const { collectionId } = useParams();
+  const detail = useCollectionDetail(collectionId);
+  const collection = detail.data;
+  useDocumentTitle(collection?.name);
+  const query = useCollectionTitles(collectionId, {
+    limit: 24,
+  });
+  const membership = usePlayLaterMembership(query.data?.pages);
+  const games = query.data?.pages.flatMap((page) => page.items) ?? [];
+  const first = games[0];
+  if (detail.isError || (!detail.isLoading && !collection))
+    return (
+      <Stack gap="xl">
+        <Breadcrumbs />
+        <StatusState
+          kind="error"
+          message="This collection could not be loaded."
+          onRetry={() => void detail.refetch()}
+          retrying={detail.isRefetching}
+        />
+      </Stack>
+    );
+  return (
+    <DestinationNavigationName value={collection?.name ?? null}>
+      <Stack gap="xl">
+        <Breadcrumbs />
+        <div className={classes.layout}>
+          {collection ? (
+            <section
+              className={classes.intro}
+              aria-labelledby="collection-name"
+            >
+              {first && (
+                <div
+                  className={classes.deck}
+                  aria-hidden
+                >
+                  {games.slice(0, 3).map((game) => (
+                    <div key={game.id}>
+                      <Poster game={game} />
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className={classes.copy}>
+                <div className={`romd-eyebrow ${classes.count}`}>
+                  <IconStack2
+                    size={18}
+                    aria-hidden
+                  />
+                  {gameCount(collection.itemCount ?? games.length)}
+                  {collection.system && ` · ${collection.system.compactLabel}`}
+                </div>
+                <Title
+                  id="collection-name"
+                  order={1}
+                  className="romd-page-heading"
+                >
+                  {collection.name}
+                </Title>
+                {collection.description && <p className="romd-body">{collection.description}</p>}
+                {first && (
+                  <TitleCardContext value={first}>
+                    <Button
+                      component={TitleLink}
+                      to={`/titles/${first.id}`}
+                      cardLinkRole="details"
+                      variant="default"
+                      className="romd-spotlight-details"
+                      rightSection={<IconArrowRight size={17} />}
+                      size="md"
+                    >
+                      View first game
+                    </Button>
+                  </TitleCardContext>
+                )}
+              </div>
+            </section>
+          ) : (
+            <Stack className="romd-loading-placeholder">
+              <TextSkeleton
+                typeRole="romd-page-heading"
+                width="60%"
+              />
+              <TextSkeleton
+                typeRole="romd-body"
+                width="85%"
+              />
+            </Stack>
+          )}
+          <div className={classes.games}>
+            {detail.isLoading || (!games.length && query.isLoading) ? (
+              <StatusState
+                kind="loading"
+                label={detail.isLoading ? 'Loading shelf' : 'Loading games'}
+                skeleton={<PosterGridSkeleton />}
+              />
+            ) : query.isError && !query.isFetchNextPageError ? (
+              <StatusState
+                kind="error"
+                message="Collection titles could not be loaded."
+                onRetry={() => void query.refetch()}
+                retrying={query.isRefetching}
+              />
+            ) : !games.length ? (
+              <StatusState
+                kind="empty"
+                title="This shelf is empty"
+                message="No titles are listed in this collection."
+              />
+            ) : (
+              <>
+                <Title
+                  className="romd-section-heading"
+                  order={2}
+                >
+                  Play order
+                </Title>
+                <ol className={`romd-plain-list ${classes.list}`}>
+                  {games.map((game, index) => (
+                    <li
+                      key={game.id}
+                      className={classes.row}
+                    >
+                      <TitleCardContext value={game}>
+                        <TitleLink
+                          className={classes.game}
+                          data-controller-default
+                          data-controller-label={game.name}
+                          data-controller-system={game.system.compactLabel}
+                          data-controller-position={`${index + 1} / ${games.length}`}
+                          data-controller-select="View game"
+                          to={`/titles/${game.id}`}
+                        >
+                          <span
+                            className={`romd-eyebrow ${classes.number}`}
+                            aria-hidden
+                          >
+                            {String(index + 1).padStart(2, '0')}
+                          </span>
+                          <div className={classes.poster}>
+                            <Poster game={game} />
+                          </div>
+                          <div className={classes.text}>
+                            <span className="romd-metadata">
+                              {game.system.compactLabel}
+                              {game.releaseDate && ` · ${game.releaseDate.slice(0, 4)}`}
+                            </span>
+                            <span className="romd-card-title">{game.name}</span>
+                          </div>
+                        </TitleLink>
+                      </TitleCardContext>
+                      <PlayLaterButton
+                        compact
+                        title={game}
+                        membership={membership.get(game.id)}
+                      />
+                    </li>
+                  ))}
+                </ol>
+                {query.isFetchNextPageError ? (
+                  <StatusState
+                    kind="error"
+                    message="More games could not be loaded."
+                    onRetry={() => void query.fetchNextPage()}
+                    retrying={query.isFetchingNextPage}
+                  />
+                ) : (
+                  query.hasNextPage && (
+                    <Group justify="center">
+                      <Button
+                        variant="light"
+                        loading={query.isFetchingNextPage}
+                        onClick={() => void query.fetchNextPage()}
+                      >
+                        Load more
+                      </Button>
+                    </Group>
+                  )
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </Stack>
+    </DestinationNavigationName>
   );
 }

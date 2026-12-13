@@ -1,8 +1,9 @@
 import { MantineProvider } from '@mantine/core';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { Activity } from './Activity';
+import { ActivitySession } from './ActivitySession';
 
 const harness = vi.hoisted(() => ({
   remove: vi.fn(),
@@ -18,6 +19,9 @@ const harness = vi.hoisted(() => ({
   }>,
 }));
 vi.mock('../hooks/usePlayActivity', () => ({
+  usePlaySession: () => ({
+    data: harness.sessions[0],
+  }),
   usePlaySessions: () => ({
     data: {
       pages: [
@@ -141,6 +145,60 @@ it('keeps a failed deletion open for retry and never clears all history', async 
   );
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(harness.remove).toHaveBeenCalledWith('session-1');
+  expect(harness.clear).not.toHaveBeenCalled();
+});
+it('keeps session removal cancellable and navigates only after an explicit successful retry', async () => {
+  harness.remove.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined);
+  render(
+    <MantineProvider env="test">
+      <MemoryRouter
+        initialEntries={[
+          '/activity/session-1',
+        ]}
+      >
+        <Routes>
+          <Route
+            path="/activity/:sessionId"
+            element={<ActivitySession />}
+          />
+          <Route
+            path="/activity"
+            element={<div>History list</div>}
+          />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const open = screen.getByRole('button', {
+    name: 'Delete session',
+  });
+  open.focus();
+  fireEvent.click(open);
+  const cancel = await screen.findByRole('button', {
+    name: 'Cancel',
+  });
+  await waitFor(() => expect(cancel).toHaveFocus());
+  fireEvent.keyDown(cancel, {
+    key: 'Escape',
+  });
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  await waitFor(() => expect(open).toHaveFocus());
+  expect(harness.remove).not.toHaveBeenCalled();
+  fireEvent.click(open);
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Remove session',
+    }),
+  );
+  expect(await screen.findByText(/Your history could not be updated/)).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Remove session',
+    }),
+  );
+  expect(await screen.findByText('History list')).toBeVisible();
+  expect(harness.remove).toHaveBeenCalledTimes(2);
+  expect(harness.remove).toHaveBeenLastCalledWith('session-1');
   expect(harness.clear).not.toHaveBeenCalled();
 });
 it('offers the library when there is no history', () => {

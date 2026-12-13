@@ -1,4 +1,5 @@
 import type { PlayerLoadMessage } from '@romd/player-protocol';
+import { watchControllerStart } from './launchPad';
 
 const startupTimeoutMs = 180_000;
 
@@ -47,6 +48,7 @@ export function startShipWeb(
   startButton.className = 'shipweb-start';
   startButton.textContent = 'Start game';
   host.replaceChildren(startButton);
+  const stopLaunchPad = watchControllerStart(startButton, window);
   showStatus('');
 
   let stopped = false;
@@ -110,6 +112,7 @@ export function startShipWeb(
   startButton.addEventListener(
     'click',
     () => {
+      stopLaunchPad?.();
       host.replaceChildren(canvas);
       canvas.focus();
       showStatus('Preparing Ship of Harkinian…');
@@ -158,6 +161,7 @@ export function startShipWeb(
     shutdown() {
       if (stopped) return;
       stopped = true;
+      stopLaunchPad?.();
       window.clearTimeout(timer);
       if (!started) {
         events.exit();
@@ -181,6 +185,7 @@ export function startShipWeb(
     },
     dispose() {
       stopped = true;
+      stopLaunchPad?.();
       window.clearTimeout(timer);
       script.remove();
       releaseLock?.();

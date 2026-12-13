@@ -25,6 +25,11 @@ const BrowserPlayer = lazy(() =>
     default: module.BrowserPlayer,
   })),
 );
+const Collections = lazy(() =>
+  import('./pages/Collections').then((module) => ({
+    default: module.Collections,
+  })),
+);
 const CollectionDetail = lazy(() =>
   import('./pages/CollectionDetail').then((module) => ({
     default: module.CollectionDetail,
@@ -169,6 +174,10 @@ export const routes: RouteObject[] = [
             label="Loading page"
           />
         ),
+      },
+      {
+        path: 'collections',
+        element: <Collections />,
       },
       {
         path: 'collections/:collectionId',

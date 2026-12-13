@@ -216,6 +216,7 @@ export function Library() {
           tabIndex: 0,
         }}
         searchable
+        openOnFocus={false}
         value={systemKey}
         onChange={(value) => updateFilter('systemKey', value)}
         data={platforms.map((platform) => ({
@@ -234,6 +235,7 @@ export function Library() {
           tabIndex: 0,
         }}
         searchable
+        openOnFocus={false}
         value={genre}
         onChange={(value) => updateFilter('genre', value)}
         data={genres.map((facet) => ({

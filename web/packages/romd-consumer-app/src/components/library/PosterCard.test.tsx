@@ -84,6 +84,9 @@ describe('PosterCard', () => {
     );
     const cover = card.getByRole('presentation');
     const monogram = card.getByText('CT');
+    expect(cover.closest('li')?.style.getPropertyValue('--romd-poster-aspect')).toBe(
+      caption === 'reveal' ? '1.5' : '',
+    );
     expect(cover).toHaveStyle({
       objectFit: 'contain',
       objectPosition: 'center bottom',

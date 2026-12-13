@@ -48,14 +48,18 @@ export function PlayLaterButton({ title, membership, compact, onRemoved }: PlayL
       return;
     }
     const button = event.currentTarget;
-    const keyboard = event.detail === 0;
+    // The controller's secondary action clicks the bookmark while the cover
+    // keeps focus. Don't take focus back if the user moved on during the request.
+    const origin = document.activeElement;
+    const keyboard =
+      event.detail === 0 && (origin === button || button.closest('li')?.contains(origin) === true);
     change(
       !saved,
       saved && onRemoved
         ? (isCurrent) =>
             onRemoved({
               isCurrent,
-              focusUndo: keyboard && document.activeElement === button,
+              focusUndo: keyboard && document.activeElement === origin,
             })
         : undefined,
     );
@@ -93,6 +97,8 @@ export function PlayLaterButton({ title, membership, compact, onRemoved }: PlayL
     >
       <ActionIcon
         className="romd-play-later-icon"
+        data-controller-action="play-later"
+        data-controller-label={retry ? 'Retry' : saved ? 'Unsave' : 'Play Later'}
         variant="transparent"
         radius="xl"
         size={44}
