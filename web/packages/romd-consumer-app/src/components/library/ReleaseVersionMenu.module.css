@@ -1,15 +1,21 @@
 .trigger {
-  flex: 0 0 44px;
-  height: auto;
-  min-height: 44px;
-  padding-inline: 0;
+  min-width: 44px;
+  max-width: min(13rem, 42%);
+  padding-inline: var(--mantine-spacing-md);
 }
-.trigger::after {
-  content: '';
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: 0;
-  border-inline-start: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+.caption {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  line-height: 1.25;
+}
+@container romd-detail (max-width: 25em) {
+  .trigger { padding-inline: var(--mantine-spacing-xs); font-size: var(--mantine-font-size-sm); }
+  .trigger :global(.mantine-Button-section) { margin-inline-start: 4px; }
 }
 .dropdown { max-width: calc(100vw - 24px); }
 .dropdown button { overflow-wrap: anywhere; }

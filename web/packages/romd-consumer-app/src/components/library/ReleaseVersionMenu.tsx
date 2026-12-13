@@ -1,14 +1,14 @@
 import { Badge, Box, Button, Group, Menu, Stack, Text } from '@mantine/core';
 import type { ConsumerRelease } from '@romd/consumer-api-client';
 import { IconCheck, IconChevronDown } from '@tabler/icons-react';
-import { formatList, releaseVersionName } from '../../utils/library';
+import { formatList, releaseVersionCaption, releaseVersionName } from '../../utils/library';
 import classes from './ReleaseVersionMenu.module.css';
 
 interface ReleaseVersionMenuProps {
   releases: ConsumerRelease[];
   selectedRelease: ConsumerRelease;
   defaultReleaseId: string | null;
-  captionId?: string;
+  captionId: string;
   onSelectRelease: (id: string) => void;
 }
 
@@ -19,6 +19,7 @@ export function ReleaseVersionMenu({
   captionId,
   onSelectRelease,
 }: ReleaseVersionMenuProps) {
+  const caption = releaseVersionCaption(selectedRelease, releases);
   return (
     <Menu
       position="bottom-end"
@@ -27,16 +28,26 @@ export function ReleaseVersionMenu({
       <Menu.Target>
         <Button
           size="md"
-          color="mint"
+          variant="default"
           aria-label="Choose version"
-          title="Choose version"
+          title={caption}
           aria-describedby={captionId}
+          data-controller-label={caption}
+          data-controller-select="Choose version"
           className={classes.trigger}
+          rightSection={
+            <IconChevronDown
+              size={18}
+              aria-hidden
+            />
+          }
         >
-          <IconChevronDown
-            size={18}
-            aria-hidden
-          />
+          <span
+            id={captionId}
+            className={classes.caption}
+          >
+            {caption}
+          </span>
         </Button>
       </Menu.Target>
       <Menu.Dropdown className={classes.dropdown}>

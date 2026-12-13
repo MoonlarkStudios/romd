@@ -72,7 +72,7 @@ import type { PlayerCapabilityResult } from '../services/playerBridge';
 import { canPlayWithShipWeb } from '../services/shipWebPlayback';
 import { artworkDeliveryUrl, selectArtwork, titleLogoWidth } from '../utils/artwork';
 import { formatBytes } from '../utils/format';
-import { releaseVersionCaption, releaseVersionName } from '../utils/library';
+import { releaseVersionName } from '../utils/library';
 import { buildTitleGallery } from '../utils/titleGallery';
 import classes from './TitleDetail.module.css';
 
@@ -559,7 +559,7 @@ function HeroActionsSkeleton() {
       aria-hidden
     >
       <Skeleton
-        height={44}
+        height={60}
         radius="sm"
       />
       <Group gap="xs">
@@ -681,6 +681,17 @@ const saveTime = new Intl.DateTimeFormat(undefined, {
   minute: '2-digit',
 });
 
+function SaveCaption({ point }: { point: TitleResume['point'] }) {
+  const { slot, savedAt } = point;
+  const source = slot === 'resume' ? 'Saved' : slot === 'quick' ? 'Quick save ·' : `Slot ${slot} ·`;
+  return (
+    <>
+      {source} <time dateTime={new Date(savedAt).toISOString()}>{saveTime.format(savedAt)}</time>{' '}
+      <span>· This browser</span>
+    </>
+  );
+}
+
 interface HeroActionsProps {
   resume: TitleResume | null;
   title: Pick<ConsumerTitleDetail, 'id' | 'name' | 'system'>;
@@ -710,7 +721,8 @@ function HeroActions({
   onSelectRelease,
   onDownload,
 }: HeroActionsProps) {
-  const captionId = useId();
+  const versionId = useId();
+  const saveCaptionId = useId();
   if (!selectedRelease) {
     return (
       <Group gap="sm">
@@ -740,10 +752,17 @@ function HeroActions({
       : checking === 'player'
         ? 'Checking play availability'
         : launchLabel;
-  const slot = resume?.point.slot;
-  const source =
-    slot === 'quick' ? 'Quick save' : slot && slot !== 'resume' ? `Slot ${slot}` : null;
-  const hasCaption = !checking && (hasVersions || resume || retry);
+  const saveCaption =
+    !checking &&
+    (retry
+      ? 'Couldn’t check the save in this browser.'
+      : resume && <SaveCaption point={resume.point} />);
+  const description = [
+    hasVersions && versionId,
+    saveCaption && saveCaptionId,
+  ]
+    .filter(Boolean)
+    .join(' ');
   const playPath = `/titles/${title.id}/releases/${selectedRelease.id}/play`;
   const primaryProps = {
     size: 'md',
@@ -754,53 +773,16 @@ function HeroActions({
     'data-controller-label': title.name,
     'data-controller-system': title.system.compactLabel,
     'data-controller-select': action,
-    'aria-describedby': hasCaption ? captionId : undefined,
+    'aria-describedby': description || undefined,
   };
-  const label = (
-    <span className={classes.actionLabel}>
-      <span className={classes.actionVerb}>
-        {resume && (
-          <IconPlayerPlayFilled
-            size={16}
-            aria-hidden
-          />
-        )}
-        {action}
-      </span>
-      {hasCaption && (
-        <span
-          id={captionId}
-          className={classes.versionCaption}
-        >
-          {retry && (
-            <span className={classes.checkFailure}>Couldn’t check the save in this browser.</span>
-          )}
-          {hasVersions && releaseVersionCaption(selectedRelease, releases)}
-          {source && (hasVersions ? ` · ${source}` : source)}
-          {resume && (
-            <span className={classes.saveTime}>
-              Saved{' '}
-              <time dateTime={new Date(resume.point.savedAt).toISOString()}>
-                {saveTime.format(resume.point.savedAt)}
-              </time>{' '}
-              <span className={classes.storageLabel}>This browser</span>
-            </span>
-          )}
-        </span>
-      )}
-    </span>
-  );
-
   return (
     <Stack
       className={classes.heroActions}
       gap={6}
     >
-      <Button.Group
+      <div
         className={classes.primaryGroup}
-        data-split={hasVersions || undefined}
         data-resume={resume ? true : undefined}
-        data-save-action={resume || retry || checking === 'save' ? true : undefined}
         data-controller-loading={checking ? true : undefined}
       >
         {checking ? (
@@ -809,7 +791,7 @@ function HeroActions({
             aria-busy
             disabled
           >
-            {label}
+            Checking…
           </Button>
         ) : retry ? (
           <Button
@@ -817,7 +799,7 @@ function HeroActions({
             leftSection={<IconRefresh size={18} />}
             onClick={retry}
           >
-            {label}
+            {action}
           </Button>
         ) : resume ? (
           <Button
@@ -825,7 +807,11 @@ function HeroActions({
             onClick={() => onResume(playPath, resume)}
             leftSection={resume.point.thumbnail && <SavedFrame image={resume.point.thumbnail} />}
           >
-            {label}
+            <IconPlayerPlayFilled
+              size={18}
+              aria-hidden
+            />
+            {action}
           </Button>
         ) : playable ? (
           <Button
@@ -834,7 +820,7 @@ function HeroActions({
             to={playPath}
             leftSection={<IconPlayerPlayFilled size={18} />}
           >
-            {label}
+            {action}
           </Button>
         ) : (
           <Button
@@ -844,7 +830,7 @@ function HeroActions({
             onClick={onDownload}
             leftSection={<IconDownload size={18} />}
           >
-            {label}
+            {action}
           </Button>
         )}
         {hasVersions && (
@@ -852,14 +838,23 @@ function HeroActions({
             releases={releases}
             selectedRelease={selectedRelease}
             defaultReleaseId={defaultReleaseId}
-            captionId={hasCaption ? captionId : undefined}
+            captionId={versionId}
             onSelectRelease={onSelectRelease}
           />
         )}
-      </Button.Group>
+      </div>
+      {saveCaption && (
+        <Text
+          id={saveCaptionId}
+          className={classes.saveCaption}
+          size="sm"
+        >
+          {saveCaption}
+        </Text>
+      )}
       <Group
         gap="xs"
-        className={resume || (retry && playable) ? classes.resumeActions : undefined}
+        className={classes.secondaryActions}
       >
         {(resume || retry) && playable && !checking && (
           <Tooltip
@@ -877,7 +872,8 @@ function HeroActions({
             <Button
               component={TitleLink}
               to={playPath}
-              variant="default"
+              variant="subtle"
+              color="gray"
               size="md"
               aria-description={startNormallyHelp}
             >

@@ -1028,6 +1028,14 @@ describe('TitleDetail', () => {
       name: 'Resume',
     });
     expect(resume).not.toHaveAttribute('href');
+    expect(resume.textContent).toBe('Resume');
+    const version = screen.getByRole('button', {
+      name: 'Choose version',
+      description: 'Europe · Rev 1',
+    });
+    expect(version).toHaveTextContent('Europe · Rev 1');
+    expect(resume).toHaveAccessibleDescription(/Europe · Rev 1/);
+    expect(screen.getByText(/Quick save/)).toBeVisible();
     expect(resume).toHaveAccessibleDescription(/Quick save/);
     expect(resume).toHaveAttribute('data-controller-select', 'Resume');
     expect(resume).toHaveAccessibleDescription(/This browser/);
@@ -1038,6 +1046,36 @@ describe('TitleDetail', () => {
     ).toHaveAttribute('href', '/titles/title-1/releases/release-2/play');
     fireEvent.click(resume);
     expect(screen.getByText('release-2 quick /collections/series')).toBeVisible();
+  });
+
+  it('keeps a numbered save out of the button label and omits the selector for one version', () => {
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: createTitle(),
+    } as ReturnType<typeof useTitleDetail>);
+    vi.mocked(useTitleResume).mockReturnValue({
+      failedReleaseId: undefined,
+      checking: false,
+      retry: undefined,
+      resume: {
+        saveId: 'a'.repeat(64),
+        releaseId: 'release-1',
+        point: {
+          slot: '3',
+          savedAt: 1760000000000,
+        },
+      },
+    });
+    render(<TitleDetail />);
+    const resume = screen.getByRole('button', {
+      name: 'Resume',
+    });
+    expect(resume.textContent).toBe('Resume');
+    expect(resume).toHaveAccessibleDescription(/Slot 3.*This browser/);
+    expect(
+      screen.queryByRole('button', {
+        name: 'Choose version',
+      }),
+    ).not.toBeInTheDocument();
   });
 
   it('prevents a fresh start during a save check and offers an explicit retry on failure', () => {
