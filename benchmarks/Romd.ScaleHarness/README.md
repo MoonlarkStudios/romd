@@ -150,10 +150,12 @@ or release. It is higher by the representations whose only bindings are stale.
 
 ## Library configuration preview
 
-Use `--scenario library-preview --scale 30k` to compare bounded title batches of
-256, 1,024 and 2,048 through the real `LibraryDraftEvaluator` and
-`MaterializationDataProvider`. The public production constructor keeps one fixed
-default; only the harness and tests can override it.
+Use `--scenario library-preview --scale 30k` to measure the first 48 matches
+through the real `LibraryDraftEvaluator` and `MaterializationDataProvider`.
+Three cases compare batches of 256, 1,024 and 2,048 titles when both policies
+allow missing games. A fourth case requires ownership in the draft and uses
+the [production batch limits](../../docs/architecture/library-publication.md#configuration-previews).
+Only the harness and tests can override the default batch size.
 
 Run against a task-owned, disposable PostgreSQL 18 server on its own loopback
 port. The harness creates or replaces `romd_scale_30k_preview` on the configured
@@ -180,11 +182,18 @@ through `MediaFactPublisher`; no native codecs or actual ROM inventory are used.
 The manifest records actual child-table counts, which differ from the older
 admin fixture's scale ratios.
 
-Before each measured case, the harness checks global counts, all views, search,
-late `afterId`, cursor continuation, page ordering and duplicate release semantics
-against independent deterministic expectations. It warms queries outside the
-measured iterations. Measurements contain the real preview call and lightweight
-batch counters; the full-catalog correctness oracle is outside timing.
+Before timing each case, the harness warms the queries and independently checks
+global counts, the exact title IDs requested for game lookups and the handling
+of duplicate sources.
+
+- When both policies allow missing games, it checks all five views, search,
+  late `afterId`, cursor continuation and page ordering. Only eligible titles
+  on the requested page should trigger game lookups.
+- When the draft requires ownership, it checks the ordered IDs, ownership and
+  playability of the first matching page. Game lookups should skip exactly the
+  titles blocked by both policies before release evaluation.
+
+Measured iterations include the preview call and lightweight batch counters.
 
 The 256 case is the same bounded evaluator with a smaller scope; this comparison
 tunes batch size and does not measure the former unbounded implementation. Five
