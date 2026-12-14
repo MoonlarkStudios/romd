@@ -11,6 +11,7 @@ using Romd.Contracts.Management.Libraries;
 using Romd.Domain.Catalog.Ratings;
 using Romd.Domain.Libraries;
 using Romd.Persistence;
+using Romd.Persistence.Queries;
 
 using LibraryConfiguration = Romd.Domain.Libraries.LibraryConfiguration;
 
@@ -131,45 +132,38 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         int savedCount = 0, matchingCount = 0, addedCount = 0, removedCount = 0;
         int lastTitleId = 0;
         var removalReasons = new Dictionary<string, int>(StringComparer.Ordinal);
-        var filtered = new List<(int Id, LibraryEvaluationTitle Item)>(limit);
+        var filtered = new List<(TitleCandidates Title, string Name, bool WasEligible, string? Reason)>(limit);
         bool hasNextPage = false;
         string? term = search?.Trim();
+        // When both rules allow missing games, only the displayed eligible titles
+        // need ROM ownership. Counts depend on active DAT sources alone.
+        bool deferOwnership = library.Configuration.ShowMissingGames && configuration.ShowMissingGames;
+        var projected = new Dictionary<int, MaterializedLibraryTitle>();
 
         // Exact counts need both policies for every title. Only eligible rows on the
         // requested page need a full projection for ownership and playability.
         while (true)
         {
-            // Limit titles before joining their ratings. Keep games separate so multiple
-            // boards and multiple sources never multiply each other's rows.
-            var metadata = await context.Titles.AsNoTracking().AsSingleQuery()
-                .Where(title => title.Id > lastTitleId).OrderBy(title => title.Id)
-                .Take(titleBatchSize)
-                .Select(title => new
-                {
-                    title.Id,
-                    title.Name,
-                    title.PlatformId,
-                    title.Genre,
-                    IsTracked = context.TrackedTitles.Any(tracked => tracked.TitleId == title.Id),
-                    Ratings = title.ContentRatings.Select(rating => new ContentRating
-                    {
-                        Board = (RatingBoard)rating.Board,
-                        Code = rating.Code,
-                        Designation = (RatingDesignation)rating.Designation,
-                        MinimumAge = rating.MinimumAge,
-                        SourceId = rating.SourceId
-                    }).ToArray()
-                }).ToListAsync(ct);
-            if (metadata.Count == 0)
+            var batch = await ReadPreviewBatchAsync(lastTitleId, library.Configuration, configuration, deferOwnership, ct);
+            if (batch.Length == 0)
                 break;
-            var games = await dataProvider.GetPreviewGamesAsync(metadata.Select(title => title.Id).ToArray(), ct);
 
-            foreach (var title in metadata)
+            // A title blocked by both policies needs no game lookup, even in the
+            // excluded view. Its rating and the first applicable reason are already known.
+            var gameIds = deferOwnership ? [] : batch
+                .Where(row => row.SavedBlock is null || row.DraftBlock is null)
+                .Select(row => row.Id).ToArray();
+            var games = gameIds.Length == 0 ? null : await dataProvider.GetPreviewGamesAsync(gameIds, ct);
+
+            foreach (var title in batch)
             {
-                var candidate = new TitleCandidates(title.Id, title.PlatformId, title.Genre,
-                    title.Ratings, games.GetValueOrDefault(title.Id) ?? [], title.IsTracked);
-                bool wasEligible = MaterializedLibraryProjectionBuilder.GetExclusionReason(candidate, library.Configuration) is null;
-                string? reason = MaterializedLibraryProjectionBuilder.GetExclusionReason(candidate, configuration);
+                var releases = games?.GetValueOrDefault(title.Id) ?? [];
+                string? ReleaseReason(LibraryConfiguration policy) => deferOwnership
+                    ? MaterializedLibraryProjectionBuilder.GetSourceExclusionReason(title.SourceDatIds, policy)
+                    : MaterializedLibraryProjectionBuilder.GetReleaseExclusionReason(releases, policy);
+
+                bool wasEligible = title.SavedBlock is null && ReleaseReason(library.Configuration) is null;
+                string? reason = title.DraftBlock ?? ReleaseReason(configuration);
                 bool isEligible = reason is null;
                 if (wasEligible)
                     savedCount++;
@@ -201,22 +195,32 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                     continue;
                 }
 
-                var projected = isEligible
-                    ? MaterializedLibraryProjectionBuilder.Build(libraryId, [candidate], configuration).Titles.Single()
-                    : null;
-                var basis = ContentRatingPolicyEvaluator.Evaluate(configuration.ContentRatingPolicy, candidate.ContentRatings).Basis;
-                filtered.Add((title.Id, new LibraryEvaluationTitle(IdCoder.Encode(title.Id), title.Name,
-                    string.Empty, null, wasEligible, isEligible, projected?.IsOwned ?? false, projected?.IsPlayable ?? false,
-                    reason, basis?.Board.ToString(), basis?.Code, basis?.MinimumAge, 0)));
+                if (isEligible && !deferOwnership)
+                {
+                    var candidate = title.Metadata with { Candidates = releases };
+                    projected.Add(title.Id, MaterializedLibraryProjectionBuilder.Build(libraryId, [candidate], configuration).Titles.Single());
+                }
+                filtered.Add((title.Metadata, title.Name, wasEligible, reason));
             }
 
-            lastTitleId = metadata[^1].Id;
-            if (metadata.Count < titleBatchSize)
+            lastTitleId = batch[^1].Id;
+            if (batch.Length < titleBatchSize)
                 break;
         }
-        // Exact comparison counts require eligibility across the catalog. Artwork and
-        // collection counts do not: resolve those only for the displayed page.
-        var pageIds = filtered.Select(r => r.Id).ToArray();
+
+        if (deferOwnership)
+        {
+            var eligible = filtered.Where(row => row.Reason is null).Select(row => row.Title);
+            foreach (var batch in eligible.Chunk(titleBatchSize))
+            {
+                var games = await dataProvider.GetPreviewGamesAsync(batch.Select(title => title.TitleId).ToArray(), ct);
+                var candidates = batch.Select(title => title with { Candidates = games[title.TitleId] });
+                foreach (var title in MaterializedLibraryProjectionBuilder.Build(libraryId, candidates, configuration).Titles)
+                    projected.Add(title.TitleId, title);
+            }
+        }
+
+        var pageIds = filtered.Select(r => r.Title.TitleId).ToArray();
         var pageMetadata = await context.Titles.Where(t => pageIds.Contains(t.Id)).Select(t => new
         {
             t.Id,
@@ -227,13 +231,13 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         var posters = await new ArtworkReader(context).ResolvePosterUrlsAsync(pageIds, ct);
         var items = filtered.Select(r =>
         {
-            var detail = pageMetadata[r.Id];
-            return r.Item with
-            {
-                PlatformName = detail.PlatformName,
-                CoverUrl = posters.GetValueOrDefault(r.Id),
-                AttachedCollectionCount = detail.Collections
-            };
+            int id = r.Title.TitleId;
+            var detail = pageMetadata[id];
+            var release = r.Reason is null ? projected[id] : null;
+            var basis = ContentRatingPolicyEvaluator.Evaluate(configuration.ContentRatingPolicy, r.Title.ContentRatings).Basis;
+            return new LibraryEvaluationTitle(IdCoder.Encode(id), r.Name, detail.PlatformName,
+                posters.GetValueOrDefault(id), r.WasEligible, r.Reason is null, release?.IsOwned ?? false,
+                release?.IsPlayable ?? false, r.Reason, basis?.Board.ToString(), basis?.Code, basis?.MinimumAge, detail.Collections);
         }).ToList();
         return new LibraryEvaluation(evaluatedAt, savedCount, matchingCount, addedCount, removedCount,
             removalReasons.Select(reason => new LibraryEvaluationReason(reason.Key, reason.Value))
@@ -242,8 +246,60 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
             {
                 Items = items,
                 HasNextPage = hasNextPage,
-                NextCursor = hasNextPage ? KeysetCursor.Encode(new IntegerPosition(filtered[^1].Id), fingerprint) : null
+                NextCursor = hasNextPage ? KeysetCursor.Encode(new IntegerPosition(filtered[^1].Title.TitleId), fingerprint) : null
             });
+    }
+
+    private async Task<PreviewTitle[]> ReadPreviewBatchAsync(int lastTitleId, LibraryConfiguration saved,
+        LibraryConfiguration draft, bool deferOwnership, CancellationToken ct)
+    {
+        var sources = from link in context.EffectiveTitleSourceLinks()
+                      join game in context.DatGames on link.SourceEntryId equals game.SourceEntryId
+                      select new { link.TitleId, game.DatFileId };
+
+        // Limit titles before joining their ratings. Keep games separate so multiple
+        // boards and multiple sources never multiply each other's rows.
+        var metadata = await context.Titles.AsNoTracking().AsSingleQuery()
+            .Where(title => title.Id > lastTitleId).OrderBy(title => title.Id)
+            .Take(titleBatchSize)
+            .Select(title => new
+            {
+                title.Id,
+                title.Name,
+                title.PlatformId,
+                title.Genre,
+                // Probe the unique index instead of hashing all tracked titles per batch.
+                IsTracked = context.TrackedTitles.Where(tracked => tracked.TitleId == title.Id)
+                    .Select(tracked => (int?)tracked.TitleId).FirstOrDefault() != null,
+                SourceDatIds = deferOwnership
+                    ? sources.Where(source => source.TitleId == title.Id)
+                        .GroupBy(source => source.TitleId)
+                        .Select(group => EF.Functions.ArrayAgg(group.Select(source => source.DatFileId).Distinct()))
+                        .FirstOrDefault()
+                    : null,
+                Ratings = title.ContentRatings.Select(rating => new ContentRating
+                {
+                    Board = (RatingBoard)rating.Board,
+                    Code = rating.Code,
+                    Designation = (RatingDesignation)rating.Designation,
+                    MinimumAge = rating.MinimumAge,
+                    SourceId = rating.SourceId
+                }).ToArray()
+            }).ToListAsync(ct);
+
+        return metadata.Select(title =>
+        {
+            var facts = new TitleCandidates(title.Id, title.PlatformId, title.Genre, title.Ratings, [], title.IsTracked);
+            return new PreviewTitle(title.Name, facts, title.SourceDatIds ?? [],
+                MaterializedLibraryProjectionBuilder.GetTitleBlockReason(facts, saved),
+                MaterializedLibraryProjectionBuilder.GetTitleBlockReason(facts, draft));
+        }).ToArray();
+    }
+
+    private readonly record struct PreviewTitle(string Name, TitleCandidates Metadata, int[] SourceDatIds,
+        string? SavedBlock, string? DraftBlock)
+    {
+        public int Id => Metadata.TitleId;
     }
 
     private sealed record EvaluationTitle(int Id, string Name, int PlatformId, string? Genre, bool IsTracked);

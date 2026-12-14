@@ -41,7 +41,7 @@ public sealed class LibraryPreviewScenario(int iterations = 5) : IScenario
             reports.Add(report with
             {
                 Notes = report.Notes.Concat(new[] {
-                $"Actual Titles={context.Manifest.RowCounts["Titles"]}; batches/request={batches}; " +
+                $"Actual Titles={context.Manifest.RowCounts["Titles"]}; ownership batches/request={batches}; " +
                 $"maximum loaded candidate titles={maximumTitles}; maximum release-source candidates={maximumCandidates}; " +
                 "retained page rows<=48; the next match only sets HasNextPage.",
                 "All views, case-insensitive search, late afterId, cursor continuation and exact counts verified against " +
@@ -51,7 +51,42 @@ public sealed class LibraryPreviewScenario(int iterations = 5) : IScenario
             }).ToArray()
             });
         }
+        reports.Add(await RunOwnedPreviewAsync(context, runner, cancellationToken));
         return new(Name, reports);
+    }
+
+    private async Task<CaseResult> RunOwnedPreviewAsync(ScenarioContext context, ScenarioRunner runner, CancellationToken ct)
+    {
+        const int size = LibraryDraftEvaluator.DefaultTitleBatchSize;
+        var draft = LibraryPreviewDataset.DraftConfiguration with { ShowMissingGames = false };
+        int requestedTitles = 0;
+
+        await using (var warm = context.Provider.CreateAsyncScope())
+        {
+            var (preview, observed) = await ReadPreviewAsync(warm.ServiceProvider, draft, size, "matching", null, 0, null, ct, true);
+            var titles = Enumerable.Range(0, context.Data.Scale.Titles);
+            bool OwnedMatch(int t) => LibraryPreviewDataset.IsEligible(context.Data, t) && LibraryPreviewDataset.IsOwned(t);
+            bool Saved(int t) => LibraryPreviewDataset.WasEligible(context.Data, t);
+            var expectedIds = titles.Where(t => context.Data.TitleTracked(t) ||
+                !context.Data.TitleEnriched(t) || context.Data.RatingAgeOfTitle(t) <= 10).Select(t => t + 1);
+            if (!observed.RequestedIds.SequenceEqual(expectedIds))
+                throw new InvalidOperationException("Owned preview must skip exactly the titles blocked by both policies.");
+            if (preview.SavedCount != titles.Count(Saved) || preview.MatchingCount != titles.Count(OwnedMatch) ||
+                preview.AddedCount != titles.Count(t => OwnedMatch(t) && !Saved(t)) ||
+                preview.RemovedCount != titles.Count(t => Saved(t) && !OwnedMatch(t)) ||
+                !preview.Page.Items.Select(item => item.Id).SequenceEqual(titles.Where(OwnedMatch).Take(48).Select(t => IdCoder.Encode(t + 1))) ||
+                preview.Page.Items.Any(item => !item.IsOwned || !item.IsPlayable))
+                throw new InvalidOperationException("Owned preview differs from expected counts or duplicate-source ownership.");
+        }
+
+        var report = await runner.RunCaseAsync(Name, $"owned-matching-first-page-batch-{size}", iterations,
+            async (services, token) =>
+            {
+                var (preview, observed) = await ReadPreviewAsync(services, draft, size, "matching", null, 0, null, token, false);
+                requestedTitles = observed.RequestedTitles;
+                return preview.Page.Items.Count;
+            }, ct);
+        return report with { Notes = [.. report.Notes, $"Draft requires ownership. Game lookups requested for {requestedTitles} titles."] };
     }
 
     private static async Task VerifyViewsAndCursorAsync(ScenarioContext context, int size, CancellationToken ct)
@@ -70,18 +105,32 @@ public sealed class LibraryPreviewScenario(int iterations = 5) : IScenario
         IServiceProvider services, DeterministicDataset data, int size, string view, string? search,
         int afterId, string? cursor, CancellationToken ct, bool verify = true)
     {
+        var (result, observed) = await ReadPreviewAsync(services, LibraryPreviewDataset.DraftConfiguration,
+            size, view, search, afterId, cursor, ct, verify);
+        if (verify)
+        {
+            VerifyResult(data, result, view, search, afterId);
+            var eligible = result.Page.Items.Where(item => item.IsEligible).Select(item => item.Id);
+            if (!observed.RequestedIds.Select(IdCoder.Encode).SequenceEqual(eligible))
+                throw new InvalidOperationException("Preview must load ownership only for eligible page rows.");
+        }
+        if (observed.MaximumTitles > size || observed.RequestedTitles > 48)
+            throw new InvalidOperationException("Preview exceeded the ownership batch or page size.");
+        return (result, observed);
+    }
+
+    private static async Task<(LibraryEvaluation Result, ObservedCandidates Observed)> ReadPreviewAsync(
+        IServiceProvider services, LibraryConfiguration draft, int size, string view, string? search,
+        int afterId, string? cursor, CancellationToken ct, bool verify)
+    {
         var db = services.GetRequiredService<RomdDbContext>();
         var observed = new ObservedCandidates(new MaterializationDataProvider(db), size, verify);
         var evaluator = new LibraryDraftEvaluator(db, services.GetRequiredService<ILibraryRepository>(),
             observed, services.GetRequiredService<ICatalogProjectionService>(), size);
-        var result = await evaluator.EvaluateAsync(1, LibraryPreviewDataset.DraftConfiguration,
+        var result = await evaluator.EvaluateAsync(1, draft,
             view, search, afterId, ct, cursor, limit: 48);
         if (result.IsError)
             throw new InvalidOperationException($"Preview failed: {result.FirstError.Code}: {result.FirstError.Description}");
-        if (verify)
-            VerifyResult(data, result.Value, view, search, afterId);
-        if (observed.RequestedTitles != data.Scale.Titles || observed.MaximumTitles > size)
-            throw new InvalidOperationException("Preview did not load exactly one bounded scope per title.");
         if (db.ChangeTracker.Entries().Any() || db.Database.CurrentTransaction is not null)
             throw new InvalidOperationException("Preview leaked tracked state or its snapshot.");
         return (result.Value, observed);
@@ -121,6 +170,7 @@ public sealed class LibraryPreviewScenario(int iterations = 5) : IScenario
     {
         public int MaximumTitles { get; private set; }
         public int MaximumCandidates { get; private set; }
+        public List<int> RequestedIds { get; } = [];
         public int RequestedTitles { get; private set; }
         public int BatchCount { get; private set; }
         private int lastId;
@@ -141,6 +191,7 @@ public sealed class LibraryPreviewScenario(int iterations = 5) : IScenario
             MaximumCandidates = Math.Max(MaximumCandidates, candidates.Values.Sum(games => games.Count));
             if (verifyShape)
             {
+                RequestedIds.AddRange(titleIds);
                 var linked = titleIds.Where(id => LibraryPreviewDataset.HasCandidates(id - 1)).ToArray();
                 if (candidates.Count != linked.Length)
                     throw new InvalidOperationException("Preview fixture linked title count changed.");
