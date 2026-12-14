@@ -42,7 +42,7 @@ export function useBrowserPlaybackAvailability(systemKey: string) {
       loading: false,
     } as const;
   }
-  if (!hasBrowserPlaybackPlatform(systemKey, capability.capability.cores)) {
+  if (!hasBrowserPlaybackPlatform(systemKey, capability.capability)) {
     return {
       available: false,
       reason: 'This platform is not mapped to an available browser emulator core.',

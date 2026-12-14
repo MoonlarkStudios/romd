@@ -83,6 +83,13 @@ const config: PlayerRuntimeConfig = {
     'genesis_plus_gx',
     'smsplus',
     'mupen64plus_next',
+    'picodrive',
+    'gearcoleco',
+    'melonds',
+    'pcsx_rearmed',
+    'yabause',
+    'mednafen_pce',
+    'opera',
   ],
   allowedParents: [
     'https://romd.example',
@@ -142,6 +149,8 @@ describe('PlayerBridge', () => {
         type: 'hello',
         features: [
           'session-controls',
+          'coleco-bios',
+          'disc-media',
           'session-shell',
           'session-bindings',
           'session-layouts',
@@ -155,12 +164,7 @@ describe('PlayerBridge', () => {
           version: '4.2.3',
           source: 'cdn',
         },
-        cores: [
-          'fceumm',
-          'genesis_plus_gx',
-          'smsplus',
-          'mupen64plus_next',
-        ],
+        cores: config.cores,
       },
     ]);
     expect(accepted.start).toHaveBeenCalledOnce();
@@ -296,6 +300,12 @@ describe('PlayerBridge', () => {
       'sms',
       'segaMS',
     ],
+    [
+      'picodrive',
+      'Game.32X',
+      '32x',
+      'sega32x',
+    ],
   ])('preserves the ROM extension for %s %s without using the title as save identity', (core, path, extension, controlScheme) => {
     const { bridge, port } = initializedBridge();
     port.receive(
@@ -312,6 +322,354 @@ describe('PlayerBridge', () => {
     expect(rom.size).toBe(3);
     expect(window.EJS_core).toBe(core);
     expect(window.EJS_controlScheme).toBe(controlScheme);
+    bridge.dispose();
+  });
+
+  it('configures absolute DS touch input without locking the mouse', () => {
+    const { bridge, port } = initializedBridge();
+    port.receive(
+      validLoad({
+        core: 'melonds',
+        relativePath: 'Nintendo DS/Example.NDS',
+      }),
+    );
+    expect(window.EJS_gameUrl).toBeInstanceOf(File);
+    expect((window.EJS_gameUrl as File).name).toBe(`${saveName}.nds`);
+    expect(window.EJS_defaultOptions).toEqual({
+      lockMouse: 'disabled',
+      melonds_touch_mode: 'Touch',
+    });
+    expect(window.EJS_externalFiles).toBeUndefined();
+    expect(createObjectURL).not.toHaveBeenCalled();
+    bridge.dispose();
+  });
+
+  it.each([
+    [
+      'psx',
+      'pcsx_rearmed',
+      'psx',
+      '/scph5501.bin',
+      524288,
+    ],
+    [
+      'saturn',
+      'yabause',
+      'segaSaturn',
+      '/saturn_bios.bin',
+      524288,
+    ],
+    [
+      'segacd',
+      'genesis_plus_gx',
+      'segaCD',
+      '/bios_CD_J.bin',
+      131072,
+    ],
+    [
+      'tgcd',
+      'mednafen_pce',
+      'pce',
+      '/syscard3.pce',
+      262144,
+    ],
+    [
+      '3do',
+      'opera',
+      '3do',
+      '/panafz1.bin',
+      1048576,
+    ],
+  ] as const)('mounts %s on %s without a cartridge control scheme', (system, core, controls, path, bytes) => {
+    const { bridge, port } = initializedBridge();
+    const bios = new Blob([
+      new Uint8Array(bytes),
+    ]);
+    port.receive(
+      validLoad({
+        core,
+        relativePath: 'Sample.CHD',
+        disc: {
+          system,
+          tracks: [],
+        },
+        bios,
+      }),
+    );
+    expect(window.EJS_externalFiles?.[path]).toBe(bios);
+    expect(window.EJS_controlScheme).toBe(controls);
+    expect(window.EJS_disableCue).toBe(true);
+    expect((window.EJS_gameUrl as File).name).toBe(`${saveName}.chd`);
+    bridge.dispose();
+    expect(window.EJS_externalFiles).toEqual({});
+  });
+  it('prompts for a required disc BIOS and mounts a local file under fixed region names', () => {
+    const { bridge, port } = initializedBridge();
+    port.receive(
+      validLoad({
+        core: 'genesis_plus_gx',
+        relativePath: 'sample.chd',
+        disc: {
+          system: 'segacd',
+          tracks: [],
+        },
+      }),
+    );
+    const start = document.createElement('div');
+    start.className = 'ejs_start_button';
+    document.querySelector('#game')?.append(start);
+    window.EJS_emulator = new StubEmulator();
+    window.EJS_ready?.();
+    expect(start.isConnected).toBe(false);
+    const input = document.querySelector<HTMLInputElement>('input[type=file]');
+    expect(input?.parentElement?.textContent).toContain('Sega CD BIOS (128 KiB');
+    Object.defineProperty(input, 'files', {
+      value: [
+        new File(
+          [
+            new Uint8Array(131072),
+          ],
+          'local.bin',
+        ),
+      ],
+    });
+    input?.dispatchEvent(new Event('change'));
+    expect(start.isConnected).toBe(true);
+    const files = window.EJS_externalFiles;
+    expect(files?.['/bios_CD_U.bin']?.size).toBe(131072);
+    expect(files?.['/bios_CD_J.bin']).toBe(files?.['/bios_CD_U.bin']);
+    expect(files?.['/bios_CD_E.bin']).toBe(files?.['/bios_CD_U.bin']);
+    expect(files?.['/local.bin']).toBeUndefined();
+    bridge.dispose();
+    expect(files).toEqual({});
+  });
+
+  it('rebuilds a verified cue and mounts anonymous tracks before starting the loader', async () => {
+    const { bridge, port } = initializedBridge();
+    const rom = Object.assign(
+      new Blob([
+        'cue',
+      ]),
+      {
+        text: async () => 'FILE "Original.bin" BINARY\nTRACK 01 MODE1/2352\nINDEX 01 00:00:00',
+      },
+    );
+    const track = new Blob([
+      'data',
+    ]);
+    port.receive(
+      validLoad({
+        core: 'pcsx_rearmed',
+        relativePath: 'Disc.cue',
+        rom,
+        disc: {
+          system: 'psx',
+          tracks: [
+            track,
+          ],
+          builtin: true,
+        },
+      }),
+    );
+    await Promise.resolve();
+    expect(window.EJS_externalFiles).toEqual({
+      '/romd-track-1.bin': track,
+    });
+    const file = window.EJS_gameUrl as File;
+    expect(file.name).toBe(`${saveName}.cue`);
+    const text = new TextDecoder().decode(new Uint8Array(await bytesOf(file)));
+    expect(text).toContain('FILE "romd-track-1.bin" BINARY');
+    expect(text).not.toContain('Original');
+    window.EJS_emulator = new StubEmulator();
+    window.EJS_ready?.();
+    expect(lastMessage(port)).toMatchObject({
+      event: 'ready',
+    });
+    bridge.dispose();
+    expect(window.EJS_externalFiles).toEqual({});
+  });
+  it('keeps the previous scoped name for a CUE when browser states already exist', async () => {
+    const previousSaveId = 'c'.repeat(64);
+    const factory = new IDBFactory();
+    const seeded = openStateStorage(factory, previousSaveId);
+    await vi.runAllTimersAsync();
+    (await seeded).close();
+    vi.stubGlobal('indexedDB', factory);
+    const { bridge, port } = initializedBridge();
+    try {
+      const rom = Object.assign(
+        new Blob([
+          'cue',
+        ]),
+        {
+          text: async () => 'FILE "data.bin" BINARY\nTRACK 01 MODE1/2352\nINDEX 01 00:00:00',
+        },
+      );
+      port.receive(
+        validLoad({
+          core: 'pcsx_rearmed',
+          relativePath: 'Disc.cue',
+          rom,
+          disc: {
+            system: 'psx',
+            previousSaveId,
+            tracks: [
+              new Blob([
+                'data',
+              ]),
+            ],
+            builtin: true,
+          },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(window.EJS_gameName).toBe(`romd-v2-${previousSaveId}`);
+      expect((window.EJS_gameUrl as File).name).toBe(`romd-v2-${previousSaveId}.cue`);
+    } finally {
+      bridge.dispose();
+      localStorage.removeItem(`romd.player.disc.${saveId}`);
+      vi.unstubAllGlobals();
+    }
+  });
+  it('refuses a CUE with missing tracks before the loader runs', async () => {
+    const { bridge, port } = initializedBridge();
+    const rom = Object.assign(
+      new Blob([
+        'cue',
+      ]),
+      {
+        text: async () => 'FILE "a.bin" BINARY\nTRACK 01 MODE1/2352\nINDEX 01 00:00:00',
+      },
+    );
+    const track = new Blob([
+      'data',
+    ]);
+    port.receive(
+      validLoad({
+        core: 'pcsx_rearmed',
+        relativePath: 'Disc.cue',
+        rom,
+        disc: {
+          system: 'psx',
+          tracks: [
+            track,
+            track,
+          ],
+          builtin: true,
+        },
+      }),
+    );
+    await Promise.resolve();
+    expect(lastMessage(port)).toMatchObject({
+      event: 'error',
+      code: 'invalid-message',
+    });
+    expect(document.querySelector('script')).toBeNull();
+    bridge.dispose();
+  });
+
+  it('mounts a ROMD BIOS at the core path and leaves Start available without a local prompt', () => {
+    const { bridge, port } = initializedBridge();
+    const bios = new Blob([
+      new Uint8Array(8192),
+    ]);
+    port.receive(
+      validLoad({
+        core: 'gearcoleco',
+        relativePath: 'Game.col',
+        bios,
+      }),
+    );
+    const start = document.createElement('div');
+    start.className = 'ejs_start_button';
+    document.querySelector('#game')?.append(start);
+    window.EJS_emulator = new StubEmulator();
+    window.EJS_ready?.();
+    expect(start.isConnected).toBe(true);
+    expect(document.querySelector('input[type=file]')).toBeNull();
+    expect(window.EJS_externalFiles?.['/colecovision.rom']).toBe(bios);
+    expect(createObjectURL).not.toHaveBeenCalled();
+    bridge.dispose();
+    expect(window.EJS_externalFiles).toEqual({});
+  });
+
+  it('waits for an 8 KiB local ColecoVision BIOS and drops it on disposal', () => {
+    const { bridge, port } = initializedBridge();
+    port.receive(
+      validLoad({
+        core: 'gearcoleco',
+        relativePath: 'Game.COL',
+      }),
+    );
+    const start = document.createElement('div');
+    start.className = 'ejs_start_button';
+    document.querySelector('#game')?.append(start);
+    window.EJS_emulator = new StubEmulator();
+    window.EJS_ready?.();
+
+    const input = document.querySelector<HTMLInputElement>('input[type=file]');
+    expect(input).not.toBeNull();
+    expect(start.isConnected).toBe(false);
+    const choose = (bytes: number) => {
+      Object.defineProperty(input, 'files', {
+        configurable: true,
+        value: [
+          new File(
+            [
+              new Uint8Array(bytes),
+            ],
+            'local-name.bin',
+          ),
+        ],
+      });
+      input?.dispatchEvent(new Event('change'));
+    };
+    choose(1024);
+    expect(document.querySelector('[role=alert]')?.textContent).toContain('8,192');
+    expect(window.EJS_externalFiles).toEqual({});
+    expect(start.isConnected).toBe(false);
+    choose(8192);
+    expect(document.activeElement).toBe(start);
+    expect(input?.isConnected).toBe(false);
+    const bios = window.EJS_externalFiles?.['/colecovision.rom'];
+    expect(bios?.size).toBe(8192);
+    expect(bios).not.toBeInstanceOf(File);
+    expect(window.EJS_defaultOptions).toBeUndefined();
+    bridge.dispose();
+    expect(window.EJS_externalFiles).toEqual({});
+  });
+
+  it('rejects a malformed cartridge filename without exposing its path to the runtime', () => {
+    const { bridge, port } = initializedBridge();
+    port.receive(
+      validLoad({
+        core: 'melonds',
+        relativePath: 'Games.nds/unknown',
+      }),
+    );
+    expect(lastMessage(port)).toMatchObject({
+      event: 'error',
+      code: 'invalid-message',
+    });
+    expect(createObjectURL).not.toHaveBeenCalled();
+    bridge.dispose();
+  });
+
+  it('reports a setup failure if the ColecoVision BIOS prompt cannot replace Start', () => {
+    const { bridge, port } = initializedBridge();
+    port.receive(
+      validLoad({
+        core: 'gearcoleco',
+        relativePath: 'Game.col',
+      }),
+    );
+    window.EJS_emulator = new StubEmulator();
+    window.EJS_ready?.();
+    expect(lastMessage(port)).toMatchObject({
+      event: 'error',
+      code: 'asset-loading-failed',
+      message: expect.stringContaining('ColecoVision BIOS'),
+    });
     bridge.dispose();
   });
 

@@ -9,24 +9,28 @@ export type DownloadVerificationStatus =
   | 'failed'
   | 'unavailable';
 
-export interface VerifiedDownload {
-  relativePath: string;
+interface VerifiedContent {
   sizeBytes: number;
   sha256: string;
   blob: Blob;
-  objectUrl: string;
   contentType: string;
+}
+
+export interface VerifiedDownload extends VerifiedContent {
+  relativePath: string;
+  objectUrl: string;
 }
 
 export interface DownloadFailure {
   message: string;
   retryRequiresManifest: boolean;
+  httpStatus?: number;
 }
 
-export type DownloadVerificationResult =
+export type DownloadVerificationResult<TFile = VerifiedDownload> =
   | {
       status: 'verified';
-      file: VerifiedDownload;
+      file: TFile;
     }
   | {
       status: 'failed';
@@ -72,6 +76,24 @@ export async function verifyManifestItemDownload(
   signal?: AbortSignal,
   onPhase?: (phase: 'downloading' | 'checking') => void,
 ): Promise<DownloadVerificationResult> {
+  const result = await verifyContentDownload(item, signal, onPhase);
+  if (result.status !== 'verified') return result;
+  return {
+    status: 'verified',
+    file: {
+      ...result.file,
+      relativePath: item.relativePath,
+      objectUrl: URL.createObjectURL(result.file.blob),
+    },
+  };
+}
+
+/** Verify a content or BIOS grant before exposing the bytes to the player. */
+export async function verifyContentDownload(
+  item: Pick<ConsumerReleaseManifestItem, 'isAvailable' | 'contentGrant' | 'sha256' | 'sizeBytes'>,
+  signal?: AbortSignal,
+  onPhase?: (phase: 'downloading' | 'checking') => void,
+): Promise<DownloadVerificationResult<VerifiedContent>> {
   if (!item.isAvailable || !item.contentGrant || !item.sha256) {
     return {
       status: 'unavailable',
@@ -104,7 +126,7 @@ export async function verifyManifestItemDownload(
     );
 
     if (!response.ok || response.status !== 200) {
-      return failedGrant(`Download grant returned ${response.status}.`);
+      return failedGrant(`Download grant returned ${response.status}.`, response.status);
     }
 
     const contentLength = response.headers.get('Content-Length');
@@ -136,11 +158,9 @@ export async function verifyManifestItemDownload(
     return {
       status: 'verified',
       file: {
-        relativePath: item.relativePath,
         sizeBytes: expectedSize,
         sha256: actualSha256,
         blob,
-        objectUrl: URL.createObjectURL(blob),
         contentType,
       },
     };
@@ -171,12 +191,13 @@ async function computeSha256Hex(bytes: ArrayBuffer): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function failedGrant(message: string): DownloadVerificationResult {
+function failedGrant(message: string, httpStatus?: number): DownloadVerificationResult<never> {
   return {
     status: 'failed',
     failure: {
       message,
       retryRequiresManifest: true,
+      httpStatus,
     },
   };
 }

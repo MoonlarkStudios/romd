@@ -64,6 +64,10 @@ vi.mock('../hooks/usePlayActivity', () => ({
 }));
 vi.mock('../hooks/useConsumerLibrary', () => ({
   usePlatforms: () => ({}),
+  useIssueReleaseManifest: () => ({
+    isPending: false,
+    isError: false,
+  }),
   useCurrentLibrary: () => ({
     data: {
       counts: {

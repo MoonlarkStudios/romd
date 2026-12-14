@@ -15,16 +15,78 @@ The current browser player maps these systems to its pinned EmulatorJS cores:
 | Nintendo 64 | `.z64`, `.n64`, `.v64` | Mupen64Plus-Next |
 | Game Boy / Game Boy Color | `.gb`, `.gbc` | Gambatte |
 | Game Boy Advance | `.gba` | mGBA |
+| Nintendo DS | `.nds` | melonDS |
+| Virtual Boy | `.vb`, `.vboy`, `.bin` | Beetle VB |
 | Genesis / Mega Drive | `.md`, `.gen`, `.bin`, `.smd` | Genesis Plus GX |
 | Master System | `.sms` | SMS Plus |
 | Game Gear | `.gg` | Genesis Plus GX |
+| Sega 32X | `.32x` | PicoDrive |
+| Atari 2600 | `.a26`, `.bin` | Stella 2014 |
+| Atari 5200 | `.a52`, `.bin` | a5200 |
+| Atari 7800 | `.a78`, `.bin` | ProSystem |
+| Atari Jaguar | `.j64`, `.jag`, `.rom`, `.bin` | Virtual Jaguar |
+| Atari Lynx | `.lnx`, `.lyx` | Handy |
+| ColecoVision | `.col`, `.cv`, `.rom`, `.bin` | Gearcoleco |
+| Commodore 64 cartridge | `.crt` | VICE x64sc |
+| TurboGrafx-16 / PC Engine | `.pce` | Beetle PCE |
+| SuperGrafx | `.sgx`, `.pce` | Beetle PCE |
+| Neo Geo Pocket | `.ngp` | Beetle NeoPop |
+| Neo Geo Pocket Color | `.ngc`, `.ngpc`, `.npc` | Beetle NeoPop |
+| WonderSwan | `.ws` | Beetle WonderSwan |
+| WonderSwan Color | `.wsc` | Beetle WonderSwan |
 
-Playback requires a complete release with one supported ROM item, within the
-browser's size limit (currently 64 MiB). The player must advertise its core,
-and the browser must provide WebAssembly and secure-context SHA-256 support.
-File extensions alone do not establish compatibility. Firmware-dependent games
-are subject to the core's requirements; this flow does not automatically fetch
-BIOS files from your server.
+These systems require one complete original ROM of at most 64 MiB. Nintendo
+DS games use the lower screen for stylus input. ColecoVision requires an
+uncompressed 8 KiB BIOS. Sega 32X uses cartridge games only.
+
+### Single-disc games
+
+| System | Accepted disc formats | Core | Firmware |
+| --- | --- | --- | --- |
+| PlayStation | CUE/BIN, CHD, ISO | PCSX-ReARMed | Optional 512 KiB BIOS |
+| Sega Saturn | CUE/BIN, CHD, ISO | Yabause | Optional 512 KiB BIOS |
+| Sega CD / Mega-CD | CUE/BIN, CHD, ISO | Genesis Plus GX | Required 128 KiB BIOS for the disc region |
+| TurboGrafx-CD / PC Engine CD | CUE/BIN, CHD | Beetle PCE | Required 256 KiB System Card, preferably Super System Card 3.0 |
+| 3DO | CUE/BIN, CHD, ISO | Opera | Required 1 MiB system BIOS |
+
+The browser downloads and verifies the full disc before launch. The limit
+is 832 MiB per release, including all tracks. Large discs can require several
+times their size in available memory. For CUE/BIN, the sheet must name every
+BIN file in the same folder. ROMD can also supply a derived CUE when the
+original is missing. If you see **Check playability**, select it to check
+whether ROMD can supply the missing CUE. **Play Now** appears only when
+the manifest confirms a supported layout with every track available.
+For ISO or CHD, the image must be the release's only file. A CHD offered as
+an alternate download does not change the launch format.
+
+On slow connections ROMD can renew expired track links and continue without
+downloading verified tracks again. If the disc changes during a download,
+restart playback. Saves follow the disc layout and track contents, so edits
+to CUE comments or line endings preserve progress.
+
+Loose BIN files, archives, Sega CD 32X discs, multi-disc playlists and
+disc switching are outside browser support. Compatibility, controller
+mappings and saves vary by game and core. The player must advertise the
+core and disc support. The browser must support WebAssembly and secure-context
+SHA-256.
+
+### Choosing firmware
+
+ROMD checks your system's available BIOS files and uses a single match
+automatically. With multiple matches, select a file and choose **Use ROMD
+BIOS**. Short SHA-256 fingerprints distinguish identical labels. The browser
+remembers your verified choice across games on this system for your account
+and server. Recognized Sega CD regions have separate preferences. Check the
+region when choosing firmware, especially for multi-region releases.
+
+Choose **Change BIOS** before **Start game** to switch. If no BIOS matches,
+PlayStation and Saturn can use their built-in emulation, which can have
+compatibility limits. Other systems that require firmware open the local
+file picker. **Use a local file** keeps the file on your device for this
+session. After **Recover older saves**, select a local file again when the
+player reopens.
+
+### Browser requirements
 
 Chrome has recorded playback/save-persistence validation. Firefox and Safari
 remain outside that completed matrix. The default player loads version-pinned

@@ -8,6 +8,22 @@
     "mgba",
     "genesis_plus_gx",
     "smsplus",
-    "mupen64plus_next"
+    "mupen64plus_next",
+    "stella2014",
+    "a5200",
+    "prosystem",
+    "virtualjaguar",
+    "handy",
+    "gearcoleco",
+    "vice_x64sc",
+    "picodrive",
+    "mednafen_pce",
+    "beetle_vb",
+    "mednafen_ngp",
+    "mednafen_wswan",
+    "melonds",
+    "pcsx_rearmed",
+    "yabause",
+    "opera"
   ]
 }

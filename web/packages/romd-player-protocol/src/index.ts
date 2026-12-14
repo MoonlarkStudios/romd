@@ -1,8 +1,33 @@
 export { axisStrength } from './axes.js';
 
+import {
+  DISC_SYSTEMS,
+  type DiscSystem,
+  type FirmwareSpec,
+  type PlayerDisc,
+  parsePlayerDisc,
+} from './disc.js';
+
+export * from './disc.js';
 export const PLAYER_PROTOCOL_VERSION = 2 as const;
 export const SHIPWEB_RUNTIME = 'shipweb';
 export const SHIPWEB_PLAYER_PATH = '/shipweb/play';
+export const COLECO_BIOS = {
+  core: 'gearcoleco',
+  feature: 'coleco-bios',
+  bytes: 8192,
+  paths: [
+    '/colecovision.rom',
+  ],
+  label: 'ColecoVision BIOS',
+  optional: false,
+} as const;
+
+export function playerFirmware(core: string, system?: DiscSystem): FirmwareSpec | undefined {
+  if (!system) return core === COLECO_BIOS.core ? COLECO_BIOS : undefined;
+  const spec = DISC_SYSTEMS[system];
+  return spec.core === core ? spec.firmware : undefined;
+}
 
 export const PLAYER_PROTOCOL_LIMITS = {
   romBytes: 64 * 1024 * 1024,
@@ -112,6 +137,9 @@ export interface PlayerLoadMessage {
   resume?: ResumePoint;
   relativePath: string;
   rom: Blob;
+  /** Optional verified firmware. The player owns its destination. */
+  bios?: Blob;
+  disc?: PlayerDisc;
 }
 
 export interface PlayerShutdownMessage {
@@ -619,11 +647,21 @@ export function parseParentToPlayerMessage(value: unknown): ParentToPlayerMessag
     !isSha256(value.saveId) ||
     typeof value.recoverOlderSaves !== 'boolean' ||
     !isBoundedString(value.relativePath, 1, PLAYER_PROTOCOL_LIMITS.relativePathLength) ||
-    !(value.rom instanceof Blob) ||
-    value.rom.size > PLAYER_PROTOCOL_LIMITS.romBytes
+    !(value.rom instanceof Blob)
   ) {
     return null;
   }
+  const disc = parsePlayerDisc(value.disc, value.core, value.relativePath, value.rom);
+  if (disc === null || (!disc && value.rom.size > PLAYER_PROTOCOL_LIMITS.romBytes)) return null;
+  const firmware = playerFirmware(value.core, disc?.system);
+  if (
+    value.bios !== undefined &&
+    (!firmware ||
+      disc?.builtin ||
+      !(value.bios instanceof Blob) ||
+      value.bios.size !== firmware.bytes)
+  )
+    return null;
 
   return {
     type: 'load',
@@ -640,6 +678,16 @@ export function parseParentToPlayerMessage(value: unknown): ParentToPlayerMessag
     recoverOlderSaves: value.recoverOlderSaves,
     relativePath: value.relativePath,
     rom: value.rom,
+    ...(disc
+      ? {
+          disc,
+        }
+      : {}),
+    ...(value.bios === undefined
+      ? {}
+      : {
+          bios: value.bios,
+        }),
   };
 }
 

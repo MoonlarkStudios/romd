@@ -1,3 +1,5 @@
+import { browserStateDatabase } from './stateStorage';
+
 // EmulatorJS 4.2.3: IDBFS stores in-game saves in FILE_DATA; browser states
 // live separately in EmulatorJS-states. Do not upgrade or delete either DB.
 const fileDatabase = '/data/saves';
@@ -30,6 +32,56 @@ export function browserSaveName(saveId: string): string {
 
 export function browserSaveDatabase(saveId: string): string {
   return `romd-browser-saves-v2-${saveId}`;
+}
+
+// Older CUE launches keyed all stores by the exact descriptor bytes. When
+// that scoped database exists, reuse it for equivalent sheets on this device.
+// Never copy, rename or overwrite progress, and prefer an existing canonical DB.
+export async function resolveDiscSaveId(
+  window: Pick<Window, 'indexedDB' | 'localStorage'>,
+  canonical: string,
+  previous?: string,
+) {
+  const key = `romd.player.disc.${canonical}`;
+  const factory = window.indexedDB;
+  if (!factory) return canonical;
+  let alias: string | null = null;
+  try {
+    alias = window.localStorage.getItem(key);
+  } catch {
+    // Browser policies can disable local storage independently of IndexedDB.
+  }
+  if (!previous && !alias) return canonical;
+  const databases =
+    typeof factory.databases === 'function'
+      ? new Set((await factory.databases()).map((db) => db.name))
+      : undefined;
+  async function exists(id: string) {
+    for (const name of [
+      browserSaveDatabase(id),
+      browserStateDatabase(id),
+    ]) {
+      if (databases) {
+        if (databases.has(name)) return true;
+      } else {
+        const db = await openExisting(factory, name);
+        if (db) {
+          db.close();
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  if (await exists(canonical)) return canonical;
+  if (alias && /^[a-f0-9]{64}$/.test(alias) && (await exists(alias))) return alias;
+  if (!previous || !(await exists(previous))) return canonical;
+  try {
+    window.localStorage.setItem(key, previous);
+  } catch {
+    // The original sheet can still access its existing saves.
+  }
+  return previous;
 }
 
 /** Pinned 4.2.3 adapter: IDBFS opens the mountpoint as its database name.

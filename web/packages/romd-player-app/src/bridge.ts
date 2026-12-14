@@ -1,4 +1,8 @@
 import {
+  COLECO_BIOS,
+  DISC_FEATURE,
+  DISC_SYSTEMS,
+  type FirmwareSpec,
   type InitialLayout,
   PLAYER_PROTOCOL_VERSION,
   type PlayerErrorEventMessage,
@@ -9,15 +13,19 @@ import {
   type PlayerSavesRequestMessage,
   type PlayerSavesResultMessage,
   type PlayerToParentMessage,
+  parseDiscCue,
   parseParentToPlayerMessage,
   parsePlayerInitMessage,
+  playerFirmware,
   type RewindMode,
   SHIPWEB_PLAYER_PATH,
   SHIPWEB_RUNTIME,
+  trackName,
 } from '@romd/player-protocol';
 import { createSessionBindings } from './bindings';
 import type { PlayerRuntimeConfig } from './config';
 import { createSessionControls } from './controls';
+import { createExternalFiles, requestLocalFirmware } from './firmware';
 import { repairGamepads } from './gamepads';
 import { watchControllerStart } from './launchPad';
 import { previewResume } from './resume';
@@ -26,6 +34,7 @@ import {
   browserSaveName,
   hasNativeState,
   readNativeState,
+  resolveDiscSaveId,
   scopeBrowserSaveDatabase,
 } from './saveStorage';
 import { createSessionSaves, rewindKeepingGameSave, type SessionSaves } from './saves';
@@ -42,6 +51,16 @@ import { SessionTransport } from './transport';
 
 export const ASSET_LOADING_TIMEOUT_MS = 20_000;
 export const CORE_LOADING_TIMEOUT_MS = 30_000;
+// Disc startup copies all tracks into the core's filesystem after the Start gesture.
+const DISC_LOADING_TIMEOUT_MS = 120_000;
+
+// Preserve the original four cores' extensionless save identities.
+const extensionlessCores = new Set([
+  'fceumm',
+  'snes9x',
+  'gambatte',
+  'mgba',
+]);
 
 interface EmulatorJsApi extends EmulatorJsExitApi {
   on(event: string, callback: (data?: unknown) => void): void;
@@ -52,6 +71,9 @@ declare global {
     EJS_player?: string;
     EJS_core?: string;
     EJS_controlScheme?: string;
+    EJS_disableCue?: boolean;
+    EJS_defaultOptions?: Record<string, string>;
+    EJS_externalFiles?: Record<string, Blob>;
     EJS_gameName?: string;
     EJS_gameUrl?: string | File;
     EJS_pathtodata?: string;
@@ -116,6 +138,8 @@ export class PlayerBridge {
   private saves: SessionSaves | null = null;
   private stateStorage: Promise<StateStorage> | null = null;
   private savesWork: Promise<void> = Promise.resolve();
+  private localFirmware?: FirmwareSpec;
+  private discSession = false;
   private loaded: Pick<PlayerLoadMessage, 'core' | 'saveId' | 'resumeEnabled'> | null = null;
   private pendingResume?: PlayerLoadMessage['resume'];
   private restoring = false;
@@ -214,6 +238,16 @@ export class PlayerBridge {
         ? []
         : [
             'session-controls',
+            ...(this.runtimes.includes(COLECO_BIOS.core)
+              ? [
+                  COLECO_BIOS.feature,
+                ]
+              : []),
+            ...(Object.values(DISC_SYSTEMS).some((spec) => this.runtimes.includes(spec.core))
+              ? [
+                  DISC_FEATURE,
+                ]
+              : []),
             ...(this.config.emulatorJs.version === PINNED_SHUTDOWN_EMULATORJS_VERSION
               ? [
                   'session-shell',
@@ -426,14 +460,15 @@ export class PlayerBridge {
       }
       return;
     }
-    this.load(message);
+    void this.load(message);
   };
 
   private async sendResumePreview(saveId: string, core: string): Promise<void> {
     try {
+      const storageId = await resolveDiscSaveId(this.dependencies.window, saveId);
       const point = await previewResume(
         this.dependencies.window.indexedDB,
-        saveId,
+        storageId,
         core,
         this.config.emulatorJs.version,
       );
@@ -446,46 +481,105 @@ export class PlayerBridge {
     }
   }
 
-  private load(message: PlayerLoadMessage): void {
+  private async load(message: PlayerLoadMessage): Promise<void> {
     try {
       this.displayName = message.displayName;
-      this.loaded = message;
       this.pendingResume = message.resume;
-      this.romUrl = this.dependencies.createObjectURL(message.rom);
       this.dependencies.document.title = `${message.displayName} — ROMD Player`;
       this.setStatus(`Loading ${message.displayName}…`);
 
       const playerWindow = this.dependencies.window;
       playerWindow.EJS_player = '#game';
       playerWindow.EJS_core = message.core;
-      const saveName = browserSaveName(message.saveId);
+      const disc = message.disc && DISC_SYSTEMS[message.disc.system];
+      this.discSession = !!disc;
+      const firmware = playerFirmware(message.core, message.disc?.system);
+      this.localFirmware = message.bios || message.disc?.builtin ? undefined : firmware;
+      const files = firmware
+        ? createExternalFiles(firmware, message.bios, this.savePreparation.signal)
+        : undefined;
+      playerWindow.EJS_externalFiles = files;
+      playerWindow.EJS_disableCue = !!disc;
+      let rom = message.rom;
+      if (message.disc?.tracks.length && files) {
+        try {
+          const cue = parseDiscCue(await rom.text());
+          if (this.savePreparation.signal.aborted) return;
+          if (cue.files.length !== message.disc.tracks.length)
+            throw new Error('Missing disc track.');
+          message.disc.tracks.forEach((track, index) => {
+            files[`/${trackName(index)}`] = track;
+          });
+          rom = new Blob([
+            cue.sheet,
+          ]);
+        } catch {
+          this.failLoading(
+            'invalid-message',
+            'The player could not prepare the CUE and BIN tracks.',
+          );
+          return;
+        }
+      }
+      let saveId = message.saveId;
+      if (message.disc?.previousSaveId) {
+        try {
+          saveId = await resolveDiscSaveId(playerWindow, saveId, message.disc.previousSaveId);
+        } catch (error) {
+          if (!this.savePreparation.signal.aborted)
+            this.failLoading('save-storage-failed', toErrorMessage(error));
+          return;
+        }
+        if (this.savePreparation.signal.aborted) return;
+      }
+      this.loaded = {
+        core: message.core,
+        resumeEnabled: message.resumeEnabled,
+        saveId,
+      };
+      const saveName = browserSaveName(saveId);
       playerWindow.EJS_gameName = saveName;
-      // 4.2.3 uses a File's name for the core's ROM filename. Preserve Sega
-      // and N64 extensions while keeping storage account- and content-scoped.
-      const namedRom = [
-        'genesis_plus_gx',
-        'smsplus',
-        'mupen64plus_next',
-      ].includes(message.core);
-      const extension = message.relativePath.split('.').pop()?.toLowerCase();
-      playerWindow.EJS_gameUrl = namedRom
-        ? new File(
-            [
-              message.rom,
-            ],
-            `${saveName}.${extension}`,
-          )
-        : this.romUrl;
-      // A concrete shared core defaults to the first matching system (Master
-      // System in 4.2.3), so select the Genesis/Game Gear controls explicitly.
+      // 4.2.3 uses the name of a File to detect its media format.
+      const extension = /\.([a-z0-9]+)$/i.exec(message.relativePath)?.[1].toLowerCase();
+      if (extensionlessCores.has(message.core)) {
+        this.romUrl = this.dependencies.createObjectURL(message.rom);
+        playerWindow.EJS_gameUrl = this.romUrl;
+      } else if (extension) {
+        playerWindow.EJS_gameUrl = new File(
+          [
+            rom,
+          ],
+          `${saveName}.${extension}`,
+        );
+      } else {
+        this.failLoading('invalid-message', 'The game needs a file extension.');
+        return;
+      }
+      // 4.2.3 infers controls from the first system using the core. Both
+      // Genesis Plus GX and PicoDrive would otherwise default to Master System.
       playerWindow.EJS_controlScheme = undefined;
-      if (message.core === 'genesis_plus_gx') {
+      if (disc) {
+        playerWindow.EJS_controlScheme = disc.controls;
+      } else if (message.core === 'genesis_plus_gx') {
         playerWindow.EJS_controlScheme = extension === 'gg' ? 'segaGG' : 'segaMD';
       } else if (message.core === 'smsplus') {
         playerWindow.EJS_controlScheme = 'segaMS';
       } else if (message.core === 'mupen64plus_next') {
         playerWindow.EJS_controlScheme = 'n64';
+      } else if (message.core === 'picodrive') {
+        playerWindow.EJS_controlScheme = 'sega32x';
       }
+      playerWindow.EJS_defaultOptions =
+        message.disc?.system === 'saturn'
+          ? {
+              yabause_force_hle_bios: message.disc.builtin ? 'enabled' : 'disabled',
+            }
+          : message.core === 'melonds'
+            ? {
+                lockMouse: 'disabled',
+                melonds_touch_mode: 'Touch',
+              }
+            : undefined;
       playerWindow.EJS_pathtodata = this.config.emulatorJs.dataPath;
       playerWindow.EJS_startOnLoaded = false;
       // Supported by the pinned 4.2.3 loader; leave the real start gesture inside
@@ -527,14 +621,14 @@ export class PlayerBridge {
           playerWindow,
           this.dependencies.document,
           message.contentSha256,
-          message.saveId,
+          saveId,
           this.savePreparation.signal,
           () => this.postEvent('save-recovery-required'),
           message.recoverOlderSaves,
         )
         .then(() => {
           if (this.savePreparation.signal.aborted || this.failed || this.exited) return;
-          this.dependencies.scopeSaveDatabase(playerWindow.indexedDB, message.saveId);
+          this.dependencies.scopeSaveDatabase(playerWindow.indexedDB, saveId);
           this.postEvent('save-recovery-complete');
           this.assetTimer = this.dependencies.setTimeout(() => {
             this.failLoading(
@@ -572,6 +666,17 @@ export class PlayerBridge {
       emulator.on('start-clicked', this.handleStartClicked);
       emulator.on('saveSaveFiles', this.handleSaveUpdated);
       emulator.on('exit', this.handleEmulatorExit);
+      const start = this.enhanceStartButton();
+      if (this.localFirmware) {
+        const files = this.dependencies.window.EJS_externalFiles;
+        if (!start || !files)
+          throw new Error(`The ${this.localFirmware.label} prompt could not be opened.`);
+        requestLocalFirmware(this.localFirmware, start, files, this.savePreparation.signal, () => {
+          this.stopControllerStart = watchControllerStart(start, this.dependencies.window);
+        });
+      } else if (start) {
+        this.stopControllerStart = watchControllerStart(start, this.dependencies.window);
+      }
     } catch (error) {
       this.failLoading('asset-loading-failed', toErrorMessage(error));
       return;
@@ -581,24 +686,23 @@ export class PlayerBridge {
     this.registeringReady = false;
     this.clearAssetTimer();
     this.setStatus('');
-    this.enhanceStartButton();
     this.postEvent('ready');
   };
 
   // EmulatorJS 4.2.3 renders a clickable div. Preserve its click handler and
   // user activation while giving keyboard and assistive-tech users a button.
-  private enhanceStartButton(): void {
+  private enhanceStartButton(): HTMLElement | null {
     const button = this.dependencies.document.querySelector<HTMLElement>('.ejs_start_button');
-    if (!button) return;
+    if (!button) return null;
     button.setAttribute('role', 'button');
     button.tabIndex = 0;
-    this.stopControllerStart = watchControllerStart(button, this.dependencies.window);
     button.addEventListener('keydown', (event) => {
       if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
         event.preventDefault();
         button.click();
       }
     });
+    return button;
   }
 
   private readonly handleStartClicked = (): void => {
@@ -607,12 +711,15 @@ export class PlayerBridge {
     }
     this.stopControllerStart?.();
     this.stopControllerStart = undefined;
-    this.coreTimer = this.dependencies.setTimeout(() => {
-      this.failLoading(
-        'core-loading-timeout',
-        'The configured EmulatorJS core did not start in time.',
-      );
-    }, CORE_LOADING_TIMEOUT_MS);
+    this.coreTimer = this.dependencies.setTimeout(
+      () => {
+        this.failLoading(
+          'core-loading-timeout',
+          'The configured EmulatorJS core did not start in time.',
+        );
+      },
+      this.discSession ? DISC_LOADING_TIMEOUT_MS : CORE_LOADING_TIMEOUT_MS,
+    );
   };
 
   private failResume(): void {

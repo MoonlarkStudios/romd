@@ -155,7 +155,7 @@ shipweb_json=''
 if [ -r "$CONFIG_ROOT/shipweb/ready.json" ]; then
   shipweb_json=',"shipWeb":true'
 fi
-printf '%s\n' "{\"schemaVersion\":1,\"protocol\":2,\"emulatorJs\":{\"version\":\"$ROMD_PLAYER_PIN_VERSION\",\"source\":\"$source\",\"dataPath\":\"$data_path\"},\"cores\":$cores_json,\"allowedParents\":$parents_json$shipweb_json}" > "$config_tmp"
+printf '%s\n' "{\"schemaVersion\":1,\"protocol\":2,\"discMedia\":true,\"emulatorJs\":{\"version\":\"$ROMD_PLAYER_PIN_VERSION\",\"source\":\"$source\",\"dataPath\":\"$data_path\"},\"cores\":$cores_json,\"allowedParents\":$parents_json$shipweb_json}" > "$config_tmp"
 mv "$config_tmp" "$CONFIG_ROOT/player-config.json"
 
 [ -r "$NGINX_TEMPLATE" ] || fail "missing nginx template: $NGINX_TEMPLATE"

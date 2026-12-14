@@ -248,6 +248,172 @@ describe('createPlayerBridge', () => {
     ).toThrow(/same-origin/i);
   });
 
+  it.each([
+    true,
+    false,
+  ])('sends firmware bytes only to a player that supports them (advertised: %s)', async (supported) => {
+    const channel = installMessageChannel();
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const emulatorJs = {
+      version: '4.2.3',
+      source: 'cdn' as const,
+      dataPath: 'https://example.test/data/',
+    };
+    const cores = [
+      'gearcoleco',
+    ];
+    const bridge = createPlayerBridge(
+      frame,
+      {
+        playerOrigin: 'http://player.localhost:5175',
+        emulatorJs,
+        cores,
+      },
+      {
+        core: 'gearcoleco',
+        displayName: 'Test',
+        saveId: 'a'.repeat(64),
+        verifiedFile: {
+          relativePath: 'Test.col',
+          sha256: 'b'.repeat(64),
+          blob: new Blob([
+            'test',
+          ]),
+        },
+        verifiedBios: new File(
+          [
+            new Uint8Array(8192),
+          ],
+          'private.bin',
+        ),
+      },
+      vi.fn(),
+    );
+    frame.dispatchEvent(new Event('load'));
+    channel.port1.receive({
+      type: 'hello',
+      protocol: 2,
+      emulatorJs,
+      cores,
+      features: supported
+        ? [
+            'coleco-bios',
+          ]
+        : [],
+    });
+    if (supported) {
+      const load = channel.port1.postMessage.mock.calls[0]?.[0];
+      expect(load).toMatchObject({
+        type: 'load',
+        bios: expect.any(Blob),
+      });
+      expect(load.bios).not.toBeInstanceOf(File);
+      expect(load.bios.size).toBe(8192);
+      channel.port1.receive({
+        type: 'event',
+        event: 'ready',
+      });
+      await bridge.ready;
+    } else {
+      await expect(bridge.ready).rejects.toMatchObject({
+        code: 'unsupported-bios',
+      });
+      expect(channel.port1.postMessage).not.toHaveBeenCalled();
+    }
+    bridge.dispose();
+    frame.remove();
+  });
+
+  it.each([
+    true,
+    false,
+  ])('requires disc negotiation before handing a CD to a shared core (%s)', async (supported) => {
+    const channel = installMessageChannel();
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const emulatorJs = {
+      version: '4.2.3',
+      source: 'cdn' as const,
+      dataPath: 'https://example.test/data/',
+    };
+    const cores = [
+      'genesis_plus_gx',
+    ];
+    const bridge = createPlayerBridge(
+      frame,
+      {
+        playerOrigin: 'http://player.localhost:5175',
+        emulatorJs,
+        cores,
+      },
+      {
+        core: 'genesis_plus_gx',
+        displayName: 'Game',
+        saveId: 'a'.repeat(64),
+        disc: {
+          system: 'segacd',
+          tracks: [
+            new Blob([
+              'data',
+            ]),
+          ],
+        },
+        verifiedFile: {
+          relativePath: 'Sample.cue',
+          sha256: 'b'.repeat(64),
+          contentSha256: 'c'.repeat(64),
+          blob: new Blob([
+            'sheet',
+          ]),
+        },
+        verifiedBios: new Blob([
+          new Uint8Array(131072),
+        ]),
+      },
+      vi.fn(),
+    );
+    frame.dispatchEvent(new Event('load'));
+    channel.port1.receive({
+      type: 'hello',
+      protocol: 2,
+      emulatorJs,
+      cores,
+      features: supported
+        ? [
+            'disc-media',
+          ]
+        : [
+            'coleco-bios',
+          ],
+    });
+    if (supported) {
+      expect(channel.port1.postMessage.mock.calls[0]?.[0]).toMatchObject({
+        type: 'load',
+        disc: {
+          system: 'segacd',
+          tracks: [
+            expect.any(Blob),
+          ],
+        },
+        bios: expect.any(Blob),
+        contentSha256: 'c'.repeat(64),
+      });
+      channel.port1.receive({
+        type: 'event',
+        event: 'ready',
+      });
+      await bridge.ready;
+    } else {
+      await expect(bridge.ready).rejects.toMatchObject({
+        code: 'unsupported-disc',
+      });
+      expect(channel.port1.postMessage).not.toHaveBeenCalled();
+    }
+    bridge.dispose();
+    frame.remove();
+  });
+
   it('transfers a port, validates hello, and sends only verified ROM data in load', async () => {
     vi.useFakeTimers();
     const channel = installMessageChannel();

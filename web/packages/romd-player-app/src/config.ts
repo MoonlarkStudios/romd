@@ -25,6 +25,7 @@ export interface PlayerRuntimeConfig {
   };
   cores: string[];
   allowedParents: string[];
+  discMedia?: boolean;
   shipWeb?: boolean;
 }
 
@@ -128,6 +129,9 @@ export function parsePlayerRuntimeConfig(
     },
     cores,
     allowedParents,
+    ...(value.discMedia === true && {
+      discMedia: true,
+    }),
     ...(value.shipWeb === true && {
       shipWeb: true,
     }),

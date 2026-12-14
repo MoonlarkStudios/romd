@@ -4,8 +4,10 @@ import {
   browserSaveName,
   copyOlderSaves,
   inspectOlderSaves,
+  resolveDiscSaveId,
   scopeBrowserSaveDatabase,
 } from './saveStorage';
+import { browserStateDatabase } from './stateStorage';
 
 const hash = 'a'.repeat(64);
 const saveId = 'b'.repeat(64);
@@ -26,6 +28,51 @@ describe('pinned EmulatorJS save recovery', () => {
   let factory: IDBFactory;
   beforeEach(() => {
     factory = new IDBFactory();
+  });
+
+  it('uses a normalized disc identity for a fresh game without creating databases', async () => {
+    const win = {
+      indexedDB: factory,
+      localStorage,
+    };
+    expect(await resolveDiscSaveId(win, saveId, hash)).toBe(saveId);
+    expect(await factory.databases()).toEqual([]);
+  });
+
+  it.each([
+    browserSaveDatabase,
+    browserStateDatabase,
+  ])('retains existing progress in %s across equivalent sheets and prefers canonical progress', async (database) => {
+    const win = {
+      indexedDB: factory,
+      localStorage,
+    };
+    const equivalent = 'c'.repeat(64);
+    const differentAccount = 'd'.repeat(64);
+    await seed(database(hash), 1, 'states', []);
+    expect(await resolveDiscSaveId(win, saveId, hash)).toBe(hash);
+    expect(await resolveDiscSaveId(win, saveId, equivalent)).toBe(hash);
+    expect(await resolveDiscSaveId(win, differentAccount, equivalent)).toBe(differentAccount);
+    await seed(browserStateDatabase(saveId), 1, 'states', []);
+    expect(await resolveDiscSaveId(win, saveId, hash)).toBe(saveId);
+    expect(await factory.databases()).toHaveLength(2);
+    localStorage.removeItem(`romd.player.disc.${saveId}`);
+  });
+
+  it('can still open an existing raw disc save when local storage is blocked', async () => {
+    const win = {
+      indexedDB: factory,
+      get localStorage(): Storage {
+        throw new Error('blocked');
+      },
+    };
+    await seed(accountDatabase, 21, 'FILE_DATA', [
+      [
+        newPath,
+        payload,
+      ],
+    ]);
+    expect(await resolveDiscSaveId(win, hash, saveId)).toBe(saveId);
   });
 
   it('redirects the native mount database for the frame lifetime without exposing or deleting shared saves', async () => {

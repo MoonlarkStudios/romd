@@ -155,6 +155,7 @@
   margin-inline-start: -10px;
   border: 0;
 }
+.frame[data-local-firmware] { height: 136px; }
 .frame:not([data-ready]) { position: absolute; visibility: hidden; }
 .launch[data-recovering] .deck { width: min(100%, 720px); }
 .frame[data-recovering] { width: 100%; height: min(65vh, 560px); min-height: 260px; margin: 0; border-radius: var(--mantine-radius-lg); }

@@ -2,11 +2,14 @@ import { getConsumerPlaybackConfig } from '@romd/consumer-api-client';
 import {
   type BindingChange,
   type BindingLayout,
+  COLECO_BIOS,
+  DISC_FEATURE,
   type InitialLayout,
   PLAYER_PROTOCOL_LIMITS,
   PLAYER_PROTOCOL_VERSION,
   type PlayerBindingsMessage,
   type PlayerControlAction,
+  type PlayerDisc,
   type PlayerEventMessage,
   type PlayerHelloMessage,
   type PlayerSavesMessage,
@@ -16,7 +19,9 @@ import {
   type PlayerSoundMessage,
   type PlayerTimelineMessage,
   type PlayerTransportMessage,
+  parsePlayerDisc,
   parsePlayerToParentMessage,
+  playerFirmware,
   type ResumePoint,
   SHIPWEB_RUNTIME,
   type TransportCommand,
@@ -33,6 +38,7 @@ const shutdownTimeoutMs = 5_000;
 export interface PlayerCapability {
   playerOrigin: string;
   saveStorageWarning?: string;
+  discMedia?: boolean;
   shipWeb?: boolean;
   emulatorJs: {
     version: string;
@@ -55,7 +61,11 @@ export type PlayerCapabilityResult =
 export interface PlayerBridgeLoad {
   core: BrowserPlaybackRuntime;
   displayName: string;
-  verifiedFile: Pick<VerifiedDownload, 'blob' | 'sha256' | 'relativePath'>;
+  verifiedFile: Pick<VerifiedDownload, 'blob' | 'sha256' | 'relativePath'> & {
+    contentSha256?: string;
+  };
+  verifiedBios?: Blob;
+  disc?: PlayerDisc;
   saveId: string;
   recoverOlderSaves?: boolean;
   resume?: ResumePoint;
@@ -100,6 +110,7 @@ interface PlayerRuntimeConfig {
   };
   cores: string[];
   allowedParents: string[];
+  discMedia?: boolean;
   shipWeb?: boolean;
 }
 
@@ -178,6 +189,9 @@ export async function fetchPlayerCapability(signal?: AbortSignal): Promise<Playe
         : {}),
       emulatorJs: runtimeConfig.emulatorJs,
       cores: runtimeConfig.cores,
+      ...(runtimeConfig.discMedia && {
+        discMedia: true,
+      }),
       ...(runtimeConfig.shipWeb && {
         shipWeb: true,
       }),
@@ -311,6 +325,32 @@ export function createPlayerBridge(
         return;
       }
 
+      const { blob, sha256, relativePath } = load.verifiedFile;
+      const disc = parsePlayerDisc(load.disc, load.core, relativePath, blob);
+      if (disc === null || (disc && !message.features?.includes(DISC_FEATURE))) {
+        settleFailure(
+          new PlayerBridgeError('This player cannot launch the selected disc.', 'unsupported-disc'),
+        );
+        return;
+      }
+      const bios = load.verifiedBios;
+      const firmware = playerFirmware(load.core, disc?.system);
+      if (
+        bios &&
+        (!firmware ||
+          (!disc && !message.features?.includes(COLECO_BIOS.feature)) ||
+          disc?.builtin ||
+          bios.size !== firmware.bytes)
+      ) {
+        settleFailure(
+          new PlayerBridgeError(
+            'This player cannot use the ROMD BIOS. Retry and choose a local file.',
+            'unsupported-bios',
+          ),
+        );
+        return;
+      }
+
       controlsNegotiated = message.features?.includes('session-controls') === true;
       if (controlsNegotiated)
         port?.postMessage({
@@ -377,12 +417,16 @@ export function createPlayerBridge(
           type: 'enable-transport',
         });
       }
-      const { blob, sha256, relativePath } = load.verifiedFile;
       port?.postMessage({
         type: 'load',
         core: load.core,
         displayName: load.displayName,
-        contentSha256: sha256,
+        contentSha256: load.verifiedFile.contentSha256 ?? sha256,
+        ...(disc
+          ? {
+              disc,
+            }
+          : {}),
         saveId: load.saveId,
         ...(resumeEnabled && {
           resumeEnabled: true,
@@ -393,6 +437,11 @@ export function createPlayerBridge(
         recoverOlderSaves: load.recoverOlderSaves === true,
         relativePath,
         rom: blob,
+        ...(bios
+          ? {
+              bios: bios.slice(),
+            }
+          : {}),
       });
       emulatorTimer = setTimeout(() => {
         settleFailure(
@@ -734,6 +783,9 @@ function parseRuntimeConfig(value: unknown): PlayerRuntimeConfig | null {
     allowedParents: [
       ...value.allowedParents,
     ],
+    ...(value.discMedia === true && {
+      discMedia: true,
+    }),
     ...(value.shipWeb === true && {
       shipWeb: true,
     }),

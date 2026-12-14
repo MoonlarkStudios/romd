@@ -1,4 +1,5 @@
 import type { ConsumerRelease, ConsumerReleaseManifest } from '@romd/consumer-api-client';
+import { DISC_LIMITS } from '@romd/player-protocol';
 import emulatorJsPin from '../../../../tools/emulatorjs/pin.json';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
 import {
@@ -6,6 +7,7 @@ import {
   browserPlaybackPlatforms,
   getBrowserPlaybackPreflight,
   getBrowserPlaybackSupport,
+  hasBrowserPlaybackPlatform,
 } from './browserPlayback';
 
 const title = {
@@ -102,6 +104,34 @@ describe('getBrowserPlaybackPreflight', () => {
   });
 });
 
+function playerWithCores(...cores: string[]) {
+  return {
+    cores,
+    discMedia: true,
+  };
+}
+
+function formats(key: string, core: string, ...extensions: string[]) {
+  return extensions.map(
+    (extension) =>
+      [
+        key,
+        extension,
+        core,
+      ] as const,
+  );
+}
+
+function unsupportedFormats(key: string, ...extensions: string[]) {
+  return extensions.map(
+    (extension) =>
+      [
+        key,
+        extension,
+      ] as const,
+  );
+}
+
 describe('getBrowserPlaybackSupport', () => {
   it('keeps the platform registry aligned with the deployed player core pin', () => {
     expect(
@@ -116,51 +146,26 @@ describe('getBrowserPlaybackSupport', () => {
   });
 
   it.each([
-    [
-      'n64',
-      'z64',
-      'mupen64plus_next',
-    ],
-    [
-      'n64',
-      'n64',
-      'mupen64plus_next',
-    ],
-    [
-      'n64',
-      'v64',
-      'mupen64plus_next',
-    ],
-    [
-      'genesis',
-      'md',
-      'genesis_plus_gx',
-    ],
-    [
-      'genesis',
-      'gen',
-      'genesis_plus_gx',
-    ],
-    [
-      'genesis',
-      'bin',
-      'genesis_plus_gx',
-    ],
-    [
-      'genesis',
-      'smd',
-      'genesis_plus_gx',
-    ],
-    [
-      'sms',
-      'sms',
-      'smsplus',
-    ],
-    [
-      'gg',
-      'gg',
-      'genesis_plus_gx',
-    ],
+    ...formats('n64', 'mupen64plus_next', 'z64', 'n64', 'v64'),
+    ...formats('genesis', 'genesis_plus_gx', 'md', 'gen', 'bin', 'smd'),
+    ...formats('sms', 'smsplus', 'sms'),
+    ...formats('gg', 'genesis_plus_gx', 'gg'),
+    ...formats('2600', 'stella2014', 'a26', 'bin'),
+    ...formats('5200', 'a5200', 'a52', 'bin'),
+    ...formats('7800', 'prosystem', 'a78', 'bin'),
+    ...formats('jaguar', 'virtualjaguar', 'j64', 'jag', 'rom', 'bin'),
+    ...formats('lynx', 'handy', 'lnx', 'lyx'),
+    ...formats('coleco', 'gearcoleco', 'col', 'cv', 'rom', 'bin'),
+    ...formats('c64', 'vice_x64sc', 'crt'),
+    ...formats('32x', 'picodrive', '32x'),
+    ...formats('tg16', 'mednafen_pce', 'pce'),
+    ...formats('sgx', 'mednafen_pce', 'sgx', 'pce'),
+    ...formats('vb', 'beetle_vb', 'vb', 'vboy', 'bin'),
+    ...formats('ngp', 'mednafen_ngp', 'ngp'),
+    ...formats('ngpc', 'mednafen_ngp', 'ngc', 'ngpc', 'npc'),
+    ...formats('ws', 'mednafen_wswan', 'ws'),
+    ...formats('wsc', 'mednafen_wswan', 'wsc'),
+    ...formats('nds', 'melonds', 'nds'),
   ])('launches %s .%s only when %s is advertised', (key, extension, core) => {
     const platformTitle = {
       ...title,
@@ -174,15 +179,13 @@ describe('getBrowserPlaybackSupport', () => {
       ...createManifest(`Games/Game.${extension.toUpperCase()}`, '1024'),
       systemKey: key,
     };
+    expect(hasBrowserPlaybackPlatform(key, playerWithCores(core))).toBe(true);
+    expect(hasBrowserPlaybackPlatform(key, playerWithCores())).toBe(false);
+    expect(getBrowserPlaybackPreflight(platformTitle, release, playerWithCores(core)).status).toBe(
+      'playable',
+    );
     expect(
-      getBrowserPlaybackPreflight(platformTitle, release, [
-        core,
-      ]).status,
-    ).toBe('playable');
-    expect(
-      getBrowserPlaybackSupport(platformTitle, release, manifest, [
-        core,
-      ]),
+      getBrowserPlaybackSupport(platformTitle, release, manifest, playerWithCores(core)),
     ).toMatchObject({
       status: 'supported',
       candidate: {
@@ -190,69 +193,37 @@ describe('getBrowserPlaybackSupport', () => {
         sizeBytes: 1024,
       },
     });
-    expect(getBrowserPlaybackPreflight(platformTitle, release, []).status).toBe('download-only');
-    expect(getBrowserPlaybackSupport(platformTitle, release, manifest, []).status).toBe(
-      'unsupported',
+    expect(getBrowserPlaybackPreflight(platformTitle, release, playerWithCores()).status).toBe(
+      'download-only',
     );
+    expect(
+      getBrowserPlaybackSupport(platformTitle, release, manifest, playerWithCores()).status,
+    ).toBe('unsupported');
   });
 
   it.each([
-    [
-      'n64',
-      'zip',
-    ],
-    [
-      'n64',
-      'ndd',
-    ],
-    [
-      'n64',
-      'bin',
-    ],
-    [
-      'nes',
-      'z64',
-    ],
-    [
-      'genesis',
-      'gg',
-    ],
-    [
-      'gg',
-      'md',
-    ],
-    [
-      'sms',
-      'gg',
-    ],
-    [
-      'segacd',
-      'bin',
-    ],
-    [
-      '32x',
-      'bin',
-    ],
-    [
-      'psx',
-      'bin',
-    ],
-    [
-      'genesis',
-      'cue',
-    ],
-    [
-      'genesis',
-      'chd',
-    ],
-    [
-      'genesis',
-      'zip',
-    ],
-    [
-      'gg',
-      '7z',
-    ],
+    ...unsupportedFormats('n64', 'zip', 'ndd', 'bin'),
+    ...unsupportedFormats('nes', 'z64'),
+    ...unsupportedFormats('genesis', 'gg', 'cue', 'chd', 'zip'),
+    ...unsupportedFormats('gg', 'md', '7z'),
+    ...unsupportedFormats('sms', 'gg'),
+    ...unsupportedFormats('segacd', 'bin'),
+    ...unsupportedFormats('32x', 'bin', 'cue', 'md'),
+    ...unsupportedFormats('psx', 'bin'),
+    ...unsupportedFormats('nds', 'zip', '3ds', 'dsi'),
+    ...unsupportedFormats('3ds', 'nds'),
+    ...unsupportedFormats('tg16', 'cue', 'chd'),
+    ...unsupportedFormats('tgcd', 'pce'),
+    ...unsupportedFormats('sgx', 'iso'),
+    ...unsupportedFormats('ngp', 'ngc'),
+    ...unsupportedFormats('ngpc', 'ngp'),
+    ...unsupportedFormats('ws', 'wsc'),
+    ...unsupportedFormats('wsc', 'ws'),
+    ...unsupportedFormats('c64', 'd64'),
+    ...unsupportedFormats('2600', 'a78'),
+    ...unsupportedFormats('coleco', 'zip'),
+    ...unsupportedFormats('jaguar', 'cdi'),
+    ...unsupportedFormats('neogeo', 'zip'),
   ])('does not infer support for %s from a .%s file', (key, extension) => {
     const platformTitle = {
       ...title,
@@ -267,7 +238,12 @@ describe('getBrowserPlaybackSupport', () => {
       systemKey: key,
     };
     expect(
-      getBrowserPlaybackSupport(platformTitle, release, manifest, emulatorJsPin.cores).status,
+      getBrowserPlaybackSupport(
+        platformTitle,
+        release,
+        manifest,
+        playerWithCores(...emulatorJsPin.cores),
+      ).status,
     ).toBe('unsupported');
   });
 
@@ -299,12 +275,171 @@ describe('getBrowserPlaybackSupport', () => {
       ...createManifest('Game.z64', String(size)),
       systemKey: 'n64',
     };
-    expect(getBrowserPlaybackPreflight(n64Title, n64Release, emulatorJsPin.cores).status).toBe(
-      preflightStatus,
-    );
     expect(
-      getBrowserPlaybackSupport(n64Title, n64Release, manifest, emulatorJsPin.cores).status,
+      getBrowserPlaybackPreflight(n64Title, n64Release, playerWithCores(...emulatorJsPin.cores))
+        .status,
+    ).toBe(preflightStatus);
+    expect(
+      getBrowserPlaybackSupport(
+        n64Title,
+        n64Release,
+        manifest,
+        playerWithCores(...emulatorJsPin.cores),
+      ).status,
     ).toBe(supportStatus);
+  });
+
+  it('checks DS metadata before fetching and checks the delivered file independently', () => {
+    const ds = {
+      system: {
+        ...title.system,
+        key: 'nds',
+      },
+    };
+    const dsRelease = {
+      ...release,
+      sizeBytes: String(browserPlaybackMaxBytes),
+      originalRom: {
+        fileExtension: '.NDS',
+        sizeBytes: String(browserPlaybackMaxBytes),
+        sha1: 'a'.repeat(40),
+      },
+    };
+    const manifest = {
+      ...createManifest('Game.nds', dsRelease.sizeBytes),
+      systemKey: 'nds',
+    };
+    const cores = [
+      'melonds',
+    ];
+    expect(getBrowserPlaybackPreflight(ds, dsRelease, playerWithCores(...cores))).toMatchObject({
+      status: 'playable',
+      systemName: 'Nintendo DS',
+      maxBytes: browserPlaybackMaxBytes,
+    });
+    expect(
+      getBrowserPlaybackPreflight(
+        ds,
+        {
+          ...dsRelease,
+          originalRom: {
+            ...dsRelease.originalRom,
+            fileExtension: '.zip',
+          },
+        },
+        playerWithCores(...cores),
+      ).status,
+    ).toBe('download-only');
+    expect(
+      getBrowserPlaybackSupport(ds, dsRelease, manifest, playerWithCores(...cores)).status,
+    ).toBe('supported');
+    manifest.items[0].relativePath = 'Game.zip';
+    expect(
+      getBrowserPlaybackSupport(ds, dsRelease, manifest, playerWithCores(...cores)).status,
+    ).toBe('unsupported');
+    manifest.items[0].relativePath = 'Game.nds';
+    const oversized = String(browserPlaybackMaxBytes + 1);
+    expect(
+      getBrowserPlaybackPreflight(
+        ds,
+        {
+          ...dsRelease,
+          sizeBytes: oversized,
+        },
+        playerWithCores(...cores),
+      ).status,
+    ).toBe('download-only');
+    manifest.items[0].sizeBytes = oversized;
+    expect(
+      getBrowserPlaybackSupport(ds, dsRelease, manifest, playerWithCores(...cores)).status,
+    ).toBe('unsupported');
+  });
+
+  it('requires an available original item with a grant and complete delivery', () => {
+    const manifest = createManifest('Game.sfc', release.sizeBytes);
+    const [item] = manifest.items;
+    for (const candidate of [
+      {
+        ...manifest,
+        isDeliveryComplete: false,
+      },
+      {
+        ...manifest,
+        items: [
+          {
+            ...item,
+            provenance: 'Derived' as const,
+          },
+        ],
+      },
+      {
+        ...manifest,
+        items: [
+          {
+            ...item,
+            contentGrant: null,
+          },
+        ],
+      },
+      {
+        ...manifest,
+        items: [
+          {
+            ...item,
+            isAvailable: false,
+          },
+        ],
+      },
+      {
+        ...manifest,
+        items: [
+          {
+            ...item,
+            sha256: null,
+          },
+        ],
+      },
+    ]) {
+      expect(getBrowserPlaybackSupport(title, release, candidate).status).toBe('unsupported');
+    }
+  });
+
+  it('accepts a .bin cartridge but rejects the same file with a disk or unknown role', () => {
+    const coleco = {
+      system: {
+        ...title.system,
+        key: 'coleco',
+      },
+    };
+    const manifest = {
+      ...createManifest('Game.bin', '8192'),
+      systemKey: 'coleco',
+    };
+    expect(getBrowserPlaybackSupport(coleco, release, manifest).status).toBe('supported');
+    for (const role of [
+      'disk',
+      'unknown',
+    ]) {
+      manifest.items[0].role = role;
+      expect(getBrowserPlaybackSupport(coleco, release, manifest).status).toBe('unsupported');
+    }
+  });
+
+  it('rejects a shared .bin extension from another system or release', () => {
+    const atari = {
+      system: {
+        ...title.system,
+        key: '2600',
+      },
+    };
+    const manifest = {
+      ...createManifest('Game.bin', '4096'),
+      systemKey: '5200',
+    };
+    expect(getBrowserPlaybackSupport(atari, release, manifest).status).toBe('unsupported');
+    manifest.systemKey = '2600';
+    manifest.releaseId = 'another-release';
+    expect(getBrowserPlaybackSupport(atari, release, manifest).status).toBe('unsupported');
   });
 
   it('maps a small SNES manifest item to the EmulatorJS SNES core', () => {
@@ -333,7 +468,10 @@ describe('getBrowserPlaybackSupport', () => {
         },
       },
       release,
-      createManifest('NES/Metroid.nes', '262144'),
+      {
+        ...createManifest('NES/Metroid.nes', '262144'),
+        systemKey: 'nes',
+      },
     );
     const gameBoySupport = getBrowserPlaybackSupport(
       {
@@ -345,7 +483,10 @@ describe('getBrowserPlaybackSupport', () => {
         },
       },
       release,
-      createManifest('GBC/Link.gb', '1048576'),
+      {
+        ...createManifest('GBC/Link.gb', '1048576'),
+        systemKey: 'gbc',
+      },
     );
 
     expect(nesSupport.status).toBe('supported');
@@ -452,10 +593,19 @@ describe('getBrowserPlaybackSupport', () => {
       ...emulatorJsPin.cores,
       'pcsx2',
     ];
-    const preflight = getBrowserPlaybackPreflight(ps2Title, ps2Release, availableCores);
+    const preflight = getBrowserPlaybackPreflight(
+      ps2Title,
+      ps2Release,
+      playerWithCores(...availableCores),
+    );
     expect(preflight.status).toBe('download-only');
     if (preflight.status === 'download-only') expect(preflight.reason).toMatch(/not mapped/i);
-    const support = getBrowserPlaybackSupport(ps2Title, ps2Release, manifest, availableCores);
+    const support = getBrowserPlaybackSupport(
+      ps2Title,
+      ps2Release,
+      manifest,
+      playerWithCores(...availableCores),
+    );
     expect(support.status).toBe('unsupported');
     if (support.status === 'unsupported')
       expect(support.reason).toMatch(/cartridge emulator core/i);
@@ -482,9 +632,7 @@ describe('getBrowserPlaybackSupport', () => {
   });
 
   it('gates mapped platforms against cores advertised by the player origin', () => {
-    const preflight = getBrowserPlaybackPreflight(title, release, [
-      'mgba',
-    ]);
+    const preflight = getBrowserPlaybackPreflight(title, release, playerWithCores('mgba'));
     expect(preflight.status).toBe('download-only');
     if (preflight.status === 'download-only') {
       expect(preflight.reason).toMatch(/not mapped/i);
@@ -494,9 +642,7 @@ describe('getBrowserPlaybackSupport', () => {
       title,
       release,
       createManifest('SNES/Super Metroid.sfc', '3145728'),
-      [
-        'mgba',
-      ],
+      playerWithCores('mgba'),
     );
     expect(support.status).toBe('unsupported');
   });
@@ -512,9 +658,7 @@ describe('getBrowserPlaybackSupport', () => {
         },
       },
       release,
-      [
-        'mgba',
-      ],
+      playerWithCores('mgba'),
     );
     expect(preflight.status).toBe('playable');
   });
@@ -548,6 +692,8 @@ function createManifest(relativePath: string, sizeBytes: string): ConsumerReleas
       {
         relativePath,
         role: 'rom',
+        provenance: 'Original',
+        formats: [],
         sizeBytes,
         sha256: 'abc123',
         isAvailable: true,
@@ -559,3 +705,170 @@ function createManifest(relativePath: string, sizeBytes: string): ConsumerReleas
     ],
   };
 }
+
+describe('single-disc launch plans', () => {
+  const discTitle = (key: string) => ({
+    ...title,
+    system: {
+      ...title.system,
+      key,
+    },
+  });
+  const discManifest = (systemKey: string, path: string, size = '750000000') => ({
+    ...createManifest(path, size),
+    systemKey,
+  });
+  const discRelease = {
+    ...release,
+    sizeBytes: '750000000',
+  };
+  it.each([
+    ...formats('psx', 'pcsx_rearmed', 'iso', 'chd'),
+    ...formats('saturn', 'yabause', 'chd', 'iso'),
+    ...formats('segacd', 'genesis_plus_gx', 'chd', 'iso'),
+    ...formats('tgcd', 'mednafen_pce', 'chd'),
+    ...formats('3do', 'opera', 'iso', 'chd'),
+  ])('accepts a full-size %s .%s with %s only', (key, extension, core) => {
+    const game = discTitle(key);
+    const manifest = discManifest(key, `Disc.${extension.toUpperCase()}`);
+    manifest.items[0].role = 'disk';
+    expect(getBrowserPlaybackPreflight(game, discRelease, playerWithCores(core))).toMatchObject({
+      status: 'playable',
+      maxBytes: DISC_LIMITS.bytes,
+    });
+    expect(
+      getBrowserPlaybackSupport(game, discRelease, manifest, playerWithCores(core)),
+    ).toMatchObject({
+      status: 'supported',
+      candidate: {
+        core,
+        sizeBytes: 750000000,
+        disc: {
+          system: key,
+          tracks: [],
+        },
+      },
+    });
+    expect(getBrowserPlaybackSupport(game, discRelease, manifest, playerWithCores()).status).toBe(
+      'unsupported',
+    );
+    expect(
+      getBrowserPlaybackPreflight(
+        game,
+        {
+          ...discRelease,
+          sizeBytes: String(DISC_LIMITS.bytes + 1),
+        },
+        playerWithCores(core),
+      ).status,
+    ).toBe('download-only');
+  });
+  it('requires disc support independently of a shared cartridge core', () => {
+    const older = {
+      cores: [
+        'genesis_plus_gx',
+      ],
+    };
+    const disc = discTitle('segacd');
+    expect(hasBrowserPlaybackPlatform('genesis', older)).toBe(true);
+    expect(hasBrowserPlaybackPlatform('segacd', older)).toBe(false);
+    expect(getBrowserPlaybackPreflight(disc, discRelease, older).status).toBe('download-only');
+    expect(
+      getBrowserPlaybackSupport(disc, discRelease, discManifest('segacd', 'Game.chd'), older)
+        .status,
+    ).toBe('unsupported');
+  });
+  function cueManifest() {
+    const manifest = discManifest('psx', 'Game/Game.cue', '200');
+    manifest.items.unshift(createManifest('Game/Track.bin', '740000000').items[0]);
+    return manifest;
+  }
+  const game = discTitle('psx');
+  it('follows the manifest launch target even when the CUE comes last or is derived', () => {
+    const manifest = cueManifest();
+    const support = {
+      status: 'supported',
+      candidate: {
+        item: manifest.items[1],
+        sizeBytes: 740000200,
+        disc: {
+          system: 'psx',
+          tracks: [
+            manifest.items[0],
+          ],
+        },
+      },
+    };
+    expect(getBrowserPlaybackSupport(game, discRelease, manifest)).toMatchObject(support);
+    manifest.isComplete = false;
+    const incomplete = {
+      ...discRelease,
+      isComplete: false,
+    };
+    expect(getBrowserPlaybackSupport(game, incomplete, manifest).status).toBe('unsupported');
+    manifest.items[1].provenance = 'Derived';
+    expect(getBrowserPlaybackPreflight(game, incomplete).status).toBe('needs-manifest');
+    expect(getBrowserPlaybackSupport(game, incomplete, manifest)).toMatchObject(support);
+    manifest.isDeliveryComplete = false;
+    expect(getBrowserPlaybackSupport(game, incomplete, manifest).status).toBe('unsupported');
+  });
+  it('rejects incomplete, ambiguous, over-limit or cross-directory disc layouts', () => {
+    const changes: ((manifest: ConsumerReleaseManifest) => void)[] = [
+      (m) => {
+        m.runtime.launch = null;
+      },
+      (m) => {
+        m.runtime.packaging = 'archive';
+      },
+      (m) => {
+        m.releaseId = 'unrelated';
+      },
+      (m) => {
+        m.items[0].isAvailable = false;
+      },
+      (m) => {
+        m.items[0].contentGrant = null;
+      },
+      (m) => {
+        m.items[0].provenance = 'Derived';
+      },
+      (m) => {
+        m.items[0].relativePath = 'Other/a.bin';
+      },
+      (m) => {
+        m.items[0].relativePath = 'Game/../a.bin';
+      },
+      (m) => {
+        m.items[0].relativePath = 'Game/two.cue';
+      },
+      (m) => {
+        m.items[0].role = 'patch';
+      },
+      (m) => {
+        m.items.shift();
+      },
+      (m) => {
+        m.items[0].sizeBytes = String(DISC_LIMITS.bytes);
+      },
+      (m) => {
+        m.items[1].sizeBytes = String(DISC_LIMITS.cueBytes + 1);
+      },
+      (m) => {
+        m.items.push({
+          ...m.items[0],
+          relativePath: 'Game/TRACK.BIN',
+          sizeBytes: '1',
+        });
+      },
+    ];
+    for (const change of changes) {
+      const manifest = cueManifest();
+      change(manifest);
+      expect(getBrowserPlaybackSupport(game, discRelease, manifest).status).toBe('unsupported');
+    }
+    expect(
+      getBrowserPlaybackSupport(discTitle('tgcd'), discRelease, discManifest('tgcd', 'Game.iso'))
+        .status,
+    ).toBe('unsupported');
+  });
+});
