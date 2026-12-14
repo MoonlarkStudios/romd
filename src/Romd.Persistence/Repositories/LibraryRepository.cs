@@ -131,6 +131,9 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             return $"Excluded title ID {missingExcludedTitleId} does not exist.";
         }
 
+        if (configuration.SelectedDiscSetIds.Count == 0)
+            return null;
+
         // Group decisions can change after a Library saves its choices. Retain those
         // durable references for review; only newly selected sets must be accepted.
         var savedConfiguration = existingLibraryId is { } libraryId

@@ -2,6 +2,7 @@ using Romd.Application.Common.Pagination;
 using Romd.Application.Common.Validation;
 using Romd.Contracts.Common.Models;
 using System.Data;
+using System.Runtime.CompilerServices;
 using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using Romd.Admin.Application.Catalog;
@@ -21,6 +22,7 @@ namespace Romd.Persistence.Repositories;
 public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
 {
     internal const int DefaultTitleBatchSize = 2048;
+    private const int OwnershipBatchesPerRead = 4;
     private readonly RomdDbContext context;
     private readonly ILibraryRepository libraries;
     private readonly ILibraryCandidateReader dataProvider;
@@ -130,7 +132,6 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
 
         var evaluatedAt = DateTimeOffset.UtcNow;
         int savedCount = 0, matchingCount = 0, addedCount = 0, removedCount = 0;
-        int lastTitleId = 0;
         var removalReasons = new Dictionary<string, int>(StringComparer.Ordinal);
         var filtered = new List<(TitleCandidates Title, string Name, bool WasEligible, string? Reason)>(limit);
         bool hasNextPage = false;
@@ -142,12 +143,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
 
         // Exact counts need both policies for every title. Only eligible rows on the
         // requested page need a full projection for ownership and playability.
-        while (true)
+        await foreach (var batch in ReadPreviewBatchesAsync(library.Configuration, configuration, deferOwnership, ct))
         {
-            var batch = await ReadPreviewBatchAsync(lastTitleId, library.Configuration, configuration, deferOwnership, ct);
-            if (batch.Length == 0)
-                break;
-
             // A title blocked by both policies needs no game lookup, even in the
             // excluded view. Its rating and the first applicable reason are already known.
             var gameIds = deferOwnership ? [] : batch
@@ -202,10 +199,6 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                 }
                 filtered.Add((title.Metadata, title.Name, wasEligible, reason));
             }
-
-            lastTitleId = batch[^1].Id;
-            if (batch.Length < titleBatchSize)
-                break;
         }
 
         if (deferOwnership)
@@ -250,50 +243,73 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
             });
     }
 
-    private async Task<PreviewTitle[]> ReadPreviewBatchAsync(int lastTitleId, LibraryConfiguration saved,
-        LibraryConfiguration draft, bool deferOwnership, CancellationToken ct)
+    private async IAsyncEnumerable<PreviewTitle[]> ReadPreviewBatchesAsync(
+        LibraryConfiguration saved, LibraryConfiguration draft, bool deferOwnership,
+        [EnumeratorCancellation] CancellationToken ct)
     {
+        // Source summaries have variable fanout. Only prefetch extra batches when
+        // this query returns just title metadata and ratings.
+        int windowSize = deferOwnership
+            ? titleBatchSize
+            : Math.Min(titleBatchSize, DefaultTitleBatchSize) * OwnershipBatchesPerRead;
+        int lastTitleId = 0;
         var sources = from link in context.EffectiveTitleSourceLinks()
                       join game in context.DatGames on link.SourceEntryId equals game.SourceEntryId
                       select new { link.TitleId, game.DatFileId };
 
-        // Limit titles before joining their ratings. Keep games separate so multiple
-        // boards and multiple sources never multiply each other's rows.
-        var metadata = await context.Titles.AsNoTracking().AsSingleQuery()
-            .Where(title => title.Id > lastTitleId).OrderBy(title => title.Id)
-            .Take(titleBatchSize)
-            .Select(title => new
-            {
-                title.Id,
-                title.Name,
-                title.PlatformId,
-                title.Genre,
-                // Probe the unique index instead of hashing all tracked titles per batch.
-                IsTracked = context.TrackedTitles.Where(tracked => tracked.TitleId == title.Id)
-                    .Select(tracked => (int?)tracked.TitleId).FirstOrDefault() != null,
-                SourceDatIds = deferOwnership
-                    ? sources.Where(source => source.TitleId == title.Id)
-                        .GroupBy(source => source.TitleId)
-                        .Select(group => EF.Functions.ArrayAgg(group.Select(source => source.DatFileId).Distinct()))
-                        .FirstOrDefault()
-                    : null,
-                Ratings = title.ContentRatings.Select(rating => new ContentRating
-                {
-                    Board = (RatingBoard)rating.Board,
-                    Code = rating.Code,
-                    Designation = (RatingDesignation)rating.Designation,
-                    MinimumAge = rating.MinimumAge,
-                    SourceId = rating.SourceId
-                }).ToArray()
-            }).ToListAsync(ct);
-
-        return metadata.Select(title =>
+        while (true)
         {
-            var facts = new TitleCandidates(title.Id, title.PlatformId, title.Genre, title.Ratings, [], title.IsTracked);
-            return new PreviewTitle(title.Name, facts, title.SourceDatIds ?? [],
-                MaterializedLibraryProjectionBuilder.GetTitleBlockReason(facts, saved),
-                MaterializedLibraryProjectionBuilder.GetTitleBlockReason(facts, draft));
-        }).ToArray();
+            // Limit titles before joining their ratings. Keep games separate so multiple
+            // boards and multiple sources never multiply each other's rows.
+            var metadata = await context.Titles.AsNoTracking().AsSingleQuery()
+                .Where(title => title.Id > lastTitleId).OrderBy(title => title.Id)
+                .Take(windowSize)
+                .Select(title => new
+                {
+                    title.Id,
+                    title.Name,
+                    title.PlatformId,
+                    title.Genre,
+                    // Probe the unique index instead of hashing all tracked titles per batch.
+                    IsTracked = context.TrackedTitles.Where(tracked => tracked.TitleId == title.Id)
+                        .Select(tracked => (int?)tracked.TitleId).FirstOrDefault() != null,
+                    SourceDatIds = deferOwnership
+                        ? sources.Where(source => source.TitleId == title.Id)
+                            .GroupBy(source => source.TitleId)
+                            .Select(group => EF.Functions.ArrayAgg(group.Select(source => source.DatFileId).Distinct()))
+                            .FirstOrDefault()
+                        : null,
+                    Ratings = title.ContentRatings.Select(rating => new ContentRating
+                    {
+                        Board = (RatingBoard)rating.Board,
+                        Code = rating.Code,
+                        Designation = (RatingDesignation)rating.Designation,
+                        MinimumAge = rating.MinimumAge,
+                        SourceId = rating.SourceId
+                    }).ToArray()
+                }).ToListAsync(ct);
+
+            // Close the metadata reader before issuing game queries on the same snapshot.
+            // Only prepare policy decisions and candidates for one bounded batch at a time.
+            for (int offset = 0; offset < metadata.Count; offset += titleBatchSize)
+            {
+                ct.ThrowIfCancellationRequested();
+                var batch = new PreviewTitle[Math.Min(titleBatchSize, metadata.Count - offset)];
+                for (int i = 0; i < batch.Length; i++)
+                {
+                    var title = metadata[offset + i];
+                    var facts = new TitleCandidates(title.Id, title.PlatformId, title.Genre, title.Ratings, [], title.IsTracked);
+                    batch[i] = new PreviewTitle(title.Name, facts, title.SourceDatIds ?? [],
+                        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(facts, saved),
+                        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(facts, draft));
+                }
+                yield return batch;
+            }
+
+            if (metadata.Count < windowSize)
+                yield break;
+            lastTitleId = metadata[^1].Id;
+        }
     }
 
     private readonly record struct PreviewTitle(string Name, TitleCandidates Metadata, int[] SourceDatIds,

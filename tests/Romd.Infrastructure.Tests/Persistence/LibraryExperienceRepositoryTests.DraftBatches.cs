@@ -112,7 +112,8 @@ public sealed partial class LibraryExperienceRepositoryTests
         });
         await using var context = CreateContext();
 
-        var result = await EvaluationService(context, provider).EvaluateAsync(1, DraftEvaluationConfiguration(),
+        // Matching titles fall beyond the first metadata window, after the writer commits.
+        var result = await EvaluationService(context, provider, batchSize: 64).EvaluateAsync(1, DraftEvaluationConfiguration(),
             "all", "Game 05", 0, default, limit: 100);
 
         result.IsError.ShouldBeFalse();

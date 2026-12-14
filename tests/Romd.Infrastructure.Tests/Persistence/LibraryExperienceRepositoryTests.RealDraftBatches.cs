@@ -198,7 +198,8 @@ public sealed partial class LibraryExperienceRepositoryTests
         commands.CandidateScopes[0].ShouldBe(Enumerable.Range(1, 256));
         commands.CandidateScopes[1].ShouldBe(Enumerable.Range(257, 44));
         commands.ScopePredicateCounts.ShouldBe([1, 1]);
-        commands.RatingReads.ShouldBe(2);
+        commands.RatingReads.ShouldBe(1);
+        commands.ConfigurationReads.ShouldBe(1);
         commands.StandaloneRatingReads.ShouldBe(0);
         commands.RegionOrLanguageReads.ShouldBe(0);
         context.ChangeTracker.Entries().ShouldBeEmpty();
@@ -261,9 +262,38 @@ public sealed partial class LibraryExperienceRepositoryTests
         commands.CandidateScopes[0].ShouldBe([1, 2, 3]);
         commands.CandidateScopes[1].ShouldBe([5], "both policies already rejected title 4 for its missing rating");
         commands.SourceSummaryReads.ShouldBe(0);
-        commands.RatingReads.ShouldBe(2);
+        commands.RatingReads.ShouldBe(1);
         commands.StandaloneRatingReads.ShouldBe(0);
         commands.RegionOrLanguageReads.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task DraftEvaluation_OwnershipRequired_PrefetchesRatingsWithoutGrowingGameScopes()
+    {
+        await SeedEvaluationTitlesAsync(19);
+        await SeedDuplicateEvaluationSourcesAsync(19);
+        var commands = new EvaluationScopeInterceptor();
+        await using var context = new RomdDbContext(new DbContextOptionsBuilder<RomdDbContext>()
+            .UseNpgsql(database.ConnectionString).UseOpenIddict().AddInterceptors(commands).Options);
+        var evaluator = EvaluationService(context, new MaterializationDataProvider(context), batchSize: 4);
+        var config = DraftEvaluationConfiguration() with { ExcludedDatIds = [1] };
+
+        var result = (await evaluator.EvaluateAsync(1, config, "matching", null, 14, default)).Value;
+
+        result.SavedCount.ShouldBe(14);
+        result.MatchingCount.ShouldBe(15);
+        result.AddedCount.ShouldBe(5);
+        result.RemovedCount.ShouldBe(4);
+        result.Page.Items.Select(item => DecodeEvaluationId(item.Id)).ShouldBe([15, 17, 18, 19]);
+        result.Page.Items.ShouldAllBe(item => item.IsOwned && item.IsPlayable);
+        commands.CandidateScopes.Select(scope => scope.Length).ShouldBe([4, 4, 4, 4, 3]);
+        commands.CandidateScopes.SelectMany(scope => scope).ShouldBe(Enumerable.Range(1, 19));
+        commands.RatingReads.ShouldBe(2);
+        commands.StandaloneRatingReads.ShouldBe(0);
+        commands.SourceSummaryReads.ShouldBe(0);
+        commands.ConfigurationReads.ShouldBe(1);
+        context.ChangeTracker.Entries().ShouldBeEmpty();
+        context.Database.CurrentTransaction.ShouldBeNull();
     }
 
     [Fact]
@@ -499,6 +529,7 @@ public sealed partial class LibraryExperienceRepositoryTests
         public List<int[]> CandidateScopes { get; } = [];
         public List<int> ScopePredicateCounts { get; } = [];
         public int RatingReads { get; private set; }
+        public int ConfigurationReads { get; private set; }
         public int SourceSummaryReads { get; private set; }
         public int StandaloneRatingReads { get; private set; }
         public int RegionOrLanguageReads { get; private set; }
@@ -506,6 +537,8 @@ public sealed partial class LibraryExperienceRepositoryTests
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
             CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
+            if (command.CommandText.Contains("\"ConfigurationJson\"", StringComparison.Ordinal))
+                ConfigurationReads++;
             if (command.CommandText.Contains("\"TitleContentRatings\"", StringComparison.Ordinal))
             {
                 RatingReads++;
