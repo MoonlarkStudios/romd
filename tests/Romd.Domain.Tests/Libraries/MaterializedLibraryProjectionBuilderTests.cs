@@ -26,6 +26,44 @@ public sealed class MaterializedLibraryProjectionBuilderTests
     }
 
     [Fact]
+    public void GetSourceExclusionReason_IncludingMissingGames_AgreesWithFullReleaseCollapse()
+    {
+        var owned = NewCandidate(1, 1, true, true, catalogReleaseId: 10);
+        var duplicate = NewCandidate(2, 2, false, false, catalogReleaseId: 10);
+        var separate = NewCandidate(3, 2, false, false);
+        var titles = new[] { NewTitle(), NewTitle(owned), NewTitle(duplicate), NewTitle(owned, duplicate),
+            NewTitle(owned, separate), NewTitle(duplicate, separate) };
+        foreach (var title in titles)
+        {
+            var sources = title.Candidates.Select(game => game.DatFileId).Distinct().ToArray();
+            foreach (var excluded in new int[][] { [], [1], [2], [1, 2] })
+            {
+                var config = new LibraryConfiguration { ShowMissingGames = true, ExcludedDatIds = excluded };
+                var reason = MaterializedLibraryProjectionBuilder.GetSourceExclusionReason(sources, config);
+                reason.ShouldBe(MaterializedLibraryProjectionBuilder.GetExclusionReason(title, config));
+                (reason is null).ShouldBe(MaterializedLibraryProjectionBuilder.Build(1, [title], config).Titles.Any());
+            }
+        }
+    }
+
+    [Fact]
+    public void GetSourceExclusionReason_OwnershipRequired_RejectsIncompleteFacts() =>
+        Should.Throw<ArgumentException>(() => MaterializedLibraryProjectionBuilder.GetSourceExclusionReason([1], new()));
+
+    [Fact]
+    public void GetReleaseExclusionReason_UnownedSources_PreservesMissingAndExcludedReasons()
+    {
+        var excluded = NewCandidate(1, 1, false, false, catalogReleaseId: 10);
+        var allowed = NewCandidate(2, 2, false, false, catalogReleaseId: 10);
+        var config = new LibraryConfiguration { ExcludedDatIds = [1] };
+
+        MaterializedLibraryProjectionBuilder.GetReleaseExclusionReason([excluded], config).ShouldBe("ExcludedDat");
+        MaterializedLibraryProjectionBuilder.GetReleaseExclusionReason([allowed, excluded], config).ShouldBe("MissingRom");
+        MaterializedLibraryProjectionBuilder.GetReleaseExclusionReason(
+            [excluded, allowed with { CatalogReleaseId = null }], config).ShouldBe("MissingRom");
+    }
+
+    [Fact]
     public void GetExclusionReason_DuplicateSources_CombinesOwnershipOnlyWithinOneRelease()
     {
         var owned = NewCandidate(1, 1, true, true, catalogReleaseId: 10);

@@ -198,7 +198,8 @@ public sealed partial class LibraryExperienceRepositoryTests
         commands.CandidateScopes[0].ShouldBe(Enumerable.Range(1, 256));
         commands.CandidateScopes[1].ShouldBe(Enumerable.Range(257, 44));
         commands.ScopePredicateCounts.ShouldBe([1, 1]);
-        commands.RatingReads.ShouldBe(2);
+        commands.RatingReads.ShouldBe(1);
+        commands.ConfigurationReads.ShouldBe(1);
         commands.StandaloneRatingReads.ShouldBe(0);
         commands.RegionOrLanguageReads.ShouldBe(0);
         context.ChangeTracker.Entries().ShouldBeEmpty();
@@ -257,10 +258,143 @@ public sealed partial class LibraryExperienceRepositoryTests
         items[3].RatingCategory.ShouldBeNull();
         items[4].Reason.ShouldBe("NoLinkedRelease");
         items[4].RatingCategory.ShouldBe("T");
-        commands.CandidateScopes.Select(ids => ids.Length).ShouldBe([3, 2]);
-        commands.RatingReads.ShouldBe(2);
+        commands.CandidateScopes.Count.ShouldBe(2);
+        commands.CandidateScopes[0].ShouldBe([1, 2, 3]);
+        commands.CandidateScopes[1].ShouldBe([5], "both policies already rejected title 4 for its missing rating");
+        commands.SourceSummaryReads.ShouldBe(0);
+        commands.RatingReads.ShouldBe(1);
         commands.StandaloneRatingReads.ShouldBe(0);
         commands.RegionOrLanguageReads.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task DraftEvaluation_OwnershipRequired_PrefetchesRatingsWithoutGrowingGameScopes()
+    {
+        await SeedEvaluationTitlesAsync(19);
+        await SeedDuplicateEvaluationSourcesAsync(19);
+        var commands = new EvaluationScopeInterceptor();
+        await using var context = new RomdDbContext(new DbContextOptionsBuilder<RomdDbContext>()
+            .UseNpgsql(database.ConnectionString).UseOpenIddict().AddInterceptors(commands).Options);
+        var evaluator = EvaluationService(context, new MaterializationDataProvider(context), batchSize: 4);
+        var config = DraftEvaluationConfiguration() with { ExcludedDatIds = [1] };
+
+        var result = (await evaluator.EvaluateAsync(1, config, "matching", null, 14, default)).Value;
+
+        result.SavedCount.ShouldBe(14);
+        result.MatchingCount.ShouldBe(15);
+        result.AddedCount.ShouldBe(5);
+        result.RemovedCount.ShouldBe(4);
+        result.Page.Items.Select(item => DecodeEvaluationId(item.Id)).ShouldBe([15, 17, 18, 19]);
+        result.Page.Items.ShouldAllBe(item => item.IsOwned && item.IsPlayable);
+        commands.CandidateScopes.Select(scope => scope.Length).ShouldBe([4, 4, 4, 4, 3]);
+        commands.CandidateScopes.SelectMany(scope => scope).ShouldBe(Enumerable.Range(1, 19));
+        commands.RatingReads.ShouldBe(2);
+        commands.StandaloneRatingReads.ShouldBe(0);
+        commands.SourceSummaryReads.ShouldBe(0);
+        commands.ConfigurationReads.ShouldBe(1);
+        context.ChangeTracker.Entries().ShouldBeEmpty();
+        context.Database.CurrentTransaction.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task DraftEvaluation_BothPoliciesBlockWholeBatches_ExplainsRowsWithoutGameReads()
+    {
+        await SeedEvaluationTitlesAsync(5);
+        await using var context = CreateContext();
+        await context.TitleContentRatings.ExecuteDeleteAsync();
+        var provider = new BoundedEvaluationCandidates();
+        var evaluator = EvaluationService(context, provider, batchSize: 2);
+        var result = (await evaluator.EvaluateAsync(1, DraftEvaluationConfiguration(), "excluded",
+            null, 0, default)).Value;
+
+        result.SavedCount.ShouldBe(0);
+        result.MatchingCount.ShouldBe(0);
+        result.Page.Items.Select(item => item.Reason).ShouldBe([
+            "UnknownRatingNeedsReview", "UnknownRatingNeedsReview", "UnknownRatingNeedsReview",
+            "Untracked", "UnknownRatingNeedsReview"
+        ]);
+        provider.Batches.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task DraftEvaluation_ShowMissing_ReadsOwnershipOnlyForEligibleRowsAcrossPages()
+    {
+        await SeedEvaluationTitlesAsync(9, showMissingGames: true);
+        await SeedDuplicateEvaluationSourcesAsync(7);
+        var commands = new EvaluationScopeInterceptor();
+        await using var context = new RomdDbContext(new DbContextOptionsBuilder<RomdDbContext>()
+            .UseNpgsql(database.ConnectionString).UseOpenIddict().AddInterceptors(commands).Options);
+        var evaluator = EvaluationService(context, new MaterializationDataProvider(context), batchSize: 4);
+        var config = DraftEvaluationConfiguration() with { ShowMissingGames = true, ExcludedDatIds = [1] };
+
+        var first = (await evaluator.EvaluateAsync(1, config, "matching", null, 0, default, limit: 2)).Value;
+        var second = (await evaluator.EvaluateAsync(1, config, "matching", null, 0, default,
+            first.Page.NextCursor.ShouldNotBeNull(), limit: 2)).Value;
+        var excluded = (await evaluator.EvaluateAsync(1, config, "excluded", null, 0, default)).Value;
+
+        foreach (var preview in new[] { first, second, excluded })
+        {
+            preview.SavedCount.ShouldBe(5);
+            preview.MatchingCount.ShouldBe(6);
+            preview.AddedCount.ShouldBe(2);
+            preview.RemovalReasons.ShouldHaveSingleItem().ShouldBe(new("Untracked", 1));
+        }
+        first.Page.Items.Select(item => DecodeEvaluationId(item.Id)).ShouldBe([1, 2]);
+        second.Page.Items.Select(item => DecodeEvaluationId(item.Id)).ShouldBe([3, 5]);
+        first.Page.Items.Concat(second.Page.Items).ShouldAllBe(item => item.IsOwned && item.IsPlayable);
+        excluded.Page.Items.Select(item => item.Reason).ShouldBe(["Untracked", "Untracked", "NoLinkedRelease"]);
+        excluded.Page.Items.ShouldAllBe(item => !item.IsOwned && !item.IsPlayable);
+        commands.SourceSummaryReads.ShouldBe(9);
+        commands.RatingReads.ShouldBe(9);
+        commands.CandidateScopes.Count.ShouldBe(2);
+        commands.CandidateScopes[0].ShouldBe([1, 2]);
+        commands.CandidateScopes[1].ShouldBe([3, 5]);
+        var fullPage = (await evaluator.EvaluateAsync(1, config, "matching", null, 0, default)).Value;
+        fullPage.Page.Items.Count.ShouldBe(6);
+        commands.CandidateScopes.Count.ShouldBe(4);
+        commands.CandidateScopes[2].ShouldBe([1, 2, 3, 5]);
+        commands.CandidateScopes[3].ShouldBe([6, 7]);
+        context.ChangeTracker.Entries().ShouldBeEmpty();
+        context.Database.CurrentTransaction.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task DraftEvaluation_ShowMissing_OnlyActiveSourcesCanSatisfyDatRules()
+    {
+        await SeedEvaluationTitlesAsync(3, showMissingGames: true);
+        await SeedDuplicateEvaluationSourcesAsync(3);
+        await using var context = CreateContext();
+        await context.CatalogSources.Where(source => source.Id == 2)
+            .ExecuteUpdateAsync(update => update.SetProperty(source => source.Status, "Disabled"));
+        var evaluator = EvaluationService(context, new MaterializationDataProvider(context));
+        var config = DraftEvaluationConfiguration() with { ShowMissingGames = true, ExcludedDatIds = [1] };
+        var result = (await evaluator.EvaluateAsync(1, config, "all", null, 0, default)).Value;
+
+        result.MatchingCount.ShouldBe(0);
+        result.RemovalReasons.ShouldHaveSingleItem().ShouldBe(new("ExcludedDat", 2));
+        result.Page.Items.Count.ShouldBe(3);
+        result.Page.Items.ShouldAllBe(item => item.Reason == "ExcludedDat");
+    }
+
+    [Theory]
+    [InlineData(false, true, 0, 3)]
+    [InlineData(true, false, 2, 0)]
+    public async Task DraftEvaluation_OnePolicyRequiresOwnership_KeepsMissingRomDecisions(
+        bool savedShowMissing, bool draftShowMissing, int savedCount, int matchingCount)
+    {
+        await SeedEvaluationTitlesAsync(3, savedShowMissing);
+        await SeedDuplicateEvaluationSourcesAsync(3);
+        await using var context = CreateContext();
+        await context.DatRoms.ExecuteUpdateAsync(update => update.SetProperty(rom => rom.RomFileId, (int?)null));
+        var evaluator = EvaluationService(context, new MaterializationDataProvider(context));
+        var config = DraftEvaluationConfiguration() with { ShowMissingGames = draftShowMissing };
+        var result = (await evaluator.EvaluateAsync(1, config, "all", null, 0, default)).Value;
+
+        result.SavedCount.ShouldBe(savedCount);
+        result.MatchingCount.ShouldBe(matchingCount);
+        result.Page.Items.Count.ShouldBe(3);
+        result.Page.Items.ShouldAllBe(item => !item.IsOwned && !item.IsPlayable);
+        result.Page.Items.ShouldAllBe(item => item.Reason == (draftShowMissing ? null : "MissingRom"));
     }
 
     private async Task SeedDuplicateEvaluationSourcesAsync(int titleCount)
@@ -395,12 +529,16 @@ public sealed partial class LibraryExperienceRepositoryTests
         public List<int[]> CandidateScopes { get; } = [];
         public List<int> ScopePredicateCounts { get; } = [];
         public int RatingReads { get; private set; }
+        public int ConfigurationReads { get; private set; }
+        public int SourceSummaryReads { get; private set; }
         public int StandaloneRatingReads { get; private set; }
         public int RegionOrLanguageReads { get; private set; }
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
             CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
+            if (command.CommandText.Contains("\"ConfigurationJson\"", StringComparison.Ordinal))
+                ConfigurationReads++;
             if (command.CommandText.Contains("\"TitleContentRatings\"", StringComparison.Ordinal))
             {
                 RatingReads++;
@@ -410,7 +548,14 @@ public sealed partial class LibraryExperienceRepositoryTests
             if (command.CommandText.Contains("\"DatGameRegions\"", StringComparison.Ordinal) ||
                 command.CommandText.Contains("\"DatGameLanguages\"", StringComparison.Ordinal))
                 RegionOrLanguageReads++;
-            if (command.CommandText.Contains("\"DatGames\"", StringComparison.Ordinal))
+            if (command.CommandText.Contains("\"DatGames\"", StringComparison.Ordinal) &&
+                command.CommandText.Contains("\"TitleContentRatings\"", StringComparison.Ordinal))
+            {
+                command.CommandText.ShouldNotContain("\"DatRoms\"");
+                command.CommandText.ShouldNotContain("\"CatalogReleaseSources\"");
+                SourceSummaryReads++;
+            }
+            else if (command.CommandText.Contains("\"DatGames\"", StringComparison.Ordinal))
             {
                 var scopedIds = command.Parameters.Cast<DbParameter>()
                     .Single(parameter => parameter.Value is IEnumerable<int>);

@@ -28,8 +28,12 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
                 game.DatFileId,
                 game.Revision,
                 CatalogReleaseId = (int?)releaseSource.CatalogReleaseId,
-                HasOwned = context.DatRoms.Any(rom => rom.DatGameId == game.Id && rom.RomFileId != null),
-                HasMissing = context.DatRoms.Any(rom => rom.DatGameId == game.Id && rom.RomFileId == null)
+                // Keep probes local to each game. PostgreSQL can otherwise hash the
+                // entire owned and missing ROM sets again for every preview batch.
+                HasOwned = context.DatRoms.Where(rom => rom.DatGameId == game.Id && rom.RomFileId != null)
+                    .Select(rom => (int?)rom.DatGameId).FirstOrDefault() != null,
+                HasMissing = context.DatRoms.Where(rom => rom.DatGameId == game.Id && rom.RomFileId == null)
+                    .Select(rom => (int?)rom.DatGameId).FirstOrDefault() != null
             }).ToListAsync(ct);
 
         return rows.GroupBy(row => row.TitleId).ToDictionary(

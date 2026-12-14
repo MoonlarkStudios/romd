@@ -112,7 +112,8 @@ public sealed partial class LibraryExperienceRepositoryTests
         });
         await using var context = CreateContext();
 
-        var result = await EvaluationService(context, provider).EvaluateAsync(1, DraftEvaluationConfiguration(),
+        // Matching titles fall beyond the first metadata window, after the writer commits.
+        var result = await EvaluationService(context, provider, batchSize: 64).EvaluateAsync(1, DraftEvaluationConfiguration(),
             "all", "Game 05", 0, default, limit: 100);
 
         result.IsError.ShouldBeFalse();
@@ -248,7 +249,7 @@ public sealed partial class LibraryExperienceRepositoryTests
             : new(context, new LibraryRepository(context), provider, catalog);
     }
 
-    private async Task SeedEvaluationTitlesAsync(int count)
+    private async Task SeedEvaluationTitlesAsync(int count, bool showMissingGames = false)
     {
         await using var context = CreateContext();
         var now = DateTimeOffset.UtcNow;
@@ -271,6 +272,7 @@ public sealed partial class LibraryExperienceRepositoryTests
             ConfigurationJson = JsonSerializer.Serialize(new LibraryConfiguration
             {
                 IncludeUntrackedTitles = true,
+                ShowMissingGames = showMissingGames,
                 ContentRatingPolicy = new() { MaxMinimumAge = 10 }
             }),
             CreatedAt = now

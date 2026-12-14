@@ -110,28 +110,56 @@ public static class MaterializedLibraryProjectionBuilder
         return new MaterializedLibraryProjection(materializedTitles, materializedReleases);
     }
 
-    public static string? GetExclusionReason(TitleCandidates title, LibraryConfiguration config)
+    public static string? GetExclusionReason(TitleCandidates title, LibraryConfiguration config) =>
+        GetTitleBlockReason(title, config) ?? GetReleaseExclusionReason(title.Candidates, config);
+
+    public static string? GetReleaseExclusionReason(IReadOnlyList<GameCandidate> candidates, LibraryConfiguration config)
     {
-        var titleReason = GetTitleBlockReason(title, config);
-        if (titleReason is not null)
-            return titleReason;
-        if (title.Candidates.Count == 0)
+        if (candidates.Count == 0)
             return "NoLinkedRelease";
 
         // Collapse unions source IDs and ownership. A candidate with an allowed source
         // that already qualifies cannot lose eligibility when its duplicates are merged.
-        foreach (var candidate in title.Candidates)
+        bool needsCollapse = false;
+        bool allExcluded = true;
+        foreach (var candidate in candidates)
         {
-            if (candidate.SourceDatFileIds.Count > 0 && GetReleaseBlockReason(candidate, config) is null)
+            if (candidate.SourceDatFileIds.Count == 0)
+            {
+                needsCollapse = true;
+                continue;
+            }
+
+            var reason = GetReleaseBlockReason(candidate, config);
+            if (reason is null)
                 return null;
+            allExcluded &= reason == "ExcludedDat";
+            needsCollapse |= candidate.HasOwnedRoms;
         }
 
+        // With known sources and no ownership, merging assertions cannot turn a
+        // missing release into an owned one or remove its last allowed source.
+        if (!needsCollapse)
+            return allExcluded ? "ExcludedDat" : "MissingRom";
+
         // An allowed source and the owned ROMs can come from different assertions.
-        var releases = CollapseReleaseCandidates(title.Candidates, config);
+        var releases = CollapseReleaseCandidates(candidates, config);
         if (releases.Any(r => GetReleaseBlockReason(r, config) is null))
             return null;
         return releases.All(r => GetReleaseBlockReason(r, config) == "ExcludedDat")
             ? "ExcludedDat" : "MissingRom";
+    }
+
+    // With missing games visible, a single allowed assertion suffices even if it
+    // collapses into a release whose other assertions are excluded.
+    public static string? GetSourceExclusionReason(IReadOnlyList<int> sourceDatFileIds, LibraryConfiguration config)
+    {
+        if (!config.ShowMissingGames)
+            throw new ArgumentException("Ownership is required to evaluate this configuration.", nameof(config));
+
+        if (sourceDatFileIds.Count == 0)
+            return "NoLinkedRelease";
+        return AllSourcesExcluded(sourceDatFileIds, config) ? "ExcludedDat" : null;
     }
 
     public static string? GetTitleBlockReason(TitleCandidates title, LibraryConfiguration config)
@@ -207,8 +235,7 @@ public static class MaterializedLibraryProjectionBuilder
 
     private static string? GetReleaseBlockReason(GameCandidate candidate, LibraryConfiguration config)
     {
-        if (config.ExcludedDatIds.Count > 0 && candidate.SourceDatFileIds.Count > 0 &&
-            candidate.SourceDatFileIds.All(config.ExcludedDatIds.Contains))
+        if (AllSourcesExcluded(candidate.SourceDatFileIds, config))
         {
             return "ExcludedDat";
         }
@@ -218,6 +245,9 @@ public static class MaterializedLibraryProjectionBuilder
 
         return null;
     }
+
+    private static bool AllSourcesExcluded(IReadOnlyList<int> sources, LibraryConfiguration config) =>
+        config.ExcludedDatIds.Count > 0 && sources.Count > 0 && sources.All(config.ExcludedDatIds.Contains);
 
     private static IReadOnlyList<GameCandidate> CollapseReleaseCandidates(
         IReadOnlyList<GameCandidate> candidates,

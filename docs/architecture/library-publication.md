@@ -61,10 +61,19 @@ Library policies own immutable snapshots of their nested lists. Creation and
 configuration updates validate the policy before changing the library, so later
 changes to a caller's input cannot bypass revision rotation or refresh state.
 
-Draft comparisons evaluate up to 2,048 titles per batch within one repeatable-read
-snapshot. Each title's candidates stay together; retained memory depends on its
-release and ROM fanout. Exact saved/draft counts and exclusion summaries still
-require a pass over the catalog on each request; only one candidate batch and
-the requested page are retained. Paging does not cache a result across catalog generations.
+Each draft comparison scans the catalog in one repeatable-read snapshot for
+exact saved and draft counts and exclusion summaries. The evaluator keeps the
+requested page and reads title data in batches. The production limits depend
+on the saved and draft policies.
+
+- If either policy requires ownership, the evaluator reads metadata and ratings
+  for up to 8,192 titles at once. It loads game candidates for up to 2,048 titles
+  at a time, skipping titles that both policies already exclude.
+- If both policies allow missing games, the evaluator reads metadata, ratings
+  and active DAT IDs for up to 2,048 titles at a time. It loads game candidates
+  only for eligible titles on the requested page.
+
+Each title's candidates stay together, so memory use also depends on the number
+of releases and sources per title. Paging does not cache results across requests.
 The [preview scale harness](../../benchmarks/Romd.ScaleHarness/README.md) qualifies
 batch-size changes against real candidate SQL and independently checked results.
