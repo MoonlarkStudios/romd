@@ -11,6 +11,7 @@ interface PlayerDevelopmentConfig {
   };
   cores: string[];
   allowedParents: string[];
+  discMedia?: boolean;
   shipWeb?: boolean;
 }
 
@@ -47,6 +48,7 @@ export function createDevelopmentPlayerConfig(env: PlayerDevelopmentEnv): Player
       dataPath,
     },
     cores: configuredCores,
+    discMedia: true,
     allowedParents,
   };
 }

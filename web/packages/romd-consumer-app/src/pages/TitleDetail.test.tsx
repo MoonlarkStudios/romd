@@ -1,3 +1,4 @@
+import { useMutation } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Outlet, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -40,7 +41,7 @@ describe('TitleDetail', () => {
   const issueManifest = vi.fn();
 
   beforeEach(() => {
-    issueManifest.mockClear();
+    issueManifest.mockReset();
     vi.mocked(useTitleResume).mockReturnValue({
       failedReleaseId: undefined,
       resume: null,
@@ -58,7 +59,9 @@ describe('TitleDetail', () => {
             source: 'cdn',
             dataPath: 'https://cdn.emulatorjs.org/4.2.3/data/',
           },
+          discMedia: true,
           cores: [
+            'genesis_plus_gx',
             'fceumm',
             'snes9x',
             'gambatte',
@@ -508,6 +511,89 @@ describe('TitleDetail', () => {
     ).toHaveAttribute('href', '/titles/title-1/releases/release-2/play');
     expect(screen.queryByRole('link', shipWebLink)).not.toBeInTheDocument();
     await waitFor(() => expect(issueManifest).toHaveBeenCalledWith('release-2'));
+  });
+
+  it.each([
+    true,
+    false,
+  ])('checks an incomplete disc only on request before offering play (delivery complete: %s)', async (isDeliveryComplete) => {
+    const title = createTitle();
+    title.system.key = 'segacd';
+    title.releases[0].isComplete = false;
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+      isLoading: false,
+      isError: false,
+    } as ReturnType<typeof useTitleDetail>);
+    const item = {
+      role: 'rom',
+      isAvailable: true,
+      sizeBytes: '100',
+      sha256: 'a'.repeat(64),
+      contentGrant: {
+        downloadUrl: '/delivery/content/test',
+        expiresAt: '2099-01-01',
+      },
+    };
+    issueManifest.mockResolvedValueOnce({
+      releaseId: 'release-1',
+      titleId: 'title-1',
+      systemKey: 'segacd',
+      isComplete: false,
+      isDeliveryComplete,
+      runtime: {
+        packaging: 'direct_files',
+        launch: {
+          type: 'file',
+          relativePath: 'Game.cue',
+        },
+      },
+      items: [
+        {
+          ...item,
+          provenance: 'Derived',
+          relativePath: 'Game.cue',
+        },
+        {
+          ...item,
+          provenance: 'Original',
+          relativePath: 'Track.bin',
+          isAvailable: isDeliveryComplete,
+        },
+      ],
+    });
+    vi.mocked(useIssueReleaseManifest).mockImplementation(function useCheck() {
+      return useMutation({
+        mutationFn: (id: string) => issueManifest(id),
+      });
+    });
+    render(<TitleDetail />, {
+      routerOptions: {
+        initialEntries: [
+          '/titles/title-1',
+        ],
+      },
+    });
+    const play = {
+      name: 'Play Now',
+    };
+    expect(screen.queryByRole('link', play)).toBeNull();
+    expect(issueManifest).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Check playability',
+      }),
+    );
+    if (isDeliveryComplete) {
+      expect(await screen.findByRole('link', play)).toHaveAttribute(
+        'href',
+        '/titles/title-1/releases/release-1/play',
+      );
+    } else {
+      expect(await screen.findByText(/complete, supported single-disc/)).toBeInTheDocument();
+      expect(screen.queryByRole('link', play)).toBeNull();
+    }
+    expect(issueManifest).toHaveBeenCalledExactlyOnceWith('release-1');
   });
 
   it('keeps unsupported platforms Download-only on detail actions', () => {

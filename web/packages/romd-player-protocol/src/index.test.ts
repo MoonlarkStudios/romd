@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DISC_LIMITS,
   isPlayerProtocolVersion,
   PLAYER_EVENT_NAMES,
   PLAYER_PROTOCOL_LIMITS,
@@ -121,6 +122,41 @@ describe('parseParentToPlayerMessage', () => {
       }),
     ).toBeNull();
   });
+  it('accepts only a single 8 KiB BIOS blob for Gearcoleco', () => {
+    const bios = new Blob([
+      new Uint8Array(8192),
+    ]);
+    const load = {
+      ...validLoadMessage(),
+      core: 'gearcoleco',
+      relativePath: 'Test.col',
+      bios,
+    };
+    expect(parseParentToPlayerMessage(load)).toEqual(load);
+    expect(
+      parseParentToPlayerMessage({
+        ...validLoadMessage(),
+        bios,
+      }),
+    ).toBeNull();
+    for (const invalid of [
+      null,
+      '/delivery/bios/token',
+      {
+        size: 8192,
+      },
+      new SizedBlob(8191),
+      new SizedBlob(8193),
+    ]) {
+      expect(
+        parseParentToPlayerMessage({
+          ...load,
+          bios: invalid,
+        }),
+      ).toBeNull();
+    }
+  });
+
   it('parses every valid parent-to-player union member', () => {
     const load = validLoadMessage();
 
@@ -1409,5 +1445,198 @@ describe('resume protocol', () => {
         point: resume,
       }),
     ).toBeNull();
+  });
+});
+
+describe('disc load validation', () => {
+  const disc = {
+    system: 'psx',
+    tracks: [],
+  };
+  const load = {
+    ...validLoadMessage(),
+    core: 'pcsx_rearmed',
+    relativePath: 'sample.chd',
+    disc,
+  };
+  it('requires a disc descriptor even for small files and preserves shared cartridge cores', () => {
+    expect(
+      parseParentToPlayerMessage({
+        ...load,
+        disc: undefined,
+      }),
+    ).toBeNull();
+    expect(
+      parseParentToPlayerMessage({
+        ...load,
+        disc: undefined,
+        relativePath: 'disc.m3u',
+      }),
+    ).toBeNull();
+    const genesis = {
+      ...load,
+      disc: undefined,
+      core: 'genesis_plus_gx',
+    };
+    expect(parseParentToPlayerMessage(genesis)).toBeNull();
+    expect(
+      parseParentToPlayerMessage({
+        ...genesis,
+        relativePath: 'game.bin',
+      }),
+    ).not.toBeNull();
+  });
+  it('allows a full disc only with a matching system, core, format and BIOS', () => {
+    const large = {
+      ...load,
+      rom: new SizedBlob(DISC_LIMITS.bytes),
+      bios: new SizedBlob(524288),
+    };
+    expect(parseParentToPlayerMessage(large)).toEqual(large);
+    for (const override of [
+      {
+        core: 'snes9x',
+      },
+      {
+        disc: undefined,
+      },
+      {
+        disc: {
+          system: '__proto__',
+          tracks: [],
+        },
+      },
+      {
+        relativePath: 'disc.m3u',
+      },
+      {
+        relativePath: 'disc.cue',
+      },
+      {
+        bios: new SizedBlob(8192),
+      },
+      {
+        rom: new SizedBlob(DISC_LIMITS.bytes + 1),
+      },
+      {
+        rom: new SizedBlob(0),
+      },
+      {
+        disc: {
+          ...disc,
+          builtin: true,
+        },
+      },
+      {
+        disc: {
+          ...disc,
+          tracks: [
+            new SizedBlob(1),
+          ],
+        },
+      },
+    ])
+      expect(
+        parseParentToPlayerMessage({
+          ...large,
+          ...override,
+        }),
+      ).toBeNull();
+    expect(
+      parseParentToPlayerMessage({
+        ...load,
+        disc: {
+          ...disc,
+          builtin: true,
+        },
+      }),
+    ).not.toBeNull();
+    expect(
+      parseParentToPlayerMessage({
+        ...load,
+        core: 'opera',
+        disc: {
+          system: '3do',
+          tracks: [],
+          builtin: true,
+        },
+      }),
+    ).toBeNull();
+  });
+  it('accepts a previous scoped identity only for CUE media', () => {
+    const previousSaveId = 'a'.repeat(64);
+    const cue = {
+      ...load,
+      relativePath: 'disc.cue',
+      rom: new SizedBlob(1),
+      disc: {
+        ...disc,
+        previousSaveId,
+        tracks: [
+          new SizedBlob(1),
+        ],
+      },
+    };
+    expect(parseParentToPlayerMessage(cue)).toEqual(cue);
+    expect(
+      parseParentToPlayerMessage({
+        ...cue,
+        disc: {
+          ...cue.disc,
+          previousSaveId: 'name',
+        },
+      }),
+    ).toBeNull();
+    expect(
+      parseParentToPlayerMessage({
+        ...load,
+        disc: {
+          ...disc,
+          previousSaveId,
+        },
+      }),
+    ).toBeNull();
+  });
+  it('bounds descriptor size, count, and the aggregate across every BIN', () => {
+    const cue = {
+      ...load,
+      relativePath: 'disc.cue',
+      rom: new SizedBlob(1),
+    };
+    const sheet = (tracks: unknown[]) => ({
+      ...cue,
+      disc: {
+        ...disc,
+        tracks,
+      },
+    });
+    const accepted = sheet([
+      new SizedBlob(DISC_LIMITS.bytes - 1),
+    ]);
+    expect(parseParentToPlayerMessage(accepted)).toEqual(accepted);
+    expect(
+      parseParentToPlayerMessage({
+        ...sheet([
+          new SizedBlob(10),
+        ]),
+        rom: new SizedBlob(DISC_LIMITS.cueBytes + 1),
+      }),
+    ).toBeNull();
+    for (const tracks of [
+      [],
+      [
+        new SizedBlob(0),
+      ],
+      [
+        'leak.bin',
+      ],
+      [
+        new SizedBlob(DISC_LIMITS.bytes - 1),
+        new SizedBlob(1),
+      ],
+      Array(100).fill(new SizedBlob(1)),
+    ]) {
+      expect(parseParentToPlayerMessage(sheet(tracks))).toBeNull();
+    }
   });
 });

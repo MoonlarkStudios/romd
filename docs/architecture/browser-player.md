@@ -25,14 +25,14 @@ consumer portal (romd origin)                 romd-player (dedicated origin)
 ┌────────────────────────────────┐            ┌────────────────────────────────┐
 │ manifest → signed grant →      │            │ player.html + bridge           │
 │ download → size/SHA-256 verify │            │ reads /player-config.json      │
-│ (downloadVerification.ts as-is)│            │                                │
+│ (browserMedia.ts)              │            │                                │
 │                                │  iframe    │ EJS_pathtodata =               │
 │ playerBridge.ts ───────────────┼───────────►│  cdn:     https://cdn.emulator │
 │  init(port, targetOrigin=      │  Message   │           js.org/<ver>/data/   │
 │       playerOrigin)            │  Channel   │  bundled: /vendor/emulatorjs/  │
 │  load{core, displayName,       │            │           <ver>/data/         │
 │    contentSha256, saveId,     │            │                                │
-│    rom: Blob} ────────────────►│            │ saves: native EmulatorJS       │
+│    rom, bios?, disc?} ────────►│            │ saves: native EmulatorJS       │
 │  ◄── hello{protocol, version,  │            │ IndexedDB on player origin,    │
 │       source, cores}           │            │ storage identity derived from  │
 │  ◄── ready/started/exit/error/ │            │ account/instance/content saveId│
@@ -72,11 +72,11 @@ consumer portal (romd origin)                 romd-player (dedicated origin)
 ### Trust boundaries
 
 - Tokens and signed grant URLs never cross into the player. The parent
-  redeems and SHA-256-verifies content exactly as today; only the verified
-  `Blob` transfers (structured clone).
+  redeems grants and checks the size and SHA-256 of the ROM and any selected
+  server BIOS before transferring the verified bytes as Blobs.
 - Isolation comes from the cross-origin boundary; the sandbox attribute is
-  defense in depth. A compromised CDN or player can at worst see the ROM
-  bytes and fake player events — never ROMD credentials or APIs.
+  defense in depth. Code running in the player can see the ROM, selected
+  firmware and browser saves. It cannot read the portal's ROMD credentials.
 - The player document carries a CSP allowing `'self'`, the configured
   asset origin, and required `blob:` script/worker sources
   (`wasm-unsafe-eval` for WebAssembly and `unsafe-eval` for EmulatorJS
@@ -146,6 +146,118 @@ is deferred. The advertised core subset must come from the image's pinned list.
 A custom data path must actually host compatible assets; advertisement alone
 cannot establish that they are present.
 
+### Cartridge selection
+
+The consumer's `browserPlaybackPlatforms` maps each stable catalog key to a
+concrete core and its accepted cartridge extensions. See the
+[compatibility table](../features/playback-compatibility.md) for the choices.
+The consumer checks the original ROM metadata when available, then checks the
+manifest's system, release, single original file, size and advertised core at
+launch. The item must have the `rom` role. A `disk` item can share a cartridge
+extension such as `.bin`. The pin and the registry must contain the same set of cores.
+
+The player keeps the original Blob URL behavior for FCEUmm, Snes9x, Gambatte
+and mGBA to preserve their save identities. Other cores get a `File` named with
+the opaque save identity and lowercase extension. PicoDrive needs explicit
+32X controls because the pinned runtime first associates it with Master System.
+melonDS uses absolute touch input with mouse lock disabled.
+
+### Disc selection and verification
+
+The protocol's `DISC_SYSTEMS` defines the media extensions, controls and
+firmware for each supported CD platform. The consumer registry binds those
+entries to catalog keys. A shared core on its own cannot identify a disc.
+For example, `genesis_plus_gx` uses separate controls and firmware for Sega CD,
+Genesis and Game Gear. Before issuing a playback manifest, the portal
+requires both the core and `discMedia: true` in `player-config.json`. Older
+players that omit the flag can still launch cartridges. The iframe must
+also advertise `disc-media` during the handshake.
+
+The consumer checks the declared `direct_files` launch target, advertised
+core, release ID, system key and delivery completeness. It accepts one
+original image or one CUE with 1–99 sibling BIN files. The only derived
+file allowed is a ROMD-supplied CUE on a delivery-complete release. The
+descriptor is limited to 128 KiB and the entire disc to 832 MiB. Playback
+uses the original item grants even when alternate formats exist.
+For an incomplete disc release without original ROM metadata, title details
+offer **Check playability**. Only that action requests a manifest to check
+whether ROMD can supply the missing descriptor. A launch always requests a
+fresh manifest and checks the layout again.
+
+The portal verifies the sheet, checks all its FILE references against the
+manifest, then downloads and verifies the tracks sequentially in sheet order.
+If a track grant returns HTTP 401, the portal requests a fresh manifest and
+retries that track once. It retains verified tracks and uses the new grants
+for the remaining files only if the installation, title, release, system,
+launch target, completeness and file identities still match. A second 401
+on that track, a changed manifest or a failed integrity check stops launch.
+
+Both peers require consecutive indexes including INDEX 01 on each track.
+Offsets must increase within a FILE, even across tracks. A new FILE resets
+the offset. PREGAP precedes indexes and POSTGAP follows them.
+The player repeats the sheet parse, discards metadata and rebuilds a sheet
+with fixed track names. The player mounts anonymous track Blobs alongside
+firmware through `EJS_externalFiles`. All files stay outside the save mount.
+
+The portal verifies the exact CUE bytes against the manifest. Saves use the
+system, normalized sheet and ordered track digests. Changes to titles,
+comments, filenames or line endings preserve progress when the mounted
+layout and track data are identical. Timing and track changes remain distinct.
+
+For earlier saves keyed by the raw CUE digest, the portal also sends the
+account-scoped `previousSaveId` for the current sheet. The player prefers an
+existing normalized database. Otherwise it can reuse a matching older save
+or state database and remember the association in player-origin local storage.
+It never copies or overwrites either database. Discovering the older database
+requires opening the original sheet once before replacing it. If local storage
+is blocked, the player can only rediscover the older ID from that exact sheet.
+
+### Firmware selection
+
+The consumer's `browserFirmware` service owns the runtime requirement,
+matching, download verification and preference handling. The picker displays
+choices and adds a distinguishing SHA-256 prefix when names and filenames
+coincide. After verifying the game, the portal requests
+`GET /api/systems/{systemKey}/bios` for the current account. It checks the
+firmware size, grant and digest, deduplicates by SHA-256, filters known
+Sega CD region mismatches and excludes 3DO font files. For Sega CD the
+individual BIOS filename takes precedence over a group label. Only a
+single-region group label can supply a missing region. Files on disk must
+first be cataloged and available through the API. The portal uses a single
+match automatically. With several matches it reuses a previously selected
+digest if present in the fresh list, otherwise it asks the user. Each launch redeems the current grant without
+credentials and verifies the bytes before creating the iframe. A failed
+download or digest mismatch allows a fresh listing or a local file.
+
+After an explicit choice among multiple entries verifies, the portal saves
+only its SHA-256 in local storage under a key scoped to the installation,
+account and system. Recognized single-region Sega CD releases also scope
+the key by region. Automatic choices and local files leave this preference
+unchanged. Blocked storage disables remembering choices. **Change BIOS**
+before Start reopens the picker with fresh grants and reuses the verified
+game.
+
+When no matching entry is available, PlayStation and Saturn default to
+emulated firmware. The user can also select that option explicitly. For
+required firmware without a match or an explicit local choice, the player
+replaces Start with a local file picker. Local bytes stay in the
+iframe and are checked for size only. For both paths, EmulatorJS 4.2.3 reads
+`EJS_externalFiles` by reference on start. The player supplies the Blob at
+fixed core-specific paths, such as `/colecovision.rom` or `/syscard3.pce`.
+For Sega CD the selected BIOS is mounted under all three regional aliases
+so the core can open the one requested by the disc. Firmware bytes stay
+in memory for the session and leave the game's save identity unchanged.
+
+**Recover older saves** remounts the iframe with the current verified game,
+save identity and firmware source. A server BIOS is reused from memory. For
+a local BIOS the new frame asks for the file again because only the previous
+frame had access to it.
+
+With the web dependencies and shared packages built, the browser harness
+dependencies installed and Playwright Chromium available, run
+`npm --prefix scripts/release/browser run test:firmware` from the repository
+root to check the picker at phone and desktop widths with synthetic metadata.
+
 ## Bridge protocol (v2)
 
 The protocol lives in the workspace package **`@romd/player-protocol`**
@@ -153,8 +265,7 @@ The protocol lives in the workspace package **`@romd/player-protocol`**
 
 - message types;
 - runtime type guards/parsers for every inbound message on both sides;
-- limits: ROM Blob ceiling (the existing 64 MiB `browserPlaybackMaxBytes`),
-  string length caps;
+- 64 MiB ROM limit, disc and firmware bounds, and string length limits;
 - the allowed event-name set;
 - the protocol-version check.
 
@@ -168,11 +279,16 @@ Sequence:
    `targetOrigin = playerOrigin`.
 2. Player accepts **exactly one** `init`, only from `window.parent`, only
    when `event.origin` is in its configured parent allowlist; adopts the
-   port; replies `hello { protocol, emulatorJs: { version, source }, cores }`.
+   port; replies `hello { protocol, emulatorJs: { version, source }, cores, features }`.
 3. Parent validates `hello`, then sends
-   `load { core, displayName, contentSha256, saveId, recoverOlderSaves, relativePath, rom: Blob }`.
+   `load { core, displayName, contentSha256, saveId, recoverOlderSaves, relativePath, rom: Blob, bios?: Blob, disc?: PlayerDisc }`.
    The player validates `core` against its own configured core list and
-   rejects ROMs over the size ceiling.
+   rejects media over the size ceiling. The portal requires `coleco-bios`
+   for a supplied ColecoVision BIOS and `disc-media` for all discs, including
+   those on cores shared with cartridges. The disc field carries the system
+   key, anonymous track Blobs, an optional built-in BIOS flag and an optional
+   prior save ID for CUE media. Both peers
+   check firmware size and system compatibility. The player owns all paths.
 4. The parent derives `saveId` as SHA-256 of a domain-separated tuple of the
    manifest's server installation ID, authenticated account ID and verified
    content hash. Only the opaque digest crosses into the player. Missing save
@@ -240,8 +356,9 @@ lacks a feature keeps the behavior it had before.
 - **`session-resume`** adds a separate resume slot for **Save & quit**.
   The portal opts in with `resumeEnabled` on `load` alongside session saves.
   The portal remembers a per-account, per-installation release reference
-  with the verified digest and save time. It derives the save identity again
-  for the signed-in account. A one-shot player frame accepts
+  with the verified content digest and save time. For CUE games this digest
+  covers the normalized layout and ordered tracks. The portal derives the
+  save identity again for the signed-in account. A one-shot player frame accepts
   `resume-preview { saveId, core }` instead of a ROM load. It returns the
   newest matching slot, timestamp and optional PNG for that core and emulator
   version. No state bytes leave the player during preview. A resume launch
@@ -365,9 +482,10 @@ fullscreen and cursor hiding, and EmulatorJS only emulates:
 
 #### Browser control profiles
 
-**Account → Player controls** edits system layouts without launching a game.
-**Pause → Controls** uses the same editor and shows which games each change
-affects. A system starts with its original emulator controls. Edits apply to
+**Account → Player controls** edits systems with a predefined layout without
+launching a game. For systems without a predefined layout, open **Pause →
+Controls** to edit the inputs that the running core reports. Both screens
+use the same editor and show which games each change affects. A system starts with its original emulator controls. Edits apply to
 games on that ROMD system, including games opened later. Systems with a shared
 core, such as Game Boy and Game Boy Color, have independent layouts.
 
@@ -613,8 +731,8 @@ bounded launch error.
 
 ## Future work
 
-Not yet supported: threaded cores and pop-out mode, server-side save sync,
-admin-portal playback, and disc/large/multi-file content.
+Future work includes threaded cores, pop-out mode, server-side save sync,
+admin-portal playback, multi-disc playlists and disc switching.
 
 ### `bundled` asset source (deterministic/offline, opt-in)
 

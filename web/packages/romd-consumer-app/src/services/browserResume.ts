@@ -135,12 +135,12 @@ export async function findResume(
   capability: PlayerCapability,
   signal: AbortSignal,
 ): Promise<TitleResume | null> {
-  const core = browserPlaybackCore(title.system.key, capability.cores);
+  const core = browserPlaybackCore(title.system.key, capability);
   if (!core) return null;
   const candidates = title.releases.filter(
     (release) =>
       (!requested || release.id === requested) &&
-      getBrowserPlaybackPreflight(title, release, capability.cores).status === 'playable',
+      getBrowserPlaybackPreflight(title, release, capability).status === 'playable',
   );
   if (!candidates.length || !hasSavedGames(candidates)) return null;
   const { data } = await getConsumerServerIdentity({

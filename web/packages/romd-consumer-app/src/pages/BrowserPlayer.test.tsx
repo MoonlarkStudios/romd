@@ -1,5 +1,5 @@
 import { MantineProvider } from '@mantine/core';
-import type { ConsumerReleaseManifest } from '@romd/consumer-api-client';
+import type { ConsumerPlatformBiosItem, ConsumerReleaseManifest } from '@romd/consumer-api-client';
 import {
   act,
   fireEvent,
@@ -18,6 +18,7 @@ import {
 } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
+import { createBrowserBiosPreferenceKey } from '../services/browserSaveIdentity';
 import { render } from '../test/utils/render';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
 import { BrowserPlayer } from './BrowserPlayer';
@@ -99,6 +100,37 @@ vi.mock('../contexts/AuthContext', async (importOriginal) => ({
 }));
 
 const helloSha256 = '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824';
+const biosItem = {
+  biosId: 'bios-1',
+  name: 'System BIOS',
+  fileName: 'Example.rom',
+  isAvailable: true,
+  sizeBytes: '8192',
+  // 8 KiB of zeros.
+  sha256: '9f1dcbc35c350d6027f98be0f5c8b43b42ca52b7604459c0c42be3aa88913d47',
+  contentGrant: {
+    downloadUrl: '/delivery/bios/selected',
+    expiresAt: '2099-01-01T00:00:00Z',
+  },
+};
+const alternateBios = {
+  ...biosItem,
+  name: 'Alternate',
+  // 8 KiB filled with 0x01.
+  sha256: '6ba042a6672c64272ce75901468fd210026cd674fe9f1e11b46c9302e47e2136',
+  contentGrant: {
+    ...biosItem.contentGrant,
+    downloadUrl: '/delivery/bios/other',
+  },
+};
+
+function biosPreferenceKey() {
+  return createBrowserBiosPreferenceKey(
+    createManifest().serverInstanceId,
+    authHarness.userId,
+    'coleco',
+  );
+}
 
 describe('BrowserPlayer', () => {
   beforeEach(() => {
@@ -156,6 +188,448 @@ describe('BrowserPlayer', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('stops before issuing a manifest when an older player only advertises the shared Genesis core', async () => {
+    const title = createTitle();
+    title.system.key = 'segacd';
+    const issue = preparePlayable(title, createManifest(), 'genesis_plus_gx', 'hello', false);
+    renderPlayer();
+    expect(await screen.findByText(/needs an update/)).toBeInTheDocument();
+    expect(issue).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
+  it('uses the built-in PlayStation BIOS with no ROMD matches and allows a local override', async () => {
+    const title = createTitle();
+    title.system.key = 'psx';
+    const manifest = createManifest();
+    manifest.systemKey = 'psx';
+    manifest.runtime.packaging = 'direct_files';
+    manifest.runtime.launch = {
+      type: 'file',
+      relativePath: 'Game.chd',
+    };
+    manifest.items[0].relativePath = 'Game.chd';
+    preparePlayable(title, manifest, 'pcsx_rearmed');
+    const empty = {
+      systemKey: 'psx',
+      items: [],
+    };
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(empty));
+    renderPlayer();
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+    const load = bridgeHarness.create.mock.calls[0][2];
+    expect(load.disc).toEqual({
+      system: 'psx',
+      tracks: [],
+      builtin: true,
+    });
+    expect(load.verifiedBios).toBeUndefined();
+    expect(vi.mocked(fetch).mock.calls[3][0]).toMatchObject({
+      url: `${window.location.origin}/api/systems/psx/bios`,
+    });
+    act(() =>
+      bridgeHarness.create.mock.calls[0][3]({
+        event: 'ready',
+      }),
+    );
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(empty));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Change BIOS',
+      }),
+    );
+    await screen.findByText('No matching BIOS is available from ROMD.');
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Use a local file',
+      }),
+    );
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledTimes(2));
+    const local = bridgeHarness.create.mock.calls[1][2];
+    expect(local.disc).toEqual({
+      system: 'psx',
+      tracks: [],
+    });
+    expect(local.verifiedFile).toBe(load.verifiedFile);
+    expect(local.saveId).toBe(load.saveId);
+  });
+
+  it('automatically verifies one distinct BIOS without replacing a previous preference', async () => {
+    const key = await biosPreferenceKey();
+    localStorage.setItem(key, alternateBios.sha256);
+    prepareColeco([
+      biosItem,
+      {
+        ...biosItem,
+        sha256: biosItem.sha256.toUpperCase(),
+      },
+      {
+        ...alternateBios,
+        isAvailable: false,
+      },
+    ]);
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(new Uint8Array(8192)));
+    renderPlayer();
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+    expect(bridgeHarness.create.mock.calls[0][2].verifiedBios.size).toBe(8192);
+    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(localStorage.getItem(key)).toBe(alternateBios.sha256);
+  });
+
+  it('reuses a verified selection with a fresh grant for a different game on the same account', async () => {
+    prepareColeco([
+      alternateBios,
+      biosItem,
+      {
+        ...biosItem,
+        name: 'Repeated DAT group',
+        sha256: biosItem.sha256.toUpperCase(),
+      },
+    ]);
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(new Uint8Array(8192)));
+    const first = renderPlayer();
+    const choice = await screen.findByRole('radio', {
+      name: 'System BIOS',
+    });
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(vi.mocked(fetch).mock.calls[3][0]).toMatchObject({
+      url: `${window.location.origin}/api/systems/coleco/bios`,
+      cache: 'no-store',
+    });
+    fireEvent.click(choice);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Use ROMD BIOS',
+      }),
+    );
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+    expect(fetch).toHaveBeenLastCalledWith(
+      `${window.location.origin}/delivery/bios/selected`,
+      expect.objectContaining({
+        credentials: 'omit',
+        cache: 'no-store',
+      }),
+    );
+    const load = bridgeHarness.create.mock.calls[0][2];
+    expect(load.verifiedBios).toBeInstanceOf(Blob);
+    expect(load.verifiedBios.size).toBe(8192);
+    expect(JSON.stringify(load)).not.toContain('/delivery/bios/');
+    expect(URL.createObjectURL).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(await biosPreferenceKey())).toBe(biosItem.sha256);
+    first.unmount();
+
+    const secondGame = prepareColeco(
+      [
+        alternateBios,
+        {
+          ...biosItem,
+          name: 'Renamed',
+          contentGrant: {
+            ...biosItem.contentGrant,
+            downloadUrl: '/delivery/bios/fresh',
+          },
+        },
+      ],
+      2,
+    );
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(new Uint8Array(8192)));
+    renderPlayer(undefined, secondGame);
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledTimes(2));
+    expect(fetch).toHaveBeenLastCalledWith(
+      `${window.location.origin}/delivery/bios/fresh`,
+      expect.anything(),
+    );
+    expect(bridgeHarness.create.mock.calls[1][2].verifiedBios.size).toBe(8192);
+    expect(bridgeHarness.create.mock.calls[1][2].saveId).not.toBe(load.saveId);
+  });
+
+  it('distinguishes identical labels with accessible SHA-256 prefixes, even when the first eight digits match', async () => {
+    const collision = {
+      ...alternateBios,
+      name: biosItem.name,
+      sha256: biosItem.sha256.slice(0, 8) + 'a'.repeat(56),
+    };
+    prepareColeco([
+      collision,
+      biosItem,
+      alternateBios,
+    ]);
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(new Uint8Array(8192)));
+    renderPlayer();
+    const [first, second] = await screen.findAllByRole('radio', {
+      name: biosItem.name,
+    });
+    expect(first).toHaveAccessibleDescription('Example.rom · SHA-256 9f1dcbc3aaaa');
+    expect(second).toHaveAccessibleDescription('Example.rom · SHA-256 9f1dcbc35c35');
+    expect(
+      screen.getByRole('radio', {
+        name: alternateBios.name,
+      }),
+    ).toHaveAccessibleDescription('Example.rom');
+    fireEvent.click(second);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Use ROMD BIOS',
+      }),
+    );
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+    expect(localStorage.getItem(await biosPreferenceKey())).toBe(biosItem.sha256);
+  });
+
+  it.each([
+    'local',
+    'server',
+  ])('keeps the %s BIOS source when recovering older saves', async (source) => {
+    const key = await biosPreferenceKey();
+    localStorage.setItem(key, biosItem.sha256);
+    prepareColeco([
+      biosItem,
+      alternateBios,
+    ]);
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(new Uint8Array(8192)));
+    renderPlayer();
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+    const initial = bridgeHarness.create.mock.calls[0][2];
+    act(() =>
+      bridgeHarness.create.mock.calls[0][3]({
+        event: 'ready',
+      }),
+    );
+    if (source === 'local') {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        jsonResponse({
+          systemKey: 'coleco',
+          items: [
+            biosItem,
+            alternateBios,
+          ],
+        }),
+      );
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Change BIOS',
+        }),
+      );
+      await screen.findByRole('radio', {
+        name: biosItem.name,
+      });
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Use a local file',
+        }),
+      );
+      await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledTimes(2));
+      act(() =>
+        bridgeHarness.create.mock.calls[1][3]({
+          event: 'ready',
+        }),
+      );
+    }
+    const frame = screen.getByTitle(/browser player/i);
+    const requests = vi.mocked(fetch).mock.calls.length;
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Recover older saves',
+      }),
+    );
+    await waitFor(() =>
+      expect(bridgeHarness.create.mock.calls.at(-1)?.[2].recoverOlderSaves).toBe(true),
+    );
+    const recovered = bridgeHarness.create.mock.calls.at(-1)?.[2];
+    expect(screen.getByTitle(/browser player/i)).not.toBe(frame);
+    expect(recovered.verifiedFile).toBe(initial.verifiedFile);
+    expect(recovered.saveId).toBe(initial.saveId);
+    if (source === 'local') expect(recovered).not.toHaveProperty('verifiedBios');
+    else expect(recovered.verifiedBios).toBe(initial.verifiedBios);
+    expect(fetch).toHaveBeenCalledTimes(requests);
+    expect(localStorage.getItem(key)).toBe(biosItem.sha256);
+  });
+
+  it('allows a remembered BIOS to be changed before Start without downloading the game again', async () => {
+    const key = await biosPreferenceKey();
+    localStorage.setItem(key, alternateBios.sha256);
+    const items = [
+      biosItem,
+      alternateBios,
+    ];
+    prepareColeco(items);
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(new Uint8Array(8192).fill(1)))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          systemKey: 'coleco',
+          items,
+        }),
+      )
+      .mockResolvedValueOnce(new Response(new Uint8Array(8192)));
+    renderPlayer();
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+    const load = bridgeHarness.create.mock.calls[0][2];
+    act(() =>
+      bridgeHarness.create.mock.calls[0][3]({
+        event: 'ready',
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Change BIOS',
+      }),
+    );
+    expect(
+      await screen.findByRole('radio', {
+        name: 'Alternate',
+      }),
+    ).toBeChecked();
+    expect(bridgeHarness.dispose).toHaveBeenCalledOnce();
+    fireEvent.click(
+      screen.getByRole('radio', {
+        name: 'System BIOS',
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Use ROMD BIOS',
+      }),
+    );
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledTimes(2));
+    expect(bridgeHarness.create.mock.calls[1][2].verifiedFile).toBe(load.verifiedFile);
+    expect(bridgeHarness.create.mock.calls[1][2].saveId).toBe(load.saveId);
+    expect(localStorage.getItem(key)).toBe(biosItem.sha256);
+  });
+
+  it('asks again when a remembered BIOS is missing and never saves a failed choice', async () => {
+    const key = await biosPreferenceKey();
+    localStorage.setItem(key, 'a'.repeat(64));
+    prepareColeco([
+      biosItem,
+      alternateBios,
+    ]);
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(new Uint8Array(8192).fill(1)));
+    renderPlayer();
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Use ROMD BIOS',
+      }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not download and verify');
+    expect(localStorage.getItem(key)).toBe('a'.repeat(64));
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
+  it('can choose a BIOS when preference storage is unavailable', async () => {
+    const blocked = () => {
+      throw new DOMException('Blocked', 'SecurityError');
+    };
+    vi.mocked(localStorage.getItem).mockImplementation(blocked);
+    vi.mocked(localStorage.setItem).mockImplementation(blocked);
+    try {
+      prepareColeco([
+        biosItem,
+        alternateBios,
+      ]);
+      vi.mocked(fetch).mockResolvedValueOnce(new Response(new Uint8Array(8192)));
+      renderPlayer();
+      fireEvent.click(
+        await screen.findByRole('button', {
+          name: 'Use ROMD BIOS',
+        }),
+      );
+      await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+      expect(bridgeHarness.create.mock.calls[0][2].verifiedBios.size).toBe(8192);
+    } finally {
+      vi.mocked(localStorage.getItem).mockReset();
+      vi.mocked(localStorage.setItem).mockReset();
+    }
+  });
+
+  it('keeps local BIOS selection available without a usable ROMD grant', async () => {
+    prepareColeco([
+      {
+        ...biosItem,
+        isAvailable: false,
+      },
+      {
+        ...biosItem,
+        sizeBytes: '1024',
+      },
+      {
+        ...biosItem,
+        sha256: null,
+      },
+      {
+        ...biosItem,
+        contentGrant: null,
+      },
+      {
+        ...biosItem,
+        contentGrant: {
+          ...biosItem.contentGrant,
+          downloadUrl: 'https://other.test/delivery/bios/wrong',
+        },
+      },
+      {
+        ...biosItem,
+        contentGrant: {
+          ...biosItem.contentGrant,
+          downloadUrl: '/delivery/content/wrong',
+        },
+      },
+    ]);
+    renderPlayer();
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+    expect(bridgeHarness.create.mock.calls[0][2]).not.toHaveProperty('verifiedBios');
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('rejects corrupt firmware, requests fresh grants on retry, and still allows a local file', async () => {
+    prepareColeco([
+      biosItem,
+    ]);
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(new Uint8Array(8192).fill(1)))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          systemKey: 'other',
+          items: [
+            biosItem,
+          ],
+        }),
+      );
+    renderPlayer();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not download and verify');
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Try again',
+      }),
+    );
+    await screen.findByText(/Could not check ROMD/);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Use a local file',
+      }),
+    );
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+    expect(bridgeHarness.create.mock.calls[0][2]).not.toHaveProperty('verifiedBios');
+  });
+
+  it('aborts an in-flight BIOS download when leaving the player', async () => {
+    prepareColeco([
+      biosItem,
+    ]);
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise(() => {}));
+    const view = renderPlayer();
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(5));
+    const signal = vi.mocked(fetch).mock.calls[4][1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    view.unmount();
+    expect(signal?.aborted).toBe(true);
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
   });
 
   it('expands the viewport without taking fullscreen from EmulatorJS or reloading the game', async () => {
@@ -318,9 +792,9 @@ describe('BrowserPlayer', () => {
       data: {
         ...createTitle(),
         system: {
-          key: 'psx',
-          name: 'PlayStation',
-          compactLabel: 'PlayStation',
+          key: 'ps2',
+          name: 'PlayStation 2',
+          compactLabel: 'PlayStation 2',
         },
       },
       isLoading: false,
@@ -489,7 +963,6 @@ describe('BrowserPlayer', () => {
         event: 'ready',
       }),
     );
-    preparePlayable();
     fireEvent.click(
       screen.getByRole('button', {
         name: 'Recover older saves',
@@ -2672,7 +3145,7 @@ function TitleDestination() {
   return <output data-testid="title-destination">{JSON.stringify(location.state)}</output>;
 }
 
-function renderPlayer(state?: unknown) {
+function renderPlayer(state?: unknown, pathname = '/titles/title-1/releases/release-1/play') {
   return render(
     <Routes>
       <Route
@@ -2689,7 +3162,7 @@ function renderPlayer(state?: unknown) {
       routerOptions: {
         initialEntries: [
           {
-            pathname: '/titles/title-1/releases/release-1/play',
+            pathname,
             state,
           },
         ],
@@ -2799,14 +3272,45 @@ function createManifest(): ConsumerReleaseManifest {
   };
 }
 
-function preparePlayable() {
+function prepareColeco(items: ConsumerPlatformBiosItem[], game = 1) {
+  const title = createTitle();
+  title.system.key = 'coleco';
+  title.id = `title-${game}`;
+  title.name = `Example ${game}`;
+  title.releases[0].id = `release-${game}`;
+  title.defaultReleaseId = title.releases[0].id;
+  const manifest = createManifest();
+  manifest.systemKey = 'coleco';
+  manifest.titleId = title.id;
+  manifest.releaseId = title.releases[0].id;
+  manifest.items[0].relativePath = `Game-${game}.col`;
+  if (game === 2)
+    manifest.items[0].sha256 = 'd9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa';
+  preparePlayable(title, manifest, 'gearcoleco', game === 2 ? 'other' : 'hello');
+  vi.mocked(fetch).mockResolvedValueOnce(
+    jsonResponse({
+      systemKey: 'coleco',
+      items,
+    }),
+  );
+  return `/titles/${title.id}/releases/${manifest.releaseId}/play`;
+}
+
+function preparePlayable(
+  title = createTitle(),
+  manifest = createManifest(),
+  core = 'snes9x',
+  content = 'hello',
+  discMedia = true,
+) {
+  const issue = vi.fn().mockResolvedValue(manifest);
   vi.mocked(useTitleDetail).mockReturnValue({
-    data: createTitle(),
+    data: title,
     isLoading: false,
     isError: false,
   } as ReturnType<typeof useTitleDetail>);
   vi.mocked(useIssueReleaseManifest).mockReturnValue({
-    mutateAsync: vi.fn().mockResolvedValue(createManifest()),
+    mutateAsync: issue,
     isPending: false,
   } as ReturnType<typeof useIssueReleaseManifest>);
   vi.mocked(fetch)
@@ -2824,8 +3328,9 @@ function preparePlayable() {
           source: 'cdn',
           dataPath: 'https://cdn.emulatorjs.org/4.2.3/data/',
         },
+        discMedia: discMedia || undefined,
         cores: [
-          'snes9x',
+          core,
         ],
         allowedParents: [
           window.location.origin,
@@ -2833,7 +3338,7 @@ function preparePlayable() {
       }),
     )
     .mockResolvedValueOnce(
-      new Response(new TextEncoder().encode('hello'), {
+      new Response(new TextEncoder().encode(content), {
         status: 200,
         headers: {
           'Content-Length': '5',
@@ -2841,4 +3346,5 @@ function preparePlayable() {
         },
       }),
     );
+  return issue;
 }

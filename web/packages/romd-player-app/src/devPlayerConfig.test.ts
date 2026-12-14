@@ -98,6 +98,7 @@ describe('player Vite development config', () => {
     expect(JSON.parse(end.mock.calls[0][0])).toMatchObject({
       schemaVersion: 1,
       protocol: 2,
+      discMedia: true,
     });
 
     middleware(

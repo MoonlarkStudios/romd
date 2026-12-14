@@ -1,4 +1,3 @@
-import { systemKeys } from '@romd/foundation/catalog';
 import type { BindingLayout, PlayerBindingsMessage } from '@romd/player-protocol';
 import { browserPlaybackPlatforms } from '../services/browserPlayback';
 import { emulatorGroups, shortcutKey, shortcuts } from './emulatorjs/actions';
@@ -6,12 +5,13 @@ import { controlKeyLabel, defaultInput } from './emulatorjs/defaults';
 import type { ControlSelection } from './profiles';
 
 export const controlSystems = browserPlaybackPlatforms
-  .flatMap((platform) =>
-    platform.systemKeys.map((key) => ({
-      key,
-      name: key === systemKeys.GameBoyColor ? 'Game Boy Color' : platform.systemName,
-    })),
-  )
+  // Account settings have no running core to report actions. Systems without
+  // a static layout still expose their live controls in the player.
+  .filter(({ systemKey }) => emulatorGroups(systemKey).length > 0)
+  .map(({ systemKey, systemName }) => ({
+    key: systemKey,
+    name: systemName,
+  }))
   .sort((a, b) => a.name.localeCompare(b.name));
 
 export const shortcutTarget = {

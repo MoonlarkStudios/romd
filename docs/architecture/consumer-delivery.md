@@ -42,8 +42,10 @@ manifest format entry do not qualify emulator gameplay or another platform.
    - byte count equals the selected format's `sizeBytes`;
    - SHA-256 hex digest equals that format's `sha256`.
 9. Materialize the verified file at the selected format's `relativePath` using
-   client-owned install or cache behavior. Browser playback supports Original;
-   selecting CHD for download does not establish browser playback support.
+   client-owned install or cache behavior. The [browser player](browser-player.md#disc-selection-and-verification)
+   uses item-level grants for original files and can accept a derived CUE
+   with verified original BIN tracks. Alternate CHD download availability
+   does not establish browser playback support.
 
 Unavailable manifest items do not include a content grant or SHA-256. They still
 include `relativePath` and `sizeBytes` so clients can explain incomplete Releases
@@ -68,9 +70,8 @@ or preflight local layout.
   original manifest items. It does not sum alternate formats.
 - `items[].relativePath` is the client-side path to materialize after
   verification. Treat it as a relative path only.
-- `items[].role` identifies the file's runtime purpose. The first supported
-  role is `rom`; more roles will be added when disc, BIOS, dependency, and patch
-  behavior is modeled explicitly.
+- `items[].role` identifies the file's runtime purpose. The current roles
+  are `rom` and `disk`. Cartridge playback requires `rom`.
 - `items[].sizeBytes` is the expected full object byte count.
 - `items[].sha256` is a verification digest for available items.
 - `items[].contentGrant.downloadUrl` is a short-lived anonymous download URL.

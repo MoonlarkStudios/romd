@@ -1,0 +1,13 @@
+.picker,
+.picker .choiceText {
+  overflow-wrap: anywhere;
+}
+
+.picker > * {
+  max-width: 100%;
+}
+
+.labelWrapper,
+.picker > * {
+  min-width: 0;
+}

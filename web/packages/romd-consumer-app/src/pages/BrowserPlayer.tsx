@@ -42,6 +42,7 @@ import {
   useSearchParams,
 } from 'react-router';
 import { ArtworkImage } from '../components/library/ArtworkImage';
+import { FirmwarePicker } from '../components/player/FirmwarePicker';
 import { FaceButtonGlyph, ShoulderGlyph } from '../components/player/PadGlyphs';
 import { PlayerCase } from '../components/player/PlayerCase';
 import {
@@ -82,6 +83,12 @@ import {
 import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { putPlaySessionSnapshot } from '../hooks/usePlayActivity';
+import {
+  browserFirmwareRequest,
+  type FirmwareRequest,
+  type FirmwareSource,
+} from '../services/browserFirmware';
+import { type VerifiedGame, verifyBrowserMedia } from '../services/browserMedia';
 import { createBrowserPlayActivity } from '../services/browserPlayActivity';
 import {
   type BrowserPlaybackCandidate,
@@ -96,7 +103,6 @@ import {
   getDownloadVerificationUnavailableReason,
   revokeVerifiedDownload,
   type VerifiedDownload,
-  verifyManifestItemDownload,
 } from '../services/downloadVerification';
 import {
   createPlayerBridge,
@@ -106,6 +112,7 @@ import {
 } from '../services/playerBridge';
 import { getShipWebPlaybackSupport } from '../services/shipWebPlayback';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
+import { formatBytes } from '../utils/format';
 import classes from './BrowserPlayer.module.css';
 
 type PlayerStatus =
@@ -120,6 +127,7 @@ type PlayerStatus =
     }
   | {
       status: 'verifying';
+      fileNumber?: number;
       candidate: BrowserPlaybackCandidate;
     }
   | {
@@ -149,13 +157,23 @@ interface PlayerSession {
   capability: PlayerCapability;
   candidate: BrowserPlaybackCandidate;
   displayName: string;
-  file: VerifiedDownload;
+  file: VerifiedGame;
+  firmware?: {
+    request: FirmwareRequest;
+    choice:
+      | FirmwareSource
+      | {
+          source: 'pending';
+          manual: boolean;
+        };
+  };
   fileName: string;
   saveId: string;
   resume?: ResumePoint;
   release: ConsumerTitleDetail['releases'][number];
   profile: ControlProfile;
-  recoverOlderSaves: boolean;
+  previousSaveId?: string;
+  recoveryAttempt: number;
 }
 
 export function BrowserPlayer() {
@@ -560,8 +578,17 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     stopPlayback,
   ]);
 
+  const preparePlayer = useCallback((session: PlayerSession) => {
+    setPlayerSession(session);
+    setPlayerStatus({
+      status: 'loading-emulator',
+      candidate: session.candidate,
+      fileName: session.fileName,
+    });
+  }, []);
+
   const startPlayback = useCallback(
-    async (recoverOlderSaves = false) => {
+    async (intent?: 'retry') => {
       if (!title || !release) {
         return;
       }
@@ -628,7 +655,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         }
 
         const capability = capabilityResult.capability;
-        preflight = getBrowserPlaybackPreflight(title, release, capability.cores);
+        preflight = getBrowserPlaybackPreflight(title, release, capability);
         if (shipWeb && !capability.shipWeb) {
           setPlayerStatus({
             status: 'failed',
@@ -654,7 +681,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
 
         const support = shipWeb
           ? getShipWebPlaybackSupport(title, release, manifest)
-          : getBrowserPlaybackSupport(title, release, manifest, capability.cores);
+          : getBrowserPlaybackSupport(title, release, manifest, capability);
         if (support.status === 'unsupported') {
           setPlayerStatus({
             status: 'failed',
@@ -668,10 +695,20 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           candidate: support.candidate,
         });
 
-        const verification = await verifyManifestItemDownload(
-          support.candidate.item,
-          abortController.signal,
-        );
+        const verification = await verifyBrowserMedia(support.candidate, abortController.signal, {
+          renewal: {
+            manifest,
+            issue: issueManifest.mutateAsync,
+          },
+          onFile: (fileNumber) => {
+            if (!abortController.signal.aborted)
+              setPlayerStatus({
+                status: 'verifying',
+                candidate: support.candidate,
+                fileNumber,
+              });
+          },
+        });
         if (abortController.signal.aborted) {
           if (verification.status === 'verified') revokeVerifiedDownload(verification.file);
           return;
@@ -688,15 +725,30 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         let resume: ResumePoint | undefined;
         let saveId: string;
         let account: string;
+        let previousSaveId: string | undefined;
+        let request: FirmwareRequest | undefined;
         try {
           account = await controlAccount(manifest.serverInstanceId, userId);
           saveId = await createBrowserSaveId(
             manifest.serverInstanceId,
             userId,
-            verification.file.sha256,
+            verification.file.contentSha256,
           );
-          if (!shipWeb && !recoverOlderSaves)
-            resume = requestedResume(navigationState, release.id, saveId);
+          if (verification.file.previousContentSha256) {
+            previousSaveId = await createBrowserSaveId(
+              manifest.serverInstanceId,
+              userId,
+              verification.file.previousContentSha256,
+            );
+          }
+          request = await browserFirmwareRequest(
+            support.candidate.core,
+            manifest.serverInstanceId,
+            userId,
+            support.candidate.disc?.system,
+            release.regions,
+          );
+          if (!shipWeb) resume = requestedResume(navigationState, release.id, saveId);
         } catch (error) {
           revokeVerifiedDownload(verification.file);
           throw error;
@@ -706,7 +758,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           return;
         }
         replaceVerifiedFile(verification.file);
-        setPlayerSession({
+        preparePlayer({
           capability,
           candidate: support.candidate,
           displayName: getBrowserPlaybackGameName(title, release),
@@ -719,12 +771,17 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
             id: saveId,
             name: getBrowserPlaybackGameName(title, release),
           }),
-          recoverOlderSaves,
-        });
-        setPlayerStatus({
-          status: 'loading-emulator',
-          candidate: support.candidate,
-          fileName: getBrowserPlaybackFileName(verification.file),
+          previousSaveId,
+          firmware: request
+            ? {
+                request,
+                choice: {
+                  source: 'pending',
+                  manual: intent === 'retry',
+                },
+              }
+            : undefined,
+          recoveryAttempt: 0,
         });
       } catch (error) {
         if (abortController.signal.aborted) {
@@ -746,6 +803,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       issueManifest,
       navigationState,
       playActivity,
+      preparePlayer,
       release,
       replaceVerifiedFile,
       shipWeb,
@@ -804,6 +862,28 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         core: playerSession.candidate.core,
         displayName: playerSession.displayName,
         verifiedFile: playerSession.file,
+        ...(playerSession.file.disc
+          ? {
+              disc: {
+                ...playerSession.file.disc,
+                ...(playerSession.previousSaveId
+                  ? {
+                      previousSaveId: playerSession.previousSaveId,
+                    }
+                  : {}),
+                ...(playerSession.firmware?.choice.source === 'builtin'
+                  ? {
+                      builtin: true,
+                    }
+                  : {}),
+              },
+            }
+          : {}),
+        ...(playerSession.firmware?.choice.source === 'romd'
+          ? {
+              verifiedBios: playerSession.firmware.choice.blob,
+            }
+          : {}),
         saveId: playerSession.saveId,
         ...(playerSession.resume && {
           resume: playerSession.resume,
@@ -812,7 +892,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           layout: playbackLayout(controls, shortcuts),
           importLegacy: controls.importLegacy,
         },
-        recoverOlderSaves: playerSession.recoverOlderSaves,
+        recoverOlderSaves: playerSession.recoveryAttempt > 0,
       },
       (event) => {
         if (!active) return;
@@ -831,7 +911,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           rememberSave(
             playerSession.profile.account,
             playerSession.release,
-            playerSession.file.sha256,
+            playerSession.file.contentSha256,
             latest || null,
           );
           setSaves({
@@ -1052,7 +1132,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         !rememberSave(
           playerSession.profile.account,
           playerSession.release,
-          playerSession.file.sha256,
+          playerSession.file.contentSha256,
           Date.now(),
         )
       ) {
@@ -1115,7 +1195,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   useForegroundGamepad(showLaunchPad, (input) => {
     if (input === 'back') return void quitGame();
     if (input === 'select' && titleQuery.isError) return void titleQuery.refetch();
-    if (input === 'select' && playerStatus.status === 'failed') return void startPlayback();
+    if (input === 'select' && playerStatus.status === 'failed') return void startPlayback('retry');
     // A shoulder only moves focus. Opening recovery needs a second, explicit selection.
     const recover = recoverButton.current;
     if (input === 'earlier' && recover) {
@@ -1171,6 +1251,8 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   ]
     .filter(Boolean)
     .join(' · ');
+  const firmware = playerSession?.firmware;
+  const pendingFirmware = firmware?.choice.source === 'pending' ? firmware.choice : undefined;
   const isStarting = [
     'discovering-player',
     'requesting-manifest',
@@ -1583,9 +1665,34 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                 </div>
               )}
               {isRecovering && <h1 className="romd-section-heading">{title.name}</h1>}
-              {playerSession && (
+              {pendingFirmware && firmware && playerSession && (
+                <div className={classes.launchState}>
+                  <FirmwarePicker
+                    key={playerSession.file.objectUrl}
+                    request={firmware.request}
+                    manual={pendingFirmware.manual}
+                    onChoose={(choice) =>
+                      setPlayerSession((current) =>
+                        current === playerSession
+                          ? {
+                              ...current,
+                              firmware: {
+                                ...firmware,
+                                choice,
+                              },
+                            }
+                          : current,
+                      )
+                    }
+                  />
+                </div>
+              )}
+              {!pendingFirmware && playerSession && (
                 <iframe
-                  key={playerSession.file.objectUrl}
+                  key={`${playerSession.file.objectUrl}:${playerSession.recoveryAttempt}`}
+                  data-local-firmware={
+                    (isReady && firmware?.choice.source === 'local') || undefined
+                  }
                   ref={playerFrameRef}
                   className={classes.frame}
                   data-ready={isReady || isPlaying || isRecovering || undefined}
@@ -1597,14 +1704,41 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                   referrerPolicy="no-referrer"
                 />
               )}
-              {isReady && !shipWeb && (
+              {isReady && playerSession && firmware && (
+                <button
+                  type="button"
+                  className={classes.recover}
+                  onClick={() =>
+                    preparePlayer({
+                      ...playerSession,
+                      recoveryAttempt: 0,
+                      firmware: {
+                        ...firmware,
+                        choice: {
+                          source: 'pending',
+                          manual: true,
+                        },
+                      },
+                    })
+                  }
+                >
+                  Change BIOS
+                </button>
+              )}
+              {isReady && playerSession && !shipWeb && (
                 <button
                   type="button"
                   ref={recoverButton}
                   className={classes.recover}
                   onFocus={() => setRecoverFocused(true)}
                   onBlur={() => setRecoverFocused(false)}
-                  onClick={() => void startPlayback(true)}
+                  onClick={() =>
+                    preparePlayer({
+                      ...playerSession,
+                      resume: undefined,
+                      recoveryAttempt: playerSession.recoveryAttempt + 1,
+                    })
+                  }
                 >
                   {showLaunchPad ? (
                     <ShoulderGlyph side="left" />
@@ -1617,13 +1751,13 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                   Recover older saves
                 </button>
               )}
-              {!isReady && !isPlaying && !isRecovering && (
+              {!pendingFirmware && !isReady && !isPlaying && !isRecovering && (
                 <div className={classes.launchState}>
                   {playerStatus.status === 'failed' ? (
                     <StatusState
                       kind="error"
                       message={playerStatus.message}
-                      onRetry={() => void startPlayback()}
+                      onRetry={() => void startPlayback('retry')}
                     />
                   ) : isStarting ? (
                     <StatusState
@@ -1820,8 +1954,14 @@ function statusText(status: PlayerStatus): string {
       return 'Connecting to your player…';
     case 'requesting-manifest':
       return 'Preparing your game…';
-    case 'verifying':
-      return 'Checking your game…';
+    case 'verifying': {
+      const { disc, sizeBytes } = status.candidate;
+      if (!disc) return 'Checking your game…';
+      const progress = disc.tracks.length
+        ? ` · file ${status.fileNumber ?? 1} of ${disc.tracks.length + 1}`
+        : '';
+      return `Downloading and checking disc (${formatBytes(sizeBytes)})${progress}…`;
+    }
     case 'loading-emulator':
       return 'Loading your player…';
     default:

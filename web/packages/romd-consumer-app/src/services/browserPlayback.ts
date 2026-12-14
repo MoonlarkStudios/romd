@@ -5,25 +5,108 @@ import type {
   ConsumerTitleDetail,
 } from '@romd/consumer-api-client';
 import { systemKeys } from '@romd/foundation/catalog';
-import { PLAYER_PROTOCOL_LIMITS, type SHIPWEB_RUNTIME } from '@romd/player-protocol';
+import {
+  DISC_LIMITS,
+  DISC_SYSTEMS,
+  type DiscSystem,
+  PLAYER_PROTOCOL_LIMITS,
+  type SHIPWEB_RUNTIME,
+} from '@romd/player-protocol';
 import { getDownloadFileName, type VerifiedDownload } from './downloadVerification';
 
-// Cores ROMD knows how to map to a platform. The dedicated player may advertise
-// fewer cores at runtime; mappings outside that capability set are inert.
-export type EmulatorJsCore =
-  | 'fceumm'
-  | 'snes9x'
-  | 'gambatte'
-  | 'mgba'
-  | 'genesis_plus_gx'
-  | 'smsplus'
-  | 'mupen64plus_next';
+type SystemKey = (typeof systemKeys)[keyof typeof systemKeys];
 
+function cartridge<Core extends string>(
+  systemKey: SystemKey,
+  systemName: string,
+  core: Core,
+  ...extensions: string[]
+) {
+  return {
+    systemKey,
+    systemName,
+    core,
+    extensions,
+  };
+}
+
+function disc(systemKey: DiscSystem & SystemKey, systemName: string) {
+  const { core, extensions } = DISC_SYSTEMS[systemKey];
+  return {
+    systemKey,
+    systemName,
+    core,
+    extensions: Array.from<string>(extensions),
+    disc: systemKey,
+  };
+}
+
+const pcEngineName = 'TurboGrafx-16 / PC Engine';
+
+// Restrict each system to its own media even when a core runs multiple systems.
+export const browserPlaybackPlatforms = [
+  cartridge(systemKeys.N64, 'Nintendo 64', 'mupen64plus_next', 'z64', 'n64', 'v64'),
+  cartridge(systemKeys.Snes, 'SNES', 'snes9x', 'sfc', 'smc', 'fig', 'swc'),
+  cartridge(systemKeys.Nes, 'NES', 'fceumm', 'nes', 'fds'),
+  cartridge(systemKeys.GameBoyAdvance, 'Game Boy Advance', 'mgba', 'gba'),
+  cartridge(systemKeys.GameBoy, 'Game Boy', 'gambatte', 'gb', 'gbc'),
+  cartridge(systemKeys.GameBoyColor, 'Game Boy Color', 'gambatte', 'gb', 'gbc'),
+  cartridge(
+    systemKeys.Genesis,
+    'Genesis / Mega Drive',
+    'genesis_plus_gx',
+    'md',
+    'gen',
+    'bin',
+    'smd',
+  ),
+  cartridge(systemKeys.MasterSystem, 'Master System', 'smsplus', 'sms'),
+  cartridge(systemKeys.GameGear, 'Game Gear', 'genesis_plus_gx', 'gg'),
+  cartridge(systemKeys.Atari2600, 'Atari 2600', 'stella2014', 'a26', 'bin'),
+  cartridge(systemKeys.Atari5200, 'Atari 5200', 'a5200', 'a52', 'bin'),
+  cartridge(systemKeys.Atari7800, 'Atari 7800', 'prosystem', 'a78', 'bin'),
+  cartridge(systemKeys.Jaguar, 'Atari Jaguar', 'virtualjaguar', 'j64', 'jag', 'rom', 'bin'),
+  cartridge(systemKeys.Lynx, 'Atari Lynx', 'handy', 'lnx', 'lyx'),
+  cartridge(systemKeys.ColecoVision, 'ColecoVision', 'gearcoleco', 'col', 'cv', 'rom', 'bin'),
+  cartridge(systemKeys.Commodore64, 'Commodore 64', 'vice_x64sc', 'crt'),
+  cartridge(systemKeys.Sega32X, 'Sega 32X', 'picodrive', '32x'),
+  cartridge(systemKeys.TurboGrafx16, pcEngineName, 'mednafen_pce', 'pce'),
+  cartridge(systemKeys.SuperGrafx, 'SuperGrafx', 'mednafen_pce', 'sgx', 'pce'),
+  cartridge(systemKeys.VirtualBoy, 'Virtual Boy', 'beetle_vb', 'vb', 'vboy', 'bin'),
+  cartridge(systemKeys.NeoGeoPocket, 'Neo Geo Pocket', 'mednafen_ngp', 'ngp'),
+  cartridge(
+    systemKeys.NeoGeoPocketColor,
+    'Neo Geo Pocket Color',
+    'mednafen_ngp',
+    'ngc',
+    'ngpc',
+    'npc',
+  ),
+  cartridge(systemKeys.WonderSwan, 'WonderSwan', 'mednafen_wswan', 'ws'),
+  cartridge(systemKeys.WonderSwanColor, 'WonderSwan Color', 'mednafen_wswan', 'wsc'),
+  cartridge(systemKeys.NintendoDs, 'Nintendo DS', 'melonds', 'nds'),
+  disc(systemKeys.PlayStation, 'PlayStation'),
+  disc(systemKeys.Saturn, 'Saturn'),
+  disc(systemKeys.SegaCd, 'Sega CD'),
+  disc(systemKeys.TurboGrafxCd, 'TurboGrafx-CD / PC Engine CD'),
+  disc(systemKeys.ThreeDo, '3DO'),
+] as const;
+
+type CoreMapping = (typeof browserPlaybackPlatforms)[number];
+export type EmulatorJsCore = CoreMapping['core'];
 export type BrowserPlaybackRuntime = EmulatorJsCore | typeof SHIPWEB_RUNTIME;
 
 export const browserPlaybackMaxBytes = PLAYER_PROTOCOL_LIMITS.romBytes;
 
+interface BrowserCores {
+  cores: readonly string[];
+  discMedia?: boolean;
+}
+
 export type BrowserPlaybackPreflight =
+  | {
+      status: 'needs-manifest';
+    }
   | {
       status: 'playable';
       systemName: string;
@@ -36,6 +119,10 @@ export type BrowserPlaybackPreflight =
 
 export interface BrowserPlaybackCandidate {
   item: ConsumerReleaseManifestItem;
+  disc?: {
+    system: DiscSystem;
+    tracks: ConsumerReleaseManifestItem[];
+  };
   core: BrowserPlaybackRuntime;
   systemName: string;
   sizeBytes: number;
@@ -51,131 +138,58 @@ export type BrowserPlaybackSupport =
       reason: string;
     };
 
-interface CoreMapping {
-  core: EmulatorJsCore;
-  systemName: string;
-  systemKeys: (typeof systemKeys)[keyof typeof systemKeys][];
-  extensions: string[];
-}
-
-export const browserPlaybackPlatforms: readonly CoreMapping[] = [
-  {
-    core: 'mupen64plus_next',
-    systemName: 'Nintendo 64',
-    systemKeys: [
-      systemKeys.N64,
-    ],
-    extensions: [
-      'z64',
-      'n64',
-      'v64',
-    ],
-  },
-  {
-    core: 'snes9x',
-    systemName: 'SNES',
-    systemKeys: [
-      systemKeys.Snes,
-    ],
-    extensions: [
-      'sfc',
-      'smc',
-      'fig',
-      'swc',
-    ],
-  },
-  {
-    core: 'fceumm',
-    systemName: 'NES',
-    systemKeys: [
-      systemKeys.Nes,
-    ],
-    extensions: [
-      'nes',
-      'fds',
-    ],
-  },
-  {
-    core: 'mgba',
-    systemName: 'Game Boy Advance',
-    systemKeys: [
-      systemKeys.GameBoyAdvance,
-    ],
-    extensions: [
-      'gba',
-    ],
-  },
-  {
-    core: 'gambatte',
-    systemName: 'Game Boy',
-    systemKeys: [
-      systemKeys.GameBoy,
-      systemKeys.GameBoyColor,
-    ],
-    extensions: [
-      'gb',
-      'gbc',
-    ],
-  },
-  {
-    core: 'genesis_plus_gx',
-    systemName: 'Genesis / Mega Drive',
-    systemKeys: [
-      systemKeys.Genesis,
-    ],
-    extensions: [
-      'md',
-      'gen',
-      'bin',
-      'smd',
-    ],
-  },
-  {
-    core: 'smsplus',
-    systemName: 'Master System',
-    systemKeys: [
-      systemKeys.MasterSystem,
-    ],
-    extensions: [
-      'sms',
-    ],
-  },
-  {
-    core: 'genesis_plus_gx',
-    systemName: 'Game Gear',
-    systemKeys: [
-      systemKeys.GameGear,
-    ],
-    extensions: [
-      'gg',
-    ],
-  },
-];
-
 export function getBrowserPlaybackPreflight(
   title: Pick<ConsumerTitleDetail, 'system'>,
   release: ConsumerRelease,
-  availableCores?: readonly string[],
+  capability?: BrowserCores,
+  manifest?: ConsumerReleaseManifest,
 ): BrowserPlaybackPreflight {
-  if (!release.isComplete) {
+  const mapping = findPlatformMapping(title.system.key);
+  const isDisc = mapping && 'disc' in mapping;
+  const maxBytes = isDisc ? DISC_LIMITS.bytes : browserPlaybackMaxBytes;
+  // A missing original CUE can be replaced by a delivery-complete ROMD descriptor.
+  if (!release.isComplete && (!isDisc || release.originalRom)) {
     return downloadOnly('Incomplete Releases are Download-only until all files are available.');
   }
 
-  if (toBrowserPlaybackSize(release.sizeBytes) === null) {
+  if (
+    toBrowserPlaybackSize(release.sizeBytes, maxBytes) === null ||
+    (release.originalRom && toBrowserPlaybackSize(release.originalRom.sizeBytes, maxBytes) === null)
+  ) {
     return downloadOnly(
-      'Large Releases are Download-only until range-capable launch cache support exists.',
+      `Large releases are download-only. Browser playback supports up to ${maxBytes / (1024 * 1024)} MiB.`,
     );
   }
 
-  const mapping = findPlatformMapping(title.system.key, availableCores);
-  if (!mapping) {
+  if (!mapping || (capability && !capability.cores.includes(mapping.core))) {
     return downloadOnly('This platform is not mapped to a browser emulator core yet.');
+  }
+
+  if (isDisc && capability && !capability.discMedia) {
+    return downloadOnly('This browser player needs an update to support disc games.');
+  }
+  if (!release.isComplete) {
+    if (!manifest)
+      return {
+        status: 'needs-manifest',
+      };
+    const support = getBrowserPlaybackSupport(title, release, manifest, capability);
+    if (support.status === 'unsupported') return downloadOnly(support.reason);
+  }
+
+  // Rule out known mismatches before requesting a grant. The launch path
+  // checks the manifest even when the title includes original ROM metadata.
+  if (
+    release.originalRom &&
+    !mapping.extensions.includes(release.originalRom.fileExtension.replace(/^\./, '').toLowerCase())
+  ) {
+    return downloadOnly('This file format is not supported for browser playback on this system.');
   }
 
   return {
     status: 'playable',
     systemName: mapping.systemName,
-    maxBytes: browserPlaybackMaxBytes,
+    maxBytes,
   };
 }
 
@@ -183,9 +197,13 @@ export function getBrowserPlaybackSupport(
   title: Pick<ConsumerTitleDetail, 'system'>,
   release: ConsumerRelease,
   manifest: ConsumerReleaseManifest,
-  availableCores?: readonly string[],
+  capability?: BrowserCores,
 ): BrowserPlaybackSupport {
-  if (!release.isComplete || !manifest.isComplete) {
+  const mapping = findPlatformMapping(title.system.key, capability);
+  if (mapping && 'disc' in mapping && manifest.systemKey.toLowerCase() === mapping.systemKey) {
+    return getDiscSupport(mapping, release, manifest);
+  }
+  if (!release.isComplete || !manifest.isComplete || !manifest.isDeliveryComplete) {
     return unsupported('Only complete cartridge Releases are eligible for browser playback.');
   }
 
@@ -196,40 +214,125 @@ export function getBrowserPlaybackSupport(
     return unsupported('Multi-file Releases are Download-only for browser playback.');
   }
 
-  const candidates = manifest.items
-    .filter((item) => item.isAvailable && item.sha256 && item.contentGrant)
-    .map((item) => ({
-      item,
-      mapping: findCoreMapping(title.system.key, item.relativePath, availableCores),
-      sizeBytes: toBrowserPlaybackSize(item.sizeBytes),
-    }));
-
-  const playable = candidates.find(({ mapping, sizeBytes }) => mapping && sizeBytes !== null);
-  if (playable?.mapping && playable.sizeBytes !== null) {
-    return {
-      status: 'supported',
-      candidate: {
-        item: playable.item,
-        core: playable.mapping.core,
-        systemName: playable.mapping.systemName,
-        sizeBytes: playable.sizeBytes,
-      },
-    };
+  const [item] = manifest.items;
+  if (
+    !mapping ||
+    manifest.releaseId !== release.id ||
+    manifest.systemKey.toLowerCase() !== mapping.systemKey ||
+    item.role !== 'rom' ||
+    item.provenance !== 'Original' ||
+    !item.isAvailable ||
+    !item.sha256 ||
+    !item.contentGrant ||
+    !mapping.extensions.includes(getFileExtension(item.relativePath))
+  ) {
+    return unsupported('No available manifest item maps to a cartridge emulator core.');
   }
 
-  if (candidates.some(({ sizeBytes }) => sizeBytes === null)) {
+  const sizeBytes = toBrowserPlaybackSize(item.sizeBytes);
+  if (sizeBytes === null || toBrowserPlaybackSize(release.sizeBytes) === null) {
     return unsupported(
       'The available manifest item is too large for full-object browser playback.',
     );
   }
 
-  return unsupported('No available manifest item maps to a cartridge emulator core.');
+  return {
+    status: 'supported',
+    candidate: {
+      item,
+      core: mapping.core,
+      systemName: mapping.systemName,
+      sizeBytes,
+    },
+  };
 }
 
-function toBrowserPlaybackSize(value: string): number | null {
+function getDiscSupport(
+  mapping: Extract<
+    CoreMapping,
+    {
+      disc: DiscSystem;
+    }
+  >,
+  release: ConsumerRelease,
+  manifest: ConsumerReleaseManifest,
+): BrowserPlaybackSupport {
+  const { launch, packaging } = manifest.runtime;
+  const item = manifest.items.find((entry) => entry.relativePath === launch?.relativePath);
+  if (
+    !manifest.isDeliveryComplete ||
+    manifest.releaseId !== release.id ||
+    packaging !== 'direct_files' ||
+    launch?.type !== 'file' ||
+    !item ||
+    !mapping.extensions.includes(getFileExtension(item.relativePath)) ||
+    !toBrowserPlaybackSize(release.sizeBytes, DISC_LIMITS.bytes)
+  ) {
+    return unsupported('This release needs a complete, supported single-disc launch target.');
+  }
+  const cue = getFileExtension(item.relativePath) === 'cue';
+  const derived = cue && item.provenance === 'Derived';
+  const tracks = manifest.items.filter((entry) => entry !== item);
+  if (
+    (!derived && (!manifest.isComplete || !release.isComplete)) ||
+    (cue
+      ? !tracks.length ||
+        tracks.length > DISC_LIMITS.tracks ||
+        Number(item.sizeBytes) > DISC_LIMITS.cueBytes
+      : tracks.length > 0)
+  ) {
+    return unsupported('Choose one complete disc image or a single CUE with its BIN tracks.');
+  }
+
+  const directory = item.relativePath.slice(0, item.relativePath.lastIndexOf('/') + 1);
+  const names = new Set<string>();
+  let sizeBytes = 0;
+  for (const entry of manifest.items) {
+    const size = toBrowserPlaybackSize(entry.sizeBytes, DISC_LIMITS.bytes);
+    if (!size || sizeBytes + size > DISC_LIMITS.bytes)
+      return unsupported(
+        'The disc exceeds the browser playback size limit or has an invalid file size.',
+      );
+    sizeBytes += size;
+    const path = entry.relativePath;
+    if (
+      !entry.isAvailable ||
+      !entry.contentGrant ||
+      !entry.sha256 ||
+      (entry.role !== 'rom' && entry.role !== 'disk') ||
+      (entry.provenance !== 'Original' && !(entry === item && derived)) ||
+      path.includes('\\') ||
+      path.split('/').some((part) => !part || part === '.' || part === '..') ||
+      names.has(path.toLowerCase()) ||
+      (entry !== item &&
+        (getFileExtension(path) !== 'bin' || path !== directory + getDownloadFileName(path)))
+    ) {
+      return unsupported('All disc files must be available together with unique names.');
+    }
+    names.add(path.toLowerCase());
+  }
+  return {
+    status: 'supported',
+    candidate: {
+      core: mapping.core,
+      systemName: mapping.systemName,
+      sizeBytes,
+      item,
+      disc: {
+        system: mapping.disc,
+        tracks,
+      },
+    },
+  };
+}
+
+function toBrowserPlaybackSize(
+  value: string,
+  maxBytes: number = browserPlaybackMaxBytes,
+): number | null {
   try {
     const size = BigInt(value);
-    if (size < 0n || size > BigInt(browserPlaybackMaxBytes)) {
+    if (size < 0n || size > BigInt(maxBytes)) {
       return null;
     }
 
@@ -239,15 +342,12 @@ function toBrowserPlaybackSize(value: string): number | null {
   }
 }
 
-export function browserPlaybackCore(systemKey: string, availableCores: readonly string[]) {
-  return findPlatformMapping(systemKey, availableCores)?.core;
+export function browserPlaybackCore(systemKey: string, capability: BrowserCores) {
+  return findPlatformMapping(systemKey, capability)?.core;
 }
 
-export function hasBrowserPlaybackPlatform(
-  systemKey: string,
-  availableCores: readonly string[],
-): boolean {
-  return findPlatformMapping(systemKey, availableCores) !== undefined;
+export function hasBrowserPlaybackPlatform(systemKey: string, capability: BrowserCores): boolean {
+  return findPlatformMapping(systemKey, capability) !== undefined;
 }
 
 export function getBrowserPlaybackGameName(
@@ -261,31 +361,18 @@ export function getBrowserPlaybackFileName(file: VerifiedDownload): string {
   return getDownloadFileName(file.relativePath);
 }
 
-function findCoreMapping(
-  systemKey: string,
-  relativePath: string,
-  availableCores?: readonly string[],
-): CoreMapping | undefined {
-  const extension = getFileExtension(relativePath);
-
-  return getActiveMappings(availableCores).find(
-    (mapping) => matchesPlatform(mapping, systemKey) && mapping.extensions.includes(extension),
-  );
-}
-
 function findPlatformMapping(
   systemKey: string,
-  availableCores?: readonly string[],
+  capability?: BrowserCores,
 ): CoreMapping | undefined {
-  return getActiveMappings(availableCores).find((mapping) => matchesPlatform(mapping, systemKey));
-}
-
-function getActiveMappings(availableCores?: readonly string[]): readonly CoreMapping[] {
-  if (!availableCores) {
-    return browserPlaybackPlatforms;
-  }
-  const cores = new Set(availableCores);
-  return browserPlaybackPlatforms.filter((mapping) => cores.has(mapping.core));
+  const key = systemKey.toLowerCase();
+  return browserPlaybackPlatforms.find(
+    (mapping) =>
+      mapping.systemKey === key &&
+      (!capability ||
+        (capability.cores.includes(mapping.core) &&
+          (!('disc' in mapping) || capability.discMedia === true))),
+  );
 }
 
 function getFileExtension(relativePath: string): string {
@@ -307,10 +394,4 @@ function downloadOnly(reason: string): BrowserPlaybackPreflight {
     status: 'download-only',
     reason,
   };
-}
-
-function matchesPlatform(mapping: CoreMapping, systemKey: string): boolean {
-  const normalizedPlatform = systemKey.toLowerCase();
-
-  return mapping.systemKeys.some((candidate) => normalizedPlatform === candidate);
 }
