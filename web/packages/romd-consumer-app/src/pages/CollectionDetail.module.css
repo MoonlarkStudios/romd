@@ -151,3 +151,71 @@
     gap: var(--mantine-spacing-xs);
   }
 }
+
+.last,
+.visit a:is(:hover, :focus-visible) {
+  color: var(--romd-accent);
+}
+.visit {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+}
+.visit a {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr) 1rem;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  min-height: 2.75rem;
+  padding-block: 6px;
+  text-decoration: none;
+  color: inherit;
+  border-top: 1px solid var(--romd-border-subtle);
+}
+.visit a:focus-visible {
+  border-radius: var(--mantine-radius-sm);
+  outline: 2px solid var(--romd-accent);
+  outline-offset: 2px;
+}
+.visit span:first-child {
+  color: var(--romd-accent);
+  font-size: var(--mantine-font-size-xs);
+}
+.visit span:nth-child(2) {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--mantine-font-size-sm);
+}
+@media (max-width: 68em) and (min-width: 55.01em), (max-width: 30em) {
+  .visit a {
+    grid-template-columns: minmax(0, 1fr) 1rem;
+    gap: 3px;
+  }
+  .visit span {
+    grid-column: 1;
+  }
+  .visit svg {
+    grid-row: 1 / 3;
+    grid-column: 2;
+  }
+}
+@media (min-width: 55.01em) and (min-height: 44em) and (max-height: 52em) {
+  .intro:has(.visit) .copy {
+    padding: var(--mantine-spacing-md);
+    gap: var(--mantine-spacing-xs);
+  }
+  .intro:has(.visit) .visit a {
+    min-height: 2.25rem;
+  }
+  .intro:has(.visit) .copy p {
+    font-size: var(--mantine-font-size-sm);
+  }
+  .intro:has(.visit) .copy h1 {
+    font-size: var(--mantine-h3-font-size);
+  }
+  .intro:has(.visit) {
+    --series-height: clamp(11rem, 25svh, 13rem);
+  }
+}

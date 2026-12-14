@@ -19,6 +19,7 @@ export interface BrowserPlayActivityEffects {
 
 export interface BrowserPlayActivity {
   readonly isActive: boolean;
+  readonly activeSeconds: number | undefined;
   start: (titleId: string, releaseId: string) => void;
   pause: () => void;
   resume: () => void;
@@ -31,7 +32,17 @@ export function createBrowserPlayActivity(
   effects: BrowserPlayActivityEffects,
 ): BrowserPlayActivity {
   let active: ActivePlayActivity | null = null;
+  function duration(session: ActivePlayActivity) {
+    const elapsedUntil = session.pausedAt ?? effects.monotonicNow();
+    return Math.max(
+      0,
+      Math.floor((elapsedUntil - session.monotonicStartedAt - session.pausedDurationMs) / 1000),
+    );
+  }
   return {
+    get activeSeconds() {
+      return active ? duration(active) : undefined;
+    },
     get isActive() {
       return active !== null;
     },
@@ -69,11 +80,7 @@ export function createBrowserPlayActivity(
       active = null;
       if (!finished) return;
       const endedAt = effects.utcNow();
-      const elapsedUntil = finished.pausedAt ?? effects.monotonicNow();
-      const activeDurationSeconds = Math.max(
-        0,
-        Math.floor((elapsedUntil - finished.monotonicStartedAt - finished.pausedDurationMs) / 1000),
-      );
+      const activeDurationSeconds = duration(finished);
       await effects.recordSnapshot(finished.sessionId, {
         clientId: 'romd.web',
         titleId: finished.titleId,

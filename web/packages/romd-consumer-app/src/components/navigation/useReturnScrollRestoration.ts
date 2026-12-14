@@ -17,6 +17,10 @@ export function useReturnScrollRestoration() {
     const isConsoleList = location.pathname === '/systems';
     const isCollectionPage =
       location.pathname === '/collections' || location.pathname.startsWith('/collections/');
+    const isPersonalPage =
+      location.pathname === '/my-games' ||
+      location.pathname === '/activity' ||
+      location.pathname === '/play-later';
     const isConsolePage = isConsoleList || location.pathname.startsWith('/systems/');
     const explicitConsoleReturn = isConsoleList && location.state?.restoreConsoleList === true;
     const previousConsoleCard = isConsoleList
@@ -34,7 +38,7 @@ export function useReturnScrollRestoration() {
       consoleCard?.entryKey ??
       (explicitConsoleReturn
         ? consoleListKey.current
-        : (isConsolePage || isCollectionPage) && navigationType === 'POP'
+        : (isConsolePage || isCollectionPage || isPersonalPage) && navigationType === 'POP'
           ? location.key
           : undefined);
     const pagePosition = savedKey === undefined ? undefined : positions.get(savedKey);
@@ -65,6 +69,7 @@ export function useReturnScrollRestoration() {
       !scroll &&
       changedPage &&
       (isConsolePage ||
+        isPersonalPage ||
         isCollectionPage ||
         previous?.pathname.startsWith('/collections') ||
         location.pathname.startsWith('/titles/'))
@@ -87,7 +92,7 @@ export function useReturnScrollRestoration() {
     if (isConsoleList) {
       consoleListKey.current = location.key;
     }
-    if (isConsolePage || isCollectionPage) {
+    if (isConsolePage || isCollectionPage || isPersonalPage) {
       positions.delete(location.key);
       rememberPagePosition();
       // Keep recent browser entries in this session, including the latest console list.

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Outlet, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +12,7 @@ import {
   useTitleDetail,
 } from '../hooks/useConsumerLibrary';
 import { useTitleResume } from '../hooks/useTitleResume';
+import { confirmExitSave } from '../services/exitSave';
 import { ConsumerGameUnavailableError } from '../services/libraryErrors';
 import { render } from '../test/utils/render';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
@@ -1048,6 +1050,48 @@ describe('TitleDetail', () => {
     expect(screen.getByText('release-2 quick /collections/series')).toBeVisible();
   });
 
+  it('gives a transient browser save confirmation without replacing Resume or replaying it on return', () => {
+    const cache = new QueryClient();
+    const savedAt = Date.now();
+    const saveId = '9'.repeat(64);
+    confirmExitSave(cache, saveId, savedAt, 2520);
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: createTitle(),
+    } as ReturnType<typeof useTitleDetail>);
+    vi.mocked(useTitleResume).mockReturnValue({
+      failedReleaseId: undefined,
+      checking: false,
+      retry: undefined,
+      resume: {
+        saveId,
+        releaseId: 'release-1',
+        point: {
+          slot: 'resume',
+          savedAt,
+        },
+      },
+    });
+    const visit = () =>
+      render(
+        <QueryClientProvider client={cache}>
+          <TitleDetail />
+        </QueryClientProvider>,
+      );
+    const first = visit();
+    expect(
+      screen.getByRole('button', {
+        name: 'Resume',
+      }),
+    ).toHaveAccessibleDescription(/Saved in this browser · 42m played/);
+    first.unmount();
+    visit();
+    expect(
+      screen.getByRole('button', {
+        name: 'Resume',
+      }),
+    ).toHaveAccessibleDescription(/This browser/);
+    expect(screen.queryByText(/42m played/)).not.toBeInTheDocument();
+  });
   it('keeps a numbered save out of the button label and omits the selector for one version', () => {
     vi.mocked(useTitleDetail).mockReturnValue({
       data: createTitle(),
