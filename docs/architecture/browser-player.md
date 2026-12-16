@@ -177,7 +177,7 @@ The consumer checks the declared `direct_files` launch target, advertised
 core, release ID, system key and delivery completeness. It accepts one
 original image or one CUE with 1–99 sibling BIN files. The only derived
 file allowed is a ROMD-supplied CUE on a delivery-complete release. The
-descriptor is limited to 128 KiB and the entire disc to 832 MiB. Playback
+descriptor is limited to 128 KiB and the entire CD to 832 MiB. Playback
 uses the original item grants even when alternate formats exist.
 For an incomplete disc release without original ROM metadata, title details
 offer **Check playability**. Only that action requests a manifest to check
@@ -211,6 +211,35 @@ or state database and remember the association in player-origin local storage.
 It never copies or overwrites either database. Discovering the older database
 requires opening the original sheet once before replacing it. If local storage
 is blocked, the player can only rediscover the older ID from that exact sheet.
+
+### GameCube development package
+
+The [opt-in local demo](../../web/docs/development.md#gamecube-development-demo)
+uses a separately built Dolphin Libretro core, RetroArch and patched EmulatorJS
+4.2.3 frontend. Vite reads the package version and hashes once, then serves the
+verified bytes under `/dolphin/4.2.3-1/` on the player origin. The manifest checks
+consistency within a trusted local build. It does not authenticate a publisher.
+The deployed player pin, CDN path and standard core list stay unchanged.
+
+Both local documents opt into cross-origin isolation. The portal delegates it
+to the GameCube iframe. The player advertises `dolphin: true`, the `dolphin`
+core and disc support. Both sides check browser capabilities before accepting
+the launch. The core uses the direct WebGPU worker and threaded RetroArch
+loop. A missing package or failed adapter ends the attempt without selecting
+a different core.
+
+The portal accepts one original RVZ, ISO or GCM up to 1,459,978,240 bytes.
+No firmware, secondary tracks or disc changes are requested. Large downloads
+use a browser-managed Blob and incremental SHA-256 verification in 2 MiB
+chunks. The player receives only verified media. The package checks the
+GameCube header and Dolphin validates the image.
+
+ROMD keeps the existing account and content identity. State compatibility also
+requires the Dolphin package revision. The pinned RetroArch container occupies
+64 MiB plus 24 bytes. Only state slots and Resume are supported. Memory cards
+are unavailable. A queued restore must advance Dolphin's presentation epoch
+before the player confirms success. An unconfirmed restore retires the session
+to keep a late result from changing subsequent play.
 
 ### Firmware selection
 
