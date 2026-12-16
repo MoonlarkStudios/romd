@@ -1,8 +1,11 @@
+import * as protocol from '@romd/player-protocol';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { PlayerBridge } from './bridge';
 import type { PlayerRuntimeConfig } from './config';
+import * as dolphin from './dolphin';
 import { FRAME_CAPTURE_TIMEOUT_MS } from './saves';
 import { SAVE_FLUSH_GRACE_MS } from './shutdown';
+import * as stateStorage from './stateStorage';
 import { openStateStorage } from './stateStorage';
 
 // jsdom's Blob cannot be read as bytes; browsers' can.
@@ -218,6 +221,270 @@ describe('PlayerBridge', () => {
     });
     expect(createObjectURL).not.toHaveBeenCalled();
     bridge.dispose();
+  });
+
+  describe('GameCube', () => {
+    const withDolphin = {
+      ...config,
+      dolphin: true,
+      discMedia: true,
+      cores: [
+        ...config.cores,
+        'dolphin',
+      ],
+    };
+    const loadDisc = () =>
+      validLoad({
+        core: 'dolphin',
+        relativePath: 'Game.RVZ',
+        disc: {
+          system: 'gc',
+          tracks: [],
+        },
+      });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+    it('does not advertise Dolphin or accept its disc when isolation is unavailable', () => {
+      vi.stubGlobal('crossOriginIsolated', false);
+      const bridge = createBridge(withDolphin);
+      const port = new StubMessagePort();
+      dispatchInit(port, 'https://romd.example', parentWindow);
+      expect(lastMessage(port).cores).toEqual(config.cores);
+      port.receive(loadDisc());
+      expect(lastMessage(port)).toMatchObject({
+        event: 'error',
+        code: 'unsupported-core',
+      });
+      expect(createObjectURL).not.toHaveBeenCalled();
+      bridge.dispose();
+    });
+
+    function dolphinBridge() {
+      vi.spyOn(protocol, 'supportsDolphin').mockReturnValue(true);
+      const prepare = vi.spyOn(dolphin, 'prepareDolphinPackage').mockResolvedValue({
+        probeRelaxedMadd: () => 'fused',
+        startDolphinGPU: vi.fn(),
+        capturePNG: vi.fn(),
+      });
+      const bridge = createBridge(withDolphin);
+      const port = new StubMessagePort();
+      dispatchInit(port, 'https://romd.example', parentWindow);
+      expect(lastMessage(port).cores).toContain('dolphin');
+      return {
+        bridge,
+        port,
+        prepare,
+      };
+    }
+
+    it('starts a verified disc with the profile identity, a local loader and no BIOS', async () => {
+      const { bridge, port, prepare } = dolphinBridge();
+      const load = loadDisc();
+      port.receive(load);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(prepare).toHaveBeenCalledWith(
+        document,
+        expect.objectContaining({
+          name: `${saveName}.rvz`,
+        }),
+      );
+      expect(createObjectURL).toHaveBeenCalledWith(load.rom);
+      expect(window.EJS_gameName).toBe(`${saveName}.rvz`);
+      expect(window.EJS_gameUrl).toBe('blob:https://play.romd.example/player-rom');
+      expect(window.EJS_startOnLoaded).toBe(false);
+      expect(window.EJS_externalFiles).toBeUndefined();
+      expect(window.EJS_disableCue).toBe(true);
+      expect(window.EJS_threads).toBe(true);
+      expect(window.EJS_disableDatabases).toBe(true);
+      expect(window.EJS_defaultOptions).toEqual({
+        webgl2Enabled: 'enabled',
+      });
+      expect(document.head.querySelector('script')?.getAttribute('src')).toBe(
+        new URL('/dolphin/4.2.3-1/data/loader.js', window.location.href).href,
+      );
+      window.EJS_emulator = new StubEmulator();
+      window.EJS_ready?.();
+      window.EJS_onGameStart?.();
+      expect(lastMessage(port)).toMatchObject({
+        event: 'game-started',
+      });
+      expect(revokeObjectURL).toHaveBeenCalledOnce();
+      bridge.dispose();
+    });
+
+    async function dolphinSaves() {
+      vi.stubGlobal('indexedDB', new IDBFactory());
+      const storage = {
+        list: vi.fn().mockResolvedValue([]),
+        read: vi.fn(),
+        write: vi.fn(),
+        remove: vi.fn(),
+        readBackup: vi.fn().mockResolvedValue({
+          savedAt: 123,
+          save: new Uint8Array([
+            4,
+          ]),
+        }),
+        writeBackup: vi.fn(),
+        close: vi.fn(),
+      };
+      vi.spyOn(stateStorage, 'openStateStorage').mockResolvedValue(storage);
+      vi.spyOn(dolphin, 'configureDolphin').mockReturnValue({
+        restore: async (load) => load(),
+        dispose: vi.fn(),
+      });
+      const { bridge, port } = dolphinBridge();
+      for (const type of [
+        'enable-controls',
+        'enable-shell',
+        'enable-saves',
+        'enable-transport',
+      ])
+        port.receive({
+          type,
+        });
+      port.receive({
+        ...loadDisc(),
+        resumeEnabled: true,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      const { emulator, files, savePath } = savesEmulator();
+      // Even a pre-existing, unrelated save file must never become a memory card.
+      files.set(
+        savePath,
+        new Uint8Array([
+          5,
+        ]),
+      );
+      emulator.paused = true;
+      window.EJS_emulator = emulator;
+      window.EJS_ready?.();
+      window.EJS_onGameStart?.();
+      await vi.advanceTimersByTimeAsync(500);
+      return {
+        bridge,
+        port,
+        emulator,
+        storage,
+      };
+    }
+
+    it('refuses game-save commands and never reads or advertises memory-card data', async () => {
+      const { bridge, port, emulator, storage } = await dolphinSaves();
+      const file = new Blob([
+        'not a card',
+      ]);
+      const read = vi.spyOn(file, 'arrayBuffer');
+      emulator.emit(
+        'saveSaveFiles',
+        new Uint8Array([
+          6,
+        ]),
+      );
+      port.receive({
+        type: 'control',
+        action: 'pause',
+      });
+      port.receive({
+        type: 'saves-request',
+        id: 1,
+        action: 'insert-game-save',
+        file,
+      });
+      port.receive({
+        type: 'saves-request',
+        id: 2,
+        action: 'export-game-save',
+      });
+      port.receive({
+        type: 'saves-request',
+        id: 3,
+        action: 'restore-game-save',
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      for (const id of [
+        1,
+        2,
+        3,
+      ])
+        expect(resultFor(port, id)?.ok).toBe(false);
+      const reports = savesReports(port);
+      expect(reports.length).toBeGreaterThan(0);
+      for (const report of reports)
+        expect(report.gameSave).toEqual({
+          exists: false,
+          backupSavedAt: null,
+        });
+      expect(port.messages).not.toContainEqual({
+        type: 'event',
+        event: 'save-updated',
+      });
+      expect(port.messages).toContainEqual(
+        expect.objectContaining({
+          type: 'transport',
+          rewind: false,
+        }),
+      );
+      expect(read).not.toHaveBeenCalled();
+      expect(emulator.gameManager.getSaveFile).not.toHaveBeenCalled();
+      expect(emulator.gameManager.loadSaveFiles).not.toHaveBeenCalled();
+      expect(emulator.gameManager.restart).not.toHaveBeenCalled();
+      expect(storage.readBackup).not.toHaveBeenCalled();
+      expect(storage.writeBackup).not.toHaveBeenCalled();
+      bridge.dispose();
+    });
+
+    it('keeps quick and resume slots intact on a bad capture and accepts full Dolphin states', async () => {
+      const { bridge, port, emulator, storage } = await dolphinSaves();
+      port.receive({
+        type: 'saves-request',
+        id: 1,
+        action: 'save-state',
+        slot: 'quick',
+      });
+      port.receive({
+        type: 'saves-request',
+        id: 2,
+        action: 'save-state',
+        slot: 'resume',
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(resultFor(port, 1)?.ok).toBe(false);
+      expect(resultFor(port, 2)?.ok).toBe(false);
+      expect(storage.write).not.toHaveBeenCalled();
+      const state = new Uint8Array(protocol.DOLPHIN_STATE_BYTES);
+      emulator.gameManager.getState.mockReturnValueOnce(state);
+      storage.read.mockResolvedValue(state);
+      port.receive({
+        type: 'saves-request',
+        id: 3,
+        action: 'save-state',
+        slot: 'resume',
+      });
+      port.receive({
+        type: 'saves-request',
+        id: 4,
+        action: 'load-state',
+        slot: 'resume',
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(resultFor(port, 3)?.ok).toBe(true);
+      expect(resultFor(port, 4)?.ok).toBe(true);
+      expect(storage.write).toHaveBeenCalledOnce();
+      expect(storage.write.mock.calls[0][0]).toBe('resume');
+      expect(storage.write.mock.calls[0][1]).toBe(state);
+      expect(storage.write.mock.calls[0][2]).toMatchObject({
+        core: 'dolphin',
+        emulatorJs: dolphin.DOLPHIN_PACKAGE_VERSION,
+      });
+      expect(emulator.gameManager.loadState.mock.calls[0][0]).toBe(state);
+      expect(emulator.gameManager.getSaveFile).not.toHaveBeenCalled();
+      expect(storage.readBackup).not.toHaveBeenCalled();
+      expect(storage.writeBackup).not.toHaveBeenCalled();
+      bridge.dispose();
+    });
   });
 
   it('uses account-scoped storage identity and creates the ROM URL on the player origin', async () => {

@@ -1,0 +1,218 @@
+// The local package combines a patched EmulatorJS frontend with its matching
+// RetroArch core and WebGPU presenter. Keep this revision in saved-state metadata.
+export const DOLPHIN_PACKAGE_VERSION = '4.2.3-1';
+const packagePath = `/dolphin/${DOLPHIN_PACKAGE_VERSION}/`;
+const dataPath = `${packagePath}data/`;
+const gpuPath = `${dataPath}cores/dolphin-webgpu/`;
+
+// The staged frontend exposes a generic RetroPad. These are the inputs
+// consumed by Dolphin's Libretro update_pads, including its full-press triggers.
+export const dolphinControlLabels = {
+  2: null,
+  3: 'Start',
+  4: 'D-pad up',
+  5: 'D-pad down',
+  6: 'D-pad left',
+  7: 'D-pad right',
+  10: null,
+  11: 'Z',
+  12: 'L',
+  13: 'R',
+  14: null,
+  15: null,
+  16: 'Control stick right',
+  17: 'Control stick left',
+  18: 'Control stick down',
+  19: 'Control stick up',
+  20: 'C-stick right',
+  21: 'C-stick left',
+  22: 'C-stick down',
+  23: 'C-stick up',
+} as const;
+
+interface DolphinRuntime {
+  canvas: HTMLCanvasElement;
+  _DolphinWeb_SetFusedMadd(enabled: number): void;
+  presentation?: {
+    stats: {
+      active: boolean;
+      epoch: number;
+    };
+  };
+  retireDolphin(): void;
+  onDolphinStop?: () => void;
+}
+
+interface DolphinEmulator {
+  canvas: HTMLCanvasElement;
+  paused: boolean;
+  started: boolean;
+  Module: DolphinRuntime;
+  gameManager: {
+    screenshot(): Promise<Uint8Array<ArrayBuffer>>;
+    toggleMainLoop(playing: number): void;
+  };
+}
+
+interface DolphinPackage {
+  probeRelaxedMadd(): string;
+  capturePNG(canvas: HTMLCanvasElement): Promise<Uint8Array<ArrayBuffer>>;
+  startDolphinGPU(
+    runtime: DolphinRuntime,
+    failure: () => void,
+    options: {
+      display: HTMLCanvasElement;
+    },
+  ): Promise<unknown>;
+}
+
+declare global {
+  interface Window {
+    EJS_threads?: boolean;
+    EJS_DEBUG_XX?: boolean;
+    EJS_disableDatabases?: boolean;
+    EJS_disableLocalStorage?: boolean;
+    EJS_onGameError?: () => void;
+    EJS_dolphinWebGPU?: {
+      direct: true;
+      worker: true;
+      start(emulator: DolphinEmulator): Promise<void>;
+    };
+  }
+}
+
+export async function prepareDolphinPackage(
+  document: Document,
+  file: File,
+): Promise<DolphinPackage> {
+  const canvas = document.createElement('canvas');
+  if (!canvas.transferControlToOffscreen || !canvas.getContext('webgl2')) {
+    throw new Error('GameCube requires WebGL 2 and OffscreenCanvas.');
+  }
+  // Only the pinned same-origin package can supply these modules. The disc
+  // arrives as a verified Blob from the portal, never as a network URL.
+  const [disc, gpu, probe] = await Promise.all([
+    import(/* @vite-ignore */ `${packagePath}disc.js`),
+    import(/* @vite-ignore */ `${gpuPath}host.js`),
+    import(/* @vite-ignore */ `${gpuPath}relaxed-madd-probe.js`),
+  ]).catch(() => {
+    throw new Error('The local Dolphin package could not be loaded.');
+  });
+  await disc.readDiscHeader(file);
+  return {
+    probeRelaxedMadd: probe.probeRelaxedMadd,
+    capturePNG: gpu.capturePNG,
+    startDolphinGPU: gpu.startDolphinGPU,
+  };
+}
+
+export interface DolphinSession {
+  dispose(): void;
+  restore(load: () => void): Promise<void>;
+}
+
+export function configureDolphin(
+  view: Window,
+  assets: DolphinPackage,
+  fail: (message: string) => void,
+): DolphinSession {
+  let current: DolphinEmulator | undefined;
+  let disposed = false;
+  view.EJS_pathtodata = dataPath;
+  view.EJS_threads = true;
+  // The 4.2.3 loader selects the patched src/emulator.js only in this mode.
+  view.EJS_DEBUG_XX = true;
+  view.EJS_disableDatabases = true;
+  view.EJS_disableLocalStorage = true;
+  view.EJS_defaultOptions = {
+    webgl2Enabled: 'enabled',
+  };
+  view.EJS_onGameError = () => {
+    if (!disposed) fail('Dolphin could not start this GameCube disc.');
+  };
+  view.EJS_dolphinWebGPU = {
+    direct: true,
+    worker: true,
+    async start(emulator) {
+      const { Module: runtime, canvas, gameManager } = emulator;
+      if (disposed) {
+        runtime.retireDolphin();
+        throw new Error('The GameCube session has closed.');
+      }
+      current = emulator;
+      runtime.onDolphinStop = () => {
+        if (!disposed) fail('Dolphin stopped. Close the player and try again.');
+      };
+      runtime._DolphinWeb_SetFusedMadd(Number(assets.probeRelaxedMadd() === 'fused'));
+      // RetroArch observes a small, attached WebGL surface. Only the GPU
+      // worker draws to the visible EmulatorJS canvas and supplies thumbnails.
+      runtime.canvas.style.cssText = 'position:absolute;visibility:hidden;width:4px;height:3px';
+      canvas.after(runtime.canvas);
+      canvas.width = 640;
+      canvas.height = 480;
+      canvas.style.objectFit = 'contain';
+      gameManager.screenshot = () => assets.capturePNG(canvas);
+      const gpuFailed = () => {
+        if (!disposed)
+          fail('GameCube requires a working WebGPU adapter. Close the player and retry.');
+      };
+      try {
+        await assets.startDolphinGPU(runtime, gpuFailed, {
+          display: canvas,
+        });
+      } catch (error) {
+        gpuFailed();
+        throw error;
+      }
+    },
+  };
+  const onPageHide = (event: PageTransitionEvent) => {
+    if (!event.persisted) dispose();
+  };
+  view.addEventListener('pagehide', onPageHide);
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    view.removeEventListener('pagehide', onPageHide);
+    if (current) {
+      // EmulatorJS's beforeunload handler otherwise tries to restart the
+      // retired core and save from a filesystem that is already closed.
+      current.started = false;
+      current.Module.retireDolphin();
+      current = undefined;
+    }
+  }
+  return {
+    dispose,
+    async restore(load) {
+      // GameManager queues a RetroArch task. The presenter advances its
+      // epoch only after Dolphin accepts the state and flushes old pictures.
+      const emulator = current;
+      const stats = emulator?.Module.presentation?.stats;
+      if (!emulator || !stats?.active) throw new Error('Dolphin is unavailable.');
+      const { epoch } = stats;
+      const paused = emulator.paused;
+      try {
+        load();
+        if (paused) emulator.gameManager.toggleMainLoop(1);
+        const deadline = view.performance.now() + 5000;
+        while (stats.epoch === epoch) {
+          if (disposed || !stats.active || view.performance.now() >= deadline) {
+            throw new Error('Dolphin did not restore the save state.');
+          }
+          await new Promise<void>((resolve) => view.setTimeout(resolve, 16));
+        }
+        if (disposed || !stats.active) throw new Error('Dolphin stopped during restore.');
+        if (paused && emulator.paused) emulator.gameManager.toggleMainLoop(0);
+      } catch (error) {
+        // RetroArch cannot cancel a queued restore. Retire this session so
+        // a late completion cannot replace gameplay after a reported failure.
+        if (!disposed) {
+          dispose();
+          fail('Dolphin could not confirm the save state. Close the player and reopen the game.');
+        }
+        throw error;
+      }
+    },
+  };
+}

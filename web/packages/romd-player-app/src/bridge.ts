@@ -2,6 +2,8 @@ import {
   COLECO_BIOS,
   DISC_FEATURE,
   DISC_SYSTEMS,
+  DOLPHIN_CORE,
+  DOLPHIN_STATE_BYTES,
   type FirmwareSpec,
   type InitialLayout,
   PLAYER_PROTOCOL_VERSION,
@@ -20,11 +22,19 @@ import {
   type RewindMode,
   SHIPWEB_PLAYER_PATH,
   SHIPWEB_RUNTIME,
+  supportsDolphin,
   trackName,
 } from '@romd/player-protocol';
 import { createSessionBindings } from './bindings';
 import type { PlayerRuntimeConfig } from './config';
 import { createSessionControls } from './controls';
+import {
+  configureDolphin,
+  DOLPHIN_PACKAGE_VERSION,
+  type DolphinSession,
+  dolphinControlLabels,
+  prepareDolphinPackage,
+} from './dolphin';
 import { createExternalFiles, requestLocalFirmware } from './firmware';
 import { repairGamepads } from './gamepads';
 import { watchControllerStart } from './launchPad';
@@ -160,6 +170,7 @@ export class PlayerBridge {
   private coreTimer: number | undefined;
   private readonly savePreparation = new AbortController();
   private shipWebSession: ShipWebSession | undefined;
+  private dolphin: DolphinSession | undefined;
   private readonly shipWebFrame: boolean;
   private readonly runtimes: string[];
 
@@ -175,7 +186,10 @@ export class PlayerBridge {
             SHIPWEB_RUNTIME,
           ]
         : []
-      : config.cores;
+      : config.cores.filter(
+          (core) =>
+            core !== DOLPHIN_CORE || (config.dolphin && config.discMedia && supportsDolphin()),
+        );
     this.shutdownAdapter = new EmulatorJsShutdownAdapter({
       emulatorJsVersion: config.emulatorJs.version,
       setTimeout: dependencies.setTimeout,
@@ -196,6 +210,7 @@ export class PlayerBridge {
 
   dispose(): void {
     this.shipWebSession?.dispose();
+    this.dolphin?.dispose();
     this.savePreparation.abort();
     this.closeSaves();
     this.disposeShell();
@@ -229,6 +244,13 @@ export class PlayerBridge {
       this.failLoading(
         'unsupported-core',
         'Ship of Harkinian is unavailable on this browser player.',
+      );
+      return;
+    }
+    if (!this.runtimes.length) {
+      this.failLoading(
+        'unsupported-core',
+        'GameCube requires an isolated browser with WebGPU and WebAssembly JSPI.',
       );
       return;
     }
@@ -281,8 +303,7 @@ export class PlayerBridge {
     }
 
     if (message.type === 'resume-preview') {
-      if (this.acceptedLoad || this.shipWebFrame || !this.config.cores.includes(message.core))
-        return;
+      if (this.acceptedLoad || this.shipWebFrame || !this.runtimes.includes(message.core)) return;
       // Use a dedicated one-shot frame. No game can be loaded on this port.
       this.acceptedLoad = true;
       void this.sendResumePreview(message.saveId, message.core);
@@ -400,7 +421,8 @@ export class PlayerBridge {
           this.controls.control('pause');
           // The core may still hold its first in-game save in memory when
           // the menu opens, before the runtime's periodic flush.
-          if (this.gameSaveExists === false) this.queueSavesWork(() => this.reportSaves(true));
+          if (!this.dolphin && this.gameSaveExists === false)
+            this.queueSavesWork(() => this.reportSaves(true));
         });
       } else {
         this.controls?.control(message.action);
@@ -463,6 +485,10 @@ export class PlayerBridge {
     void this.load(message);
   };
 
+  private stateVersion(core: string): string {
+    return core === DOLPHIN_CORE ? DOLPHIN_PACKAGE_VERSION : this.config.emulatorJs.version;
+  }
+
   private async sendResumePreview(saveId: string, core: string): Promise<void> {
     try {
       const storageId = await resolveDiscSaveId(this.dependencies.window, saveId);
@@ -470,7 +496,7 @@ export class PlayerBridge {
         this.dependencies.window.indexedDB,
         storageId,
         core,
-        this.config.emulatorJs.version,
+        this.stateVersion(core),
       );
       this.post({
         type: 'resume-preview',
@@ -541,7 +567,36 @@ export class PlayerBridge {
       playerWindow.EJS_gameName = saveName;
       // 4.2.3 uses the name of a File to detect its media format.
       const extension = /\.([a-z0-9]+)$/i.exec(message.relativePath)?.[1].toLowerCase();
-      if (extensionlessCores.has(message.core)) {
+      playerWindow.EJS_pathtodata = this.config.emulatorJs.dataPath;
+      playerWindow.EJS_defaultOptions =
+        message.disc?.system === 'saturn'
+          ? {
+              yabause_force_hle_bios: message.disc.builtin ? 'enabled' : 'disabled',
+            }
+          : message.core === 'melonds'
+            ? {
+                lockMouse: 'disabled',
+                melonds_touch_mode: 'Touch',
+              }
+            : undefined;
+      if (message.core === DOLPHIN_CORE) {
+        const file = new File(
+          [
+            rom,
+          ],
+          `${saveName}.${extension}`,
+        );
+        const assets = await prepareDolphinPackage(this.dependencies.document, file);
+        if (this.savePreparation.signal.aborted || this.failed || this.exited) return;
+        this.dolphin = configureDolphin(playerWindow, assets, (text) =>
+          this.failLoading('dolphin-runtime-failed', text),
+        );
+        // The staged frontend takes ownership of a blob URL's buffer, avoiding
+        // another full disc copy. It derives the extension from gameName.
+        this.romUrl = this.dependencies.createObjectURL(rom);
+        playerWindow.EJS_gameUrl = this.romUrl;
+        playerWindow.EJS_gameName = file.name;
+      } else if (extensionlessCores.has(message.core)) {
         this.romUrl = this.dependencies.createObjectURL(message.rom);
         playerWindow.EJS_gameUrl = this.romUrl;
       } else if (extension) {
@@ -569,18 +624,6 @@ export class PlayerBridge {
       } else if (message.core === 'picodrive') {
         playerWindow.EJS_controlScheme = 'sega32x';
       }
-      playerWindow.EJS_defaultOptions =
-        message.disc?.system === 'saturn'
-          ? {
-              yabause_force_hle_bios: message.disc.builtin ? 'enabled' : 'disabled',
-            }
-          : message.core === 'melonds'
-            ? {
-                lockMouse: 'disabled',
-                melonds_touch_mode: 'Touch',
-              }
-            : undefined;
-      playerWindow.EJS_pathtodata = this.config.emulatorJs.dataPath;
       playerWindow.EJS_startOnLoaded = false;
       // Supported by the pinned 4.2.3 loader; leave the real start gesture inside
       // the iframe so audio and fullscreen activation keep their browser semantics.
@@ -604,10 +647,7 @@ export class PlayerBridge {
 
       const loader = this.dependencies.document.createElement('script');
       this.loader = loader;
-      const dataUrl = new URL(
-        this.config.emulatorJs.dataPath,
-        this.dependencies.window.location.href,
-      );
+      const dataUrl = new URL(playerWindow.EJS_pathtodata, this.dependencies.window.location.href);
       loader.src = new URL('loader.js', dataUrl).href;
       loader.async = true;
       loader.addEventListener('error', () => {
@@ -733,6 +773,7 @@ export class PlayerBridge {
     if (!this.ready || this.failed || this.exited || this.restoring) {
       return;
     }
+    if (this.dolphin) this.revokeRomUrl();
     if (this.coreTimer !== undefined) {
       this.dependencies.clearTimeout(this.coreTimer);
       this.coreTimer = undefined;
@@ -821,6 +862,7 @@ export class PlayerBridge {
         this.config.emulatorJs.version,
         (message) => this.post(message),
         this.initialLayout,
+        this.dolphin ? dolphinControlLabels : undefined,
       );
     }
     if (this.soundEnabled && !this.sound) {
@@ -854,7 +896,7 @@ export class PlayerBridge {
       this.transport = new SessionTransport(
         this.dependencies.window.EJS_emulator,
         this.loaded.core,
-        this.saves,
+        this.dolphin ? null : this.saves,
         this.dependencies.window,
         (message) => this.post(message),
         this.rewindMode,
@@ -895,6 +937,7 @@ export class PlayerBridge {
   }
 
   private async keepGameSave() {
+    if (this.dolphin) return;
     if (!this.saves || !this.loaded) throw new Error('Save session has ended');
     const save = this.saves.readGameSave(true);
     if (save) await this.backUpGameSave(this.loaded.saveId, save);
@@ -908,6 +951,12 @@ export class PlayerBridge {
     );
   }
 
+  private async restoreState(saves: SessionSaves, state: Uint8Array<ArrayBuffer>): Promise<void> {
+    if (this.dolphin) await this.dolphin.restore(() => saves.loadState(state));
+    else saves.loadState(state);
+    this.transport?.reset();
+  }
+
   private async changeSaves(
     message: PlayerSavesRequestMessage,
     savedAt?: number,
@@ -915,6 +964,15 @@ export class PlayerBridge {
     const saves = this.saves;
     const loaded = this.loaded;
     if (!saves || !loaded || !this.savesEnabled || this.transport?.browsing) return failedSaves;
+    // Dolphin exposes save states, but no Libretro save memory. A stray file
+    // in the virtual filesystem must never be treated as a GameCube card.
+    if (
+      this.dolphin &&
+      (message.action === 'export-game-save' ||
+        message.action === 'insert-game-save' ||
+        message.action === 'restore-game-save')
+    )
+      return failedSaves;
     if ('slot' in message && message.slot === 'resume' && !loaded.resumeEnabled) return failedSaves;
     const storage = await this.states(loaded.saveId);
     const done = (ok: boolean): SavesOutcome => ({
@@ -936,6 +994,10 @@ export class PlayerBridge {
       slot === 'earlier'
         ? readNativeState(this.dependencies.window.indexedDB, loaded.saveId)
         : storage.read(slot);
+    // The pinned Dolphin package has a fixed-size RetroArch container. Avoid
+    // allocating a second 64 MiB snapshot solely to validate its size.
+    const expectedStateBytes = () =>
+      this.dolphin ? DOLPHIN_STATE_BYTES : saves.captureState().byteLength;
 
     switch (message.action) {
       case 'load-state': {
@@ -944,19 +1006,18 @@ export class PlayerBridge {
             ? await stored(message.slot)
             : await storage.read(message.slot, {
                 core: loaded.core,
-                emulatorJs: this.config.emulatorJs.version,
+                emulatorJs: this.stateVersion(loaded.core),
                 savedAt,
               });
         if (
           !state?.byteLength ||
           this.saves !== saves ||
-          (savedAt !== undefined && saves.captureState().byteLength !== state.byteLength)
+          ((this.dolphin || savedAt !== undefined) && expectedStateBytes() !== state.byteLength)
         )
           return failedSaves;
         await this.keepGameSave();
         if (this.saves !== saves) return failedSaves;
-        saves.loadState(state);
-        this.transport?.reset();
+        await this.restoreState(saves, state);
         return done(true);
       }
       case 'export-state':
@@ -971,13 +1032,14 @@ export class PlayerBridge {
         // the game runs, with no frame held yet: its thumbnail may be a few
         // frames later, or missing.
         const state = saves.captureState();
-        if (!state.byteLength) return failedSaves;
+        if (!state.byteLength || (this.dolphin && state.byteLength !== DOLPHIN_STATE_BYTES))
+          return failedSaves;
         await saves.captureFrame();
         await storage.write(message.slot, state, {
           savedAt: Date.now(),
           thumbnail: saves.frame(),
           core: loaded.core,
-          emulatorJs: this.config.emulatorJs.version,
+          emulatorJs: this.stateVersion(loaded.core),
         });
         return done(true);
       }
@@ -985,12 +1047,10 @@ export class PlayerBridge {
         const state = new Uint8Array(await message.file.arrayBuffer());
         // The pinned runtime does not say whether a load took. A state made
         // by this core for this game is the size of the one it would make now.
-        if (state.byteLength !== saves.captureState().byteLength || this.saves !== saves)
-          return failedSaves;
+        if (state.byteLength !== expectedStateBytes() || this.saves !== saves) return failedSaves;
         await this.keepGameSave();
         if (this.saves !== saves) return failedSaves;
-        saves.loadState(state);
-        this.transport?.reset();
+        await this.restoreState(saves, state);
         return done(true);
       }
       case 'export-game-save':
@@ -1042,9 +1102,9 @@ export class PlayerBridge {
         slot: 'earlier',
         savedAt: null,
       });
-    const backup = await storage.readBackup();
+    const backup = this.dolphin ? null : await storage.readBackup();
     if (this.saves) {
-      const exists = this.saves.readGameSave(flushGameSave) !== null;
+      const exists = !this.dolphin && this.saves.readGameSave(flushGameSave) !== null;
       this.gameSaveExists = exists;
       this.post({
         type: 'saves',
@@ -1065,7 +1125,7 @@ export class PlayerBridge {
   }
 
   private readonly handleSaveUpdated = (save?: unknown): void => {
-    if (!this.ready || this.failed || this.exited) {
+    if (this.dolphin || !this.ready || this.failed || this.exited) {
       return;
     }
     this.postEvent('save-updated');
@@ -1113,6 +1173,8 @@ export class PlayerBridge {
       return;
     }
     this.failed = true;
+    if (this.dolphin) this.closeSaves();
+    this.dolphin?.dispose();
     this.clearLoadingTimers();
     this.removeLoader();
     this.revokeRomUrl();
@@ -1125,6 +1187,7 @@ export class PlayerBridge {
       return;
     }
     this.exited = true;
+    this.dolphin?.dispose();
     this.clearLoadingTimers();
     this.removeLoader();
     this.revokeRomUrl();

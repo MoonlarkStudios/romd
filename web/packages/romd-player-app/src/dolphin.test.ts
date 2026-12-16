@@ -1,0 +1,137 @@
+import { configureDolphin, prepareDolphinPackage } from './dolphin';
+
+function setup() {
+  const failed = vi.fn();
+  const assets = {
+    probeRelaxedMadd: () => 'fused',
+    startDolphinGPU: vi.fn().mockResolvedValue(undefined),
+    capturePNG: vi.fn().mockResolvedValue(
+      new Uint8Array([
+        42,
+      ]),
+    ),
+  };
+  const session = configureDolphin(window, assets, failed);
+  const stats = {
+    active: true,
+    epoch: 0,
+  };
+  const emulator = {
+    paused: false,
+    started: true,
+    canvas: document.createElement('canvas'),
+    gameManager: {
+      screenshot: vi.fn(),
+      toggleMainLoop: vi.fn(),
+    },
+    Module: {
+      canvas: document.createElement('canvas'),
+      _DolphinWeb_SetFusedMadd: vi.fn(),
+      presentation: {
+        stats,
+      },
+      retireDolphin: vi.fn(),
+    },
+  };
+  document.body.replaceChildren(emulator.canvas);
+  const gpu = window.EJS_dolphinWebGPU;
+  if (!gpu) throw new Error('Missing Dolphin GPU configuration.');
+  return {
+    gpu,
+    session,
+    emulator,
+    stats,
+    assets,
+    failed,
+  };
+}
+
+describe('Dolphin package adapter', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('refuses unsupported canvases before opening a disc', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    await expect(prepareDolphinPackage(document, new File([], 'disc.iso'))).rejects.toThrow(
+      'WebGL 2',
+    );
+  });
+
+  it('presents and captures the visible canvas and retires the worker once', async () => {
+    const { gpu, session, emulator, assets, failed } = setup();
+    expect(gpu).toMatchObject({
+      direct: true,
+      worker: true,
+    });
+    await gpu.start(emulator);
+    expect(emulator.Module._DolphinWeb_SetFusedMadd).toHaveBeenCalledWith(1);
+    expect(emulator.canvas.nextSibling).toBe(emulator.Module.canvas);
+    expect(emulator.Module.canvas.style.visibility).toBe('hidden');
+    expect(assets.startDolphinGPU).toHaveBeenCalledWith(emulator.Module, expect.any(Function), {
+      display: emulator.canvas,
+    });
+    await emulator.gameManager.screenshot();
+    expect(assets.capturePNG).toHaveBeenCalledWith(emulator.canvas);
+    const loseGPU = assets.startDolphinGPU.mock.calls[0][1];
+    loseGPU();
+    expect(failed).toHaveBeenCalledWith(expect.stringContaining('WebGPU'));
+    session.dispose();
+    session.dispose();
+    loseGPU();
+    expect(failed).toHaveBeenCalledOnce();
+    expect(emulator.started).toBe(false);
+    expect(emulator.Module.retireDolphin).toHaveBeenCalledOnce();
+  });
+
+  it('waits for an accepted restore and returns a paused menu to pause', async () => {
+    vi.useFakeTimers();
+    const { gpu, session, emulator, stats } = setup();
+    emulator.paused = true;
+    await gpu.start(emulator);
+    const load = vi.fn();
+    const confirmed = vi.fn();
+    const pending = session.restore(load).then(confirmed);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(load).toHaveBeenCalledOnce();
+    expect(confirmed).not.toHaveBeenCalled();
+    expect(emulator.gameManager.toggleMainLoop).toHaveBeenCalledWith(1);
+    stats.epoch++;
+    await vi.advanceTimersByTimeAsync(20);
+    await pending;
+    expect(confirmed).toHaveBeenCalledOnce();
+    expect(emulator.gameManager.toggleMainLoop).toHaveBeenLastCalledWith(0);
+    session.dispose();
+  });
+
+  it('retires a stalled restore so a delayed result cannot affect a later request', async () => {
+    vi.useFakeTimers();
+    const { gpu, session, emulator, stats, failed } = setup();
+    await gpu.start(emulator);
+    const pending = expect(session.restore(vi.fn())).rejects.toThrow('did not restore');
+    await vi.advanceTimersByTimeAsync(5100);
+    await pending;
+    expect(emulator.gameManager.toggleMainLoop).not.toHaveBeenCalled();
+    expect(failed).toHaveBeenCalledWith(expect.stringContaining('could not confirm'));
+    expect(emulator.Module.retireDolphin).toHaveBeenCalledOnce();
+    stats.epoch++;
+    const later = vi.fn();
+    await expect(session.restore(later)).rejects.toThrow('unavailable');
+    expect(later).not.toHaveBeenCalled();
+    session.dispose();
+    expect(emulator.Module.retireDolphin).toHaveBeenCalledOnce();
+  });
+
+  it('does not report a restore failure when the user closes an active session', async () => {
+    vi.useFakeTimers();
+    const { gpu, session, emulator, failed } = setup();
+    await gpu.start(emulator);
+    const pending = expect(session.restore(vi.fn())).rejects.toThrow();
+    session.dispose();
+    await vi.advanceTimersByTimeAsync(20);
+    await pending;
+    expect(failed).not.toHaveBeenCalled();
+    expect(emulator.Module.retireDolphin).toHaveBeenCalledOnce();
+  });
+});

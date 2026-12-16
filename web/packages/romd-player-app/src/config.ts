@@ -1,4 +1,5 @@
 import {
+  DOLPHIN_CORE,
   type EmulatorJsSource,
   PLAYER_PROTOCOL_LIMITS,
   PLAYER_PROTOCOL_VERSION,
@@ -26,6 +27,7 @@ export interface PlayerRuntimeConfig {
   cores: string[];
   allowedParents: string[];
   discMedia?: boolean;
+  dolphin?: boolean;
   shipWeb?: boolean;
 }
 
@@ -107,6 +109,9 @@ export function parsePlayerRuntimeConfig(
 
   const cores = parseCoreList(value.cores, 'Player config');
   const pinnedCores = new Set(pin.cores);
+  // Dolphin has a separate local package. Never treat it as a CDN core.
+  if (value.dolphin === true && value.discMedia === true) pinnedCores.add(DOLPHIN_CORE);
+  else pinnedCores.delete(DOLPHIN_CORE);
   if (cores.some((core) => !pinnedCores.has(core))) {
     throw new PlayerConfigError('Player config advertises a core that is not in the pin.');
   }
@@ -131,6 +136,9 @@ export function parsePlayerRuntimeConfig(
     allowedParents,
     ...(value.discMedia === true && {
       discMedia: true,
+    }),
+    ...(cores.includes(DOLPHIN_CORE) && {
+      dolphin: true,
     }),
     ...(value.shipWeb === true && {
       shipWeb: true,

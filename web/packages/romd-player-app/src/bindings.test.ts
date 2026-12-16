@@ -1,6 +1,7 @@
 import type { BindingLayout, PlayerBindingsMessage } from '@romd/player-protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { createSessionBindings } from './bindings';
+import { dolphinControlLabels } from './dolphin';
 
 function fixture() {
   const controlMenu = document.createElement('div');
@@ -197,6 +198,53 @@ describe('pinned session bindings', () => {
     const report = post.mock.lastCall?.[0];
     expect(report?.players[0].rows.some(({ id }) => id === 28)).toBe(rewindEnabled);
     expect(report?.layout?.[0].some(({ id }) => id === 28)).toBe(true);
+    adapter?.dispose();
+  });
+
+  it('reports GameCube shoulders and sticks while preserving layout IDs and player shortcuts', () => {
+    const runtime = fixture();
+    const ids = [
+      2,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      23,
+      24,
+    ];
+    for (const id of ids)
+      runtime.controlMenu.insertAdjacentHTML(
+        'beforeend',
+        `<div class="ejs_control_bar" data-index="0" data-id="${id}" data-label="Action ${id}"></div>`,
+      );
+    const post = vi.fn<(message: PlayerBindingsMessage) => void>();
+    const adapter = createSessionBindings(
+      runtime,
+      '4.2.3',
+      post,
+      {
+        layout: null,
+        importLegacy: false,
+      },
+      dolphinControlLabels,
+    );
+    const report = post.mock.lastCall?.[0];
+    expect(report?.players[0].rows.map(({ id, name }) => `${id} ${name}`)).toEqual([
+      '8 A',
+      '11 Z',
+      '12 L',
+      '13 R',
+      '16 Control stick right',
+      '23 C-stick up',
+      '24 Action 24',
+    ]);
+    expect(report?.layout?.[0].map(({ id }) => id)).toEqual([
+      8,
+      ...ids,
+    ]);
     adapter?.dispose();
   });
 

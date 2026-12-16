@@ -26,6 +26,39 @@ describe('player Vite development config', () => {
     ]);
   });
 
+  it('requires explicit opt-in and disc delivery for the separate Dolphin package', () => {
+    expect(createDevelopmentPlayerConfig({}).cores).not.toContain('dolphin');
+    expect(() =>
+      createDevelopmentPlayerConfig({
+        VITE_ROMD_PLAYER_CORES: 'dolphin',
+      }),
+    ).toThrow();
+    const config = createDevelopmentPlayerConfig({
+      VITE_ROMD_PLAYER_DOLPHIN: 'true',
+    });
+    expect(config.cores).toContain('dolphin');
+    expect(config.dolphin).toBe(true);
+    expect(parsePlayerRuntimeConfig(config)).toEqual(config);
+    expect(() =>
+      parsePlayerRuntimeConfig({
+        ...config,
+        dolphin: false,
+      }),
+    ).toThrow();
+    expect(() =>
+      parsePlayerRuntimeConfig({
+        ...config,
+        discMedia: false,
+      }),
+    ).toThrow();
+    expect(
+      createDevelopmentPlayerConfig({
+        VITE_ROMD_PLAYER_DOLPHIN: 'true',
+        VITE_ROMD_PLAYER_CORES: 'mgba',
+      }).dolphin,
+    ).toBeUndefined();
+  });
+
   it('allows an explicit mirror, pinned core subset, and parent origins', () => {
     const config = createDevelopmentPlayerConfig({
       VITE_ROMD_PLAYER_EMULATORJS_DATA_PATH: 'https://assets.example/ejs/data/',
