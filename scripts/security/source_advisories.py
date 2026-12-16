@@ -233,9 +233,10 @@ def parse_pnpm(data):
     for advisory in advisories.values():
         require(isinstance(advisory, dict), 'Invalid pnpm advisory')
         rating = severity(advisory.get('severity'))
-        observed[{'MEDIUM': 'moderate'}.get(rating, rating.lower())] += 1
         occurrences = advisory.get('findings')
         require(isinstance(occurrences, list) and occurrences, 'Missing pnpm affected versions')
+        # The registry counts every finding, including repeated versions on separate dependency paths.
+        observed[{'MEDIUM': 'moderate'}.get(rating, rating.lower())] += len(occurrences)
         for occurrence in occurrences:
             findings.append(finding('npm', 'web/pnpm-lock.yaml', advisory.get('module_name'),
                                     occurrence.get('version'), advisory.get('url'), advisory.get('severity')))
