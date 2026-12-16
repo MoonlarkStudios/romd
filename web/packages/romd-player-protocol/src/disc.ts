@@ -1,8 +1,29 @@
 export const DISC_FEATURE = 'disc-media';
+export const DOLPHIN_CORE = 'dolphin';
+
+/** Both the portal and the embedded player must support the threaded JSPI build. */
+export function supportsDolphin(): boolean {
+  const wasm = globalThis.WebAssembly;
+  return (
+    globalThis.crossOriginIsolated === true &&
+    typeof WebGL2RenderingContext === 'function' &&
+    typeof HTMLCanvasElement === 'function' &&
+    typeof HTMLCanvasElement.prototype.transferControlToOffscreen === 'function' &&
+    typeof SharedArrayBuffer === 'function' &&
+    typeof wasm !== 'undefined' &&
+    'Suspending' in wasm &&
+    typeof wasm.Suspending === 'function' &&
+    !!globalThis.navigator &&
+    'gpu' in navigator &&
+    !!navigator.gpu
+  );
+}
 
 export const DISC_LIMITS = {
   // An 80-minute CD at 75 raw 2,352-byte sectors per second fits here.
   bytes: 832 * 1024 * 1024,
+  // One full-size GameCube optical disc.
+  gameCubeBytes: 1_459_978_240,
   cueBytes: 128 * 1024,
   tracks: 99,
 } as const;
@@ -17,6 +38,16 @@ export interface FirmwareSpec {
 // A core alone cannot identify the medium. Genesis Plus GX and Beetle PCE
 // also run cartridges that must never prompt for disc firmware.
 export const DISC_SYSTEMS = {
+  gc: {
+    core: DOLPHIN_CORE,
+    controls: 'gc',
+    extensions: [
+      'rvz',
+      'iso',
+      'gcm',
+    ],
+    firmware: undefined,
+  },
   psx: {
     core: 'pcsx_rearmed',
     controls: 'psx',
@@ -110,6 +141,10 @@ export const DISC_SYSTEMS = {
 
 export type DiscSystem = keyof typeof DISC_SYSTEMS;
 
+export function discByteLimit(system: DiscSystem): number {
+  return system === 'gc' ? DISC_LIMITS.gameCubeBytes : DISC_LIMITS.bytes;
+}
+
 export interface PlayerDisc {
   system: DiscSystem;
   /** Anonymous BINs in the order of FILE directives in the verified CUE. */
@@ -165,7 +200,7 @@ export function parsePlayerDisc(
     spec.core !== core ||
     !spec.extensions.some((ext) => ext === extension) ||
     !rom.size ||
-    ('builtin' in value && (value.builtin !== true || !spec.firmware.optional)) ||
+    ('builtin' in value && (value.builtin !== true || !spec.firmware?.optional)) ||
     (extension === 'cue'
       ? !tracks.length || tracks.length > DISC_LIMITS.tracks || rom.size > DISC_LIMITS.cueBytes
       : tracks.length !== 0)
@@ -176,7 +211,7 @@ export function parsePlayerDisc(
     if (!(track instanceof Blob) || !track.size) return null;
     bytes += track.size;
   }
-  if (bytes > DISC_LIMITS.bytes) return null;
+  if (bytes > discByteLimit(system)) return null;
   return {
     system,
     tracks: [

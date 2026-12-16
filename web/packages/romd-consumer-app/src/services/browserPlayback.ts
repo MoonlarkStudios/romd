@@ -9,6 +9,8 @@ import {
   DISC_LIMITS,
   DISC_SYSTEMS,
   type DiscSystem,
+  DOLPHIN_CORE,
+  discByteLimit,
   PLAYER_PROTOCOL_LIMITS,
   type SHIPWEB_RUNTIME,
 } from '@romd/player-protocol';
@@ -90,6 +92,7 @@ export const browserPlaybackPlatforms = [
   disc(systemKeys.SegaCd, 'Sega CD'),
   disc(systemKeys.TurboGrafxCd, 'TurboGrafx-CD / PC Engine CD'),
   disc(systemKeys.ThreeDo, '3DO'),
+  disc(systemKeys.GameCube, 'GameCube'),
 ] as const;
 
 type CoreMapping = (typeof browserPlaybackPlatforms)[number];
@@ -101,11 +104,12 @@ export const browserPlaybackMaxBytes = PLAYER_PROTOCOL_LIMITS.romBytes;
 interface BrowserCores {
   cores: readonly string[];
   discMedia?: boolean;
+  dolphin?: boolean;
 }
 
 export type BrowserPlaybackPreflight =
   | {
-      status: 'needs-manifest';
+      status: 'needs-manifest' | 'needs-player';
     }
   | {
       status: 'playable';
@@ -144,11 +148,14 @@ export function getBrowserPlaybackPreflight(
   capability?: BrowserCores,
   manifest?: ConsumerReleaseManifest,
 ): BrowserPlaybackPreflight {
-  const mapping = findPlatformMapping(title.system.key);
+  const mapping = platformForSystem(title.system.key);
   const isDisc = mapping && 'disc' in mapping;
-  const maxBytes = isDisc ? DISC_LIMITS.bytes : browserPlaybackMaxBytes;
+  const maxBytes = isDisc ? discByteLimit(mapping.disc) : browserPlaybackMaxBytes;
   // A missing original CUE can be replaced by a delivery-complete ROMD descriptor.
-  if (!release.isComplete && (!isDisc || release.originalRom)) {
+  if (
+    !release.isComplete &&
+    (!isDisc || !mapping.extensions.includes('cue') || release.originalRom)
+  ) {
     return downloadOnly('Incomplete Releases are Download-only until all files are available.');
   }
 
@@ -161,6 +168,17 @@ export function getBrowserPlaybackPreflight(
     );
   }
 
+  // A direct launch checks the release once before discovering the player.
+  if (mapping?.core === DOLPHIN_CORE && !capability) {
+    return {
+      status: 'needs-player',
+    };
+  }
+  if (mapping?.core === DOLPHIN_CORE && capability?.dolphin !== true) {
+    return downloadOnly(
+      'GameCube requires a compatible browser and a player with Dolphin enabled.',
+    );
+  }
   if (!mapping || (capability && !capability.cores.includes(mapping.core))) {
     return downloadOnly('This platform is not mapped to a browser emulator core yet.');
   }
@@ -257,6 +275,7 @@ function getDiscSupport(
   release: ConsumerRelease,
   manifest: ConsumerReleaseManifest,
 ): BrowserPlaybackSupport {
+  const maxBytes = discByteLimit(mapping.disc);
   const { launch, packaging } = manifest.runtime;
   const item = manifest.items.find((entry) => entry.relativePath === launch?.relativePath);
   if (
@@ -266,7 +285,7 @@ function getDiscSupport(
     launch?.type !== 'file' ||
     !item ||
     !mapping.extensions.includes(getFileExtension(item.relativePath)) ||
-    !toBrowserPlaybackSize(release.sizeBytes, DISC_LIMITS.bytes)
+    !toBrowserPlaybackSize(release.sizeBytes, maxBytes)
   ) {
     return unsupported('This release needs a complete, supported single-disc launch target.');
   }
@@ -288,8 +307,8 @@ function getDiscSupport(
   const names = new Set<string>();
   let sizeBytes = 0;
   for (const entry of manifest.items) {
-    const size = toBrowserPlaybackSize(entry.sizeBytes, DISC_LIMITS.bytes);
-    if (!size || sizeBytes + size > DISC_LIMITS.bytes)
+    const size = toBrowserPlaybackSize(entry.sizeBytes, maxBytes);
+    if (!size || sizeBytes + size > maxBytes)
       return unsupported(
         'The disc exceeds the browser playback size limit or has an invalid file size.',
       );
@@ -361,18 +380,23 @@ export function getBrowserPlaybackFileName(file: VerifiedDownload): string {
   return getDownloadFileName(file.relativePath);
 }
 
+function platformForSystem(systemKey: string) {
+  const key = systemKey.toLowerCase();
+  return browserPlaybackPlatforms.find((mapping) => mapping.systemKey === key);
+}
+
 function findPlatformMapping(
   systemKey: string,
   capability?: BrowserCores,
 ): CoreMapping | undefined {
-  const key = systemKey.toLowerCase();
-  return browserPlaybackPlatforms.find(
-    (mapping) =>
-      mapping.systemKey === key &&
-      (!capability ||
-        (capability.cores.includes(mapping.core) &&
-          (!('disc' in mapping) || capability.discMedia === true))),
-  );
+  const mapping = platformForSystem(systemKey);
+  if (!mapping || (mapping.core === DOLPHIN_CORE && capability?.dolphin !== true)) return;
+  if (
+    capability &&
+    (!capability.cores.includes(mapping.core) || ('disc' in mapping && !capability.discMedia))
+  )
+    return;
+  return mapping;
 }
 
 function getFileExtension(relativePath: string): string {

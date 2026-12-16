@@ -18,7 +18,10 @@ import {
 } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
-import { createBrowserBiosPreferenceKey } from '../services/browserSaveIdentity';
+import {
+  createBrowserBiosPreferenceKey,
+  createBrowserSaveId,
+} from '../services/browserSaveIdentity';
 import { render } from '../test/utils/render';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
 import { BrowserPlayer } from './BrowserPlayer';
@@ -199,6 +202,69 @@ describe('BrowserPlayer', () => {
     expect(issue).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
+  it('stops a direct GameCube launch before issuing a grant without isolation', async () => {
+    vi.stubGlobal('crossOriginIsolated', false);
+    const title = createTitle();
+    title.system.key = 'gc';
+    const issue = preparePlayable(title, createManifest(), 'dolphin');
+    renderPlayer();
+    expect(await screen.findByText(/requires a compatible browser/)).toBeInTheDocument();
+    expect(issue).not.toHaveBeenCalled();
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
+  it('sends one verified GameCube disc and an account-scoped save to the isolated player without a BIOS', async () => {
+    vi.stubGlobal('crossOriginIsolated', true);
+    vi.stubGlobal('WebGL2RenderingContext', vi.fn());
+    vi.stubGlobal(
+      'HTMLCanvasElement',
+      class {
+        transferControlToOffscreen() {}
+      },
+    );
+    vi.stubGlobal('WebAssembly', {
+      Suspending: vi.fn(),
+    });
+    const original = navigator;
+    vi.stubGlobal(
+      'navigator',
+      Object.create(original, {
+        gpu: {
+          value: {},
+        },
+      }),
+    );
+    const title = createTitle();
+    title.system.key = 'gc';
+    const manifest = createManifest();
+    manifest.systemKey = 'gc';
+    manifest.runtime.packaging = 'direct_files';
+    manifest.runtime.launch = {
+      type: 'file',
+      relativePath: 'Game.rvz',
+    };
+    manifest.items[0].relativePath = 'Game.rvz';
+    preparePlayable(title, manifest, 'dolphin');
+    renderPlayer();
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+    const [frame, , load] = bridgeHarness.create.mock.calls[0];
+    expect(frame).toHaveAttribute('allow', expect.stringContaining('cross-origin-isolated'));
+    expect(load).toMatchObject({
+      core: 'dolphin',
+      disc: {
+        system: 'gc',
+        tracks: [],
+      },
+      saveId: await createBrowserSaveId(manifest.serverInstanceId, authHarness.userId, helloSha256),
+      verifiedFile: {
+        contentSha256: helloSha256,
+        relativePath: 'Game.rvz',
+      },
+    });
+    expect(load.verifiedBios).toBeUndefined();
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it('uses the built-in PlayStation BIOS with no ROMD matches and allows a local override', async () => {
@@ -3329,6 +3395,7 @@ function preparePlayable(
           dataPath: 'https://cdn.emulatorjs.org/4.2.3/data/',
         },
         discMedia: discMedia || undefined,
+        dolphin: core === 'dolphin' || undefined,
         cores: [
           core,
         ],

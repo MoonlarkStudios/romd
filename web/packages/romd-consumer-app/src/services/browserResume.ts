@@ -1,5 +1,6 @@
 import { type ConsumerRelease, getConsumerServerIdentity } from '@romd/consumer-api-client';
 import {
+  DOLPHIN_CORE,
   PLAYER_PROTOCOL_VERSION,
   parsePlayerToParentMessage,
   parseResumePoint,
@@ -189,6 +190,7 @@ export function previewSave(
   return new Promise((resolve, reject) => {
     const frame = document.createElement('iframe');
     frame.hidden = true;
+    if (core === DOLPHIN_CORE) frame.allow = 'cross-origin-isolated';
     frame.title = 'Checking local save';
     frame.referrerPolicy = 'no-referrer';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');

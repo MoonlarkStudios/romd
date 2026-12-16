@@ -134,26 +134,36 @@ export async function verifyContentDownload(
       return failedGrant('Download size header does not match the manifest.');
     }
 
-    const bytes = await response.arrayBuffer();
-    if (bytes.byteLength !== expectedSize) {
+    // Keep large media in a browser-managed Blob. A contiguous ArrayBuffer
+    // and WebCrypto's digest copy can otherwise each cost a full GameCube disc.
+    const data =
+      expectedSize > 64 * 1024 * 1024 ? await response.blob() : await response.arrayBuffer();
+    const actualSize = 'byteLength' in data ? data.byteLength : data.size;
+    if (actualSize !== expectedSize) {
       return failedGrant('Downloaded byte count does not match the manifest.');
     }
 
     onPhase?.('checking');
-    const actualSha256 = await computeSha256Hex(bytes);
+    const actualSha256 =
+      'byteLength' in data
+        ? await computeSha256Hex(data)
+        : await computeBlobSha256Hex(data, signal);
     if (actualSha256.toLowerCase() !== item.sha256.toLowerCase()) {
       return failedGrant('Downloaded SHA-256 digest does not match the manifest.');
     }
 
     const contentType = response.headers.get('Content-Type') ?? 'application/octet-stream';
-    const blob = new Blob(
-      [
-        bytes,
-      ],
-      {
-        type: contentType,
-      },
-    );
+    const blob =
+      'byteLength' in data
+        ? new Blob(
+            [
+              data,
+            ],
+            {
+              type: contentType,
+            },
+          )
+        : data;
 
     return {
       status: 'verified',
@@ -165,7 +175,7 @@ export async function verifyContentDownload(
       },
     };
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
+    if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
       return {
         status: 'failed',
         failure: {
@@ -189,6 +199,19 @@ export function getDownloadVerificationUnavailableReason(): string | null {
 async function computeSha256Hex(bytes: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function computeBlobSha256Hex(blob: Blob, signal?: AbortSignal): Promise<string> {
+  const { createSHA256 } = await import('hash-wasm');
+  const hash = await createSHA256();
+  const chunkBytes = 2 * 1024 * 1024;
+  for (let offset = 0; offset < blob.size; offset += chunkBytes) {
+    signal?.throwIfAborted();
+    const chunk = await blob.slice(offset, offset + chunkBytes).arrayBuffer();
+    signal?.throwIfAborted();
+    hash.update(new Uint8Array(chunk));
+  }
+  return hash.digest('hex');
 }
 
 function failedGrant(message: string, httpStatus?: number): DownloadVerificationResult<never> {

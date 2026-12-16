@@ -23,6 +23,7 @@ export function useTitleResume(
       capability?.emulatorJs.version,
       capability?.cores,
       capability?.discMedia,
+      capability?.dolphin,
       title?.releases.map((item) => [
         item.id,
         item.originalRom?.sha1,

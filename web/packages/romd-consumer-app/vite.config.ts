@@ -7,13 +7,26 @@ import { consumerProxy } from './consumer-proxy.mjs';
 
 const consumerApiOrigin = process.env.VITE_ROMD_CONSUMER_API_ORIGIN ?? 'http://localhost:5000';
 
+// Only the opt-in demo needs cross-origin isolation for the threaded core.
+const isolationHeaders =
+  process.env.VITE_ROMD_PLAYER_DOLPHIN === 'true'
+    ? {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'credentialless',
+      }
+    : undefined;
+
 export default defineConfig(({ mode }) => ({
   plugins: [
     portalTheme(),
     authCardStyles(),
     react(),
   ],
+  preview: {
+    headers: isolationHeaders,
+  },
   server: {
+    headers: isolationHeaders,
     // Allow the shared diagram directory alongside the default web workspace.
     fs: {
       allow: [

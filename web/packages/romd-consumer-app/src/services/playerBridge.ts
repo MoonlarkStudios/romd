@@ -4,6 +4,7 @@ import {
   type BindingLayout,
   COLECO_BIOS,
   DISC_FEATURE,
+  DOLPHIN_CORE,
   type InitialLayout,
   PLAYER_PROTOCOL_LIMITS,
   PLAYER_PROTOCOL_VERSION,
@@ -24,6 +25,7 @@ import {
   playerFirmware,
   type ResumePoint,
   SHIPWEB_RUNTIME,
+  supportsDolphin,
   type TransportCommand,
 } from '@romd/player-protocol';
 import { consumerServerOrigin } from '../api/server';
@@ -39,6 +41,7 @@ export interface PlayerCapability {
   playerOrigin: string;
   saveStorageWarning?: string;
   discMedia?: boolean;
+  dolphin?: boolean;
   shipWeb?: boolean;
   emulatorJs: {
     version: string;
@@ -111,6 +114,7 @@ interface PlayerRuntimeConfig {
   cores: string[];
   allowedParents: string[];
   discMedia?: boolean;
+  dolphin?: boolean;
   shipWeb?: boolean;
 }
 
@@ -178,6 +182,11 @@ export async function fetchPlayerCapability(signal?: AbortSignal): Promise<Playe
     return unavailable('The dedicated browser player does not allow this portal origin.');
   }
 
+  const dolphin =
+    runtimeConfig.dolphin &&
+    runtimeConfig.discMedia &&
+    runtimeConfig.cores.includes(DOLPHIN_CORE) &&
+    supportsDolphin();
   return {
     status: 'available',
     capability: {
@@ -188,7 +197,10 @@ export async function fetchPlayerCapability(signal?: AbortSignal): Promise<Playe
           }
         : {}),
       emulatorJs: runtimeConfig.emulatorJs,
-      cores: runtimeConfig.cores,
+      cores: runtimeConfig.cores.filter((core) => core !== DOLPHIN_CORE || dolphin),
+      ...(dolphin && {
+        dolphin: true,
+      }),
       ...(runtimeConfig.discMedia && {
         discMedia: true,
       }),
@@ -317,7 +329,8 @@ export function createPlayerBridge(
       const advertised =
         load.core === SHIPWEB_RUNTIME
           ? capability.shipWeb === true
-          : capability.cores.includes(load.core);
+          : capability.cores.includes(load.core) &&
+            (load.core !== DOLPHIN_CORE || (capability.dolphin && capability.discMedia));
       if (!message.cores.includes(load.core) || !advertised) {
         settleFailure(
           new PlayerBridgeError('The selected emulator core is not available.', 'unsupported-core'),
@@ -785,6 +798,9 @@ function parseRuntimeConfig(value: unknown): PlayerRuntimeConfig | null {
     ],
     ...(value.discMedia === true && {
       discMedia: true,
+    }),
+    ...(value.dolphin === true && {
+      dolphin: true,
     }),
     ...(value.shipWeb === true && {
       shipWeb: true,

@@ -12,6 +12,7 @@ import {
 } from '@mantine/core';
 import romdLogo from '@romd/foundation/brand/romd-lockup-horizontal-dark.svg';
 import {
+  DOLPHIN_CORE,
   type PlayerBindingsMessage,
   type PlayerEventName,
   type PlayerTransportMessage,
@@ -1700,7 +1701,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                   title={`${title.name} browser player`}
                   src={`${playerSession.capability.playerOrigin}${shipWeb ? SHIPWEB_PLAYER_PATH : '/'}`}
                   sandbox="allow-scripts allow-same-origin allow-pointer-lock allow-downloads"
-                  allow="autoplay; gamepad; fullscreen; screen-wake-lock"
+                  allow={`autoplay; gamepad; fullscreen; screen-wake-lock${playerSession.candidate.core === DOLPHIN_CORE ? '; cross-origin-isolated' : ''}`}
                   referrerPolicy="no-referrer"
                 />
               )}
@@ -1869,6 +1870,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                   sound={sound}
                   onSoundChange={changeSound}
                   saves={saves}
+                  stateOnly={playerSession?.candidate.core === DOLPHIN_CORE}
                   onSavesRequest={(request) =>
                     playerBridgeRef.current?.requestSaves(request) ??
                     Promise.resolve({

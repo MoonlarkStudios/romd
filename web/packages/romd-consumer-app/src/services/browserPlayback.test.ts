@@ -133,7 +133,7 @@ function unsupportedFormats(key: string, ...extensions: string[]) {
 }
 
 describe('getBrowserPlaybackSupport', () => {
-  it('keeps the platform registry aligned with the deployed player core pin', () => {
+  it('maps only the deployed stock pin and the separately packaged Dolphin core', () => {
     expect(
       [
         ...new Set(browserPlaybackPlatforms.map((platform) => platform.core)),
@@ -141,6 +141,7 @@ describe('getBrowserPlaybackSupport', () => {
     ).toEqual(
       [
         ...emulatorJsPin.cores,
+        'dolphin',
       ].sort(),
     );
   });
@@ -763,6 +764,91 @@ describe('single-disc launch plans', () => {
       ).status,
     ).toBe('download-only');
   });
+  const dolphin = {
+    ...playerWithCores('dolphin'),
+    dolphin: true,
+  };
+  const gameCube = discTitle('gc');
+  const gameCubeRelease = {
+    ...release,
+    sizeBytes: String(DISC_LIMITS.gameCubeBytes),
+  };
+  it.each([
+    'rvz',
+    'GCM',
+    'iso',
+  ])('launches one verified GameCube .%s up to a full disc', (ext) => {
+    const manifest = discManifest('gc', `Title/Disc.${ext}`, gameCubeRelease.sizeBytes);
+    expect(getBrowserPlaybackPreflight(gameCube, gameCubeRelease, dolphin)).toMatchObject({
+      status: 'playable',
+      maxBytes: 1_459_978_240,
+    });
+    expect(getBrowserPlaybackSupport(gameCube, gameCubeRelease, manifest, dolphin)).toMatchObject({
+      status: 'supported',
+      candidate: {
+        core: 'dolphin',
+        sizeBytes: 1_459_978_240,
+        disc: {
+          system: 'gc',
+          tracks: [],
+        },
+      },
+    });
+  });
+  it('requires an opt-in player, Dolphin and disc support before offering GameCube', () => {
+    const image = discManifest('gc', 'Disc.rvz');
+    expect(getBrowserPlaybackPreflight(gameCube, discRelease).status).toBe('needs-player');
+    for (const capability of [
+      playerWithCores('dolphin'),
+      {
+        ...dolphin,
+        cores: [
+          'pcsx_rearmed',
+        ],
+      },
+      {
+        ...dolphin,
+        discMedia: false,
+      },
+    ]) {
+      expect(hasBrowserPlaybackPlatform('gc', capability)).toBe(false);
+      expect(getBrowserPlaybackPreflight(gameCube, discRelease, capability).status).toBe(
+        'download-only',
+      );
+      expect(getBrowserPlaybackSupport(gameCube, discRelease, image, capability).status).toBe(
+        'unsupported',
+      );
+    }
+    expect(getBrowserPlaybackSupport(gameCube, discRelease, image).status).toBe('unsupported');
+  });
+  it('rejects incomplete, over-limit, unsupported and multi-file GameCube releases', () => {
+    const tooLarge = String(DISC_LIMITS.gameCubeBytes + 1);
+    for (const testRelease of [
+      {
+        ...gameCubeRelease,
+        sizeBytes: tooLarge,
+      },
+      {
+        ...gameCubeRelease,
+        isComplete: false,
+      },
+    ])
+      expect(getBrowserPlaybackPreflight(gameCube, testRelease, dolphin).status).toBe(
+        'download-only',
+      );
+    const multi = discManifest('gc', 'Disc1.rvz');
+    multi.items.push(...discManifest('gc', 'Disc2.rvz', '100').items);
+    for (const manifest of [
+      discManifest('gc', 'Disc.chd'),
+      discManifest('gc', 'Disc.iso', tooLarge),
+      multi,
+    ]) {
+      expect(getBrowserPlaybackSupport(gameCube, gameCubeRelease, manifest, dolphin).status).toBe(
+        'unsupported',
+      );
+    }
+  });
+
   it('requires disc support independently of a shared cartridge core', () => {
     const older = {
       cores: [
