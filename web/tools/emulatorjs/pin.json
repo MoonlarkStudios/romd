@@ -28,6 +28,7 @@
     "dolphin"
   ],
   "dolphin": {
-    "version": "4.2.3-2"
+    "version": "4.2.3-2",
+    "manifestSha256": "16bbb7955cabf05cb9a505dcb5e0cc830f798f16a9f912853706597424b6d021"
   }
 }

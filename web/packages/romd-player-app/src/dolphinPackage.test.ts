@@ -10,6 +10,31 @@ import { stageDolphinPackage } from '../../../tools/emulatorjs/stage.mjs';
 import { dolphinPackageMiddleware, dolphinPackagePlugin } from '../dolphinPackage';
 import { DOLPHIN_PACKAGE_VERSION } from './dolphin';
 
+// This suite builds tiny synthetic releases. Keep their hashes independent
+// of the approved private build and exercise the real pin separately.
+vi.mock('../../../tools/emulatorjs/pin.json', async (importOriginal) => {
+  const { default: actual } = await importOriginal<{
+    default: typeof pin;
+  }>();
+  return {
+    default: {
+      ...actual,
+      dolphin: {
+        version: actual.dolphin.version,
+      },
+    },
+  };
+});
+
+it('pins the approved release and refuses a self-consistent replacement', async () => {
+  const { default: approved } = await vi.importActual<{
+    default: typeof pin;
+  }>('../../../tools/emulatorjs/pin.json');
+  expect(approved.dolphin.manifestSha256).toMatch(/^[a-f0-9]{64}$/);
+  const { directory } = fixture();
+  expect(() => loadDolphinPackage(directory, approved)).toThrow(/manifest/);
+});
+
 function fixture() {
   const directory = mkdtempSync(join(tmpdir(), 'romd-dolphin-'));
   onTestFinished(() =>

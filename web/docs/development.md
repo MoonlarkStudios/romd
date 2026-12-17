@@ -132,8 +132,13 @@ player image.
 pnpm dolphin:stage /absolute/path/to/emulatorjs-build/4.2.3-2
 ```
 
-The installer validates the package and copies only manifest entries
-into the ignored `web/tools/emulatorjs/dolphin/` directory. Repeating
+The installer checks the manifest SHA-256 against `dolphin.manifestSha256`
+in `web/tools/emulatorjs/pin.json`, verifies each asset, and copies only
+listed files into the ignored `web/tools/emulatorjs/dolphin/` directory.
+A locally rebuilt package must match the approved digest. For a new
+release, verify the build and save compatibility, then update the package
+version and digest together. Keep the save format ID stable while the
+serialization format remains compatible. Repeating
 the install with identical bytes is safe. For a separate local build,
 `ROMD_DOLPHIN_PACKAGE` can point Vite directly at the package directory.
 Only stage trusted packages. A private source build requires access to

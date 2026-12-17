@@ -218,7 +218,8 @@ The consumer selects the Dolphin Libretro core for GameCube. The
 includes a matching EmulatorJS frontend, RetroArch worker, WebGPU presenter,
 Rust compiler policy, planner, notices and source references. It ships
 separately from the standard CDN cores. The player reads only files
-listed in the verified manifest under `/dolphin/4.2.3-2/`. The Vite
+listed in the verified manifest under `/dolphin/4.2.3-2/`. The pin
+binds that version to a specific SHA-256 digest of the manifest. The Vite
 build and player image use the same package verifier. An absent package
 removes Dolphin from the installed core list. A malformed package fails
 the build. Explicit core subsets can only narrow the installed list.
