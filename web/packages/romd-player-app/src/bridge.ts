@@ -782,6 +782,8 @@ export class PlayerBridge {
     this.stopControllerStart = undefined;
     const resume = this.pendingResume;
     if (resume) {
+      // The core is already running while IndexedDB reads the resume slot.
+      this.dolphin?.silenceUntilRestore();
       this.pendingResume = undefined;
       this.restoring = true;
       this.saves = createSessionSaves(

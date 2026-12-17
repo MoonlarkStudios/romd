@@ -25,6 +25,24 @@ function setup() {
       toggleMainLoop: vi.fn(),
     },
     Module: {
+      AL: {
+        currentCtx: {
+          gain: {
+            gain: {
+              value: 0.75,
+            },
+          },
+          sources: [
+            {
+              gain: {
+                gain: {
+                  value: 0.5,
+                },
+              },
+            },
+          ],
+        },
+      },
       canvas: document.createElement('canvas'),
       _DolphinWeb_SetFusedMadd: vi.fn(),
       presentation: {
@@ -90,18 +108,41 @@ describe('Dolphin package adapter', () => {
     const { gpu, session, emulator, stats } = setup();
     emulator.paused = true;
     await gpu.start(emulator);
-    const load = vi.fn();
+    const { gain, sources } = emulator.Module.AL.currentCtx;
+    const load = vi.fn(() => expect(gain.gain.value).toBe(0));
+    emulator.gameManager.toggleMainLoop.mockImplementation(() => expect(gain.gain.value).toBe(0));
     const confirmed = vi.fn();
     const pending = session.restore(load).then(confirmed);
     await vi.advanceTimersByTimeAsync(100);
     expect(load).toHaveBeenCalledOnce();
     expect(confirmed).not.toHaveBeenCalled();
+    expect(gain.gain.value).toBe(0);
+    sources[0].gain.gain.value = 0;
     expect(emulator.gameManager.toggleMainLoop).toHaveBeenCalledWith(1);
     stats.epoch++;
     await vi.advanceTimersByTimeAsync(20);
     await pending;
     expect(confirmed).toHaveBeenCalledOnce();
+    expect(gain.gain.value).toBe(0.75);
+    expect(sources[0].gain.gain.value).toBe(0);
     expect(emulator.gameManager.toggleMainLoop).toHaveBeenLastCalledWith(0);
+    session.dispose();
+  });
+
+  it('holds the listener from startup until the resumed scene replaces the boot game', async () => {
+    vi.useFakeTimers();
+    const { gpu, session, emulator, stats } = setup();
+    await gpu.start(emulator);
+    const listener = emulator.Module.AL.currentCtx.gain.gain;
+    session.silenceUntilRestore();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(listener.value).toBe(0);
+    const pending = session.restore(vi.fn());
+    expect(listener.value).toBe(0);
+    stats.epoch++;
+    await vi.advanceTimersByTimeAsync(20);
+    await pending;
+    expect(listener.value).toBe(0.75);
     session.dispose();
   });
 
@@ -112,6 +153,7 @@ describe('Dolphin package adapter', () => {
     const pending = expect(session.restore(vi.fn())).rejects.toThrow('did not restore');
     await vi.advanceTimersByTimeAsync(5100);
     await pending;
+    expect(emulator.Module.AL.currentCtx.gain.gain.value).toBe(0);
     expect(emulator.gameManager.toggleMainLoop).not.toHaveBeenCalled();
     expect(failed).toHaveBeenCalledWith(expect.stringContaining('could not confirm'));
     expect(emulator.Module.retireDolphin).toHaveBeenCalledOnce();
@@ -131,6 +173,7 @@ describe('Dolphin package adapter', () => {
     session.dispose();
     await vi.advanceTimersByTimeAsync(20);
     await pending;
+    expect(emulator.Module.AL.currentCtx.gain.gain.value).toBe(0);
     expect(failed).not.toHaveBeenCalled();
     expect(emulator.Module.retireDolphin).toHaveBeenCalledOnce();
   });

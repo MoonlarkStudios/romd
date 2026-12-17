@@ -39,6 +39,13 @@ interface DolphinRuntime {
       epoch: number;
     };
   };
+  AL?: {
+    currentCtx?: {
+      gain: {
+        gain: Pick<AudioParam, 'value'>;
+      };
+    };
+  };
   retireDolphin(): void;
   onDolphinStop?: () => void;
 }
@@ -107,6 +114,7 @@ export async function prepareDolphinPackage(
 }
 
 export interface DolphinSession {
+  silenceUntilRestore(): void;
   dispose(): void;
   restore(load: () => void): Promise<void>;
 }
@@ -173,6 +181,7 @@ export function configureDolphin(
   function dispose() {
     if (disposed) return;
     disposed = true;
+    held = undefined;
     view.removeEventListener('pagehide', onPageHide);
     if (current) {
       // EmulatorJS's beforeunload handler otherwise tries to restart the
@@ -182,8 +191,29 @@ export function configureDolphin(
       current = undefined;
     }
   }
+  // The pinned OpenAL backend routes each source through a common listener.
+  // EmulatorJS owns source volumes and can change them while a save is loading.
+  // Keep the context clock running and leave those preferences alone.
+  let held:
+    | {
+        listener: Pick<AudioParam, 'value'>;
+        level: number;
+      }
+    | undefined;
+  function silenceUntilRestore() {
+    if (disposed || held) return;
+    const listener = current?.Module.AL?.currentCtx?.gain.gain;
+    if (listener) {
+      held = {
+        listener,
+        level: listener.value,
+      };
+      listener.value = 0;
+    }
+  }
   return {
     dispose,
+    silenceUntilRestore,
     async restore(load) {
       // GameManager queues a RetroArch task. The presenter advances its
       // epoch only after Dolphin accepts the state and flushes old pictures.
@@ -193,6 +223,7 @@ export function configureDolphin(
       const { epoch } = stats;
       const paused = emulator.paused;
       try {
+        silenceUntilRestore();
         load();
         if (paused) emulator.gameManager.toggleMainLoop(1);
         const deadline = view.performance.now() + 5000;
@@ -204,6 +235,10 @@ export function configureDolphin(
         }
         if (disposed || !stats.active) throw new Error('Dolphin stopped during restore.');
         if (paused && emulator.paused) emulator.gameManager.toggleMainLoop(0);
+        if (held) {
+          held.listener.value = held.level;
+          held = undefined;
+        }
       } catch (error) {
         // RetroArch cannot cancel a queued restore. Retire this session so
         // a late completion cannot replace gameplay after a reported failure.

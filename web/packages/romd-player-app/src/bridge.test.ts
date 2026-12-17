@@ -314,7 +314,7 @@ describe('PlayerBridge', () => {
       bridge.dispose();
     });
 
-    async function dolphinSaves() {
+    async function dolphinSaves(resume = false) {
       vi.stubGlobal('indexedDB', new IDBFactory());
       const storage = {
         list: vi.fn().mockResolvedValue([]),
@@ -331,7 +331,9 @@ describe('PlayerBridge', () => {
         close: vi.fn(),
       };
       vi.spyOn(stateStorage, 'openStateStorage').mockResolvedValue(storage);
+      const silenceUntilRestore = vi.fn();
       vi.spyOn(dolphin, 'configureDolphin').mockReturnValue({
+        silenceUntilRestore,
         restore: async (load) => load(),
         dispose: vi.fn(),
       });
@@ -348,6 +350,12 @@ describe('PlayerBridge', () => {
       port.receive({
         ...loadDisc(),
         resumeEnabled: true,
+        ...(resume && {
+          resume: {
+            slot: 'resume',
+            savedAt: 123,
+          },
+        }),
       });
       await vi.advanceTimersByTimeAsync(0);
       const { emulator, files, savePath } = savesEmulator();
@@ -362,6 +370,8 @@ describe('PlayerBridge', () => {
       window.EJS_emulator = emulator;
       window.EJS_ready?.();
       window.EJS_onGameStart?.();
+      expect(silenceUntilRestore).toHaveBeenCalledTimes(resume ? 1 : 0);
+      expect(storage.read).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(500);
       return {
         bridge,
@@ -370,6 +380,17 @@ describe('PlayerBridge', () => {
         storage,
       };
     }
+
+    it('silences a GameCube resume before reading storage and fails closed on a missing slot', async () => {
+      const { bridge, port, emulator, storage } = await dolphinSaves(true);
+      expect(storage.read).toHaveBeenCalledOnce();
+      expect(emulator.gameManager.loadState).not.toHaveBeenCalled();
+      expect(lastMessage(port)).toMatchObject({
+        event: 'error',
+        code: 'resume-unavailable',
+      });
+      bridge.dispose();
+    });
 
     it('refuses game-save commands and never reads or advertises memory-card data', async () => {
       const { bridge, port, emulator, storage } = await dolphinSaves();
