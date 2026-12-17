@@ -71,8 +71,13 @@ export function revokeVerifiedDownload(file: VerifiedDownload): void {
   URL.revokeObjectURL(file.objectUrl);
 }
 
+export type DownloadableFile = Pick<
+  ConsumerReleaseManifestItem,
+  'relativePath' | 'isAvailable' | 'contentGrant' | 'sha256' | 'sizeBytes'
+>;
+
 export async function verifyManifestItemDownload(
-  item: ConsumerReleaseManifestItem,
+  item: DownloadableFile,
   signal?: AbortSignal,
   onPhase?: (phase: 'downloading' | 'checking') => void,
 ): Promise<DownloadVerificationResult> {

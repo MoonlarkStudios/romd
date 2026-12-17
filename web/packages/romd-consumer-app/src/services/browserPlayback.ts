@@ -10,11 +10,17 @@ import {
   DISC_SYSTEMS,
   type DiscSystem,
   DOLPHIN_CORE,
+  DOLPHIN_STORED_FORMAT,
   discByteLimit,
   PLAYER_PROTOCOL_LIMITS,
   type SHIPWEB_RUNTIME,
 } from '@romd/player-protocol';
-import { getDownloadFileName, type VerifiedDownload } from './downloadVerification';
+import {
+  type DownloadableFile,
+  getDownloadFileName,
+  parseSizeBytes,
+  type VerifiedDownload,
+} from './downloadVerification';
 
 type SystemKey = (typeof systemKeys)[keyof typeof systemKeys];
 
@@ -126,6 +132,7 @@ export interface BrowserPlaybackCandidate {
   disc?: {
     system: DiscSystem;
     tracks: ConsumerReleaseManifestItem[];
+    storedImage?: DownloadableFile;
   };
   core: BrowserPlaybackRuntime;
   systemName: string;
@@ -330,18 +337,58 @@ function getDiscSupport(
     }
     names.add(path.toLowerCase());
   }
+  const storedImage = mapping.core === DOLPHIN_CORE ? dolphinImage(item, sizeBytes) : undefined;
   return {
     status: 'supported',
     candidate: {
       core: mapping.core,
       systemName: mapping.systemName,
-      sizeBytes,
+      sizeBytes: storedImage ? parseSizeBytes(storedImage.sizeBytes) : sizeBytes,
       item,
       disc: {
+        storedImage,
         system: mapping.disc,
         tracks,
       },
     },
+  };
+}
+
+// A stored representation has its own launch path, grant and digest. Only
+// choose it after validating the original single-disc release above.
+function dolphinImage(
+  item: ConsumerReleaseManifestItem,
+  originalBytes: number,
+): DownloadableFile | undefined {
+  if (!item.sha256 || !/^[0-9a-f]{64}$/i.test(item.sha256)) return;
+  const images = item.formats.filter((format) => format.format === DOLPHIN_STORED_FORMAT);
+  if (images.length !== 1) return;
+  const { relativePath, runtime, state, runtimeApplicability, sha256, sizeBytes, contentGrant } =
+    images[0];
+  if (
+    state !== 'available' ||
+    !runtimeApplicability.includes(DOLPHIN_CORE) ||
+    !contentGrant?.downloadUrl ||
+    !sha256 ||
+    !/^[0-9a-f]{64}$/i.test(sha256) ||
+    !sizeBytes ||
+    !toBrowserPlaybackSize(sizeBytes, originalBytes - 1) ||
+    runtime?.contentType !== 'single_rom' ||
+    runtime.packaging !== 'direct_files' ||
+    runtime.minimumInstallBytes !== sizeBytes ||
+    runtime.launch?.type !== 'file' ||
+    runtime.launch.relativePath !== relativePath ||
+    getFileExtension(relativePath) !== DOLPHIN_STORED_FORMAT ||
+    relativePath.includes('\\') ||
+    relativePath.split('/').some((part) => !part || part === '.' || part === '..')
+  )
+    return;
+  return {
+    relativePath,
+    isAvailable: true,
+    sizeBytes,
+    sha256,
+    contentGrant,
   };
 }
 

@@ -1,5 +1,6 @@
 export const DISC_FEATURE = 'disc-media';
 export const DOLPHIN_CORE = 'dolphin';
+export const DOLPHIN_STORED_FORMAT = 'rvz';
 
 /** Both the portal and the embedded player must support the threaded JSPI build. */
 export function supportsDolphin(): boolean {
@@ -42,7 +43,7 @@ export const DISC_SYSTEMS = {
     core: DOLPHIN_CORE,
     controls: 'gc',
     extensions: [
-      'rvz',
+      DOLPHIN_STORED_FORMAT,
       'iso',
       'gcm',
     ],

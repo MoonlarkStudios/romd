@@ -773,6 +773,120 @@ describe('single-disc launch plans', () => {
     ...release,
     sizeBytes: String(DISC_LIMITS.gameCubeBytes),
   };
+  function storedDisc() {
+    const manifest = discManifest('gc', 'Title/Disc.iso', gameCubeRelease.sizeBytes);
+    const item = manifest.items[0];
+    item.sha256 = 'a'.repeat(64);
+    const stored = discManifest('gc', 'Title/Disc.rvz', '640000000');
+    item.formats.push({
+      format: 'rvz',
+      state: 'available',
+      runtimeApplicability: [
+        'dolphin',
+      ],
+      label: 'RVZ',
+      profileVersion: 'rvz-import/v1',
+      relativePath: stored.items[0].relativePath,
+      runtime: stored.runtime,
+      sizeBytes: stored.items[0].sizeBytes,
+      sha256: 'b'.repeat(64),
+      contentGrant: {
+        downloadUrl: '/delivery/content/stored',
+        expiresAt: '2099-02-01',
+      },
+    });
+    return manifest;
+  }
+
+  it('prefers a smaller, explicitly compatible stored disc and retains the original item', () => {
+    const manifest = storedDisc();
+    const original = structuredClone(manifest);
+    expect(getBrowserPlaybackSupport(gameCube, gameCubeRelease, manifest, dolphin)).toMatchObject({
+      status: 'supported',
+      candidate: {
+        sizeBytes: 640000000,
+        item: original.items[0],
+        disc: {
+          storedImage: {
+            relativePath: 'Title/Disc.rvz',
+            sha256: 'b'.repeat(64),
+            contentGrant: {
+              downloadUrl: '/delivery/content/stored',
+            },
+          },
+        },
+      },
+    });
+    expect(manifest).toEqual(original);
+  });
+
+  it.each([
+    {
+      state: 'preparing' as const,
+    },
+    {
+      runtimeApplicability: [],
+    },
+    {
+      runtimeApplicability: [
+        'other',
+      ],
+    },
+    {
+      sha256: null,
+    },
+    {
+      sha256: 'bad',
+    },
+    {
+      contentGrant: null,
+    },
+    {
+      runtime: null,
+    },
+    {
+      sizeBytes: '0',
+    },
+    {
+      runtime: discManifest('gc', 'Other.rvz', '640000000').runtime,
+    },
+    {
+      sizeBytes: gameCubeRelease.sizeBytes,
+      runtime: discManifest('gc', 'Title/Disc.rvz', gameCubeRelease.sizeBytes).runtime,
+    },
+    {
+      relativePath: '../Disc.rvz',
+      runtime: discManifest('gc', '../Disc.rvz', '640000000').runtime,
+    },
+    {
+      relativePath: 'Title/Disc.gcm',
+      runtime: discManifest('gc', 'Title/Disc.gcm', '640000000').runtime,
+    },
+  ])('uses the validated original when a stored disc is unsuitable (%#)', (changes) => {
+    const manifest = storedDisc();
+    Object.assign(manifest.items[0].formats[0], changes);
+    const support = getBrowserPlaybackSupport(gameCube, gameCubeRelease, manifest, dolphin);
+    if (support.status !== 'supported') throw new Error('Expected the original disc');
+    expect(support.candidate.disc?.storedImage).toBeUndefined();
+    expect(support.candidate.sizeBytes).toBe(Number(gameCubeRelease.sizeBytes));
+  });
+
+  it('requires one unambiguous stored format and a complete original release', () => {
+    const manifest = storedDisc();
+    const item = manifest.items[0];
+    item.formats.push({
+      ...item.formats[0],
+    });
+    const support = getBrowserPlaybackSupport(gameCube, gameCubeRelease, manifest, dolphin);
+    if (support.status !== 'supported') throw new Error('Expected the original disc');
+    expect(support.candidate.disc?.storedImage).toBeUndefined();
+    item.formats.pop();
+    item.contentGrant = null;
+    expect(getBrowserPlaybackSupport(gameCube, gameCubeRelease, manifest, dolphin).status).toBe(
+      'unsupported',
+    );
+  });
+
   it.each([
     'rvz',
     'GCM',
