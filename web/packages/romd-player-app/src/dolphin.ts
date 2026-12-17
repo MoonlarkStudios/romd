@@ -34,6 +34,7 @@ interface DolphinRuntime {
   canvas: HTMLCanvasElement;
   _DolphinWeb_SetFusedMadd(enabled: number): void;
   presentation?: {
+    resetEvents?: EventTarget;
     stats: {
       active: boolean;
       epoch: number;
@@ -114,7 +115,29 @@ export async function prepareDolphinPackage(
   };
 }
 
+// Resume outside the native reset callback. Older packages expose only
+// stats, so they still need a short poll until the same absolute deadline.
+function waitForResetChange(
+  view: Window,
+  events: EventTarget | undefined,
+  closing: AbortSignal,
+  remaining: number,
+): Promise<void> {
+  return new Promise((resolve) => {
+    function wake() {
+      view.clearTimeout(timer);
+      events?.removeEventListener('change', wake);
+      closing.removeEventListener('abort', wake);
+      resolve();
+    }
+    const timer = view.setTimeout(wake, events ? remaining : Math.min(16, remaining));
+    events?.addEventListener('change', wake);
+    closing.addEventListener('abort', wake);
+  });
+}
+
 export interface DolphinSession {
+  beginShutdown(): void;
   silenceUntilRestore(): void;
   dispose(): void;
   restore(load: () => void): Promise<void>;
@@ -126,6 +149,7 @@ export function configureDolphin(
   fail: (message: string) => void,
 ): DolphinSession {
   let current: DolphinEmulator | undefined;
+  const closing = new AbortController();
   let disposed = false;
   view.EJS_pathtodata = dataPath;
   view.EJS_threads = true;
@@ -137,20 +161,20 @@ export function configureDolphin(
     webgl2Enabled: 'enabled',
   };
   view.EJS_onGameError = () => {
-    if (!disposed) fail('Dolphin could not start this GameCube disc.');
+    if (!closing.signal.aborted) fail('Dolphin could not start this GameCube disc.');
   };
   view.EJS_dolphinWebGPU = {
     direct: true,
     worker: true,
     async start(emulator) {
       const { Module: runtime, canvas, gameManager } = emulator;
-      if (disposed) {
+      if (closing.signal.aborted) {
         runtime.retireDolphin();
         throw new Error('The GameCube session has closed.');
       }
       current = emulator;
       runtime.onDolphinStop = () => {
-        if (!disposed) fail('Dolphin stopped. Close the player and try again.');
+        if (!closing.signal.aborted) fail('Dolphin stopped. Close the player and try again.');
       };
       runtime._DolphinWeb_SetFusedMadd(Number(assets.probeRelaxedMadd() === 'fused'));
       // RetroArch observes a small, attached WebGL surface. Only the GPU
@@ -162,7 +186,7 @@ export function configureDolphin(
       canvas.style.objectFit = 'contain';
       gameManager.screenshot = () => assets.capturePNG(canvas);
       const gpuFailed = () => {
-        if (!disposed)
+        if (!closing.signal.aborted)
           fail('GameCube requires a working WebGPU adapter. Close the player and retry.');
       };
       try {
@@ -182,6 +206,7 @@ export function configureDolphin(
   function dispose() {
     if (disposed) return;
     disposed = true;
+    closing.abort();
     held = undefined;
     view.removeEventListener('pagehide', onPageHide);
     if (current) {
@@ -202,7 +227,7 @@ export function configureDolphin(
       }
     | undefined;
   function silenceUntilRestore() {
-    if (disposed || held) return;
+    if (closing.signal.aborted || held) return;
     const listener = current?.Module.AL?.currentCtx?.gain.gain;
     if (listener) {
       held = {
@@ -213,14 +238,19 @@ export function configureDolphin(
     }
   }
   return {
+    // Cancel the waiter now, leave native shutdown to EmulatorJS until
+    // filesystem work has drained and the bridge calls dispose.
+    beginShutdown: () => closing.abort(),
     dispose,
     silenceUntilRestore,
     async restore(load) {
       // GameManager queues a RetroArch task. The core's acceptance and
       // the display worker's queue reset are separate asynchronous events.
       const emulator = current;
-      const stats = emulator?.Module.presentation?.stats;
-      if (!emulator || !stats?.active) throw new Error('Dolphin is unavailable.');
+      const presentation = emulator?.Module.presentation;
+      if (closing.signal.aborted || !emulator || !presentation?.stats.active)
+        throw new Error('Dolphin is unavailable.');
+      const { stats, resetEvents } = presentation;
       const target = stats.epoch + 1;
       // Earlier local packages expose only the core's acceptance epoch.
       const hasReplayAck = 'appliedEpoch' in stats;
@@ -228,12 +258,12 @@ export function configureDolphin(
       try {
         silenceUntilRestore();
         load();
-        if (paused) emulator.gameManager.toggleMainLoop(1);
+        if (paused && !closing.signal.aborted) emulator.gameManager.toggleMainLoop(1);
         const deadline = view.performance.now() + 5000;
         let accepted = false;
         for (;;) {
           if (
-            disposed ||
+            closing.signal.aborted ||
             !stats.active ||
             stats.epoch > target ||
             view.performance.now() >= deadline
@@ -247,7 +277,12 @@ export function configureDolphin(
             accepted = true;
             if (!hasReplayAck || stats.appliedEpoch === target) break;
           }
-          await new Promise<void>((resolve) => view.setTimeout(resolve, 16));
+          await waitForResetChange(
+            view,
+            resetEvents,
+            closing.signal,
+            deadline - view.performance.now(),
+          );
         }
         if (held) {
           held.listener.value = held.level;
@@ -256,7 +291,7 @@ export function configureDolphin(
       } catch (error) {
         // RetroArch cannot cancel a queued restore. Retire this session so
         // a late completion cannot replace gameplay after a reported failure.
-        if (!disposed) {
+        if (!closing.signal.aborted) {
           dispose();
           fail('Dolphin could not confirm the save state. Close the player and reopen the game.');
         }

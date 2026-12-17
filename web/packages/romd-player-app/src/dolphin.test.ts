@@ -178,6 +178,61 @@ describe('Dolphin package adapter', () => {
     session.dispose();
   });
 
+  it('resumes from notifications outside the core callback without a polling delay', async () => {
+    vi.useFakeTimers();
+    const { gpu, session, emulator, stats } = setup();
+    const events = new EventTarget();
+    Object.assign(emulator.Module.presentation, {
+      resetEvents: events,
+    });
+    const replay = Object.assign(stats, {
+      appliedEpoch: 0,
+    });
+    emulator.paused = true;
+    await gpu.start(emulator);
+    const listener = emulator.Module.AL.currentCtx.gain.gain;
+    const pending = session.restore(vi.fn());
+    stats.epoch++;
+    events.dispatchEvent(new Event('change'));
+    expect(emulator.gameManager.toggleMainLoop).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    expect(emulator.gameManager.toggleMainLoop).toHaveBeenLastCalledWith(0);
+    expect(listener.value).toBe(0);
+    replay.appliedEpoch = stats.epoch;
+    events.dispatchEvent(new Event('change'));
+    await pending;
+    expect(listener.value).toBe(0.75);
+    expect(vi.getTimerCount()).toBe(0);
+    session.dispose();
+  });
+
+  it('cancels a pending notification before native shutdown and ignores late acknowledgements', async () => {
+    vi.useFakeTimers();
+    const { gpu, session, emulator, stats, failed } = setup();
+    const events = new EventTarget();
+    Object.assign(emulator.Module.presentation, {
+      resetEvents: events,
+    });
+    const replay = Object.assign(stats, {
+      appliedEpoch: 0,
+    });
+    await gpu.start(emulator);
+    const pending = expect(session.restore(vi.fn())).rejects.toThrow('did not restore');
+    stats.epoch++;
+    events.dispatchEvent(new Event('change'));
+    await Promise.resolve();
+    session.beginShutdown();
+    replay.appliedEpoch = stats.epoch;
+    events.dispatchEvent(new Event('change'));
+    await pending;
+    expect(failed).not.toHaveBeenCalled();
+    expect(emulator.Module.retireDolphin).not.toHaveBeenCalled();
+    expect(emulator.Module.AL.currentCtx.gain.gain.value).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    session.dispose();
+    expect(emulator.Module.retireDolphin).toHaveBeenCalledOnce();
+  });
+
   it('rejects a missing replay acknowledgement within the original restore deadline', async () => {
     vi.useFakeTimers();
     const { gpu, session, emulator, stats, failed } = setup();

@@ -770,7 +770,13 @@ export class PlayerBridge {
   }
 
   private readonly handleGameStart = (): void => {
-    if (!this.ready || this.failed || this.exited || this.restoring) {
+    if (
+      !this.ready ||
+      this.failed ||
+      this.exited ||
+      this.restoring ||
+      this.savePreparation.signal.aborted
+    ) {
       return;
     }
     if (this.dolphin) this.revokeRomUrl();
@@ -922,6 +928,7 @@ export class PlayerBridge {
     } catch {
       outcome = failedSaves;
     }
+    if (this.dolphin && !this.saves) return;
     this.post({
       type: 'saves-result',
       id: message.id,
@@ -1120,6 +1127,7 @@ export class PlayerBridge {
   }
 
   private closeSaves(): void {
+    this.dolphin?.beginShutdown();
     this.saves = null;
     this.gameSaveExists = undefined;
     void this.stateStorage?.then((storage) => storage.close()).catch(() => undefined);
@@ -1140,6 +1148,7 @@ export class PlayerBridge {
   };
 
   private readonly handleEmulatorExit = (): void => {
+    this.savePreparation.abort();
     this.sound = null;
     this.closeSaves();
     this.disposeShell();

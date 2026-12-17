@@ -332,10 +332,14 @@ describe('PlayerBridge', () => {
       };
       vi.spyOn(stateStorage, 'openStateStorage').mockResolvedValue(storage);
       const silenceUntilRestore = vi.fn();
+      const beginShutdown = vi.fn();
+      const restore = vi.fn(async (load: () => void) => load());
+      const dispose = vi.fn();
       vi.spyOn(dolphin, 'configureDolphin').mockReturnValue({
+        beginShutdown,
         silenceUntilRestore,
-        restore: async (load) => load(),
-        dispose: vi.fn(),
+        restore,
+        dispose,
       });
       const { bridge, port } = dolphinBridge();
       for (const type of [
@@ -378,8 +382,52 @@ describe('PlayerBridge', () => {
         port,
         emulator,
         storage,
+        beginShutdown,
+        restore,
+        dispose,
       };
     }
+
+    it.each([
+      'shutdown',
+      'exit',
+    ])('cancels pending restores before the %s flush grace', async (path) => {
+      const { bridge, port, emulator, storage, beginShutdown, restore, dispose } =
+        await dolphinSaves();
+      storage.read.mockResolvedValue(new Uint8Array(protocol.DOLPHIN_STATE_BYTES));
+      const syncfs = vi.fn((_populate: boolean, done: () => void) => done());
+      Object.assign(emulator.gameManager.FS, {
+        syncfs,
+        unmount: vi.fn(),
+      });
+      let rejectRestore!: (error: Error) => void;
+      restore.mockReturnValueOnce(
+        new Promise<void>((_, reject) => {
+          rejectRestore = reject;
+        }),
+      );
+      port.receive({
+        type: 'saves-request',
+        id: 42,
+        action: 'load-state',
+        slot: 'quick',
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(restore).toHaveBeenCalledOnce();
+      if (path === 'shutdown')
+        port.receive({
+          type: 'shutdown',
+        });
+      else emulator.emit('exit');
+      expect(beginShutdown).toHaveBeenCalled();
+      expect(dispose).not.toHaveBeenCalled();
+      rejectRestore(new Error('closed'));
+      await vi.advanceTimersByTimeAsync(SAVE_FLUSH_GRACE_MS);
+      expect(syncfs).toHaveBeenCalledOnce();
+      expect(resultFor(port, 42)).toBeUndefined();
+      expect(dispose).toHaveBeenCalledOnce();
+      bridge.dispose();
+    });
 
     it('silences a GameCube resume before reading storage and fails closed on a missing slot', async () => {
       const { bridge, port, emulator, storage } = await dolphinSaves(true);
