@@ -229,6 +229,14 @@ loop. A missing package or failed adapter ends the attempt without selecting
 a different core.
 
 The portal accepts one original RVZ, ISO or GCM up to 1,459,978,240 bytes.
+When the same manifest item offers a smaller RVZ with an explicit Dolphin
+runtime claim, a single-file launch and its own digest, size and grant,
+the portal selects that representation. An unavailable or incompatible
+representation leaves the original selected. If the selected download
+fails verification the launch stops. The portal verifies the bytes against
+the selected digest and keys saves by the logical disc's original SHA-256,
+so preparing or removing a stored representation preserves Resume.
+
 No firmware, secondary tracks or disc changes are requested. Large downloads
 use a browser-managed Blob and incremental SHA-256 verification in 2 MiB
 chunks. The player receives only verified media. The package checks the

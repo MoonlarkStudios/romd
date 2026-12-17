@@ -129,6 +129,16 @@ checkout. Use the resulting `emulatorjs-build/4.2.3-1` directory for
 changing packages. An incomplete build, wrong version or digest mismatch
 prevents the player from starting.
 
+For the [managed local stack](../../docs/development/getting-started.md#3-start-the-application),
+run this from the repository root. The worker and APIs use this checkout's
+development data. Both Vite servers inherit the opt-in setting.
+
+```sh
+VITE_ROMD_PLAYER_DOLPHIN=true \
+ROMD_DOLPHIN_PACKAGE=/absolute/path/to/emulatorjs-build/4.2.3-1 \
+mise run dev
+```
+
 For the [connected development setup](#start-a-session), run from `web/`
 with the server and local TLS configuration described above.
 
@@ -147,7 +157,9 @@ Unset the flag and restart both to return to the default configuration.
 
 1. Sign in with a test profile and open a complete single-disc GameCube
    release in the library. Use an original RVZ, ISO or GCM file with a
-   verified manifest. RVZ reduces download and temporary storage requirements.
+   verified manifest. If the server offers a smaller stored RVZ for Dolphin,
+   the portal downloads and verifies it with the RVZ grant. Check the
+   response size in the browser network panel. Keep grant URLs private.
    A full ISO can use several gigabytes during download, verification and
    relaunch. Use a disk-backed browser profile with enough free space.
 2. Choose **Play Now**, then **Start game** in the frame. Check visible
@@ -155,7 +167,10 @@ Unset the flag and restart both to return to the default configuration.
 3. Use the ROMD menu's save slots or **Quit game** and **Save & quit**.
    In-game memory cards are unavailable. Reload the title, select **Resume**
    under the same account and verify position, input and sound again.
-4. Check that another account has no resume point. Restart with the flag off
+4. When both representations are available, check that a save made on
+   the original still resumes after the portal switches to the stored RVZ.
+   Use the same user, browser profile and player origin throughout.
+5. Check that another account has no resume point. Restart with the flag off
    and confirm the title only offers download.
 
 See [the browser player architecture](../../docs/architecture/browser-player.md#gamecube-development-package)
