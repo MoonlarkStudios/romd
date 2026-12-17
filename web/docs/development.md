@@ -122,14 +122,13 @@ WebAssembly JSPI and shared memory. The consumer and player require
 HTTPS or loopback and separate origins. A proxy must preserve both
 documents' isolation headers.
 
-Obtain the trusted Dolphin Web 4.2.3-3 bundle from the
-[EmulatorJS build](https://github.com/MoonlarkStudios/dolphin-web/blob/feat/emulatorjs-dolphin/emulatorjs/README.md#build-and-play).
+Obtain the trusted Dolphin Web 4.2.3-4 bundle from the build owner.
 Keep private assets and compiler workspaces outside the player tree.
 From `web/`, install the bundle before starting Vite or building the
 player image.
 
 ```sh
-pnpm dolphin:stage /absolute/path/to/emulatorjs-build/4.2.3-3
+pnpm dolphin:stage /absolute/path/to/emulatorjs-build/4.2.3-4
 ```
 
 The installer checks the manifest SHA-256 against `dolphin.manifestSha256`

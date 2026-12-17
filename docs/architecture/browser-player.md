@@ -218,7 +218,7 @@ The consumer selects the Dolphin Libretro core for GameCube. The
 includes a matching EmulatorJS frontend, RetroArch worker, WebGPU presenter,
 Rust compiler policy, planner, notices and source references. It ships
 separately from the standard CDN cores. The player reads only files
-listed in the verified manifest under `/dolphin/4.2.3-3/`. The pin
+listed in the verified manifest under `/dolphin/4.2.3-4/`. The pin
 binds that version to a specific SHA-256 digest of the manifest. The Vite
 build and player image use the same package verifier. An absent package
 removes Dolphin from the installed core list. A malformed package fails
@@ -253,8 +253,8 @@ chunks. The player receives only verified media. The package checks the
 GameCube header and Dolphin validates the image.
 
 ROMD keeps the existing account and content identity. State compatibility also
-uses a separate serialization ID. Packages 4.2.3-1 and 4.2.3-3 share the
-4.2.3-1 layout. The pinned RetroArch container occupies
+uses a separate serialization ID. Packages 4.2.3-1, 4.2.3-3 and 4.2.3-4 share
+the 4.2.3-1 layout. The pinned RetroArch container occupies
 64 MiB plus 24 bytes. Only state slots and Resume are supported. Memory cards
 are unavailable. A queued restore must advance Dolphin's presentation epoch
 before the player confirms success. An unconfirmed restore retires the session
