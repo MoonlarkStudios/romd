@@ -277,9 +277,9 @@ ENV Romd__DataDirectory=/var/lib/romd
 # ROMD launches each host directly. Remove the base image's unused Pebble supervisor
 # so the catalog reader remains the sole Go program in the admin and worker images.
 RUN rm -f /usr/bin/pebble && rm -rf /var/lib/pebble
-# The pinned base predates Resolute's glibc fix for CVE-2026-136270 (2.43-2ubuntu2.8), and no
-# official aspnet build has it yet. Drop libc6 and libc-bin here once a refreshed pin does.
-RUN apt-get update && apt-get install -y --no-install-recommends curl libc6 libc-bin \
+# Refresh the pinned base's glibc and shadow packages for CVE-2026-136270
+# and CVE-2026-150246. Drop each override when the base includes its fix.
+RUN apt-get update && apt-get install -y --no-install-recommends curl libc6 libc-bin login.defs passwd \
     && rm -rf /var/lib/apt/lists/*
 # Native files must be root-owned and not group- or world-writable.
 RUN test -z "$(find /app/native \( ! -user root -o -perm /022 \) -print)" \
