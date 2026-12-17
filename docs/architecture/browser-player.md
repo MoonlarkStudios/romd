@@ -251,8 +251,15 @@ to keep a late result from changing subsequent play.
 
 On Resume, the Dolphin adapter silences the OpenAL listener before the
 browser reads the state. It also silences the listener while a menu restore
-temporarily runs the core. After the new presentation epoch arrives and any
-required pause is back in effect, the adapter restores the listener level.
+temporarily runs the core. When the core accepts a state the adapter
+immediately reinstates any required pause. With a package that exposes
+`appliedEpoch`, the adapter waits for the WebGPU worker to acknowledge
+clearing the old presentation queue before confirming the load and
+restoring the listener level. This works even while paused, without
+waiting for another frame. Older local packages report only the core's
+acceptance epoch. Both paths use one five-second deadline. A timeout or
+a superseding restore retires the session.
+
 The audio clock keeps running. EmulatorJS retains ownership of source volume
 and mute settings. An unsuccessful Resume closes the player.
 

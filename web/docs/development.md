@@ -170,6 +170,11 @@ Unset the flag and restart both to return to the default configuration.
    Check that Resume does not play the boot sequence over the save. Load
    a slot from the paused menu and verify the game stays silent until
    play resumes. Repeat with mute enabled and check that it stays muted.
+   With a freshly built package, inspect the player iframe's
+   `EJS_emulator.Module.presentation.stats` after loading a slot.
+   `epoch` must advance and `appliedEpoch` must match it, even while
+   paused. This confirms the worker reset its queue. A visible frame
+   and audible output still need separate checks.
 4. When both representations are available, check that a save made on
    the original still resumes after the portal switches to the stored RVZ.
    Use the same user, browser profile and player origin throughout.
