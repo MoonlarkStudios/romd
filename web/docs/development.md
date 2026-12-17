@@ -115,45 +115,38 @@ with its exact HTTPS origin and callback, or pair a native client using the
 device flow. See [third-party authentication](../../docs/self-hosting/third-party-consumer-authentication.md)
 and the [consumer API stability policy](../../docs/decisions/consumer-api-stability.md).
 
-## GameCube development demo
+## GameCube player package
 
 Use desktop Chromium with hardware WebGPU, WebGL 2, OffscreenCanvas,
-WebAssembly JSPI and shared memory. This experiment needs both local Vite
-servers. It leaves the deployed player and its EmulatorJS core list unchanged.
+WebAssembly JSPI and shared memory. The consumer and player require
+HTTPS or loopback and separate origins. A proxy must preserve both
+documents' isolation headers.
 
-Build Dolphin Web from a trusted checkout using its
-[EmulatorJS instructions](https://github.com/MoonlarkStudios/dolphin-web/blob/feat/emulatorjs-dolphin/emulatorjs/README.md#build-and-play).
-After `npm run build:emulatorjs`, run `npm run bundle:emulatorjs` in that
-checkout. Use the resulting `emulatorjs-build/4.2.3-1` directory for
-`ROMD_DOLPHIN_PACKAGE`. Keep it outside the web root. Restart Vite after
-changing packages. An incomplete build, wrong version or digest mismatch
-prevents the player from starting.
-
-For the [managed local stack](../../docs/development/getting-started.md#3-start-the-application),
-run this from the repository root. The worker and APIs use this checkout's
-development data. Both Vite servers inherit the opt-in setting.
+Obtain the trusted Dolphin Web 4.2.3-2 bundle from the
+[EmulatorJS build](https://github.com/MoonlarkStudios/dolphin-web/blob/feat/emulatorjs-dolphin/emulatorjs/README.md#build-and-play).
+Keep private assets and compiler workspaces outside the player tree.
+From `web/`, install the bundle before starting Vite or building the
+player image.
 
 ```sh
-VITE_ROMD_PLAYER_DOLPHIN=true \
-ROMD_DOLPHIN_PACKAGE=/absolute/path/to/emulatorjs-build/4.2.3-1 \
-mise run dev
+pnpm dolphin:stage /absolute/path/to/emulatorjs-build/4.2.3-2
 ```
 
-For the [connected development setup](#start-a-session), run from `web/`
-with the server and local TLS configuration described above.
+The installer validates the package and copies only manifest entries
+into the ignored `web/tools/emulatorjs/dolphin/` directory. Repeating
+the install with identical bytes is safe. For a separate local build,
+`ROMD_DOLPHIN_PACKAGE` can point Vite directly at the package directory.
+Only stage trusted packages. A private source build requires access to
+Dolphin Web and is not part of the public checkout.
 
-```sh
-VITE_ROMD_PLAYER_DOLPHIN=true \
-ROMD_DOLPHIN_PACKAGE=/absolute/path/to/emulatorjs-build/4.2.3-1 \
-pnpm dev:consumer --server https://consumer.example.test --local-player
-```
+Start the [managed stack](../../docs/development/getting-started.md#3-start-the-application)
+with `mise run dev` from the root. For a
+[connected session](#start-a-session), use the same player revision and
+installed core set as the server. If configuring a core subset, include
+`dolphin` for GameCube. Restart Vite after changing packages. The player
+advertises Dolphin automatically when installed.
 
-For two manually started development servers, set `VITE_ROMD_PLAYER_DOLPHIN=true`
-for **both** commands and set `ROMD_DOLPHIN_PACKAGE` for `pnpm dev:player`.
-Include `dolphin` if setting an explicit `VITE_ROMD_PLAYER_CORES` subset.
-Use the matching portal and player origins in the API and player settings.
-The local servers opt into cross-origin isolation for the threaded core.
-Unset the flag and restart both to return to the default configuration.
+### Verify GameCube launch and resume
 
 1. Sign in with a test profile and open a complete single-disc GameCube
    release in the library. Use an original RVZ, ISO or GCM file with a
@@ -164,6 +157,10 @@ Unset the flag and restart both to return to the default configuration.
    relaunch. Use a disk-backed browser profile with enough free space.
 2. Choose **Play Now**, then **Start game** in the frame. Check visible
    gameplay, sound and input. Open **Controls** for the current bindings.
+   Inspect `EJS_emulator.Module.dolphinRegions()` in the frame. After
+   preparation, check for `state` equal to `ready`, installed modules and
+   an advancing `chained` count. Repeat after Resume. A successful boot
+   alone can use the ordinary interpreter.
 3. Use the ROMD menu's save slots or **Quit game** and **Save & quit**.
    In-game memory cards are unavailable. Reload the title, select **Resume**
    under the same account and verify position, input and sound again.
@@ -178,8 +175,9 @@ Unset the flag and restart both to return to the default configuration.
 4. When both representations are available, check that a save made on
    the original still resumes after the portal switches to the stored RVZ.
    Use the same user, browser profile and player origin throughout.
-5. Check that another account has no resume point. Restart with the flag off
-   and confirm the title only offers download.
+5. Check that another account has no resume point. Check a player image
+   without the package and confirm it omits Dolphin from its capability
+   list while the standard cores remain available.
 
 If a rebuild leaves both original and stored RVZ formats unsupported,
 check the [decoder verification evidence](../../docs/architecture/game-media.md)
@@ -189,7 +187,7 @@ limit appropriate for the demo data. Wait for the job to finish and reload
 the title. This verifies stored content without requesting conversion.
 The portal still needs an available format with a valid delivery grant.
 
-See [the browser player architecture](../../docs/architecture/browser-player.md#gamecube-development-package)
+See [the browser player architecture](../../docs/architecture/browser-player.md#gamecube-playback)
 for the package, media and save contracts.
 
 ## Browser save regression

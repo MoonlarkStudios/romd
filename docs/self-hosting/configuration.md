@@ -375,6 +375,11 @@ The dedicated player container (`romd-player`) accepts:
 | `ROMD_PLAYER_EMULATORJS_DATA_PATH` | Pinned EmulatorJS CDN | Compatible HTTP(S) or root-relative mirror directory ending in `/`. |
 | `ROMD_PLAYER_CORES` | Pinned core list | Comma-separated subset of the shipped pinned cores. |
 
+GameCube uses the Dolphin Libretro package served by the player image.
+An image with the verified package includes `dolphin` by default. An
+image without it omits the core. Changing the CDN path cannot install it.
+Preserve the consumer and player cross-origin isolation headers at your proxy.
+
 See [playback compatibility](../features/playback-compatibility.md) and
 [browser-player architecture](../architecture/browser-player.md).
 

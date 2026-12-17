@@ -48,9 +48,15 @@ uncompressed 8 KiB BIOS. Sega 32X uses cartridge games only.
 | Sega CD / Mega-CD | CUE/BIN, CHD, ISO | Genesis Plus GX | Required 128 KiB BIOS for the disc region |
 | TurboGrafx-CD / PC Engine CD | CUE/BIN, CHD | Beetle PCE | Required 256 KiB System Card, preferably Super System Card 3.0 |
 | 3DO | CUE/BIN, CHD, ISO | Opera | Required 1 MiB system BIOS |
+| GameCube | RVZ, ISO, GCM | Dolphin | None |
 
-The browser downloads and verifies the full disc before launch. The limit
-is 832 MiB per release, including all tracks. Large discs can require several
+GameCube uses the installed [Dolphin package](../architecture/browser-player.md#gamecube-playback)
+on a desktop browser with WebGPU, shared memory and WebAssembly JSPI.
+One GameCube image can be up to 1,459,978,240 bytes. Use the player
+menu to save and resume. In-game memory cards are unavailable.
+
+The browser downloads and verifies the full disc before launch. For other systems the
+limit is 832 MiB per release, including all tracks. Large discs can require several
 times their size in available memory. For CUE/BIN, the sheet must name every
 BIN file in the same folder. ROMD can also supply a derived CUE when the
 original is missing. If you see **Check playability**, select it to check

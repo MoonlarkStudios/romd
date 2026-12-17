@@ -10,9 +10,8 @@ save-state import/export). The Firefox/Safari matrix remains outstanding.
 
 Design goals:
 
-- One declarative setting selects where EmulatorJS assets come from: the
-  official versioned CDN (default, zero asset staging) or, later, a
-  deterministic self-hosted bundle.
+- Serve upstream cores from the versioned EmulatorJS CDN or a configured
+  mirror. Serve the matched GameCube runtime from the player origin.
 - The same player can embed in the consumer portal now and the admin portal
   later, unchanged.
 - In-browser saves persist across sessions, scoped to the authenticated account,
@@ -212,21 +211,31 @@ It never copies or overwrites either database. Discovering the older database
 requires opening the original sheet once before replacing it. If local storage
 is blocked, the player can only rediscover the older ID from that exact sheet.
 
-### GameCube development package
+### GameCube playback
 
-The [opt-in local demo](../../web/docs/development.md#gamecube-development-demo)
-uses a separately built Dolphin Libretro core, RetroArch and patched EmulatorJS
-4.2.3 frontend. Vite reads the package version and hashes once, then serves the
-verified bytes under `/dolphin/4.2.3-1/` on the player origin. The manifest checks
-consistency within a trusted local build. It does not authenticate a publisher.
-The deployed player pin, CDN path and standard core list stay unchanged.
+The consumer selects the Dolphin Libretro core for GameCube. The
+[versioned player package](../../web/docs/development.md#gamecube-player-package)
+includes a matching EmulatorJS frontend, RetroArch worker, WebGPU presenter,
+Rust compiler policy, planner, notices and source references. It ships
+separately from the standard CDN cores. The player reads only files
+listed in the verified manifest under `/dolphin/4.2.3-2/`. The Vite
+build and player image use the same package verifier. An absent package
+removes Dolphin from the installed core list. A malformed package fails
+the build. Explicit core subsets can only narrow the installed list.
 
-Both local documents opt into cross-origin isolation. The portal delegates it
-to the GameCube iframe. The player advertises `dolphin: true`, the `dolphin`
-core and disc support. Both sides check browser capabilities before accepting
-the launch. The core uses the direct WebGPU worker and threaded RetroArch
-loop. A missing package or failed adapter ends the attempt without selecting
-a different core.
+The consumer's HTML responses and the player document set COOP
+`same-origin` and COEP `credentialless`. The portal delegates cross-origin
+isolation to the GameCube frame. A launch requires the `dolphin` core,
+disc delivery and browser support. No additional switch is needed. A
+failed GPU adapter ends the attempt without selecting a different core.
+
+Dolphin opens the mounted volume for metadata. The planner reads bounded
+ranges from this volume to discover code regions in either raw or
+compressed images. The worker checks the live code and mapping before
+each optimized transition. The normal cached interpreter remains
+available when planning cannot proceed. ROMD owns media authorization,
+verification and persistence. Neither the compiler nor the player
+receives ROMD credentials or content grants.
 
 The portal accepts one original RVZ, ISO or GCM up to 1,459,978,240 bytes.
 When the same manifest item offers a smaller RVZ with an explicit Dolphin
@@ -243,7 +252,8 @@ chunks. The player receives only verified media. The package checks the
 GameCube header and Dolphin validates the image.
 
 ROMD keeps the existing account and content identity. State compatibility also
-requires the Dolphin package revision. The pinned RetroArch container occupies
+uses a separate serialization ID. Packages 4.2.3-1 and 4.2.3-2 share the
+4.2.3-1 layout. The pinned RetroArch container occupies
 64 MiB plus 24 bytes. Only state slots and Resume are supported. Memory cards
 are unavailable. A queued restore must advance Dolphin's presentation epoch
 before the player confirms success. An unconfirmed restore retires the session
