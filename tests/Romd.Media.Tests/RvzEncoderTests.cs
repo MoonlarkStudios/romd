@@ -186,6 +186,31 @@ public sealed class RvzEncoderTests
     }
 
     [Fact]
+    public async Task EncodeGameCubeAsync_CanceledDuringShortRead_StopsBeforeRequestingMoreBytes()
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var output = new MemoryStream();
+        var source = new TrackedContent(GameCubeIsoFixture.Create(0x10000))
+        {
+            MaximumRead = 128,
+            IgnoreCancellation = true,
+            BeforeRead = (reads, _, _) =>
+            {
+                if (reads == 2)
+                    cancellation.Cancel();
+            }
+        };
+
+        var error = await Should.ThrowAsync<OperationCanceledException>(() => new RvzEncoder().EncodeGameCubeAsync(
+            source, output, new RvzEncodeOptions(RvzEncodeCompression.None, 0, 0x8000), cancellation.Token));
+
+        error.CancellationToken.ShouldBe(cancellation.Token);
+        source.Reads.ShouldBe(2, "one header and one partial group read");
+        output.Length.ShouldBe(0);
+        output.Position.ShouldBe(0);
+    }
+
+    [Fact]
     public async Task EncodeGameCubeAsync_CancelledAtFinalFlush_ClearsEvenPatchedHeader()
     {
         using var cancelled = new CancellationTokenSource();
@@ -507,6 +532,7 @@ public sealed class RvzEncoderTests
     {
         public long? LengthOverride { get; set; }
         public int MaximumRead { get; init; } = int.MaxValue;
+        public bool IgnoreCancellation { get; init; }
         public Action<int, long, CancellationToken>? BeforeRead { get; set; }
         public int Reads { get; private set; }
         public int LargestRequest { get; private set; }
@@ -517,10 +543,12 @@ public sealed class RvzEncoderTests
         public ValueTask<int> ReadAtAsync(long offset, Memory<byte> destination, CancellationToken ct = default)
         {
             ObjectDisposedException.ThrowIf(Disposed, this);
-            ct.ThrowIfCancellationRequested();
+            if (!IgnoreCancellation)
+                ct.ThrowIfCancellationRequested();
             Reads++;
             BeforeRead?.Invoke(Reads, offset, ct);
-            ct.ThrowIfCancellationRequested();
+            if (!IgnoreCancellation)
+                ct.ThrowIfCancellationRequested();
             LargestRequest = Math.Max(LargestRequest, destination.Length);
             if (offset >= bytes.Length)
                 return ValueTask.FromResult(0);

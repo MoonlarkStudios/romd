@@ -16,19 +16,19 @@ internal sealed class LaggedFibonacciSeedFinder
         if (data.Length - skip < StateBytes)
             return 0;
         var window = data.Slice(skip, StateBytes);
-        // The output's second byte repeats two bits from the first byte. Random data almost
-        // always fails this filter before we invert any state. This alone never proves a run.
-        for (int word = 0; word < Words; word++)
-            if ((window[word * 4 + 1] >> 6) != (window[word * 4] & 3))
-                return 0;
-
-        // Beyond one state, x[n] = x[n-521] XOR x[n-32]. Reject misleading byte-layout
-        // candidates cheaply rather than inverting a full state at every word of a poison run.
+        // Beyond one state, x[n] = x[n-521] XOR x[n-32]. Check this first so repeated
+        // values such as 0x55 cannot force a 521-word scan at every possible start.
         int following = Math.Min(4, (data.Length - skip - StateBytes) / 4);
         for (int word = 0; word < following; word++)
             if (BinaryPrimitives.ReadUInt32LittleEndian(data[(skip + StateBytes + word * 4)..]) !=
                 (BinaryPrimitives.ReadUInt32LittleEndian(window[(word * 4)..]) ^
                  BinaryPrimitives.ReadUInt32LittleEndian(window[((Words - Lag + word) * 4)..])))
+                return 0;
+
+        // The output's second byte repeats two bits from the first byte. This filter
+        // also covers candidates at the block end where no following words exist.
+        for (int word = 0; word < Words; word++)
+            if ((window[word * 4 + 1] >> 6) != (window[word * 4] & 3))
                 return 0;
 
         int wordOffset = (offsetInBlock + skip) / 4;

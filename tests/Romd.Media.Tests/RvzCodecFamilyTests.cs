@@ -21,7 +21,7 @@ public sealed class RvzCodecFamilyTests
         var bound = family.GetOutputBound(original.Length, 8L << 20).ShouldBeOfType<RvzCanonicalOutputBound.Success>();
         await using var source = new MemoryContent(original);
         using var expected = new MemoryStream();
-        using var actual = new MemoryStream();
+        using var actual = new CountingOutput();
         var direct = wii
             ? await new RvzWiiEncoder().EncodeAsync(source, expected, RvzCanonicalBounds.WiiOptions(8L << 20, bound.MaximumOutputBytes))
             : await new RvzEncoder().EncodeGameCubeAsync(source, expected, RvzCanonicalBounds.GameCubeOptions(8L << 20, bound.MaximumOutputBytes));
@@ -31,6 +31,7 @@ public sealed class RvzCodecFamilyTests
         var encoded = result.ShouldBeOfType<RvzEncodeResult.Success>();
         encoded.EncoderBuild.ShouldContain($";runtime:{Environment.Version}/{System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier}");
         encoded.EncoderBuild.ShouldBe(direct.ShouldBeOfType<RvzEncodeResult.Success>().EncoderBuild);
+        actual.EmptyWrites.ShouldBe(0);
         actual.ToArray().ShouldBe(expected.ToArray());
         await using var decoded = await RvzImage.OpenAsync(new MemoryContent(actual.ToArray()), new(), new MediaBlockCache(0), null);
         decoded.Descriptor.DiscType.ShouldBe(wii ? 2u : 1u);
@@ -78,6 +79,18 @@ public sealed class RvzCodecFamilyTests
     [InlineData("psp")]
     public void ForWorkerArgument_UnknownOrNonOrdinalToken_ReturnsNoFamily(string? token) =>
         RvzCodecFamily.ForWorkerArgument(token).ShouldBeNull();
+
+    private sealed class CountingOutput : MemoryStream
+    {
+        public int EmptyWrites { get; private set; }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default)
+        {
+            if (buffer.IsEmpty)
+                EmptyWrites++;
+            return base.WriteAsync(buffer, ct);
+        }
+    }
 
     private sealed class MemoryContent(byte[] bytes) : IRandomAccessContent
     {

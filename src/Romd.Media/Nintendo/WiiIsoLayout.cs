@@ -34,7 +34,7 @@ internal sealed record WiiIsoLayout(long Length, byte[] DiscHeader, WiiIsoPartit
         if (length < DirectoryOffset + 32)
             return Invalid("Truncated Wii disc layout.");
         byte[] header = new byte[0x80], directory = new byte[32];
-        if (!await WiiSourceRead.FillAsync(source, 0, header, ct))
+        if (!await NintendoSourceRead.FillAsync(source, 0, header, ct))
             return Invalid("Invalid Wii disc header.");
         if (!NintendoDiscHeader.HasWiiMagic(header))
             return Unsupported("Input is not a Wii disc.");
@@ -42,7 +42,7 @@ internal sealed record WiiIsoLayout(long Length, byte[] DiscHeader, WiiIsoPartit
             return Invalid("Invalid Wii hash/encryption flags.");
         if (header[0x60] != 0 || header[0x61] != 0)
             return Unsupported("This profile requires hashed encrypted Wii sectors.");
-        if (!await WiiSourceRead.FillAsync(source, DirectoryOffset, directory, ct))
+        if (!await NintendoSourceRead.FillAsync(source, DirectoryOffset, directory, ct))
             return Invalid("Truncated Wii partition directory.");
         long count = 0;
         for (int group = 0; group < 4; group++)
@@ -68,12 +68,12 @@ internal sealed record WiiIsoLayout(long Length, byte[] DiscHeader, WiiIsoPartit
             for (uint member = 0; member < groupCount; member++)
             {
                 ct.ThrowIfCancellationRequested();
-                if (!await WiiSourceRead.FillAsync(source, table + member * 8L, entry, ct))
+                if (!await NintendoSourceRead.FillAsync(source, table + member * 8L, entry, ct))
                     return Invalid("Truncated Wii partition table.");
                 long offset = (long)U32(entry, 0) * 4;
                 if (offset < DirectoryOffset + 32 || !Inside(offset, partHeader.Length, length))
                     return Invalid("Wii partition header is outside the disc.");
-                if (!await WiiSourceRead.FillAsync(source, offset, partHeader, ct))
+                if (!await NintendoSourceRead.FillAsync(source, offset, partHeader, ct))
                     return Invalid("Truncated Wii partition header.");
                 if (WiiTicket.Validate(partHeader.AsSpan(0, WiiTicket.Bytes)) is { } ticketError)
                     return new WiiLayoutResult.Failure(ticketError);
@@ -131,25 +131,4 @@ internal sealed record WiiIsoLayout(long Length, byte[] DiscHeader, WiiIsoPartit
     private static WiiLayoutResult Invalid(string text) => Fail(RvzEncodeFailureKind.InvalidSource, text);
     private static WiiLayoutResult Unsupported(string text) => Fail(RvzEncodeFailureKind.UnsupportedMedia, text);
     private static WiiLayoutResult Fail(RvzEncodeFailureKind kind, string text) => new WiiLayoutResult.Failure(new RvzEncodeResult.Failure(kind, text));
-}
-
-internal static class WiiSourceRead
-{
-    public static async Task<bool> FillAsync(IRandomAccessContent source, long offset, Memory<byte> destination, CancellationToken ct)
-    {
-        int position = 0;
-        while (position < destination.Length)
-        {
-            ct.ThrowIfCancellationRequested();
-            int read;
-            try
-            { read = await source.ReadAtAsync(offset + position, destination[position..], ct); }
-            catch (InvalidDataException) { return false; }
-            ct.ThrowIfCancellationRequested();
-            if (read <= 0 || read > destination.Length - position)
-                return false;
-            position += read;
-        }
-        return true;
-    }
 }

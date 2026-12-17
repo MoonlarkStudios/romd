@@ -44,10 +44,12 @@ public sealed class WiiPartitionExtractorTests
         var partition = fixture.Partitions[0];
         using var extractor = new WiiPartitionExtractor(partition.ExpectedTitleKey);
         (await extractor.ReadRegionAsync(new MemoryContent(fixture.Iso), partition.DataOffset, 64, CancellationToken.None)).ShouldBeTrue();
-        byte[] prefix = new byte[WiiPartitionExtractor.MaximumListBytes];
+        byte[] prefix = new byte[WiiPartitionExtractor.ExceptionListBound(2)];
 
+        Should.Throw<ArgumentException>(() => extractor.WriteExceptions(7, 2, prefix.AsSpan(0, prefix.Length - 1)));
         int bytes = extractor.WriteExceptions(7, 2, prefix);
 
+        bytes.ShouldBe(prefix.Length);
         BinaryPrimitives.ReadUInt16BigEndian(prefix).ShouldBe((ushort)104);
         for (int at = 2; at < bytes; at += 22)
             (BinaryPrimitives.ReadUInt16BigEndian(prefix.AsSpan(at)) >> 10).ShouldBeLessThan(2);
