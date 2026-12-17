@@ -8,6 +8,8 @@ namespace Romd.Infrastructure.Dats;
 /// Process.Start installs a process-wide SIGCHLD handler that reaps even native children when
 /// .NET is PID 1. The media supervisor must collect its own wait status. Launch the reader
 /// without installing that handler and wait exclusively for the PID returned by posix_spawnp.
+/// The pinned Go reader runs as a single process. A wrapper that forks would require
+/// separate handling of descendants adopted by the worker when it runs as PID 1.
 /// </summary>
 internal static class LinuxCatalogReader
 {
@@ -41,7 +43,7 @@ internal static class LinuxCatalogReader
             catch (OperationCanceledException)
             {
                 // This loop is the sole wait owner. Even if the reader just exited, its
-                // unreaped PID still pins the process group while we stop the whole tree.
+                // unreaped PID still pins the process group while we signal it.
                 if (Kill(-pid, SigKill) != 0 && Marshal.GetLastPInvokeError() != NoSuchProcess)
                     throw new Win32Exception(Marshal.GetLastPInvokeError());
                 while (WaitPid(pid, out _, 0) < 0)

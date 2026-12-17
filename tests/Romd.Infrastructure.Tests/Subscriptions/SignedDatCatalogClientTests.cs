@@ -143,13 +143,24 @@ public sealed class SignedDatCatalogClientTests : IDisposable
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var reading = client.DiscoverAsync(cancellation.Token);
         string marker = Path.Combine(workspace, "root.json.pid");
-        while (!File.Exists(marker) && !reading.IsCompleted)
-            await Task.Delay(10, cancellation.Token);
-        cancellation.Cancel();
+        int pid;
+        try
+        {
+            while (!File.Exists(marker) && !reading.IsCompleted)
+                await Task.Delay(10, cancellation.Token);
+            pid = int.Parse(File.ReadAllText(marker));
+            MediaProcessIdentity.Read(pid).ShouldNotBeNull().GroupId.ShouldBe(pid);
 
-        await Should.ThrowAsync<OperationCanceledException>(async () => await reading);
-        string pid = File.ReadAllText(marker).Trim();
-        Directory.Exists("/proc/" + pid).ShouldBeFalse();
+            var competing = await client.DiscoverAsync(cancellation.Token);
+            competing.FirstError.ShouldBe(DatEnrollmentErrors.Busy());
+        }
+        finally
+        {
+            cancellation.Cancel();
+            await Should.ThrowAsync<OperationCanceledException>(async () => await reading);
+        }
+
+        MediaProcessIdentity.Observe(pid).Presence.ShouldBe(MediaProcessPresence.Gone);
         using var lease = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
     }
 
