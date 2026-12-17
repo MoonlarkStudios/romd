@@ -171,6 +171,7 @@ export class PlayerBridge {
   private readonly savePreparation = new AbortController();
   private shipWebSession: ShipWebSession | undefined;
   private dolphin: DolphinSession | undefined;
+  private dolphinWork: Promise<void> = Promise.resolve();
   private readonly shipWebFrame: boolean;
   private readonly runtimes: string[];
 
@@ -417,11 +418,14 @@ export class PlayerBridge {
         // RetroArch skips its task queue while paused. Serialize menu controls
         // with GameCube loads, including pauses delayed by thumbnail capture.
         const saves = this.saves;
-        this.queueSavesWork(async () => {
+        void this.queueDolphinWork(async () => {
           if (request !== this.controlRequests || this.saves !== saves) return;
           if (message.action === 'pause') await saves.captureFrame();
-          if (request === this.controlRequests && this.saves === saves)
-            this.controls?.control(message.action);
+          if (request !== this.controlRequests || this.saves !== saves) return;
+          // Returning from controls keeps the menu paused even if opening
+          // the controls was superseded while a quick load was pending.
+          if (message.action === 'close-controls') this.controls?.control('pause');
+          this.controls?.control(message.action);
         });
       } else if (message.action === 'pause' && this.saves) {
         // The frame for a save's thumbnail can only be taken while the game
@@ -444,6 +448,7 @@ export class PlayerBridge {
         else this.finishExit();
         return;
       }
+      this.clearLoadingTimers();
       this.savePreparation.abort();
       this.closeSaves();
       this.disposeShell();
@@ -697,7 +702,13 @@ export class PlayerBridge {
   }
 
   private readonly handleEmulatorReady = (): void => {
-    if (this.ready || this.registeringReady || this.failed || this.exited) {
+    if (
+      this.ready ||
+      this.registeringReady ||
+      this.failed ||
+      this.exited ||
+      this.savePreparation.signal.aborted
+    ) {
       return;
     }
     this.registeringReady = true;
@@ -755,7 +766,13 @@ export class PlayerBridge {
   }
 
   private readonly handleStartClicked = (): void => {
-    if (!this.ready || this.coreTimer !== undefined || this.failed || this.exited) {
+    if (
+      !this.ready ||
+      this.coreTimer !== undefined ||
+      this.failed ||
+      this.exited ||
+      this.savePreparation.signal.aborted
+    ) {
       return;
     }
     this.stopControllerStart?.();
@@ -921,6 +938,14 @@ export class PlayerBridge {
     }
   }
 
+  // Keep only operations that can change the running state in this queue.
+  // Menu controls must remain responsive while IndexedDB reads or writes.
+  private queueDolphinWork(work: () => Promise<void>): Promise<void> {
+    const result = this.dolphinWork.then(work);
+    this.dolphinWork = result.catch(() => undefined);
+    return result;
+  }
+
   private queueSavesWork(work: () => Promise<void>): void {
     this.savesWork = this.savesWork.then(work).catch(() => undefined);
   }
@@ -970,8 +995,13 @@ export class PlayerBridge {
   }
 
   private async restoreState(saves: SessionSaves, state: Uint8Array<ArrayBuffer>): Promise<void> {
-    if (this.dolphin) await this.dolphin.restore(() => saves.loadState(state));
-    else saves.loadState(state);
+    const dolphin = this.dolphin;
+    if (dolphin) {
+      await this.queueDolphinWork(async () => {
+        if (this.saves !== saves) throw new Error('Save session has ended');
+        await dolphin.restore(() => saves.loadState(state));
+      });
+    } else saves.loadState(state);
     this.transport?.reset();
   }
 
@@ -1157,6 +1187,7 @@ export class PlayerBridge {
   };
 
   private readonly handleEmulatorExit = (): void => {
+    this.clearLoadingTimers();
     this.savePreparation.abort();
     this.sound = null;
     this.closeSaves();

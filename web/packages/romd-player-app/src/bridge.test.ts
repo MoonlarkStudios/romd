@@ -432,6 +432,7 @@ describe('PlayerBridge', () => {
     it.each([
       'pause',
       'open-controls',
+      'close-controls',
       'resume',
     ] as const)('keeps RetroArch running through quick load and applies the latest %s control', async (action) => {
       const { bridge, port, emulator, storage, restore } = await dolphinSaves();
@@ -455,6 +456,12 @@ describe('PlayerBridge', () => {
         type: 'control',
         action: 'pause',
       });
+      const open = vi.spyOn(emulator.elements.bottomBar.gamepad[0], 'click');
+      if (action === 'close-controls')
+        port.receive({
+          type: 'control',
+          action: 'open-controls',
+        });
       if (action !== 'pause')
         port.receive({
           type: 'control',
@@ -467,7 +474,76 @@ describe('PlayerBridge', () => {
       await vi.advanceTimersByTimeAsync(500);
       expect(resultFor(port, 7)?.ok).toBe(true);
       expect(emulator.paused).toBe(action !== 'resume');
+      expect(open).toHaveBeenCalledTimes(action === 'open-controls' ? 1 : 0);
+      if (action === 'close-controls') expect(emulator.controlMenu.style.display).toBe('none');
       expect(emulator.gameManager.screenshot).toHaveBeenCalledTimes(action === 'pause' ? 1 : 0);
+      bridge.dispose();
+    });
+
+    it('lets menu controls run during a pending GameCube storage read', async () => {
+      const { bridge, port, emulator, storage } = await dolphinSaves();
+      emulator.paused = false;
+      let complete!: () => void;
+      storage.read.mockReturnValueOnce(
+        new Promise<null>((resolve) => {
+          complete = () => resolve(null);
+        }),
+      );
+      port.receive({
+        type: 'saves-request',
+        id: 8,
+        action: 'load-state',
+        slot: 'quick',
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(storage.read).toHaveBeenCalledOnce();
+      port.receive({
+        type: 'control',
+        action: 'pause',
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(emulator.paused).toBe(true);
+      port.receive({
+        type: 'control',
+        action: 'resume',
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(emulator.paused).toBe(false);
+      expect(resultFor(port, 8)).toBeUndefined();
+      complete();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(resultFor(port, 8)?.ok).toBe(false);
+      bridge.dispose();
+    });
+
+    it('cancels the disc deadline before the exit grace period', async () => {
+      const { bridge, port } = dolphinBridge();
+      port.receive(loadDisc());
+      await vi.advanceTimersByTimeAsync(0);
+      const emulator = new StubEmulator();
+      window.EJS_emulator = emulator;
+      window.EJS_ready?.();
+      emulator.emit('start-clicked');
+      await vi.advanceTimersByTimeAsync(119_999);
+      port.receive({
+        type: 'shutdown',
+      });
+      emulator.emit('start-clicked');
+      window.EJS_onGameStart?.();
+      await vi.advanceTimersByTimeAsync(SAVE_FLUSH_GRACE_MS);
+      expect(port.messages).not.toContainEqual(
+        expect.objectContaining({
+          event: 'error',
+        }),
+      );
+      expect(port.messages).not.toContainEqual(
+        expect.objectContaining({
+          event: 'game-started',
+        }),
+      );
+      expect(lastMessage(port)).toMatchObject({
+        event: 'exit',
+      });
       bridge.dispose();
     });
 

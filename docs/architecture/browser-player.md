@@ -256,9 +256,17 @@ immediately reinstates any required pause. With a package that exposes
 `appliedEpoch`, the adapter waits for the WebGPU worker to acknowledge
 clearing the old presentation queue before confirming the load and
 restoring the listener level. This works even while paused, without
-waiting for another frame. Older local packages report only the core's
-acceptance epoch. Both paths use one five-second deadline. A timeout or
-a superseding restore retires the session.
+waiting for another frame. The browser host exposes reset notifications
+for both steps. The adapter checks the epochs on each notification, outside
+the native callback. It polls older local packages and checks only the
+core's acceptance when a package lacks the worker acknowledgement.
+All paths share a five-second deadline. A timeout or a superseding restore
+retires the session.
+
+Menu controls and the actual restore run in order so a pause cannot stop
+RetroArch from processing a queued load. Reading a slot from IndexedDB
+does not hold this queue. Shutdown cancels the restore waiter immediately,
+keeps the listener muted and lets the normal filesystem flush finish.
 
 The audio clock keeps running. EmulatorJS retains ownership of source volume
 and mute settings. An unsuccessful Resume closes the player.
