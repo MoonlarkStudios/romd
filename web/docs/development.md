@@ -167,11 +167,22 @@ Unset the flag and restart both to return to the default configuration.
 3. Use the ROMD menu's save slots or **Quit game** and **Save & quit**.
    In-game memory cards are unavailable. Reload the title, select **Resume**
    under the same account and verify position, input and sound again.
+   Check that Resume does not play the boot sequence over the save. Load
+   a slot from the paused menu and verify the game stays silent until
+   play resumes. Repeat with mute enabled and check that it stays muted.
 4. When both representations are available, check that a save made on
    the original still resumes after the portal switches to the stored RVZ.
    Use the same user, browser profile and player origin throughout.
 5. Check that another account has no resume point. Restart with the flag off
    and confirm the title only offers download.
+
+If a rebuild leaves both original and stored RVZ formats unsupported,
+check the [decoder verification evidence](../../docs/architecture/game-media.md)
+for the current backend. In a dedicated demo instance, use **Storage** →
+**Media reconciliation** → **Verify retained representations** with a
+limit appropriate for the demo data. Wait for the job to finish and reload
+the title. This verifies stored content without requesting conversion.
+The portal still needs an available format with a valid delivery grant.
 
 See [the browser player architecture](../../docs/architecture/browser-player.md#gamecube-development-package)
 for the package, media and save contracts.

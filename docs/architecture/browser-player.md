@@ -249,6 +249,13 @@ are unavailable. A queued restore must advance Dolphin's presentation epoch
 before the player confirms success. An unconfirmed restore retires the session
 to keep a late result from changing subsequent play.
 
+On Resume, the Dolphin adapter silences the OpenAL listener before the
+browser reads the state. It also silences the listener while a menu restore
+temporarily runs the core. After the new presentation epoch arrives and any
+required pause is back in effect, the adapter restores the listener level.
+The audio clock keeps running. EmulatorJS retains ownership of source volume
+and mute settings. An unsuccessful Resume closes the player.
+
 ### Firmware selection
 
 The consumer's `browserFirmware` service owns the runtime requirement,
