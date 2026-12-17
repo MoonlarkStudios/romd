@@ -102,7 +102,24 @@ export async function openStateStorage(factory: IDBFactory, saveId: string): Pro
           )
             return null;
           const stored: unknown = request.result;
-          return ArrayBuffer.isView(stored) ? new Uint8Array(stored as Uint8Array) : null;
+          // IndexedDB has already cloned the state for this request. A
+          // second full-size copy costs over 64 MiB on a GameCube load.
+          if (
+            !ArrayBuffer.isView(stored) ||
+            Object.prototype.toString.call(stored) !== '[object Uint8Array]'
+          )
+            return null;
+          if (
+            stored instanceof Uint8Array &&
+            stored.buffer instanceof ArrayBuffer &&
+            stored.byteOffset === 0 &&
+            stored.byteLength === stored.buffer.byteLength
+          )
+            return new Uint8Array(stored.buffer);
+          // Isolate partial views and normalize bytes from other realms.
+          return new Uint8Array(
+            new Uint8Array(stored.buffer, stored.byteOffset, stored.byteLength),
+          );
         };
       }),
     write: (slot, state, details) =>

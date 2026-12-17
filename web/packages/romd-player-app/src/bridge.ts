@@ -413,7 +413,17 @@ export class PlayerBridge {
     if (message.type === 'control') {
       if (this.transport?.browsing) return;
       const request = ++this.controlRequests;
-      if (message.action === 'pause' && this.saves) {
+      if (this.dolphin && this.saves) {
+        // RetroArch skips its task queue while paused. Serialize menu controls
+        // with GameCube loads, including pauses delayed by thumbnail capture.
+        const saves = this.saves;
+        this.queueSavesWork(async () => {
+          if (request !== this.controlRequests || this.saves !== saves) return;
+          if (message.action === 'pause') await saves.captureFrame();
+          if (request === this.controlRequests && this.saves === saves)
+            this.controls?.control(message.action);
+        });
+      } else if (message.action === 'pause' && this.saves) {
         // The frame for a save's thumbnail can only be taken while the game
         // runs. A later control message overrules the delayed pause.
         void this.saves.captureFrame().then(() => {
@@ -421,8 +431,7 @@ export class PlayerBridge {
           this.controls.control('pause');
           // The core may still hold its first in-game save in memory when
           // the menu opens, before the runtime's periodic flush.
-          if (!this.dolphin && this.gameSaveExists === false)
-            this.queueSavesWork(() => this.reportSaves(true));
+          if (this.gameSaveExists === false) this.queueSavesWork(() => this.reportSaves(true));
         });
       } else {
         this.controls?.control(message.action);

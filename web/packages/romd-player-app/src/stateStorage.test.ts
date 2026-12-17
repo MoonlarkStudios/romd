@@ -39,6 +39,53 @@ describe('ROMD save state storage', () => {
     storage.close();
   });
 
+  it('returns isolated state bytes on every read and strips unrelated backing bytes', async () => {
+    const storage = await openStateStorage(factory, saveId);
+    for (const bytes of [
+      state,
+      new Uint8Array([
+        0,
+        4,
+        8,
+        15,
+        0,
+      ]).subarray(1, 4),
+    ]) {
+      await storage.write('quick', bytes, details);
+      const first = await storage.read('quick', details);
+      expect(first).toEqual(state);
+      expect(first?.buffer.byteLength).toBe(state.byteLength);
+      first?.fill(0);
+      expect(await storage.read('quick', details)).toEqual(state);
+    }
+    storage.close();
+  });
+
+  it('ignores malformed non-byte state records', async () => {
+    await new Promise<void>((resolve, reject) => {
+      const request = factory.open(`romd-browser-states-v1-${saveId}`, 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('states').put(
+          new Uint16Array([
+            4,
+            8,
+            15,
+          ]),
+          'quick',
+        );
+        request.result.createObjectStore('details').put(details, 'quick');
+      };
+      request.onsuccess = () => {
+        request.result.close();
+        resolve();
+      };
+      request.onerror = () => reject(request.error);
+    });
+    const storage = await openStateStorage(factory, saveId);
+    expect(await storage.read('quick', details)).toBeNull();
+    storage.close();
+  });
+
   it('keeps slots across reopening and apart between save identities', async () => {
     const first = await openStateStorage(factory, saveId);
     await first.write('1', state, details);

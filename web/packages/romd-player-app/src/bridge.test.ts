@@ -429,6 +429,48 @@ describe('PlayerBridge', () => {
       bridge.dispose();
     });
 
+    it.each([
+      'pause',
+      'open-controls',
+      'resume',
+    ] as const)('keeps RetroArch running through quick load and applies the latest %s control', async (action) => {
+      const { bridge, port, emulator, storage, restore } = await dolphinSaves();
+      emulator.paused = false;
+      storage.read.mockResolvedValue(new Uint8Array(protocol.DOLPHIN_STATE_BYTES));
+      let finish!: () => void;
+      restore.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      port.receive({
+        type: 'saves-request',
+        id: 7,
+        action: 'load-state',
+        slot: 'quick',
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(restore).toHaveBeenCalledOnce();
+      port.receive({
+        type: 'control',
+        action: 'pause',
+      });
+      if (action !== 'pause')
+        port.receive({
+          type: 'control',
+          action,
+        });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(emulator.paused).toBe(false);
+      expect(emulator.gameManager.screenshot).not.toHaveBeenCalled();
+      finish();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(resultFor(port, 7)?.ok).toBe(true);
+      expect(emulator.paused).toBe(action !== 'resume');
+      expect(emulator.gameManager.screenshot).toHaveBeenCalledTimes(action === 'pause' ? 1 : 0);
+      bridge.dispose();
+    });
+
     it('silences a GameCube resume before reading storage and fails closed on a missing slot', async () => {
       const { bridge, port, emulator, storage } = await dolphinSaves(true);
       expect(storage.read).toHaveBeenCalledOnce();
