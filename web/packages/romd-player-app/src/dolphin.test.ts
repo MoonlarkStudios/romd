@@ -146,6 +146,72 @@ describe('Dolphin package adapter', () => {
     session.dispose();
   });
 
+  it('re-pauses on core acceptance but keeps audio held until the replay worker resets', async () => {
+    vi.useFakeTimers();
+    const { gpu, session, emulator, stats } = setup();
+    const replay = Object.assign(stats, {
+      appliedEpoch: 0,
+    });
+    emulator.paused = true;
+    await gpu.start(emulator);
+    const listener = emulator.Module.AL.currentCtx.gain.gain;
+    const confirmed = vi.fn();
+    const pending = session.restore(vi.fn()).then(confirmed);
+    stats.epoch++;
+    await vi.advanceTimersByTimeAsync(80);
+    expect(emulator.gameManager.toggleMainLoop.mock.calls).toEqual([
+      [
+        1,
+      ],
+      [
+        0,
+      ],
+    ]);
+    expect(confirmed).not.toHaveBeenCalled();
+    expect(listener.value).toBe(0);
+    replay.appliedEpoch = stats.epoch;
+    await vi.advanceTimersByTimeAsync(20);
+    await pending;
+    expect(confirmed).toHaveBeenCalledOnce();
+    expect(listener.value).toBe(0.75);
+    expect(emulator.gameManager.toggleMainLoop).toHaveBeenCalledTimes(2);
+    session.dispose();
+  });
+
+  it('rejects a missing replay acknowledgement within the original restore deadline', async () => {
+    vi.useFakeTimers();
+    const { gpu, session, emulator, stats, failed } = setup();
+    const replay = Object.assign(stats, {
+      appliedEpoch: 0,
+    });
+    await gpu.start(emulator);
+    const pending = expect(session.restore(vi.fn())).rejects.toThrow('did not restore');
+    await vi.advanceTimersByTimeAsync(4000);
+    stats.epoch++;
+    await vi.advanceTimersByTimeAsync(1100);
+    await pending;
+    replay.appliedEpoch = stats.epoch;
+    expect(failed).toHaveBeenCalledOnce();
+    expect(emulator.Module.retireDolphin).toHaveBeenCalledOnce();
+    expect(emulator.Module.AL.currentCtx.gain.gain.value).toBe(0);
+  });
+
+  it('cannot confirm a superseded restore with the next state’s acknowledgement', async () => {
+    vi.useFakeTimers();
+    const { gpu, session, emulator, stats } = setup();
+    const replay = Object.assign(stats, {
+      appliedEpoch: 0,
+    });
+    await gpu.start(emulator);
+    const pending = expect(session.restore(vi.fn())).rejects.toThrow('did not restore');
+    stats.epoch = 2;
+    replay.appliedEpoch = 2;
+    await vi.advanceTimersByTimeAsync(20);
+    await pending;
+    expect(emulator.Module.retireDolphin).toHaveBeenCalledOnce();
+    expect(emulator.Module.AL.currentCtx.gain.gain.value).toBe(0);
+  });
+
   it('retires a stalled restore so a delayed result cannot affect a later request', async () => {
     vi.useFakeTimers();
     const { gpu, session, emulator, stats, failed } = setup();

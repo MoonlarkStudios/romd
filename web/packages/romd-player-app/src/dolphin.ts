@@ -37,6 +37,7 @@ interface DolphinRuntime {
     stats: {
       active: boolean;
       epoch: number;
+      appliedEpoch?: number;
     };
   };
   AL?: {
@@ -215,26 +216,39 @@ export function configureDolphin(
     dispose,
     silenceUntilRestore,
     async restore(load) {
-      // GameManager queues a RetroArch task. The presenter advances its
-      // epoch only after Dolphin accepts the state and flushes old pictures.
+      // GameManager queues a RetroArch task. The core's acceptance and
+      // the display worker's queue reset are separate asynchronous events.
       const emulator = current;
       const stats = emulator?.Module.presentation?.stats;
       if (!emulator || !stats?.active) throw new Error('Dolphin is unavailable.');
-      const { epoch } = stats;
+      const target = stats.epoch + 1;
+      // Earlier local packages expose only the core's acceptance epoch.
+      const hasReplayAck = 'appliedEpoch' in stats;
       const paused = emulator.paused;
       try {
         silenceUntilRestore();
         load();
         if (paused) emulator.gameManager.toggleMainLoop(1);
         const deadline = view.performance.now() + 5000;
-        while (stats.epoch === epoch) {
-          if (disposed || !stats.active || view.performance.now() >= deadline) {
+        let accepted = false;
+        for (;;) {
+          if (
+            disposed ||
+            !stats.active ||
+            stats.epoch > target ||
+            view.performance.now() >= deadline
+          ) {
             throw new Error('Dolphin did not restore the save state.');
+          }
+          if (stats.epoch === target) {
+            // Stop temporary guest execution immediately. The display worker
+            // can discard old pictures even if the menu never requests a frame.
+            if (!accepted && paused && emulator.paused) emulator.gameManager.toggleMainLoop(0);
+            accepted = true;
+            if (!hasReplayAck || stats.appliedEpoch === target) break;
           }
           await new Promise<void>((resolve) => view.setTimeout(resolve, 16));
         }
-        if (disposed || !stats.active) throw new Error('Dolphin stopped during restore.');
-        if (paused && emulator.paused) emulator.gameManager.toggleMainLoop(0);
         if (held) {
           held.listener.value = held.level;
           held = undefined;
