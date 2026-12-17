@@ -12,6 +12,7 @@ export const requiredDolphinAssets = [
   'data/cores/dolphin-thread-wasm.data',
   'data/cores/reports/dolphin.json',
   'data/cores/dolphin-webgpu/host.js',
+  'data/cores/dolphin-webgpu/replay.js',
   'data/cores/dolphin-webgpu/relaxed-madd-probe.js',
   'data/cores/dolphin-webgpu/mounted-regions.js',
   'data/cores/dolphin-webgpu/region-volume.js',

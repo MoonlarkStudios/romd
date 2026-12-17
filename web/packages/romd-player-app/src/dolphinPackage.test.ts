@@ -119,6 +119,7 @@ it('requires matching compiler, notices and release integrity before advertising
   ).toBe(false);
   for (const name of [
     'data/cores/dolphin-webgpu/mounted-regions.js',
+    'data/cores/dolphin-webgpu/replay.js',
     'data/cores/dolphin-webgpu/region-policy.wasm',
     'licenses/dolphin.txt',
     'sources.json',
