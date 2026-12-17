@@ -22,6 +22,10 @@ Make that status check required in the
 | Dart/Pub | Every pub.dev-hosted package in the committed console `pubspec.lock`, including direct/transitive and development dependencies, through the release-pinned, SHA-256-verified Trivy. Package coverage must match the lockfile. Trivy uses the GitHub Advisory Database for Pub. Flutter/Dart SDK components are outside this lockfile check; git/path/custom-registry packages require explicit coverage before introduction. |
 | Go reader | The catalog reader binary built fresh from the Dockerfile's checksum-verified source and pinned compiler: every linked module plus the compiler's standard library, through pinned Trivy, with the pinned govulncheck's binary-mode OpenVEX applied. The scan must find the standard library and the linked Sigstore and TUF modules. |
 
+The pnpm check compares each severity total with the number of entries in the
+advisories' `findings` arrays. The same package version can appear on several
+dependency paths. The report removes duplicates only after this check.
+
 The check reports all returned advisory severities and blocks **HIGH, CRITICAL
 and UNKNOWN**, matching the existing release severity policy. Missing or changed
 scanner schemas, unsupported platforms, failed downloads, network failures and
