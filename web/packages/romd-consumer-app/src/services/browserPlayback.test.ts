@@ -871,6 +871,27 @@ describe('single-disc launch plans', () => {
     expect(support.candidate.sizeBytes).toBe(Number(gameCubeRelease.sizeBytes));
   });
 
+  it('falls back for malformed or missing format metadata', () => {
+    const manifest = storedDisc();
+    const item = manifest.items[0];
+    for (const change of [
+      () =>
+        Object.assign(item.formats[0], {
+          runtimeApplicability: 'not-dolphin',
+        }),
+      () =>
+        Object.assign(item.formats[0], {
+          runtimeApplicability: null,
+        }),
+      () => Reflect.deleteProperty(item, 'formats'),
+    ]) {
+      change();
+      const support = getBrowserPlaybackSupport(gameCube, gameCubeRelease, manifest, dolphin);
+      if (support.status !== 'supported') throw new Error('Expected the original disc');
+      expect(support.candidate.disc?.storedImage).toBeUndefined();
+    }
+  });
+
   it('requires one unambiguous stored format and a complete original release', () => {
     const manifest = storedDisc();
     const item = manifest.items[0];

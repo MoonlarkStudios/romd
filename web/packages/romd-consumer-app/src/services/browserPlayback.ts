@@ -361,12 +361,14 @@ function dolphinImage(
   originalBytes: number,
 ): DownloadableFile | undefined {
   if (!item.sha256 || !/^[0-9a-f]{64}$/i.test(item.sha256)) return;
-  const images = item.formats.filter((format) => format.format === DOLPHIN_STORED_FORMAT);
+  if (!Array.isArray(item.formats)) return;
+  const images = item.formats.filter((format) => format?.format === DOLPHIN_STORED_FORMAT);
   if (images.length !== 1) return;
   const { relativePath, runtime, state, runtimeApplicability, sha256, sizeBytes, contentGrant } =
     images[0];
   if (
     state !== 'available' ||
+    !Array.isArray(runtimeApplicability) ||
     !runtimeApplicability.includes(DOLPHIN_CORE) ||
     !contentGrant?.downloadUrl ||
     !sha256 ||
@@ -378,6 +380,7 @@ function dolphinImage(
     runtime.minimumInstallBytes !== sizeBytes ||
     runtime.launch?.type !== 'file' ||
     runtime.launch.relativePath !== relativePath ||
+    typeof relativePath !== 'string' ||
     getFileExtension(relativePath) !== DOLPHIN_STORED_FORMAT ||
     relativePath.includes('\\') ||
     relativePath.split('/').some((part) => !part || part === '.' || part === '..')
