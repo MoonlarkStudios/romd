@@ -66,6 +66,7 @@ internal sealed class NativeLeaseProcessFixture : IDisposable
         using System.Runtime.Loader;
         using System.Threading.Tasks;
         using Romd.Infrastructure.Tests.Storage;
+        using Romd.Infrastructure.Tests.Subscriptions;
 
         // Nested payload fixtures must resolve the original test outputs, not this temporary host directory.
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", args[0]);
@@ -91,6 +92,10 @@ internal sealed class NativeLeaseProcessFixture : IDisposable
         {
             switch (test)
             {
+                case nameof(SignedDatCatalogClientTests.DiscoverAsync_LinuxReader_PreservesNativeMediaWaitOwnership):
+                    using (var reader = new SignedDatCatalogClientTests())
+                        await reader.DiscoverAsync_LinuxReader_PreservesNativeMediaWaitOwnership();
+                    break;
                 case nameof(MediaProcessingRuntimeTests.EnsureJobStoppedAsync_AccountingContention_RechecksCustodyAfterLockRelease):
                     using (var runtime = new MediaProcessingRuntimeTests())
                         await runtime.EnsureJobStoppedAsync_AccountingContention_RechecksCustodyAfterLockRelease(bool.Parse(arguments.Single()));

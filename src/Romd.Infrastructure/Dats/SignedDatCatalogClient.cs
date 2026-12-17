@@ -59,28 +59,18 @@ public sealed class SignedDatCatalogClient : ISignedDatCatalogClient
                 "--out", attempt, string.IsNullOrWhiteSpace(bundle) ? "--site" : "--bundle",
                 string.IsNullOrWhiteSpace(bundle) ? site! : bundle! }.Concat(arguments))
                 start.ArgumentList.Add(arg);
-            using var process = Process.Start(start);
-            if (process is null)
-                return failure;
-            // Drain without retaining unbounded diagnostics or reflecting paths/secrets into the UI.
-            var stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null, deadline.Token);
-            var stdout = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, deadline.Token);
             try
             {
-                await process.WaitForExitAsync(deadline.Token);
-                await Task.WhenAll(stderr, stdout);
+                bool succeeded = OperatingSystem.IsLinux()
+                    ? await LinuxCatalogReader.RunAsync(start, deadline.Token)
+                    : await RunManagedAsync(start, deadline.Token);
+                if (!succeeded)
+                    return failure;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
             {
-                if (!process.HasExited)
-                    process.Kill(entireProcessTree: true);
-                await process.WaitForExitAsync(CancellationToken.None);
-                if (ct.IsCancellationRequested)
-                    throw;
                 return failure;
             }
-            if (process.ExitCode != 0)
-                return failure;
             return await read(attempt, ct);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
@@ -95,6 +85,29 @@ public sealed class SignedDatCatalogClient : ISignedDatCatalogClient
             { if (attempt is not null && Directory.Exists(attempt)) Directory.Delete(attempt, recursive: true); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static async Task<bool> RunManagedAsync(ProcessStartInfo start, CancellationToken ct)
+    {
+        using var process = Process.Start(start);
+        if (process is null)
+            return false;
+        // Discard diagnostics without retaining unbounded output or reflecting paths into the UI.
+        var stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
+        var stdout = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, ct);
+        try
+        {
+            await process.WaitForExitAsync(ct);
+            await Task.WhenAll(stderr, stdout);
+            return process.ExitCode == 0;
+        }
+        catch (OperationCanceledException)
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync(CancellationToken.None);
+            throw;
         }
     }
 
