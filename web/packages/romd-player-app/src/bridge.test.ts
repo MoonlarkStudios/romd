@@ -301,7 +301,7 @@ describe('PlayerBridge', () => {
         webgl2Enabled: 'enabled',
       });
       expect(document.head.querySelector('script')?.getAttribute('src')).toBe(
-        new URL('/dolphin/4.2.3-2/data/loader.js', window.location.href).href,
+        new URL('/dolphin/4.2.3-3/data/loader.js', window.location.href).href,
       );
       window.EJS_emulator = new StubEmulator();
       window.EJS_ready?.();

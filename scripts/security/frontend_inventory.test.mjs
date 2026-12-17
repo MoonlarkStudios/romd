@@ -54,7 +54,7 @@ const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 function imageFixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'romd-player-image-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const pin = { schemaVersion: 2, version: '4.2.3', cores: ['mgba', 'dolphin'], dolphin: { version: '4.2.3-2' } };
+  const pin = { schemaVersion: 2, version: '4.2.3', cores: ['mgba', 'dolphin'], dolphin: { version: '4.2.3-3' } };
   const dist = join(root, 'dist');
   mkdirSync(dist);
   const bundle = join(dist, 'dolphin', pin.dolphin.version);
@@ -109,7 +109,7 @@ test('a verified package joins the default core list, retains parent and subset 
   const imagePin = build();
   assert.deepEqual(imagePin.dolphin, { version: pin.dolphin.version, manifestSha256 });
   const runtime = inventory(playerTree, 'player', imagePin).components.find((c) => c.name === 'dolphin-web');
-  assert.equal(runtime.purl, 'pkg:generic/MoonlarkStudios/dolphin-web@4.2.3-2');
+  assert.equal(runtime.purl, 'pkg:generic/MoonlarkStudios/dolphin-web@4.2.3-3');
   assert.equal(runtime.properties.find((p) => p.name === 'romd:manifest-sha256').value, manifestSha256);
   const config = start();
   assert.deepEqual(config.cores, ['mgba', 'dolphin']);
