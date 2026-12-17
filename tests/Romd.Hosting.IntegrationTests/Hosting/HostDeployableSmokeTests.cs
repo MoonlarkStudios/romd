@@ -576,6 +576,7 @@ public sealed class HostDeployableSmokeTests
 
         var response = await client.GetAsync("/health");
         var spaRootResponse = await client.GetAsync("/");
+        var indexResponse = await client.GetAsync("/index.html");
         var spaLoginResponse = await client.GetAsync("/login");
         var spaLibraryResponse = await client.GetAsync("/library");
         var spaSessionsResponse = await client.GetAsync("/sessions");
@@ -591,6 +592,17 @@ public sealed class HostDeployableSmokeTests
         spaSessionsResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
         spaSessionsResponse.Content.Headers.ContentType?.MediaType.ShouldBe("text/html");
         spaDeepLinkResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var documents = new[]
+        {
+            indexResponse, spaRootResponse, spaLoginResponse, spaLibraryResponse, spaSessionsResponse, spaDeepLinkResponse
+        };
+        foreach (var document in documents)
+        {
+            document.Headers.GetValues("Cross-Origin-Opener-Policy").Single().ShouldBe("same-origin");
+            document.Headers.GetValues("Cross-Origin-Embedder-Policy").Single().ShouldBe("credentialless");
+        }
+        response.Headers.Contains("Cross-Origin-Opener-Policy").ShouldBeFalse();
+        apiFallbackResponse.Headers.Contains("Cross-Origin-Embedder-Policy").ShouldBeFalse();
         apiFallbackResponse.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         apiFallbackResponse.Content.Headers.ContentType?.MediaType.ShouldNotBe("text/html");
         foreach (string route in ExpectedConsumerRoutes)
