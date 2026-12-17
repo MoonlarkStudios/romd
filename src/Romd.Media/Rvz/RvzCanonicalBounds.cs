@@ -6,7 +6,6 @@ namespace Romd.Media.Rvz;
 public static class RvzCanonicalBounds
 {
     private const long MaximumLogicalBytes = 16L << 30;
-    private const int HeaderBytes = 0x124, RawTableBytes = 24, GroupEntryBytes = 12;
 
     public static RvzCanonicalOutputBound GetGameCubeOutputBound(long logicalBytes, long maxLogicalBytes,
         CancellationToken ct = default)
@@ -23,12 +22,12 @@ public static class RvzCanonicalBounds
                 "Disc exceeds the logical encoding limit.");
 
         int groups = checked((int)((logicalBytes - 1) / RvzCanonicalRecipe.ChunkSize + 1));
-        int tableBytes = checked(groups * GroupEntryBytes);
+        int tableBytes = checked(groups * RvzWriter.GroupEntryBytes);
         // Packing and group compression are retained only when smaller than their source.
         // Each stored group may need three alignment bytes. Both descriptor tables are
         // always compressed, so their codec expansion bounds belong in the reservation.
-        long maximumOutputBytes = checked(HeaderBytes + logicalBytes + 3L * groups +
-            ZstandardFrameEncoder.GetMaxCompressedLength(RawTableBytes) + ZstandardFrameEncoder.GetMaxCompressedLength(tableBytes));
+        long maximumOutputBytes = checked(RvzWriter.HeaderBytes + logicalBytes + 3L * groups +
+            ZstandardFrameEncoder.GetMaxCompressedLength(RvzWriter.RawEntryBytes) + ZstandardFrameEncoder.GetMaxCompressedLength(tableBytes));
         ct.ThrowIfCancellationRequested();
         return new RvzCanonicalOutputBound.Success(maximumOutputBytes);
     }
@@ -55,9 +54,9 @@ public static class RvzCanonicalBounds
         // at most three fallback-prefix padding bytes. Up to 64 partitions split
         // encrypted chunks; up to 65 raw areas split raw chunks. Alignment, the
         // 64*48 partition table and both compressed tables remain separate costs.
-        long maximumOutputBytes = checked(HeaderBytes + logicalBytes + 120 * sectors + 5 * partitionGroups +
-            3 * groups + 3072 + ZstandardFrameEncoder.GetMaxCompressedLength(1560) +
-            ZstandardFrameEncoder.GetMaxCompressedLength(checked((int)(GroupEntryBytes * groups))));
+        long maximumOutputBytes = checked(RvzWriter.HeaderBytes + logicalBytes + 120 * sectors + 5 * partitionGroups +
+            3 * groups + 64 * RvzWriter.PartitionEntryBytes + ZstandardFrameEncoder.GetMaxCompressedLength(65 * RvzWriter.RawEntryBytes) +
+            ZstandardFrameEncoder.GetMaxCompressedLength(checked((int)(RvzWriter.GroupEntryBytes * groups))));
         ct.ThrowIfCancellationRequested();
         return new RvzCanonicalOutputBound.Success(maximumOutputBytes);
     }

@@ -8,8 +8,13 @@ namespace Romd.Media.Nintendo;
 /// <summary>One bounded region of plaintext and byte-exact hash exceptions. Keys are never diagnostic data.</summary>
 internal sealed class WiiPartitionExtractor : IDisposable
 {
-    public const int RegionBytes = 64 * WiiRegion.SectorSize, MaximumExceptions = 52 * 64;
-    public const int MaximumListBytes = 2 + MaximumExceptions * 22;
+    private const int ExceptionsPerSector = 52, ExceptionBytes = sizeof(ushort) + WiiRegion.HashSize;
+    public const int RegionBytes = WiiRegion.Sectors * WiiRegion.SectorSize;
+    public const int MaximumExceptions = ExceptionsPerSector * WiiRegion.Sectors;
+    public const int MaximumListBytes = sizeof(ushort) + MaximumExceptions * ExceptionBytes;
+
+    public static int ExceptionListBound(int sectors) => checked(sizeof(ushort) + sectors * ExceptionsPerSector * ExceptionBytes);
+
     private readonly Aes _aes;
     private readonly byte[] _key, _encrypted, _plain, _hashes;
     private int _sectors, _disposed;
@@ -53,7 +58,7 @@ internal sealed class WiiPartitionExtractor : IDisposable
         if (sectors is < 1 or > 64)
             throw new ArgumentOutOfRangeException(nameof(sectors));
         _sectors = 0;
-        if (!await WiiSourceRead.FillAsync(source, offset, _encrypted.AsMemory(0, sectors * WiiRegion.SectorSize), ct))
+        if (!await NintendoSourceRead.FillAsync(source, offset, _encrypted.AsMemory(0, sectors * WiiRegion.SectorSize), ct))
             return false;
         Span<byte> iv = stackalloc byte[16];
         iv.Clear();
@@ -83,7 +88,7 @@ internal sealed class WiiPartitionExtractor : IDisposable
     public int WriteExceptions(int firstSector, int sectors, Span<byte> target)
     {
         ValidateRange(firstSector, sectors);
-        if (target.Length < MaximumListBytes)
+        if (target.Length < ExceptionListBound(sectors))
             throw new ArgumentException("Invalid Wii exception destination.", nameof(target));
         int count = 0;
         for (int i = 0; i < sectors; i++)
@@ -103,7 +108,7 @@ internal sealed class WiiPartitionExtractor : IDisposable
             AddException(original, expected, 0x3EC, i, target, ref count);
         }
         BinaryPrimitives.WriteUInt16BigEndian(target, (ushort)count);
-        return 2 + count * 22;
+        return sizeof(ushort) + count * ExceptionBytes;
     }
 
     private static void AddException(ReadOnlySpan<byte> original, ReadOnlySpan<byte> expected, int at, int sector,
@@ -111,7 +116,7 @@ internal sealed class WiiPartitionExtractor : IDisposable
     {
         if (original.Slice(at, 20).SequenceEqual(expected.Slice(at, 20)))
             return;
-        int entry = 2 + count++ * 22;
+        int entry = sizeof(ushort) + count++ * ExceptionBytes;
         BinaryPrimitives.WriteUInt16BigEndian(target[entry..], checked((ushort)((sector << 10) + at)));
         original.Slice(at, 20).CopyTo(target[(entry + 2)..]);
     }
