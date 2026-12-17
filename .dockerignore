@@ -35,6 +35,7 @@ web/**/dist/
 web/packages/romd-player-app/public/shipweb/
 web/packages/romd-player-app/public/.shipweb-*/
 web/.pnpm-store/
+web/tools/emulatorjs/dolphin/.install-*/
 src/Romd.Admin.Host/openapi/
 src/Romd.Admin.Host/wwwroot/
 src/Romd.Consumer.Host/openapi/

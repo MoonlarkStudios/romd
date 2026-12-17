@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { extname } from 'node:path';
 import type { Connect, Plugin } from 'vite';
-import { DOLPHIN_PACKAGE_VERSION } from './src/dolphin';
+import { loadDolphinPackage } from '../../tools/emulatorjs/dolphin.mjs';
+import pin from '../../tools/emulatorjs/pin.json';
 
 const contentTypes: Record<string, string> = {
   '.js': 'text/javascript',
@@ -10,58 +10,16 @@ const contentTypes: Record<string, string> = {
   '.json': 'application/json',
   '.data': 'application/octet-stream',
   '.wasm': 'application/wasm',
+  '.txt': 'text/plain',
 };
 
-const required = [
-  'disc.js',
-  'data/loader.js',
-  'data/src/emulator.js',
-  'data/src/GameManager.js',
-  'data/compression/extract7z.js',
-  'data/cores/dolphin-thread-wasm.data',
-  'data/cores/reports/dolphin.json',
-  'data/cores/dolphin-webgpu/host.js',
-  'data/cores/dolphin-webgpu/relaxed-madd-probe.js',
-];
+type DolphinPackage = ReturnType<typeof loadDolphinPackage>;
 
-// Snapshot a trusted local build once. No request can select a filesystem
-// path or silently pick up a different build between startup and restore.
-export function dolphinPackageMiddleware(directory: string): Connect.NextHandleFunction {
-  const root = realpathSync(directory);
-  function read(file: string) {
-    const path = join(root, file);
-    if (realpathSync(path) !== path || !lstatSync(path).isFile()) {
-      throw new Error('Expected a regular Dolphin asset inside the package.');
-    }
-    return readFileSync(path);
-  }
-  const { version, files } = JSON.parse(read('manifest.json').toString('utf8'));
-  if (
-    version !== DOLPHIN_PACKAGE_VERSION ||
-    !files ||
-    required.some((name) => !Object.hasOwn(files, name))
-  ) {
-    throw new Error('Incomplete or incompatible Dolphin package.');
-  }
-  const prefix = `/dolphin/${version}/`;
-  const assets = new Map<string, Buffer>();
-  for (const [file, sha256] of Object.entries(files)) {
-    if (
-      !/^(?:disc\.js|data\/(?:[\w.-]+\/)*[\w.-]+\.(?:js|css|json|data|wasm))$/.test(file) ||
-      file.split('/').some((part) => part === '.' || part === '..')
-    ) {
-      throw new Error('Invalid Dolphin package path.');
-    }
-    const bytes = read(file);
-    if (sha256 !== createHash('sha256').update(bytes).digest('hex')) {
-      throw new Error(`Mismatched Dolphin asset ${file}.`);
-    }
-    assets.set(prefix + file, bytes);
-  }
+export function dolphinPackageMiddleware({ assets }: DolphinPackage): Connect.NextHandleFunction {
   return (req, res, next) => {
     const path = req.url?.split('?', 1)[0];
     if (!path?.startsWith('/dolphin/')) return next();
-    const bytes = assets.get(path);
+    const bytes = assets.get(path.slice(1));
     if (!bytes || (req.method !== 'GET' && req.method !== 'HEAD')) {
       res.statusCode = 404;
       res.end();
@@ -76,15 +34,29 @@ export function dolphinPackageMiddleware(directory: string): Connect.NextHandleF
   };
 }
 
-export function dolphinPackagePlugin(): Plugin {
+export function dolphinPackagePlugin(directory: string, override?: string): Plugin | undefined {
+  // An explicitly supplied build must exist. Public checkouts without a
+  // staged package can still run all of the upstream CDN cores.
+  if (!override && !existsSync(directory)) return;
+  const snapshot = loadDolphinPackage(override || directory, pin);
   return {
-    name: 'romd-local-dolphin-package',
-    apply: 'serve',
+    name: 'romd-dolphin-package',
     configureServer(server) {
-      const directory = process.env.ROMD_DOLPHIN_PACKAGE;
-      if (!directory)
-        throw new Error('Set ROMD_DOLPHIN_PACKAGE to the trusted local package directory.');
-      server.middlewares.use(dolphinPackageMiddleware(directory));
+      server.middlewares.use(dolphinPackageMiddleware(snapshot));
+    },
+    generateBundle() {
+      for (const [fileName, source] of snapshot.assets) {
+        this.emitFile({
+          type: 'asset',
+          fileName,
+          source,
+        });
+      }
+      this.emitFile({
+        type: 'asset',
+        fileName: `dolphin/${pin.dolphin.version}/manifest.json`,
+        source: snapshot.manifest,
+      });
     },
   };
 }

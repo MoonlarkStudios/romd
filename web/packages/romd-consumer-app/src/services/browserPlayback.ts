@@ -110,7 +110,6 @@ export const browserPlaybackMaxBytes = PLAYER_PROTOCOL_LIMITS.romBytes;
 interface BrowserCores {
   cores: readonly string[];
   discMedia?: boolean;
-  dolphin?: boolean;
 }
 
 export type BrowserPlaybackPreflight =
@@ -181,13 +180,12 @@ export function getBrowserPlaybackPreflight(
       status: 'needs-player',
     };
   }
-  if (mapping?.core === DOLPHIN_CORE && capability?.dolphin !== true) {
-    return downloadOnly(
-      'GameCube requires a compatible browser and a player with Dolphin enabled.',
-    );
-  }
   if (!mapping || (capability && !capability.cores.includes(mapping.core))) {
-    return downloadOnly('This platform is not mapped to a browser emulator core yet.');
+    return downloadOnly(
+      mapping?.core === DOLPHIN_CORE
+        ? 'GameCube requires the Dolphin core and an isolated browser with WebGPU and WebAssembly JSPI.'
+        : 'This platform is not mapped to a browser emulator core yet.',
+    );
   }
 
   if (isDisc && capability && !capability.discMedia) {
@@ -440,7 +438,7 @@ function findPlatformMapping(
   capability?: BrowserCores,
 ): CoreMapping | undefined {
   const mapping = platformForSystem(systemKey);
-  if (!mapping || (mapping.core === DOLPHIN_CORE && capability?.dolphin !== true)) return;
+  if (!mapping || (mapping.core === DOLPHIN_CORE && !capability)) return;
   if (
     capability &&
     (!capability.cores.includes(mapping.core) || ('disc' in mapping && !capability.discMedia))

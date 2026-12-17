@@ -77,12 +77,6 @@ describe('fetchPlayerCapability', () => {
       false,
     ],
     [
-      'true',
-      true,
-      true,
-      false,
-    ],
-    [
       true,
       false,
       true,
@@ -94,7 +88,7 @@ describe('fetchPlayerCapability', () => {
       false,
       false,
     ],
-  ] as const)('exposes Dolphin only with explicit opt-in, isolation and disc support (%s, %s, %s)', async (dolphin, isolated, discMedia, available) => {
+  ] as const)('exposes Dolphin only with the advertised core, isolation and disc support (%s, %s, %s)', async (dolphin, isolated, discMedia, available) => {
     vi.stubGlobal('crossOriginIsolated', isolated);
     vi.stubGlobal('navigator', {
       gpu: {},
@@ -127,18 +121,20 @@ describe('fetchPlayerCapability', () => {
           allowedParents: [
             window.location.origin,
           ],
-          cores: [
-            'snes9x',
-            'dolphin',
-          ],
+          cores: dolphin
+            ? [
+                'snes9x',
+                'dolphin',
+              ]
+            : [
+                'snes9x',
+              ],
           discMedia,
-          dolphin,
         }),
       );
     const result = await fetchPlayerCapability();
     expect(result.status).toBe('available');
     if (result.status === 'available') {
-      expect(result.capability.dolphin === true).toBe(available);
       expect(result.capability.cores).toEqual(
         available
           ? [

@@ -67,6 +67,7 @@ describe('TitleDetail', () => {
             'gambatte',
             'mgba',
             'mupen64plus_next',
+            'dolphin',
           ],
         },
       },
@@ -433,6 +434,33 @@ describe('TitleDetail', () => {
       }),
     ).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getAllByText(/USA/).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('offers ordinary Play Now for a full GameCube disc without requesting a grant', () => {
+    const title = createTitle();
+    title.system = {
+      key: 'gc',
+      name: 'GameCube',
+      compactLabel: 'GC',
+    };
+    title.releases[0].sizeBytes = '1459978240';
+    title.releases[0].originalRom = {
+      fileExtension: '.iso',
+      sha1: 'a'.repeat(40),
+      sizeBytes: title.releases[0].sizeBytes,
+    };
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+      isLoading: false,
+      isError: false,
+    } as ReturnType<typeof useTitleDetail>);
+    render(<TitleDetail />);
+    expect(
+      screen.getByRole('link', {
+        name: /play now/i,
+      }),
+    ).toHaveAttribute('href', '/titles/title-1/releases/release-1/play');
+    expect(issueManifest).not.toHaveBeenCalled();
   });
 
   it('offers ShipWeb only for a compatible selected release without issuing a manifest', async () => {

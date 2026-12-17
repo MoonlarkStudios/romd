@@ -5,7 +5,7 @@ import {
 } from './devPlayerConfig';
 
 describe('player Vite development config', () => {
-  it('serves a parser-valid CDN-only config from pin-aligned defaults', () => {
+  it('serves a parser-valid default config with the pinned core list', () => {
     const config = createDevelopmentPlayerConfig({});
 
     expect(parsePlayerRuntimeConfig(config)).toEqual(config);
@@ -26,37 +26,21 @@ describe('player Vite development config', () => {
     ]);
   });
 
-  it('requires explicit opt-in and disc delivery for the separate Dolphin package', () => {
-    expect(createDevelopmentPlayerConfig({}).cores).not.toContain('dolphin');
-    expect(() =>
-      createDevelopmentPlayerConfig({
-        VITE_ROMD_PLAYER_CORES: 'dolphin',
-      }),
-    ).toThrow();
+  it('includes Dolphin by default and requires disc delivery for a Dolphin-only player', () => {
+    expect(createDevelopmentPlayerConfig({}).cores).toContain('dolphin');
     const config = createDevelopmentPlayerConfig({
-      VITE_ROMD_PLAYER_DOLPHIN: 'true',
+      VITE_ROMD_PLAYER_CORES: 'dolphin',
     });
-    expect(config.cores).toContain('dolphin');
-    expect(config.dolphin).toBe(true);
+    expect(config.cores).toEqual([
+      'dolphin',
+    ]);
     expect(parsePlayerRuntimeConfig(config)).toEqual(config);
-    expect(() =>
-      parsePlayerRuntimeConfig({
-        ...config,
-        dolphin: false,
-      }),
-    ).toThrow();
     expect(() =>
       parsePlayerRuntimeConfig({
         ...config,
         discMedia: false,
       }),
-    ).toThrow();
-    expect(
-      createDevelopmentPlayerConfig({
-        VITE_ROMD_PLAYER_DOLPHIN: 'true',
-        VITE_ROMD_PLAYER_CORES: 'mgba',
-      }).dolphin,
-    ).toBeUndefined();
+    ).toThrow('disc delivery');
   });
 
   it('allows an explicit mirror, pinned core subset, and parent origins', () => {

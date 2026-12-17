@@ -12,7 +12,6 @@ interface PlayerDevelopmentConfig {
   cores: string[];
   allowedParents: string[];
   discMedia?: boolean;
-  dolphin?: boolean;
   shipWeb?: boolean;
 }
 
@@ -31,7 +30,6 @@ export function createDevelopmentPlayerConfig(env: PlayerDevelopmentEnv): Player
     env.VITE_ROMD_PLAYER_EMULATORJS_DATA_PATH?.trim() || officialDataPath,
   );
   const pinnedCores = new Set(pin.cores);
-  if (env.VITE_ROMD_PLAYER_DOLPHIN === 'true') pinnedCores.add('dolphin');
   const configuredCores = splitList(env.VITE_ROMD_PLAYER_CORES, Array.from(pinnedCores));
   if (configuredCores.some((core) => !pinnedCores.has(core))) {
     throw new Error('VITE_ROMD_PLAYER_CORES contains a core outside the EmulatorJS pin.');
@@ -51,9 +49,6 @@ export function createDevelopmentPlayerConfig(env: PlayerDevelopmentEnv): Player
     },
     cores: configuredCores,
     discMedia: true,
-    ...(configuredCores.includes('dolphin') && {
-      dolphin: true,
-    }),
     allowedParents,
   };
 }

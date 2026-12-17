@@ -7,14 +7,12 @@ import { consumerProxy } from './consumer-proxy.mjs';
 
 const consumerApiOrigin = process.env.VITE_ROMD_CONSUMER_API_ORIGIN ?? 'http://localhost:5000';
 
-// Only the opt-in demo needs cross-origin isolation for the threaded core.
-const isolationHeaders =
-  process.env.VITE_ROMD_PLAYER_DOLPHIN === 'true'
-    ? {
-        'Cross-Origin-Opener-Policy': 'same-origin',
-        'Cross-Origin-Embedder-Policy': 'credentialless',
-      }
-    : undefined;
+// The consumer page must be isolated before it can delegate shared memory
+// to the GameCube frame. This also applies when navigating within the SPA.
+const isolationHeaders = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'credentialless',
+};
 
 export default defineConfig(({ mode }) => ({
   plugins: [

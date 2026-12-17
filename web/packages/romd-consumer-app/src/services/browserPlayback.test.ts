@@ -133,7 +133,7 @@ function unsupportedFormats(key: string, ...extensions: string[]) {
 }
 
 describe('getBrowserPlaybackSupport', () => {
-  it('maps only the deployed stock pin and the separately packaged Dolphin core', () => {
+  it('maps every core advertised by the player pin', () => {
     expect(
       [
         ...new Set(browserPlaybackPlatforms.map((platform) => platform.core)),
@@ -141,7 +141,6 @@ describe('getBrowserPlaybackSupport', () => {
     ).toEqual(
       [
         ...emulatorJsPin.cores,
-        'dolphin',
       ].sort(),
     );
   });
@@ -764,10 +763,7 @@ describe('single-disc launch plans', () => {
       ).status,
     ).toBe('download-only');
   });
-  const dolphin = {
-    ...playerWithCores('dolphin'),
-    dolphin: true,
-  };
+  const dolphin = playerWithCores('dolphin');
   const gameCube = discTitle('gc');
   const gameCubeRelease = {
     ...release,
@@ -930,11 +926,10 @@ describe('single-disc launch plans', () => {
       },
     });
   });
-  it('requires an opt-in player, Dolphin and disc support before offering GameCube', () => {
+  it('requires the negotiated Dolphin core and disc support before offering GameCube', () => {
     const image = discManifest('gc', 'Disc.rvz');
     expect(getBrowserPlaybackPreflight(gameCube, discRelease).status).toBe('needs-player');
     for (const capability of [
-      playerWithCores('dolphin'),
       {
         ...dolphin,
         cores: [

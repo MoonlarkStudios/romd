@@ -43,6 +43,7 @@ out/
 /packages/
 
 ## Build results
+/web/tools/emulatorjs/dolphin/
 /web/packages/romd-player-app/public/shipweb/
 /web/packages/romd-player-app/public/.shipweb-*/
 artifacts/

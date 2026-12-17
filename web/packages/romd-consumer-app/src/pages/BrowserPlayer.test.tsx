@@ -210,7 +210,9 @@ describe('BrowserPlayer', () => {
     title.system.key = 'gc';
     const issue = preparePlayable(title, createManifest(), 'dolphin');
     renderPlayer();
-    expect(await screen.findByText(/requires a compatible browser/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/isolated browser with WebGPU and WebAssembly JSPI/),
+    ).toBeInTheDocument();
     expect(issue).not.toHaveBeenCalled();
     expect(bridgeHarness.create).not.toHaveBeenCalled();
   });
@@ -3395,7 +3397,6 @@ function preparePlayable(
           dataPath: 'https://cdn.emulatorjs.org/4.2.3/data/',
         },
         discMedia: discMedia || undefined,
-        dolphin: core === 'dolphin' || undefined,
         cores: [
           core,
         ],

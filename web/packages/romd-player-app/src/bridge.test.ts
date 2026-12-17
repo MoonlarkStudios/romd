@@ -226,7 +226,6 @@ describe('PlayerBridge', () => {
   describe('GameCube', () => {
     const withDolphin = {
       ...config,
-      dolphin: true,
       discMedia: true,
       cores: [
         ...config.cores,
@@ -302,7 +301,7 @@ describe('PlayerBridge', () => {
         webgl2Enabled: 'enabled',
       });
       expect(document.head.querySelector('script')?.getAttribute('src')).toBe(
-        new URL('/dolphin/4.2.3-1/data/loader.js', window.location.href).href,
+        new URL('/dolphin/4.2.3-2/data/loader.js', window.location.href).href,
       );
       window.EJS_emulator = new StubEmulator();
       window.EJS_ready?.();
@@ -311,6 +310,42 @@ describe('PlayerBridge', () => {
         event: 'game-started',
       });
       expect(revokeObjectURL).toHaveBeenCalledOnce();
+      bridge.dispose();
+    });
+
+    it('previews compatible slots across package upgrades without launching the core', async () => {
+      vi.useRealTimers();
+      vi.stubGlobal('indexedDB', new IDBFactory());
+      const storage = await openStateStorage(window.indexedDB, saveId);
+      const details = {
+        core: 'dolphin',
+        emulatorJs: '4.2.3-1',
+        savedAt: 123,
+        thumbnail: null,
+      };
+      await storage.write('resume', new Uint8Array(1), details);
+      await storage.write('quick', new Uint8Array(1), {
+        ...details,
+        emulatorJs: '4.2.3',
+        savedAt: 456,
+      });
+      storage.close();
+      const { bridge, port, prepare } = dolphinBridge();
+      port.receive({
+        type: 'resume-preview',
+        core: 'dolphin',
+        saveId,
+      });
+      await vi.waitFor(() =>
+        expect(lastMessage(port)).toEqual({
+          type: 'resume-preview',
+          point: {
+            slot: 'resume',
+            savedAt: 123,
+          },
+        }),
+      );
+      expect(prepare).not.toHaveBeenCalled();
       bridge.dispose();
     });
 
@@ -549,7 +584,11 @@ describe('PlayerBridge', () => {
 
     it('silences a GameCube resume before reading storage and fails closed on a missing slot', async () => {
       const { bridge, port, emulator, storage } = await dolphinSaves(true);
-      expect(storage.read).toHaveBeenCalledOnce();
+      expect(storage.read).toHaveBeenCalledExactlyOnceWith('resume', {
+        core: 'dolphin',
+        emulatorJs: '4.2.3-1',
+        savedAt: 123,
+      });
       expect(emulator.gameManager.loadState).not.toHaveBeenCalled();
       expect(lastMessage(port)).toMatchObject({
         event: 'error',
@@ -664,7 +703,7 @@ describe('PlayerBridge', () => {
       expect(storage.write.mock.calls[0][1]).toBe(state);
       expect(storage.write.mock.calls[0][2]).toMatchObject({
         core: 'dolphin',
-        emulatorJs: dolphin.DOLPHIN_PACKAGE_VERSION,
+        emulatorJs: '4.2.3-1',
       });
       expect(emulator.gameManager.loadState.mock.calls[0][0]).toBe(state);
       expect(emulator.gameManager.getSaveFile).not.toHaveBeenCalled();

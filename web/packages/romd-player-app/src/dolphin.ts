@@ -1,6 +1,9 @@
-// The local package combines a patched EmulatorJS frontend with its matching
-// RetroArch core and WebGPU presenter. Keep this revision in saved-state metadata.
-export const DOLPHIN_PACKAGE_VERSION = '4.2.3-1';
+import emulatorJsPin from '../../../tools/emulatorjs/pin.json';
+
+export const DOLPHIN_PACKAGE_VERSION = emulatorJsPin.dolphin.version;
+// Existing IndexedDB slots record the first package with this Libretro
+// state layout. Only a serialization change requires a new compatibility ID.
+export const DOLPHIN_STATE_VERSION = '4.2.3-1';
 const packagePath = `/dolphin/${DOLPHIN_PACKAGE_VERSION}/`;
 const dataPath = `${packagePath}data/`;
 const gpuPath = `${dataPath}cores/dolphin-webgpu/`;
@@ -105,7 +108,7 @@ export async function prepareDolphinPackage(
     import(/* @vite-ignore */ `${gpuPath}host.js`),
     import(/* @vite-ignore */ `${gpuPath}relaxed-madd-probe.js`),
   ]).catch(() => {
-    throw new Error('The local Dolphin package could not be loaded.');
+    throw new Error('The GameCube player package could not be loaded.');
   });
   await disc.readDiscHeader(file);
   return {

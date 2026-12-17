@@ -75,6 +75,7 @@
       "**/*.mjs",
       "**/*.jsx",
       "**/*.json",
+      "!tools/emulatorjs/dolphin",
       "!packages/romd-player-app/public/shipweb",
       "!packages/romd-player-app/public/.shipweb-*",
       "!**/generated"

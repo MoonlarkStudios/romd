@@ -30,7 +30,7 @@ import type { PlayerRuntimeConfig } from './config';
 import { createSessionControls } from './controls';
 import {
   configureDolphin,
-  DOLPHIN_PACKAGE_VERSION,
+  DOLPHIN_STATE_VERSION,
   type DolphinSession,
   dolphinControlLabels,
   prepareDolphinPackage,
@@ -188,8 +188,7 @@ export class PlayerBridge {
           ]
         : []
       : config.cores.filter(
-          (core) =>
-            core !== DOLPHIN_CORE || (config.dolphin && config.discMedia && supportsDolphin()),
+          (core) => core !== DOLPHIN_CORE || (config.discMedia && supportsDolphin()),
         );
     this.shutdownAdapter = new EmulatorJsShutdownAdapter({
       emulatorJsVersion: config.emulatorJs.version,
@@ -500,7 +499,7 @@ export class PlayerBridge {
   };
 
   private stateVersion(core: string): string {
-    return core === DOLPHIN_CORE ? DOLPHIN_PACKAGE_VERSION : this.config.emulatorJs.version;
+    return core === DOLPHIN_CORE ? DOLPHIN_STATE_VERSION : this.config.emulatorJs.version;
   }
 
   private async sendResumePreview(saveId: string, core: string): Promise<void> {
