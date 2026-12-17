@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { build } from 'vite';
 import { loadDolphinPackage, requiredDolphinAssets } from '../../../tools/emulatorjs/dolphin.mjs';
 import approved from '../../../tools/emulatorjs/pin.json';
 import { stageDolphinPackage } from '../../../tools/emulatorjs/stage.mjs';
@@ -156,4 +157,38 @@ it('stages only the verified runtime and keeps already-installed versions immuta
       .assets.get(`dolphin/${DOLPHIN_PACKAGE_VERSION}/disc.js`)
       ?.toString(),
   ).toBe('disc.js');
+});
+
+it('builds only the verified snapshot and drops it again on a package-free rebuild', async () => {
+  const { directory, pin, files } = fixture();
+  const installed = stageDolphinPackage(directory, join(directory, 'install'), pin);
+  writeFileSync(join(directory, 'index.html'), '<title>Player</title>');
+  writeFileSync(join(installed, 'unlisted.js'), 'unlisted');
+  const plugin = dolphinPackagePlugin(installed, pin);
+  writeFileSync(join(installed, 'disc.js'), 'changed after verification');
+
+  const config = {
+    root: directory,
+    configFile: false,
+    publicDir: false,
+    logLevel: 'warn',
+  } as const;
+  await build({
+    ...config,
+    plugins: [
+      plugin,
+    ],
+  });
+  const output = join(directory, 'dist', 'dolphin');
+  const version = join(output, pin.dolphin.version);
+  expect(loadDolphinPackage(version, pin).assets.size).toBe(Object.keys(files).length);
+  expect(existsSync(join(version, 'unlisted.js'))).toBe(false);
+
+  await build({
+    ...config,
+    plugins: [
+      dolphinPackagePlugin(join(directory, 'absent'), pin),
+    ],
+  });
+  expect(existsSync(output)).toBe(false);
 });
