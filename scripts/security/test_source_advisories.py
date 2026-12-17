@@ -137,6 +137,22 @@ class SourceAdvisoryTests(unittest.TestCase):
         data['metadata']['vulnerabilities']['moderate'] = 0
         self.assertEqual([], source.parse_pnpm(data))
 
+    def test_pnpm_severity_totals_count_each_finding_before_deduplication(self):
+        data = self.pnpm('moderate')
+        data['advisories']['42']['findings'] = [
+            {'version': '1.0.0', 'paths': ['a>@example/package']},
+            {'version': '1.1.0', 'paths': ['b>@example/package']},
+            {'version': '1.1.0', 'paths': ['c>@example/package']},
+        ]
+        totals = data['metadata']['vulnerabilities']
+        totals['moderate'] = 3
+        findings = source.parse_pnpm(data)
+        self.assertEqual(['1.0.0', '1.1.0', '1.1.0'], [f['version'] for f in findings])
+        for count in (1, 2, 4):
+            totals['moderate'] = count
+            with self.subTest(count=count), self.assertRaisesRegex(source.ScanError, 'severity totals'):
+                source.parse_pnpm(data)
+
     def test_pnpm_errors_schema_changes_and_missing_details_fail(self):
         for data in ({}, {'error': {'code': 'FETCH_FAILED'}}, {'auditReportVersion': 2},
                      self.pnpm() | {'advisories': {}},
