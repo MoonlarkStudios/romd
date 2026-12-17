@@ -1,8 +1,7 @@
 import { existsSync } from 'node:fs';
 import { extname } from 'node:path';
 import type { Connect, Plugin } from 'vite';
-import { loadDolphinPackage } from '../../tools/emulatorjs/dolphin.mjs';
-import pin from '../../tools/emulatorjs/pin.json';
+import { type DolphinPin, loadDolphinPackage } from '../../tools/emulatorjs/dolphin.mjs';
 
 const contentTypes: Record<string, string> = {
   '.js': 'text/javascript',
@@ -34,7 +33,11 @@ export function dolphinPackageMiddleware({ assets }: DolphinPackage): Connect.Ne
   };
 }
 
-export function dolphinPackagePlugin(directory: string, override?: string): Plugin | undefined {
+export function dolphinPackagePlugin(
+  directory: string,
+  pin: DolphinPin,
+  override?: string,
+): Plugin | undefined {
   // An explicitly supplied build must exist. Public checkouts without a
   // staged package can still run all of the upstream CDN cores.
   if (!override && !existsSync(directory)) return;

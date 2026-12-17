@@ -2,17 +2,16 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadDolphinPackage } from './dolphin.mjs';
-import pin from './pin.json' with { type: 'json' };
+import releasePin from './pin.json' with { type: 'json' };
 
 // The build context must contain only verified runtime assets. A local
 // compiler workspace can also contain private discs and checkpoint data.
-export function stageDolphinPackage(source, root) {
-  const { assets, manifest, manifestSha256 } = loadDolphinPackage(source, pin);
+export function stageDolphinPackage(source, root, pin) {
+  const { assets, manifest } = loadDolphinPackage(source, pin);
   const target = join(root, 'dolphin', pin.dolphin.version);
   if (existsSync(target)) {
-    if (loadDolphinPackage(target, pin).manifestSha256 !== manifestSha256) {
-      throw new Error('A different build is already installed for this Dolphin version.');
-    }
+    // Reuse only an installation whose manifest and files match the same pin.
+    loadDolphinPackage(target, pin);
     return target;
   }
   mkdirSync(dirname(target), {
@@ -46,6 +45,6 @@ export function stageDolphinPackage(source, root) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.length !== 3)
     throw new Error('Usage: pnpm dolphin:stage <trusted-package-directory>');
-  stageDolphinPackage(process.argv[2], fileURLToPath(new URL('.', import.meta.url)));
-  process.stdout.write(`Installed EmulatorJS Dolphin ${pin.dolphin.version}\n`);
+  stageDolphinPackage(process.argv[2], fileURLToPath(new URL('.', import.meta.url)), releasePin);
+  process.stdout.write(`Installed EmulatorJS Dolphin ${releasePin.dolphin.version}\n`);
 }

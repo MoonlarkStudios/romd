@@ -47,7 +47,7 @@ export function loadDolphinPackage(directory, pin) {
   }
   const manifest = read('manifest.json');
   const manifestSha256 = createHash('sha256').update(manifest).digest('hex');
-  if (expectedDigest !== undefined && manifestSha256 !== expectedDigest) {
+  if (manifestSha256 !== expectedDigest) {
     throw new Error('Mismatched Dolphin manifest.');
   }
   const { version, files } = JSON.parse(manifest.toString('utf8'));

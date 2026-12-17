@@ -5,31 +5,12 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { loadDolphinPackage, requiredDolphinAssets } from '../../../tools/emulatorjs/dolphin.mjs';
-import pin from '../../../tools/emulatorjs/pin.json';
+import approved from '../../../tools/emulatorjs/pin.json';
 import { stageDolphinPackage } from '../../../tools/emulatorjs/stage.mjs';
 import { dolphinPackageMiddleware, dolphinPackagePlugin } from '../dolphinPackage';
 import { DOLPHIN_PACKAGE_VERSION } from './dolphin';
 
-// This suite builds tiny synthetic releases. Keep their hashes independent
-// of the approved private build and exercise the real pin separately.
-vi.mock('../../../tools/emulatorjs/pin.json', async (importOriginal) => {
-  const { default: actual } = await importOriginal<{
-    default: typeof pin;
-  }>();
-  return {
-    default: {
-      ...actual,
-      dolphin: {
-        version: actual.dolphin.version,
-      },
-    },
-  };
-});
-
-it('pins the approved release and refuses a self-consistent replacement', async () => {
-  const { default: approved } = await vi.importActual<{
-    default: typeof pin;
-  }>('../../../tools/emulatorjs/pin.json');
+it('pins the approved release and refuses a self-consistent replacement', () => {
   expect(approved.dolphin.manifestSha256).toMatch(/^[a-f0-9]{64}$/);
   const { directory } = fixture();
   expect(() => loadDolphinPackage(directory, approved)).toThrow(/manifest/);
@@ -56,41 +37,43 @@ function fixture() {
     files[path] = createHash('sha256').update(path).digest('hex');
   }
   function publish(version = DOLPHIN_PACKAGE_VERSION) {
-    writeFileSync(
-      join(directory, 'manifest.json'),
-      JSON.stringify({
-        version,
-        files,
-      }),
-    );
+    const manifest = JSON.stringify({
+      version,
+      files,
+    });
+    writeFileSync(join(directory, 'manifest.json'), manifest);
+    return {
+      version: approved.version,
+      dolphin: {
+        version: DOLPHIN_PACKAGE_VERSION,
+        manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+      },
+    };
   }
-  publish();
   return {
     directory,
     files,
+    pin: publish(),
     publish,
   };
 }
 
 it('declines a mismatched, incomplete, modified or out-of-package asset at startup', () => {
   const { directory, files, publish } = fixture();
-  const load = () => loadDolphinPackage(directory, pin);
-  publish('4.2.3');
-  expect(load).toThrow(/incompatible/);
+  // Pin each synthetic manifest so validation reaches its contents.
+  const load = () => loadDolphinPackage(directory, publish());
+  expect(() => loadDolphinPackage(directory, publish('4.2.3'))).toThrow(/incompatible/);
   files['data/../outside.js'] = '0'.repeat(64);
-  publish();
   expect(load).toThrow(/path/);
   delete files['data/../outside.js'];
   files['disc.js'] = '0'.repeat(64);
-  publish();
   expect(load).toThrow(/Mismatched/);
   delete files['data/src/GameManager.js'];
-  publish();
   expect(load).toThrow(/Incomplete/);
 });
 
 it('serves only verified bytes on the versioned loopback route with worker isolation', async () => {
-  const { directory } = fixture();
+  const { directory, pin } = fixture();
   const handle = dolphinPackageMiddleware(loadDolphinPackage(directory, pin));
   writeFileSync(join(directory, 'disc.js'), 'later build');
   const server = createServer((req, res) =>
@@ -125,20 +108,12 @@ it('serves only verified bytes on the versioned loopback route with worker isola
 });
 
 it('requires matching compiler, notices and release integrity before advertising a package', () => {
-  const { directory, files, publish } = fixture();
-  const { manifestSha256 } = loadDolphinPackage(directory, pin);
-  const locked = {
-    ...pin,
-    dolphin: {
-      ...pin.dolphin,
-      manifestSha256,
-    },
-  };
-  expect(loadDolphinPackage(directory, locked).assets.size).toBe(Object.keys(files).length);
+  const { directory, files, pin, publish } = fixture();
+  expect(loadDolphinPackage(directory, pin).assets.size).toBe(Object.keys(files).length);
   writeFileSync(join(directory, 'private.sav'), 'excluded');
   expect(
     [
-      ...loadDolphinPackage(directory, locked).assets.keys(),
+      ...loadDolphinPackage(directory, pin).assets.keys(),
     ].some((path) => path.endsWith('private.sav')),
   ).toBe(false);
   for (const name of [
@@ -149,33 +124,33 @@ it('requires matching compiler, notices and release integrity before advertising
   ]) {
     const entry = files[name];
     delete files[name];
-    publish();
-    expect(() => loadDolphinPackage(directory, pin)).toThrow(/Incomplete/);
-    expect(() => loadDolphinPackage(directory, locked)).toThrow(/manifest/);
+    expect(() => loadDolphinPackage(directory, publish())).toThrow(/Incomplete/);
+    expect(() => loadDolphinPackage(directory, pin)).toThrow(/manifest/);
     files[name] = entry;
   }
 });
 
 it('distinguishes a missing distribution from an explicitly broken package', () => {
-  const { directory } = fixture();
+  const { directory, pin } = fixture();
   const missing = join(directory, 'absent');
-  expect(dolphinPackagePlugin(missing)).toBeUndefined();
-  expect(() => dolphinPackagePlugin(missing, missing)).toThrow();
-  expect(dolphinPackagePlugin(missing, directory)).toBeDefined();
+  expect(dolphinPackagePlugin(missing, pin)).toBeUndefined();
+  expect(() => dolphinPackagePlugin(missing, pin, missing)).toThrow();
+  expect(dolphinPackagePlugin(missing, pin, directory)).toBeDefined();
 });
 
 it('stages only the verified runtime and keeps already-installed versions immutable', () => {
-  const { directory, files, publish } = fixture();
+  const { directory, files, pin, publish } = fixture();
   const root = join(directory, 'install');
   writeFileSync(join(directory, 'private.sav'), 'unlisted');
-  const installed = stageDolphinPackage(directory, root);
+  const installed = stageDolphinPackage(directory, root, pin);
   expect(installed).toBe(join(root, 'dolphin', DOLPHIN_PACKAGE_VERSION));
   expect(existsSync(join(installed, 'private.sav'))).toBe(false);
-  expect(stageDolphinPackage(directory, root)).toBe(installed);
+  expect(stageDolphinPackage(directory, root, pin)).toBe(installed);
   writeFileSync(join(directory, 'disc.js'), 'changed');
   files['disc.js'] = createHash('sha256').update('changed').digest('hex');
-  publish();
-  expect(() => stageDolphinPackage(directory, root)).toThrow(/different build/);
+  const replacement = publish();
+  expect(() => stageDolphinPackage(directory, root, pin)).toThrow(/manifest/);
+  expect(() => stageDolphinPackage(directory, root, replacement)).toThrow(/manifest/);
   expect(
     loadDolphinPackage(installed, pin)
       .assets.get(`dolphin/${DOLPHIN_PACKAGE_VERSION}/disc.js`)

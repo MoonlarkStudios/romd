@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => {
   const developmentConfig = createDevelopmentPlayerConfig(env);
   const dolphin = dolphinPackagePlugin(
     fileURLToPath(new URL(`tools/emulatorjs/dolphin/${pin.dolphin.version}/`, envDirectory)),
+    pin,
     process.env.ROMD_DOLPHIN_PACKAGE,
   );
   if (!dolphin && developmentConfig.cores.includes('dolphin')) {

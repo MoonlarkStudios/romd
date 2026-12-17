@@ -68,7 +68,8 @@ function imageFixture(t) {
     }
     const manifest = JSON.stringify({ version: pin.dolphin.version, files }) + '\n';
     writeFileSync(join(bundle, 'manifest.json'), manifest);
-    return digest(manifest);
+    pin.dolphin.manifestSha256 = digest(manifest);
+    return pin.dolphin.manifestSha256;
   }
   function build() {
     writeFileSync(join(root, 'pin.json'), JSON.stringify(pin));
@@ -121,6 +122,13 @@ test('a verified package joins the default core list, retains parent and subset 
   assert.deepEqual(start('dolphin').cores, ['dolphin']);
   assert.throws(() => start('dolphin,unknown'), /not in the image pin/);
   assert.throws(() => start('dolphin', 'https://portal.example;'), /invalid characters in ROMD_PLAYER_ALLOWED_PARENTS/);
+});
+
+test('a complete Dolphin installation requires an independently pinned manifest digest', (t) => {
+  const { stage, build, pin } = imageFixture(t);
+  stage();
+  delete pin.dolphin.manifestSha256;
+  assert.throws(build, /Dolphin manifest/);
 });
 
 test('a modified, partial, unlisted or stale package fails the image build', (t) => {
