@@ -161,12 +161,13 @@ FROM frontend-deps AS player-build
 RUN pnpm --filter @romd/player-protocol build \
     && pnpm --filter romd-player-app build \
     && mkdir -p /out \
-    && pnpm --filter romd-player-app list --prod --depth Infinity --json > /tmp/player-deps.json \
-    && node /tmp/frontend_inventory.mjs --input /tmp/player-deps.json --application player --emulatorjs-pin /web/tools/emulatorjs/pin.json --output /out/player-frontend.cdx.json
-COPY deploy/player/write-defaults.mjs /tmp/write-player-defaults.mjs
-RUN node /tmp/write-player-defaults.mjs \
-    /web/tools/emulatorjs/pin.json \
-    /tmp/player-defaults.env
+    && pnpm --filter romd-player-app list --prod --depth Infinity --json > /tmp/player-deps.json
+COPY deploy/player/write-defaults.mjs /deploy/player/write-defaults.mjs
+RUN node /deploy/player/write-defaults.mjs \
+    /web/tools/emulatorjs/pin.json /tmp/player-defaults.env \
+    /web/packages/romd-player-app/dist /tmp/player-image-pin.json \
+    && node /tmp/frontend_inventory.mjs --input /tmp/player-deps.json --application player \
+        --emulatorjs-pin /tmp/player-image-pin.json --output /out/player-frontend.cdx.json
 
 FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d AS backend-build
 ARG TARGETARCH
