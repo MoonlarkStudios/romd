@@ -115,6 +115,85 @@ with its exact HTTPS origin and callback, or pair a native client using the
 device flow. See [third-party authentication](../../docs/self-hosting/third-party-consumer-authentication.md)
 and the [consumer API stability policy](../../docs/decisions/consumer-api-stability.md).
 
+## GameCube player package
+
+Use desktop Chromium with hardware WebGPU, WebGL 2, OffscreenCanvas,
+WebAssembly JSPI and shared memory. The consumer and player require
+HTTPS or loopback and separate origins. A proxy must preserve both
+documents' isolation headers.
+
+Obtain the trusted Dolphin Web 4.2.3-5 bundle from the build owner.
+Keep private assets and compiler workspaces outside the player tree.
+From `web/`, install the bundle before starting Vite or building the
+player image.
+
+```sh
+pnpm dolphin:stage /absolute/path/to/emulatorjs-build/4.2.3-5
+```
+
+The installer checks the manifest SHA-256 against `dolphin.manifestSha256`
+in `web/tools/emulatorjs/pin.json`, verifies each asset, and copies only
+listed files into the ignored `web/tools/emulatorjs/dolphin/` directory.
+A locally rebuilt package must match the approved digest. For a new
+release, verify the build and save compatibility, then update the package
+version and digest together. Keep the save format ID stable while the
+serialization format remains compatible. Repeating
+the install with identical bytes is safe. For a separate local build,
+`ROMD_DOLPHIN_PACKAGE` can point Vite directly at the package directory.
+Only stage trusted packages. A private source build requires access to
+Dolphin Web and is not part of the public checkout.
+
+Start the [managed stack](../../docs/development/getting-started.md#3-start-the-application)
+with `mise run dev` from the root. For a
+[connected session](#start-a-session), use the same player revision and
+installed core set as the server. If configuring a core subset, include
+`dolphin` for GameCube. Restart Vite after changing packages. The player
+advertises Dolphin automatically when installed.
+
+### Verify GameCube launch and resume
+
+1. Sign in with a test profile and open a complete single-disc GameCube
+   release in the library. Use an original RVZ, ISO or GCM file with a
+   verified manifest. If the server offers a smaller stored RVZ for Dolphin,
+   the portal downloads and verifies it with the RVZ grant. Check the
+   response size in the browser network panel. Keep grant URLs private.
+   A full ISO can use several gigabytes during download, verification and
+   relaunch. Use a disk-backed browser profile with enough free space.
+2. Choose **Play Now**, then **Start game** in the frame. Check visible
+   gameplay, sound and input. Open **Controls** for the current bindings.
+   Inspect `EJS_emulator.Module.dolphinRegions()` in the frame. After
+   preparation, check for `state` equal to `ready`, installed modules and
+   an advancing `chained` count. Repeat after Resume. A successful boot
+   alone can use the ordinary interpreter.
+3. Use the ROMD menu's save slots or **Quit game** and **Save & quit**.
+   In-game memory cards are unavailable. Reload the title, select **Resume**
+   under the same account and verify position, input and sound again.
+   Check that Resume does not play the boot sequence over the save. Load
+   a slot from the paused menu and verify the game stays silent until
+   play resumes. Repeat with mute enabled and check that it stays muted.
+   With a freshly built package, inspect the player iframe's
+   `EJS_emulator.Module.presentation.stats` after loading a slot.
+   `epoch` must advance and `appliedEpoch` must match it, even while
+   paused. This confirms the worker reset its queue. A visible frame
+   and audible output still need separate checks.
+4. When both representations are available, check that a save made on
+   the original still resumes after the portal switches to the stored RVZ.
+   Use the same user, browser profile and player origin throughout.
+5. Check that another account has no resume point. Check a player image
+   without the package and confirm it omits Dolphin from its capability
+   list while the standard cores remain available.
+
+If a rebuild leaves both original and stored RVZ formats unsupported,
+check the [decoder verification evidence](../../docs/architecture/game-media.md)
+for the current backend. In a dedicated demo instance, use **Storage** →
+**Media reconciliation** → **Verify retained representations** with a
+limit appropriate for the demo data. Wait for the job to finish and reload
+the title. This verifies stored content without requesting conversion.
+The portal still needs an available format with a valid delivery grant.
+
+See [the browser player architecture](../../docs/architecture/browser-player.md#gamecube-playback)
+for the package, media and save contracts.
+
 ## Browser save regression
 
 The opt-in source runner uses the production portal/player bridges, pinned

@@ -1,4 +1,5 @@
 import {
+  DOLPHIN_CORE,
   type EmulatorJsSource,
   PLAYER_PROTOCOL_LIMITS,
   PLAYER_PROTOCOL_VERSION,
@@ -107,6 +108,9 @@ export function parsePlayerRuntimeConfig(
 
   const cores = parseCoreList(value.cores, 'Player config');
   const pinnedCores = new Set(pin.cores);
+  if (cores.includes(DOLPHIN_CORE) && value.discMedia !== true) {
+    throw new PlayerConfigError('The Dolphin core requires disc delivery.');
+  }
   if (cores.some((core) => !pinnedCores.has(core))) {
     throw new PlayerConfigError('Player config advertises a core that is not in the pin.');
   }

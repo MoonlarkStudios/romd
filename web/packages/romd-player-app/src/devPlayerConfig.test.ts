@@ -5,7 +5,7 @@ import {
 } from './devPlayerConfig';
 
 describe('player Vite development config', () => {
-  it('serves a parser-valid CDN-only config from pin-aligned defaults', () => {
+  it('serves a parser-valid default config with the pinned core list', () => {
     const config = createDevelopmentPlayerConfig({});
 
     expect(parsePlayerRuntimeConfig(config)).toEqual(config);
@@ -24,6 +24,23 @@ describe('player Vite development config', () => {
     expect(config.allowedParents).toEqual([
       'http://localhost:5174',
     ]);
+  });
+
+  it('includes Dolphin by default and requires disc delivery for a Dolphin-only player', () => {
+    expect(createDevelopmentPlayerConfig({}).cores).toContain('dolphin');
+    const config = createDevelopmentPlayerConfig({
+      VITE_ROMD_PLAYER_CORES: 'dolphin',
+    });
+    expect(config.cores).toEqual([
+      'dolphin',
+    ]);
+    expect(parsePlayerRuntimeConfig(config)).toEqual(config);
+    expect(() =>
+      parsePlayerRuntimeConfig({
+        ...config,
+        discMedia: false,
+      }),
+    ).toThrow('disc delivery');
   });
 
   it('allows an explicit mirror, pinned core subset, and parent origins', () => {

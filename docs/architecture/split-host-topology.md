@@ -11,7 +11,7 @@ This is the current single-node topology. It does not introduce Redis, a SignalR
 | `Romd.Admin.Host` | Admin HTTP API, admin SPA/static files, identity, management endpoints, media/storage routes, SignalR hubs, Hangfire enqueue client, admin realtime outbox publishers and dispatcher | Hangfire servers, recurring job registration, job execution, materialization dispatch, database migration/provisioning, seeders |
 | `Romd.Consumer.Host` | Consumer HTTP API, consumer SPA/static files, consumer identity, browse/account/collection endpoints, signed content delivery, consumer media routes | Admin endpoints, admin SignalR hubs, admin realtime outbox publishers/dispatcher, Hangfire client/server ownership, job execution, materialization dispatch |
 | `Romd.Worker.Host` | Application schema migration, grants, and version publication, Hangfire PostgreSQL schema provisioning, seeders, Hangfire servers, recurring jobs, job execution services, materialization dispatch, durable metadata reconciliation, admin realtime outbox publishers, processed-outbox cleanup job | HTTP routes, SignalR hubs, SPA/static hosting |
-| `romd-player` | Dedicated static browser-player origin, runtime capability JSON, CSP and frame-parent restrictions | ROMD credentials, API access, shared data, worker dependencies, EmulatorJS asset staging |
+| `romd-player` | Dedicated static browser-player origin, runtime capability JSON, installed GameCube assets, CSP and frame-parent restrictions | ROMD credentials, API access, shared data, worker dependencies |
 
 Library publication is explicit: the admin accepts a refresh and the worker
 materializes it. Pending edits preserve the last published consumer snapshot.

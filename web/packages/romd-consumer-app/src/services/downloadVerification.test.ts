@@ -1,3 +1,4 @@
+import { Blob as NativeBlob } from 'node:buffer';
 import type { ConsumerReleaseManifestItem } from '@romd/consumer-api-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -50,6 +51,60 @@ describe('verifyManifestItemDownload', () => {
       expect(result.file.sizeBytes).toBe(5);
       expect(result.file.objectUrl).toBe('blob:verified');
     }
+  });
+
+  it('hashes large media in bounded chunks and hands off the same Blob', async () => {
+    // Reuse one backing buffer to exercise the threshold and final partial chunk.
+    const block = new NativeBlob([
+      new Uint8Array(1024 * 1024),
+    ]);
+    const image = new NativeBlob([
+      ...Array(64).fill(block),
+      new Uint8Array(1),
+    ]);
+    const fullImage = vi.spyOn(image, 'arrayBuffer');
+    const response = new Response();
+    vi.spyOn(response, 'blob').mockResolvedValue(image);
+    vi.mocked(fetch).mockResolvedValue(response);
+    const result = await verifyManifestItemDownload({
+      ...createItem(),
+      sizeBytes: String(image.size),
+      sha256: '91990977345985aaf03af1358f4f989d7eaf985b58529efb72f613c588f6599a',
+    });
+    expect(result.status).toBe('verified');
+    if (result.status === 'verified') expect(result.file.blob).toBe(image);
+    expect(fullImage).not.toHaveBeenCalled();
+  });
+
+  it('cancels large-file verification between chunks without exposing a URL', async () => {
+    const cancel = new AbortController();
+    const block = new NativeBlob([
+      new Uint8Array(1024 * 1024),
+    ]);
+    const image = new NativeBlob(Array(65).fill(block));
+    const slice = image.slice.bind(image);
+    vi.spyOn(image, 'slice').mockImplementation((...args) => {
+      cancel.abort();
+      return slice(...args);
+    });
+    const response = new Response();
+    vi.spyOn(response, 'blob').mockResolvedValue(image);
+    vi.mocked(fetch).mockResolvedValue(response);
+    const result = await verifyManifestItemDownload(
+      {
+        ...createItem(),
+        sizeBytes: String(image.size),
+      },
+      cancel.signal,
+    );
+    expect(result).toMatchObject({
+      status: 'failed',
+      failure: {
+        message: expect.stringMatching(/cancelled/),
+      },
+    });
+    expect(image.slice).toHaveBeenCalledOnce();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 
   it('fails when the byte count does not match the manifest', async () => {

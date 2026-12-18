@@ -24,6 +24,11 @@
     "melonds",
     "pcsx_rearmed",
     "yabause",
-    "opera"
-  ]
+    "opera",
+    "dolphin"
+  ],
+  "dolphin": {
+    "version": "4.2.3-5",
+    "manifestSha256": "aabeb402a0ca2abd674d72cbea6dad64fde9806522116ff2baeda6162e14d7f6"
+  }
 }

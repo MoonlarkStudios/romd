@@ -1,3 +1,8 @@
+map $uri $romd_player_resource_policy {
+    default cross-origin;
+    ~^/dolphin/ same-origin;
+}
+
 server {
     listen 8080;
     server_name _;
@@ -7,15 +12,19 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "no-referrer" always;
     add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), screen-wake-lock=(self)" always;
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+    add_header Cross-Origin-Embedder-Policy "credentialless" always;
+    add_header Cross-Origin-Resource-Policy $romd_player_resource_policy always;
 
     location = /player-config.json {
-        add_header Content-Security-Policy "${ROMD_PLAYER_CSP}" always;
-        add_header X-Content-Type-Options "nosniff" always;
-        add_header Referrer-Policy "no-referrer" always;
-        add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), screen-wake-lock=(self)" always;
+        add_header_inherit merge;
         add_header Access-Control-Allow-Origin "*" always;
         add_header Cache-Control "no-store" always;
         try_files /player-config.json =404;
+    }
+
+    location /dolphin/ {
+        try_files $uri =404;
     }
 
     location = /shipweb/play {

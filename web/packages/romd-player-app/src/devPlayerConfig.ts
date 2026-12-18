@@ -29,8 +29,8 @@ export function createDevelopmentPlayerConfig(env: PlayerDevelopmentEnv): Player
   const dataPath = validateDataPath(
     env.VITE_ROMD_PLAYER_EMULATORJS_DATA_PATH?.trim() || officialDataPath,
   );
-  const configuredCores = splitList(env.VITE_ROMD_PLAYER_CORES, pin.cores);
   const pinnedCores = new Set(pin.cores);
+  const configuredCores = splitList(env.VITE_ROMD_PLAYER_CORES, Array.from(pinnedCores));
   if (configuredCores.some((core) => !pinnedCores.has(core))) {
     throw new Error('VITE_ROMD_PLAYER_CORES contains a core outside the EmulatorJS pin.');
   }

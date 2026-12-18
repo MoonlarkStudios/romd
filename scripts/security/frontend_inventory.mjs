@@ -28,6 +28,21 @@ export function inventory(tree, application, emulatorPin) {
     components.set(purl, { type: 'application', name: 'EmulatorJS', version: emulatorPin.version,
       purl, 'bom-ref': purl, scope: 'optional',
       properties: [{ name: 'romd:inventory-source', value: 'pinned-external-browser-runtime' }] });
+    const includesDolphin = Array.isArray(emulatorPin.cores) && emulatorPin.cores.includes('dolphin');
+    if (includesDolphin || emulatorPin.dolphin !== undefined) {
+      const { version, manifestSha256 } = emulatorPin.dolphin ?? {};
+      if (!includesDolphin ||
+          typeof version !== 'string' || !/^\d+\.\d+\.\d+-\d+$/.test(version) || !version.startsWith(emulatorPin.version + '-') ||
+          typeof manifestSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(manifestSha256)) {
+        throw new Error('Expected a verified Dolphin image pin');
+      }
+      const bundle = `pkg:generic/MoonlarkStudios/dolphin-web@${version}`;
+      components.set(bundle, { type: 'application', name: 'dolphin-web', version, purl: bundle, 'bom-ref': bundle,
+        properties: [
+          { name: 'romd:inventory-source', value: 'bundled-browser-runtime' },
+          { name: 'romd:manifest-sha256', value: manifestSha256 },
+        ] });
+    }
   }
   return { bomFormat: 'CycloneDX', specVersion: '1.6', version: 1,
     metadata: { component: { type: 'application', name: `romd-${application}-frontend` } },
