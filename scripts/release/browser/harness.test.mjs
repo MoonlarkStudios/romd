@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import { assetResponseFailure, Diagnostics, requiredResource } from './diagnostics.mjs';
 import { cartridge, crc32, fixture } from './fixture.mjs';
 import { ensureFixture, installFault, qualifyBrowser } from './run.mjs';
 import { hash } from './diagnostics.mjs';
 import { assertPersistedState, persistenceKeys } from './persistence.mjs';
+import { verifyDeliveredAssets } from './dolphin.mjs';
 
 const origins = { admin: 'https://admin.example.test', consumer: 'https://console.example.test', player: 'https://play.example.test' };
 const request = (type, path) => ({ resourceType: () => type, url: () => origins.admin + path });
@@ -26,6 +28,39 @@ test('missing scripts, SPA fallback scripts and broken runtime/config requests f
   }
 });
 
+test('rehearsal binds the served compiler bytes and headers to an authenticated manifest', async () => {
+  const origin = origins.player;
+  const files = { 'worker.wasm': hash('compiler'), 'present.js': hash('presenter') };
+  const manifest = JSON.stringify({ version: '1', files });
+  const check = async ({ isolated = true, wasm = 'compiler', mime = 'application/wasm',
+    corp = 'same-origin', digest = hash(manifest), required = Object.keys(files) } = {}) => {
+    const fetch = async (path, options) => {
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.mode, 'same-origin');
+      const name = path.split('/').at(-1);
+      const assets = {
+        'manifest.json': [manifest, 'application/json'],
+        'worker.wasm': [wasm, mime],
+        'present.js': ['presenter', 'text/javascript'],
+      };
+      const [body, type] = assets[name];
+      return new Response(body, { headers: { 'Content-Type': type, 'Cross-Origin-Resource-Policy': corp } });
+    };
+    const fn = runInNewContext('(' + verifyDeliveredAssets + ')', {
+      location: { origin }, crossOriginIsolated: isolated, fetch, AbortSignal, crypto, TextDecoder,
+    });
+    return fn({ origin, version: '1', manifestSha256: digest, required });
+  };
+  assert.equal(await check({}), 2);
+  await assert.rejects(check({ isolated: false }), /isolation/);
+  await assert.rejects(check({ corp: 'cross-origin' }), /isolation/);
+  await assert.rejects(check({ mime: 'text/html' }), /MIME/);
+  await assert.rejects(check({ wasm: 'other' }), /digest/);
+  await assert.rejects(check({ digest: hash('another') }), /digest/);
+  await assert.rejects(check({ required: ['missing.js'] }), /Incomplete/);
+});
+
 test('handshake and startup events alone cannot claim browser qualification', () => {
   const diagnostic = new Diagnostics(origins);
   for (const event of [{ type: 'hello', protocol: 2 }, { type: 'event', event: 'ready' }, { type: 'event', event: 'game-started' }]) {
@@ -37,6 +72,8 @@ test('handshake and startup events alone cannot claim browser qualification', ()
     'consumerAuthenticatedView', 'consumerPlaying', 'playerBodyPlaying']) {
     diagnostic.checks[key] = true;
   }
+  assert.equal(diagnostic.result(), false);
+  diagnostic.checks.gameCubePackage = true;
   assert.equal(diagnostic.result(), true);
   diagnostic.record('unhandled-browser-error', {}, true);
   assert.equal(diagnostic.result(), false);

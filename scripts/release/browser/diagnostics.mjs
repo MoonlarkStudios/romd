@@ -68,7 +68,7 @@ export class Diagnostics {
   result() {
     const required = ['adminCallback', 'adminAuthenticatedView', 'adminDeploymentVersion', 'consumerCallback',
       'consumerAuthenticatedView', 'playerHandshake', 'playerReady', 'playerGameStarted',
-      'playerBodyPlaying', 'consumerPlaying'];
+      'playerBodyPlaying', 'consumerPlaying', 'gameCubePackage'];
     return this.failures === 0 && required.every((key) => this.checks[key] === true);
   }
 

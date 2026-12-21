@@ -15,7 +15,7 @@ CASES = ('positive', 'portal-asset', 'player-startup')
 STATES = ('serverInstanceSha256', 'adminUserSha256', 'librarySha256', 'titleSha256', 'releaseSha256', 'contentSha256')
 CHECKS = ('adminProfile', 'adminCallback', 'adminAuthenticatedView', 'adminDeploymentVersion', 'consumerProfile', 'consumerCallback',
           'consumerAuthenticatedView', 'playerHandshake', 'playerReady', 'playerGameStarted',
-          'playerBodyPlaying', 'consumerPlaying')
+          'playerBodyPlaying', 'consumerPlaying', 'gameCubePackage')
 REPORTS = [f'{case}/{name}' for case in CASES for name in
            ('qualification.json', 'lifecycle.json', 'browser-initial/browser-diagnostics.json')]
 REPORTS += [f'positive/browser-{phase}/browser-diagnostics.json' for phase in ('after-restart', 'after-restore')]

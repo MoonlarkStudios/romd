@@ -4,6 +4,7 @@ import { assetResponseFailure, Diagnostics, hash, requiredResource } from './dia
 import { fixture, fixtureName } from './fixture.mjs';
 import { assertPersistedState } from './persistence.mjs';
 import { observePlaybackDiscovery } from './playback-discovery.mjs';
+import { verifyPlayerPackage } from './dolphin.mjs';
 
 // These observations do not acknowledge a handshake, supply ROMs to the player,
 // replace the runtime, or generate startup events. The native postMessage runs
@@ -302,9 +303,11 @@ export async function qualifyBrowser(config, chromium) {
     await play(consumer, config, diagnostics, state, discovery, (next) => { stage = next; });
     // Let the actual postMessage observations settle before evaluating checks.
     await consumer.waitForFunction(() => document.querySelector('[data-testid="player-launch"]')?.dataset.playing === 'true');
-    // Deliberate browser teardown is outside the tested startup window. It can
-    // cancel in-flight requests; those cancellations are not server failures.
     discovery.dispose();
+    stage = 'gamecube-package';
+    await verifyPlayerPackage(context, config.playerOrigin, config.consumerOrigin);
+    diagnostics.checks.gameCubePackage = true;
+    // Deliberate browser teardown can cancel in-flight requests after qualification.
     context.removeAllListeners('response');
     context.removeAllListeners('requestfailed');
     for (const page of context.pages()) {

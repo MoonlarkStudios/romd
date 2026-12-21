@@ -317,6 +317,7 @@ class RehearsalEvidenceTests(unittest.TestCase):
         mutations = (
             ('positive/browser-after-restore/browser-diagnostics.json', lambda r: r['persistedState'].update(contentSha256='f' * 64)),
             ('positive/browser-initial/browser-diagnostics.json', lambda r: r['checks'].update(playerBodyPlaying=False)),
+            ('positive/browser-after-restore/browser-diagnostics.json', lambda r: r['checks'].pop('gameCubePackage')),
             ('positive/lifecycle.json', lambda r: r.update(errors=['nonzero-container-exit'])),
             ('player-startup/browser-initial/browser-diagnostics.json', lambda r: r.update(records=[])),
             ('portal-asset/qualification.json', lambda r: r.update(bundle={})),
