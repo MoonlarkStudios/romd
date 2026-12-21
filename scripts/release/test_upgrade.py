@@ -238,6 +238,24 @@ class IsolationTests(unittest.TestCase):
             self.assertEqual('released\n', (destination / 'scripts/tool.py').read_text())
             self.assertFalse((destination / 'README').exists())
 
+            tools = root / 'web/tools/emulatorjs'
+            tools.mkdir(parents=True)
+            (tools / 'pin.json').write_text('{"version":"baseline"}')
+            (tools / 'release.mjs').write_text('export const version = "baseline";')
+            (root / 'web/unrelated').write_text('unrelated')
+            subprocess.run([*git, 'add', 'web'], check=True)
+            subprocess.run([*git, 'commit', '-qm', 'player baseline'], check=True)
+            subprocess.run([*git, 'tag', 'v1.1.0'], check=True)
+            (tools / 'pin.json').write_text('{"version":"newer"}')
+            (tools / 'release.mjs').write_text('export const version = "newer";')
+            extracted = Path(temporary) / 'player-baseline'
+            upgrade.baseline_source(root, 'v1.1.0', extracted)
+            archived = extracted / 'web/tools/emulatorjs'
+            self.assertEqual('{"version":"baseline"}', (archived / 'pin.json').read_text())
+            self.assertEqual('export const version = "baseline";', (archived / 'release.mjs').read_text())
+            self.assertFalse((extracted / 'web/unrelated').exists())
+            self.assertFalse((destination / 'web').exists())
+
 
 class BaselineSelectionTests(unittest.TestCase):
     def test_only_an_exact_immutable_published_release_can_be_the_baseline(self):
