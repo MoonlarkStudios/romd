@@ -1936,27 +1936,6 @@ watchdog fires again. Do not increase its deadline, remove the real concurrent
 reads or accept an unchanged retry as a fix. Validate corrected source with the
 focused CHD/cache tests, registered media check and fresh hosted CI.
 
-## Local ingress TLS renewal retains the previous certificate
-
-Status: DEFERRED
-
-Commands:
-
-- `mise run contracts:check`
-- `mise exec -- python3 scripts/deployment/test_ingress.py BuiltInIngressTlsTests.test_replaced_certificate_is_served_without_restarting_and_a_broken_one_is_not`
-
-Root cause: In the disposable ingress fixture on Fedora 44 with rootless
-Podman, the HTTPS listener still serves the original certificate after the
-renewed PEM files replace it and the 30-second deadline expires. The reason
-the fixture retains the old certificate is unconfirmed.
-
-Change: None.
-
-Agent guidance: The failure stops the grouped contract run before OpenAPI
-drift validation. For API changes, run
-`mise exec -- python3 scripts/validation/run.py --id openapi.drift` separately
-and report the ingress result alongside the drift result.
-
 ## Console validation can block on the macOS CocoaPods bootstrap
 
 Status: MITIGATED
@@ -1979,7 +1958,7 @@ analysis and tests. Native macOS and iOS builds still require CocoaPods.
 
 ## Rootless Podman denies nginx access to its log streams
 
-Status: DEFERRED
+Status: MITIGATED
 
 Commands:
 
@@ -1991,10 +1970,13 @@ Root cause: On the observed rootless Podman 5.8.11 installation, nginx exits
 during startup because opening its error log or `/dev/stderr` returns
 `13: Permission denied`. The stock image reproduces this with no ROMD mounts
 and both journald and k8s-file logging. The underlying permission issue is
-unconfirmed. The TLS fixture can also report a missing published port after
-the container exits.
+unconfirmed. A shell in the same image also failed to reopen the pipe
+through `/dev/stderr`. With a terminal the same operation succeeded.
 
-Change: None.
+Change: The detached Podman nginx fixtures request a terminal. Because
+this combines log streams, the logging test also verifies the access
+log destination in the rendered configuration. The Docker command,
+request checks and credential redaction assertions stay in force.
 
 Agent guidance: Check the disposable container's logs for startup failure
 before investigating TLS renewal. If ingress stops the contract group, run

@@ -27,6 +27,13 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 from containers.runtime import Runtime
 
 
+def nginx_fixture_options(runtime: Runtime) -> tuple[str, ...]:
+    # Rootless Podman can supply pipes that nginx cannot reopen through
+    # /dev/stderr. A terminal gives detached fixtures reopenable descriptors.
+    # Leave the Docker rehearsal and all client/exec streams unchanged.
+    return ('--tty',) if runtime.engine == 'podman' else ()
+
+
 class CloudflareIngressTests(unittest.TestCase):
     # The ingress's address on the tunnel network, as its alias resolves inside the fixture.
     listener = '127.0.0.2'
@@ -58,7 +65,8 @@ http { access_log /dev/stdout combined; include /etc/nginx/conf.d/*.conf; }
         cls.container = 'romd-ingress-contract-' + uuid.uuid4().hex[:12]
         cls.addClassCleanup(cls.remove_container)
         image = json.loads((ROOT / 'scripts/deployment/base-images.json').read_text())['ingress']
-        command = ['run', '--detach', '--name', cls.container, '--network', 'none',
+        command = ['run', '--detach', *nginx_fixture_options(cls.runtime),
+                   '--name', cls.container, '--network', 'none',
                    '--memory', '96m', '--cpus', '1',
                    '--env', 'ROMD_ADMIN_HOST=admin.example.test',
                    '--env', 'ROMD_CONSUMER_HOST=console.example.test',
@@ -244,7 +252,8 @@ http { access_log /dev/stdout combined; include /etc/nginx/conf.d/*.conf; }
         cls.container = 'romd-built-in-ingress-contract-' + uuid.uuid4().hex[:12]
         cls.addClassCleanup(cls.remove_container)
         image = json.loads((ROOT / 'scripts/deployment/base-images.json').read_text())['ingress']
-        cls.run_engine('run', '--detach', '--name', cls.container, '--network', 'none', '--memory', '96m', '--cpus', '1',
+        cls.run_engine('run', '--detach', *nginx_fixture_options(cls.runtime),
+                       '--name', cls.container, '--network', 'none', '--memory', '96m', '--cpus', '1',
                        '--env', 'ROMD_HOST=nas.example.test', '--env', 'ROMD_CONSUMER_PORT=7663',
                        '--env', 'ROMD_ADMIN_PORT=9443', '--env', 'ROMD_PLAYER_PORT=7665',
                        '--env', 'NGINX_ENVSUBST_FILTER=^ROMD_',
@@ -495,7 +504,8 @@ class BuiltInIngressTlsTests(unittest.TestCase):
         ingress = ROOT / 'deploy/ingress'
         # Mixed case, as an operator may type it. The upstreams do not exist: only the listeners are exercised.
         subprocess.run(cls.runtime.engine_command(
-            'run', '--detach', '--name', cls.container, '--memory', '96m', '--cpus', '1',
+            'run', '--detach', *nginx_fixture_options(cls.runtime),
+            '--name', cls.container, '--memory', '96m', '--cpus', '1',
             '--publish', '127.0.0.1::7663', '--env', 'ROMD_HOST=NAS.example.test',
             '--env', 'ROMD_CONSUMER_PORT=7663', '--env', 'ROMD_ADMIN_PORT=7664', '--env', 'ROMD_PLAYER_PORT=7665',
             '--env', 'ROMD_CERTIFICATE_CHECK_SECONDS=1', '--env', 'NGINX_ENVSUBST_FILTER=^ROMD_',
@@ -516,16 +526,19 @@ class BuiltInIngressTlsTests(unittest.TestCase):
     @classmethod
     def issue(cls, name):
         """Replace the certificate files as romd-init does, and return the new certificate's DER SHA-256."""
+        # Stage beside the destination. Moving files from outside a :Z
+        # bind mount preserves their host-only SELinux label on renewal.
+        tls = cls.work / 'tls'
         for suffix in ('key', 'crt'):
-            (cls.work / f'{name}.{suffix}').unlink(missing_ok=True)
+            (tls / f'{name}.{suffix}').unlink(missing_ok=True)
         subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes',
-                        '-keyout', cls.work / f'{name}.key', '-out', cls.work / f'{name}.crt', '-days', '2',
+                        '-keyout', tls / f'{name}.key', '-out', tls / f'{name}.crt', '-days', '2',
                         '-subj', f'/CN={name}', '-addext', 'subjectAltName=DNS:nas.example.test'],
                        capture_output=True, check=True)
         for source, target in ((f'{name}.key', 'privkey.pem'), (f'{name}.crt', 'fullchain.pem')):
-            (cls.work / source).chmod(0o644)
-            (cls.work / source).replace(cls.work / 'tls' / target)
-        der = ssl.PEM_cert_to_DER_cert((cls.work / 'tls/fullchain.pem').read_text())
+            (tls / source).chmod(0o644)
+            (tls / source).replace(tls / target)
+        der = ssl.PEM_cert_to_DER_cert((tls / 'fullchain.pem').read_text())
         return hashlib.sha256(der).hexdigest()
 
     @classmethod
@@ -639,7 +652,7 @@ http { access_log /dev/stdout combined; include /etc/nginx/conf.d/*.conf; }
                                 '-days', '1', '-subj', '/CN=ROMD ingress logging test'],
                                capture_output=True, check=True, timeout=30)
             image = json.loads((ROOT / 'scripts/deployment/base-images.json').read_text())['ingress']
-            engine('run', '--detach', '--name', container, '--network', 'none',
+            engine('run', '--detach', *nginx_fixture_options(runtime), '--name', container, '--network', 'none',
                    '--memory', '96m', '--cpus', '1',
                    '--env', 'ROMD_ADMIN_HOST=admin.example.test',
                    '--env', 'ROMD_CONSUMER_HOST=console.example.test',
@@ -669,6 +682,11 @@ http { access_log /dev/stdout combined; include /etc/nginx/conf.d/*.conf; }
                     time.sleep(0.1)
                 else:
                     self.fail('nginx logging fixture did not become ready')
+                # A terminal combines log streams. Independently check the
+                # actual rendered destination as well as the captured events.
+                rendered = engine('exec', container, 'cat', '/etc/nginx/conf.d/default.conf').stdout
+                destinations = re.findall(r'(?:^|(?<=[{};]))\s*access_log\s+([^;]+);', rendered, re.MULTILINE)
+                self.assertEqual([['/dev/stdout', 'romd_ingress']], [line.split() for line in destinations])
                 yield request, lambda: engine('logs', container)
             finally:
                 engine('rm', '--force', container)
