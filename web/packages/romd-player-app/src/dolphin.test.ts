@@ -104,9 +104,11 @@ describe('Dolphin package adapter', () => {
     try {
       await gpu.start(emulator);
       expect(assets.startDolphinGPU).toHaveBeenCalledOnce();
+      expect(Boolean(document.querySelector('.romd-diagnostics'))).toBe(!lab);
     } finally {
       dolphinRuntime.lab = original;
       session.dispose();
+      expect(document.querySelector('.romd-diagnostics')).toBeNull();
     }
   });
 

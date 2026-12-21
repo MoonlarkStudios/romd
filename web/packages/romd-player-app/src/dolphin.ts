@@ -1,4 +1,5 @@
 import emulatorJsPin from '../../../tools/emulatorjs/pin.json';
+import { type DolphinDiagnosticsSource, installGameCubeDiagnostics } from './dolphinDiagnostics';
 import { dolphinRuntime } from './dolphinRuntime';
 
 export const DOLPHIN_PACKAGE_VERSION = emulatorJsPin.dolphin.version;
@@ -34,9 +35,8 @@ export const dolphinControlLabels = {
   23: 'C-stick up',
 } as const;
 
-interface DolphinRuntime {
+interface DolphinRuntime extends DolphinDiagnosticsSource {
   canvas: HTMLCanvasElement;
-  dolphinRustEnabled?: boolean;
   _DolphinWeb_SetFusedMadd(enabled: number): void;
   presentation?: {
     resetEvents?: EventTarget;
@@ -207,6 +207,7 @@ export function configureDolphin(
         gpuFailed();
         throw error;
       }
+      if (!dolphinRuntime.lab) installGameCubeDiagnostics(view, runtime, closing.signal);
     },
   };
   const onPageHide = (event: PageTransitionEvent) => {
