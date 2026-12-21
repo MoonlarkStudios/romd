@@ -68,6 +68,13 @@ def security_fixture(root, args, images):
         ('react', 'pkg:npm/react@1.0'), ('@mantine/core', 'pkg:npm/mantine/core@1.0'),
         ('oidc-client-ts', 'pkg:npm/oidc-client-ts@1.0'), ('EmulatorJS', 'pkg:generic/emulatorjs@1.0'),
         ('postgresql', 'pkg:generic/postgresql@18.0'))]
+    runtime = json.loads((Path(__file__).resolve().parents[2] / 'web/tools/emulatorjs/pin.json').read_text())['dolphin']
+    dolphin = dict(name='dolphin-web', version=runtime['version'],
+        purl='pkg:generic/MoonlarkStudios/dolphin-web@' + runtime['version'], properties=[
+            dict(name='romd:inventory-source', value='bundled-browser-runtime'),
+            dict(name='romd:source-commit', value=runtime['sourceCommit']),
+            dict(name='romd:archive-sha256', value=runtime['archiveSha256']),
+            dict(name='romd:manifest-sha256', value=runtime['manifestSha256'])])
     scan = dict(Results=[dict(Class='os-pkgs', Packages=[dict(Name='libc6')]),
         dict(Class='lang-pkgs', Packages=[dict(Name=name) for name in
              ['Npgsql', 'Microsoft.EntityFrameworkCore', 'react', '@mantine/core', 'oidc-client-ts',
@@ -78,6 +85,8 @@ def security_fixture(root, args, images):
         name = args.bundle.name if bundle else images[f'ROMD_{role.upper()}_IMAGE']
         sha = digest(args.bundle) if bundle else name.rsplit('@sha256:', 1)[1]
         sbom = dict(metadata=dict(component=dict(hashes=[dict(alg='SHA-256', content=sha)])), components=components)
+        if role == 'player':
+            sbom['components'] = [*components, dolphin]
         write_json(security / f'{role}.cdx.json', sbom)
         scans = ['bundle.trivy.json'] if bundle else [f'{role}.{mode}.trivy.json' for mode in ('image', 'sbom')]
         for path in scans:
@@ -199,7 +208,8 @@ class RehearsalEvidenceTests(unittest.TestCase):
 
     def test_failed_incomplete_or_changed_security_cannot_unlock_publication(self):
         for fault in ('failed-policy', 'missing-gate', 'missing-vex', 'empty-inventory', 'missing-scan', 'failed-command',
-                      'stale-database', 'wrong-tools', 'wrong-evidence-type', 'wrong-subject'):
+                      'stale-database', 'wrong-tools', 'wrong-evidence-type', 'wrong-subject',
+                      'missing-runtime', 'stale-runtime', 'duplicate-runtime', 'duplicate-runtime-property'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 args, path, receipt = fixture(root)
@@ -219,6 +229,20 @@ class RehearsalEvidenceTests(unittest.TestCase):
                 elif fault == 'empty-inventory':
                     name = 'worker.sbom.trivy.json'
                     write_json(directory / name, dict(Results=[]))
+                elif fault in ('missing-runtime', 'stale-runtime', 'duplicate-runtime', 'duplicate-runtime-property'):
+                    name = 'player.cdx.json'
+                    sbom = json.loads((directory / name).read_text())
+                    components = sbom['components']
+                    runtime = next(item for item in components if item['name'] == 'dolphin-web')
+                    if fault == 'missing-runtime':
+                        components.remove(runtime)
+                    elif fault == 'duplicate-runtime':
+                        components.append(runtime)
+                    elif fault == 'duplicate-runtime-property':
+                        runtime['properties'].append(runtime['properties'][-1])
+                    else:
+                        runtime['properties'][-1]['value'] = '0' * 64
+                    write_json(directory / name, sbom)
                 elif fault == 'missing-scan':
                     del index['files']['worker.sbom.trivy.json']
                 elif fault == 'failed-command':
