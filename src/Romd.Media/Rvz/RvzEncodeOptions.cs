@@ -16,5 +16,5 @@ public sealed record RvzEncodeOptions(RvzEncodeCompression Compression, int Comp
         ChunkBytes is < 0x8000 or > 0x800000 ||
             (ChunkBytes < 0x200000 ? (ChunkBytes & (ChunkBytes - 1)) != 0 : ChunkBytes % 0x200000 != 0) ? "Unsupported RVZ output chunk size." :
         MaxLogicalBytes is <= 0x80 or > 16L << 30 ? "RVZ logical byte limit is outside reader bounds." :
-        MaxOutputBytes is < 0x124 or > 64L << 30 ? "RVZ output byte limit is outside bounds." : null;
+        MaxOutputBytes is < RvzWriter.HeaderBytes or > 64L << 30 ? "RVZ output byte limit is outside bounds." : null;
 }

@@ -164,17 +164,22 @@ public sealed class RvzWiiEncoderTests
             .ShouldBeTrue("all partition types in the selected directory shape, and complete raw gaps/tail");
     }
 
-    [Fact]
-    public async Task EncodeAsync_ZeroDataWithCanonicalHashes_UsesZeroGroupsWithoutInventingExceptions()
+    [Theory]
+    [InlineData(0x20000, false, 17)]
+    [InlineData(0x20000, true, 0)]
+    [InlineData(0x200000, false, 2)]
+    [InlineData(0x200000, true, 0)]
+    public async Task EncodeAsync_ZeroPartitionData_OmitsOnlyGroupsWithoutHashExceptions(int chunk, bool poisonHashes, int expectedZeroGroups)
     {
         byte[] standard = WiiTicketTests.SyntheticKey(41), korean = WiiTicketTests.SyntheticKey(47);
-        var fixture = SyntheticWiiIsoBuilder.Create(standard, 0, zeroDataAfterFirstRegion: true);
+        var fixture = SyntheticWiiIsoBuilder.Create(standard, 0, sectors: 130,
+            poisonHashes: poisonHashes, zeroDataAfterFirstRegion: true);
         using var output = new MemoryStream();
 
         var result = await new RvzWiiEncoder(new WiiTicket(standard, korean)).EncodeAsync(new MemoryContent(fixture.Iso), output,
-            new RvzEncodeOptions(RvzEncodeCompression.Zstandard, 3, 0x200000), CancellationToken.None);
+            new RvzEncodeOptions(RvzEncodeCompression.Zstandard, 3, chunk), CancellationToken.None);
 
-        result.ShouldBeOfType<RvzEncodeResult.Success>().ZeroGroups.ShouldBe(2);
+        result.ShouldBeOfType<RvzEncodeResult.Success>().ZeroGroups.ShouldBe(expectedZeroGroups);
         await using var decoded = await RvzImage.OpenAsync(new MemoryContent(output.ToArray()), new RvzReadOptions(),
             new MediaBlockCache(8L << 20), ct: CancellationToken.None);
         (await ReadAllAsync(decoded, CancellationToken.None)).AsSpan().SequenceEqual(fixture.Iso).ShouldBeTrue("zero partition data groups");
