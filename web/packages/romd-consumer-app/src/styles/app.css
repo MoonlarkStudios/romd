@@ -430,3 +430,9 @@ body.romd-consumer {
   .romd-rail-backdrop { animation: shelf-enter var(--romd-duration-chrome) var(--romd-ease-standard); }
 }
 @keyframes shelf-enter { from { opacity: 0; } }
+
+/* Leave space for the five top-level destinations on compact landscape screens. */
+@media (min-width: 48em) and (max-width: 56em) {
+  .romd-consumer-shell .romd-brand-icon { display: inline-block; }
+  .romd-consumer-shell .romd-brand-wordmark { display: none; }
+}

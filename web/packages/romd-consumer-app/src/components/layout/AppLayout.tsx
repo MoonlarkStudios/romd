@@ -36,6 +36,10 @@ const navItems = [
     label: 'Consoles',
     path: '/systems',
   },
+  {
+    label: 'My Games',
+    path: '/my-games',
+  },
 ];
 
 const mainContentId = 'main-content';
@@ -45,14 +49,14 @@ const titleSectionPaths = {
   browse: '/library',
   collections: '/collections',
   systems: '/systems',
+  personal: '/my-games',
 } as const;
 
 function isNavActive(path: string, pathname: string, state: unknown): boolean {
   if (pathname.startsWith('/titles/'))
     return path === titleSectionPaths[readReturnContext(state).section];
-  if (path === '/') {
-    return pathname === '/' || pathname === '/play-later';
-  }
+  if (pathname === '/play-later' || pathname === '/activity' || pathname.startsWith('/activity/'))
+    return path === '/my-games';
 
   return pathname === path || pathname.startsWith(`${path}/`);
 }

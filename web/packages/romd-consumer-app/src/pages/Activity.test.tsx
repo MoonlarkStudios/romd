@@ -2,6 +2,7 @@ import { MantineProvider } from '@mantine/core';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { playDay } from '../utils/playTime';
 import { Activity } from './Activity';
 import { ActivitySession } from './ActivitySession';
 
@@ -43,6 +44,9 @@ vi.mock('../hooks/usePlayActivity', () => ({
 vi.mock('../hooks/useConsumerLibrary', () => ({
   useTitleDetail: () => ({
     data: {
+      id: 'title-1',
+      releases: [],
+      media: [],
       name: 'Super Mario Kart',
       system: {
         key: 'snes',
@@ -75,7 +79,7 @@ it('shows game identity and honest duration labels instead of raw IDs', () => {
     </MantineProvider>,
   );
   expect(
-    screen.getByRole('table', {
+    screen.getByRole('region', {
       name: 'Play history',
     }),
   ).toBeInTheDocument();
@@ -84,12 +88,15 @@ it('shows game identity and honest duration labels instead of raw IDs', () => {
       name: 'Super Mario Kart',
     }),
   ).toHaveAttribute('href', '/titles/title-1');
-  expect(screen.getByRole('rowheader')).toHaveAccessibleName(
-    'Super Mario Kart Super Nintendo Entertainment System',
-  );
-  expect(screen.getByText('Super Nintendo Entertainment System')).toBeInTheDocument();
+  expect(
+    screen.getByRole('link', {
+      name: 'Super Mario Kart',
+    }),
+  ).toHaveAccessibleDescription(/Super Nintendo Entertainment System/);
+  expect(screen.getByText('SNES')).toBeInTheDocument();
+  expect(screen.getByRole('listitem')).toHaveTextContent('Super Mario Kart');
   expect(screen.getByText('Browser')).toBeInTheDocument();
-  expect(screen.getByText('Not recorded')).toBeInTheDocument();
+  expect(screen.queryByText('Not recorded')).not.toBeInTheDocument();
   expect(screen.getByText('End not recorded')).toBeInTheDocument();
   expect(screen.queryByText('romd.web')).not.toBeInTheDocument();
   fireEvent.click(
@@ -220,4 +227,52 @@ it('offers the library when there is no history', () => {
       name: 'Manage history',
     }),
   ).not.toBeInTheDocument();
+});
+
+it('groups same-day replays, preserving partial times and deletion of just the chosen session', async () => {
+  harness.sessions.push({
+    ...harness.sessions[0],
+    sessionId: 'session-2',
+    activeDurationSeconds: 80,
+    endedAt: '2026-09-14T20:02:00Z',
+  });
+  render(
+    <MantineProvider env="test">
+      <MemoryRouter>
+        <Activity />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  expect(screen.getByText('1m recorded')).toBeVisible();
+  const toggle = screen.getByRole('button', {
+    name: '2 sessions',
+  });
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText('End not recorded')).toBeVisible();
+  expect(screen.getByText('1m')).toBeVisible();
+  fireEvent.click(
+    screen.getAllByRole('button', {
+      name: /Session options/,
+    })[1],
+  );
+  fireEvent.click(
+    await screen.findByRole('menuitem', {
+      name: 'Remove from history',
+    }),
+  );
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Remove session',
+    }),
+  );
+  await waitFor(() => expect(harness.remove).toHaveBeenCalledWith('session-2'));
+  expect(harness.clear).not.toHaveBeenCalled();
+});
+
+it('uses local calendar days across the new year', () => {
+  const now = new Date(2026, 0, 1, 2);
+  expect(playDay(new Date(2025, 11, 31, 23, 58).toISOString(), now)).toBe('Yesterday');
+  expect(playDay(new Date(2026, 0, 1, 0, 8).toISOString(), now)).toBe('Today');
 });

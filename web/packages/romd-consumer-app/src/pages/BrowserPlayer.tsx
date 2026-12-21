@@ -32,6 +32,7 @@ import {
   IconPlayerTrackNextFilled,
   IconPower,
 } from '@tabler/icons-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Link,
@@ -106,6 +107,7 @@ import {
   revokeVerifiedDownload,
   type VerifiedDownload,
 } from '../services/downloadVerification';
+import { confirmExitSave } from '../services/exitSave';
 import {
   createPlayerBridge,
   fetchPlayerCapability,
@@ -226,9 +228,18 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const shutdownPromiseRef = useRef<Promise<boolean> | null>(null);
   const romdShutdownRef = useRef(false);
   const navigationShutdownRef = useRef(false);
+  const cache = useQueryClient();
   const [playActivity] = useState(() =>
     createBrowserPlayActivity({
-      recordSnapshot: putPlaySessionSnapshot,
+      recordSnapshot: async (id, snapshot) => {
+        await putPlaySessionSnapshot(id, snapshot);
+        void cache.invalidateQueries({
+          queryKey: [
+            'consumer',
+            'playActivity',
+          ],
+        });
+      },
       utcNow: () => new Date().toISOString(),
       monotonicNow: () => performance.now(),
       createSessionId: () => crypto.randomUUID(),
@@ -1127,6 +1138,8 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
 
   const confirmLeave = async (checkpoint = false) => {
     if (!leaveIntentRef.current || isLeaving || savingExit) return;
+    const requestedAt = Date.now();
+    const seconds = playActivity.activeSeconds;
     if (checkpoint) {
       const bridge = playerBridgeRef.current;
       if (!bridge || !playerSession) return;
@@ -1163,6 +1176,8 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       if (navigationBlocker.state === 'blocked') navigationBlocker.reset();
       return;
     }
+    if (checkpoint && playerSession)
+      confirmExitSave(cache, playerSession.saveId, requestedAt, seconds);
     leaveIntentRef.current = null;
     setShowLeaveDialog(false);
     if (proceed) proceed();

@@ -73,7 +73,7 @@
   filter: drop-shadow(0 10px 14px var(--romd-surface-deepest));
 }
 .stage[data-variant="series"] {
-  height: clamp(11rem, min(22vw, 28svh), 21rem);
+  height: var(--series-height, clamp(11rem, min(22vw, 28svh), 21rem));
 }
 .stage[data-variant="pick"] {
   height: clamp(14rem, 42svh, 25rem);
@@ -168,13 +168,15 @@
 }
 
 .stage[data-variant="series"] .name:has(img) {
-  height: clamp(4rem, 7vw, 6rem);
+  height: clamp(4rem, min(7vw, 10svh), 6rem);
 }
 .stage[data-variant="series"] .name span {
   font-size: var(--mantine-h4-font-size);
   -webkit-line-clamp: 3;
 }
 .stage[data-variant="series"] .facts {
+  white-space: normal;
+  text-wrap: pretty;
   color: inherit;
   font-size: var(--mantine-font-size-sm);
 }
@@ -200,5 +202,76 @@
   .stage[data-variant="pick"] {
     height: auto;
     min-height: clamp(11rem, 36svh, 18rem);
+  }
+}
+
+.stage[data-variant="recent"] {
+  height: var(--recent-height);
+  background:
+    radial-gradient(ellipse at 80% 20%, var(--romd-accent-glow), transparent 85%),
+    var(--romd-portal-surface);
+}
+.stage[data-variant="recent"] .landscape {
+  left: 0;
+}
+.stage[data-variant="recent"] .landscape img {
+  filter: blur(0.6px);
+  transform: scale(1.02);
+}
+.stage[data-variant="recent"] .landscape::after {
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--romd-portal-bg) 55%, transparent),
+      transparent 44%
+    ),
+    linear-gradient(
+      80deg,
+      color-mix(in srgb, var(--romd-portal-bg) 90%, transparent),
+      transparent 98%
+    ),
+    linear-gradient(
+      0deg,
+      color-mix(in srgb, var(--romd-portal-bg) 90%, transparent),
+      transparent 66%
+    );
+}
+.stage[data-variant="recent"] .cover {
+  inset: 12% 4% 10% 59%;
+}
+.stage[data-variant="recent"] .scene .info {
+  width: 85%;
+  padding: 0 0 0 clamp(1rem, 1.6vw, 2rem);
+  gap: var(--mantine-spacing-md);
+}
+.stage[data-variant="recent"] .scene[data-cover] .info {
+  width: 57%;
+}
+.stage[data-variant="recent"] .name:has(img) {
+  height: calc(var(--recent-height) * 0.43);
+  max-width: 80%;
+  filter: drop-shadow(0 3px 4px var(--romd-portal-bg));
+}
+.stage[data-variant="recent"] .name span {
+  font-size: var(--mantine-h4-font-size);
+  -webkit-line-clamp: 3;
+}
+.stage[data-variant="recent"] .facts {
+  font-size: var(--mantine-font-size-sm);
+  color: var(--romd-text-strong);
+  text-wrap: pretty;
+}
+.stage[data-variant="recent"] .facts time {
+  white-space: nowrap;
+}
+.stage[data-variant="recent"] .facts time::before {
+  content: " · ";
+}
+@media (max-width: 48em) {
+  .stage[data-variant="recent"] .scene[data-cover] time {
+    display: block;
+  }
+  .stage[data-variant="recent"] .scene[data-cover] time::before {
+    display: none;
   }
 }

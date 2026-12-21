@@ -1,5 +1,6 @@
 import { MantineProvider } from '@mantine/core';
 import type { ConsumerPlatformBiosItem, ConsumerReleaseManifest } from '@romd/consumer-api-client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   act,
   fireEvent,
@@ -1229,7 +1230,9 @@ describe('BrowserPlayer', () => {
     );
     renderBase(
       <MantineProvider>
-        <RouterProvider router={router} />
+        <QueryClientProvider client={new QueryClient()}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
       </MantineProvider>,
     );
     await screen.findByTitle(/browser player/i);

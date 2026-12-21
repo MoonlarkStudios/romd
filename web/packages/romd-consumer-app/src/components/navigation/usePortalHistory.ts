@@ -18,6 +18,7 @@ interface Entry {
 function parent(path: string, state: unknown) {
   if (path.startsWith('/collections/')) return `/collections${collectionsSearch(state)}`;
   if (path.startsWith('/systems/')) return '/systems';
+  if (path === '/activity' || path === '/play-later') return '/my-games';
   if (path.startsWith('/activity/')) return '/activity';
   if (path.startsWith('/titles/')) return '/library';
   return '/';

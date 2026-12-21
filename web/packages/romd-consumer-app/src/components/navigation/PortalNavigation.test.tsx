@@ -188,6 +188,17 @@ function Shell({ change = vi.fn() }: { change?: (value: string | null) => void }
             }
           />
           <Route
+            path="/my-games"
+            element={
+              <Link
+                data-controller-default
+                to="/titles/one"
+              >
+                Recent game
+              </Link>
+            }
+          />
+          <Route
             path="/player-controls"
             element={<button type="button">Editor</button>}
           />
@@ -652,6 +663,24 @@ describe('Portal navigation', () => {
     await waitFor(() => expect(screen.getByRole('searchbox')).toHaveFocus());
     press('back');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('wraps to My Games with the shoulder and returns to its focused cover', async () => {
+    render(<Shell />);
+    press('earlier');
+    await waitFor(() =>
+      expect(within(screen.getByRole('main')).getByText('Recent game')).toHaveFocus(),
+    );
+    press('select');
+    await waitFor(() => expect(within(screen.getByRole('main')).getByText('Media')).toHaveFocus());
+    press('back');
+    await waitFor(() =>
+      expect(within(screen.getByRole('main')).getByText('Recent game')).toHaveFocus(),
+    );
+    press('later');
+    await waitFor(() =>
+      expect(within(screen.getByRole('main')).getByText('Featured')).toHaveFocus(),
+    );
   });
 
   it('cycles sections, hands listbox keys to Mantine, and keeps Back local to an open list', async () => {

@@ -33,6 +33,7 @@ import {
   IconPlayerPlayFilled,
   IconRefresh,
 } from '@tabler/icons-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useContext, useEffect, useId, useState } from 'react';
 import {
   Link,
@@ -69,12 +70,14 @@ import {
 } from '../services/browserPlayback';
 import { resumeIntent, type TitleResume } from '../services/browserResume';
 import { getDownloadVerificationUnavailableReason } from '../services/downloadVerification';
+import { takeExitSave } from '../services/exitSave';
 import { ConsumerGameUnavailableError } from '../services/libraryErrors';
 import type { PlayerCapabilityResult } from '../services/playerBridge';
 import { canPlayWithShipWeb } from '../services/shipWebPlayback';
 import { artworkDeliveryUrl, selectArtwork, titleLogoWidth } from '../utils/artwork';
 import { formatBytes } from '../utils/format';
 import { releaseVersionName } from '../utils/library';
+import { formatDuration } from '../utils/playTime';
 import { buildTitleGallery } from '../utils/titleGallery';
 import classes from './TitleDetail.module.css';
 
@@ -705,8 +708,35 @@ const saveTime = new Intl.DateTimeFormat(undefined, {
   minute: '2-digit',
 });
 
-function SaveCaption({ point }: { point: TitleResume['point'] }) {
-  const { slot, savedAt } = point;
+function SaveCaption({ resume }: { resume: TitleResume }) {
+  const { slot, savedAt } = resume.point;
+  const cache = useQueryClient();
+  const [notice, setNotice] = useState<ReturnType<typeof takeExitSave>>();
+  useEffect(() => {
+    const confirmed = takeExitSave(cache, resume);
+    if (confirmed) setNotice(confirmed);
+  }, [
+    cache,
+    resume,
+  ]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(undefined), 6000);
+    return () => window.clearTimeout(timer);
+  }, [
+    notice,
+  ]);
+  if (notice)
+    return (
+      <output className={classes.confirmation}>
+        <IconCheck
+          size={16}
+          aria-hidden
+        />{' '}
+        Saved in this browser
+        {notice.seconds != null && ` · ${formatDuration(notice.seconds)} played`}
+      </output>
+    );
   const source = slot === 'resume' ? 'Saved' : slot === 'quick' ? 'Quick save ·' : `Slot ${slot} ·`;
   return (
     <>
@@ -789,7 +819,12 @@ function HeroActions({
     !checking &&
     (retry
       ? 'Couldn’t check the save in this browser.'
-      : resume && <SaveCaption point={resume.point} />);
+      : resume && (
+          <SaveCaption
+            key={`${resume.saveId}:${resume.point.savedAt}`}
+            resume={resume}
+          />
+        ));
   const description = [
     preview && previewId,
     hasVersions && versionId,
