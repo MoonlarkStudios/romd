@@ -8,7 +8,48 @@ import {
   getBrowserPlaybackPreflight,
   getBrowserPlaybackSupport,
   hasBrowserPlaybackPlatform,
+  hasPlaybackAdapter,
 } from './browserPlayback';
+
+describe('GameCube adapter readiness', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('skips unrelated cores and canceled launches and handles adapter errors', async () => {
+    const requestAdapter = vi.fn().mockRejectedValue(new Error('unavailable'));
+    vi.stubGlobal('navigator', {
+      gpu: {
+        requestAdapter,
+      },
+    });
+    const controller = new AbortController();
+    expect(await hasPlaybackAdapter('snes', controller.signal)).toBe(true);
+    expect(await hasPlaybackAdapter('gc', AbortSignal.abort())).toBe(false);
+    expect(requestAdapter).not.toHaveBeenCalled();
+    expect(await hasPlaybackAdapter('gc', controller.signal)).toBe(false);
+    expect(requestAdapter).toHaveBeenCalledOnce();
+  });
+
+  it('bounds a stalled request and releases the deadline on cancellation', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('navigator', {
+      gpu: {
+        requestAdapter: () => new Promise(() => {}),
+      },
+    });
+    const controller = new AbortController();
+    const canceled = hasPlaybackAdapter('gc', controller.signal);
+    controller.abort();
+    expect(await canceled).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    const stalled = hasPlaybackAdapter('gc', new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await stalled).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
 
 const title = {
   id: 'title-1',

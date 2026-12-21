@@ -217,7 +217,7 @@ describe('BrowserPlayer', () => {
     expect(bridgeHarness.create).not.toHaveBeenCalled();
   });
 
-  it('sends one verified GameCube disc and an account-scoped save to the isolated player without a BIOS', async () => {
+  function gameCubeBrowser(requestAdapter: () => Promise<unknown>) {
     vi.stubGlobal('crossOriginIsolated', true);
     vi.stubGlobal('WebGL2RenderingContext', vi.fn());
     vi.stubGlobal(
@@ -234,10 +234,29 @@ describe('BrowserPlayer', () => {
       'navigator',
       Object.create(original, {
         gpu: {
-          value: {},
+          value: {
+            requestAdapter,
+          },
         },
       }),
     );
+  }
+
+  it('stops before granting a disc when WebGPU is present without an adapter', async () => {
+    const requestAdapter = vi.fn().mockResolvedValue(null);
+    gameCubeBrowser(requestAdapter);
+    const title = createTitle();
+    title.system.key = 'gc';
+    const issue = preparePlayable(title, createManifest(), 'dolphin');
+    renderPlayer();
+    expect(await screen.findByText(/working WebGPU adapter/)).toBeInTheDocument();
+    expect(requestAdapter).toHaveBeenCalledOnce();
+    expect(issue).not.toHaveBeenCalled();
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
+  it('sends one verified GameCube disc and an account-scoped save to the isolated player without a BIOS', async () => {
+    gameCubeBrowser(async () => ({}));
     const title = createTitle();
     title.system.key = 'gc';
     const manifest = createManifest();

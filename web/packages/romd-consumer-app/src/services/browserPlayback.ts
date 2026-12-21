@@ -148,6 +148,44 @@ export type BrowserPlaybackSupport =
       reason: string;
     };
 
+// Chromium can expose navigator.gpu while every adapter is unavailable.
+// Probe only on an explicit GameCube launch, before issuing a media grant.
+// The isolated player still obtains and validates its own device.
+export async function hasPlaybackAdapter(system: string, signal: AbortSignal): Promise<boolean> {
+  if (platformForSystem(system)?.core !== DOLPHIN_CORE) return true;
+  if (signal.aborted) return false;
+  const gpu = (
+    navigator as Navigator & {
+      gpu?: {
+        requestAdapter(): Promise<unknown>;
+      };
+    }
+  ).gpu;
+  if (!gpu) return false;
+  let timer: number | undefined;
+  let cancel: (() => void) | undefined;
+  try {
+    const stopped = new Promise<null>((resolve) => {
+      cancel = () => resolve(null);
+      timer = window.setTimeout(cancel, 5000);
+      signal.addEventListener('abort', cancel, {
+        once: true,
+      });
+    });
+    return Boolean(
+      await Promise.race([
+        gpu.requestAdapter(),
+        stopped,
+      ]),
+    );
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+    if (cancel) signal.removeEventListener('abort', cancel);
+  }
+}
+
 export function getBrowserPlaybackPreflight(
   title: Pick<ConsumerTitleDetail, 'system'>,
   release: ConsumerRelease,
