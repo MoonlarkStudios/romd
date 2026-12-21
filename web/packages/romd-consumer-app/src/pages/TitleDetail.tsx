@@ -24,6 +24,7 @@ import type {
   ConsumerTitleCard,
   ConsumerTitleDetail,
 } from '@romd/consumer-api-client';
+import { systemKeys } from '@romd/foundation/catalog';
 import { SHIPWEB_RUNTIME } from '@romd/player-protocol';
 import {
   IconArrowLeft,
@@ -750,6 +751,7 @@ function HeroActions({
 }: HeroActionsProps) {
   const versionId = useId();
   const saveCaptionId = useId();
+  const previewId = useId();
   if (!selectedRelease) {
     return (
       <Group gap="sm">
@@ -765,6 +767,7 @@ function HeroActions({
   }
 
   const playable = playback?.status === 'playable';
+  const preview = playable && title.system.key === systemKeys.GameCube;
   const needsCheck = playback?.status === 'needs-manifest';
   const hasVersions = releases.length > 1;
   const launchLabel = retry
@@ -788,6 +791,7 @@ function HeroActions({
       ? 'Couldn’t check the save in this browser.'
       : resume && <SaveCaption point={resume.point} />);
   const description = [
+    preview && previewId,
     hasVersions && versionId,
     saveCaption && saveCaptionId,
   ]
@@ -810,6 +814,15 @@ function HeroActions({
       className={classes.heroActions}
       gap={6}
     >
+      {preview && (
+        <Text
+          id={previewId}
+          size="sm"
+          className={classes.saveCaption}
+        >
+          GameCube Preview · Performance varies by game and device.
+        </Text>
+      )}
       <div
         className={classes.primaryGroup}
         data-resume={resume ? true : undefined}

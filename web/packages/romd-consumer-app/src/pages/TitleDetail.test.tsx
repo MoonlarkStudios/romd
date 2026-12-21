@@ -455,11 +455,11 @@ describe('TitleDetail', () => {
       isError: false,
     } as ReturnType<typeof useTitleDetail>);
     render(<TitleDetail />);
-    expect(
-      screen.getByRole('link', {
-        name: /play now/i,
-      }),
-    ).toHaveAttribute('href', '/titles/title-1/releases/release-1/play');
+    const launch = screen.getByRole('link', {
+      name: /play now/i,
+    });
+    expect(launch).toHaveAttribute('href', '/titles/title-1/releases/release-1/play');
+    expect(launch).toHaveAccessibleDescription(/GameCube Preview/);
     expect(issueManifest).not.toHaveBeenCalled();
   });
 
