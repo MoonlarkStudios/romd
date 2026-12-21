@@ -1,10 +1,11 @@
 import emulatorJsPin from '../../../tools/emulatorjs/pin.json';
+import { dolphinRuntime } from './dolphinRuntime';
 
 export const DOLPHIN_PACKAGE_VERSION = emulatorJsPin.dolphin.version;
 // Existing IndexedDB slots record the first package with this Libretro
 // state layout. Only a serialization change requires a new compatibility ID.
 export const DOLPHIN_STATE_VERSION = '4.2.3-1';
-const packagePath = `/dolphin/${DOLPHIN_PACKAGE_VERSION}/`;
+const packagePath = dolphinRuntime.path;
 const dataPath = `${packagePath}data/`;
 const gpuPath = `${dataPath}cores/dolphin-webgpu/`;
 
@@ -195,6 +196,7 @@ export function configureDolphin(
       try {
         await assets.startDolphinGPU(runtime, gpuFailed, {
           display: canvas,
+          ...dolphinRuntime.presentation,
         });
       } catch (error) {
         gpuFailed();

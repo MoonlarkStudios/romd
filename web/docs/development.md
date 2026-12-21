@@ -150,6 +150,59 @@ installed core set as the server. If configuring a core subset, include
 `dolphin` for GameCube. Restart Vite after changing packages. The player
 advertises Dolphin automatically when installed.
 
+### Compare a local Dolphin backend
+
+Use a dedicated source session, a test library you control and a fresh
+browser profile. The development player can run code built outside ROMD.
+Treat both the local build and its issuer as trusted. Keep this server on
+loopback. Never expose the lab on a shared or production player.
+
+1. Stage the approved package as above. In the private Dolphin Web checkout,
+   follow `test/qualification/README.md` to publish both development
+   snapshots to one private directory outside the web workspace.
+2. From the ROMD root, set the selection before starting the source stack.
+
+```sh
+export ROMD_DOLPHIN_LAB=/absolute/path/to/dolphin-web/test-results/lab
+pnpm --dir web dolphin:select "$ROMD_DOLPHIN_LAB" release
+mise run dev
+```
+
+3. Sign in through the consumer portal. Run the steps below to save a
+   checkpoint. Use the same test profile for both arms. In another shell
+   with the same lab path select `baseline` for the local C++ control or
+   `rust` for its matching five-pass compiler worker.
+
+```sh
+pnpm --dir web dolphin:select "$ROMD_DOLPHIN_LAB" baseline --diagnostics
+pnpm --dir web dolphin:select "$ROMD_DOLPHIN_LAB" rust --diagnostics
+pnpm --dir web dolphin:select "$ROMD_DOLPHIN_LAB" release
+```
+
+Run one command per change. A package built with `--isolate-assembly`
+also exposes `rust-inline` to compare the same compiler on the player
+thread with `rust` running in a dedicated worker. Leave the game
+normally and launch again.
+The next player document receives the variant, package version,
+SHA-256 manifest identity and diagnostics flag in the `romd-dolphin`
+meta tag. Its dynamic imports use that same address. Verify the manifest
+against the CLI output, restore the same slot, and check region readiness.
+A running page keeps its selection. Only four local snapshots stay
+resident. An evicted page can fail on a late request and must be relaunched.
+Use the optional diagnostic events for observation. Omit the flag for CPU
+comparisons.
+
+The Vite development plugin reads only the explicit local selection.
+It requires the approved release and checks both development manifests,
+the shared core and frontend, the worker interface and save envelope.
+It rejects a simultaneous package override, preview or build. Rebuilding
+a worker publishes a new snapshot. Run the selection command again to
+activate it. No player URL, portal input, grant, media verifier, save key
+or release pin changes. Do not use personal saves to test compatibility.
+Return to `release`, then start a normal session without the lab variable
+to remove the selector. Never publish the development folder or browser
+profile.
+
 ### Verify GameCube launch and resume
 
 1. Sign in with a test profile and open a complete single-disc GameCube

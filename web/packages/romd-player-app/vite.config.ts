@@ -1,16 +1,31 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import { isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 import pin from '../../tools/emulatorjs/pin.json';
+import { dolphinLab } from './dolphinLab';
 import { dolphinPackagePlugin } from './dolphinPackage';
 import {
   createDevelopmentPlayerConfig,
   developmentPlayerConfigPlugin,
 } from './src/devPlayerConfig';
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command, isPreview }) => {
+  const lab = process.env.ROMD_DOLPHIN_LAB;
+  if (lab && (command !== 'serve' || isPreview || mode !== 'development')) {
+    throw new Error('The local Dolphin lab requires the development server.');
+  }
+  if (lab && process.env.ROMD_DOLPHIN_PACKAGE) {
+    throw new Error('Select one Dolphin package source.');
+  }
   const envDirectory = new URL('../..', import.meta.url);
+  if (lab) {
+    const path = relative(realpathSync(envDirectory), realpathSync(lab));
+    if (!isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`)) {
+      throw new Error('Keep the Dolphin lab outside the web workspace.');
+    }
+  }
   const remote =
     process.env.ROMD_DEV_PLAYER_CONFIG && JSON.parse(process.env.ROMD_DEV_PLAYER_CONFIG);
   const env = remote
@@ -27,6 +42,9 @@ export default defineConfig(({ mode }) => {
     pin,
     process.env.ROMD_DOLPHIN_PACKAGE,
   );
+  if (lab && !dolphin) {
+    throw new Error('Stage the approved release before enabling the Dolphin lab.');
+  }
   if (!dolphin && developmentConfig.cores.includes('dolphin')) {
     if (env.VITE_ROMD_PLAYER_CORES?.trim()) {
       throw new Error('The configured Dolphin core requires its matching player package.');
@@ -51,6 +69,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       developmentPlayerConfigPlugin(developmentConfig),
+      lab ? dolphinLab(lab, pin) : undefined,
       dolphin,
     ],
     resolve: {
