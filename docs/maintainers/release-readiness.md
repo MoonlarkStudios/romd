@@ -1,5 +1,8 @@
 # Release readiness
 
+For a build including GameCube, follow the
+[Preview candidate checklist](gamecube-preview.md) as well.
+
 Use this checklist to assemble evidence for one release candidate. It does not
 record a release pass. Current source and tests establish implementation;
 accepted decisions establish intent; historical results qualify only their
