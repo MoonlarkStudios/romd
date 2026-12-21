@@ -51,8 +51,9 @@ uncompressed 8 KiB BIOS. Sega 32X uses cartridge games only.
 | GameCube (Preview) | RVZ, ISO, GCM | Dolphin | None |
 
 GameCube uses the installed [Dolphin package](../architecture/browser-player.md#gamecube-playback)
-on a desktop browser with WebGPU, WebGL 2, OffscreenCanvas, shared memory
-and WebAssembly JSPI. The player must be cross-origin isolated. Support
+on a desktop browser with WebGPU, WebGL 2, OffscreenCanvas, shared memory,
+WebAssembly JSPI and gzip `DecompressionStream` support. The player must
+be cross-origin isolated. Support
 and performance vary by browser, GPU driver, device and game.
 One GameCube image can be up to 1,459,978,240 bytes. Use the player
 menu to save and resume. In-game memory cards are unavailable.
@@ -85,6 +86,34 @@ disc switching are outside browser support. Compatibility, controller
 mappings and saves vary by game and core. The player must advertise the
 core and disc support. The browser must support WebAssembly and secure-context
 SHA-256.
+
+### Trying GameCube Preview
+
+Use a recent desktop browser with hardware acceleration and its normal
+settings. Start with a test profile and a game you can safely restart.
+Leave your usual saves alone. If play is unavailable, report the message
+and where it appeared. Avoid turning off browser protections.
+
+1. Open the game in the library and choose **Play Now**, then **Start game**.
+   Note the wait until the first moving picture and usable controls. Open
+   **Controls** to check the bindings. Move and press buttons with the
+   keyboard and, if available, a wired or wireless controller.
+2. Play through a transition, pause, return to the game and switch tabs
+   briefly. Check that sound stops on pause and recovers with the picture.
+   If a controller disconnects, try reconnecting and checking input again.
+3. Save to an empty slot. Choose **Save & quit**, reopen the same game
+   in the same browser profile and choose **Resume**. Check your position,
+   inputs and audio. Try another game and return to the first. Keep site
+   storage intact for the next test.
+4. If possible, play for 15 minutes. Note the approximate minute of any
+   freeze, sound gap, slowdown or lost input and whether repeating the
+   same action reproduces it. A short account of smooth play helps too.
+
+For feedback, include the browser and OS versions, general device class,
+controller type, approximate session length and the steps above that
+worked or failed. Review any optional diagnostics before sharing. Leave
+out account details, server URLs, game files, save data and raw network
+or browser logs.
 
 ### Choosing firmware
 

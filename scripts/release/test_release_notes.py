@@ -4,6 +4,17 @@ from release_notes import render
 
 
 class ReleaseNotesTests(unittest.TestCase):
+    def test_preview_limits_and_source_references_follow_the_release_tag(self):
+        for qualified in (False, True):
+            with self.subTest(qualified=qualified):
+                page = render('owner/repo', 'v1.2.3-rc.1', 'a' * 40, 'mame0289.tar.gz', qualified=qualified)
+                for term in ('GameCube Preview', 'Rust compilation by default', 'interpreter fallback',
+                             'In-game memory cards are unavailable', 'local diagnostics'):
+                    self.assertIn(term, page)
+                for path in ('docs/features/playback-compatibility.md#trying-gamecube-preview',
+                             'web/tools/emulatorjs/pin.json', 'THIRD_PARTY_NOTICES.md'):
+                    self.assertIn('https://github.com/owner/repo/blob/v1.2.3-rc.1/' + path + ')', page)
+
     def test_qualified_page_leads_with_installation_and_five_explicit_assets(self):
         page = render('owner/repo', 'v1.2.3-rc.1', 'a' * 40, 'mame0289.tar.gz', qualified=True)
         self.assertLess(page.index('Download and install'), page.index('Verification and source'))

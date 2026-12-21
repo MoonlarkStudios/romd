@@ -118,7 +118,8 @@ and the [consumer API stability policy](../../docs/decisions/consumer-api-stabil
 ## GameCube player package
 
 Use desktop Chromium with hardware WebGPU, WebGL 2, OffscreenCanvas,
-WebAssembly JSPI and shared memory. The consumer and player require
+WebAssembly JSPI, shared memory and gzip `DecompressionStream` support.
+The consumer and player require
 HTTPS or loopback and separate origins. A proxy must preserve both
 documents' isolation headers.
 

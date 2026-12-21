@@ -68,6 +68,12 @@ def render(repository, tag, revision, source_name, *, qualified=False, promoted_
 - Curate metadata and artwork, organize collections and share household libraries.
 - Browse and download your games, with isolated browser playback for supported systems.
 
+### GameCube Preview
+
+Compatible desktop browsers can play single-disc GameCube games from the library. The player enables selective Rust compilation by default and retains C++ and interpreter fallback. Hardware WebGPU, WebAssembly JSPI and cross-origin isolation are required. Compatibility and performance vary by game and device.
+
+Use the player's save slots, **Resume** and **Save & quit**. In-game memory cards are unavailable. See [Trying GameCube Preview]({docs}features/playback-compatibility.md#trying-gamecube-preview) for the controller check and local diagnostics. Administrators can disable Rust compilation or GameCube playback independently in the [player configuration]({docs}self-hosting/configuration.md).
+
 ## Installation and support
 
 This release targets **Linux amd64 with Docker**. {installation}
@@ -85,6 +91,8 @@ and [third-party consumer authentication]({docs}self-hosting/third-party-consume
 ## Verification and source
 
 [Attestations]({download}{attestations}) · [CHD tooling source (GPL)]({download}{source_name})
+
+See the [Dolphin Web package pin]({project}/blob/{tag}/web/tools/emulatorjs/pin.json) and [third-party notices]({project}/blob/{tag}/THIRD_PARTY_NOTICES.md) for the browser runtime revisions and source information.
 
 The attestations file holds signed provenance and an SBOM for the bundle and for five of the six images it runs: the four ROMD images (admin, consumer, worker and player) and PostgreSQL. The sixth, the nginx ingress, is the upstream image pinned by digest in the bundle's `compose.yaml`; the bundle's attestation covers that pin, and ROMD publishes no separate attestation for the image. Verify them with the [GitHub CLI](https://cli.github.com/); no GitHub login is needed:
 
