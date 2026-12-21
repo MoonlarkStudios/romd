@@ -48,12 +48,22 @@ uncompressed 8 KiB BIOS. Sega 32X uses cartridge games only.
 | Sega CD / Mega-CD | CUE/BIN, CHD, ISO | Genesis Plus GX | Required 128 KiB BIOS for the disc region |
 | TurboGrafx-CD / PC Engine CD | CUE/BIN, CHD | Beetle PCE | Required 256 KiB System Card, preferably Super System Card 3.0 |
 | 3DO | CUE/BIN, CHD, ISO | Opera | Required 1 MiB system BIOS |
-| GameCube | RVZ, ISO, GCM | Dolphin | None |
+| GameCube (Preview) | RVZ, ISO, GCM | Dolphin | None |
 
 GameCube uses the installed [Dolphin package](../architecture/browser-player.md#gamecube-playback)
-on a desktop browser with WebGPU, shared memory and WebAssembly JSPI.
+on a desktop browser with WebGPU, WebGL 2, OffscreenCanvas, shared memory
+and WebAssembly JSPI. The player must be cross-origin isolated. Support
+and performance vary by browser, GPU driver, device and game.
 One GameCube image can be up to 1,459,978,240 bytes. Use the player
 menu to save and resume. In-game memory cards are unavailable.
+
+For a playback issue, move the pointer over the game and open **Diagnostics**
+in the lower right. Choose **Download diagnostics** to save a local JSON
+report. Review it before sharing. It contains capability flags, the player
+package version and compiler, presentation and audio status. It excludes
+account names, game names, disc contents and saves. Nothing is uploaded
+automatically. When reporting problems, describe the action, whether it
+happens after Resume, and what you saw or heard.
 
 The browser downloads and verifies the full disc before launch. For other systems the
 limit is 832 MiB per release, including all tracks. Large discs can require several

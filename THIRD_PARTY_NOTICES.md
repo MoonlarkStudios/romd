@@ -141,13 +141,21 @@ Additional directory-level details appear in
 Thanks to the [EmulatorJS project](https://github.com/EmulatorJS/EmulatorJS)
 and the authors and contributors of its emulator cores.
 
-This repository does not contain EmulatorJS or any compiled emulator cores.
-Browser playback defaults to the numeric versioned official EmulatorJS CDN
+The player image includes a separate GameCube Preview package from
+[Dolphin Web](https://github.com/MoonlarkStudios/dolphin-web). The
+package includes the matched EmulatorJS frontend, RetroArch, Dolphin,
+WebGPU support and Rust modules. The versioned `/dolphin/<version>/`
+directory on the player origin contains `manifest.json`, `sources.json`
+and `licenses/`. The source index identifies the exact integration commit,
+upstream revisions, build inputs and notices. Keep corresponding source
+and build instructions available to recipients with the package.
+The image inventory records the archive and manifest checksums.
+
+For the other cores, browser playback defaults to the numeric versioned official EmulatorJS CDN
 path selected by `web/tools/emulatorjs/pin.json`. Operators can instead point
 the dedicated player origin at a compatible mirror. CDN mode discloses the
 player's IP address and requested EmulatorJS/core assets to the CDN; it does
-not disclose ROMD bearer tokens or signed content-grant URLs. A deterministic
-self-hosted bundle is deferred to browser-player Phase 2.
+not disclose ROMD bearer tokens or signed content-grant URLs.
 
 The EmulatorJS runtime is distributed under the
 [GNU General Public License, version 3](https://cdn.emulatorjs.org/4.2.3/LICENSE). Each compiled core archive embeds its own license text (`license.txt`

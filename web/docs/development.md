@@ -122,17 +122,18 @@ WebAssembly JSPI and shared memory. The consumer and player require
 HTTPS or loopback and separate origins. A proxy must preserve both
 documents' isolation headers.
 
-Obtain the trusted Dolphin Web 4.2.3-5 bundle from the build owner.
-Keep private assets and compiler workspaces outside the player tree.
-From `web/`, install the bundle before starting Vite or building the
-player image.
+The player build reads `web/tools/emulatorjs/pin.json`. Until a public
+archive is pinned, put the matching `dolphin-web-<version>.tar.gz` in
+the ignored `web/tools/emulatorjs/artifacts/` directory. Keep media, saves
+and compiler workspaces outside the player tree. Run from `web/` before
+starting Vite.
 
 ```sh
-pnpm dolphin:stage /absolute/path/to/emulatorjs-build/4.2.3-5
+pnpm dolphin:acquire
 ```
 
-The installer checks the manifest SHA-256 against `dolphin.manifestSha256`
-in `web/tools/emulatorjs/pin.json`, verifies each asset, and copies only
+The installer checks the archive and manifest SHA-256, source commit,
+compiler interfaces and each asset. It copies only
 listed files into the ignored `web/tools/emulatorjs/dolphin/` directory.
 A locally rebuilt package must match the approved digest. For a new
 release, verify the build and save compatibility, then update the package
@@ -141,7 +142,28 @@ serialization format remains compatible. Repeating
 the install with identical bytes is safe. For a separate local build,
 `ROMD_DOLPHIN_PACKAGE` can point Vite directly at the package directory.
 Only stage trusted packages. A private source build requires access to
-Dolphin Web and is not part of the public checkout.
+Dolphin Web and is not part of the public checkout. For an unpacked
+matching build use `pnpm dolphin:stage /absolute/path/to/package`.
+Production image builds always verify the archive independently.
+
+To reproduce the package, check out `dolphin.sourceCommit` in a clean
+Dolphin Web checkout and follow its pinned Linux linked-player workflow,
+including its upstream source rebuild. With those inputs in place, run
+the following from that checkout. Use a new bundle directory on every run.
+
+```sh
+npm run build:emulatorjs
+npm run inspect:libretro
+npm run test:emulatorjs-build
+mkdir -p test-results
+npm run bundle:emulatorjs -- "$PWD/test-results/player"
+npm run archive:emulatorjs -- "$PWD/test-results/player" "$PWD/test-results"
+```
+
+Compare both digests with the ROMD pin and repeat with an independent
+checkout. With the archive in place and web dependencies installed,
+run `mise exec -- python3 scripts/validation/run.py --group web.publication`
+from the ROMD root to acquire, build and verify the actual player output.
 
 Start the [managed stack](../../docs/development/getting-started.md#3-start-the-application)
 with `mise run dev` from the root. For a
@@ -232,9 +254,12 @@ profile.
 4. When both representations are available, check that a save made on
    the original still resumes after the portal switches to the stored RVZ.
    Use the same user, browser profile and player origin throughout.
-5. Check that another account has no resume point. Check a player image
-   without the package and confirm it omits Dolphin from its capability
-   list while the standard cores remain available.
+5. Check that another account has no resume point. Set
+   `ROMD_PLAYER_DOLPHIN_RUST_ENABLED=false` and recreate the player. Verify
+   the same slot on C++ and again after re-enabling Rust. Then use
+   `ROMD_PLAYER_GAMECUBE_ENABLED=false` to confirm that the player omits
+   Dolphin while the standard cores remain available. Reset both controls
+   after the test. A missing package must fail the release build.
 
 If a rebuild leaves both original and stored RVZ formats unsupported,
 check the [decoder verification evidence](../../docs/architecture/game-media.md)

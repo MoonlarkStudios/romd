@@ -216,13 +216,29 @@ is blocked, the player can only rediscover the older ID from that exact sheet.
 The consumer selects the Dolphin Libretro core for GameCube. The
 [versioned player package](../../web/docs/development.md#gamecube-player-package)
 includes a matching EmulatorJS frontend, RetroArch worker, WebGPU presenter,
-Rust compiler policy, planner, notices and source references. It ships
-separately from the standard CDN cores. The player reads only files
-listed in the verified manifest under `/dolphin/4.2.3-5/`. The pin
-binds that version to a specific SHA-256 digest of the manifest. The Vite
-build and player image use the same package verifier. An absent package
-removes Dolphin from the installed core list. A malformed package fails
-the build. Explicit core subsets can only narrow the installed list.
+planner, compiler, notices and source references. The player serves these
+assets under `/dolphin/<version>/` independently of CDN configuration.
+The pin records the source commit and SHA-256 of both the archive and its
+manifest. Vite and the player image share a verifier. Development without
+the package omits GameCube. A production image build requires every
+release component, even if the operator disables GameCube at startup.
+Explicit core subsets can only narrow the installed list.
+
+The small Rust admission policy bounds region memory in both configurations.
+The optional compiler has two jobs. It rewrites eligible C++ Wasm fragments
+in a batch and can compile a checked 51-instruction paired-single path
+directly from PowerPC. Direct code requires a matching translator, layout,
+live RAM, entry owner and source hash, fused arithmetic and the supported
+floating-point mode. The original path remains available when guards fail.
+The browser assembles regions in a worker and can precompile them until
+the first restore. The CPU rechecks installation and invalidation. No
+persistent translations or training profiles are loaded.
+
+The local report separates policy, queued rewrites, queued direct bodies
+and compiler fallback events. A queued count cannot establish that guest
+execution reached the body. Only a separate instrumented check records
+direct completions, helper use and original-path entries. Keep instrumented
+results out of performance comparisons.
 
 The consumer's HTML responses and the player document set COOP
 `same-origin` and COEP `credentialless`. The portal delegates cross-origin
