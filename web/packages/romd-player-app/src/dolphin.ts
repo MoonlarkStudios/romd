@@ -36,6 +36,7 @@ export const dolphinControlLabels = {
 
 interface DolphinRuntime {
   canvas: HTMLCanvasElement;
+  dolphinRustEnabled?: boolean;
   _DolphinWeb_SetFusedMadd(enabled: number): void;
   presentation?: {
     resetEvents?: EventTarget;
@@ -151,6 +152,7 @@ export function configureDolphin(
   view: Window,
   assets: DolphinPackage,
   fail: (message: string) => void,
+  rustEnabled: boolean,
 ): DolphinSession {
   let current: DolphinEmulator | undefined;
   const closing = new AbortController();
@@ -177,6 +179,9 @@ export function configureDolphin(
         throw new Error('The GameCube session has closed.');
       }
       current = emulator;
+      // The lab installs its own selected compiler. Bind the ordinary policy
+      // before the presenter starts preparing regions for this document.
+      runtime.dolphinRustEnabled = !dolphinRuntime.lab && rustEnabled;
       runtime.onDolphinStop = () => {
         if (!closing.signal.aborted) fail('Dolphin stopped. Close the player and try again.');
       };

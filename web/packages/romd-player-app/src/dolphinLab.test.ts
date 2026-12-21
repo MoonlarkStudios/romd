@@ -127,6 +127,7 @@ it('pins the current pair while a new worker is published and restores the appro
     identity: pin.dolphin.manifestSha256,
   });
   expect(dolphinRuntime).toEqual({
+    lab: false,
     path: `/dolphin/${pin.dolphin.version}/`,
     presentation: {},
   });

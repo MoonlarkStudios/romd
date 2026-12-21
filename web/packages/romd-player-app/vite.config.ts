@@ -28,15 +28,23 @@ export default defineConfig(({ mode, command, isPreview }) => {
   }
   const remote =
     process.env.ROMD_DEV_PLAYER_CONFIG && JSON.parse(process.env.ROMD_DEV_PLAYER_CONFIG);
+  if (
+    remote &&
+    Object.hasOwn(remote, 'dolphinRustEnabled') &&
+    (typeof remote.dolphinRustEnabled !== 'boolean' || !remote.cores.includes('dolphin'))
+  ) {
+    throw new Error('Invalid Dolphin compiler setting from the connected player.');
+  }
   const env = remote
     ? {
         VITE_ROMD_PLAYER_ALLOWED_PARENTS: remote.parent,
         VITE_ROMD_PLAYER_EMULATORJS_SOURCE: remote.emulatorJs.source,
         VITE_ROMD_PLAYER_EMULATORJS_DATA_PATH: remote.emulatorJs.dataPath,
         VITE_ROMD_PLAYER_CORES: remote.cores.join(','),
+        VITE_ROMD_PLAYER_DOLPHIN_RUST_ENABLED:
+          remote.dolphinRustEnabled === true ? 'true' : 'false',
       }
     : loadEnv(mode, fileURLToPath(envDirectory), 'VITE_ROMD_PLAYER_');
-  const developmentConfig = createDevelopmentPlayerConfig(env);
   const dolphin = dolphinPackagePlugin(
     fileURLToPath(new URL(`tools/emulatorjs/dolphin/${pin.dolphin.version}/`, envDirectory)),
     pin,
@@ -45,12 +53,10 @@ export default defineConfig(({ mode, command, isPreview }) => {
   if (lab && !dolphin) {
     throw new Error('Stage the approved release before enabling the Dolphin lab.');
   }
-  if (!dolphin && developmentConfig.cores.includes('dolphin')) {
-    if (env.VITE_ROMD_PLAYER_CORES?.trim()) {
-      throw new Error('The configured Dolphin core requires its matching player package.');
-    }
-    developmentConfig.cores = developmentConfig.cores.filter((core) => core !== 'dolphin');
-  }
+  const developmentConfig = createDevelopmentPlayerConfig(env, {
+    dolphinInstalled: Boolean(dolphin),
+    lab: Boolean(lab),
+  });
   if (existsSync(new URL('./public/shipweb/ready.json', import.meta.url))) {
     developmentConfig.shipWeb = true;
   }

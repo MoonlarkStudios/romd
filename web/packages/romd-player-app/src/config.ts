@@ -27,6 +27,7 @@ export interface PlayerRuntimeConfig {
   cores: string[];
   allowedParents: string[];
   discMedia?: boolean;
+  dolphinRustEnabled?: boolean;
   shipWeb?: boolean;
 }
 
@@ -111,6 +112,14 @@ export function parsePlayerRuntimeConfig(
   if (cores.includes(DOLPHIN_CORE) && value.discMedia !== true) {
     throw new PlayerConfigError('The Dolphin core requires disc delivery.');
   }
+  if (
+    Object.hasOwn(value, 'dolphinRustEnabled') &&
+    (!cores.includes(DOLPHIN_CORE) || typeof value.dolphinRustEnabled !== 'boolean')
+  ) {
+    throw new PlayerConfigError(
+      'The Dolphin compiler setting requires a boolean and the Dolphin core.',
+    );
+  }
   if (cores.some((core) => !pinnedCores.has(core))) {
     throw new PlayerConfigError('Player config advertises a core that is not in the pin.');
   }
@@ -135,6 +144,9 @@ export function parsePlayerRuntimeConfig(
     allowedParents,
     ...(value.discMedia === true && {
       discMedia: true,
+    }),
+    ...(Object.hasOwn(value, 'dolphinRustEnabled') && {
+      dolphinRustEnabled: value.dolphinRustEnabled === true,
     }),
     ...(value.shipWeb === true && {
       shipWeb: true,

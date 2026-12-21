@@ -12,6 +12,7 @@ interface PlayerDevelopmentConfig {
   cores: string[];
   allowedParents: string[];
   discMedia?: boolean;
+  dolphinRustEnabled?: boolean;
   shipWeb?: boolean;
 }
 
@@ -20,7 +21,17 @@ type PlayerDevelopmentEnv = Record<string, string | undefined>;
 const pin = validatePin(emulatorJsPinJson);
 const officialDataPath = `https://cdn.emulatorjs.org/${pin.version}/data/`;
 
-export function createDevelopmentPlayerConfig(env: PlayerDevelopmentEnv): PlayerDevelopmentConfig {
+function enabled(env: PlayerDevelopmentEnv, key: string): boolean {
+  const value = env[key];
+  if (value === undefined || value === 'true') return true;
+  if (value === 'false') return false;
+  throw new Error(`${key} must be true or false.`);
+}
+
+export function createDevelopmentPlayerConfig(
+  env: PlayerDevelopmentEnv,
+  { dolphinInstalled = true, lab = false } = {},
+): PlayerDevelopmentConfig {
   const source = env.VITE_ROMD_PLAYER_EMULATORJS_SOURCE?.trim() || 'cdn';
   if (source !== 'cdn') {
     throw new Error('VITE_ROMD_PLAYER_EMULATORJS_SOURCE must be cdn.');
@@ -34,6 +45,19 @@ export function createDevelopmentPlayerConfig(env: PlayerDevelopmentEnv): Player
   if (configuredCores.some((core) => !pinnedCores.has(core))) {
     throw new Error('VITE_ROMD_PLAYER_CORES contains a core outside the EmulatorJS pin.');
   }
+  if (
+    !dolphinInstalled &&
+    configuredCores.includes('dolphin') &&
+    env.VITE_ROMD_PLAYER_CORES?.trim()
+  ) {
+    throw new Error('The configured Dolphin core requires its matching player package.');
+  }
+  const gameCube = enabled(env, 'VITE_ROMD_PLAYER_GAMECUBE_ENABLED');
+  const rust = enabled(env, 'VITE_ROMD_PLAYER_DOLPHIN_RUST_ENABLED');
+  const cores = configuredCores.filter(
+    (core) => core !== 'dolphin' || (dolphinInstalled && gameCube),
+  );
+  if (!cores.length) throw new Error('Disabling GameCube leaves no enabled player cores.');
 
   const allowedParents = splitList(env.VITE_ROMD_PLAYER_ALLOWED_PARENTS, [
     'http://localhost:5174',
@@ -47,7 +71,10 @@ export function createDevelopmentPlayerConfig(env: PlayerDevelopmentEnv): Player
       source: 'cdn',
       dataPath,
     },
-    cores: configuredCores,
+    cores,
+    ...(cores.includes('dolphin') && {
+      dolphinRustEnabled: rust && !lab,
+    }),
     discMedia: true,
     allowedParents,
   };

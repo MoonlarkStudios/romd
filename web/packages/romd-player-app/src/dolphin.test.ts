@@ -1,6 +1,7 @@
 import { configureDolphin, prepareDolphinPackage } from './dolphin';
+import { dolphinRuntime } from './dolphinRuntime';
 
-function setup() {
+function setup(rustEnabled = true) {
   const failed = vi.fn();
   const assets = {
     probeRelaxedMadd: () => 'fused',
@@ -11,7 +12,7 @@ function setup() {
       ]),
     ),
   };
-  const session = configureDolphin(window, assets, failed);
+  const session = configureDolphin(window, assets, failed, rustEnabled);
   const stats = {
     active: true,
     epoch: 0,
@@ -75,6 +76,38 @@ describe('Dolphin package adapter', () => {
     await expect(prepareDolphinPackage(document, new File([], 'disc.iso'))).rejects.toThrow(
       'WebGL 2',
     );
+  });
+
+  it.each([
+    [
+      true,
+      false,
+      true,
+    ],
+    [
+      false,
+      false,
+      false,
+    ],
+    [
+      true,
+      true,
+      false,
+    ],
+  ])('sets the compiler before GPU startup (enabled %s, lab %s)', async (enabled, lab, expected) => {
+    const { gpu, session, emulator, assets } = setup(enabled);
+    const original = dolphinRuntime.lab;
+    dolphinRuntime.lab = lab;
+    assets.startDolphinGPU.mockImplementationOnce(async (runtime) => {
+      expect(runtime.dolphinRustEnabled).toBe(expected);
+    });
+    try {
+      await gpu.start(emulator);
+      expect(assets.startDolphinGPU).toHaveBeenCalledOnce();
+    } finally {
+      dolphinRuntime.lab = original;
+      session.dispose();
+    }
   });
 
   it('presents and captures the visible canvas and retires the worker once', async () => {

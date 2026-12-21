@@ -53,6 +53,7 @@ export function dolphinLab(directory: string, pin: DolphinPin): Plugin {
         const meta = document.querySelector('meta[name="romd-dolphin"]');
         const [variant,version,identity,diagnostics] = meta.content.split(':');
         export const dolphinRuntime = {
+          lab: true,
           path: variant === 'release' ? '/dolphin/' + version + '/' : '/dolphin/lab/' + identity + '/',
           presentation: diagnostics === '1' ? {diagnostics:true} : {},
         };

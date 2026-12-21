@@ -374,10 +374,15 @@ The dedicated player container (`romd-player`) accepts:
 | `ROMD_PLAYER_EMULATORJS_SOURCE` | `cdn` | Only accepted mode (`bundled` is deferred). |
 | `ROMD_PLAYER_EMULATORJS_DATA_PATH` | Pinned EmulatorJS CDN | Compatible HTTP(S) or root-relative mirror directory ending in `/`. |
 | `ROMD_PLAYER_CORES` | Pinned core list | Comma-separated subset of the shipped pinned cores. |
+| `ROMD_PLAYER_GAMECUBE_ENABLED` | `true` | Set to `false` to remove GameCube from browser playback. At least one allowed core must remain. |
+| `ROMD_PLAYER_DOLPHIN_RUST_ENABLED` | `true` | Set to `false` to keep GameCube playback on the C++ compiler. |
 
-GameCube uses the Dolphin Libretro package served by the player image.
-An image with the verified package includes `dolphin` by default. An
-image without it omits the core. Changing the CDN path cannot install it.
+The production player image requires the verified Dolphin Libretro package
+and includes `dolphin` by default. Neither switch overrides `ROMD_PLAYER_CORES`
+or installs a package. Use lowercase `true` or `false`, recreate the player
+container and launch a new game for changes to take effect. Existing saves
+keep their identity across compiler settings. GameCube assets always come
+from the player image, even when other cores use a CDN mirror.
 Preserve the consumer and player cross-origin isolation headers at your proxy.
 
 See [playback compatibility](../features/playback-compatibility.md) and

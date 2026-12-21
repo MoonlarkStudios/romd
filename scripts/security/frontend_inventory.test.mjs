@@ -85,9 +85,10 @@ function imageFixture(t) {
     .replace('/etc/romd/default.conf.template', './default.conf.template')
     .replace('/etc/nginx/conf.d/default.conf', './default.conf');
   writeFileSync(join(root, 'default.conf.template'), readFileSync(join(deployment, 'default.conf.template')));
-  function start(cores, parents = 'https://portal.example') {
+  function start(cores, parents = 'https://portal.example', settings = {}) {
     execFileSync('sh', ['-s'], { cwd: root, input: entrypoint, stdio: 'pipe', env: {
       PATH: process.env.PATH, ROMD_PLAYER_ALLOWED_PARENTS: parents, ROMD_PLAYER_CORES: cores,
+      ...settings,
     } });
     return JSON.parse(readFileSync(join(dist, 'player-config.json'), 'utf8'));
   }
@@ -101,7 +102,9 @@ test('without an installed Dolphin package neither the image nor an operator ove
   assert.equal(imagePin.dolphin, undefined);
   assert.ok(!inventory(playerTree, 'player', imagePin).components.some((c) => c.name === 'dolphin-web'));
   assert.deepEqual(start().cores, ['mgba']);
+  assert.equal(start(undefined, undefined, { ROMD_PLAYER_GAMECUBE_ENABLED: 'true' }).dolphinRustEnabled, undefined);
   assert.throws(() => start('dolphin'), /not in the image pin/);
+  assert.throws(() => start('dolphin', undefined, { ROMD_PLAYER_GAMECUBE_ENABLED: 'false' }), /not in the image pin/);
 });
 
 test('a verified package joins the default core list, retains parent and subset limits, and carries its digest into the SBOM', (t) => {
@@ -114,12 +117,25 @@ test('a verified package joins the default core list, retains parent and subset 
   assert.equal(runtime.properties.find((p) => p.name === 'romd:manifest-sha256').value, manifestSha256);
   const config = start();
   assert.deepEqual(config.cores, ['mgba', 'dolphin']);
+  assert.equal(config.dolphinRustEnabled, true);
   assert.equal(config.discMedia, true);
   assert.deepEqual(config.allowedParents, ['https://portal.example']);
   const rendered = readFileSync(join(root, 'default.conf'), 'utf8');
   assert.match(rendered, /frame-ancestors https:\/\/portal\.example;/);
   assert.deepEqual(start('mgba').cores, ['mgba']);
+  assert.equal(start('mgba').dolphinRustEnabled, undefined);
   assert.deepEqual(start('dolphin').cores, ['dolphin']);
+  const cpp = start(undefined, undefined, { ROMD_PLAYER_DOLPHIN_RUST_ENABLED: 'false' });
+  assert.deepEqual(cpp, { ...config, dolphinRustEnabled: false });
+  const off = { ROMD_PLAYER_GAMECUBE_ENABLED: 'false' };
+  assert.deepEqual(start(undefined, undefined, off), start('mgba'));
+  assert.throws(() => start('dolphin', undefined, off), /no enabled player cores/);
+  assert.throws(() => start('mgba,dolphin,dolphin', undefined, off), /duplicate/);
+  for (const name of ['ROMD_PLAYER_GAMECUBE_ENABLED', 'ROMD_PLAYER_DOLPHIN_RUST_ENABLED']) {
+    for (const value of ['', 'TRUE', '0', 'false ']) {
+      assert.throws(() => start(undefined, undefined, { [name]: value }), /must be true or false/);
+    }
+  }
   assert.throws(() => start('dolphin,unknown'), /not in the image pin/);
   assert.throws(() => start('dolphin', 'https://portal.example;'), /invalid characters in ROMD_PLAYER_ALLOWED_PARENTS/);
 });

@@ -255,19 +255,20 @@ describe('PlayerBridge', () => {
       expect(lastMessage(port)).toMatchObject({
         event: 'error',
         code: 'unsupported-core',
+        message: expect.stringContaining('WebGPU'),
       });
       expect(createObjectURL).not.toHaveBeenCalled();
       bridge.dispose();
     });
 
-    function dolphinBridge() {
+    function dolphinBridge(runtime: PlayerRuntimeConfig = withDolphin) {
       vi.spyOn(protocol, 'supportsDolphin').mockReturnValue(true);
       const prepare = vi.spyOn(dolphin, 'prepareDolphinPackage').mockResolvedValue({
         probeRelaxedMadd: () => 'fused',
         startDolphinGPU: vi.fn(),
         capturePNG: vi.fn(),
       });
-      const bridge = createBridge(withDolphin);
+      const bridge = createBridge(runtime);
       const port = new StubMessagePort();
       dispatchInit(port, 'https://romd.example', parentWindow);
       expect(lastMessage(port).cores).toContain('dolphin');
@@ -277,6 +278,28 @@ describe('PlayerBridge', () => {
         prepare,
       };
     }
+
+    it.each([
+      true,
+      false,
+      undefined,
+    ])('binds the player compiler setting %s to the same disc and save', async (dolphinRustEnabled) => {
+      const policy = vi.spyOn(dolphin, 'configureDolphin');
+      const { bridge, port } = dolphinBridge({
+        ...withDolphin,
+        dolphinRustEnabled,
+      });
+      port.receive(loadDisc());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(policy).toHaveBeenCalledWith(
+        window,
+        expect.anything(),
+        expect.any(Function),
+        dolphinRustEnabled === true,
+      );
+      expect(window.EJS_gameName).toBe(`${saveName}.rvz`);
+      bridge.dispose();
+    });
 
     it('starts a verified disc with the profile identity, a local loader and no BIOS', async () => {
       const { bridge, port, prepare } = dolphinBridge();

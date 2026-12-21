@@ -63,6 +63,8 @@ export const ASSET_LOADING_TIMEOUT_MS = 20_000;
 export const CORE_LOADING_TIMEOUT_MS = 30_000;
 // Disc startup copies all tracks into the core's filesystem after the Start gesture.
 const DISC_LOADING_TIMEOUT_MS = 120_000;
+const dolphinRequirements =
+  'GameCube requires a cross-origin isolated player with shared memory, WebGPU, WebGL 2, OffscreenCanvas and WebAssembly JSPI.';
 
 // Preserve the original four cores' extensionless save identities.
 const extensionlessCores = new Set([
@@ -248,10 +250,7 @@ export class PlayerBridge {
       return;
     }
     if (!this.runtimes.length) {
-      this.failLoading(
-        'unsupported-core',
-        'GameCube requires an isolated browser with WebGPU and WebAssembly JSPI.',
-      );
+      this.failLoading('unsupported-core', dolphinRequirements);
       return;
     }
     this.post({
@@ -467,7 +466,9 @@ export class PlayerBridge {
     if (!this.runtimes.includes(message.core)) {
       this.sendError(
         'unsupported-core',
-        `The configured player does not advertise ${message.core}.`,
+        message.core === DOLPHIN_CORE && this.config.cores.includes(DOLPHIN_CORE)
+          ? dolphinRequirements
+          : `The configured player does not advertise ${message.core}.`,
       );
       return;
     }
@@ -601,8 +602,11 @@ export class PlayerBridge {
         );
         const assets = await prepareDolphinPackage(this.dependencies.document, file);
         if (this.savePreparation.signal.aborted || this.failed || this.exited) return;
-        this.dolphin = configureDolphin(playerWindow, assets, (text) =>
-          this.failLoading('dolphin-runtime-failed', text),
+        this.dolphin = configureDolphin(
+          playerWindow,
+          assets,
+          (text) => this.failLoading('dolphin-runtime-failed', text),
+          this.config.dolphinRustEnabled === true,
         );
         // The staged frontend takes ownership of a blob URL's buffer, avoiding
         // another full disc copy. It derives the extension from gameName.
