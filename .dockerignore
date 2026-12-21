@@ -35,7 +35,10 @@ web/**/dist/
 web/packages/romd-player-app/public/shipweb/
 web/packages/romd-player-app/public/.shipweb-*/
 web/.pnpm-store/
-web/tools/emulatorjs/dolphin/.install-*/
+# The player stage verifies a release archive independently of local Vite installs.
+web/tools/emulatorjs/dolphin/
+web/tools/emulatorjs/artifacts/*
+!web/tools/emulatorjs/artifacts/dolphin-web-*.tar.gz
 src/Romd.Admin.Host/openapi/
 src/Romd.Admin.Host/wwwroot/
 src/Romd.Consumer.Host/openapi/

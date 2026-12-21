@@ -1,11 +1,12 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { loadDolphinPackage } from '../../web/tools/emulatorjs/dolphin.mjs';
+import { requireDolphinReleasePin } from '../../web/tools/emulatorjs/release.mjs';
 
-const [pinPath, outputPath, dist, imagePinPath] = process.argv.slice(2);
+const [pinPath, outputPath, dist, imagePinPath, mode, ...extra] = process.argv.slice(2);
 
-if (!pinPath || !outputPath || !dist || !imagePinPath) {
-  throw new Error('usage: write-defaults.mjs <pin.json> <output.env> <player-dist> <image-pin.json>');
+if (!pinPath || !outputPath || !dist || !imagePinPath || extra.length || (mode !== undefined && mode !== '--require-dolphin')) {
+  throw new Error('usage: write-defaults.mjs <pin.json> <output.env> <player-dist> <image-pin.json> [--require-dolphin]');
 }
 
 const pin = JSON.parse(await readFile(pinPath, 'utf8'));
@@ -27,11 +28,17 @@ if (
   throw new Error('the EmulatorJS pin must contain a non-empty, unique core list');
 }
 
+const requireDolphin = mode === '--require-dolphin';
+if (requireDolphin) requireDolphinReleasePin(pin);
+
 // Inspect the exact files copied into nginx. The image pin drives both the
 // entrypoint's allowed core set and the image's dependency inventory.
 async function installedDolphin() {
   const root = (await readdir(dist, { withFileTypes: true })).find((entry) => entry.name === 'dolphin');
-  if (!root) return undefined;
+  if (!root) {
+    if (requireDolphin) throw new Error('The player image requires the pinned Dolphin package.');
+    return undefined;
+  }
   if (!root.isDirectory() || !pin.cores.includes('dolphin')) {
     throw new Error('Unexpected Dolphin installation.');
   }
@@ -51,7 +58,8 @@ async function installedDolphin() {
       throw new Error('Unexpected asset in the Dolphin installation.');
     }
   }
-  return { version, manifestSha256 };
+  const { sourceCommit, archiveSha256 } = pin.dolphin;
+  return { version, manifestSha256, sourceCommit, archiveSha256 };
 }
 
 const dolphin = await installedDolphin();

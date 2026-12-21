@@ -691,6 +691,75 @@
       "required_ci": true
     },
     {
+      "id": "web.dolphin-acquire",
+      "groups": [
+        "web.publication"
+      ],
+      "cwd": "web",
+      "prerequisites": [
+        "Place the pinned archive in web/tools/emulatorjs/artifacts/ until an archive URL is pinned"
+      ],
+      "local": [
+        "pnpm",
+        "dolphin:acquire"
+      ],
+      "ci": [
+        "pnpm",
+        "dolphin:acquire"
+      ],
+      "ci_job": "web",
+      "required_ci": true
+    },
+    {
+      "id": "web.build",
+      "groups": [
+        "web",
+        "web.publication"
+      ],
+      "cwd": "web",
+      "prerequisites": [],
+      "local": [
+        "pnpm",
+        "build"
+      ],
+      "ci": [
+        "pnpm",
+        "build"
+      ],
+      "ci_job": "web",
+      "required_ci": true
+    },
+    {
+      "id": "web.dolphin-verify",
+      "groups": [
+        "web.publication"
+      ],
+      "cwd": ".",
+      "prerequisites": [
+        "Requires web.build with web.dolphin-acquire run first"
+      ],
+      "local": [
+        "node",
+        "deploy/player/write-defaults.mjs",
+        "web/tools/emulatorjs/pin.json",
+        "{evidence}/player-defaults.env",
+        "web/packages/romd-player-app/dist",
+        "{evidence}/player-image-pin.json",
+        "--require-dolphin"
+      ],
+      "ci": [
+        "node",
+        "deploy/player/write-defaults.mjs",
+        "web/tools/emulatorjs/pin.json",
+        "{evidence}/player-defaults.env",
+        "web/packages/romd-player-app/dist",
+        "{evidence}/player-image-pin.json",
+        "--require-dolphin"
+      ],
+      "ci_job": "web",
+      "required_ci": true
+    },
+    {
       "id": "web.test",
       "groups": [
         "web"
@@ -704,24 +773,6 @@
       "ci": [
         "pnpm",
         "test:ci"
-      ],
-      "ci_job": "web",
-      "required_ci": true
-    },
-    {
-      "id": "web.build",
-      "groups": [
-        "web"
-      ],
-      "cwd": "web",
-      "prerequisites": [],
-      "local": [
-        "pnpm",
-        "build"
-      ],
-      "ci": [
-        "pnpm",
-        "build"
       ],
       "ci_job": "web",
       "required_ci": true

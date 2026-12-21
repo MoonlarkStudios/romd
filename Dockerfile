@@ -158,6 +158,7 @@ RUN pnpm build \
     && node /tmp/frontend_inventory.mjs --input /tmp/consumer-deps.json --application consumer --output /out/consumer-frontend.cdx.json
 
 FROM frontend-deps AS player-build
+RUN pnpm dolphin:acquire
 RUN pnpm --filter @romd/player-protocol build \
     && pnpm --filter romd-player-app build \
     && mkdir -p /out \
@@ -165,7 +166,7 @@ RUN pnpm --filter @romd/player-protocol build \
 COPY deploy/player/write-defaults.mjs /deploy/player/write-defaults.mjs
 RUN node /deploy/player/write-defaults.mjs \
     /web/tools/emulatorjs/pin.json /tmp/player-defaults.env \
-    /web/packages/romd-player-app/dist /tmp/player-image-pin.json \
+    /web/packages/romd-player-app/dist /tmp/player-image-pin.json --require-dolphin \
     && node /tmp/frontend_inventory.mjs --input /tmp/player-deps.json --application player \
         --emulatorjs-pin /tmp/player-image-pin.json --output /out/player-frontend.cdx.json
 

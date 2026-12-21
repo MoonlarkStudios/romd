@@ -558,8 +558,14 @@ jobs:
 
       - name: Lint the web workspace
         run: python3 scripts/validation/run.py --ci --id web.lint --evidence-parent coverage/web
+      - name: Acquire the pinned Dolphin player
+        if: ${{ fromJSON(needs.source-checks.outputs.plan).publication }}
+        run: python3 scripts/validation/run.py --ci --id web.dolphin-acquire --evidence-parent coverage/web
       - name: Build the web workspace
         run: python3 scripts/validation/run.py --ci --id web.build --evidence-parent coverage/web
+      - name: Verify the packaged Dolphin player and Rust modules
+        if: ${{ fromJSON(needs.source-checks.outputs.plan).publication }}
+        run: python3 scripts/validation/run.py --ci --id web.dolphin-verify --evidence-parent coverage/web
       - name: Test the web workspace
         env:
           ROMD_WEB_PACKAGES: ${{ toJSON(fromJSON(needs.source-checks.outputs.plan).webPackages) }}

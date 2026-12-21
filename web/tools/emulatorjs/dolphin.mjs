@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { verifyDolphinRelease } from './release.mjs';
 
 export const requiredDolphinAssets = [
   'disc.js',
@@ -26,6 +27,13 @@ export const requiredDolphinAssets = [
 const license = /^licenses\/[a-z0-9-]+\.txt$/;
 const runtime =
   /^(?:disc\.js|sources\.json|data\/(?:[\w.-]+\/)*[\w.-]+\.(?:js|css|json|data|wasm))$/;
+
+export function isDolphinAssetPath(file) {
+  return (
+    (runtime.test(file) || license.test(file)) &&
+    !file.split('/').some((part) => part === '.' || part === '..')
+  );
+}
 
 // Both Vite and the image build consume this snapshot. No request can
 // select a filesystem path or pick up a different build after startup.
@@ -62,17 +70,20 @@ export function loadDolphinPackage(directory, pin) {
   }
   const assets = new Map();
   for (const [file, sha256] of Object.entries(files)) {
-    if (
-      (!runtime.test(file) && !license.test(file)) ||
-      file.split('/').some((part) => part === '.' || part === '..')
-    ) {
+    if (!isDolphinAssetPath(file)) {
       throw new Error('Invalid Dolphin package path.');
     }
     const bytes = read(file);
+    if (!bytes.length && requiredDolphinAssets.includes(file)) {
+      throw new Error(`Incomplete Dolphin asset ${file}.`);
+    }
     if (sha256 !== createHash('sha256').update(bytes).digest('hex')) {
       throw new Error(`Mismatched Dolphin asset ${file}.`);
     }
     assets.set(prefix + file, bytes);
+  }
+  if ('sourceCommit' in pin.dolphin || 'archiveSha256' in pin.dolphin) {
+    verifyDolphinRelease(assets, prefix, pin);
   }
   return {
     assets,

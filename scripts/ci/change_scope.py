@@ -14,7 +14,8 @@ SCOPES = ('chd', 'packaged', 'console', 'native')
 SHARED = ('.github/workflows/', 'scripts/ci/', 'scripts/validation/')
 SHARED_FILES = {'Dockerfile', '.dockerignore', 'compose.yaml'}
 PACKAGED = ('deploy/', 'scripts/deployment/', 'scripts/release/', 'scripts/backup/', 'scripts/security/',
-            'scripts/containers/', 'src/Romd.Persistence/Migrations/')
+            'scripts/containers/', 'src/Romd.Persistence/Migrations/', 'web/tools/emulatorjs/',
+            'web/packages/romd-player-app/dolphinPackage.ts')
 # The independently required advisory gate covers these source-only inputs.
 # Shared policy and image/SBOM scanner inputs still select the packaged drill.
 SOURCE_ADVISORY_ONLY = {
@@ -49,7 +50,8 @@ WEB_SOURCE = re.compile(
     rf'web/packages/(?:{"|".join(WEB_SOURCE_PACKAGES)})/(?:src|tests)/.+\.(?:ts|tsx|css)$')
 WEB_PUBLICATION = re.compile(
     r'web/packages/romd-(?:admin-app|consumer-app|player-app)/'
-    r'(?:index\.html|src/main\.tsx?|vite\.config\.ts|tsconfig\.json|public/.+)')
+    r'(?:index\.html|src/main\.tsx?|vite\.config\.ts|tsconfig\.json|public/.+)'
+    r'|web/packages/romd-player-app/src/(?:dolphin|dolphinRuntime|bridge|config)\.ts')
 WEB_DOC = re.compile(r'docs/(?:features|architecture)/[^/]+\.md$')
 HOST_INPUTS = {'web/packages/romd-admin-app/src/routes.tsx'}
 

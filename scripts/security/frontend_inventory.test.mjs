@@ -166,6 +166,23 @@ test('a modified, partial, unlisted or stale package fails the image build', (t)
   assert.throws(build, /only the pinned/);
 });
 
+test('Dolphin release provenance is complete and survives the player inventory', () => {
+  const sourceCommit = '1'.repeat(40);
+  const archiveSha256 = digest('archive');
+  const dolphin = { version: '4.2.3-16', manifestSha256: digest('manifest'), sourceCommit, archiveSha256 };
+  const component = (overrides) => inventory(playerTree, 'player', {
+    schemaVersion: 2, version: '4.2.3', cores: ['dolphin'], dolphin: { ...dolphin, ...overrides },
+  }).components.find((item) => item.name === 'dolphin-web');
+  const properties = Object.fromEntries(component({}).properties.map(({ name, value }) => [name, value]));
+  assert.equal(properties['romd:source-commit'], sourceCommit);
+  assert.equal(properties['romd:archive-sha256'], archiveSha256);
+  assert.equal(properties['romd:manifest-sha256'], dolphin.manifestSha256);
+  for (const patch of [{ sourceCommit: undefined }, { archiveSha256: undefined },
+    { sourceCommit: 'main' }, { archiveSha256: 'short' }]) {
+    assert.throws(() => component(patch), /archive and source identity/);
+  }
+});
+
 test('the player inventory rejects absent, contradictory or mutable Dolphin metadata', (t) => {
   const { pin, build, stage } = imageFixture(t);
   assert.throws(() => inventory(playerTree, 'player', pin), /verified Dolphin/);

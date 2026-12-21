@@ -429,16 +429,16 @@ def early_errors(text, name):
             if not any(step.get('run') == command and required_step(step, contract_guard) for step in source['steps']):
                 errors.append(f'ci.yml/source-checks: required contracts route missing for {command}')
         web_steps = jobs['web']['steps']
-        web_commands = [step.get('run') for step in web_steps if required_step(step)]
-        web_checks = [f'python3 scripts/validation/run.py --ci --id web.{check} --evidence-parent coverage/web'
-                      for check in ('lint', 'build', 'test')]
-        if (not all(check in web_commands for check in web_checks)
-                or [check for check in web_commands if check in web_checks] != web_checks
-                or not any(step.get('run') == web_checks[-1] and step.get('env') ==
-                           {'ROMD_WEB_PACKAGES': '${{ toJSON(fromJSON(needs.source-checks.outputs.plan).webPackages) }}'}
-                           for step in web_steps)):
-            errors.append('ci.yml/web: lint and build must precede the planned web tests')
         publication_guard = '${{ fromJSON(needs.source-checks.outputs.plan).publication }}'
+        web_checks = {f'python3 scripts/validation/run.py --ci --id web.{check} --evidence-parent coverage/web':
+                      publication_guard if check.startswith('dolphin-') else None
+                      for check in ('lint', 'dolphin-acquire', 'build', 'dolphin-verify', 'test')}
+        checks = [step for step in web_steps if step.get('run') in web_checks]
+        if ([step['run'] for step in checks] != list(web_checks)
+                or any(not required_step(step, web_checks[step['run']]) for step in checks)
+                or checks[-1].get('env') != {
+                    'ROMD_WEB_PACKAGES': '${{ toJSON(fromJSON(needs.source-checks.outputs.plan).webPackages) }}'}):
+            errors.append('ci.yml/web: lint and build before planned tests, acquiring and verifying Dolphin for publication')
         for command in ('python3 scripts/ci/frontend_assets.py --stage', 'dotnet build -c Release -m:1',
                         'python3 scripts/ci/frontend_assets.py'):
             if not any(step.get('run') == command and required_step(step, publication_guard)

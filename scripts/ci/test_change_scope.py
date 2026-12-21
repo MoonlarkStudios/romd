@@ -59,6 +59,19 @@ class ChangeScopeTests(unittest.TestCase):
             broad = plan('pull_request', [source, path])
             self.assertTrue(broad['contracts'] and broad['publication'] and broad['jobs']['backend'], path)
 
+    def test_dolphin_publication_checks_cover_runtime_inputs_but_keep_ui_only_prs_lightweight(self):
+        source = 'web/packages/romd-player-app/src/'
+        self.assertFalse(plan('pull_request', [source + 'sound.ts'])['publication'])
+        for name in ('dolphin.ts', 'dolphinRuntime.ts', 'bridge.ts', 'config.ts'):
+            self.assertTrue(plan('pull_request', [source + name])['publication'], name)
+        for path in ('web/tools/emulatorjs/pin.json', 'web/tools/emulatorjs/acquire.mjs',
+                     'web/packages/romd-player-app/dolphinPackage.ts', 'deploy/player/write-defaults.mjs'):
+            selected = plan('pull_request', [path])
+            self.assertTrue(selected['publication'], path)
+            self.assertIn('packaged', selected['drills'], path)
+        for event in ('push', 'workflow_call'):
+            self.assertTrue(plan(event, [source + 'sound.ts'])['publication'])
+
     def test_gate_rejects_web_test_coverage_inconsistent_with_the_plan(self):
         frontend = plan('pull_request', ['web/packages/romd-consumer-app/src/App.tsx'])
         publication = plan('pull_request', ['web/packages/romd-consumer-app/index.html'])

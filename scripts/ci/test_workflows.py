@@ -112,6 +112,10 @@ class WorkflowPolicyTests(unittest.TestCase):
         steps = workflow['jobs']['web']['steps']
         build = next(i for i, step in enumerate(steps) if step.get('name') == 'Build the web workspace')
         test = next(i for i, step in enumerate(steps) if step.get('name') == 'Test the web workspace')
+        for check in ('web.dolphin-acquire', 'web.dolphin-verify'):
+            with self.subTest(check=check):
+                command = f'--id {check} --evidence-parent'
+                self.assertTrue(early_errors(text.replace(command, '--id web.build --evidence-parent'), 'ci.yml'))
         steps[test], steps[build] = steps[build], steps[test]
         self.assertTrue(early_errors(yaml.safe_dump(workflow), 'ci.yml'))
         self.assertTrue(early_errors(text.replace('outputs.plan).webPackages', 'outputs.plan).drills'), 'ci.yml'))
