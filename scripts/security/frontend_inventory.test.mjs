@@ -60,7 +60,7 @@ function imageFixture(t) {
   const bundle = join(dist, 'dolphin', pin.dolphin.version);
   function stage() {
     const files = {};
-    for (const name of [...requiredDolphinAssets, 'licenses/dolphin.txt']) {
+    for (const name of [...requiredDolphinAssets, 'data/compression/extract7z.js', 'licenses/dolphin.txt']) {
       const path = join(bundle, name);
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, name);

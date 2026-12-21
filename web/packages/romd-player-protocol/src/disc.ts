@@ -11,6 +11,7 @@ export function supportsDolphin(): boolean {
     typeof HTMLCanvasElement === 'function' &&
     typeof HTMLCanvasElement.prototype.transferControlToOffscreen === 'function' &&
     typeof SharedArrayBuffer === 'function' &&
+    typeof DecompressionStream === 'function' &&
     typeof wasm !== 'undefined' &&
     'Suspending' in wasm &&
     typeof wasm.Suspending === 'function' &&

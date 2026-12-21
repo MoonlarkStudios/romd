@@ -220,6 +220,7 @@ describe('BrowserPlayer', () => {
   function gameCubeBrowser(requestAdapter: () => Promise<unknown>) {
     vi.stubGlobal('crossOriginIsolated', true);
     vi.stubGlobal('WebGL2RenderingContext', vi.fn());
+    vi.stubGlobal('DecompressionStream', vi.fn());
     vi.stubGlobal(
       'HTMLCanvasElement',
       class {

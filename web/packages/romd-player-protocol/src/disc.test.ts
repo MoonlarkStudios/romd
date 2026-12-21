@@ -103,6 +103,10 @@ describe('Dolphin runtime support', () => {
       undefined,
     ],
     [
+      'DecompressionStream',
+      undefined,
+    ],
+    [
       'WebAssembly',
       {},
     ],
@@ -113,6 +117,7 @@ describe('Dolphin runtime support', () => {
   ] as const)('requires %s in the current browsing context', (api, unavailable) => {
     vi.stubGlobal('crossOriginIsolated', true);
     vi.stubGlobal('SharedArrayBuffer', vi.fn());
+    vi.stubGlobal('DecompressionStream', vi.fn());
     vi.stubGlobal('WebGL2RenderingContext', vi.fn());
     vi.stubGlobal(
       'HTMLCanvasElement',

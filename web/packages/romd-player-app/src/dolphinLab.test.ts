@@ -42,6 +42,7 @@ function fixture({ mismatch = false, module = worker } = {}) {
     }
     for (const name of [
       ...requiredDolphinAssets,
+      'data/compression/extract7z.js',
       'licenses/dolphin.txt',
     ]) {
       add(

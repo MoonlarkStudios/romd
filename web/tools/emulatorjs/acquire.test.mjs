@@ -75,6 +75,9 @@ function fixture(t) {
       ...requiredDolphinAssets,
       ...requiredReleaseAssets,
       'licenses/dolphin.txt',
+      'licenses/nipplejs.txt',
+      'licenses/ibxm.txt',
+      'licenses/yxml.txt',
     ].map((path) => [
       path,
       path,
@@ -85,6 +88,9 @@ function fixture(t) {
     JSON.stringify({
       licenses: [
         'licenses/dolphin.txt',
+        'licenses/nipplejs.txt',
+        'licenses/ibxm.txt',
+        'licenses/yxml.txt',
       ],
       components: {
         'dolphin-web': {
@@ -277,7 +283,7 @@ test('the source index and the nonempty license files in the manifest must match
   index.licenses.push('licenses/dolphin.txt');
   contents.set('sources.json', JSON.stringify(index));
   assert.throws(load, /license notices/);
-  index.licenses[1] = 'licenses/extra.txt';
+  index.licenses[index.licenses.length - 1] = 'licenses/extra.txt';
   contents.set('sources.json', JSON.stringify(index));
   load();
   contents.set('licenses/extra.txt', '');
@@ -307,6 +313,15 @@ test('a self-consistent manifest cannot omit a required worker or mix in lab, st
   contents.set(lab, 'dev');
   assert.throws(load, /incompatible/);
   contents.delete(lab);
+  for (const name of [
+    'data/compression/extract7z.js',
+    'data/src/socket.io.min.js',
+    'data/src/shaders.js',
+  ]) {
+    contents.set(name, 'unapproved');
+    assert.throws(load, /incompatible/);
+    contents.delete(name);
+  }
   const pin = manifest();
   pin.dolphin.sourceCommit = 'b'.repeat(40);
   assert.throws(() => loadDolphinPackage(source, pin), /source commit/);

@@ -66,7 +66,15 @@ export function verifyDolphinRelease(assets, prefix, pin) {
   const read = (file) => assets.get(prefix + file);
   if (
     requiredReleaseAssets.some((name) => !read(name)?.length) ||
-    assets.keys().some((name) => name.startsWith(`${prefix}${gpu}qualification/`))
+    assets
+      .keys()
+      .some(
+        (name) =>
+          name.startsWith(`${prefix}${gpu}qualification/`) ||
+          name.startsWith(`${prefix}data/compression/`),
+      ) ||
+    read('data/src/socket.io.min.js') ||
+    read('data/src/shaders.js')
   ) {
     throw new Error('Incomplete or incompatible Dolphin release package.');
   }
@@ -80,6 +88,11 @@ export function verifyDolphinRelease(assets, prefix, pin) {
     .toArray();
   if (
     !Array.isArray(licenses) ||
+    [
+      'nipplejs',
+      'ibxm',
+      'yxml',
+    ].some((name) => !read(`licenses/${name}.txt`)?.length) ||
     licenses.length !== notices.length ||
     new Set(licenses).size !== licenses.length ||
     notices.some(

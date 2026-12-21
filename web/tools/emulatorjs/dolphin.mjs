@@ -9,7 +9,8 @@ export const requiredDolphinAssets = [
   'data/loader.js',
   'data/src/emulator.js',
   'data/src/GameManager.js',
-  'data/compression/extract7z.js',
+  'data/src/compression.js',
+  'data/src/nipplejs.js',
   'data/cores/dolphin-thread-wasm.data',
   'data/cores/reports/dolphin.json',
   'data/cores/dolphin-webgpu/host.js',
@@ -39,6 +40,13 @@ export function isDolphinAssetPath(file) {
 // select a filesystem path or pick up a different build after startup.
 export function loadDolphinPackage(directory, pin) {
   const { version: expectedVersion, manifestSha256: expectedDigest } = pin.dolphin;
+  const release = 'sourceCommit' in pin.dolphin || 'archiveSha256' in pin.dolphin;
+  const required = release
+    ? requiredDolphinAssets
+    : [
+        ...requiredDolphinAssets,
+        'data/compression/extract7z.js',
+      ];
   if (
     !/^\d+\.\d+\.\d+-\d+$/.test(expectedVersion) ||
     !expectedVersion.startsWith(`${pin.version}-`)
@@ -63,7 +71,7 @@ export function loadDolphinPackage(directory, pin) {
   if (
     version !== expectedVersion ||
     !files ||
-    requiredDolphinAssets.some((name) => !Object.hasOwn(files, name)) ||
+    required.some((name) => !Object.hasOwn(files, name)) ||
     !Object.keys(files).some((name) => license.test(name))
   ) {
     throw new Error('Incomplete or incompatible Dolphin package.');
@@ -74,7 +82,7 @@ export function loadDolphinPackage(directory, pin) {
       throw new Error('Invalid Dolphin package path.');
     }
     const bytes = read(file);
-    if (!bytes.length && requiredDolphinAssets.includes(file)) {
+    if (!bytes.length && required.includes(file)) {
       throw new Error(`Incomplete Dolphin asset ${file}.`);
     }
     if (sha256 !== createHash('sha256').update(bytes).digest('hex')) {
@@ -82,7 +90,7 @@ export function loadDolphinPackage(directory, pin) {
     }
     assets.set(prefix + file, bytes);
   }
-  if ('sourceCommit' in pin.dolphin || 'archiveSha256' in pin.dolphin) {
+  if (release) {
     verifyDolphinRelease(assets, prefix, pin);
   }
   return {

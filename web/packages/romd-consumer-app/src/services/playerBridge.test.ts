@@ -94,6 +94,7 @@ describe('fetchPlayerCapability', () => {
       gpu: {},
     });
     vi.stubGlobal('WebGL2RenderingContext', vi.fn());
+    vi.stubGlobal('DecompressionStream', vi.fn());
     vi.stubGlobal(
       'HTMLCanvasElement',
       class {

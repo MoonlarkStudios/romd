@@ -28,6 +28,7 @@ function fixture() {
   const files: Record<string, string> = {};
   for (const path of [
     ...requiredDolphinAssets,
+    'data/compression/extract7z.js',
     'licenses/dolphin.txt',
   ]) {
     const file = join(directory, path);
