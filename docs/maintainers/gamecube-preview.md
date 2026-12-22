@@ -17,6 +17,18 @@ cleanup timers before the next write. Only GameManager and the source
 inventory changed from `-19`. The save format is unchanged. Keep
 the five-second confirmation deadline and the failure retirement path.
 
+The corrected package passed the repeated restore checks in the
+local player image built from ROMD `26a9ff1c5`. The consumer portal at
+`132c96844` also checks WebGL 2 allocation before granting a disc.
+The new browser simulation is in the separate Dolphin harness at
+`61016eb`. The player image and package stayed fixed. The complete
+stack at a single release revision still needs a deployment rehearsal.
+
+Keep the hold. Both compiler settings show a transition stall and
+scheduled audio interruptions. Rust preparation also costs more.
+Prioritize these issues and independent client testing ahead of
+additional compiler passes.
+
 ROMD `fa035583f` pinned `4.2.3-19` at `1d4758f`. This control omits 41 unused
 assets and defers allocation of renderer diagnostics. Across retained
 files only `replay.js` and `sources.json` changed. The linked CPU, Rust
@@ -119,20 +131,20 @@ Recheck affected items when inputs change.
       with a new Cargo home. Both links passed 54 checks. Compare both
       archives and all 167 assets byte for byte. The same-host SDK and
       npm cache limitations apply. Compiler and upgrade checks passed
-      on this revision, including 518 ordinary tests and the nine
-      dispatch configurations.
+      on this revision, including 518 ordinary tests, 88 Rust tests
+      and 254 matching replays in each of nine dispatch configurations.
 - [ ] Review the complete corresponding source, author metadata, notices,
       build instructions and redistribution of all assets and dependencies.
       Include the inline SVGs in the pinned EmulatorJS frontend.
       Rebuild the reviewed material on an independent recipient machine.
       Keep the kit private until review is complete.
-- [x] Exercise the `-18` and `-19` archives in player images locally. Verify the
-      exact asset set, compiler interfaces and inventory. Reject missing,
+- [x] Exercise the `-18`, `-19` and `-20` archives in local player images.
+      Verify the exact asset set, compiler interfaces and inventory. Reject missing,
       stale or altered inputs and verify the served files in a browser.
 - [ ] Confirm the same checks on hosted CI and after deployment, restart
       and recovery. No lab selector, private profile or test probe may ship.
 - [x] Distinguish admission policy, rewriting and direct translation on
-      `-18` and `-19`.
+      `-18`, `-19` and `-20`.
       Require linked interpreter comparisons in both floating-point modes,
       precise exceptions, budget and invalidation tests, and observed
       execution on eligible gameplay. An installed worker is insufficient.
@@ -143,12 +155,20 @@ Recheck affected items when inputs change.
 - [x] Reproduce the obsolete timer removing the newer file with a
       deterministic synthetic clock. Verify twelve consecutive loads
       and final cleanup with the new staged GameManager.
-- [ ] Recheck the corrected image, runtime controls, actual execution,
+- [x] Recheck the corrected image, runtime controls, actual execution,
       old slots, Resume, Save & Quit and repeated loads on both
       compilers. Reject early file removal, an unconfirmed epoch, an
       audible listener during acknowledgement or failed save recovery.
-- [x] Check startup controls, Preview messaging and the missing adapter
-      case before large transfers. Check the other 23 core declarations.
+- [x] Check startup controls, Preview messaging, a missing adapter and
+      WebGL 2 allocation failure before large transfers. Check the
+      other 23 core declarations and launch the synthetic NES title
+      with GameCube enabled and disabled.
+- [x] Use the corrected player for cross-compiler restores on six titles,
+      same-tab game switching and 96 repeated loads on the affected title.
+- [x] Compare two-minute Rust and C++ sessions in both launch orders
+      on four cores and in the calibrated two-core stress profile.
+      Trace fresh pictures separately. Sample a continuous hour at
+      15, 30 and 60 minutes on the default compiler.
 - [x] Recover six retained RVZ proofs on the local source hosts and repeat
       same-tab switching. Run 15 minutes on the default packaged `-18`
       player. The third-window interruption remains open.
@@ -165,11 +185,11 @@ Recheck affected items when inputs change.
       Exercise [retained RVZ verification](../self-hosting/media-processing.md#rvz-decoder-re-verification)
       across a managed decoder change. Require a fresh manifest, a successful
       launch and restoration of a pre-upgrade save.
-- [ ] Use isolated, verified fixtures for cold and warm launches, game
-      changes, save slots, Resume, Save & Quit, upgrades,
+- [ ] Repeat on deployed origins with isolated fixtures for cold and
+      warm launches, game changes, save slots, Resume, Save & Quit, upgrades,
       Rust off and back on, pause, background recovery and clean shutdown.
       Require restored gameplay and unchanged pre-existing slots.
-- [ ] Compare the actual candidate with C++ at identical checkpoints in
+- [ ] Compare the deployed candidate with C++ at identical checkpoints in
       both orders. Capture launch and preparation times, sustained speed,
       field tails through P99.9, fresh pictures, visible freezes, scheduled
       audio gaps, input response and memory growth. Include constrained
@@ -179,8 +199,11 @@ Recheck affected items when inputs change.
 - [ ] Run the opt-in instructions on independent physical clients.
       Record physical gamepad, sound and display results separately from
       software measurements. Track untested devices explicitly.
-- [x] Run local web, backend, contract and integration checks and smoke
-      the existing synthetic NES title with both platform settings.
+- [x] Run local web, backend, contract and integration checks.
+      The web and backend suites passed on `132c96844`. Host integration
+      passed 2,450 tests with 31 skips. Local contract checks on
+      `26a9ff1c5` excluded Docker context, ingress address changes
+      and tunnel reachability. Keep these gates open for Docker.
 - [x] Check the pinned nginx TLS listener, live replacement, broken key
       recovery, HTTP/2 and ingress logging locally. Verify all player assets
       over HTTPS with only the player address substituted for Docker DNS.

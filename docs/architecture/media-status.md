@@ -56,6 +56,136 @@ gate; an encoding recipe change is a different concern. Follow
 
 ### GameCube browser Preview
 
+**Packaged `4.2.3-20`, 2026-12-22 UTC.** ROMD `26a9ff1c5` used
+Dolphin Web and the qualification harness at `af29335`. Two builds
+on the same host produced identical archives and 167 identical assets.
+The second used the private source kit with a fresh Cargo home. The
+local player image came from a clean Git export and the verified archive.
+Its revision, inventory and asset hashes matched the pin. The HTTPS
+asset check used the pinned proxy with a loopback address replacing
+Docker DNS. Gameplay used the authenticated source portal, with the
+normal player origin routed to this image over loopback. Chromium
+used hardware WebGPU flags on the development workstation. This leaves
+the [full deployment and independent clients](../maintainers/gamecube-preview.md)
+unverified.
+
+**Restore regression.** Eight fresh browser visits on the previously
+affected title ran Rust, C++, C++, Rust, C++, Rust, Rust and C++.
+All 96 slot loads (12 per visit) advanced the acceptance epoch, with
+playback paused and the listener muted at acknowledgement. The slowest
+menu operation took 1,094 ms. The observer saw no removal of the
+temporary file before acceptance. Gameplay and chains advanced after
+the last load on every visit. These runs quit without saving. The
+five-second deadline and save format were unchanged.
+
+Six titles resumed and loaded existing slots on both compilers.
+One crossed Rust → C++ → Rust. Each visit checked pause, two slot
+restores, continued gameplay, Save & Quit, player detachment and a
+local diagnostic download. A new profile also saved two different
+games and resumed the first in the same tab. Re-verification after
+the decoder change took 26 s for six RVZ proofs with conversion off.
+All seven stored representation records remained unchanged.
+
+**Compiler and availability.** Five of the six titles admitted a direct
+fragment with Rust on. The sixth reported 4,321 rewrites without a direct
+fragment. A separate 15-second execution probe on the primary fixture
+counted 92,607 direct completions and 92,796,681 rewritten entries.
+Only that probe establishes actual execution on this build. Cold boot
+warmed 139 modules. Blocking the batch compiler worker recorded one
+fallback, zero rewrites and zero direct fragments. The game kept
+playing. The disabled platform and missing adapter cases both passed.
+The synthetic NES fixture played in both platform configurations
+without loading Dolphin.
+
+**Paired playback on `-20`.** Fresh Chromium processes used the same
+profile, Resume and slot restore in both launch orders. Each sample
+below covers two minutes after the slot restore without per-picture
+tracing. Launch includes login and handoff. Preparation can overlap it.
+
+| Order | Compiler | Launch (s) | Preparation (s) | Mean speed | Changed samples of 120 | Uncovered audio (ms) | Worst gap (ms) | Renderer peak RSS (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Rust | 5.20 | 8.72 | 99.33% | 116 | 611 | 248 | 2,122 |
+| 2 | C++ | 5.33 | 4.88 | 99.33% | 117 | 599 | 208 | 2,122 |
+| 3 | C++ | 5.28 | 4.74 | 99.46% | 116 | 473 | 196 | 2,116 |
+| 4 | Rust | 5.76 | 9.71 | 99.37% | 119 | 563 | 206 | 2,124 |
+
+Both comparisons showed longer preparation with Rust (+3.84 and
++4.97 s) and more uncovered scheduled audio (+12 and +90 ms).
+All four visits slowed to 97.49–97.96% during seconds 60–90. These
+pairs warrant more trials. They establish neither a general compiler
+regression nor emulation-thread CPU savings. They omit the beginning
+of Resume and cannot establish first-restore audio quality.
+
+**Fresh pictures.** A separate diagnostic on each compiler traced
+submissions from the presenter. During seconds 60–90 the longest
+gap between new picture tags included ten repeats on Rust and eleven
+on C++. The longest gap between any two submissions was 317 ms on
+Rust and 252 ms on C++. These timestamps exclude monitor scanout.
+
+| Compiler | Fresh Hz | P50 (ms) | P95 (ms) | P99 (ms) | P99.9 (ms) | Longest fresh gap (ms) | Worst scheduled audio gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | 56.07 | 16.67 | 16.74 | 33.36 | 255.45 | 766.66 | 265.07 |
+| C++ | 56.59 | 16.67 | 16.74 | 33.46 | 248.53 | 716.58 | 199.04 |
+
+During seconds 90–120 both runs recovered to 99.99–100% speed with
+no uncovered scheduled audio. They still had fresh-picture intervals
+of 350 ms on Rust and 333 ms on C++. Repeated pictures can reflect
+guest behavior. These observations alone cannot determine whether
+a player would perceive a freeze or hear a gap.
+
+**Two-core stress check.** The consumer portal at `132c96844`
+and harness at `61016eb` used the same player image and checkpoint.
+The consumer now checks WebGL 2 allocation before granting media.
+Simulating a null context with a working WebGPU adapter blocked both
+the manifest request and the runtime download. Missing adapter and
+ordinary launch checks also passed.
+
+The Linux contention harness used two physical cores and a serial
+Wasm throughput target of 50%. Before and after each visit it measured
+49.35–49.68% of unloaded throughput. All four visits passed the
+affinity, quota, background activity and contender shutdown checks.
+These are two-minute observations with automated input on one host.
+They do not represent a specific consumer device.
+
+| Order | Compiler | Launch (s) | Preparation (s) | Mean speed | Last 30 s | Uncovered audio (ms) | Worst gap (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Rust | 15.15 | 22.97 | 97.54% | 91.37% | 2,426 | 659 |
+| 2 | C++ | 13.89 | 13.45 | 97.28% | 90.63% | 2,520 | 824 |
+| 3 | C++ | 13.98 | 13.47 | 97.19% | 90.21% | 2,746 | 614 |
+| 4 | Rust | 13.95 | 22.17 | 97.22% | 90.24% | 2,802 | 723 |
+
+The first 30 seconds ran at 99.32–99.70% speed. The last 30 seconds
+accounted for 2.20–2.54 s of uncovered audio. The order reversed
+the difference in total uncovered time. Rust took 8.69–9.51 s more
+to prepare. Neither setting delivered sustained full speed on this
+profile. A short launch check would miss the interruption.
+
+**One continuous hour on Rust.** The same portal and player ran
+on four physical cores with the regular quality sampler. All 120
+half-minute windows passed guest progress, simulated stick and button
+input through the guest controller, visible motion and active audio.
+The test restored the same slot, quit without saving and closed the
+browser. These are cumulative checkpoints in one visit.
+
+| Elapsed | Mean speed | Changed one-second samples | Uncovered audio (ms) | Renderer RSS (MiB) | GPU process RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 15 min | 99.91% | 896 / 900 | 677 | 2,287 | 652 |
+| 30 min | 99.96% | 1,788 / 1,800 | 677 | 2,237 | 691 |
+| 60 min | 99.98% | 3,581 / 3,600 | 678 | 2,287 | 730 |
+
+The largest gap in the Web Audio schedule was 311 ms. The third
+window ran at 97.48% speed and accounted for 599 ms uncovered. The
+final 55 minutes added less than 1 ms uncovered. The driver recorded
+13 restarts with zero rejected submissions. The Wasm allocator
+high-water mark held at 877 MiB. Renderer RSS began at 2,003 MiB
+and peaked at 2,339 MiB. GPU process RSS grew from 402 MiB to its
+730 MiB peak. Check longer sessions and reclamation after repeated
+shutdowns. Process RSS does not identify a leak or measure GPU
+memory allocation. This run does not establish physical controller
+latency, audible continuity or frame pacing on a tester's device.
+
+#### Previous save controls
+
 **Packaged `4.2.3-19`.** ROMD `fa035583f` used Dolphin Web
 `1d4758f` and harness `7da3c13`. An independent build directory on
 the same Linux host reproduced the archive and manifest. The local
