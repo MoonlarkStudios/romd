@@ -476,9 +476,12 @@ and acceptance; already accepted jobs can finish their selected CDN download.
 Preview fetches only bounded thumbnails and keeps processed images in a dedicated
 64 MiB, 512-entry cache for five minutes. It creates no database or CAS records.
 Retained originals are complete static JPEG, PNG or WebP, limited to 32 MiB,
-40 million decoded pixels and 16,384 pixels per dimension. PNG delivery variants
+40 million decoded pixels and 16,384 pixels per dimension. Delivery variants
 preserve proportions and orientation, never upscale, and fit within 300×450 and
-600×900 for posters or 960×310 and 1920×620 for heroes.
+600×900 for posters or 960×310 and 1920×620 for heroes. Poster, hero and backdrop
+variants are WebP at quality 85; logo variants are lossless PNG to keep hard edges
+and transparency. Downscaling averages source pixels through mipmaps, so fine detail does
+not alias in small variants.
 
 Every file writer, artwork included, uses one path: the file ledger
 (`IFileStorageService`). Ordinary request and worker paths stage and compress

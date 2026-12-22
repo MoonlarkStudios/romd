@@ -108,7 +108,7 @@ public static class ArtworkCurationEndpoints
             .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict,
                 StatusCodes.Status502BadGateway, StatusCodes.Status503ServiceUnavailable);
         title.MapPost("artwork-candidates/preview", Preview).WithName("PreviewArtworkCandidate")
-            .Produces(200, contentType: "image/png")
+            .Produces(200, null, "image/webp", "image/png")
             .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict,
                 StatusCodes.Status502BadGateway, StatusCodes.Status503ServiceUnavailable);
         // The import adds a member of the core title family, so it runs under the title's validator and answers
