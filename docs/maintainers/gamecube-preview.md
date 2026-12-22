@@ -10,20 +10,21 @@ The 3× native CPU research target is separate from release acceptance.
 
 ## Current decision
 
-**Hold for qualification.** The local candidate uses ROMD `8c4cf3cdf`
-and Dolphin Web `3387cd0bc5db728a548a2b7f0a531a75ffd956e0`.
-The [player pin](../../web/tools/emulatorjs/pin.json) identifies both
-digests for `4.2.3-18`. The qualification harness is at `9f9a9b8`.
+**Hold for qualification.** The integrated candidate includes
+[My Games](https://github.com/MoonlarkStudios/romd/pull/274) and Dolphin Web
+`3387cd0bc5db728a548a2b7f0a531a75ffd956e0`. The
+[player pin](../../web/tools/emulatorjs/pin.json) identifies the player,
+manifest and source digests for `4.2.3-18`. The qualification harness is at `9f9a9b8`.
 Later Dolphin test or documentation commits are
 not inputs to this archive. See the [browser results](../architecture/media-status.md#gamecube-browser-preview)
 for tested configurations and unresolved interruptions.
 
-The first external build still needs an approved distribution channel
-for the verified archive and corresponding source. A checkout without
-the archive fails closed. Do not merge a pin that hosted builds cannot
-acquire. Use the [private staging procedure](../../web/docs/development.md#gamecube-player-package)
-for local rehearsals. When publication is authorized, pin the immutable
-archive URL and rerun every affected build from a clean checkout.
+Use the [package procedure](../../web/docs/development.md#gamecube-player-package)
+for local rehearsals. Keep public player and source archives together on
+the matching Dolphin Web release. Before merging, require a clean hosted
+build that downloads both artifacts, verifies their digests and checks
+the source archive's embedded pin against the player. A local archive
+alone cannot establish availability to recipients.
 
 ## Preview release notes
 

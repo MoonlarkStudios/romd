@@ -11,6 +11,9 @@ export interface DolphinPin {
     sourceCommit?: string;
     archiveSha256?: string;
     archiveUrl?: string;
+    sourceUrl?: string;
+    sourceBytes?: number;
+    sourceSha256?: string;
   };
 }
 
