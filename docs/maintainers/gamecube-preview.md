@@ -28,6 +28,12 @@ successor bounds stalled metadata and retries on the same page.
 Investigate the intermittent slot menu delays and the original handoff
 timeout separately. The injected stall does not identify their cause.
 
+The current local build at `da9989978` cancels related title requests
+when one fails. The [packaged portal and playback checks](../architecture/media-status.md#launch-recovery-and-playback-on-the-rebuilt-candidate)
+confirmed both retry paths with the same test save. Both compilers
+still showed a transition interruption. Keep the default Rust setting,
+the C++ control and the `4.2.3-20` pin for the next rehearsal.
+
 The private `4.2.3-21` comparison changes how Rust compacts rewritten
 code during preparation. It preserves the policy, direct compiler and
 output in both replay sequences. See the [Resume measurements](../architecture/media-status.md#rust-worker-comparison).
@@ -71,6 +77,12 @@ the matching Dolphin Web release. Before merging, require a clean hosted
 build that downloads both artifacts, verifies their digests and checks
 the source archive's embedded pin against the player. A local archive
 alone cannot establish availability to recipients.
+
+Keep local build exports under a private directory. When extracting
+a Git archive inside it, apply a normal checkout mask such as `022`
+to that extraction only. An inherited `077` mask left both portal
+favicons readable only by root after packaging. Check that the
+non-root application users can read **all** files in `/app/wwwroot`.
 
 ## Preview release notes
 
@@ -257,6 +269,19 @@ Recheck affected items when inputs change.
       with the exact candidate through HTTPS. Require bounded feedback,
       a fresh authorized request and the same saved position. Confirm
       the full disc transfer can exceed the metadata deadline.
+- [x] At `0123bb9e1`, repeat the local retry and 24 numbered loads.
+      Compare two-minute visits in both orders. Record the slowdown
+      and scheduled audio losses even though the activity checks passed.
+- [x] At `da9989978`, verify application-user access to both portals,
+      matching managed media assemblies, worker tools, frontend inventories
+      and the packaged player over local HTTPS. The test used a clean
+      Git export, rootless Podman, development labels, local build caches
+      and loopback in place of Docker DNS for the player.
+- [x] With Dolphin harness `c0b74f5`, check both retry paths and
+      diagnostic downloads on the packaged portal files and player
+      with local source APIs. Confirm direct and rewritten execution,
+      worker failure recovery, WebGL refusal and GameCube disablement
+      separately with the same player and the development portal.
 - [ ] Run the opt-in instructions on independent physical clients.
       Record physical gamepad, sound and display results separately from
       software measurements. Track untested devices explicitly.
@@ -277,6 +302,13 @@ Recheck affected items when inputs change.
       and web checks. Local suites passed 15,686 backend, 2,450 host
       integration and 2,728 web tests. Account for the 31 integration
       skips and the Docker-only omissions above before sign-off.
+- [x] At `da9989978`, pass local web lint, 2,758 web tests and the
+      production build. Pass C# style, 15,686 deterministic backend
+      tests, contracts, release and security tooling checks and the web
+      publication group. Host integration passed 2,450 tests and
+      skipped 31. Podman omitted Docker build context, ingress address
+      replacement and tunnel reachability.
+      Local policy tests cannot establish final image scan results.
 - [ ] Obtain hosted CI, advisories, release rehearsal, scans, upgrade,
       recovery and downloaded artifact checks for the successor.
       Recheck the hashes for all selected public inputs.

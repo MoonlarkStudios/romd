@@ -179,6 +179,113 @@ steady-state CPU. The timeout was deliberate. The original intermittent
 handoff failure remains unexplained. Repeat with the exact packaged
 consumer and player over the intended HTTPS origins.
 
+#### Launch recovery and playback on the rebuilt candidate
+
+ROMD `0123bb9e1` used Dolphin Web `4.2.3-20`. A clean Git export
+without local Dolphin files built all four Linux amd64 images with
+rootless Podman. The player acquired the pinned archive. Both the
+installed manifest and all 167 listed files matched. The source portal
+and APIs used the same commit and loopback player image, with hardware
+WebGPU flags in Chromium. Re-verification without conversion again
+updated six RVZ proofs and preserved the seven representation records.
+
+The test reused the previous slot without overwriting it. With the
+launch manifest withheld, Rust took 15,557 ms and C++ took 15,394 ms
+through the successful retry. A separate test with harness `c0b74f5`
+interrupted configuration discovery on the title page. A single
+**Check playability** click reached **Resume** on the same document
+in 179 and 182 ms respectively. Neither visit requested a grant or
+disc before Resume. Both settings confirmed the saved epoch, gameplay,
+pause, diagnostic download and clean exit. Both passed another 12
+numbered restores. The longest menu operation was 1,152 ms and the
+longest Load-to-acknowledgement interval was 295 ms.
+
+A separate instrumented 15-second visit counted 94,498 completions of
+the direct Rust body and 116,263,114 entries into rewritten code.
+Blocking the region worker download left policy active and recorded
+one fallback, zero direct or rewritten bodies and 180 fields of
+progress in three seconds. A simulated WebGL 2
+allocation failure blocked launch before a media manifest or game
+runtime transfer. These probes establish execution and fallback on
+one fixture. Exclude them from throughput measurements.
+
+**After preparation.** Each quality visit resumed, waited for regions,
+loaded the same slot and sampled four consecutive 30-second windows.
+No simulated hardware limits were applied. Launch includes sign-in
+and overlaps preparation. The RSS column uses window-end samples.
+
+| Order | Compiler | Launch (s) | Preparation (s) | Speed | Speed at 60–90 s | Uncovered audio (ms) | Worst gap (ms) | Peak renderer RSS (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Rust | 7.44 | 8.43 | 99.21% | 97.14% | 682 | 145 | 2,156 |
+| 2 | C++ | 5.28 | 5.52 | 99.35% | 97.69% | 607 | 250 | 2,132 |
+| 3 | C++ | 5.76 | 5.46 | 99.35% | 97.85% | 582 | 153 | 2,161 |
+| 4 | Rust | 5.26 | 8.35 | 99.41% | 97.90% | 575 | 222 | 2,135 |
+
+Rust added 2.91 and 2.89 s of preparation. The change in uncovered
+scheduled audio reversed with order. All four visits had 476–603 ms
+uncovered in the third window and recovered to at least 99.83% speed
+in the last. Each had 119 changed canvas samples of 120 and passed
+the simulated input and guest progress checks. Driver restarts ranged
+from 9 to 14 with zero rejected submissions. These software observations
+cannot measure fresh-frame intervals, physical output or input latency.
+The initial Resume interval precedes these samples. Keep both startup
+and the recurring transition open for qualification.
+
+**Final cancellation change.** ROMD `da9989978` also aborts a pending
+page of title metadata if the other feed fails. A fresh build from this
+commit passed the pinned ingress HTTPS check for the entry document,
+configuration and 167 assets. The isolated nginx fixture replaced only
+the Docker player address with loopback. It used a disposable certificate.
+
+For functional testing, extract the consumer image's `/app/wwwroot`
+as its application user and record the file digests. Serve the static
+directory with Vite preview bound to loopback. Use the checkout's
+consumer API proxy, the portal isolation headers and a browser-only
+resolver rule to preserve the portal and player origins. Keep the
+ordinary development session, authorization and verified demo receipts.
+Check the requested static files against the image and use the packaged
+nginx player. Intercepting individual document requests initially
+failed at sign-in across a redirect. The first asset checks incorrectly
+classified two browser-created image URLs as missing files. Compare network
+assets separately from local blobs and verify the index by its
+packaged path.
+
+Two visits interrupted discovery and two interrupted a launch
+manifest, once with each compiler setting.
+Each verified 39 distinct portal files, confirmed Resume and a numbered
+load, checked the downloaded diagnostic against the image and live
+compiler settings, then detached without saving. Each advanced 180
+fields in three seconds after the slot load. Both withheld manifests
+recovered on **Try again** without a reload. This exercise used the
+packaged frontend bytes with local APIs while integration tests ran.
+Exclude these visits from performance scoring and deployed HTTPS
+qualification.
+
+With the same player and the source portal, a separate 15-second
+instrumented visit recorded 81,088 direct completions and 109,268,414
+rewritten entries. With the region worker blocked, C++ continued
+after one fallback. Disabling GameCube retained every other configured
+core. Both that setting and a failed WebGL 2 allocation stopped launch
+before a manifest or game transfer.
+
+**Fresh picture delivery on the rebuilt player.** After the host
+tests finished, a separate two-minute display trace on each setting
+used the same numbered slot and development portal. The player worker
+reported fresh and repeated submissions. These measurements cover
+seconds 60–90 after loading the slot, in launch order.
+
+| Compiler | Speed | Fresh/s | Fresh intervals P50 / P95 / P99 / P99.9 (ms) | Longest fresh gap (ms) | Repeats in gap | Longest gap between any submissions (ms) | Uncovered scheduled audio (ms) |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| C++ | 97.23% | 57.31 | 16.67 / 16.73 / 18.32 / 182.55 | 719.61 | 11 | 283.32 | 587 |
+| Rust | 97.54% | 57.50 | 16.67 / 16.72 / 17.57 / 133.53 | 801.13 | 11 | 351.20 | 526 |
+
+Both longest fresh gaps began about 65 seconds after restore. Later,
+around 112 seconds, both held a picture for 334–350 ms while the
+longest submission gap in that final window stayed below 56 ms.
+Compare with the [earlier controls](#earlier-controls) before assigning
+a cause to either hold. One diagnostic visit per setting cannot rank
+the compilers or establish physical display or speaker behavior.
+
 #### Timing a numbered slot restore
 
 On December 22, 2026, the source portal and loopback player image at
