@@ -69,6 +69,15 @@ used hardware WebGPU flags on the development workstation. This leaves
 the [full deployment and independent clients](../maintainers/gamecube-preview.md)
 unverified.
 
+**Final local image comparison.** A fresh Git export of ROMD
+`c8b6773f8` and the pinned archive produced a second player image.
+The 167 assets and the manifest matched the gameplay image byte for
+byte. Across 179 web files the only changes were the ROMD revision
+in the player bundle, its generated filename and the HTML reference
+to that filename. The second image passed the Chromium HTTPS asset
+and default configuration checks. The gameplay observations below
+remain attributed to the earlier image.
+
 **Restore regression.** Eight fresh browser visits on the previously
 affected title ran Rust, C++, C++, Rust, C++, Rust, Rust and C++.
 All 96 slot loads (12 per visit) advanced the acceptance epoch, with

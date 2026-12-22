@@ -202,8 +202,16 @@ Recheck affected items when inputs change.
 - [x] Run local web, backend, contract and integration checks.
       The web and backend suites passed on `132c96844`. Host integration
       passed 2,450 tests with 31 skips. Local contract checks on
-      `26a9ff1c5` excluded Docker context, ingress address changes
+      `26a9ff1c5` and `c8b6773f8` excluded Docker context, ingress address changes
       and tunnel reachability. Keep these gates open for Docker.
+- [x] Build the four Linux amd64 targets with rootless Podman from
+      a clean Git export of `c8b6773f8` and the verified private archive.
+      Check revision labels, frontend inventories, the compiled portal
+      check, native worker files and the player package over loopback
+      HTTPS. Local release, security, agent and web packaging checks
+      passed on this commit. These images use the development version
+      label and local build caches. Require the ordinary hosted build,
+      scans and production upgrade rehearsal for release.
 - [x] Check the pinned nginx TLS listener, live replacement, broken key
       recovery, HTTP/2 and ingress logging locally. Verify all player assets
       over HTTPS with only the player address substituted for Docker DNS.
