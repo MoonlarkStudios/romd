@@ -147,6 +147,13 @@ Dolphin Web and is not part of the public checkout. For an unpacked
 matching build use `pnpm dolphin:stage /absolute/path/to/package`.
 Production image builds always verify the archive independently.
 
+For a private rebuild, use the reviewed tools in Dolphin Web's
+`release/README.md`. Verify the source kit digest independently and
+pass the absolute path of the ROMD pin to `release/rebuild.sh`. The
+source kit includes Git metadata and third-party material. Keep it
+outside the image build context. Check both output digests before
+copying the verified archive into a clean ROMD checkout.
+
 To reproduce the package, check out `dolphin.sourceCommit` in a clean
 Dolphin Web checkout and follow its pinned Linux linked-player workflow,
 including its upstream source rebuild. With those inputs in place, run
@@ -165,6 +172,15 @@ Compare both digests with the ROMD pin and repeat with an independent
 checkout. With the archive in place and web dependencies installed,
 run `mise exec -- python3 scripts/validation/run.py --group web.publication`
 from the ROMD root to acquire, build and verify the actual player output.
+
+When building the `romd-player` image, pass the full ROMD commit as
+`--build-arg ROMD_SOURCE_REVISION="$(git rev-parse HEAD)"` from a clean
+checkout. Compare the image revision and the Dolphin manifest digest
+with the local diagnostics download. Development servers leave the
+revision empty. The Dolphin Web `test/romd/README.md` describes the
+separate packaged checks. Supply the expected image revision as
+`ROMD_IMAGE_REVISION` for lifecycle runs. Keep the resolver override,
+execution markers and performance probes out of deployment.
 
 Start the [managed stack](../../docs/development/getting-started.md#3-start-the-application)
 with `mise run dev` from the root. For a

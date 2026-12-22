@@ -28,9 +28,9 @@
     "dolphin"
   ],
   "dolphin": {
-    "version": "4.2.3-18",
-    "sourceCommit": "3387cd0bc5db728a548a2b7f0a531a75ffd956e0",
-    "manifestSha256": "4b126d8e915e7495c58cf255c0caf0a331c125f5dae05da11810a22bbd7fd1a7",
-    "archiveSha256": "0ffb5f84656fe2d305650a3c5cf1a8f630b701d35ae5c086642010464cc95fa2"
+    "version": "4.2.3-19",
+    "sourceCommit": "1d4758f27f7cc07aa1bea642d273fb94ec5bb974",
+    "manifestSha256": "cb46e546a354526a0adfc9ae33067e2da1cd79c45b95f76770ff9552172ece3e",
+    "archiveSha256": "f6a93e5f0fe46340d2850b60bad4072b8cb9884cb826036f1b15ca550dfc9f36"
   }
 }

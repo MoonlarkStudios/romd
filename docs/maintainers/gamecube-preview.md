@@ -10,10 +10,17 @@ The 3× native CPU research target is separate from release acceptance.
 
 ## Current decision
 
-**Hold for qualification.** Local checks used ROMD `8c4cf3cdf` and
+**Hold for qualification.** The [player pin](../../web/tools/emulatorjs/pin.json)
+selects `4.2.3-19` at Dolphin Web `1d4758f`. The runtime omits 41 unused
+assets and defers allocation of renderer diagnostics. Across retained
+files only `replay.js` and `sources.json` changed. The linked CPU, Rust
+workers and save format match the preceding control. Keep the early
+restore policy unchanged. The warmup comparison is a diagnostic only.
+
+Earlier local checks used ROMD `8c4cf3cdf` and
 `75fead449` with Dolphin Web `3387cd0bc5db728a548a2b7f0a531a75ffd956e0`.
-The [player pin](../../web/tools/emulatorjs/pin.json) identifies both
-digests for `4.2.3-18`. The original qualification harness was at
+Their respective pins retain both digests for `4.2.3-18`.
+The original qualification harness was at
 `9f9a9b8`. The transition investigation starts at `cdd8fa6`. Both
 harnesses run separately from the packaged runtime.
 See the [browser results](../architecture/media-status.md#gamecube-browser-preview)
@@ -63,7 +70,7 @@ of the default package.
   Keep the application pin and the qualification harness revision separate.
   The updated Dolphin dispatch fixture at `4e57d5a` exercises two additional
   alignment faults after the interpreter fix. The earlier fixture at the
-  package pin lacks that flag. Compare all compiler and runtime inputs
+  `-18` pin lacks that flag. Compare all compiler and runtime inputs
   before carrying a test result across commits.
 - Run the linked differential checks in both floating-point modes.
   Require the production build graph to exclude the timing and comparison
@@ -91,11 +98,17 @@ Recheck affected items when inputs change.
       Preserve the original lab selection and development worktrees.
 - [x] Compare independently linked packages, including the manifest,
       provenance and notices. Verify the upstream JS and Wasm pins.
-- [x] Restore the private source kit locally and reproduce the pinned
+- [x] Restore the private source kit locally and reproduce the previous
       player. Tools at Dolphin Web `b5f507d` reconstructed 45 Git repositories
       and 62 crate archives for `3387cd0`. A fresh Cargo home, cached npm
       inputs and the provisioned SDK on the same Linux host reproduced the
       archive, manifest and 208 files. The linked suite passed 51 checks.
+- [x] Repeat that process for `1d4758f` in an empty destination on the
+      same host. Verify both digests and 167 listed files. Require
+      53 linked checks in each build. At `7da3c13`, test-only changes
+      since the pin, the compiler and upgrade checks passed, including
+      88 Rust tests and 254 matching dispatch replays in each of nine
+      configurations. Retain both archives for upgrade checks.
 - [ ] Review the complete corresponding source, author metadata, notices,
       build instructions and redistribution of all assets and dependencies.
       Include the inline SVGs in the pinned EmulatorJS frontend.
