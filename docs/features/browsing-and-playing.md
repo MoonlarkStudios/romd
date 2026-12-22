@@ -73,6 +73,23 @@ Formats depend on the available stored representations. See
 [downloads and exports](downloads-and-exports.md) for original files, RVZ/CHD
 choices and administrator exports.
 
+## Game cache
+
+When you play in the browser, ROMD keeps up to 2 GB of game files by default.
+Playing the same version again can skip the download. You still need to be
+online so ROMD can check access. If a game exceeds the limit or the browser
+cannot keep the files, ROMD downloads them again when you play.
+
+Open **Account → Game cache** to check usage, choose a **Storage limit** and
+apply it, or **Clear cache**. ROMD removes the least recently used files first.
+Choose **Off** and **Turn off** to remove cached files and stop keeping new ones.
+These controls apply to all accounts using this portal in this browser.
+They leave your game saves, save states and downloaded files alone.
+
+ROMD only reuses files for the account that played them. The files stay on
+the device after sign-out. On a shared device, anyone with access to the
+browser profile could inspect its local storage.
+
 ## Play in the browser
 
 Check [playback compatibility](playback-compatibility.md) for the current systems,
