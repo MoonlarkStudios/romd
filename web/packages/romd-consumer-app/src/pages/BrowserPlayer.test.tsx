@@ -1,6 +1,8 @@
+import { Blob as NativeBlob } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { MantineProvider } from '@mantine/core';
 import type { ConsumerPlatformBiosItem, ConsumerReleaseManifest } from '@romd/consumer-api-client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   act,
   fireEvent,
@@ -9,6 +11,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import { User } from 'oidc-client-ts';
 import {
   createMemoryRouter,
   Route,
@@ -18,7 +21,8 @@ import {
   useLocation,
 } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
+import { clearCachedSession, userManager } from '../auth/userManager';
+import { issueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
 import {
   createBrowserBiosPreferenceKey,
   createBrowserSaveId,
@@ -52,7 +56,7 @@ const activityHarness = vi.hoisted(() => ({
 }));
 
 vi.mock('../hooks/useConsumerLibrary', () => ({
-  useIssueReleaseManifest: vi.fn(),
+  issueReleaseManifest: vi.fn(),
   useTitleDetail: vi.fn(),
 }));
 
@@ -138,6 +142,7 @@ function biosPreferenceKey() {
 
 describe('BrowserPlayer', () => {
   beforeEach(() => {
+    vi.mocked(issueReleaseManifest).mockReset();
     authHarness.userId = 'person-a';
     authHarness.authenticated = true;
     vi.mocked(useBlocker).mockReturnValue({
@@ -191,7 +196,268 @@ describe('BrowserPlayer', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
+    clearCachedSession();
     vi.unstubAllGlobals();
+  });
+
+  async function prepareLiveIssuer(subject: string) {
+    await userManager.events.load(
+      new User({
+        access_token: 'test',
+        token_type: 'Bearer',
+        profile: {
+          sub: subject,
+        },
+      }),
+    );
+    const actual = await vi.importActual<typeof import('../hooks/useConsumerLibrary')>(
+      '../hooks/useConsumerLibrary',
+    );
+    preparePlayable();
+    vi.mocked(issueReleaseManifest).mockImplementation(actual.issueReleaseManifest);
+    return vi.mocked(fetch).mockReset();
+  }
+
+  it('refuses to issue a manifest after the active account changes', async () => {
+    const requests = await prepareLiveIssuer('person-b');
+    queuePlayerConfig('snes9x', true);
+    renderPlayer();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not prepare your game/i);
+    expect(requests).toHaveBeenCalledTimes(2);
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'portal configuration',
+    'player configuration',
+    'player JSON',
+    'release manifest',
+  ])('times out a stalled %s and retries with fresh metadata on the same page', async (stage) => {
+    const requests = await prepareLiveIssuer(authHarness.userId);
+    const stalled = Promise.withResolvers<Response>();
+    const body = Promise.withResolvers<unknown>();
+    const origin = jsonResponse({
+      playerOrigin: 'http://player.localhost:5175',
+    });
+    if (stage === 'release manifest') queuePlayerConfig('snes9x', true);
+    else if (stage !== 'portal configuration') requests.mockResolvedValueOnce(origin);
+    if (stage === 'player JSON') {
+      const response = jsonResponse({});
+      vi.spyOn(response, 'json').mockReturnValue(body.promise);
+      requests.mockResolvedValueOnce(response);
+    } else {
+      requests.mockReturnValueOnce(stalled.promise);
+    }
+    vi.useFakeTimers();
+    renderPlayer();
+    await act(() => vi.advanceTimersByTimeAsync(14_999));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    const count = stage === 'portal configuration' ? 1 : stage === 'release manifest' ? 3 : 2;
+    expect(requests).toHaveBeenCalledTimes(count);
+    const [request, options] = requests.mock.calls[count - 1];
+    const signal = request instanceof Request ? request.signal : options?.signal;
+    expect(signal?.aborted).toBe(false);
+    if (stage === 'release manifest')
+      expect(request).toMatchObject({
+        method: 'POST',
+      });
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(signal?.aborted).toBe(true);
+    expect(screen.getByRole('alert')).toHaveTextContent(/preparing your game timed out/i);
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+    vi.useRealTimers();
+
+    requests.mockReset();
+    queuePlayerConfig('snes9x', true);
+    requests
+      .mockResolvedValueOnce(jsonResponse(createManifest()))
+      .mockResolvedValueOnce(new Response('hello'));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Try again',
+      }),
+    );
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+    expect(requests).toHaveBeenCalledTimes(4);
+    expect(requests.mock.calls[2][0]).toMatchObject({
+      method: 'POST',
+    });
+    await act(async () => {
+      stalled.resolve(stage === 'portal configuration' ? origin : jsonResponse(createManifest()));
+      body.resolve({});
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(bridgeHarness.create).toHaveBeenCalledOnce();
+    expect(requests).toHaveBeenCalledTimes(4);
+  });
+
+  it('neither replays offline grants on reconnect nor caches a successful retry', async () => {
+    const requests = await prepareLiveIssuer(authHarness.userId);
+    const stalled = Promise.withResolvers<Response>();
+    queuePlayerConfig('snes9x', true);
+    requests.mockReturnValueOnce(stalled.promise);
+    const client = new QueryClient();
+    const online = onlineManager.isOnline();
+    onlineManager.setOnline(false);
+    try {
+      vi.useFakeTimers();
+      render(
+        <QueryClientProvider client={client}>
+          <Routes>
+            <Route
+              path="/titles/:titleId/releases/:releaseId/play"
+              element={<BrowserPlayer />}
+            />
+          </Routes>
+        </QueryClientProvider>,
+        {
+          withAuth: false,
+          routerOptions: {
+            initialEntries: [
+              '/titles/title-1/releases/release-1/play',
+            ],
+          },
+        },
+      );
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(screen.getByRole('alert')).toHaveTextContent(/timed out/i);
+      expect(requests).toHaveBeenCalledTimes(3);
+      expect((requests.mock.calls[2][0] as Request).signal.aborted).toBe(true);
+      expect(client.getMutationCache().getAll()).toHaveLength(0);
+      vi.useRealTimers();
+      await act(async () => {
+        onlineManager.setOnline(true);
+        stalled.resolve(jsonResponse(createManifest()));
+      });
+      expect(requests).toHaveBeenCalledTimes(3);
+      expect(bridgeHarness.create).not.toHaveBeenCalled();
+      queuePlayerConfig('snes9x', true);
+      requests
+        .mockResolvedValueOnce(jsonResponse(createManifest()))
+        .mockResolvedValueOnce(new Response('hello'));
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Try again',
+        }),
+      );
+      await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+      expect(requests).toHaveBeenCalledTimes(7);
+      expect(client.getMutationCache().getAll()).toHaveLength(0);
+    } finally {
+      onlineManager.setOnline(online);
+    }
+  });
+
+  it('rejects a grant for another title before fetching content', async () => {
+    const manifest = createManifest();
+    manifest.titleId = 'another-title';
+    const issue = preparePlayable(createTitle(), manifest);
+    renderPlayer();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/unable to check this release/i);
+    expect(issue).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps transport details out of metadata failures', async () => {
+    const issue = preparePlayable();
+    issue.mockRejectedValueOnce(new Error('https://private.invalid?grant=sensitive'));
+    renderPlayer();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/could not prepare your game/i);
+    expect(alert).not.toHaveTextContent(/private|sensitive/);
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
+  it('aborts a pending player configuration request on unmount', async () => {
+    const issue = preparePlayable();
+    const stalled = Promise.withResolvers<Response>();
+    vi.mocked(fetch)
+      .mockReset()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          playerOrigin: 'http://player.localhost:5175',
+        }),
+      )
+      .mockReturnValueOnce(stalled.promise);
+    const view = renderPlayer();
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    const signal = vi.mocked(fetch).mock.calls[1][1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    view.unmount();
+    expect(signal?.aborted).toBe(true);
+    await act(async () => stalled.resolve(jsonResponse({})));
+    expect(issue).not.toHaveBeenCalled();
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'timeout',
+    'wrong title',
+  ])('stops an expired track grant renewal and revokes the verified descriptor on %s', async (failure) => {
+    // jsdom Blob lacks text(). Use the native implementation for the real CUE parser.
+    vi.stubGlobal('Blob', NativeBlob);
+    const sheet = 'FILE "one.bin" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00';
+    const title = createTitle();
+    title.system.key = 'psx';
+    const manifest = createManifest();
+    manifest.systemKey = 'psx';
+    manifest.runtime.packaging = 'direct_files';
+    manifest.runtime.launch = {
+      type: 'file',
+      relativePath: 'game.cue',
+    };
+    const item = manifest.items[0];
+    manifest.items = [
+      {
+        ...item,
+        relativePath: 'game.cue',
+        sizeBytes: String(sheet.length),
+        sha256: createHash('sha256').update(sheet).digest('hex'),
+      },
+      {
+        ...item,
+        relativePath: 'one.bin',
+      },
+    ];
+    const renewal = Promise.withResolvers<ConsumerReleaseManifest>();
+    const issue = preparePlayable(title, manifest, 'pcsx_rearmed');
+    issue.mockResolvedValueOnce(manifest).mockReturnValueOnce(renewal.promise);
+    vi.mocked(fetch).mockReset();
+    queuePlayerConfig('pcsx_rearmed', true);
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(sheet))
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 401,
+        }),
+      );
+    vi.useFakeTimers();
+    renderPlayer();
+    await act(async () => {
+      await vi.waitFor(() => expect(issue).toHaveBeenCalledTimes(2));
+    });
+    const { signal, releaseId } = issue.mock.calls[1][0];
+    expect(releaseId).toBe(manifest.releaseId);
+    expect(signal.aborted).toBe(false);
+    if (failure === 'timeout') {
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(signal.aborted).toBe(true);
+      expect(screen.getByRole('alert')).toHaveTextContent(/timed out/i);
+      await act(async () => renewal.resolve(manifest));
+    } else {
+      await act(async () =>
+        renewal.resolve({
+          ...manifest,
+          titleId: 'another-title',
+        }),
+      );
+      expect(screen.getByRole('alert')).toHaveTextContent(/unable to check this release/i);
+    }
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:verified');
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
   });
 
   it('stops before issuing a manifest when an older player only advertises the shared Genesis core', async () => {
@@ -332,7 +598,7 @@ describe('BrowserPlayer', () => {
     });
   });
 
-  it('sends one verified GameCube disc and an account-scoped save to the isolated player without a BIOS', async () => {
+  it('allows a slow verified GameCube disc transfer and sends the account-scoped save without a BIOS', async () => {
     const loseContext = vi.fn();
     const getExtension = vi.fn().mockReturnValue({
       loseContext,
@@ -352,7 +618,18 @@ describe('BrowserPlayer', () => {
     };
     manifest.items[0].relativePath = 'Game.rvz';
     preparePlayable(title, manifest, 'dolphin');
+    const disc = Promise.withResolvers<Response>();
+    vi.mocked(fetch).mockReset();
+    queuePlayerConfig('dolphin', true);
+    vi.mocked(fetch).mockReturnValueOnce(disc.promise);
+    vi.useFakeTimers();
     renderPlayer();
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(vi.mocked(fetch).mock.calls[2][1]?.signal?.aborted).toBe(false);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+    vi.useRealTimers();
+    await act(async () => disc.resolve(new Response('hello')));
     await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
     const [frame, , load] = bridgeHarness.create.mock.calls[0];
     expect(getExtension).toHaveBeenCalledWith('WEBGL_lose_context');
@@ -875,16 +1152,12 @@ describe('BrowserPlayer', () => {
   it('auto-starts a playable Release and presents save-storage warnings before play', async () => {
     bridgeHarness.saveWarning =
       'This player runs on a different site. Export important saves before switching portals.';
-    const mutateAsync = vi.fn().mockResolvedValue(createManifest());
+    vi.mocked(issueReleaseManifest).mockResolvedValue(createManifest());
     vi.mocked(useTitleDetail).mockReturnValue({
       data: createTitle(),
       isLoading: false,
       isError: false,
     } as ReturnType<typeof useTitleDetail>);
-    vi.mocked(useIssueReleaseManifest).mockReturnValue({
-      mutateAsync,
-      isPending: false,
-    } as ReturnType<typeof useIssueReleaseManifest>);
     vi.mocked(fetch)
       .mockResolvedValueOnce(
         jsonResponse({
@@ -924,7 +1197,11 @@ describe('BrowserPlayer', () => {
       playbackAccountId: 'person-a',
     });
     await waitFor(() => {
-      expect(mutateAsync).toHaveBeenCalledWith('release-1');
+      expect(issueReleaseManifest).toHaveBeenCalledWith({
+        accountId: authHarness.userId,
+        releaseId: 'release-1',
+        signal: expect.any(AbortSignal),
+      });
     });
     expect(await screen.findByText(/loading your player/i)).toBeInTheDocument();
     const frame = screen.getByTitle(/browser player/i);
@@ -960,7 +1237,6 @@ describe('BrowserPlayer', () => {
   });
 
   it('keeps unsupported platforms Download-only without requesting a manifest', async () => {
-    const mutateAsync = vi.fn();
     vi.mocked(useTitleDetail).mockReturnValue({
       data: {
         ...createTitle(),
@@ -973,15 +1249,11 @@ describe('BrowserPlayer', () => {
       isLoading: false,
       isError: false,
     } as ReturnType<typeof useTitleDetail>);
-    vi.mocked(useIssueReleaseManifest).mockReturnValue({
-      mutateAsync,
-      isPending: false,
-    } as ReturnType<typeof useIssueReleaseManifest>);
 
     renderPlayer();
 
     expect(await screen.findByText(/this platform is not mapped/i)).toBeInTheDocument();
-    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(issueReleaseManifest).not.toHaveBeenCalled();
   });
 
   it('uses separate identities after an account switch and ignores events from the old frame', async () => {
@@ -1090,20 +1362,12 @@ describe('BrowserPlayer', () => {
   });
 
   it('discards a pending manifest when the signed-in account changes', async () => {
-    preparePlayable();
-    let resolveOld!: (value: ConsumerReleaseManifest) => void;
-    const oldManifest = vi.fn(
-      () =>
-        new Promise<ConsumerReleaseManifest>((resolve) => {
-          resolveOld = resolve;
-        }),
-    );
-    vi.mocked(useIssueReleaseManifest).mockReturnValue({
-      mutateAsync: oldManifest,
-      isPending: false,
-    } as unknown as ReturnType<typeof useIssueReleaseManifest>);
+    const stale = Promise.withResolvers<ConsumerReleaseManifest>();
+    const oldManifest = preparePlayable().mockReturnValueOnce(stale.promise);
     const view = renderPlayer();
     await waitFor(() => expect(oldManifest).toHaveBeenCalledOnce());
+    const { signal } = oldManifest.mock.calls[0][0];
+    expect(signal.aborted).toBe(false);
     authHarness.userId = 'person-b';
     vi.mocked(fetch).mockReset();
     preparePlayable();
@@ -1119,8 +1383,9 @@ describe('BrowserPlayer', () => {
     expect(useTitleDetail).toHaveBeenLastCalledWith('title-1', {
       playbackAccountId: 'person-b',
     });
+    expect(signal.aborted).toBe(true);
     await act(async () => {
-      resolveOld(createManifest());
+      stale.resolve(createManifest());
     });
     expect(bridgeHarness.create).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledTimes(3);
@@ -1166,10 +1431,7 @@ describe('BrowserPlayer', () => {
       isLoading: false,
       isError: false,
     } as ReturnType<typeof useTitleDetail>);
-    vi.mocked(useIssueReleaseManifest).mockReturnValue({
-      mutateAsync: vi.fn().mockResolvedValue(createManifest()),
-      isPending: false,
-    } as ReturnType<typeof useIssueReleaseManifest>);
+    vi.mocked(issueReleaseManifest).mockResolvedValue(createManifest());
     vi.mocked(fetch)
       .mockResolvedValueOnce(
         jsonResponse({
@@ -1399,10 +1661,7 @@ describe('BrowserPlayer', () => {
       isLoading: false,
       isError: false,
     } as ReturnType<typeof useTitleDetail>);
-    vi.mocked(useIssueReleaseManifest).mockReturnValue({
-      mutateAsync: vi.fn().mockResolvedValue(createManifest()),
-      isPending: false,
-    } as ReturnType<typeof useIssueReleaseManifest>);
+    vi.mocked(issueReleaseManifest).mockResolvedValue(createManifest());
     vi.mocked(fetch)
       .mockResolvedValueOnce(
         jsonResponse({
@@ -3484,15 +3743,12 @@ function preparePlayable(
     isLoading: false,
     isError: false,
   } as ReturnType<typeof useTitleDetail>);
-  vi.mocked(useIssueReleaseManifest).mockReturnValue({
-    mutateAsync: issue,
-    isPending: false,
-  } as ReturnType<typeof useIssueReleaseManifest>);
+  vi.mocked(issueReleaseManifest).mockImplementation(issue);
   queuePlayerResponses(core, content, discMedia);
   return issue;
 }
 
-function queuePlayerResponses(core: string, content: string, discMedia: boolean) {
+function queuePlayerConfig(core: string, discMedia: boolean) {
   vi.mocked(fetch)
     .mockResolvedValueOnce(
       jsonResponse({
@@ -3516,14 +3772,18 @@ function queuePlayerResponses(core: string, content: string, discMedia: boolean)
           window.location.origin,
         ],
       }),
-    )
-    .mockResolvedValueOnce(
-      new Response(new TextEncoder().encode(content), {
-        status: 200,
-        headers: {
-          'Content-Length': '5',
-          'Content-Type': 'application/octet-stream',
-        },
-      }),
     );
+}
+
+function queuePlayerResponses(core: string, content: string, discMedia: boolean) {
+  queuePlayerConfig(core, discMedia);
+  vi.mocked(fetch).mockResolvedValueOnce(
+    new Response(new TextEncoder().encode(content), {
+      status: 200,
+      headers: {
+        'Content-Length': '5',
+        'Content-Type': 'application/octet-stream',
+      },
+    }),
+  );
 }

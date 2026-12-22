@@ -12,6 +12,48 @@ describe('fetchPlayerCapability', () => {
   });
 
   it.each([
+    'portal',
+    'player',
+  ])('distinguishes temporary %s failures from a configured refusal', async (stage) => {
+    for (const status of [
+      403,
+      408,
+      429,
+      503,
+    ]) {
+      if (stage === 'player') {
+        vi.mocked(fetch).mockResolvedValueOnce(
+          jsonResponse({
+            playerOrigin: 'http://player.localhost:5175',
+          }),
+        );
+      }
+      vi.mocked(fetch).mockResolvedValueOnce(
+        new Response('private response body', {
+          status,
+        }),
+      );
+      const result = await fetchPlayerCapability();
+      if (result.status !== 'unavailable') throw new Error('Unexpected player capability');
+      expect(result.retryable).toBe(status === 403 ? undefined : true);
+      expect(result.reason).not.toContain('private response body');
+    }
+  });
+
+  it('keeps a disabled deployment authoritative', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({
+        playerOrigin: null,
+      }),
+    );
+    await expect(fetchPlayerCapability()).resolves.toEqual({
+      status: 'unavailable',
+      reason: 'Browser playback is not configured for this portal origin.',
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it.each([
     null,
     1,
     '',

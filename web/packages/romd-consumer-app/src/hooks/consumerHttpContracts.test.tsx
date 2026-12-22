@@ -8,7 +8,7 @@ import {
   updateConsumerUserSettings,
 } from '@romd/consumer-api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Connections } from '../pages/Connections';
@@ -406,6 +406,67 @@ describe('consumer title and connection HTTP traversal', () => {
       '/api/titles/title-1/media',
       '/api/titles/title-1/releases',
     ]);
+  });
+
+  it.each([
+    'title',
+    'media',
+    'releases',
+  ])('bounds the playback %s request and ignores its late completion after a fresh retry', async (stage) => {
+    const held = Promise.withResolvers<Response>();
+    const title = {
+      id: 'title-1',
+      media: page([], 'more'),
+      releases: page([], 'more'),
+    };
+    let pending: Request | undefined;
+    fetchRequest.mockImplementation(async (request) => {
+      const path = new URL(request.url).pathname;
+      if (path.endsWith(stage === 'title' ? '/title-1' : `/${stage}`)) {
+        pending = request;
+        return held.promise;
+      }
+      return json(path.endsWith('/title-1') ? title : page([]));
+    });
+    vi.useFakeTimers();
+    try {
+      const { result } = renderHook(
+        () =>
+          useTitleDetail('title-1', {
+            playbackAccountId: 'one',
+          }),
+        {
+          wrapper: harness().wrapper,
+        },
+      );
+      await act(() => vi.advanceTimersByTimeAsync(14_999));
+      expect(pending?.signal.aborted).toBe(false);
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(result.current.isError).toBe(true);
+      expect(pending?.signal.aborted).toBe(true);
+      fetchRequest.mockResolvedValueOnce(
+        json({
+          id: 'title-1',
+          media: page([]),
+          releases: page([]),
+        }),
+      );
+      await act(async () => {
+        await result.current.refetch();
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(result.current.isSuccess).toBe(true);
+      const fresh = result.current.data;
+      const attempts = fetchRequest.mock.calls.length;
+      await act(async () => {
+        held.resolve(json(stage === 'title' ? title : page([], 'late')));
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(fetchRequest).toHaveBeenCalledTimes(attempts);
+      expect(result.current.data).toBe(fresh);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rejects a foreign title before following its embedded continuations', async () => {

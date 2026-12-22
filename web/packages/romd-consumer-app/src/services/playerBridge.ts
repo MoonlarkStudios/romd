@@ -68,6 +68,7 @@ export type PlayerCapabilityResult =
   | {
       status: 'unavailable';
       reason: string;
+      retryable?: true;
     };
 
 export interface PlayerBridgeLoad {
@@ -137,13 +138,28 @@ export class PlayerBridgeError extends Error {
   }
 }
 
+function temporaryFailure(response?: Response) {
+  return (
+    !response ||
+    response.status === 0 ||
+    response.status === 408 ||
+    response.status === 429 ||
+    response.status >= 500
+  );
+}
+
 export async function fetchPlayerCapability(signal?: AbortSignal): Promise<PlayerCapabilityResult> {
   const originResponse = await getConsumerPlaybackConfig({
     baseUrl: consumerServerOrigin(),
     signal,
   });
+  signal?.throwIfAborted();
   if (originResponse.error || !originResponse.data) {
-    return unavailable('Browser playback configuration could not be loaded.');
+    const { response, error } = originResponse;
+    return unavailable(
+      'Browser playback configuration could not be loaded.',
+      temporaryFailure(response) || (response?.ok && error instanceof TypeError),
+    );
   }
 
   const originConfig = parseOriginConfig(originResponse.data);
@@ -171,19 +187,28 @@ export async function fetchPlayerCapability(signal?: AbortSignal): Promise<Playe
       signal,
     });
   } catch {
-    return unavailable('The dedicated browser player could not be reached.');
+    signal?.throwIfAborted();
+    return unavailable('The dedicated browser player could not be reached.', true);
   }
 
+  signal?.throwIfAborted();
   if (!configResponse.ok) {
-    return unavailable('The dedicated browser player did not advertise its capabilities.');
+    return unavailable(
+      'The dedicated browser player did not advertise its capabilities.',
+      temporaryFailure(configResponse),
+    );
   }
 
   let runtimeConfig: PlayerRuntimeConfig | null;
   try {
     runtimeConfig = parseRuntimeConfig(await configResponse.json());
-  } catch {
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error instanceof TypeError)
+      return unavailable('The dedicated browser player could not be reached.', true);
     runtimeConfig = null;
   }
+  signal?.throwIfAborted();
   if (!runtimeConfig) {
     return unavailable('The dedicated browser player returned an invalid capability document.');
   }
@@ -841,9 +866,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-function unavailable(reason: string): PlayerCapabilityResult {
+function unavailable(reason: string, retryable = false): PlayerCapabilityResult {
   return {
     status: 'unavailable',
     reason,
+    ...(retryable && {
+      retryable: true,
+    }),
   };
 }
