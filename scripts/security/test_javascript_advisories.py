@@ -88,7 +88,8 @@ class JavascriptAdvisoryTests(unittest.TestCase):
                  patch.dict(source.os.environ, {'NPM_CONFIG_OMIT': 'dev', 'npm_config_audit_level': 'critical'}):
                 findings, coverage = source.scan_browser_npm(root, work)
             command = run.call_args.args[0]
-            for flag in ('--package-lock-only', '--ignore-scripts', '--include=dev', '--include=optional', '--include=peer'):
+            for flag in ('--package-lock-only', '--ignore-scripts', '--no-update-notifier',
+                         '--include=dev', '--include=optional', '--include=peer'):
                 self.assertIn(flag, command)
             environment = run.call_args.kwargs['environment']
             self.assertNotIn('NPM_CONFIG_OMIT', environment)

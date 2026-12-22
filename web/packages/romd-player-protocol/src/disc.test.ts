@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { parseDiscCue } from './disc';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseDiscCue, supportsDolphin } from './disc';
 
 describe('disc cue sheets', () => {
   it('rebuilds a multi-file layout with anonymous paths and drops metadata', () => {
@@ -77,5 +77,62 @@ describe('CUE index ordering', () => {
       'data.bin',
       'music.bin',
     ]);
+  });
+});
+
+describe('Dolphin runtime support', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    [
+      'crossOriginIsolated',
+      false,
+    ],
+    [
+      'HTMLCanvasElement',
+      undefined,
+    ],
+    [
+      'WebGL2RenderingContext',
+      undefined,
+    ],
+    [
+      'SharedArrayBuffer',
+      undefined,
+    ],
+    [
+      'DecompressionStream',
+      undefined,
+    ],
+    [
+      'WebAssembly',
+      {},
+    ],
+    [
+      'navigator',
+      {},
+    ],
+  ] as const)('requires %s in the current browsing context', (api, unavailable) => {
+    vi.stubGlobal('crossOriginIsolated', true);
+    vi.stubGlobal('SharedArrayBuffer', vi.fn());
+    vi.stubGlobal('DecompressionStream', vi.fn());
+    vi.stubGlobal('WebGL2RenderingContext', vi.fn());
+    vi.stubGlobal(
+      'HTMLCanvasElement',
+      class {
+        transferControlToOffscreen() {}
+      },
+    );
+    vi.stubGlobal('WebAssembly', {
+      Suspending: vi.fn(),
+    });
+    vi.stubGlobal('navigator', {
+      gpu: {},
+    });
+    expect(supportsDolphin()).toBe(true);
+    vi.stubGlobal(api, unavailable);
+    expect(supportsDolphin()).toBe(false);
   });
 });

@@ -10,9 +10,8 @@ save-state import/export). The Firefox/Safari matrix remains outstanding.
 
 Design goals:
 
-- One declarative setting selects where EmulatorJS assets come from: the
-  official versioned CDN (default, zero asset staging) or, later, a
-  deterministic self-hosted bundle.
+- Serve upstream cores from the versioned EmulatorJS CDN or a configured
+  mirror. Serve the matched GameCube runtime from the player origin.
 - The same player can embed in the consumer portal now and the admin portal
   later, unchanged.
 - In-browser saves persist across sessions, scoped to the authenticated account,
@@ -177,7 +176,7 @@ The consumer checks the declared `direct_files` launch target, advertised
 core, release ID, system key and delivery completeness. It accepts one
 original image or one CUE with 1–99 sibling BIN files. The only derived
 file allowed is a ROMD-supplied CUE on a delivery-complete release. The
-descriptor is limited to 128 KiB and the entire disc to 832 MiB. Playback
+descriptor is limited to 128 KiB and the entire CD to 832 MiB. Playback
 uses the original item grants even when alternate formats exist.
 For an incomplete disc release without original ROM metadata, title details
 offer **Check playability**. Only that action requests a manifest to check
@@ -211,6 +210,98 @@ or state database and remember the association in player-origin local storage.
 It never copies or overwrites either database. Discovering the older database
 requires opening the original sheet once before replacing it. If local storage
 is blocked, the player can only rediscover the older ID from that exact sheet.
+
+### GameCube playback
+
+The consumer selects the Dolphin Libretro core for GameCube. The
+[versioned player package](../../web/docs/development.md#gamecube-player-package)
+includes a matching EmulatorJS frontend, RetroArch worker, WebGPU presenter,
+planner, compiler, notices and source references. The player serves these
+assets under `/dolphin/<version>/` independently of CDN configuration.
+The pin records the source commit and SHA-256 digests of the player archive,
+its manifest and the corresponding source archive. Builds acquire the player
+from the pinned release or an exact local copy. A playing browser never
+needs GitHub for the GameCube runtime. The player files are public static
+assets even when an operator disables the GameCube entry. Game media
+requires a separate authorized delivery grant.
+Vite and the player image share a verifier. Development without
+the package omits GameCube. A production image build requires every
+release component, even if the operator disables GameCube at startup.
+Explicit core subsets can only narrow the installed list.
+
+The small Rust admission policy bounds region memory in both configurations.
+The optional compiler has two jobs. It rewrites eligible C++ Wasm fragments
+in a batch and can compile a checked 51-instruction paired-single path
+directly from PowerPC. Direct code requires a matching translator, layout,
+live RAM, entry owner and source hash, fused arithmetic and the supported
+floating-point mode. The original path remains available when guards fail.
+The browser assembles regions in a worker and can precompile them until
+the first restore. The CPU rechecks installation and invalidation. No
+persistent translations or training profiles are loaded.
+
+The local report separates policy, queued rewrites, queued direct bodies
+and compiler fallback events. A queued count cannot establish that guest
+execution reached the body. Only a separate instrumented check records
+direct completions, helper use and original-path entries. Keep instrumented
+results out of performance comparisons.
+
+The consumer's HTML responses and the player document set COOP
+`same-origin` and COEP `credentialless`. The portal delegates cross-origin
+isolation to the GameCube frame. A launch requires the `dolphin` core,
+disc delivery and browser support. No additional switch is needed. A
+failed GPU adapter ends the attempt without selecting a different core.
+
+Dolphin opens the mounted volume for metadata. The planner reads bounded
+ranges from this volume to discover code regions in either raw or
+compressed images. The worker checks the live code and mapping before
+each optimized transition. The normal cached interpreter remains
+available when planning cannot proceed. ROMD owns media authorization,
+verification and persistence. Neither the compiler nor the player
+receives ROMD credentials or content grants.
+
+The portal accepts one original RVZ, ISO or GCM up to 1,459,978,240 bytes.
+When the same manifest item offers a smaller RVZ with an explicit Dolphin
+runtime claim, a single-file launch and its own digest, size and grant,
+the portal selects that representation. An unavailable or incompatible
+representation leaves the original selected. If the selected download
+fails verification the launch stops. The portal verifies the bytes against
+the selected digest and keys saves by the logical disc's original SHA-256,
+so preparing or removing a stored representation preserves Resume.
+
+No firmware, secondary tracks or disc changes are requested. Large downloads
+use a browser-managed Blob and incremental SHA-256 verification in 2 MiB
+chunks. The player receives only verified media. The package checks the
+GameCube header and Dolphin validates the image.
+
+ROMD keeps the existing account and content identity. State compatibility also
+uses a separate serialization ID. Packages 4.2.3-1, 4.2.3-3, 4.2.3-4 and 4.2.3-5
+share the 4.2.3-1 layout. The pinned RetroArch container occupies
+64 MiB plus 24 bytes. Only state slots and Resume are supported. Memory cards
+are unavailable. A queued restore must advance Dolphin's presentation epoch
+before the player confirms success. An unconfirmed restore retires the session
+to keep a late result from changing subsequent play.
+
+On Resume, the Dolphin adapter silences the OpenAL listener before the
+browser reads the state. It also silences the listener while a menu restore
+temporarily runs the core. When the core accepts a state the adapter
+immediately reinstates any required pause. With a package that exposes
+`appliedEpoch`, the adapter waits for the WebGPU worker to acknowledge
+clearing the old presentation queue before confirming the load and
+restoring the listener level. This works even while paused, without
+waiting for another frame. The browser host exposes reset notifications
+for both steps. The adapter checks the epochs on each notification, outside
+the native callback. It polls older local packages and checks only the
+core's acceptance when a package lacks the worker acknowledgement.
+All paths share a five-second deadline. A timeout or a superseding restore
+retires the session.
+
+Menu controls and the actual restore run in order so a pause cannot stop
+RetroArch from processing a queued load. Reading a slot from IndexedDB
+does not hold this queue. Shutdown cancels the restore waiter immediately,
+keeps the listener muted and lets the normal filesystem flush finish.
+
+The audio clock keeps running. EmulatorJS retains ownership of source volume
+and mute settings. An unsuccessful Resume closes the player.
 
 ### Firmware selection
 

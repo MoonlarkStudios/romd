@@ -158,15 +158,18 @@ RUN pnpm build \
     && node /tmp/frontend_inventory.mjs --input /tmp/consumer-deps.json --application consumer --output /out/consumer-frontend.cdx.json
 
 FROM frontend-deps AS player-build
+RUN pnpm dolphin:acquire
+ARG ROMD_SOURCE_REVISION=development
 RUN pnpm --filter @romd/player-protocol build \
     && pnpm --filter romd-player-app build \
     && mkdir -p /out \
-    && pnpm --filter romd-player-app list --prod --depth Infinity --json > /tmp/player-deps.json \
-    && node /tmp/frontend_inventory.mjs --input /tmp/player-deps.json --application player --emulatorjs-pin /web/tools/emulatorjs/pin.json --output /out/player-frontend.cdx.json
-COPY deploy/player/write-defaults.mjs /tmp/write-player-defaults.mjs
-RUN node /tmp/write-player-defaults.mjs \
-    /web/tools/emulatorjs/pin.json \
-    /tmp/player-defaults.env
+    && pnpm --filter romd-player-app list --prod --depth Infinity --json > /tmp/player-deps.json
+COPY deploy/player/write-defaults.mjs /deploy/player/write-defaults.mjs
+RUN node /deploy/player/write-defaults.mjs \
+    /web/tools/emulatorjs/pin.json /tmp/player-defaults.env \
+    /web/packages/romd-player-app/dist /tmp/player-image-pin.json --require-dolphin \
+    && node /tmp/frontend_inventory.mjs --input /tmp/player-deps.json --application player \
+        --emulatorjs-pin /tmp/player-image-pin.json --output /out/player-frontend.cdx.json
 
 FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d AS backend-build
 ARG TARGETARCH
@@ -276,9 +279,9 @@ ENV Romd__DataDirectory=/var/lib/romd
 # ROMD launches each host directly. Remove the base image's unused Pebble supervisor
 # so the catalog reader remains the sole Go program in the admin and worker images.
 RUN rm -f /usr/bin/pebble && rm -rf /var/lib/pebble
-# The pinned base predates Resolute's glibc fix for CVE-2026-136270 (2.43-2ubuntu2.8), and no
-# official aspnet build has it yet. Drop libc6 and libc-bin here once a refreshed pin does.
-RUN apt-get update && apt-get install -y --no-install-recommends curl libc6 libc-bin \
+# Refresh the pinned base's glibc and shadow packages for CVE-2026-136270
+# and CVE-2026-150246. Drop each override when the base includes its fix.
+RUN apt-get update && apt-get install -y --no-install-recommends curl libc6 libc-bin login.defs passwd \
     && rm -rf /var/lib/apt/lists/*
 # Native files must be root-owned and not group- or world-writable.
 RUN test -z "$(find /app/native \( ! -user root -o -perm /022 \) -print)" \

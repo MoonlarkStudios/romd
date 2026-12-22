@@ -118,6 +118,78 @@ describe('disc downloads', () => {
     vi.restoreAllMocks();
   });
 
+  it('verifies stored bytes but shares the original disc save identity', async () => {
+    const original = await entry('disc.iso', 'original');
+    const image = await entry('disc.rvz', 'image');
+    const game: BrowserPlaybackCandidate = {
+      systemName: 'GameCube',
+      core: 'dolphin',
+      item: original,
+      sizeBytes: 5,
+      disc: {
+        system: 'gc',
+        tracks: [],
+        storedImage: image,
+      },
+    };
+    fetchMock
+      .mockReset()
+      .mockResolvedValueOnce(response('image'))
+      .mockResolvedValueOnce(response('original'));
+    const encoded = await verifyBrowserMedia(game, controller.signal);
+    expect(encoded).toMatchObject({
+      status: 'verified',
+      file: {
+        relativePath: image.relativePath,
+        sha256: image.sha256,
+        contentSha256: original.sha256,
+      },
+    });
+    const plain = await verifyBrowserMedia(
+      {
+        ...game,
+        sizeBytes: 8,
+        disc: {
+          system: 'gc',
+          tracks: [],
+        },
+      },
+      controller.signal,
+    );
+    expect(plain).toMatchObject({
+      status: 'verified',
+      file: {
+        sha256: original.sha256,
+        contentSha256: original.sha256,
+      },
+    });
+    expect(fetchMock.mock.calls.map(([url]) => String(url).split('/').pop())).toEqual([
+      'disc.rvz',
+      'disc.iso',
+    ]);
+  });
+
+  it('rejects a corrupt stored image without silently switching grants', async () => {
+    fetchMock.mockReset().mockResolvedValueOnce(response('other'));
+    const result = await verifyBrowserMedia(
+      {
+        systemName: 'GameCube',
+        core: 'dolphin',
+        item: await entry('disc.iso', 'other'),
+        sizeBytes: 5,
+        disc: {
+          system: 'gc',
+          tracks: [],
+          storedImage: await entry('disc.rvz', 'image'),
+        },
+      },
+      controller.signal,
+    );
+    expect(result.status).toBe('failed');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
   it('uses sheet order for downloads, anonymous tracks and content identity', async () => {
     const game = await candidate();
     fetchMock.mockResolvedValueOnce(response('data')).mockResolvedValueOnce(response('music'));

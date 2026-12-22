@@ -29,6 +29,9 @@ export function playerFirmware(core: string, system?: DiscSystem): FirmwareSpec 
   return spec.core === core ? spec.firmware : undefined;
 }
 
+// RetroArch adds a 24-byte header to Dolphin's 64 MiB save state.
+export const DOLPHIN_STATE_BYTES = 64 * 1024 * 1024 + 24;
+
 export const PLAYER_PROTOCOL_LIMITS = {
   romBytes: 64 * 1024 * 1024,
   coreLength: 64,
@@ -39,7 +42,7 @@ export const PLAYER_PROTOCOL_LIMITS = {
   errorMessageLength: 1024,
   coreCount: 64,
   thumbnailBytes: 2 * 1024 * 1024,
-  saveFileBytes: 64 * 1024 * 1024,
+  saveFileBytes: DOLPHIN_STATE_BYTES,
   fileNameLength: 255,
 } as const;
 

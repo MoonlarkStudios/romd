@@ -923,6 +923,45 @@ describe('optional session saves', () => {
     expect(parseParentToPlayerMessage(message)).toBeNull();
   });
 
+  it('bounds imported and exported states at 64 MiB plus the RetroArch header', () => {
+    const imported = {
+      type: 'saves-request',
+      id: 1,
+      action: 'import-state',
+    };
+    const exported = {
+      type: 'saves-result',
+      id: 2,
+      ok: true,
+    };
+    const state = new SizedBlob(64 * 1024 * 1024 + 24);
+    const tooLarge = new SizedBlob(state.size + 1);
+    expect(
+      parseParentToPlayerMessage({
+        ...imported,
+        file: state,
+      }),
+    ).not.toBeNull();
+    expect(
+      parsePlayerToParentMessage({
+        ...exported,
+        file: state,
+      }),
+    ).not.toBeNull();
+    expect(
+      parseParentToPlayerMessage({
+        ...imported,
+        file: tooLarge,
+      }),
+    ).toBeNull();
+    expect(
+      parsePlayerToParentMessage({
+        ...exported,
+        file: tooLarge,
+      }),
+    ).toBeNull();
+  });
+
   it('accepts an exported file and its name, and rejects an unbounded name', () => {
     const exported = {
       type: 'saves-result',
@@ -1459,6 +1498,80 @@ describe('disc load validation', () => {
     relativePath: 'sample.chd',
     disc,
   };
+  it('allows a full-size GameCube image only on Dolphin, without tracks or firmware', () => {
+    const game = {
+      ...load,
+      core: 'dolphin',
+      relativePath: 'sample.GCM',
+      rom: new SizedBlob(1_459_978_240),
+      disc: {
+        system: 'gc',
+        tracks: [],
+      },
+    };
+    for (const extension of [
+      'GCM',
+      'iso',
+      'rvz',
+    ]) {
+      const image = {
+        ...game,
+        relativePath: `disc.${extension}`,
+      };
+      expect(parseParentToPlayerMessage(image)).toEqual(image);
+    }
+    for (const override of [
+      {
+        rom: new SizedBlob(1_459_978_241),
+      },
+      {
+        rom: new SizedBlob(0),
+      },
+      {
+        disc: undefined,
+      },
+      {
+        disc,
+      },
+      {
+        core: 'pcsx_rearmed',
+      },
+      {
+        relativePath: 'disc.chd',
+      },
+      {
+        disc: {
+          ...game.disc,
+          builtin: true,
+        },
+      },
+      {
+        disc: {
+          ...game.disc,
+          tracks: [
+            new SizedBlob(1),
+          ],
+        },
+      },
+      {
+        bios: new SizedBlob(524288),
+      },
+    ]) {
+      expect(
+        parseParentToPlayerMessage({
+          ...game,
+          ...override,
+        }),
+      ).toBeNull();
+    }
+    expect(
+      parseParentToPlayerMessage({
+        ...load,
+        rom: game.rom,
+      }),
+    ).toBeNull();
+  });
+
   it('requires a disc descriptor even for small files and preserves shared cartridge cores', () => {
     expect(
       parseParentToPlayerMessage({

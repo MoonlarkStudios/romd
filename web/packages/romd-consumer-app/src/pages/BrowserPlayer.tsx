@@ -12,6 +12,7 @@ import {
 } from '@mantine/core';
 import romdLogo from '@romd/foundation/brand/romd-lockup-horizontal-dark.svg';
 import {
+  DOLPHIN_CORE,
   type PlayerBindingsMessage,
   type PlayerEventName,
   type PlayerTransportMessage,
@@ -31,6 +32,7 @@ import {
   IconPlayerTrackNextFilled,
   IconPower,
 } from '@tabler/icons-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Link,
@@ -96,6 +98,7 @@ import {
   getBrowserPlaybackGameName,
   getBrowserPlaybackPreflight,
   getBrowserPlaybackSupport,
+  getPlaybackGraphicsError,
 } from '../services/browserPlayback';
 import { rememberSave, requestedResume } from '../services/browserResume';
 import { createBrowserSaveId } from '../services/browserSaveIdentity';
@@ -104,6 +107,7 @@ import {
   revokeVerifiedDownload,
   type VerifiedDownload,
 } from '../services/downloadVerification';
+import { confirmExitSave } from '../services/exitSave';
 import {
   createPlayerBridge,
   fetchPlayerCapability,
@@ -224,9 +228,18 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const shutdownPromiseRef = useRef<Promise<boolean> | null>(null);
   const romdShutdownRef = useRef(false);
   const navigationShutdownRef = useRef(false);
+  const cache = useQueryClient();
   const [playActivity] = useState(() =>
     createBrowserPlayActivity({
-      recordSnapshot: putPlaySessionSnapshot,
+      recordSnapshot: async (id, snapshot) => {
+        await putPlaySessionSnapshot(id, snapshot);
+        void cache.invalidateQueries({
+          queryKey: [
+            'consumer',
+            'playActivity',
+          ],
+        });
+      },
       utcNow: () => new Date().toISOString(),
       monotonicNow: () => performance.now(),
       createSessionId: () => crypto.randomUUID(),
@@ -671,6 +684,18 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           return;
         }
 
+        if (!shipWeb) {
+          const message = await getPlaybackGraphicsError(title.system.key, abortController.signal);
+          if (abortController.signal.aborted) return;
+          if (message) {
+            setPlayerStatus({
+              status: 'failed',
+              message,
+            });
+            return;
+          }
+        }
+
         setPlayerStatus({
           status: 'requesting-manifest',
         });
@@ -1112,6 +1137,8 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
 
   const confirmLeave = async (checkpoint = false) => {
     if (!leaveIntentRef.current || isLeaving || savingExit) return;
+    const requestedAt = Date.now();
+    const seconds = playActivity.activeSeconds;
     if (checkpoint) {
       const bridge = playerBridgeRef.current;
       if (!bridge || !playerSession) return;
@@ -1148,6 +1175,8 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       if (navigationBlocker.state === 'blocked') navigationBlocker.reset();
       return;
     }
+    if (checkpoint && playerSession)
+      confirmExitSave(cache, playerSession.saveId, requestedAt, seconds);
     leaveIntentRef.current = null;
     setShowLeaveDialog(false);
     if (proceed) proceed();
@@ -1700,7 +1729,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                   title={`${title.name} browser player`}
                   src={`${playerSession.capability.playerOrigin}${shipWeb ? SHIPWEB_PLAYER_PATH : '/'}`}
                   sandbox="allow-scripts allow-same-origin allow-pointer-lock allow-downloads"
-                  allow="autoplay; gamepad; fullscreen; screen-wake-lock"
+                  allow={`autoplay; gamepad; fullscreen; screen-wake-lock${playerSession.candidate.core === DOLPHIN_CORE ? '; cross-origin-isolated' : ''}`}
                   referrerPolicy="no-referrer"
                 />
               )}
@@ -1869,6 +1898,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                   sound={sound}
                   onSoundChange={changeSound}
                   saves={saves}
+                  stateOnly={playerSession?.candidate.core === DOLPHIN_CORE}
                   onSavesRequest={(request) =>
                     playerBridgeRef.current?.requestSaves(request) ??
                     Promise.resolve({

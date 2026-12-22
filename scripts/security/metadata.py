@@ -119,6 +119,30 @@ def assert_official_postgres(reference):
         raise ValueError('Upstream-maintained reporting requires the Docker Official PostgreSQL image')
 
 
+def matches_dolphin_pin(components):
+    """Bind the final player inventory to the candidate checkout at build and rehearsal."""
+    pin = json.loads((HERE.parents[1] / 'web/tools/emulatorjs/pin.json').read_text())
+    runtime = pin.get('dolphin', {})
+    matches = [entry for entry in components if entry.get('name', '').lower() == 'dolphin-web']
+    if 'dolphin' not in pin.get('cores', []) or len(matches) != 1:
+        return False
+    component = matches[0]
+    version = runtime.get('version')
+    if (not isinstance(version, str) or not re.fullmatch(r'\d+\.\d+\.\d+-\d+', version)
+            or not version.startswith(pin['version'] + '-') or component.get('version') != version
+            or component.get('purl') != f'pkg:generic/MoonlarkStudios/dolphin-web@{version}'):
+        return False
+    properties = component.get('properties', [])
+    if not isinstance(properties, list) or not all(isinstance(item, dict) for item in properties):
+        return False
+    values = {item.get('name'): item.get('value') for item in properties}
+    bindings = [('sourceCommit', 'romd:source-commit', 40), ('archiveSha256', 'romd:archive-sha256', 64),
+                ('manifestSha256', 'romd:manifest-sha256', 64)]
+    return (len(values) == len(properties) and values.get('romd:inventory-source') == 'bundled-browser-runtime'
+            and all(isinstance(runtime.get(key), str) and re.fullmatch(f'[a-f0-9]{{{length}}}', runtime[key])
+                    and values.get(name) == runtime[key] for key, name, length in bindings))
+
+
 def assert_coverage(sbom, role):
     components = sbom.get('components', [])
     names = {component.get('name', '').lower() for component in components}
@@ -135,6 +159,7 @@ def assert_coverage(sbom, role):
         required.update(frontend={'react', '@mantine/core', 'oidc-client-ts'} <= names)
     if role == 'player':
         required['external-browser-runtime'] = 'emulatorjs' in names
+        required['pinned-dolphin-web'] = matches_dolphin_pin(components)
     if role == 'worker':
         required['chdman'] = 'chdman' in names
     if role == 'postgres':

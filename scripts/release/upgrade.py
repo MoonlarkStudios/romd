@@ -63,7 +63,7 @@ def require_published_baseline(tag, *, stable_only):
 
 
 def baseline_source(root, tag, destination, expected_revision=None):
-    """The release tag's scripts, which hold its qualification tools; returns the tag's commit."""
+    """Extract the baseline's qualification tools and their own runtime pin."""
     def resolve():
         return subprocess.run(['git', 'rev-parse', '--verify', '--quiet', f'refs/tags/{tag}^{{commit}}'],
                               cwd=root, capture_output=True, text=True)
@@ -75,7 +75,15 @@ def baseline_source(root, tag, destination, expected_revision=None):
         raise ValueError(f'release tag {tag} does not name a commit')
     if expected_revision is not None and revision != expected_revision:
         raise ValueError(f'release tag {tag} resolves to {revision}, expected pinned commit {expected_revision}')
-    with subprocess.Popen(['git', 'archive', '--format=tar', revision, 'scripts'], cwd=root,
+    # The browser rehearsal imports its verifier from the web workspace.
+    # Earlier releases may have no such directory. Never supply a newer
+    # runtime pin to the baseline or to its rollback check.
+    paths = ['scripts']
+    player_tools = 'web/tools/emulatorjs'
+    if subprocess.check_output(['git', 'ls-tree', '-d', '--name-only', revision, '--', player_tools],
+                               cwd=root, text=True).strip() == player_tools:
+        paths.append(player_tools)
+    with subprocess.Popen(['git', 'archive', '--format=tar', revision, *paths], cwd=root,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as archive:
         with tarfile.open(fileobj=archive.stdout, mode='r|') as source:
             source.extractall(destination, filter='data')

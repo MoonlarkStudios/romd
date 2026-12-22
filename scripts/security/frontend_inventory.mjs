@@ -28,6 +28,29 @@ export function inventory(tree, application, emulatorPin) {
     components.set(purl, { type: 'application', name: 'EmulatorJS', version: emulatorPin.version,
       purl, 'bom-ref': purl, scope: 'optional',
       properties: [{ name: 'romd:inventory-source', value: 'pinned-external-browser-runtime' }] });
+    const includesDolphin = Array.isArray(emulatorPin.cores) && emulatorPin.cores.includes('dolphin');
+    if (includesDolphin || emulatorPin.dolphin !== undefined) {
+      const { version, manifestSha256, sourceCommit, archiveSha256 } = emulatorPin.dolphin ?? {};
+      if (!includesDolphin ||
+          typeof version !== 'string' || !/^\d+\.\d+\.\d+-\d+$/.test(version) || !version.startsWith(emulatorPin.version + '-') ||
+          typeof manifestSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(manifestSha256)) {
+        throw new Error('Expected a verified Dolphin image pin');
+      }
+      const properties = [
+        { name: 'romd:inventory-source', value: 'bundled-browser-runtime' },
+        { name: 'romd:manifest-sha256', value: manifestSha256 },
+      ];
+      if (sourceCommit !== undefined || archiveSha256 !== undefined) {
+        if (typeof sourceCommit !== 'string' || !/^[a-f0-9]{40}$/.test(sourceCommit) ||
+            typeof archiveSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(archiveSha256)) {
+          throw new Error('Expected a complete Dolphin archive and source identity');
+        }
+        properties.push({ name: 'romd:source-commit', value: sourceCommit },
+          { name: 'romd:archive-sha256', value: archiveSha256 });
+      }
+      const bundle = `pkg:generic/MoonlarkStudios/dolphin-web@${version}`;
+      components.set(bundle, { type: 'application', name: 'dolphin-web', version, purl: bundle, 'bom-ref': bundle, properties });
+    }
   }
   return { bomFormat: 'CycloneDX', specVersion: '1.6', version: 1,
     metadata: { component: { type: 'application', name: `romd-${application}-frontend` } },

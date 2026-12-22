@@ -120,6 +120,49 @@ describe('EmulatorJS config', () => {
     expect(parsePlayerRuntimeConfig(validConfig, pin)).toEqual(validConfig);
   });
 
+  it('accepts a boolean compiler policy only for Dolphin, including the legacy omission', () => {
+    const gameCube = {
+      ...validConfig,
+      cores: [
+        'dolphin',
+      ],
+      discMedia: true,
+    };
+    expect(parsePlayerRuntimeConfig(gameCube)).toEqual(gameCube);
+    for (const dolphinRustEnabled of [
+      true,
+      false,
+    ]) {
+      const configured = {
+        ...gameCube,
+        dolphinRustEnabled,
+      };
+      expect(parsePlayerRuntimeConfig(configured)).toEqual(configured);
+      expect(() =>
+        parsePlayerRuntimeConfig({
+          ...validConfig,
+          dolphinRustEnabled,
+        }),
+      ).toThrow('Dolphin compiler');
+    }
+    for (const dolphinRustEnabled of [
+      null,
+      'true',
+      'false',
+      0,
+      1,
+      {},
+      [],
+    ]) {
+      expect(() =>
+        parsePlayerRuntimeConfig({
+          ...gameCube,
+          dolphinRustEnabled,
+        }),
+      ).toThrow('Dolphin compiler');
+    }
+  });
+
   it.each([
     [
       'wrong protocol',

@@ -107,6 +107,7 @@ export function createSessionBindings(
   version: string,
   post: (message: PlayerBindingsMessage) => void,
   initial?: InitialLayout,
+  labels?: Readonly<Partial<Record<number, string | null>>>,
 ) {
   if (version !== PINNED_SHUTDOWN_EMULATORJS_VERSION || !supportsBindings(runtime)) return null;
   const { controlMenu, gamepad } = runtime;
@@ -222,15 +223,17 @@ export function createSessionBindings(
       touch: touch?.checked ?? null,
       players: actions.map((rows, player) => ({
         slot: pads.find((slot) => device(slot) === selects[player].value) ?? null,
-        // 4.2.3 lists native rewind even when the core ignores it. Keep
-        // saved layouts intact, but only offer it when enabled at startup.
+        // Keep the numeric layout intact, even for inert actions hidden by
+        // the core adapter or native rewind when disabled at startup.
         rows: rows
-          .filter(({ id }) => id !== 28 || runtime.rewindEnabled === true)
+          .filter(
+            ({ id }) => labels?.[id] !== null && (id !== 28 || runtime.rewindEnabled === true),
+          )
           .map(({ id, name }) => {
             const binding = runtime.controls[player][id];
             return {
               id,
-              name,
+              name: labels?.[id] ?? name,
               key: runtime.keyMap[Number(binding?.value)] ?? '',
               pad: readPad(gamepad.buttonLabels, binding?.value2),
             };

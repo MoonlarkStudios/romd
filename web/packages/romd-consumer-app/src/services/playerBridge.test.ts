@@ -63,6 +63,92 @@ describe('fetchPlayerCapability', () => {
     );
   });
 
+  it.each([
+    [
+      true,
+      true,
+      true,
+      true,
+    ],
+    [
+      false,
+      true,
+      true,
+      false,
+    ],
+    [
+      true,
+      false,
+      true,
+      false,
+    ],
+    [
+      true,
+      true,
+      false,
+      false,
+    ],
+  ] as const)('exposes Dolphin only with the advertised core, isolation and disc support (%s, %s, %s)', async (dolphin, isolated, discMedia, available) => {
+    vi.stubGlobal('crossOriginIsolated', isolated);
+    vi.stubGlobal('navigator', {
+      gpu: {},
+    });
+    vi.stubGlobal('WebGL2RenderingContext', vi.fn());
+    vi.stubGlobal('DecompressionStream', vi.fn());
+    vi.stubGlobal(
+      'HTMLCanvasElement',
+      class {
+        transferControlToOffscreen() {}
+      },
+    );
+    vi.stubGlobal('WebAssembly', {
+      Suspending: vi.fn(),
+    });
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        jsonResponse({
+          playerOrigin: 'http://player.localhost:5175',
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          schemaVersion: 1,
+          protocol: PLAYER_PROTOCOL_VERSION,
+          emulatorJs: {
+            version: '4.2.3',
+            source: 'cdn',
+            dataPath: 'https://example.test/data/',
+          },
+          allowedParents: [
+            window.location.origin,
+          ],
+          cores: dolphin
+            ? [
+                'snes9x',
+                'dolphin',
+              ]
+            : [
+                'snes9x',
+              ],
+          discMedia,
+        }),
+      );
+    const result = await fetchPlayerCapability();
+    expect(result.status).toBe('available');
+    if (result.status === 'available') {
+      expect(result.capability.cores).toEqual(
+        available
+          ? [
+              'snes9x',
+              'dolphin',
+            ]
+          : [
+              'snes9x',
+            ],
+      );
+    }
+  });
+
   it('returns a user-visible save warning for a player on a different site', async () => {
     vi.stubGlobal('window', {
       location: new URL('https://portal.example.com'),

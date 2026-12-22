@@ -134,6 +134,13 @@ class RouteTests(unittest.TestCase):
                 errors = self.errors(workflow=workflow.replace(condition, other))
                 self.assertTrue(any(f'{check}: required CI' in e for e in errors))
 
+    def test_dolphin_checks_accept_only_the_publication_scope(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        condition = '${{ fromJSON(needs.source-checks.outputs.plan).publication }}'
+        errors = self.errors(workflow=workflow.replace(condition, '${{ false }}'))
+        for check in ('web.dolphin-acquire', 'web.dolphin-verify', 'web.dolphin-source'):
+            self.assertTrue(any(f'{check}: required CI' in e for e in errors))
+
     def test_console_and_native_checks_accept_only_their_exact_scope_condition(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text()
         for job, check in (('console', 'console.tests'), ('native', 'backend.libchdr')):

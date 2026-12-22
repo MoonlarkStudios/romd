@@ -1,5 +1,6 @@
 import { MantineProvider } from '@mantine/core';
 import type { ConsumerPlatformBiosItem, ConsumerReleaseManifest } from '@romd/consumer-api-client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   act,
   fireEvent,
@@ -18,7 +19,10 @@ import {
 } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
-import { createBrowserBiosPreferenceKey } from '../services/browserSaveIdentity';
+import {
+  createBrowserBiosPreferenceKey,
+  createBrowserSaveId,
+} from '../services/browserSaveIdentity';
 import { render } from '../test/utils/render';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
 import { BrowserPlayer } from './BrowserPlayer';
@@ -199,6 +203,114 @@ describe('BrowserPlayer', () => {
     expect(issue).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
+  it('stops a direct GameCube launch before issuing a grant without isolation', async () => {
+    vi.stubGlobal('crossOriginIsolated', false);
+    const title = createTitle();
+    title.system.key = 'gc';
+    const issue = preparePlayable(title, createManifest(), 'dolphin');
+    renderPlayer();
+    expect(
+      await screen.findByText(/isolated browser with WebGPU and WebAssembly JSPI/),
+    ).toBeInTheDocument();
+    expect(issue).not.toHaveBeenCalled();
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
+  function gameCubeBrowser(requestAdapter: () => Promise<unknown>) {
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    vi.stubGlobal('crossOriginIsolated', true);
+    vi.stubGlobal('WebGL2RenderingContext', vi.fn());
+    vi.stubGlobal('DecompressionStream', vi.fn());
+    vi.stubGlobal(
+      'HTMLCanvasElement',
+      class {
+        transferControlToOffscreen() {}
+      },
+    );
+    vi.stubGlobal('WebAssembly', {
+      Suspending: vi.fn(),
+    });
+    const original = navigator;
+    vi.stubGlobal(
+      'navigator',
+      Object.create(original, {
+        gpu: {
+          value: {
+            requestAdapter,
+          },
+        },
+      }),
+    );
+    return getContext;
+  }
+
+  it('stops before granting a disc when WebGPU is present without an adapter', async () => {
+    const requestAdapter = vi.fn().mockResolvedValue(null);
+    gameCubeBrowser(requestAdapter);
+    const title = createTitle();
+    title.system.key = 'gc';
+    const issue = preparePlayable(title, createManifest(), 'dolphin');
+    renderPlayer();
+    expect(await screen.findByText(/working WebGPU adapter/)).toBeInTheDocument();
+    expect(requestAdapter).toHaveBeenCalledOnce();
+    expect(issue).not.toHaveBeenCalled();
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects an advertised but unavailable WebGL 2 context before granting a disc', async () => {
+    const getContext = gameCubeBrowser(async () => ({}));
+    const title = createTitle();
+    title.system.key = 'gc';
+    const issue = preparePlayable(title, createManifest(), 'dolphin');
+    renderPlayer();
+    expect(await screen.findByText(/working WebGL 2 context/)).toBeInTheDocument();
+    expect(getContext).toHaveBeenCalledWith('webgl2');
+    expect(issue).not.toHaveBeenCalled();
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
+  it('sends one verified GameCube disc and an account-scoped save to the isolated player without a BIOS', async () => {
+    const loseContext = vi.fn();
+    const getExtension = vi.fn().mockReturnValue({
+      loseContext,
+    });
+    gameCubeBrowser(async () => ({})).mockReturnValue({
+      isContextLost: () => false,
+      getExtension,
+    } as WebGL2RenderingContext);
+    const title = createTitle();
+    title.system.key = 'gc';
+    const manifest = createManifest();
+    manifest.systemKey = 'gc';
+    manifest.runtime.packaging = 'direct_files';
+    manifest.runtime.launch = {
+      type: 'file',
+      relativePath: 'Game.rvz',
+    };
+    manifest.items[0].relativePath = 'Game.rvz';
+    preparePlayable(title, manifest, 'dolphin');
+    renderPlayer();
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+    const [frame, , load] = bridgeHarness.create.mock.calls[0];
+    expect(getExtension).toHaveBeenCalledWith('WEBGL_lose_context');
+    expect(loseContext).toHaveBeenCalledOnce();
+    expect(frame).toHaveAttribute('allow', expect.stringContaining('cross-origin-isolated'));
+    expect(load).toMatchObject({
+      core: 'dolphin',
+      disc: {
+        system: 'gc',
+        tracks: [],
+      },
+      saveId: await createBrowserSaveId(manifest.serverInstanceId, authHarness.userId, helloSha256),
+      verifiedFile: {
+        contentSha256: helloSha256,
+        relativePath: 'Game.rvz',
+      },
+    });
+    expect(load.verifiedBios).toBeUndefined();
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it('uses the built-in PlayStation BIOS with no ROMD matches and allows a local override', async () => {
@@ -1141,7 +1253,9 @@ describe('BrowserPlayer', () => {
     );
     renderBase(
       <MantineProvider>
-        <RouterProvider router={router} />
+        <QueryClientProvider client={new QueryClient()}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
       </MantineProvider>,
     );
     await screen.findByTitle(/browser player/i);

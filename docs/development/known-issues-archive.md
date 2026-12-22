@@ -751,3 +751,24 @@ variables from the test process. The host test factory supplies unreachable
 defaults for both application and Hangfire, including provisioning, and lets
 fixture settings override each one. The runner regression verifies the unset
 scope and the Development-host tests verify the defaults and overrides.
+
+## Local ingress TLS renewal retains the previous certificate
+
+Status: FIXED
+
+Commands:
+
+- `mise run contracts:check`
+- `mise exec -- python3 scripts/deployment/test_ingress.py BuiltInIngressTlsTests.test_replaced_certificate_is_served_without_restarting_and_a_broken_one_is_not`
+
+Root cause: With SELinux enforcing on Fedora 44, moving the renewed
+PEM files from outside the private Podman bind mount kept their
+`user_tmp_t` label. The old files carried `container_file_t`. nginx
+could not read the replacement certificate and kept the previous one.
+
+Change: Generate temporary PEMs in the mounted TLS directory and
+replace them there. The original checks still require a live renewal,
+an unchanged container start time and survival of a broken key.
+
+Agent guidance: Check the labels of the replaced files and run
+`nginx -t` inside the disposable fixture. Keep SELinux enabled.

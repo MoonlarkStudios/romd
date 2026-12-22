@@ -5,7 +5,7 @@ import {
 } from './devPlayerConfig';
 
 describe('player Vite development config', () => {
-  it('serves a parser-valid CDN-only config from pin-aligned defaults', () => {
+  it('serves a parser-valid default config with the pinned core list', () => {
     const config = createDevelopmentPlayerConfig({});
 
     expect(parsePlayerRuntimeConfig(config)).toEqual(config);
@@ -26,6 +26,70 @@ describe('player Vite development config', () => {
     ]);
   });
 
+  it('includes Dolphin by default and requires disc delivery for a Dolphin-only player', () => {
+    expect(createDevelopmentPlayerConfig({}).cores).toContain('dolphin');
+    expect(createDevelopmentPlayerConfig({}).dolphinRustEnabled).toBe(true);
+    const config = createDevelopmentPlayerConfig({
+      VITE_ROMD_PLAYER_CORES: 'dolphin',
+    });
+    expect(config.cores).toEqual([
+      'dolphin',
+    ]);
+    expect(parsePlayerRuntimeConfig(config)).toEqual(config);
+    expect(() =>
+      parsePlayerRuntimeConfig({
+        ...config,
+        discMedia: false,
+      }),
+    ).toThrow('disc delivery');
+  });
+
+  it('separates compiler selection from GameCube availability and the core list', () => {
+    const cpp = createDevelopmentPlayerConfig({
+      VITE_ROMD_PLAYER_DOLPHIN_RUST_ENABLED: 'false',
+    });
+    expect(cpp.cores).toContain('dolphin');
+    expect(cpp.dolphinRustEnabled).toBe(false);
+    expect(
+      createDevelopmentPlayerConfig(
+        {},
+        {
+          lab: true,
+        },
+      ),
+    ).toEqual(cpp);
+    const disabled = createDevelopmentPlayerConfig({
+      VITE_ROMD_PLAYER_GAMECUBE_ENABLED: 'false',
+    });
+    expect(disabled.cores).not.toContain('dolphin');
+    expect(disabled.cores).toContain('mgba');
+    expect(disabled).not.toHaveProperty('dolphinRustEnabled');
+    expect(
+      createDevelopmentPlayerConfig(
+        {},
+        {
+          dolphinInstalled: false,
+        },
+      ),
+    ).toEqual(disabled);
+    expect(() =>
+      createDevelopmentPlayerConfig({
+        VITE_ROMD_PLAYER_CORES: 'dolphin',
+        VITE_ROMD_PLAYER_GAMECUBE_ENABLED: 'false',
+      }),
+    ).toThrow('no enabled player cores');
+    expect(() =>
+      createDevelopmentPlayerConfig(
+        {
+          VITE_ROMD_PLAYER_CORES: 'dolphin',
+        },
+        {
+          dolphinInstalled: false,
+        },
+      ),
+    ).toThrow('matching player package');
+  });
+
   it('allows an explicit mirror, pinned core subset, and parent origins', () => {
     const config = createDevelopmentPlayerConfig({
       VITE_ROMD_PLAYER_EMULATORJS_DATA_PATH: 'https://assets.example/ejs/data/',
@@ -41,6 +105,18 @@ describe('player Vite development config', () => {
   });
 
   it.each([
+    [
+      {
+        VITE_ROMD_PLAYER_GAMECUBE_ENABLED: '1',
+      },
+      'must be true or false',
+    ],
+    [
+      {
+        VITE_ROMD_PLAYER_DOLPHIN_RUST_ENABLED: 'False',
+      },
+      'must be true or false',
+    ],
     [
       {
         VITE_ROMD_PLAYER_EMULATORJS_SOURCE: 'bundled',

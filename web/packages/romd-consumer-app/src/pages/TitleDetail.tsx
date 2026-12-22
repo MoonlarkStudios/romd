@@ -24,6 +24,7 @@ import type {
   ConsumerTitleCard,
   ConsumerTitleDetail,
 } from '@romd/consumer-api-client';
+import { systemKeys } from '@romd/foundation/catalog';
 import { SHIPWEB_RUNTIME } from '@romd/player-protocol';
 import {
   IconArrowLeft,
@@ -32,6 +33,7 @@ import {
   IconPlayerPlayFilled,
   IconRefresh,
 } from '@tabler/icons-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useContext, useEffect, useId, useState } from 'react';
 import {
   Link,
@@ -68,12 +70,14 @@ import {
 } from '../services/browserPlayback';
 import { resumeIntent, type TitleResume } from '../services/browserResume';
 import { getDownloadVerificationUnavailableReason } from '../services/downloadVerification';
+import { takeExitSave } from '../services/exitSave';
 import { ConsumerGameUnavailableError } from '../services/libraryErrors';
 import type { PlayerCapabilityResult } from '../services/playerBridge';
 import { canPlayWithShipWeb } from '../services/shipWebPlayback';
 import { artworkDeliveryUrl, selectArtwork, titleLogoWidth } from '../utils/artwork';
 import { formatBytes } from '../utils/format';
 import { releaseVersionName } from '../utils/library';
+import { formatDuration } from '../utils/playTime';
 import { buildTitleGallery } from '../utils/titleGallery';
 import classes from './TitleDetail.module.css';
 
@@ -704,8 +708,35 @@ const saveTime = new Intl.DateTimeFormat(undefined, {
   minute: '2-digit',
 });
 
-function SaveCaption({ point }: { point: TitleResume['point'] }) {
-  const { slot, savedAt } = point;
+function SaveCaption({ resume }: { resume: TitleResume }) {
+  const { slot, savedAt } = resume.point;
+  const cache = useQueryClient();
+  const [notice, setNotice] = useState<ReturnType<typeof takeExitSave>>();
+  useEffect(() => {
+    const confirmed = takeExitSave(cache, resume);
+    if (confirmed) setNotice(confirmed);
+  }, [
+    cache,
+    resume,
+  ]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(undefined), 6000);
+    return () => window.clearTimeout(timer);
+  }, [
+    notice,
+  ]);
+  if (notice)
+    return (
+      <output className={classes.confirmation}>
+        <IconCheck
+          size={16}
+          aria-hidden
+        />{' '}
+        Saved in this browser
+        {notice.seconds != null && ` · ${formatDuration(notice.seconds)} played`}
+      </output>
+    );
   const source = slot === 'resume' ? 'Saved' : slot === 'quick' ? 'Quick save ·' : `Slot ${slot} ·`;
   return (
     <>
@@ -750,6 +781,7 @@ function HeroActions({
 }: HeroActionsProps) {
   const versionId = useId();
   const saveCaptionId = useId();
+  const previewId = useId();
   if (!selectedRelease) {
     return (
       <Group gap="sm">
@@ -765,6 +797,7 @@ function HeroActions({
   }
 
   const playable = playback?.status === 'playable';
+  const preview = playable && title.system.key === systemKeys.GameCube;
   const needsCheck = playback?.status === 'needs-manifest';
   const hasVersions = releases.length > 1;
   const launchLabel = retry
@@ -786,8 +819,14 @@ function HeroActions({
     !checking &&
     (retry
       ? 'Couldn’t check the save in this browser.'
-      : resume && <SaveCaption point={resume.point} />);
+      : resume && (
+          <SaveCaption
+            key={`${resume.saveId}:${resume.point.savedAt}`}
+            resume={resume}
+          />
+        ));
   const description = [
+    preview && previewId,
     hasVersions && versionId,
     saveCaption && saveCaptionId,
   ]
@@ -810,6 +849,15 @@ function HeroActions({
       className={classes.heroActions}
       gap={6}
     >
+      {preview && (
+        <Text
+          id={previewId}
+          size="sm"
+          className={classes.saveCaption}
+        >
+          GameCube Preview · Performance varies by game and device.
+        </Text>
+      )}
       <div
         className={classes.primaryGroup}
         data-resume={resume ? true : undefined}

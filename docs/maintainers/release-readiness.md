@@ -1,5 +1,8 @@
 # Release readiness
 
+For a build including GameCube, follow the
+[Preview candidate checklist](gamecube-preview.md) as well.
+
 Use this checklist to assemble evidence for one release candidate. It does not
 record a release pass. Current source and tests establish implementation;
 accepted decisions establish intent; historical results qualify only their
@@ -26,6 +29,14 @@ than dated receipts or agent transcripts.
 
 ## Versions and promotion
 
+- For Dolphin Web, publish the reviewed player and matching source together.
+  Pin both release URLs and digests in
+  [the player manifest](../../web/tools/emulatorjs/pin.json) and update
+  [the notices](../../THIRD_PARTY_NOTICES.md). Verify the source rebuild
+  against the package before publication. The web CI job and release
+  workflow run `python3 scripts/release/dolphin_source.py` to confirm a
+  recipient can download the exact source without credentials and that
+  its embedded pin matches the selected player archive, manifest and commit.
 - Before cutting a tag, require green `main` CI, including the native Docker
   [packaged runtime/security rehearsal](packaged-release-qualification.md#before-publication),
   and normal review/merge. The publisher rehearses its exact built images again

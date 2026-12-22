@@ -92,14 +92,30 @@ try
     var staticContentTypes = new FileExtensionContentTypeProvider();
     staticContentTypes.Mappings[".data"] = "application/octet-stream";
     staticContentTypes.Mappings[".wasm"] = "application/wasm";
-    app.UseStaticFiles(new StaticFileOptions { ContentTypeProvider = staticContentTypes });
-    app.MapFallbackToFile("/", "index.html");
-    app.MapFallbackToFile("login", "index.html");
-    app.MapFallbackToFile("auth/callback", "index.html");
-    app.MapFallbackToFile("library", "index.html");
-    app.MapFallbackToFile("sessions", "index.html");
-    app.MapFallbackToFile("titles/{*path:nonfile}", "index.html");
-    app.MapFallbackToFile("collections/{*path:nonfile}", "index.html");
+    // The consumer document owns cross-origin isolation. The player iframe
+    // inherits it only when both documents opt in and the parent delegates it.
+    var consumerFiles = new StaticFileOptions
+    {
+        ContentTypeProvider = staticContentTypes,
+        OnPrepareResponse = context =>
+        {
+            if (!string.Equals(context.File.Name, "index.html", StringComparison.OrdinalIgnoreCase))
+                return;
+            context.Context.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
+            context.Context.Response.Headers["Cross-Origin-Embedder-Policy"] = "credentialless";
+        }
+    };
+    app.UseStaticFiles(consumerFiles);
+
+    // Match the consumer router on direct visits without intercepting API or missing asset requests.
+    string[] consumerSpaRoutes =
+    [
+        "/", "login", "auth/callback", "library", "my-games", "play-later", "systems", "systems/{path:nonfile}",
+        "player-controls", "connections", "sessions", "activity", "activity/sessions/{path:nonfile}",
+        "titles/{*path:nonfile}", "collections/{*path:nonfile}"
+    ];
+    foreach (string route in consumerSpaRoutes)
+        app.MapFallbackToFile(route, "index.html", consumerFiles);
 
     await app.RunRomdServerAsync();
 }

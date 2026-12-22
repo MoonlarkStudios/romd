@@ -574,23 +574,34 @@ public sealed class HostDeployableSmokeTests
         await using var factory = CreateFactory<Romd.Consumer.Host.Program>();
         using var client = factory.CreateClient();
 
-        var response = await client.GetAsync("/health");
-        var spaRootResponse = await client.GetAsync("/");
-        var spaLoginResponse = await client.GetAsync("/login");
-        var spaLibraryResponse = await client.GetAsync("/library");
-        var spaSessionsResponse = await client.GetAsync("/sessions");
-        var spaDeepLinkResponse = await client.GetAsync("/titles/deep-link");
-        var apiFallbackResponse = await client.GetAsync("/api/does-not-exist");
+        using var response = await client.GetAsync("/health");
+        using var apiFallbackResponse = await client.GetAsync("/api/does-not-exist");
         var routePatterns = GetRoutePatterns(factory);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        spaRootResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-        spaLoginResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-        spaLibraryResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-        spaLibraryResponse.Content.Headers.ContentType?.MediaType.ShouldBe("text/html");
-        spaSessionsResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-        spaSessionsResponse.Content.Headers.ContentType?.MediaType.ShouldBe("text/html");
-        spaDeepLinkResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        string[] documentPaths =
+        [
+            "/", "/index.html", "/login", "/auth/callback", "/library", "/my-games", "/play-later",
+            "/systems", "/systems/gamecube", "/player-controls", "/connections", "/sessions",
+            "/activity", "/activity/sessions/example", "/titles/deep-link", "/titles/example/releases/demo/play",
+            "/collections", "/collections/example"
+        ];
+        foreach (string path in documentPaths)
+        {
+            using var document = await client.GetAsync(path);
+            document.StatusCode.ShouldBe(HttpStatusCode.OK, path);
+            document.Content.Headers.ContentType?.MediaType.ShouldBe("text/html", path);
+            document.Headers.GetValues("Cross-Origin-Opener-Policy").Single().ShouldBe("same-origin", path);
+            document.Headers.GetValues("Cross-Origin-Embedder-Policy").Single().ShouldBe("credentialless", path);
+        }
+        foreach (string path in new[] { "/my-games/missing.js", "/systems/missing.js", "/activity/sessions/missing.js" })
+        {
+            using var missing = await client.GetAsync(path);
+            missing.StatusCode.ShouldBe(HttpStatusCode.NotFound, path);
+            missing.Content.Headers.ContentType?.MediaType.ShouldNotBe("text/html", path);
+        }
+        response.Headers.Contains("Cross-Origin-Opener-Policy").ShouldBeFalse();
+        apiFallbackResponse.Headers.Contains("Cross-Origin-Embedder-Policy").ShouldBeFalse();
         apiFallbackResponse.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         apiFallbackResponse.Content.Headers.ContentType?.MediaType.ShouldNotBe("text/html");
         foreach (string route in ExpectedConsumerRoutes)

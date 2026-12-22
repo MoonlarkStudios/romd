@@ -132,6 +132,18 @@ export const routes: RouteObject[] = [
         element: <Library />,
       },
       {
+        path: 'my-games',
+        lazy: {
+          Component: async () => (await import('./pages/MyGames')).MyGames,
+        },
+        hydrateFallbackElement: (
+          <StatusState
+            kind="loading"
+            label="Loading My Games"
+          />
+        ),
+      },
+      {
         path: 'play-later',
         element: <PlayLater />,
       },

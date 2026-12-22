@@ -9,10 +9,18 @@ import {
   DISC_LIMITS,
   DISC_SYSTEMS,
   type DiscSystem,
+  DOLPHIN_CORE,
+  DOLPHIN_STORED_FORMAT,
+  discByteLimit,
   PLAYER_PROTOCOL_LIMITS,
   type SHIPWEB_RUNTIME,
 } from '@romd/player-protocol';
-import { getDownloadFileName, type VerifiedDownload } from './downloadVerification';
+import {
+  type DownloadableFile,
+  getDownloadFileName,
+  parseSizeBytes,
+  type VerifiedDownload,
+} from './downloadVerification';
 
 type SystemKey = (typeof systemKeys)[keyof typeof systemKeys];
 
@@ -90,6 +98,7 @@ export const browserPlaybackPlatforms = [
   disc(systemKeys.SegaCd, 'Sega CD'),
   disc(systemKeys.TurboGrafxCd, 'TurboGrafx-CD / PC Engine CD'),
   disc(systemKeys.ThreeDo, '3DO'),
+  disc(systemKeys.GameCube, 'GameCube'),
 ] as const;
 
 type CoreMapping = (typeof browserPlaybackPlatforms)[number];
@@ -105,7 +114,7 @@ interface BrowserCores {
 
 export type BrowserPlaybackPreflight =
   | {
-      status: 'needs-manifest';
+      status: 'needs-manifest' | 'needs-player';
     }
   | {
       status: 'playable';
@@ -122,6 +131,7 @@ export interface BrowserPlaybackCandidate {
   disc?: {
     system: DiscSystem;
     tracks: ConsumerReleaseManifestItem[];
+    storedImage?: DownloadableFile;
   };
   core: BrowserPlaybackRuntime;
   systemName: string;
@@ -138,17 +148,79 @@ export type BrowserPlaybackSupport =
       reason: string;
     };
 
+// API presence doesn't guarantee that the browser will allocate graphics
+// resources. Only probe on launch, before issuing a potentially large disc
+// grant. The isolated player still checks its own context and device.
+export async function getPlaybackGraphicsError(
+  system: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  if (platformForSystem(system)?.core !== DOLPHIN_CORE) return;
+  const available = await canRequestAdapter(signal);
+  if (signal.aborted) return;
+  if (!available) {
+    return 'GameCube requires a working WebGPU adapter. Check browser hardware acceleration and try again.';
+  }
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (gl && !gl.isContextLost()) {
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return;
+    }
+  } catch {
+    // Browser policy can also reject context creation with an exception.
+  }
+  return 'GameCube requires a working WebGL 2 context. Check browser hardware acceleration and try again.';
+}
+
+async function canRequestAdapter(signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return false;
+  const gpu = (
+    navigator as Navigator & {
+      gpu?: {
+        requestAdapter(): Promise<unknown>;
+      };
+    }
+  ).gpu;
+  if (!gpu) return false;
+  let timer: number | undefined;
+  let cancel: (() => void) | undefined;
+  try {
+    const stopped = new Promise<null>((resolve) => {
+      cancel = () => resolve(null);
+      timer = window.setTimeout(cancel, 5000);
+      signal.addEventListener('abort', cancel, {
+        once: true,
+      });
+    });
+    return Boolean(
+      await Promise.race([
+        gpu.requestAdapter(),
+        stopped,
+      ]),
+    );
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+    if (cancel) signal.removeEventListener('abort', cancel);
+  }
+}
+
 export function getBrowserPlaybackPreflight(
   title: Pick<ConsumerTitleDetail, 'system'>,
   release: ConsumerRelease,
   capability?: BrowserCores,
   manifest?: ConsumerReleaseManifest,
 ): BrowserPlaybackPreflight {
-  const mapping = findPlatformMapping(title.system.key);
+  const mapping = platformForSystem(title.system.key);
   const isDisc = mapping && 'disc' in mapping;
-  const maxBytes = isDisc ? DISC_LIMITS.bytes : browserPlaybackMaxBytes;
+  const maxBytes = isDisc ? discByteLimit(mapping.disc) : browserPlaybackMaxBytes;
   // A missing original CUE can be replaced by a delivery-complete ROMD descriptor.
-  if (!release.isComplete && (!isDisc || release.originalRom)) {
+  if (
+    !release.isComplete &&
+    (!isDisc || !mapping.extensions.includes('cue') || release.originalRom)
+  ) {
     return downloadOnly('Incomplete Releases are Download-only until all files are available.');
   }
 
@@ -161,8 +233,18 @@ export function getBrowserPlaybackPreflight(
     );
   }
 
+  // A direct launch checks the release once before discovering the player.
+  if (mapping?.core === DOLPHIN_CORE && !capability) {
+    return {
+      status: 'needs-player',
+    };
+  }
   if (!mapping || (capability && !capability.cores.includes(mapping.core))) {
-    return downloadOnly('This platform is not mapped to a browser emulator core yet.');
+    return downloadOnly(
+      mapping?.core === DOLPHIN_CORE
+        ? 'GameCube requires the Dolphin core and an isolated browser with WebGPU and WebAssembly JSPI.'
+        : 'This platform is not mapped to a browser emulator core yet.',
+    );
   }
 
   if (isDisc && capability && !capability.discMedia) {
@@ -257,6 +339,7 @@ function getDiscSupport(
   release: ConsumerRelease,
   manifest: ConsumerReleaseManifest,
 ): BrowserPlaybackSupport {
+  const maxBytes = discByteLimit(mapping.disc);
   const { launch, packaging } = manifest.runtime;
   const item = manifest.items.find((entry) => entry.relativePath === launch?.relativePath);
   if (
@@ -266,7 +349,7 @@ function getDiscSupport(
     launch?.type !== 'file' ||
     !item ||
     !mapping.extensions.includes(getFileExtension(item.relativePath)) ||
-    !toBrowserPlaybackSize(release.sizeBytes, DISC_LIMITS.bytes)
+    !toBrowserPlaybackSize(release.sizeBytes, maxBytes)
   ) {
     return unsupported('This release needs a complete, supported single-disc launch target.');
   }
@@ -288,8 +371,8 @@ function getDiscSupport(
   const names = new Set<string>();
   let sizeBytes = 0;
   for (const entry of manifest.items) {
-    const size = toBrowserPlaybackSize(entry.sizeBytes, DISC_LIMITS.bytes);
-    if (!size || sizeBytes + size > DISC_LIMITS.bytes)
+    const size = toBrowserPlaybackSize(entry.sizeBytes, maxBytes);
+    if (!size || sizeBytes + size > maxBytes)
       return unsupported(
         'The disc exceeds the browser playback size limit or has an invalid file size.',
       );
@@ -311,18 +394,61 @@ function getDiscSupport(
     }
     names.add(path.toLowerCase());
   }
+  const storedImage = mapping.core === DOLPHIN_CORE ? dolphinImage(item, sizeBytes) : undefined;
   return {
     status: 'supported',
     candidate: {
       core: mapping.core,
       systemName: mapping.systemName,
-      sizeBytes,
+      sizeBytes: storedImage ? parseSizeBytes(storedImage.sizeBytes) : sizeBytes,
       item,
       disc: {
+        storedImage,
         system: mapping.disc,
         tracks,
       },
     },
+  };
+}
+
+// A stored representation has its own launch path, grant and digest. Only
+// choose it after validating the original single-disc release above.
+function dolphinImage(
+  item: ConsumerReleaseManifestItem,
+  originalBytes: number,
+): DownloadableFile | undefined {
+  if (!item.sha256 || !/^[0-9a-f]{64}$/i.test(item.sha256)) return;
+  if (!Array.isArray(item.formats)) return;
+  const images = item.formats.filter((format) => format?.format === DOLPHIN_STORED_FORMAT);
+  if (images.length !== 1) return;
+  const { relativePath, runtime, state, runtimeApplicability, sha256, sizeBytes, contentGrant } =
+    images[0];
+  if (
+    state !== 'available' ||
+    !Array.isArray(runtimeApplicability) ||
+    !runtimeApplicability.includes(DOLPHIN_CORE) ||
+    !contentGrant?.downloadUrl ||
+    !sha256 ||
+    !/^[0-9a-f]{64}$/i.test(sha256) ||
+    !sizeBytes ||
+    !toBrowserPlaybackSize(sizeBytes, originalBytes - 1) ||
+    runtime?.contentType !== 'single_rom' ||
+    runtime.packaging !== 'direct_files' ||
+    runtime.minimumInstallBytes !== sizeBytes ||
+    runtime.launch?.type !== 'file' ||
+    runtime.launch.relativePath !== relativePath ||
+    typeof relativePath !== 'string' ||
+    getFileExtension(relativePath) !== DOLPHIN_STORED_FORMAT ||
+    relativePath.includes('\\') ||
+    relativePath.split('/').some((part) => !part || part === '.' || part === '..')
+  )
+    return;
+  return {
+    relativePath,
+    isAvailable: true,
+    sizeBytes,
+    sha256,
+    contentGrant,
   };
 }
 
@@ -361,18 +487,23 @@ export function getBrowserPlaybackFileName(file: VerifiedDownload): string {
   return getDownloadFileName(file.relativePath);
 }
 
+function platformForSystem(systemKey: string) {
+  const key = systemKey.toLowerCase();
+  return browserPlaybackPlatforms.find((mapping) => mapping.systemKey === key);
+}
+
 function findPlatformMapping(
   systemKey: string,
   capability?: BrowserCores,
 ): CoreMapping | undefined {
-  const key = systemKey.toLowerCase();
-  return browserPlaybackPlatforms.find(
-    (mapping) =>
-      mapping.systemKey === key &&
-      (!capability ||
-        (capability.cores.includes(mapping.core) &&
-          (!('disc' in mapping) || capability.discMedia === true))),
-  );
+  const mapping = platformForSystem(systemKey);
+  if (!mapping || (mapping.core === DOLPHIN_CORE && !capability)) return;
+  if (
+    capability &&
+    (!capability.cores.includes(mapping.core) || ('disc' in mapping && !capability.discMedia))
+  )
+    return;
+  return mapping;
 }
 
 function getFileExtension(relativePath: string): string {

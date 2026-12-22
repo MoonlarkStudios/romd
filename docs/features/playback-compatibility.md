@@ -48,9 +48,39 @@ uncompressed 8 KiB BIOS. Sega 32X uses cartridge games only.
 | Sega CD / Mega-CD | CUE/BIN, CHD, ISO | Genesis Plus GX | Required 128 KiB BIOS for the disc region |
 | TurboGrafx-CD / PC Engine CD | CUE/BIN, CHD | Beetle PCE | Required 256 KiB System Card, preferably Super System Card 3.0 |
 | 3DO | CUE/BIN, CHD, ISO | Opera | Required 1 MiB system BIOS |
+| GameCube (Preview) | RVZ, ISO, GCM | Dolphin | None |
 
-The browser downloads and verifies the full disc before launch. The limit
-is 832 MiB per release, including all tracks. Large discs can require several
+GameCube uses the installed [Dolphin package](../architecture/browser-player.md#gamecube-playback)
+on a desktop browser with WebGPU, WebGL 2, OffscreenCanvas, shared memory,
+WebAssembly JSPI and gzip `DecompressionStream` support. The player must
+be cross-origin isolated. Support
+and performance vary by browser, GPU driver, device and game.
+One GameCube image can be up to 1,459,978,240 bytes. Use the player
+menu to save and resume. In-game memory cards are unavailable.
+
+For a playback issue, move the pointer over the game and open **Diagnostics**
+in the lower right. Choose **Download diagnostics** to save a local JSON
+report. Review it before sharing. It contains capability flags, the ROMD
+player revision when available, EmulatorJS and Dolphin versions, the
+package manifest digest, GPU startup and region preparation
+times, module counts, Wasm memory size, compiler settings, presentation
+and audio status. The digest identifies the public player assets. Wasm
+memory size includes unused space and excludes browser and GPU overhead.
+Startup times exclude the disc transfer and the wait for a click.
+Audio driver counters include submitted, suspended and rejected frames,
+restarts and resets. They cannot measure the duration of sound gaps or
+tell us what you heard.
+Block compiler rejections and table capacity are separate from Rust
+fallback events. Picture counters record occasions when the core held
+the last image to avoid showing an older one. They cannot measure
+display refresh rate or all repeated pictures.
+
+The report excludes account names, game names, disc contents and saves. Nothing is uploaded
+automatically. When reporting problems, describe the action, whether it
+happens after Resume, and what you saw or heard.
+
+The browser downloads and verifies the full disc before launch. For other systems the
+limit is 832 MiB per release, including all tracks. Large discs can require several
 times their size in available memory. For CUE/BIN, the sheet must name every
 BIN file in the same folder. ROMD can also supply a derived CUE when the
 original is missing. If you see **Check playability**, select it to check
@@ -69,6 +99,34 @@ disc switching are outside browser support. Compatibility, controller
 mappings and saves vary by game and core. The player must advertise the
 core and disc support. The browser must support WebAssembly and secure-context
 SHA-256.
+
+### Trying GameCube Preview
+
+Use a recent desktop browser with hardware acceleration and its normal
+settings. Start with a test profile and a game you can safely restart.
+Leave your usual saves alone. If play is unavailable, report the message
+and where it appeared. Avoid turning off browser protections.
+
+1. Open the game in the library and choose **Play Now**, then **Start game**.
+   Note the wait until the first moving picture and usable controls. Open
+   **Controls** to check the bindings. Move and press buttons with the
+   keyboard and, if available, a wired or wireless controller.
+2. Play through a transition, pause, return to the game and switch tabs
+   briefly. Check that sound stops on pause and recovers with the picture.
+   If a controller disconnects, try reconnecting and checking input again.
+3. Save to an empty slot. Choose **Save & quit**, reopen the same game
+   in the same browser profile and choose **Resume**. Check your position,
+   inputs and audio. Try another game and return to the first. Keep site
+   storage intact for the next test.
+4. If possible, play for 15 minutes. Note the approximate minute of any
+   freeze, sound gap, slowdown or lost input and whether repeating the
+   same action reproduces it. A short account of smooth play helps too.
+
+For feedback, include the browser and OS versions, general device class,
+controller type, approximate session length and the steps above that
+worked or failed. Review any optional diagnostics before sharing. Leave
+out account details, server URLs, game files, save data and raw network
+or browser logs.
 
 ### Choosing firmware
 

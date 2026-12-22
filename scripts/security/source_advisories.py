@@ -375,7 +375,9 @@ def scan_browser_npm(root, work):
     staged.mkdir()
     shutil.copyfile(root / scope, staged / 'package-lock.json')
     (staged / 'package.json').write_text(json.dumps({'private': True, **{k: package[k] for k in fields if k in package}}))
-    result = run(['npm', 'audit', '--json', '--package-lock-only', '--ignore-scripts',
+    # Each isolated cache otherwise triggers npm's own version check.
+    # Keep all registry and audit diagnostics fatal in decode().
+    result = run(['npm', 'audit', '--json', '--package-lock-only', '--ignore-scripts', '--no-update-notifier',
                   '--include=dev', '--include=optional', '--include=peer', '--audit-level=low',
                   '--registry=https://registry.npmjs.org'], staged,
                  accepted=(0, 1), environment=npm_environment(work))

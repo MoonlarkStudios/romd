@@ -5,11 +5,15 @@ import { PlayerMenu } from './PlayerMenu';
 
 describe('PlayerMenu', () => {
   // The app renders under StrictMode, which mounts every effect twice.
-  it('resumes the game after loading a save state under StrictMode', async () => {
+  it.each([
+    false,
+    true,
+  ])('resumes under StrictMode with stateOnly=%s', async (stateOnly) => {
     const onResume = vi.fn();
     render(
       <StrictMode>
         <PlayerMenu
+          stateOnly={stateOnly}
           title="Game"
           detail=""
           initialItem="resume"
@@ -48,6 +52,14 @@ describe('PlayerMenu', () => {
         name: 'Saves',
       }),
     );
+    expect(
+      Boolean(
+        screen.queryByRole('button', {
+          name: 'Insert save file',
+        }),
+      ),
+    ).toBe(!stateOnly);
+    expect(Boolean(screen.queryByText(/does not store memory cards/))).toBe(stateOnly);
     fireEvent.click(
       screen.getByRole('button', {
         name: /^Quick save/,

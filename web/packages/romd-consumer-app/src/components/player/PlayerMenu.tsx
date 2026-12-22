@@ -127,6 +127,7 @@ interface PlayerMenuProps {
   onSoundChange: (sound: PlayerSound) => void;
   /** Null when the player can't keep save states. */
   saves: PlayerSaves | null;
+  stateOnly?: boolean;
   /** Changes the saves and settles with the outcome. */
   onSavesRequest: (request: PlayerSavesRequest) => Promise<PlayerSavesResult>;
   /** Opens the rewind timeline. Absent when the player has no transport. */
@@ -200,6 +201,7 @@ export function PlayerMenu({
   sound,
   onSoundChange,
   saves,
+  stateOnly = false,
   onSavesRequest,
   onRewind,
   rewindUnavailable,
@@ -1014,108 +1016,117 @@ export function PlayerMenu({
               In game, hold Select and press the right shoulder to quick save or the left shoulder
               to quick load.
             </p>
-            <h3 className={`romd-eyebrow ${classes.paneSection}`}>Game save</h3>
-            <p className={classes.paneIntro}>
-              The game saves this file automatically. It works in other emulators.{' '}
-              {saves.gameSave.exists ? '' : "This game hasn't saved yet."}
-            </p>
-            {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would restyle the row */}
-            <div
-              className={classes.slotActions}
-              data-actions="game-save"
-              role="group"
-              aria-label="Game save actions"
-            >
-              {saves.gameSave.exists && (
-                <button
-                  type="button"
-                  className={classes.slotAction}
-                  data-row="export-game-save"
-                  onClick={() =>
-                    requestSaves(
-                      {
-                        action: 'export-game-save',
-                      },
-                      'export-game-save',
-                      null,
-                      "Couldn't download the game save.",
-                      ({ file, fileName }) =>
-                        file &&
-                        downloadFile(file, `${title}.${fileName?.split('.').pop() ?? 'srm'}`),
-                    )
-                  }
-                >
-                  Download
-                </button>
-              )}
-              <button
-                type="button"
-                className={classes.slotAction}
-                data-row="insert"
-                onClick={() =>
-                  pickFile((file) => {
-                    setInsertFile(file);
-                    askBefore('insert');
-                  })
-                }
-              >
-                Insert save file
-              </button>
-              {saves.gameSave.backupSavedAt !== null && (
-                <button
-                  type="button"
-                  className={classes.slotAction}
-                  data-row="restore"
-                  onClick={() => askBefore('restore')}
-                >
-                  Restore previous
-                </button>
-              )}
-            </div>
-            {(openActions === 'insert' || openActions === 'restore') && (
-              // biome-ignore lint/a11y/useSemanticElements: a fieldset would restyle the row
-              <div
-                className={classes.slotConfirm}
-                data-actions={openActions}
-                role="group"
-                aria-label="Replace the game save"
-              >
-                <p className={classes.slotConfirmText}>
-                  {openActions === 'insert'
-                    ? `Replace the game save with ${insertFile?.name ?? 'this file'}?`
-                    : `Put back the game save from ${savedTime.format(saves.gameSave.backupSavedAt ?? 0)}?`}{' '}
-                  The game restarts, and the save it has now is kept as the previous one.
+            {stateOnly ? (
+              <p className={classes.paneIntro}>
+                Use save states or Save &amp; quit to keep your progress. This player does not store
+                memory cards.
+              </p>
+            ) : (
+              <>
+                <h3 className={`romd-eyebrow ${classes.paneSection}`}>Game save</h3>
+                <p className={classes.paneIntro}>
+                  The game saves this file automatically. It works in other emulators.{' '}
+                  {saves.gameSave.exists ? '' : "This game hasn't saved yet."}
                 </p>
-                <button
-                  type="button"
-                  className={classes.slotAction}
-                  onClick={() =>
-                    openActions === 'insert' && insertFile
-                      ? replaceGameSave(
-                          {
-                            action: 'insert-game-save',
-                            file: insertFile,
-                          },
-                          'insert',
-                        )
-                      : replaceGameSave(
-                          {
-                            action: 'restore-game-save',
-                          },
-                          'restore',
-                        )
-                  }
+                {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would restyle the row */}
+                <div
+                  className={classes.slotActions}
+                  data-actions="game-save"
+                  role="group"
+                  aria-label="Game save actions"
                 >
-                  Replace and restart
-                </button>
-                <button
-                  type="button"
-                  className={classes.slotAction}
-                  onClick={() => setOpenActions(null)}
-                >
-                  Cancel
-                </button>
-              </div>
+                  {saves.gameSave.exists && (
+                    <button
+                      type="button"
+                      className={classes.slotAction}
+                      data-row="export-game-save"
+                      onClick={() =>
+                        requestSaves(
+                          {
+                            action: 'export-game-save',
+                          },
+                          'export-game-save',
+                          null,
+                          "Couldn't download the game save.",
+                          ({ file, fileName }) =>
+                            file &&
+                            downloadFile(file, `${title}.${fileName?.split('.').pop() ?? 'srm'}`),
+                        )
+                      }
+                    >
+                      Download
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={classes.slotAction}
+                    data-row="insert"
+                    onClick={() =>
+                      pickFile((file) => {
+                        setInsertFile(file);
+                        askBefore('insert');
+                      })
+                    }
+                  >
+                    Insert save file
+                  </button>
+                  {saves.gameSave.backupSavedAt !== null && (
+                    <button
+                      type="button"
+                      className={classes.slotAction}
+                      data-row="restore"
+                      onClick={() => askBefore('restore')}
+                    >
+                      Restore previous
+                    </button>
+                  )}
+                </div>
+                {(openActions === 'insert' || openActions === 'restore') && (
+                  // biome-ignore lint/a11y/useSemanticElements: a fieldset would restyle the row
+                  <div
+                    className={classes.slotConfirm}
+                    data-actions={openActions}
+                    role="group"
+                    aria-label="Replace the game save"
+                  >
+                    <p className={classes.slotConfirmText}>
+                      {openActions === 'insert'
+                        ? `Replace the game save with ${insertFile?.name ?? 'this file'}?`
+                        : `Put back the game save from ${savedTime.format(saves.gameSave.backupSavedAt ?? 0)}?`}{' '}
+                      The game restarts, and the save it has now is kept as the previous one.
+                    </p>
+                    <button
+                      type="button"
+                      className={classes.slotAction}
+                      onClick={() =>
+                        openActions === 'insert' && insertFile
+                          ? replaceGameSave(
+                              {
+                                action: 'insert-game-save',
+                                file: insertFile,
+                              },
+                              'insert',
+                            )
+                          : replaceGameSave(
+                              {
+                                action: 'restore-game-save',
+                              },
+                              'restore',
+                            )
+                      }
+                    >
+                      Replace and restart
+                    </button>
+                    <button
+                      type="button"
+                      className={classes.slotAction}
+                      onClick={() => setOpenActions(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
           {savesNote && <output className={classes.menuNote}>{savesNote}</output>}

@@ -54,6 +54,106 @@ A changed tuple requires retained-artifact re-verification and its own platform
 gate; an encoding recipe change is a different concern. Follow
 [platform qualification before activation](../self-hosting/production-deployment.md#platform-qualification-before-activation).
 
+### GameCube browser Preview
+
+**Restore qualification, 2026-12-21.** The local ROMD `26a9ff1c5` player
+used Dolphin Web `4.2.3-20` at `af29335`. In earlier builds, an old
+cleanup timer could delete the temporary input to a second restore.
+The emulator could then miss its acknowledgement deadline and the player
+would end the session. The original browser slot survived. A synthetic
+clock reproduced this on `-18` and `-19`. With the timer fix, all twelve
+synthetic loads passed, including cleanup of the final temporary file.
+Packaged gameplay also passed 48 repeated loads each with Rust and C++.
+The compiler modules and save format are unchanged.
+
+The restore fix does not resolve all presentation and audio interruptions.
+Two local two-minute runs per compiler still measured 563–611 ms of
+uncovered scheduled audio with Rust and 472–599 ms with C++. These
+windows began after Resume and a second slot load. They do not establish
+first-Resume audio continuity, physical controller latency or performance
+on other devices.
+
+**Earlier local candidate, 2026-12-21.** ROMD `8c4cf3cdf`, Dolphin Web
+`4.2.3-18` at `3387cd0`. Linux x86-64 Chromium on the development workstation
+used explicit hardware WebGPU launch flags. An isolated ROMD source portal
+authorized each title and served verified media. Chromium routed the
+normal player origin to the local production player image over loopback.
+An additional Chromium check verified all 208 assets over loopback HTTPS
+with the pinned nginx image and a disposable certificate. The template
+used a local player address in place of Docker DNS. This tested asset
+delivery only. Stock-browser compatibility and the deployed HTTPS stack
+remain [open gates](../maintainers/gamecube-preview.md).
+
+| Check | Observed scope | Limits |
+| --- | --- | --- |
+| Startup, save and recovery | Six single-disc titles, 12 launches. Three titles saved on Rust first, three on C++ first. All resumed with the opposite compiler, loaded a slot twice, paused, resumed, advanced fields and chains with an active presenter, downloaded local diagnostics and detached on Save & Quit. | Each title used a fresh dedicated profile. No cross-account recovery, in-game memory card, long gameplay per title or same-session title switching claim. |
+| Upgrades | A browser profile saved on `-16` resumed on `-17` and `-18`. | One fixture, fixed origin and account. Older releases and conversion from original to stored RVZ need separate coverage. One cold start on `-17` timed out before a successful retry. The cause remains open. |
+| Game switching | In one Chromium tab and a fresh profile, saved two games to slot 1 in turn, returned to the first, resumed it and loaded its slot twice. Each prior player frame detached. | Two games. Process and GPU memory reclamation after extended sessions remain open. |
+| Other systems | The release harness's synthetic NES cartridge reached both the player and portal playing states through the ordinary CDN path, with GameCube enabled and disabled. No Dolphin resources loaded. | Smoke only. The remaining cores need independent regression checks. |
+| Compilation | Rust queued rewrites on six titles and a direct body on five. C++ queued neither. Cold launches reported 32–147 warmed modules. Resume reported zero warmed modules. | A queued translation or an installed module does not show that a guest reached it. Cold and restored preparations do different work. |
+| Execution proof | A separate 15-second instrumented run recorded 80,999 direct completions and 118,548,852 entries into rewritten code. The selected direct body had no fallback entries. | One title. The harness checked module hashes before adding counters to the browser responses. Exclude this diagnostic from performance results. |
+| Fallback and eligibility | Blocking the Rust compiler worker caused one compiler fallback. The core still admitted regions, reported 143 modules, queued no rewrites or direct bodies and advanced 180 fields in three seconds. Both a disabled platform and a missing WebGPU adapter stopped launch before the media manifest or runtime transfer. | Policy remains active with the compiler disabled. No physical hardware failure or mid-game device loss was simulated. |
+
+**Matched playback.** Four two-minute replays of one saved scene ran on
+four physical cores. The harness verified browser affinity, calibrated
+serial Wasm throughput within 0.2 percentage points of the unloaded
+reference and observed scheduled Web Audio. Each run restored the same
+slot. The launch interval includes login, title navigation and first
+guest output. Background preparation can overlap it. Do not add them.
+
+| Order | Compiler | Launch | Preparation | Mean speed | Uncovered audio | Worst gap |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Rust | 5.95 s | 9.76 s | 99.36% | 613 ms | 291 ms |
+| 2 | C++ | 5.29 s | 4.79 s | 99.41% | 532 ms | 227 ms |
+| 3 | C++ | 5.37 s | 4.86 s | 99.36% | 604 ms | 251 ms |
+| 4 | Rust | 5.41 s | 8.70 s | 99.39% | 564 ms | 218 ms |
+
+All four slowed to 97.48–97.75% in the 60–90 second interval and
+recovered in the following window. The difference in total uncovered
+audio reversed with order. Investigate this interruption on both paths.
+The Rust preparation cost was consistently higher. These checks measure
+neither physical sound output nor uninstrumented host CPU savings.
+
+**Presentation diagnostics.** A separate worker trace found a 699 ms
+fresh-picture gap on Rust. With repeat counting enabled, both paths
+showed an interruption starting about 64 seconds after restore. These
+figures describe the third 30-second window. The monitor, speakers and
+input-to-display latency were not measured.
+
+| Path | Fresh submissions/s | Fresh interval P50 / P95 / P99 / P99.9 (ms) | Longest fresh gap | Repeats in that gap | Longest gap between any submissions |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Rust | 56.03 | 16.67 / 16.76 / 33.43 / 238.59 | 782 ms | 12 | 284 ms |
+| C++ | 56.47 | 16.67 / 16.74 / 33.39 / 195.93 | 751 ms | 11 | 334 ms |
+
+Around 112 seconds both traces also had a 333 ms fresh-picture gap
+with 18–19 repeated submissions. In that final window no submission
+gap exceeded 50 ms and the audio schedule remained covered. Repeated
+guest pictures can therefore persist while the presenter is active.
+Compare the same scene with native Dolphin before attributing held
+pictures to the browser. The cause of the earlier slowdown remains open.
+
+**Constrained clients.** On two physical cores with reversible contention,
+the stress profile measured 49.8% of unloaded serial Wasm throughput before
+and after a 30-second Rust run. It passed 95 affinity audits. Launch took
+13.93 s and preparation took 22.53 s. Speed averaged 99.75%, with 29 changed
+canvas samples and 36 ms of uncovered audio. This short test ended before
+the interruption above. Two attempts at a 65% target measured 56.9/57.9%
+and 59.1/62.4%. Both missed the five-point tolerance and were excluded.
+None of these simulations establishes a minimum consumer device.
+
+**Previous package.** A 15-minute, four-core playback check on `-17`
+averaged 99.90% emulation speed. All 30 windows recorded expected guest
+input. The canvas changed in 897 of 900 once-per-second samples. Scheduled
+audio had 654 ms uncovered and 14 restarts. The third window fell to
+97.30% with one 304 ms gap. Renderer RSS ranged up to 2,277 MiB, and GPU
+process RSS grew from 408 to 664 MiB. The Wasm heap ceiling stayed fixed.
+A separate 30-second, two-core contention trial measured 62.9% then
+61.6% of unloaded serial throughput, 99.76% speed and 12 ms uncovered
+audio. These are workload observations on one host. The long run
+overlapped work on separate cores, so it cannot isolate a compiler cost.
+The five decoded core members matched `-18` byte for byte, but the
+frontend and archive changed. Repeat extended testing on the final image.
+
 ## Recipe measurements
 
 These observations explain selected recipes, not performance guarantees. They

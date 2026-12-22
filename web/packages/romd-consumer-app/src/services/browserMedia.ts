@@ -72,7 +72,10 @@ export async function verifyBrowserMedia(
   signal: AbortSignal,
   { onFile, renewal }: VerificationOptions = {},
 ): Promise<DownloadVerificationResult<VerifiedGame>> {
-  const main = await verifyManifestItemDownload(candidate.item, signal);
+  const main = await verifyManifestItemDownload(
+    candidate.disc?.storedImage ?? candidate.item,
+    signal,
+  );
   if (main.status !== 'verified') return main;
   const { file } = main;
   let committed = false;
@@ -80,7 +83,10 @@ export async function verifyBrowserMedia(
     signal.throwIfAborted();
     const { disc } = candidate;
     const tracks: Blob[] = [];
-    let contentSha256 = file.sha256;
+    // The verified transport can change as ROMD prepares or retires a stored
+    // image. Keep the same logical disc identity for Save and Resume.
+    let contentSha256 = disc?.storedImage ? candidate.item.sha256?.toLowerCase() : file.sha256;
+    if (!contentSha256) throw new Error('Missing disc identity.');
     let previousContentSha256: string | undefined;
     if (disc?.tracks.length) {
       const { files, sheet } = parseDiscCue(await file.blob.text());

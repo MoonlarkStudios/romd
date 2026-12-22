@@ -114,6 +114,8 @@ jobs:
           path: release-rehearsal/
           if-no-files-found: ignore
           retention-days: 30
+      - name: Verify the public Dolphin Web source before publishing or promoting
+        run: python3 scripts/release/dolphin_source.py
       - name: Fetch and verify the worker's exact GPL source archive
         run: |
           set -euo pipefail
