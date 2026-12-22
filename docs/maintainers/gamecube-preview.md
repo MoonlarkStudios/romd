@@ -237,6 +237,11 @@ Recheck affected items when inputs change.
 - [x] Exercise the local document fix with 72 slot loads across runtime
       and compiler changes, followed by 24 on the signed reference.
       Verify the frame URL and document identity in the upgraded player.
+- [x] [Separate menu waits from restore acknowledgement](../architecture/media-status.md#timing-a-numbered-slot-restore)
+      on the local `307b6b9a8` image. The two compiler settings passed
+      48 loads with browser defaults, 96 with paired motion preferences
+      and 24 with the final harness. Keep the earlier long waits and
+      handoff timeout open. Preserve per-stage timings on the next failure.
 - [ ] Repeat through HTTPS with an upgraded consumer and player, a
       returning browser and a rollback. Require no stale asset requests,
       confirmed saves, successful slot loads and clean exit. Investigate

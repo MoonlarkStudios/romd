@@ -148,6 +148,47 @@ Rust reported 4,757 rewrites and one direct fragment. C++ reported
 neither. Repeat the same-page retry across deployed hosts before
 accepting the upgrade.
 
+#### Timing a numbered slot restore
+
+On December 22, 2026, the source portal and loopback player image at
+`307b6b9a8` used Dolphin Web `4.2.3-20`. Two disposable containers
+served the same player revision. The Rust setting was the only
+configuration difference. One new Chromium profile and one verified
+title supplied the slot. The two compiler configurations passed 48
+numbered loads in opposite orders with the browser defaults. The
+median menu-to-resume times were 1,035.5 ms with Rust and 1,036 ms
+with C++. A separate Save & Quit with C++ followed by Resume with
+Rust also passed.
+
+The Dolphin Web qualification harness varied the browser's motion
+preference on that same profile. Each cell covers two visits of 12
+loads each. The second pair reversed the order within each backend.
+Values are medians in milliseconds. The two menu clicks open Saves
+and the numbered row, before Load. The player observer runs from
+just before Load until acknowledgement. Its interval overlaps the
+browser commands. Do not sum these columns.
+
+| Compiler | Motion preference | Two menu clicks | Observer to acknowledgement | Menu to resume | Longest total |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Rust | No preference | 774 | 192 | 1,034.5 | 1,085 |
+| Rust | Reduce | 72 | 182 | 317 | 376 |
+| C++ | No preference | 774 | 195.5 | 1,031.5 | 1,088 |
+| C++ | Reduce | 73 | 182 | 317 | 371 |
+
+All 96 loads passed the epoch, pause and silence checks. The two
+menu clicks accounted for most of the difference. Playwright waits
+for clickable elements to settle and the preference affects the
+whole page. This comparison cannot establish human input latency,
+attribute the difference to one animation or explain the earlier
+8–92 second delays. Keep the default experience unchanged.
+
+The final harness at `eacd568` records a refused handoff as a failure.
+It passed 533 local tests and a further 12 loads per compiler with
+the default browser settings. The longest took 1,071 ms on each.
+Each visit required continued guest progress, the diagnostic download
+and frame detachment. No earlier timeout is cleared by these successful
+visits. Use the harness's `test/romd/README.md` for reproduction.
+
 #### Rust worker comparison
 
 Dolphin Web `7a4f16b` changes how the Rust worker moves ranges of
