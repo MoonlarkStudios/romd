@@ -10,12 +10,13 @@ The 3× native CPU research target is separate from release acceptance.
 
 ## Current decision
 
-**Hold for qualification.** The local candidate uses ROMD `8c4cf3cdf`
-and Dolphin Web `3387cd0bc5db728a548a2b7f0a531a75ffd956e0`.
+**Hold for qualification.** Local checks used ROMD `8c4cf3cdf` and
+`75fead449` with Dolphin Web `3387cd0bc5db728a548a2b7f0a531a75ffd956e0`.
 The [player pin](../../web/tools/emulatorjs/pin.json) identifies both
-digests for `4.2.3-18`. The qualification harness is at `9f9a9b8`.
-Later Dolphin test or documentation commits are
-not inputs to this archive. See the [browser results](../architecture/media-status.md#gamecube-browser-preview)
+digests for `4.2.3-18`. The original qualification harness was at
+`9f9a9b8`. The transition investigation starts at `cdd8fa6`. Both
+harnesses run separately from the packaged runtime.
+See the [browser results](../architecture/media-status.md#gamecube-browser-preview)
 for tested configurations and unresolved interruptions.
 
 The first external build still needs an approved distribution channel
@@ -90,9 +91,16 @@ Recheck affected items when inputs change.
       Preserve the original lab selection and development worktrees.
 - [x] Compare independently linked packages, including the manifest,
       provenance and notices. Verify the upstream JS and Wasm pins.
-- [ ] Review the complete corresponding source, build instructions and
-      redistribution of all frontend assets, ports and libraries. Rebuild
-      from the material a recipient will receive.
+- [x] Restore the private source kit locally and reproduce the pinned
+      player. Tools at Dolphin Web `b5f507d` reconstructed 45 Git repositories
+      and 62 crate archives for `3387cd0`. A fresh Cargo home, cached npm
+      inputs and the provisioned SDK on the same Linux host reproduced the
+      archive, manifest and 208 files. The linked suite passed 51 checks.
+- [ ] Review the complete corresponding source, author metadata, notices,
+      build instructions and redistribution of all assets and dependencies.
+      Include the inline SVGs in the pinned EmulatorJS frontend.
+      Rebuild the reviewed material on an independent recipient machine.
+      Keep the kit private until review is complete.
 - [x] Exercise the pinned archive in the player image locally. Verify the
       exact asset set, compiler interfaces and inventory. Reject missing,
       stale or altered inputs and verify the served files in a browser.
@@ -107,8 +115,22 @@ Recheck affected items when inputs change.
       and recovery from the two preceding local candidate revisions.
 - [x] Check startup controls, Preview messaging and the missing adapter
       case before large transfers. Check the other 23 core declarations.
+- [x] Recover six retained RVZ proofs on the local source hosts and repeat
+      same-tab switching. Run 15 minutes on the default packaged `-18`
+      player. The third-window interruption remains open.
+- [x] Trace lazy compilation and test keeping the scratch worker active
+      on Resume. The second round used harness `98afe13`. Check early
+      audio from acknowledgement on four cores and two constrained
+      cores with `1d4758f`. Keep this probe outside the release.
+- [ ] Address first-restore starvation and measure subsequent transitions
+      on additional checkpoints. Compare both launch orders with the
+      same capture interval. Check that reduced transition stalls do
+      not increase early audio gaps, resource pressure or save failures.
 - [ ] Validate authorization, original and stored media, save scoping and
       runtime compatibility on the deployed origins with isolated accounts.
+      Exercise [retained RVZ verification](../self-hosting/media-processing.md#rvz-decoder-re-verification)
+      across a managed decoder change. Require a fresh manifest, a successful
+      launch and restoration of a pre-upgrade save.
 - [ ] Use isolated, verified fixtures for cold and warm launches, game
       changes, save slots, Resume, Save & Quit, upgrades,
       Rust off and back on, pause, background recovery and clean shutdown.

@@ -67,11 +67,22 @@ used a local player address in place of Docker DNS. This tested asset
 delivery only. Stock-browser compatibility and the deployed HTTPS stack
 remain [open gates](../maintainers/gamecube-preview.md).
 
+**Local decoder upgrade.** On the subsequent `75fead449` source hosts,
+the six retained RVZ test discs lacked proofs matching the running
+managed decoder assembly. A complete single-disc manifest returned
+both formats as unsupported and blocked playback before the player
+started. A [verify-only selection](../self-hosting/media-processing.md#rvz-decoder-re-verification)
+kept all seven representation records unchanged, added six matching
+proofs and retained the prior proofs. The same disc then launched with
+the packaged player and saved to an empty slot. This tested the normal
+admin API and worker in a local source session. An upgrade between
+published images with an existing save remains unverified.
+
 | Check | Observed scope | Limits |
 | --- | --- | --- |
-| Startup, save and recovery | Six single-disc titles, 12 launches. Three titles saved on Rust first, three on C++ first. All resumed with the opposite compiler, loaded a slot twice, paused, resumed, advanced fields and chains with an active presenter, downloaded local diagnostics and detached on Save & Quit. | Each title used a fresh dedicated profile. No cross-account recovery, in-game memory card, long gameplay per title or same-session title switching claim. |
+| Startup, save and recovery | Six single-disc titles, 12 launches. Three titles saved on Rust first, three on C++ first. All resumed with the opposite compiler, loaded a slot twice, paused, resumed, advanced fields and chains with an active presenter, downloaded local diagnostics and detached on Save & Quit. | Each title used a fresh dedicated profile. No cross-account recovery, in-game memory card or long gameplay per title claim. |
 | Upgrades | A browser profile saved on `-16` resumed on `-17` and `-18`. | One fixture, fixed origin and account. Older releases and conversion from original to stored RVZ need separate coverage. One cold start on `-17` timed out before a successful retry. The cause remains open. |
-| Game switching | In one Chromium tab and a fresh profile, saved two games to slot 1 in turn, returned to the first, resumed it and loaded its slot twice. Each prior player frame detached. | Two games. Process and GPU memory reclamation after extended sessions remain open. |
+| Game switching | In one Chromium tab and a fresh profile, saved two games to slot 1 in turn, returned to the first, resumed it and loaded its slot twice. Repeated at `75fead449` after RVZ verification. Each visit advanced 180 fields and detached on Save & Quit. | Two games per run. Process and GPU memory reclamation after extended sessions remain open. |
 | Other systems | The release harness's synthetic NES cartridge reached both the player and portal playing states through the ordinary CDN path, with GameCube enabled and disabled. No Dolphin resources loaded. | Smoke only. The remaining cores need independent regression checks. |
 | Compilation | Rust queued rewrites on six titles and a direct body on five. C++ queued neither. Cold launches reported 32–147 warmed modules. Resume reported zero warmed modules. | A queued translation or an installed module does not show that a guest reached it. Cold and restored preparations do different work. |
 | Execution proof | A separate 15-second instrumented run recorded 80,999 direct completions and 118,548,852 entries into rewritten code. The selected direct body had no fallback entries. | One title. The harness checked module hashes before adding counters to the browser responses. Exclude this diagnostic from performance results. |
@@ -115,6 +126,101 @@ guest pictures can therefore persist while the presenter is active.
 Compare the same scene with native Dolphin before attributing held
 pictures to the browser. The cause of the earlier slowdown remains open.
 
+**Guest output and audio.** On `75fead449` a new slot reproduced the
+interruption between 65 and 67 seconds after restore. The first pair
+used Dolphin Web harness `cdd8fa6`. The reverse pair used `e922a6c`,
+which also measured disc waits, framebuffer copies and window animation
+callbacks. Both traced the third 30-second window with the same packaged
+`-18` runtime. Changing instrumentation between pairs disqualifies
+this as a performance comparison.
+
+| Order | Path | Speed | Longest fresh gap | Longest guest output gap | Largest uncovered audio interval | Empty timers in audio gap |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Rust | 97.58% | 700 ms | 270 ms | 205 ms | 8 |
+| 2 | C++ | 96.23% | 969 ms | 420 ms | 312 ms | 12 |
+| 3 | C++ | 98.03% | 701 ms | 268 ms | 222 ms | 8 |
+| 4 | Rust | 97.80% | 856 ms | 217 ms | 273 ms | 11 |
+
+Each longest interval between consecutive valid video outputs spanned
+16.68 ms of guest time and fell within the longest fresh gap. No window
+long task overlapped that interval. During each largest uncovered audio
+interval the scheduler ran with an empty queue and recorded no polls or
+submissions. In the reverse pair, animation callbacks continued with at
+most 21.33 ms between callbacks on the audio clock. Samples bracketing
+the longest video gaps showed new published region transfers and no
+completed DVD reads, CPU waits on disc or immediate or deferred
+framebuffer-copy time. This narrows the investigation to the supply of
+guest work. It cannot exclude other graphics waits, work crossing the
+sampling boundaries or host scheduling delays.
+
+**First-use compilation on Resume.** In two further diagnostic runs
+with the `1d4d361` harness, Linux charged the emulation worker 243 ms
+over a 291 ms span inside the C++ output gap and 330 ms over 413 ms
+on Rust. The worker switched out voluntarily 4,774 and 4,457 times.
+Most V8 samples were unattributed. The next runs stopped CPU sampling
+before the slot restore and traced Chromium Wasm events on that worker.
+
+The ordinary player stops optional scratch compilation on Resume.
+An in-memory diagnostic kept it active until preparation ended. The
+worker received only copies of admitted code and used scratch imports.
+Both arms used the same `-18` image and slot with display tracing. Each
+round used four fresh browsers with the same isolated profile. The
+second reversed the first and added an audio check before the slot
+restore. Compare treatments within each round. These are diagnostic
+results for one checkpoint, separate from release acceptance.
+
+| Round | Compiler | Warmed of 143 | Preparation (s) | Output gap (ms) | Lazy compilations in gap | Longest fresh gap (ms) | Uncovered audio in 120 s (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Rust | 0 | 8.99 | 256 | 513 | 751 | 607 |
+| 1 | C++ | 0 | 5.27 | 313 | 690 | 800 | 793 |
+| 1 | C++ | 138 | 5.68 | 109 | 0 | 283 | 141 |
+| 1 | Rust | 139 | 9.37 | 98 | 0 | 285 | 123 |
+| 2 | Rust | 142 | 10.52 | 92 | 0 | 283 | 113 |
+| 2 | C++ | 138 | 6.64 | 139 | 0 | 365 | 277 |
+| 2 | C++ | 0 | 5.15 | 315 | 652 | 701 | 686 |
+| 2 | Rust | 0 | 8.90 | 312 | 716 | 766 | 666 |
+
+Each gap is the longest guest output interval in the third 30-second
+window. These intervals can select different fields. Only one warmed
+run had its longest output gap during its longest fresh-picture gap.
+Each warmed trace recorded over 500 lazy compilation events elsewhere
+on the same thread. In round two, the union of lazy compilation events
+covered 285 ms on C++ and 265 ms on Rust in the unwarmed gap.
+No trace identified which Wasm bodies were compiled or established a
+physical speaker or display interruption.
+
+**Audio immediately after Resume.** Round two also checked a different
+interval after the first observed output. Rust had 1,559 ms uncovered
+with warming and 1,118 ms without. C++ had 221 and 487 ms respectively.
+The output check misses silence before the harness sees progress.
+
+Four fresh Rust launches then started the Web Audio clock sample at
+the first applied restore, before notifying the player. The harness
+verified the image, intercepted the presenter in memory, skipped
+compilation tracing and required a single audio context and epoch.
+These checks excluded the slot reload. They measure holes in the
+first five seconds of scheduled sound. They cannot establish audible
+glitches or silence within valid buffers.
+
+| Scratch warming | Preparation (s) | Uncovered (ms) | Longest gap (ms) |
+| --- | ---: | ---: | ---: |
+| Stopped | 8.84 | 1,173 | 172 |
+| Active | 9.20 | 1,349 | 153 |
+| Active | 10.11 | 1,122 | 132 |
+| Stopped | 8.96 | 1,245 | 166 |
+
+Repeating this sequence on two physical cores with 49.6–50.0% measured
+throughput passed all four isolation and calibration checks. Uncovered
+time was 2,080, 1,964, 2,092 and 1,923 ms. Longest gaps were 292–321 ms.
+Preparation took 22.7–22.8 s with the ordinary stop and 24.5–24.6 s
+with the warmer active. This stress profile represents contention on
+the same development machine. It does not characterize a specific client.
+
+Keeping the warmer active improved the later transition on both
+compilers. It increased preparation time and the change in early audio
+reversed with order. Keep the existing early stop pending tests of
+delayed or paced warming, repeated restores and other titles.
+
 **Constrained clients.** On two physical cores with reversible contention,
 the stress profile measured 49.8% of unloaded serial Wasm throughput before
 and after a 30-second Rust run. It passed 95 affinity audits. Launch took
@@ -123,6 +229,24 @@ canvas samples and 36 ms of uncovered audio. This short test ended before
 the interruption above. Two attempts at a 65% target measured 56.9/57.9%
 and 59.1/62.4%. Both missed the five-point tolerance and were excluded.
 None of these simulations establishes a minimum consumer device.
+
+**Extended playback on `-18`.** On the `75fead449` portal and player
+image, a 15-minute default Rust run restored the same slot without
+the transition probes. All 30 windows showed guest progress, expected
+simulated controller input, changing canvas samples and active audio.
+Emulation speed averaged 99.93%. The canvas changed in 896 of 900
+one-second samples. Scheduled audio had 500 ms uncovered and nine
+restarts. The third window ran at 98.15% and accounted for 447 ms
+uncovered, including one 230 ms gap. The activity checks can pass
+while sound is interrupted.
+
+Renderer process RSS measured 2,020 MiB at the first 30-second sample,
+peaked at 2,251 MiB and ended at 2,193 MiB. GPU process RSS measured
+402, 574 and 521 MiB respectively. The Wasm allocator high-water mark
+stayed at 877 MiB. The browser was restricted to four cores. Short
+test-harness checks ran separately on another core. This single-title
+test provides no comparison of compiler costs or evidence of physical
+audio, display timing or long-term memory reclamation.
 
 **Previous package.** A 15-minute, four-core playback check on `-17`
 averaged 99.90% emulation speed. All 30 windows recorded expected guest
