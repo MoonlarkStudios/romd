@@ -14,6 +14,7 @@ import {
   VisuallyHidden,
 } from '@mantine/core';
 import { useDebouncedCallback, useMediaQuery } from '@mantine/hooks';
+import type { ConsumerTitleCard } from '@romd/consumer-api-client';
 import {
   IconAdjustmentsHorizontal,
   IconLayoutGrid,
@@ -21,7 +22,7 @@ import {
   IconRefresh,
   IconSearch,
 } from '@tabler/icons-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { memo, useEffect, useId, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import classes from '../components/discovery/Browse.module.css';
 import { DiscoveryStrip, systemLabel } from '../components/discovery/DiscoveryStrip';
@@ -74,6 +75,51 @@ function withSearchQuery(params: URLSearchParams, value: string) {
   else next.delete('q');
   return next;
 }
+
+interface BrowseGameProps {
+  title: ConsumerTitleCard;
+  viewMode: 'grid' | 'list';
+  saved?: boolean;
+  retryPlayLater?: () => void;
+}
+
+// Browse renders on every keystroke. Membership arrives as separate props because
+// its object is rebuilt each time, which would defeat the memo.
+const BrowseGame = memo(function BrowseGame({
+  title,
+  viewMode,
+  saved,
+  retryPlayLater,
+}: BrowseGameProps) {
+  const playLaterAction = (
+    <PlayLaterButton
+      title={title}
+      membership={{
+        saved,
+        retry: retryPlayLater,
+      }}
+      compact
+    />
+  );
+  return (
+    <TitleCardContext value={title}>
+      {viewMode === 'grid' ? (
+        <PosterCard
+          title={title}
+          caption="below"
+          matchedName={title.matchedName}
+          playLaterAction={playLaterAction}
+        />
+      ) : (
+        <TitleListRow
+          title={title}
+          matchedName={title.matchedName}
+          playLaterAction={playLaterAction}
+        />
+      )}
+    </TitleCardContext>
+  );
+});
 
 export function Library() {
   const [urlSearchParams, setSearchParams] = useSearchParams();
@@ -632,23 +678,13 @@ export function Library() {
           spacing="lg"
         >
           {titles.map((title) => (
-            <TitleCardContext
+            <BrowseGame
               key={title.id}
-              value={title}
-            >
-              <PosterCard
-                title={title}
-                caption="below"
-                matchedName={title.matchedName}
-                playLaterAction={
-                  <PlayLaterButton
-                    title={title}
-                    membership={playLater.get(title.id)}
-                    compact
-                  />
-                }
-              />
-            </TitleCardContext>
+              title={title}
+              viewMode="grid"
+              saved={playLater.get(title.id)?.saved}
+              retryPlayLater={playLater.get(title.id)?.retry}
+            />
           ))}
         </SimpleGrid>
       ) : (
@@ -659,22 +695,13 @@ export function Library() {
           gap="sm"
         >
           {titles.map((title) => (
-            <TitleCardContext
+            <BrowseGame
               key={title.id}
-              value={title}
-            >
-              <TitleListRow
-                title={title}
-                matchedName={title.matchedName}
-                playLaterAction={
-                  <PlayLaterButton
-                    title={title}
-                    membership={playLater.get(title.id)}
-                    compact
-                  />
-                }
-              />
-            </TitleCardContext>
+              title={title}
+              viewMode="list"
+              saved={playLater.get(title.id)?.saved}
+              retryPlayLater={playLater.get(title.id)?.retry}
+            />
           ))}
         </Stack>
       )}

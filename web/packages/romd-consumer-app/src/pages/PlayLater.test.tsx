@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../api/client';
 import { clearCachedSession, userManager } from '../auth/userManager';
 import { AppLayout } from '../components/layout/AppLayout';
+import { PosterCard } from '../components/library/PosterCard';
+import { TitleListRow } from '../components/library/TitleListRow';
 import { AuthContext } from '../contexts/AuthContext';
 import { playLaterAccountKey } from '../hooks/playLaterQueryKeys';
 import { LibraryPublicationObserver } from '../hooks/useLibraryRefresh';
@@ -105,6 +107,19 @@ vi.mock('../hooks/useConsumerLibrary', () => ({
     },
   }),
 }));
+vi.mock('../components/library/PosterCard', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../components/library/PosterCard')>();
+  return {
+    PosterCard: vi.fn(actual.PosterCard),
+  };
+});
+vi.mock('../components/library/TitleListRow', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../components/library/TitleListRow')>();
+  return {
+    ...actual,
+    TitleListRow: vi.fn(actual.TitleListRow),
+  };
+});
 vi.mock('../components/library/DiscSetDownloads', () => ({
   DiscSetDownloads: () => null,
 }));
@@ -397,6 +412,76 @@ describe('Play Later', () => {
     );
     expect(await screen.findByText('No games saved for later')).toBeInTheDocument();
     expect(server.requests.filter(({ method }) => method === 'DELETE')).toHaveLength(1);
+  });
+
+  it.each([
+    {
+      layout: 'Grid view',
+      card: PosterCard,
+      membership: 'loaded',
+    },
+    {
+      layout: 'List view',
+      card: TitleListRow,
+      membership: 'loaded',
+    },
+    {
+      layout: 'Grid view',
+      card: PosterCard,
+      membership: 'failed',
+    },
+  ])('does not render Browse games again while typing ($layout, membership $membership)', async ({
+    layout,
+    card,
+    membership,
+  }) => {
+    const server = fakeServer();
+    const respond = server.respond.getMockImplementation();
+    if (membership === 'failed')
+      server.respond.mockImplementation(async (request) =>
+        new URL(request.url).pathname.endsWith('/membership')
+          ? Response.json(
+              {},
+              {
+                status: 500,
+              },
+            )
+          : (respond?.(request) ?? Response.error()),
+      );
+    const user = userEvent.setup();
+    render(
+      <Portal
+        id="alice"
+        cache={cacheForTest()}
+      />,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/library',
+          ],
+        },
+      },
+    );
+    await user.click(
+      screen.getByRole('button', {
+        name: layout,
+      }),
+    );
+    await screen.findByRole('button', {
+      name:
+        membership === 'failed'
+          ? 'Retry Play Later for Super Mario Bros.'
+          : 'Play Later for Super Mario Bros.',
+    });
+    vi.mocked(card).mockClear();
+
+    const search = screen.getByRole('searchbox', {
+      name: 'Search',
+    });
+    await user.type(search, 'mar');
+
+    expect(search).toHaveValue('mar');
+    expect(card).not.toHaveBeenCalled();
   });
 
   it.each([
