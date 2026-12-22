@@ -1,4 +1,5 @@
 import { client } from '@romd/consumer-api-client';
+import { rememberReturnPath } from '../auth/returnPath';
 import { getAccessToken, userManager } from '../auth/userManager';
 import { consumerServerOrigin } from './server';
 
@@ -25,6 +26,7 @@ client.interceptors.response.use((response) => {
     !window.location.pathname.startsWith('/auth/') &&
     !window.location.pathname.startsWith('/login')
   ) {
+    rememberReturnPath();
     void userManager.removeUser();
     window.location.href = '/login';
   }

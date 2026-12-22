@@ -10,7 +10,7 @@ import { createContext, type ReactNode, useCallback, useContext, useMemo } from 
 import { clearCachedSession, userManager } from '../auth/userManager';
 
 export interface AuthContextValue extends Omit<SessionProfile<CurrentUser>, 'clear'> {
-  login: () => Promise<void>;
+  login: (returnTo: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -57,10 +57,10 @@ const profileAdapter: SessionProfileAdapter<CurrentUser> = {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const session = useSessionProfile(profileAdapter);
   const login = useCallback(
-    () =>
+    (returnTo: string) =>
       userManager.signinRedirect({
         state: {
-          returnTo: window.location.pathname,
+          returnTo,
         },
       }),
     [],

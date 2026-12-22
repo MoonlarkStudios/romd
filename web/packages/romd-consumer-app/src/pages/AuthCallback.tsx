@@ -1,6 +1,7 @@
 import { Loader } from '@mantine/core';
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
+import { forgetReturnPath } from '../auth/returnPath';
 import { userManager } from '../auth/userManager';
 
 /**
@@ -21,6 +22,7 @@ export function AuthCallback() {
     userManager
       .signinRedirectCallback()
       .then((user) => {
+        forgetReturnPath();
         const returnTo =
           (
             user.state as
