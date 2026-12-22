@@ -94,7 +94,10 @@ Check that the worker and serving hosts agree on both. A successful
 verification on a different architecture can leave the disc unavailable.
 
 A complete GameCube or Wii release can then show both original and RVZ
-delivery as unsupported. A browser launch may report an incomplete disc.
+delivery as unsupported. For a complete, single GameCube disc, the
+consumer can ask the administrator to check media verification. Older
+portals may report an incomplete disc. Neither message identifies the
+cause. Inspect the worker and serving hosts before retrying.
 
 During the [upgrade](production-deployment.md#upgrade), use the new worker
 and admin to [verify retained representations](#verify-retained-representations)

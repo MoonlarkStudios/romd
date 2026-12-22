@@ -172,13 +172,10 @@ for CHD. Use the original format for tools that don't.
 
 ### Watching and managing compression
 
-Admins can manage compression from **Storage** in the admin portal:
-
-- **Media convergence** shows, for each media type, its stored format, how many
-  discs are canonical and how many need work. *Convergence* is ROMD's term for
-  bringing each disc to its stored format and current recipe.
-- **CHD re-verification** re-checks stored CHDs after a decoder upgrade (see
-  [After a CHD decoder upgrade](#after-a-chd-decoder-upgrade)).
+Open **Storage → Media reconciliation** in the admin portal to check the
+stored format, conversion policy and decoder availability for each kind
+of media. To recheck existing RVZ and CHD files without converting them,
+choose **Verify retained representations**.
 
 Every compression job also appears under **Jobs**, where you can see progress and
 retry a failed job.
@@ -189,10 +186,11 @@ Eligible whole-file uploads and complete eligible PS1 layouts compress
 automatically. When a ROMD release changes a recipe, discs
 already in your library aren't re-encoded on their own; start a run to update
 them.
-In **Storage → Media convergence**, choose a media type and set *Examine up to*
-(at most 10,000 per run). The limit counts discs that get a conversion job;
-discs that need no work are skipped and don't count toward it. Each run covers
-one recipe, and only one run per recipe can be active at a time.
+In **Storage → Media reconciliation**, choose **One media kind**, select
+the kind and set **Maximum subjects**. Check the conversion policy before
+choosing **Request conversion for kinds that require it**. Select
+**Start reconciliation**. The selection covers media present when you
+submit it. A retry keeps that scope.
 
 ### Settings worth knowing
 
@@ -211,14 +209,23 @@ If a PS2 DVD exceeds the CHD encode budget, ROMD keeps serving its current
 stored copy and won't retry automatically under the same recipe and budget. You
 can still retry it from **Jobs**.
 
+### After an RVZ decoder upgrade
+
+If a complete GameCube disc cannot be delivered in either format, check
+the worker and serving hosts and follow the
+[RVZ verification procedure](../self-hosting/media-processing.md#rvz-decoder-re-verification).
+Existing discs may need verification for the new decoder. Resolve any
+failed or skipped items, then choose **Try again** in the portal to
+request a fresh manifest. Leave browser storage intact.
+
 ### After a CHD decoder upgrade
 
 ROMD only serves a CHD that has been verified under the decoder version it is
 running: the same architecture, libchdr version and native build recipe. ROMD
 doesn't keep the ISO alongside a CHD, so a release that changes the decoder
 makes those PS2 games unavailable, in both CHD and original form, until they're
-re-checked. After such an upgrade, start a run from **Storage →
-CHD re-verification**. The [decoder upgrade runbook](../self-hosting/production-deployment.md#chd-decoder-upgrades)
+re-checked. After such an upgrade, choose **Verify retained representations**
+in **Storage → Media reconciliation**. The [decoder upgrade runbook](../self-hosting/production-deployment.md#chd-decoder-upgrades)
 has the details.
 
 The same run also covers retained production PS1 archives on x64. A whole disc

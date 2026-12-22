@@ -271,6 +271,67 @@ describe('BrowserPlayer', () => {
     expect(bridgeHarness.create).not.toHaveBeenCalled();
   });
 
+  it('keeps an unavailable GameCube disc blocked until retry obtains a fresh grant', async () => {
+    gameCubeBrowser(async () => ({})).mockReturnValue({
+      isContextLost: () => false,
+      getExtension: vi.fn().mockReturnValue(null),
+    } as WebGL2RenderingContext);
+    const title = createTitle();
+    title.system.key = 'gc';
+    const manifest = createManifest();
+    manifest.systemKey = 'gc';
+    manifest.runtime.packaging = 'direct_files';
+    manifest.runtime.launch = {
+      type: 'file',
+      relativePath: 'Game.iso',
+    };
+    manifest.items[0].relativePath = 'Game.iso';
+    const denied = structuredClone(manifest);
+    denied.isDeliveryComplete = false;
+    const item = denied.items[0];
+    item.isAvailable = false;
+    item.contentGrant = null;
+    item.sha256 = null;
+    item.formats = (
+      [
+        'original',
+        'rvz',
+      ] as const
+    ).map((format) => ({
+      format,
+      state: 'unsupported',
+      label: format,
+      relativePath: format === 'rvz' ? 'Game.rvz' : 'Game.iso',
+      profileVersion: 'unknown',
+      runtimeApplicability: [],
+    }));
+    const issue = preparePlayable(title, manifest, 'dolphin');
+    issue.mockResolvedValueOnce(denied);
+    renderPlayer();
+    expect(await screen.findByRole('alert')).toHaveTextContent('check media verification');
+    expect(issue).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+
+    vi.mocked(fetch).mockReset();
+    queuePlayerResponses('dolphin', 'hello', true);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Try again',
+      }),
+    );
+    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+    expect(issue).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(bridgeHarness.create.mock.calls[0][2]).toMatchObject({
+      core: 'dolphin',
+      verifiedFile: {
+        contentSha256: helloSha256,
+        relativePath: 'Game.iso',
+      },
+    });
+  });
+
   it('sends one verified GameCube disc and an account-scoped save to the isolated player without a BIOS', async () => {
     const loseContext = vi.fn();
     const getExtension = vi.fn().mockReturnValue({
@@ -3427,6 +3488,11 @@ function preparePlayable(
     mutateAsync: issue,
     isPending: false,
   } as ReturnType<typeof useIssueReleaseManifest>);
+  queuePlayerResponses(core, content, discMedia);
+  return issue;
+}
+
+function queuePlayerResponses(core: string, content: string, discMedia: boolean) {
   vi.mocked(fetch)
     .mockResolvedValueOnce(
       jsonResponse({
@@ -3460,5 +3526,4 @@ function preparePlayable(
         },
       }),
     );
-  return issue;
 }

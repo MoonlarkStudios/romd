@@ -107,6 +107,11 @@ settings. Start with a test profile and a game you can safely restart.
 Leave your usual saves alone. If play is unavailable, report the message
 and where it appeared. Avoid turning off browser protections.
 
+If ROMD cannot deliver a disc and suggests checking media verification,
+ask your administrator to check the stored disc. Choose **Try again**
+after they confirm delivery is available. Keep your browser profile
+and site storage so you can still use your saves.
+
 1. Open the game in the library and choose **Play Now**, then **Start game**.
    Note the wait until the first moving picture and usable controls. Open
    **Controls** to check the bindings. Move and press buttons with the
