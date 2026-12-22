@@ -11,7 +11,13 @@ The 3× native CPU research target is separate from release acceptance.
 ## Current decision
 
 **Hold for qualification.** The [player pin](../../web/tools/emulatorjs/pin.json)
-selects `4.2.3-19` at Dolphin Web `1d4758f`. The runtime omits 41 unused
+selects `4.2.3-20` at Dolphin Web `af29335`. Earlier builds can lose
+the temporary file for a queued load. This version cancels obsolete
+cleanup timers before the next write. Only GameManager and the source
+inventory changed from `-19`. The save format is unchanged. Keep
+the five-second confirmation deadline and the failure retirement path.
+
+ROMD `fa035583f` pinned `4.2.3-19` at `1d4758f`. This control omits 41 unused
 assets and defers allocation of renderer diagnostics. Across retained
 files only `replay.js` and `sources.json` changed. The linked CPU, Rust
 workers and save format match the preceding control. Keep the early
@@ -109,23 +115,38 @@ Recheck affected items when inputs change.
       since the pin, the compiler and upgrade checks passed, including
       88 Rust tests and 254 matching dispatch replays in each of nine
       configurations. Retain both archives for upgrade checks.
+- [x] Rebuild `af29335` from the private source kit in a fresh directory
+      with a new Cargo home. Both links passed 54 checks. Compare both
+      archives and all 167 assets byte for byte. The same-host SDK and
+      npm cache limitations apply. Compiler and upgrade checks passed
+      on this revision, including 518 ordinary tests and the nine
+      dispatch configurations.
 - [ ] Review the complete corresponding source, author metadata, notices,
       build instructions and redistribution of all assets and dependencies.
       Include the inline SVGs in the pinned EmulatorJS frontend.
       Rebuild the reviewed material on an independent recipient machine.
       Keep the kit private until review is complete.
-- [x] Exercise the pinned archive in the player image locally. Verify the
+- [x] Exercise the `-18` and `-19` archives in player images locally. Verify the
       exact asset set, compiler interfaces and inventory. Reject missing,
       stale or altered inputs and verify the served files in a browser.
 - [ ] Confirm the same checks on hosted CI and after deployment, restart
       and recovery. No lab selector, private profile or test probe may ship.
-- [x] Distinguish admission policy, Rust rewriting and direct translation.
+- [x] Distinguish admission policy, rewriting and direct translation on
+      `-18` and `-19`.
       Require linked interpreter comparisons in both floating-point modes,
       precise exceptions, budget and invalidation tests, and observed
       execution on eligible gameplay. An installed worker is insufficient.
       Verify automatic C++ fallback and preserved interpreter behavior.
-- [x] Test save slots, Resume and Save & Quit in both compiler directions
-      and recovery from the two preceding local candidate revisions.
+- [x] Demonstrate successful loads across earlier builds through `-19`
+      and in both compiler directions. Keep the intermittent failures
+      on `-19` as negative controls.
+- [x] Reproduce the obsolete timer removing the newer file with a
+      deterministic synthetic clock. Verify twelve consecutive loads
+      and final cleanup with the new staged GameManager.
+- [ ] Recheck the corrected image, runtime controls, actual execution,
+      old slots, Resume, Save & Quit and repeated loads on both
+      compilers. Reject early file removal, an unconfirmed epoch, an
+      audible listener during acknowledgement or failed save recovery.
 - [x] Check startup controls, Preview messaging and the missing adapter
       case before large transfers. Check the other 23 core declarations.
 - [x] Recover six retained RVZ proofs on the local source hosts and repeat
