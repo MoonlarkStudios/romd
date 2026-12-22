@@ -8,7 +8,8 @@ public static class ArtworkDeliveryEndpoints
 {
     public static IEndpointRouteBuilder MapArtworkDeliveryEndpoints(this IEndpointRouteBuilder app)
     {
-        // Provider-sourced variants recheck eligibility because a link can be withdrawn.
+        // The version is the content hash, so a URL never changes meaning and can be kept for good.
+        // Withdrawn artwork leaves the title data, so clients stop asking for its URL.
         app.MapGet("/artwork/{assetId}/{variantName}/{contentVersion}", ServeArtwork)
             .WithName("ServeArtwork")
             .WithTags("Storage")
@@ -26,16 +27,11 @@ public static class ArtworkDeliveryEndpoints
             return ProblemResults.Problem(StatusCodes.Status404NotFound, ProblemCodes.DeliveryContentNotFound,
                 "The artwork is unavailable.");
         }
-        context.Response.GetTypedHeaders().CacheControl = artifact switch
+        context.Response.GetTypedHeaders().CacheControl = new CacheControlHeaderValue
         {
-            { IsProvisional: true } => new CacheControlHeaderValue { NoStore = true },
-            { RequiresRevalidation: true } => new CacheControlHeaderValue { Public = true, NoCache = true },
-            _ => new CacheControlHeaderValue
-            {
-                Public = true,
-                MaxAge = TimeSpan.FromDays(365),
-                Extensions = { new NameValueHeaderValue("immutable") }
-            }
+            Public = true,
+            MaxAge = TimeSpan.FromDays(365),
+            Extensions = { new NameValueHeaderValue("immutable") }
         };
         context.Response.Headers.XContentTypeOptions = "nosniff";
         return Results.File(artifact.Content, artifact.ContentType,
