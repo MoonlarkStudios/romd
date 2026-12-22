@@ -3,6 +3,7 @@ import romdLockup from '@romd/foundation/brand/romd-lockup-horizontal.svg';
 import romdLockupDark from '@romd/foundation/brand/romd-lockup-horizontal-dark.svg';
 import { useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router';
+import { rememberedReturnPath } from '../auth/returnPath';
 import { usePortalGamepad } from '../components/player/useMenuGamepad';
 import { useAuth } from '../contexts/AuthContext';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -12,13 +13,12 @@ export function Login() {
   const location = useLocation();
   const [isRedirecting, setIsRedirecting] = useState(false);
   const [redirectError, setRedirectError] = useState<string | null>(null);
-  const callbackError =
-    (
-      location.state as {
-        error?: string;
-      } | null
-    )?.error ?? null;
-  const error = redirectError ?? callbackError;
+  const state = location.state as {
+    error?: string;
+    from?: string;
+  } | null;
+  const error = redirectError ?? state?.error ?? null;
+  const returnTo = state?.from ?? rememberedReturnPath() ?? '/';
   useDocumentTitle('Sign in');
   const submit = useRef<HTMLButtonElement>(null);
   const [usingPad, setUsingPad] = useState(false);
@@ -53,7 +53,7 @@ export function Login() {
   if (isAuthenticated) {
     return (
       <Navigate
-        to="/"
+        to={returnTo}
         replace
       />
     );
@@ -63,7 +63,7 @@ export function Login() {
     setIsRedirecting(true);
     setRedirectError(null);
     try {
-      await login();
+      await login(returnTo);
     } catch {
       setIsRedirecting(false);
       setRedirectError('The sign-in service could not be reached. Try again.');
