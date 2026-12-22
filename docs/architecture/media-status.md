@@ -56,6 +56,217 @@ gate; an encoding recipe change is a different concern. Follow
 
 ### GameCube browser Preview
 
+#### Privileged register access and private player comparison
+
+The shared C++ emitter copied some special registers without checking
+the guest's privilege at the instruction. In a synthetic user-mode test
+the interpreter stopped at the first GQR1 access. The old region and its
+Rust rewrite both executed the next two instructions. The read charged
+four cycles instead of two and the write charged five instead of three.
+Supervisor execution agreed. This comparison used the linked CPU probe
+with floating-point result flags off. It does not identify a failure in
+any particular game.
+
+Dolphin Web `a3d069d` checks MSR.PR before each privileged direct access.
+The helper commits previous writes and takes the exception at the
+faulting PC. The translator revision changed from 37 to 38. The loader rejects old
+identities before loading the compiler. This preserves the save format.
+The private `4.2.3-22` build includes the [Rust worker change](#rust-worker-comparison)
+from `-21`. The public `-20` control therefore differs in more than one
+way. Use the interpreter comparison to attribute the correction.
+
+In each floating-point flag mode, 70 block and 280 region comparisons
+matched, including 140 rewritten regions. The tests covered the register array,
+saved exception state, preceding and following stores, NPC and region
+budget. They used each compiled region in both privilege modes.
+The separate continuation suite matched 452 trials per mode. The
+existing end-to-end oracle passed 240 comparisons and 12 invalidations
+with the flags off and 120 comparisons and six invalidations with them
+on. Direct paired translation is eligible only in the first case.
+
+**Player checks.** ROMD `af3ff22ea` served as the control and the
+private qualification branch at `c9e5ac72a` selected `-22`. Both
+player images came from clean Git exports using the production Dockerfile
+with rootless Podman on Linux amd64. The control acquired the public
+package. The comparison used its verified private archive. Both used
+local layer caches and development version labels. A separate Chromium
+check validated the candidate document and 167 assets with the pinned
+HTTPS ingress, a temporary certificate and loopback in place of Docker
+DNS for the player. Gameplay used local source hosts and the nginx
+images through the normal browser UI.
+
+The initial launch refused delivery after the local managed decoder
+changed. The existing six RVZ proofs did not include the active build.
+The [verification-only procedure](../self-hosting/media-processing.md#rvz-decoder-re-verification)
+completed all seven subjects with conversion off, added six matching
+proofs and left the seven representation records unchanged. A fresh
+launch then created a new browser slot on the public runtime.
+
+The same dedicated profile loaded that slot twelve times per visit
+on `-22` with Rust, `-22` with C++, `-20` with C++, then `-22` with Rust.
+All 48 loads passed. Between the second and third visits a separate
+Resume on `-22` with Rust loaded twice and used Save & Quit. The longest
+observed Load-to-acknowledgement interval in the repeated visits was
+308 ms. The local schema 3 reports matched the live player including
+six deferred modules, zero refused, declined, invalid or stale modules
+and no assembly retry. Both compilers installed 143 modules. Rust
+reported 16,125 rewrites and one direct fragment.
+
+A separate 15-second instrumented visit observed 93,659 completions
+of direct Rust code and 99,055,459 entries into rewritten code.
+Interrupting the batch worker download triggered one compiler fallback,
+zero direct or rewritten fragments and 180 fields of continuing gameplay
+in three seconds. Disabling GameCube retained 23 cores. That setting
+and the simulated WebGL 2 failure both stopped launch before transfer.
+These functional checks overlapped a rebuild. Exclude them from timing
+comparisons and from physical controller, display or audio evidence.
+
+Five additional titles passed startup with both settings on `-22`.
+All five used rewriting with Rust enabled. Four reported one direct
+fragment and one reported none. Admission counts alone cannot confirm
+execution. The first two titles saved in the same tab and the first
+resumed after the switch. Discovery interruption and a withheld
+launch manifest each recovered through the portal on the primary
+title with either compiler.
+
+One additional title initially failed between launch and the first
+region snapshot during the rebuild. Retain that failure. The original
+stage covered readiness, chaining and a synchronous field fence.
+The four diagnostic repeats on both versions and compiler settings
+passed, as did the ordinary retries. Harness `222c613` separates
+the wait, field fence, snapshot and compiler checks without logging
+browser errors or media details. After the builds ended, six more
+fresh launches of that title passed, three per compiler. The cause
+of the original failure remains unknown.
+
+With harness `0061592`, the isolated synthetic NES cartridge reached
+both portal and player playing states with GameCube enabled and
+disabled. Both visits fetched FCEUmm from the EmulatorJS CDN and
+requested no Dolphin assets through startup. This covers one other
+core's launch only.
+
+**Playback after preparation.** Run `quality` on four physical cores
+using Chromium with the Linux hardware WebGPU flags. Use one dedicated
+profile and restore the same numbered slot after each fresh launch.
+In order, run the public Rust control, corrected Rust and corrected
+C++ player, then the same three in reverse. Collect four 30-second
+windows on each visit. All six visits passed calibration, affinity,
+interference, input, guest progress, canvas motion and audio activity
+checks. The player files were unmodified. Instrumented runs are separate.
+
+| Player | Mean launch (s) | Mean preparation (s) | Mean speed | Uncovered audio by visit (ms) | During seconds 60–90 (ms) | Peak renderer RSS (MiB) | Peak GPU process RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-20` Rust | 5.26 | 9.24 | 99.40% | 593, 538 | 519, 481 | 2,116–2,127 | 473–502 |
+| `-22` Rust | 5.34 | 8.58 | 99.43% | 490, 618 | 453, 542 | 2,109–2,144 | 466–484 |
+| `-22` C++ | 5.34 | 5.46 | 99.39% | 602, 493 | 567, 446 | 2,133–2,152 | 495–505 |
+
+The corrected Rust player finished preparation 768 and 549 ms sooner
+than the public Rust control. C++ finished 2.10 and 4.14 seconds sooner
+than corrected Rust. These elapsed intervals can overlap playback.
+The allocator high-water mark stayed near 877 MiB in every visit.
+Driver restarts ranged from nine to 13 with no rejected submissions.
+The largest single gap in scheduled audio ranged from 201 to 264 ms.
+Both Rust comparisons reversed direction for total uncovered audio.
+Two visits per arm cannot establish a sustained speed or sound advantage.
+The repeated slowdown in the third window warrants separate tracing.
+These measurements do not estimate physical sound, display timing or
+emulation-thread CPU relative to native.
+
+**Fresh-picture interruption.** On `-22` use Dolphin harness `222c613`,
+the independently reproduced symbol map and `transition` in separate
+diagnostic visits. First use `ROMD_TRANSITION_PROFILE=compile` for
+Rust then C++. Repeat in reverse with `compile-warm`. The latter
+keeps the scratch worker active during preparation after Resume by
+intercepting the verified session module in memory. Leave the images
+unchanged. Each visit records the first five seconds after observed
+output, reloads a numbered slot after preparation and measures two
+minutes. The early window misses silence before observed output.
+
+| Compiler | Warmed of 143 | Early uncovered audio (ms) | Preparation (s) | Longest fresh gap (ms) | Lazy compilation in fresh gap (ms) | Longest guest output interval (ms) | Uncovered audio in 120 s (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | 0 | 989 | 8.17 | 782 | 553 | 257 | 612 |
+| C++ | 0 | 345 | 4.94 | 817 | 558 | 261 | 555 |
+| C++ | 139 | 499 | 5.44 | 287 | 13 | 44 | 103 |
+| Rust | 139 | 1,150 | 8.56 | 261 | 0 | 71 | 119 |
+
+In the 60–90 second window the default Rust and C++ configurations
+delivered 55.39 and 55.57 fresh submissions per second. Fresh intervals
+at P50, P95, P99 and P99.9 were 16.67, 16.79, 33.40 and 258.17 ms on
+Rust and 16.67, 16.77, 33.52 and 183.97 ms on C++. Neither trace had
+unknown picture tags. The longest holds began 134 and 116 ms after the
+host steering update. This timing does not identify the guest response.
+
+On both ordinary visits lazy compilation on the emulation worker
+overlapped about 70% of the longest fresh-picture hold. Within it,
+one guest video interval took over 250 ms for 16.68 ms of guest time.
+In that interval lazy compilation covered 235 ms on Rust and 240 ms
+on C++. These times overlap the full-gap measurements. The warmed
+visits had shorter holds, with their longest guest output intervals
+outside those holds. Both still held a picture for over 250 ms.
+The traces do not identify the Wasm functions or establish that all
+overlap is removable.
+
+Keep the ordinary stop on restore. The warmup intervention improved
+the later interruption on both compilers, but early uncovered audio
+grew by 161 and 154 ms respectively. These results cover one visit
+per setting on one checkpoint and [earlier startup results](#earlier-controls)
+varied with order. Test deferring warmup until audio stabilizes before
+adopting a new policy.
+
+**Two-core stress.** With no warmup intervention, launch the corrected
+player with Rust, C++, C++ and Rust. Pin the browser and harness to two
+physical cores and run one competing worker per core. Pre- and post-run
+Wasm throughput was 49.39–49.91% of the uncontended two-core reference.
+All four visits passed calibration and isolation checks. This is a
+contention simulation on the same machine.
+
+Launch took 13.81–14.37 seconds. Preparation took 20.67 and 22.07
+seconds on Rust and 12.94 and 13.23 seconds on C++. The 30 seconds
+after the numbered reload averaged 99.70–99.76% speed on Rust and
+99.02–99.63% on C++. Scheduled audio had 8–32 ms uncovered on Rust
+and 28–63 ms on C++. The short window excludes first Resume and
+ends well before the steering transition. It cannot establish smooth
+play on a consumer device or a lower hardware requirement.
+
+**Sustained playback.** The default `-22` player completed one
+15-minute calibrated four-core run on the primary checkpoint.
+All 30 input samples matched. Average speed was 99.92%, ranging from
+97.92% to 100.04% per 30-second window. The once-per-second canvas
+probe detected 897 changes and the longest unchanged interval was
+2.01 seconds. This sampling cannot distinguish a repeated picture
+from a static scene. The audio driver restarted 12 times and rejected
+no submissions. The schedule had 493 ms uncovered, including 444 ms
+in seconds 60–90. The longest individual gap was 232 ms.
+
+From the first to the last window, renderer RSS rose from 2,010 to
+2,231 MiB and GPU-process RSS from 405 to 571 MiB. Peaks were 2,254
+and 572 MiB respectively. The Wasm high-water mark stayed at 877 MiB
+and allocated bytes ended within 2 MiB of the first sample. These
+process totals alone cannot establish a leak or a steady ceiling.
+
+A separate hour on the same default player and checkpoint with
+harness `0061592` passed calibration and all 120 input checks.
+Speed averaged 99.98% across the hour. The canvas changed at 3,591
+sample points, with no unchanged interval over 2.01 seconds. Guest
+progress and once-per-second motion do not rule out shorter freezes.
+The audio schedule had 561 ms uncovered, including 489 ms in the
+third window. The longest single gap was 251 ms, with 12 driver
+restarts and zero rejected submissions across the session.
+
+| Elapsed minutes | Mean speed for interval | Uncovered audio (ms) | Renderer RSS at end (MiB) | GPU process RSS at end (MiB) | Allocated Wasm at end (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0–15 | 99.92% | 561.0 | 2,252 | 625 | 470 |
+| 15–30 | 100.00% | 0.2 | 2,249 | 669 | 471 |
+| 30–45 | 100.00% | 0 | 2,277 | 735 | 482 |
+| 45–60 | 100.00% | 0 | 2,276 | 747 | 476 |
+
+The first 30-second sample measured 2,036 MiB in the renderer and
+418 MiB in the GPU process. Peaks were 2,336 and 747 MiB respectively.
+The allocator high-water mark stayed at 877 MiB. GPU-process RSS
+grew more slowly in the final quarter-hour. It includes driver and
+browser allocations and does not measure video memory. Check repeated
+launches, cache growth and process reclamation on the final deployment.
+
 #### Rebuilding and upgrading the RC.4 player
 
 **Release inputs, 2026-12-22 UTC.** The [published prerelease](https://github.com/MoonlarkStudios/romd/releases/tag/v0.3.0-rc.4)

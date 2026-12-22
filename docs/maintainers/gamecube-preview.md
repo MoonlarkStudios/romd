@@ -18,7 +18,17 @@ Keep this pin for comparisons. Changing any of these inputs requires
 a fresh release qualification. Hold wider GameCube compatibility claims
 until the playback and independent client checks below pass.
 
-**Hold the next candidate.** A returning browser could load the old
+**Hold the next candidate.** An interpreter comparison found incorrect
+guest exception timing on privileged register accesses. Both the
+original compiler and Rust rewrites can inherit the error. Turning
+off Rust does not fix it. Keep `-20` and `-21` only as controls.
+The [corrected private build](../architecture/media-status.md#privileged-register-access-and-private-player-comparison)
+uses Dolphin Web `a3d069d` (`4.2.3-22`) with ROMD `c9e5ac72a` on a separate
+qualification branch. The public acquisition path remains pinned to
+`-20`. Require reviewed corresponding source, immutable release inputs
+and a complete rehearsal of the corrected package before promotion.
+
+**Upgrade risk.** A returning browser could load the old
 player document after a runtime upgrade. Both compiler settings then
 requested missing scripts. ROMD `581534cf8` binds the frame to the
 installed document and passed the [local upgrade and rollback checks](../architecture/media-status.md#rebuilding-and-upgrading-the-rc4-player).
@@ -28,18 +38,18 @@ successor bounds stalled metadata and retries on the same page.
 Investigate the intermittent slot menu delays and the original handoff
 timeout separately. The injected stall does not identify their cause.
 
-The current local build at `da9989978` cancels related title requests
+The local build at `da9989978` cancels related title requests
 when one fails. The [packaged portal and playback checks](../architecture/media-status.md#launch-recovery-and-playback-on-the-rebuilt-candidate)
 confirmed both retry paths with the same test save. Both compilers
-still showed a transition interruption. Keep the default Rust setting,
-the C++ control and the `4.2.3-20` pin for the next rehearsal.
+still showed a transition interruption. The corrected player also
+showed it in both launch orders. Keep the default Rust setting and
+measure early audio separately from transitions after preparation.
 
 The private `4.2.3-21` comparison changes how Rust compacts rewritten
 code during preparation. It preserves the policy, direct compiler and
 output in both replay sequences. See the [Resume measurements](../architecture/media-status.md#rust-worker-comparison).
-Keep the draft pin in its separate qualification branch. A decision
-to ship it requires a reviewed source package, a reproducible rebuild
-and all release checks on that pin.
+The corrected `-22` player includes that worker change. Retain the
+`-21` branch only to reproduce the original comparison.
 
 **Previous controls.** The corrected package passed the repeated
 restore checks in the local player image built from ROMD `26a9ff1c5`.
@@ -166,6 +176,47 @@ Recheck affected items when inputs change.
       npm cache limitations apply. Compiler and upgrade checks passed
       on this revision, including 518 ordinary tests, 88 Rust tests
       and 254 matching replays in each of nine dispatch configurations.
+- [x] Reconstruct `a3d069d` from its private kit. Both links passed 54
+      checks and produced the same `-22` archive, 167 assets and external
+      symbol map. This used an empty Cargo home, a cached SDK and npm
+      inputs on the same Linux host. Check privilege, prior writes,
+      exact fault position and cycle charges under both flag settings.
+      The reconstructed source passed the upgrade suite with 542 ordinary
+      tests, 54 linked checks, seven upgrade and pacing checks and 254
+      matching dispatch replays in each of nine configurations.
+- [x] Use Dolphin Web `995402e` to prepare two byte-identical private
+      source drafts. Verify 5,759 checksums, 5,599 original source files
+      against 45 freshly restored Git revisions, 83 notice files and
+      the complete independently linked player. Retain the source draft
+      and its review list outside Git. Check the 48 notice inputs absent
+      from the source subset separately before approving redistribution.
+- [x] On `c9e5ac72a`, check all six titles in both compiler settings,
+      same-tab switching, rollback, 48 slot restores across two images,
+      Rust execution markers, simulated worker failure, both operator
+      controls, WebGL 2 refusal and local diagnostics.
+- [x] Compare `-20` Rust, `-22` Rust and `-22` C++ in both orders on
+      the same slot with calibrated four-core playback. Keep the
+      [audio interruption](../architecture/media-status.md#privileged-register-access-and-private-player-comparison)
+      open despite passing gameplay assertions.
+- [x] Trace the complete fresh-picture hold after the steering change.
+      Confirm the lazy compilation burst with both compilers. Retain
+      the warmup trial as a diagnostic given the early sound losses.
+- [ ] Evaluate delayed warmup on multiple checkpoints and constrained
+      clients. Check early audio from the applied restore separately
+      from later playback. Preserve memory bounds and worker shutdown.
+- [x] With Dolphin harness `0061592`, pass 543 unit tests, the NES
+      control with GameCube on and off and six fresh launches of the
+      affected GameCube title after all builds ended. The one earlier
+      startup failure has no confirmed cause. Keep it in the issue log
+      and use the new failure stages if it recurs on the deployment.
+- [x] Compare both compilers in the two-core 50% simulation. Complete
+      15 minutes of calibrated four-core gameplay on the corrected Rust
+      player and check input, guest speed, sound scheduling and memory.
+- [x] Run a separate continuous hour of corrected Rust gameplay. All
+      120 windows passed. The scheduled audio loss was concentrated in
+      the first 15 minutes. Renderer RSS stayed near 2.2 GiB afterward.
+- [ ] Investigate GPU-process RSS growth from 418 to 747 MiB over the
+      hour. Repeat launches and verify cleanup with the final images.
 - [ ] Review the complete corresponding source, author metadata, notices,
       build instructions and redistribution of all assets and dependencies.
       Include the inline SVGs in the pinned EmulatorJS frontend.
@@ -309,6 +360,9 @@ Recheck affected items when inputs change.
       skipped 31. Podman omitted Docker build context, ingress address
       replacement and tunnel reachability.
       Local policy tests cannot establish final image scan results.
+- [x] On `af3ff22ea`, pass web lint, 2,759 web tests, the production
+      build, agent checks, release and security tooling and the web
+      publication group. Publication checks used the public `-20` pin.
 - [ ] Obtain hosted CI, advisories, release rehearsal, scans, upgrade,
       recovery and downloaded artifact checks for the successor.
       Recheck the hashes for all selected public inputs.
