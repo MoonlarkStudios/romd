@@ -75,6 +75,26 @@ public sealed class ArtworkImageProcessorTests
         }
     }
 
+    [Fact]
+    public async Task ProcessAsync_DetailFinerThanOutputPixel_AveragesInsteadOfSkippingIt()
+    {
+        using var bitmap = new SKBitmap(1200, 1800);
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            canvas.Clear(SKColors.Black);
+            using var white = new SKPaint { Color = SKColors.White };
+            for (var x = 0; x < bitmap.Width; x += 4)
+                canvas.DrawRect(new SKRect(x, 0, x + 1, bitmap.Height), white);
+        }
+        using var image = SKImage.FromBitmap(bitmap);
+        using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
+
+        var result = await new ArtworkImageProcessor().ProcessAsync(encoded.ToArray(), ArtworkRole.Poster);
+
+        using var thumb = SKBitmap.Decode(result.Value.Variants.Single(variant => variant.Name == "thumb").EncodedBytes);
+        ((int)thumb.GetPixel(150, 225).Green).ShouldBeInRange(54, 74);
+    }
+
     [Theory]
     [InlineData(1, 40, 20, true)]
     [InlineData(2, 40, 20, false)]

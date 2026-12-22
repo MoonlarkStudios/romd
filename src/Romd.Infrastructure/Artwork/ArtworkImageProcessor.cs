@@ -105,7 +105,7 @@ public sealed class ArtworkImageProcessor : IArtworkImageProcessor
                 canvas.Scale((float)targetWidth / width, (float)targetHeight / height);
                 var matrix = Orientation(codec.EncodedOrigin, info.Width, info.Height);
                 canvas.Concat(matrix);
-                canvas.DrawImage(image, 0, 0, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
+                canvas.DrawImage(image, 0, 0, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
             }
             output.SetImmutable();
             using var encodedImage = SKImage.FromBitmap(output);
