@@ -13,7 +13,11 @@ public static class RomdJsonCompressionExtensions
         return services.AddResponseCompression(options =>
         {
             options.EnableForHttps = true;
-            options.MimeTypes = ["application/json", "application/problem+json"];
+            options.MimeTypes =
+            [
+                "application/json", "application/problem+json",
+                "text/css", "text/javascript", "image/svg+xml", "application/x-font-ttf"
+            ];
             options.Providers.Add<GzipCompressionProvider>();
         });
     }
@@ -23,6 +27,11 @@ public static class RomdJsonCompressionExtensions
                 (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)) &&
                 context.Request.Path.StartsWithSegments("/api") &&
                 !context.Request.Path.StartsWithSegments("/api/download-tickets"),
+            branch => branch.UseResponseCompression());
+
+    /// <summary>Compresses the SPA's content-hashed build output, which must be served without an ETag.</summary>
+    public static IApplicationBuilder UseRomdAssetCompression(this IApplicationBuilder app) =>
+        app.UseWhen(context => context.Request.Path.StartsWithSegments("/assets"),
             branch => branch.UseResponseCompression());
 
     private sealed class ValidatorPreservingCompressionProvider(IServiceProvider services,
