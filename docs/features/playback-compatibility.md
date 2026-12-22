@@ -67,8 +67,15 @@ times, module counts, Wasm memory size, compiler settings, presentation
 and audio status. The digest identifies the public player assets. Wasm
 memory size includes unused space and excludes browser and GPU overhead.
 Startup times exclude the disc transfer and the wait for a click.
-The report excludes
-account names, game names, disc contents and saves. Nothing is uploaded
+Audio driver counters include submitted, suspended and rejected frames,
+restarts and resets. They cannot measure the duration of sound gaps or
+tell us what you heard.
+Block compiler rejections and table capacity are separate from Rust
+fallback events. Picture counters record occasions when the core held
+the last image to avoid showing an older one. They cannot measure
+display refresh rate or all repeated pictures.
+
+The report excludes account names, game names, disc contents and saves. Nothing is uploaded
 automatically. When reporting problems, describe the action, whether it
 happens after Resume, and what you saw or heard.
 
