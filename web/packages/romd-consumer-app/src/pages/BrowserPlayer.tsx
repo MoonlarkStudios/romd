@@ -97,7 +97,7 @@ import {
   getBrowserPlaybackGameName,
   getBrowserPlaybackPreflight,
   getBrowserPlaybackSupport,
-  hasPlaybackAdapter,
+  getPlaybackGraphicsError,
 } from '../services/browserPlayback';
 import { rememberSave, requestedResume } from '../services/browserResume';
 import { createBrowserSaveId } from '../services/browserSaveIdentity';
@@ -674,13 +674,12 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         }
 
         if (!shipWeb) {
-          const ready = await hasPlaybackAdapter(title.system.key, abortController.signal);
+          const message = await getPlaybackGraphicsError(title.system.key, abortController.signal);
           if (abortController.signal.aborted) return;
-          if (!ready) {
+          if (message) {
             setPlayerStatus({
               status: 'failed',
-              message:
-                'GameCube requires a working WebGPU adapter. Check browser hardware acceleration and try again.',
+              message,
             });
             return;
           }
