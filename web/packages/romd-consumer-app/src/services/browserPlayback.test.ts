@@ -7,11 +7,11 @@ import {
   browserPlaybackPlatforms,
   getBrowserPlaybackPreflight,
   getBrowserPlaybackSupport,
+  getPlaybackGraphicsError,
   hasBrowserPlaybackPlatform,
-  hasPlaybackAdapter,
 } from './browserPlayback';
 
-describe('GameCube adapter readiness', () => {
+describe('GameCube graphics readiness', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
@@ -25,11 +25,29 @@ describe('GameCube adapter readiness', () => {
       },
     });
     const controller = new AbortController();
-    expect(await hasPlaybackAdapter('snes', controller.signal)).toBe(true);
-    expect(await hasPlaybackAdapter('gc', AbortSignal.abort())).toBe(false);
+    expect(await getPlaybackGraphicsError('snes', controller.signal)).toBeUndefined();
+    expect(await getPlaybackGraphicsError('gc', AbortSignal.abort())).toBeUndefined();
     expect(requestAdapter).not.toHaveBeenCalled();
-    expect(await hasPlaybackAdapter('gc', controller.signal)).toBe(false);
+    expect(await getPlaybackGraphicsError('gc', controller.signal)).toMatch(/WebGPU adapter/);
     expect(requestAdapter).toHaveBeenCalledOnce();
+  });
+
+  it('rejects lost and blocked contexts even with a working WebGPU adapter', async () => {
+    vi.stubGlobal('navigator', {
+      gpu: {
+        requestAdapter: async () => ({}),
+      },
+    });
+    const { signal } = new AbortController();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValueOnce({
+        isContextLost: () => true,
+      } as WebGL2RenderingContext)
+      .mockImplementationOnce(() => {
+        throw new DOMException('Blocked');
+      });
+    expect(await getPlaybackGraphicsError('gc', signal)).toMatch(/WebGL 2 context/);
+    expect(await getPlaybackGraphicsError('gc', signal)).toMatch(/WebGL 2 context/);
   });
 
   it('bounds a stalled request and releases the deadline on cancellation', async () => {
@@ -40,13 +58,13 @@ describe('GameCube adapter readiness', () => {
       },
     });
     const controller = new AbortController();
-    const canceled = hasPlaybackAdapter('gc', controller.signal);
+    const canceled = getPlaybackGraphicsError('gc', controller.signal);
     controller.abort();
-    expect(await canceled).toBe(false);
+    expect(await canceled).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
-    const stalled = hasPlaybackAdapter('gc', new AbortController().signal);
+    const stalled = getPlaybackGraphicsError('gc', new AbortController().signal);
     await vi.advanceTimersByTimeAsync(5000);
-    expect(await stalled).toBe(false);
+    expect(await stalled).toMatch(/WebGPU adapter/);
     expect(vi.getTimerCount()).toBe(0);
   });
 });

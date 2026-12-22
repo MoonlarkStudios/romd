@@ -148,11 +148,32 @@ export type BrowserPlaybackSupport =
       reason: string;
     };
 
-// Chromium can expose navigator.gpu while every adapter is unavailable.
-// Probe only on an explicit GameCube launch, before issuing a media grant.
-// The isolated player still obtains and validates its own device.
-export async function hasPlaybackAdapter(system: string, signal: AbortSignal): Promise<boolean> {
-  if (platformForSystem(system)?.core !== DOLPHIN_CORE) return true;
+// API presence doesn't guarantee that the browser will allocate graphics
+// resources. Only probe on launch, before issuing a potentially large disc
+// grant. The isolated player still checks its own context and device.
+export async function getPlaybackGraphicsError(
+  system: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  if (platformForSystem(system)?.core !== DOLPHIN_CORE) return;
+  const available = await canRequestAdapter(signal);
+  if (signal.aborted) return;
+  if (!available) {
+    return 'GameCube requires a working WebGPU adapter. Check browser hardware acceleration and try again.';
+  }
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (gl && !gl.isContextLost()) {
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return;
+    }
+  } catch {
+    // Browser policy can also reject context creation with an exception.
+  }
+  return 'GameCube requires a working WebGL 2 context. Check browser hardware acceleration and try again.';
+}
+
+async function canRequestAdapter(signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return false;
   const gpu = (
     navigator as Navigator & {

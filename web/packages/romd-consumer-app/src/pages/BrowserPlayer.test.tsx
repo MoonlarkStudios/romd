@@ -219,6 +219,7 @@ describe('BrowserPlayer', () => {
   });
 
   function gameCubeBrowser(requestAdapter: () => Promise<unknown>) {
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     vi.stubGlobal('crossOriginIsolated', true);
     vi.stubGlobal('WebGL2RenderingContext', vi.fn());
     vi.stubGlobal('DecompressionStream', vi.fn());
@@ -242,6 +243,7 @@ describe('BrowserPlayer', () => {
         },
       }),
     );
+    return getContext;
   }
 
   it('stops before granting a disc when WebGPU is present without an adapter', async () => {
@@ -257,8 +259,27 @@ describe('BrowserPlayer', () => {
     expect(bridgeHarness.create).not.toHaveBeenCalled();
   });
 
+  it('rejects an advertised but unavailable WebGL 2 context before granting a disc', async () => {
+    const getContext = gameCubeBrowser(async () => ({}));
+    const title = createTitle();
+    title.system.key = 'gc';
+    const issue = preparePlayable(title, createManifest(), 'dolphin');
+    renderPlayer();
+    expect(await screen.findByText(/working WebGL 2 context/)).toBeInTheDocument();
+    expect(getContext).toHaveBeenCalledWith('webgl2');
+    expect(issue).not.toHaveBeenCalled();
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
   it('sends one verified GameCube disc and an account-scoped save to the isolated player without a BIOS', async () => {
-    gameCubeBrowser(async () => ({}));
+    const loseContext = vi.fn();
+    const getExtension = vi.fn().mockReturnValue({
+      loseContext,
+    });
+    gameCubeBrowser(async () => ({})).mockReturnValue({
+      isContextLost: () => false,
+      getExtension,
+    } as WebGL2RenderingContext);
     const title = createTitle();
     title.system.key = 'gc';
     const manifest = createManifest();
@@ -273,6 +294,8 @@ describe('BrowserPlayer', () => {
     renderPlayer();
     await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
     const [frame, , load] = bridgeHarness.create.mock.calls[0];
+    expect(getExtension).toHaveBeenCalledWith('WEBGL_lose_context');
+    expect(loseContext).toHaveBeenCalledOnce();
     expect(frame).toHaveAttribute('allow', expect.stringContaining('cross-origin-isolated'));
     expect(load).toMatchObject({
       core: 'dolphin',
