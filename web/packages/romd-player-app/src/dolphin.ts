@@ -198,6 +198,9 @@ export function configureDolphin(
         if (!closing.signal.aborted)
           fail('GameCube requires a working WebGPU adapter. Close the player and retry.');
       };
+      // Measure just the presenter startup. Loading media and waiting for
+      // the user to start or resume happen outside this interval.
+      const gpuStart = view.performance.now();
       try {
         await assets.startDolphinGPU(runtime, gpuFailed, {
           display: canvas,
@@ -207,7 +210,10 @@ export function configureDolphin(
         gpuFailed();
         throw error;
       }
-      if (!dolphinRuntime.lab) installGameCubeDiagnostics(view, runtime, closing.signal);
+      if (!dolphinRuntime.lab) {
+        const gpuStartupMs = Math.round(view.performance.now() - gpuStart);
+        installGameCubeDiagnostics(view, runtime, closing.signal, gpuStartupMs);
+      }
     },
   };
   const onPageHide = (event: PageTransitionEvent) => {

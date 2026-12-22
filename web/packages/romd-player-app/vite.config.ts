@@ -72,7 +72,14 @@ export default defineConfig(({ mode, command, isPreview }) => {
     );
   }
 
+  // Only a release build can supply a public, full Git object ID.
+  const revision = command === 'build' ? process.env.ROMD_SOURCE_REVISION : undefined;
   return {
+    define: {
+      __ROMD_PLAYER_REVISION__: JSON.stringify(
+        revision && /^[0-9a-f]{40}$/.test(revision) ? revision : null,
+      ),
+    },
     plugins: [
       developmentPlayerConfigPlugin(developmentConfig),
       lab ? dolphinLab(lab, pin) : undefined,

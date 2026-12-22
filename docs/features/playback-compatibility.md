@@ -60,8 +60,14 @@ menu to save and resume. In-game memory cards are unavailable.
 
 For a playback issue, move the pointer over the game and open **Diagnostics**
 in the lower right. Choose **Download diagnostics** to save a local JSON
-report. Review it before sharing. It contains capability flags, the player
-package version and compiler, presentation and audio status. It excludes
+report. Review it before sharing. It contains capability flags, the ROMD
+player revision when available, EmulatorJS and Dolphin versions, the
+package manifest digest, GPU startup and region preparation
+times, module counts, Wasm memory size, compiler settings, presentation
+and audio status. The digest identifies the public player assets. Wasm
+memory size includes unused space and excludes browser and GPU overhead.
+Startup times exclude the disc transfer and the wait for a click.
+The report excludes
 account names, game names, disc contents and saves. Nothing is uploaded
 automatically. When reporting problems, describe the action, whether it
 happens after Resume, and what you saw or heard.

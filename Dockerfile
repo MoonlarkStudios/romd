@@ -159,6 +159,7 @@ RUN pnpm build \
 
 FROM frontend-deps AS player-build
 RUN pnpm dolphin:acquire
+ARG ROMD_SOURCE_REVISION=development
 RUN pnpm --filter @romd/player-protocol build \
     && pnpm --filter romd-player-app build \
     && mkdir -p /out \
