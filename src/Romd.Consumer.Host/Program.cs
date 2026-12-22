@@ -60,6 +60,7 @@ try
     // Unhandled exceptions become sanitized ProblemDetails envelopes (no exception details).
     app.UseRomdExceptionHandling();
     app.UseRomdJsonCompression();
+    app.UseRomdAssetCompression();
 
     app.UseRomdInteractiveAuthenticationForms();
     app.UseCors(RomdCorsPolicyNames.Consumer);
@@ -99,10 +100,21 @@ try
         ContentTypeProvider = staticContentTypes,
         OnPrepareResponse = context =>
         {
+            var headers = context.Context.Response.Headers;
+            if (context.Context.Request.Path.StartsWithSegments("/assets"))
+            {
+                // Vite puts a content hash in every name here, so the URL is the validator. Compression
+                // skips responses with an ETag because the encoded bytes would need a different one.
+                headers.CacheControl = "public, max-age=31536000, immutable";
+                headers.Remove("ETag");
+                return;
+            }
+
+            headers.CacheControl = "no-cache";
             if (!string.Equals(context.File.Name, "index.html", StringComparison.OrdinalIgnoreCase))
                 return;
-            context.Context.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
-            context.Context.Response.Headers["Cross-Origin-Embedder-Policy"] = "credentialless";
+            headers["Cross-Origin-Opener-Policy"] = "same-origin";
+            headers["Cross-Origin-Embedder-Policy"] = "credentialless";
         }
     };
     app.UseStaticFiles(consumerFiles);
