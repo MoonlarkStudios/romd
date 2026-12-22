@@ -20,7 +20,6 @@ import {
 import { useReducedMotion } from '@mantine/hooks';
 import type {
   ConsumerRelease,
-  ConsumerReleaseManifest,
   ConsumerTitleCard,
   ConsumerTitleDetail,
 } from '@romd/consumer-api-client';
@@ -60,7 +59,8 @@ import { TitleLink } from '../components/navigation/TitleLink';
 import { type ReturnContext, readReturnContext } from '../components/navigation/titleNavigation';
 import { StatusState } from '../components/status/StatusState';
 import { useBrowserPlaybackCapability } from '../hooks/useBrowserPlaybackCapability';
-import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
+import { useTitleDetail } from '../hooks/useConsumerLibrary';
+import { useDiscPlayability } from '../hooks/useDiscPlayability';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { usePlayLaterMembership } from '../hooks/usePlayLater';
 import { useTitleResume } from '../hooks/useTitleResume';
@@ -90,7 +90,8 @@ export function TitleDetail() {
   const { titleId } = useParams();
   const titleQuery = useTitleDetail(titleId);
   const capability = useBrowserPlaybackCapability();
-  const discCheck = useIssueReleaseManifest();
+  const player = capability.isError ? undefined : capability.data;
+  const discovering = capability.isLoading || (capability.isError && capability.isFetching);
   const location = useLocation();
   const returnTo = readReturnContext(location.state);
   const openedCard = useContext(TitlePreviewContext)?.title;
@@ -118,7 +119,14 @@ export function TitleDetail() {
     checking: checkingSave,
     failedReleaseId,
     retry,
-  } = useTitleResume(title, requestedRelease?.id ?? null, capability.data);
+  } = useTitleResume(title, requestedRelease?.id ?? null, player);
+  const selectedRelease =
+    requestedRelease ??
+    title?.releases.find((release) => release.id === (resume?.releaseId ?? failedReleaseId)) ??
+    title?.releases.find((release) => release.id === title.defaultReleaseId) ??
+    title?.releases[0] ??
+    null;
+  const discCheck = useDiscPlayability(title, selectedRelease, player);
   const playLater = usePlayLaterMembership(
     title
       ? [
@@ -204,30 +212,17 @@ export function TitleDetail() {
         state: location.state,
       },
     );
-  const selectedRelease =
-    requestedRelease ??
-    title.releases.find((release) => release.id === (resume?.releaseId ?? failedReleaseId)) ??
-    title.releases.find((release) => release.id === title.defaultReleaseId) ??
-    title.releases[0] ??
-    null;
-  // Only request a manifest for uncertain disc layouts on demand. Results
-  // apply to the release that was checked, even after switching versions.
-  const checkedRelease = selectedRelease && discCheck.variables === selectedRelease.id;
-  const playback = selectedRelease
-    ? getCapabilityGatedPreflight(
-        title,
-        selectedRelease,
-        capability.data,
-        capability.isLoading,
-        checkedRelease ? discCheck.data : undefined,
-      )
+  const preflight = selectedRelease
+    ? getCapabilityGatedPreflight(title, selectedRelease, player, discovering)
     : null;
-  const checkingDisc = playback?.status === 'needs-manifest' && !!checkedRelease;
+  const playback =
+    preflight?.status === 'needs-manifest' ? (discCheck.data ?? preflight) : preflight;
+  const checkingDisc = playback?.status === 'needs-manifest';
   const canPlayShipWeb =
     tab === 'releases' &&
     selectedRelease &&
-    capability.data?.status === 'available' &&
-    capability.data.capability.shipWeb &&
+    player?.status === 'available' &&
+    player.capability.shipWeb &&
     !getDownloadVerificationUnavailableReason() &&
     canPlayWithShipWeb(title, selectedRelease);
   return (
@@ -260,13 +255,14 @@ export function TitleDetail() {
             checking={
               checkingSave
                 ? 'save'
-                : capability.isLoading || (checkingDisc && discCheck.isPending)
+                : discovering || (checkingDisc && discCheck.isFetching)
                   ? 'player'
                   : undefined
             }
             checkFailed={checkingDisc && discCheck.isError}
             onCheck={() => {
-              if (selectedRelease) discCheck.mutate(selectedRelease.id);
+              if (playback?.status === 'needs-player') void capability.refetch();
+              else if (checkingDisc) void discCheck.refetch();
             }}
             playLaterAction={
               <PlayLaterButton
@@ -658,7 +654,6 @@ function getCapabilityGatedPreflight(
   release: ConsumerRelease,
   capabilityResult: PlayerCapabilityResult | undefined,
   isLoading: boolean,
-  manifest?: ConsumerReleaseManifest,
 ): BrowserPlaybackPreflight {
   const verificationUnavailableReason = getDownloadVerificationUnavailableReason();
   if (verificationUnavailableReason) {
@@ -667,10 +662,17 @@ function getCapabilityGatedPreflight(
       reason: verificationUnavailableReason,
     };
   }
-  if (isLoading || !capabilityResult) {
+  if (isLoading) {
     return {
       status: 'download-only',
       reason: 'Checking browser player availability.',
+    };
+  }
+  if (!capabilityResult) {
+    const initial = getBrowserPlaybackPreflight(title, release);
+    if (initial.status === 'download-only') return initial;
+    return {
+      status: 'needs-player',
     };
   }
   if (capabilityResult.status === 'unavailable') {
@@ -679,7 +681,7 @@ function getCapabilityGatedPreflight(
       reason: capabilityResult.reason,
     };
   }
-  return getBrowserPlaybackPreflight(title, release, capabilityResult.capability, manifest);
+  return getBrowserPlaybackPreflight(title, release, capabilityResult.capability);
 }
 
 function SavedFrame({ image }: { image: Blob }) {
@@ -798,7 +800,7 @@ function HeroActions({
 
   const playable = playback?.status === 'playable';
   const preview = playable && title.system.key === systemKeys.GameCube;
-  const needsCheck = playback?.status === 'needs-manifest';
+  const needsCheck = playback?.status === 'needs-manifest' || playback?.status === 'needs-player';
   const hasVersions = releases.length > 1;
   const launchLabel = retry
     ? 'Check again'
@@ -986,9 +988,11 @@ function HeroActions({
           size="xs"
           c="dimmed"
         >
-          {checkFailed
-            ? 'Could not check this release. Try again.'
-            : 'Check whether ROMD can supply the missing disc files.'}
+          {playback?.status === 'needs-player'
+            ? 'Could not check browser play availability. Try again.'
+            : checkFailed
+              ? 'Could not check this release. Try again.'
+              : 'Check whether ROMD can supply the missing disc files.'}
         </Text>
       )}
       {!checking && !playable && playback?.status === 'download-only' && (
