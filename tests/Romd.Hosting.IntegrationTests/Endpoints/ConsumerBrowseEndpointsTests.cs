@@ -428,7 +428,7 @@ public sealed class ConsumerBrowseEndpointsTests
     }
 
     [Fact]
-    public async Task Artwork_ProviderVariantRevalidatesAndStopsServingAfterWithdrawal()
+    public async Task Artwork_ProviderVariant_IsImmutableAndStopsServingAfterWithdrawal()
     {
         await using var fixture = await ConsumerHostFixture.CreateAsync();
         var seed = await fixture.SeedBrowseDataAsync();
@@ -438,8 +438,9 @@ public sealed class ConsumerBrowseEndpointsTests
 
         using var current = await anonymous.GetAsync(url);
         current.StatusCode.ShouldBe(HttpStatusCode.OK);
-        current.Headers.CacheControl.ShouldNotBeNull().NoCache.ShouldBeTrue();
-        current.Headers.CacheControl.Extensions.ShouldNotContain(value => value.Name == "immutable");
+        current.Headers.CacheControl.ShouldNotBeNull().MaxAge.ShouldBe(TimeSpan.FromDays(365));
+        current.Headers.CacheControl.NoCache.ShouldBeFalse();
+        current.Headers.CacheControl.Extensions.ShouldContain(value => value.Name == "immutable");
         var tag = current.Headers.ETag.ShouldNotBeNull();
 
         using var revalidate = new HttpRequestMessage(HttpMethod.Get, url);

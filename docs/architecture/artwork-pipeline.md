@@ -390,8 +390,10 @@ a trusted IGDB release on the local system. The IGDB policy requires the
 candidate itself to supply release evidence for that system. The artwork worker
 checks the current provider game and decision revision before publishing
 variants for a role. Role settings govern acquisition. Presentation and file
-delivery recheck the evidence and serve provisional variants with
-`Cache-Control: no-store`. Confirmation promotes retained artwork for the selected
+delivery recheck the evidence, so withdrawn artwork leaves title data and its URL
+stops being served. Every variant URL contains its content hash and is served as
+immutable, so a client that already stored a withdrawn image can keep that copy.
+Confirmation promotes retained artwork for the selected
 game in the same transaction as the provider link.
 
 Overlapping compatible completion requests share active title work through the

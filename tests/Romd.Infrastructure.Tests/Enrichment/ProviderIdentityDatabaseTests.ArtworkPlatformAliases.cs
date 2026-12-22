@@ -67,7 +67,7 @@ public sealed partial class ProviderIdentityDatabaseTests
         await db.SaveChangesAsync();
         var artwork = new ArtworkReader(db);
         var gallery = new ArtworkCurationRepository(db, TimeProvider.System);
-        (await artwork.FindVariantAsync(1, "large", "v1")).ShouldNotBeNull().IsProvisional.ShouldBe(isProvisional);
+        (await artwork.FindVariantAsync(1, "large", "v1")).ShouldNotBeNull();
         (await artwork.ResolveAsync([1]))[1].Single(value => value.Role == ArtworkRole.Poster).Asset.ShouldNotBeNull().Id.ShouldBe(1);
         (await gallery.GetGalleryAsync(1, default)).Value.Count.ShouldBe(isProvisional ? 0 : 1);
 

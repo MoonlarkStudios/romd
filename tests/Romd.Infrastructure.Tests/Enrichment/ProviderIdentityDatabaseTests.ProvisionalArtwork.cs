@@ -78,7 +78,7 @@ public sealed partial class ProviderIdentityDatabaseTests
             .Decision.ShouldNotBeNull().ProvisionalGameId.ShouldBe(game.Id);
         (await reader.ResolveAsync([1]))[1].ShouldAllBe(x => x.Asset != null);
         for (int id = 1; id <= roles.Length; id++)
-            (await reader.FindVariantAsync(id, "large", "v1")).ShouldNotBeNull().IsProvisional.ShouldBeTrue();
+            (await reader.FindVariantAsync(id, "large", "v1")).ShouldNotBeNull();
 
         var initialRevision = await store.ReadRevisionAsync(1, "steamgriddb", default);
         if (scenario == "DAT deactivation")
@@ -125,7 +125,7 @@ public sealed partial class ProviderIdentityDatabaseTests
             assets.ShouldAllBe(asset => asset.IsEligible && !asset.IsProvisional);
             artwork.Select(value => value.Asset.ShouldNotBeNull().Id).ShouldBe(assets.Select(asset => asset.Id));
             foreach (var asset in assets)
-                (await reader.FindVariantAsync(asset.Id, "large", "v1")).ShouldNotBeNull().IsProvisional.ShouldBeFalse();
+                (await reader.FindVariantAsync(asset.Id, "large", "v1")).ShouldNotBeNull();
         }
         else
         {
@@ -178,7 +178,7 @@ public sealed partial class ProviderIdentityDatabaseTests
         await using var observer = database.CreateContext();
         var reader = new ArtworkReader(observer);
         (await reader.ResolveAsync([1]))[1].Single(x => x.Role == ArtworkRole.Poster).Asset.ShouldNotBeNull();
-        (await reader.FindVariantAsync(1, "large", "v1")).ShouldNotBeNull().IsProvisional.ShouldBeTrue();
+        (await reader.FindVariantAsync(1, "large", "v1")).ShouldNotBeNull();
     }
 
     private static async Task<ProviderGame> SeedProvisionalMatchAsync(RomdDbContext db)
