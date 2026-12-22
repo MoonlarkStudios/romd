@@ -264,6 +264,11 @@ Recheck affected items when inputs change.
       both settings. Check the diagnostic download and detachment for
       each GameCube launch. Require the supported upgrade procedure
       when the rebuilt decoder cannot serve retained RVZ media.
+- [x] Compare [worker placement](../architecture/media-status.md#rewriting-in-the-assembly-worker)
+      in both orders on each calibrated profile. Verify every moved
+      group's output against the page compiler in a separate visit.
+      Keep the change experimental. The second stress pair had longer
+      picture and audio interruptions despite faster preparation.
 - [ ] Requalify the selected package on independent titles and clients.
       The [preparation comparison](../architecture/media-status.md#private-preparation-comparison)
       improved both orders, but still left over nine seconds of
@@ -441,8 +446,11 @@ Recheck affected items when inputs change.
       2,793 web tests, the production web build, release and security
       tooling. The 15,686 deterministic backend tests passed. The
       runner observed web and documentation changes during that run.
-      The backend files matched `58c39579e` throughout. Repeat the
-      release gates against the final committed candidate.
+      The backend files matched `58c39579e` throughout. On clean
+      `02e8744b2`, host integration passed 2,461 tests and skipped
+      31. Contract checks passed with Podman omitting Docker context
+      export, ingress address replacement and tunnel reachability.
+      Repeat the release gates against the final committed candidate.
 - [ ] Obtain hosted CI, advisories, release rehearsal, scans, upgrade,
       recovery and downloaded artifact checks for the successor.
       Recheck the hashes for all selected public inputs.

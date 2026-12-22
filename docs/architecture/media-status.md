@@ -56,6 +56,61 @@ gate; an encoding recipe change is a different concern. Follow
 
 ### GameCube browser Preview
 
+#### Rewriting in the assembly worker
+
+**Diagnostic only.** Use Dolphin harness `ff9211a` with the
+[merged private player](#merged-portal-and-private-player) at
+`27f7bdb46`. The harness modifies three verified scripts at launch.
+It moves Rust batch rewriting to the existing assembly worker for
+groups without a direct compilation candidate. The group containing
+the direct candidate stays on the page with its ownership checks.
+In a separate `default resume-worker-check` visit, repeat the moved
+work on the page. All 142 moved groups matched in rewrite count
+and output bytes (15,844 rewrites and 134,405,683 bytes).
+
+Run `default resume-page` and `default resume-worker` with the same
+instrumentation, checkpoint and warm profile in fresh browsers.
+Each visit obtained one new manifest and reused the cached disc.
+All eight visits installed 143 modules with six deferrals, 16,125
+rewrites, one direct replacement, active chains and no rejection
+or fallback. All passed affinity and calibration checks. Measured
+worker throughput was 99.92–100.05% on four cores and 49.60–50.00%
+on two cores with contention. These are simulated profiles.
+
+Read adjacent rows as pairs in launch order. Measure 45 seconds
+from the applied restore. Speed measures guest progress. Picture
+gaps measure intervals without fresh guest pictures. Audio gaps
+measure uncovered scheduled Web Audio. Physical output is unmeasured.
+
+| Profile | Rewriting | Preparation s | Speed 0–5 s | Fresh 0–5 s | Speed 5–15 s | Speed 0–45 s | Fresh 0–45 s | Longest picture gap ms | Uncovered audio s | Worst audio gap ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reference | Page | 4.95 | 63.15% | 163 | 100.38% | 95.63% | 2,501 | 201 | 0.85 | 174 |
+| Reference | Worker | 4.54 | 74.85% | 194 | 100.06% | 97.26% | 2,533 | 183 | 0.43 | 147 |
+| Reference | Worker | 4.61 | 74.76% | 191 | 100.26% | 97.26% | 2,532 | 183 | 0.41 | 163 |
+| Reference | Page | 4.93 | 64.45% | 164 | 99.84% | 95.72% | 2,483 | 216 | 0.85 | 189 |
+| Stress | Worker | 12.80 | 58.78% | 80 | 39.47% | 81.58% | 1,292 | 433 | 5.79 | 337 |
+| Stress | Page | 13.21 | 54.40% | 75 | 29.58% | 78.83% | 1,223 | 582 | 7.07 | 568 |
+| Stress | Page | 13.28 | 56.16% | 55 | 31.77% | 79.53% | 1,232 | 550 | 6.74 | 541 |
+| Stress | Worker | 12.59 | 56.50% | 78 | 36.50% | 80.62% | 1,338 | 600 | 6.16 | 659 |
+
+**Decision.** Keep worker placement for further testing. In every
+pair it reduced preparation and uncovered audio and delivered more
+fresh pictures. Four-core mean preparation fell from 4.94 to 4.57
+seconds and mean uncovered audio from 851 to 420 ms. Under contention
+the same measures fell from 13.24 to 12.69 seconds and from 6.91 to
+5.98 seconds. Both stress launches took longer with worker rewriting
+(mean 12.22 to 12.44 seconds including sign-in and title selection).
+In the second pair the longest picture gap
+grew from 550 to 600 ms and the worst audio gap from 541 to 659 ms.
+Mean stress speed recovered to over 99% in both arms from 15 to
+45 seconds. Earlier interruptions still rule out this client profile.
+
+One checkpoint and two pairs per profile cannot establish sustained
+CPU savings or release readiness. Before promotion, test an unmodified
+package on more checkpoints. Verify cancellation, loss of the worker,
+fallback and direct ownership at the new boundary. Compare first
+launch and recovery separately from warm Resume.
+
 #### Merged portal and private player
 
 The release branch through `02e8744b2` integrates main `fc7c5ab33`.
