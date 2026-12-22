@@ -649,6 +649,8 @@ public static class DependencyInjection
         services.AddScoped<GalleryArtworkService>();
         services.AddScoped<ArtworkCurationService>();
         services.AddScoped<IArtworkAcquisitionStore, ArtworkAcquisitionStore>();
+        services.AddScoped<IArtworkConversionStore, ArtworkConversionStore>();
+        services.AddScoped<ArtworkConversionService>();
         services.AddScoped<Romd.Admin.Application.Enrichment.IEnrichmentWorkbench, Romd.Persistence.Enrichment.EnrichmentWorkbench>();
         services.AddScoped<Romd.Persistence.Artwork.ArtworkCompletionStore>();
         services.AddScoped<IArtworkCompletionStore>(sp => sp.GetRequiredService<Romd.Persistence.Artwork.ArtworkCompletionStore>());
@@ -904,6 +906,7 @@ public static class DependencyInjection
         services.AddScoped<RomdOpenIddictPruneJob>();
         services.AddScoped<DatReplacementConvergenceSweepJob>();
         services.AddScoped<TitlePayloadAvailabilitySweepJob>();
+        services.AddScoped<ArtworkConversionSweepJob>();
         services.AddScoped<ProviderIdentityFingerprintRefreshSchedule>();
         services.AddScoped<IDatVersionRetentionCoordinator, DatVersionRetentionCoordinator>();
         services.AddHostedService<RecurringJobRegistrar>();

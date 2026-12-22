@@ -52,6 +52,11 @@ public sealed class RecurringJobRegistrar : IHostedService
             job => job.ExecuteAsync(CancellationToken.None),
             "*/30 * * * *");
 
+        _recurringJobs.AddOrUpdate<ArtworkConversionSweepJob>(
+            "artwork-conversion-sweep",
+            job => job.ExecuteAsync(CancellationToken.None),
+            Cron.Hourly);
+
         _recurringJobs.AddOrUpdate<ProviderIdentityFingerprintRefreshSchedule>(
             "provider-identity-fingerprint-refresh",
             job => job.ExecuteAsync(CancellationToken.None),

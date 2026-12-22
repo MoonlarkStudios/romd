@@ -481,6 +481,12 @@ variants are WebP at quality 85; logo variants are lossless PNG to keep hard edg
 and transparency. Downscaling averages source pixels through mipmaps, so fine detail does
 not alias in small variants.
 
+An hourly worker sweep (`ArtworkConversionSweepJob`) rebuilds posters and heroes that
+still have PNG variants from their retained originals. Each image commits alone under
+its title lock and keeps its asset, original and selection; the new file hash gives it
+a new delivery URL and the previous URL stops serving. Once no PNG variants remain, a
+sweep is one query. The daily orphaned-file cleanup reclaims the replaced files.
+
 Every file writer, artwork included, uses one path: the file ledger
 (`IFileStorageService`). Ordinary request and worker paths stage and compress
 content before taking database locks or opening the publication transaction.
