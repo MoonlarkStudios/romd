@@ -76,6 +76,54 @@ describe('verifyManifestItemDownload', () => {
     expect(fullImage).not.toHaveBeenCalled();
   });
 
+  it('rechecks a large cached image in chunks without downloading or rewriting it', async () => {
+    const block = new NativeBlob([
+      new Uint8Array(1024 * 1024),
+    ]);
+    const image = new NativeBlob([
+      ...Array(64).fill(block),
+      new Uint8Array(1),
+    ]);
+    const fullImage = vi.spyOn(image, 'arrayBuffer');
+    const cache = {
+      read: vi.fn().mockResolvedValue(image),
+      write: vi.fn(),
+    };
+    const result = await verifyManifestItemDownload(
+      {
+        ...createItem(),
+        sizeBytes: String(image.size),
+        sha256: '91990977345985aaf03af1358f4f989d7eaf985b58529efb72f613c588f6599a',
+      },
+      undefined,
+      cache,
+    );
+    expect(result.status).toBe('verified');
+    expect(fullImage).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(cache.write).not.toHaveBeenCalled();
+  });
+
+  it('does not fall back to downloading when a cache read is cancelled', async () => {
+    const cancel = new AbortController();
+    const cache = {
+      read: async () => {
+        cancel.abort();
+        return undefined;
+      },
+      write: vi.fn(),
+    };
+    const result = await verifyManifestItemDownload(createItem(), cancel.signal, cache);
+    expect(result).toMatchObject({
+      status: 'failed',
+      failure: {
+        message: 'Download was cancelled.',
+      },
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
   it('cancels large-file verification between chunks without exposing a URL', async () => {
     const cancel = new AbortController();
     const block = new NativeBlob([

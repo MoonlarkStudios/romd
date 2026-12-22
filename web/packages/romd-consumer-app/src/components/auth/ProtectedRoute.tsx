@@ -1,6 +1,7 @@
 import { Alert, Button, Center, Loader } from '@mantine/core';
 import { Fragment, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router';
+import { returnPath } from '../../auth/returnPath';
 import { useAuth } from '../../contexts/AuthContext';
 import { StatusState } from '../status/StatusState';
 
@@ -43,7 +44,7 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
       <Navigate
         to="/login"
         state={{
-          from: location.pathname,
+          from: returnPath(location),
         }}
         replace
       />

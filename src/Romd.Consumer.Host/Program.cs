@@ -60,6 +60,7 @@ try
     // Unhandled exceptions become sanitized ProblemDetails envelopes (no exception details).
     app.UseRomdExceptionHandling();
     app.UseRomdJsonCompression();
+    app.UseRomdAssetCompression();
 
     app.UseRomdInteractiveAuthenticationForms();
     app.UseCors(RomdCorsPolicyNames.Consumer);
@@ -99,13 +100,27 @@ try
         ContentTypeProvider = staticContentTypes,
         OnPrepareResponse = context =>
         {
-            if (!string.Equals(context.File.Name, "index.html", StringComparison.OrdinalIgnoreCase))
+            var headers = context.Context.Response.Headers;
+            if (context.Context.Request.Path.StartsWithSegments("/assets"))
+            {
+                // Vite puts a content hash in every name here, so the URL is the validator. Compression
+                // skips responses with an ETag because the encoded bytes would need a different one.
+                headers.CacheControl = "public, max-age=31536000, immutable";
+                headers.Remove("ETag");
                 return;
+            }
+
+            if (!string.Equals(context.File.Name, "index.html", StringComparison.OrdinalIgnoreCase))
+            {
+                headers.CacheControl = "no-cache";
+                return;
+            }
+
             // The portal chooses the player entry URL. Retaining an old document
             // can send a returning browser to a bundle retired during an upgrade.
-            context.Context.Response.Headers.CacheControl = "no-store";
-            context.Context.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
-            context.Context.Response.Headers["Cross-Origin-Embedder-Policy"] = "credentialless";
+            headers.CacheControl = "no-store";
+            headers["Cross-Origin-Opener-Policy"] = "same-origin";
+            headers["Cross-Origin-Embedder-Policy"] = "credentialless";
         }
     };
     app.UseStaticFiles(consumerFiles);

@@ -735,7 +735,10 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           candidate: support.candidate,
         });
 
+        const account = await controlAccount(manifest.serverInstanceId, userId);
+        if (abortController.signal.aborted) return;
         const verification = await verifyBrowserMedia(support.candidate, abortController.signal, {
+          account,
           renewal: {
             manifest,
             issue,
@@ -764,11 +767,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
 
         let resume: ResumePoint | undefined;
         let saveId: string;
-        let account: string;
         let previousSaveId: string | undefined;
         let request: FirmwareRequest | undefined;
         try {
-          account = await controlAccount(manifest.serverInstanceId, userId);
           saveId = await createBrowserSaveId(
             manifest.serverInstanceId,
             userId,
@@ -2005,7 +2006,7 @@ function statusText(status: PlayerStatus): string {
       const progress = disc.tracks.length
         ? ` · file ${status.fileNumber ?? 1} of ${disc.tracks.length + 1}`
         : '';
-      return `Downloading and checking disc (${formatBytes(sizeBytes)})${progress}…`;
+      return `Checking disc (${formatBytes(sizeBytes)})${progress}…`;
     }
     case 'loading-emulator':
       return 'Loading your player…';

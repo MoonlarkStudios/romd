@@ -1,5 +1,5 @@
 import { getConsumerLibraryPublication } from '@romd/consumer-api-client';
-import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { fetchPlayerCapability } from '../services/playerBridge';
@@ -161,7 +161,7 @@ it('discards warmed library pages when the same account receives a new publicati
   });
 });
 
-it('reconciles Browse on the first observation while preserving a mounted player', async () => {
+it('discards pages settled before the first observation while preserving a mounted player', async () => {
   let finishObservation: (() => void) | undefined;
   vi.mocked(getConsumerLibraryPublication).mockImplementationOnce(async () => {
     await new Promise<void>((resolve) => {
@@ -194,9 +194,15 @@ it('reconciles Browse on the first observation while preserving a mounted player
     </QueryClientProvider>,
   );
   await waitFor(() => expect(finishObservation).toBeDefined());
-  client.setQueryData(titleKey, {
-    id: 'game',
-  });
+  client.setQueryData(
+    titleKey,
+    {
+      id: 'game',
+    },
+    {
+      updatedAt: Date.now() - 1000,
+    },
+  );
   client.setQueryData(playerKey, playing);
 
   await act(async () => finishObservation?.());
@@ -236,13 +242,120 @@ it('keeps a pending playback discovery when the first observation resets Browse'
   await waitFor(() => expect(fetchPlayerCapability).toHaveBeenCalledTimes(1));
   const signal = vi.mocked(fetchPlayerCapability).mock.calls[0]?.[0];
   if (!signal) throw new Error('Discovery must consume its cancellation signal');
-  client.setQueryData(titleKey, {
-    id: 'game',
-  });
+  client.setQueryData(
+    titleKey,
+    {
+      id: 'game',
+    },
+    {
+      updatedAt: Date.now() - 1000,
+    },
+  );
 
   await act(async () => finishObservation?.());
 
   await waitFor(() => expect(client.getQueryData(titleKey)).toBeUndefined());
   expect(signal.aborted).toBe(false);
   expect(fetchPlayerCapability).toHaveBeenCalledTimes(1);
+});
+
+function CatalogPage({ load }: { load: () => Promise<string> }) {
+  const { data } = useQuery({
+    queryKey: [
+      'consumer',
+      'catalog',
+      {},
+    ],
+    queryFn: load,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+  return <output>{data ?? 'loading'}</output>;
+}
+
+it.each([
+  'page',
+  'observation',
+])('fetches a page once on first load when the %s responds first', async (first) => {
+  let finishObservation = () => {};
+  let finishPage = () => {};
+  vi.mocked(getConsumerLibraryPublication).mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      finishObservation = resolve;
+    });
+    return {
+      data: {
+        version: 'current',
+      },
+    } as never;
+  });
+  const load = vi.fn(async () => {
+    await new Promise<void>((resolve) => {
+      finishPage = resolve;
+    });
+    return 'games';
+  });
+  const client = new QueryClient();
+  const { getByRole } = render(
+    <QueryClientProvider client={client}>
+      <LibraryPublicationObserver />
+      <CatalogPage load={load} />
+    </QueryClientProvider>,
+  );
+  const [respondFirst, respondSecond] =
+    first === 'page'
+      ? [
+          finishPage,
+          finishObservation,
+        ]
+      : [
+          finishObservation,
+          finishPage,
+        ];
+
+  await act(async () => respondFirst());
+  await act(async () => respondSecond());
+
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(getByRole('status')).toHaveTextContent('games');
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+it('refetches a page loaded while the library version was unavailable', async () => {
+  vi.mocked(getConsumerLibraryPublication)
+    .mockResolvedValueOnce({
+      error: {},
+    } as never)
+    .mockResolvedValueOnce({
+      data: {
+        version: 'current',
+      },
+    } as never);
+  const load = vi.fn().mockResolvedValueOnce('older games').mockResolvedValueOnce('games');
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+      },
+    },
+  });
+  const { getByRole } = render(
+    <QueryClientProvider client={client}>
+      <LibraryPublicationObserver />
+      <CatalogPage load={load} />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(getByRole('status')).toHaveTextContent('older games'));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+
+  await act(async () => {
+    await client.refetchQueries({
+      queryKey: [
+        'library-publication',
+      ],
+    });
+  });
+
+  await waitFor(() => expect(getByRole('status')).toHaveTextContent(/^games$/));
+  expect(load).toHaveBeenCalledTimes(2);
 });
