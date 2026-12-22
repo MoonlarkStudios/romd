@@ -56,11 +56,12 @@ export const consumerQueryKeys = {
       'platform',
       systemKey,
     ] as const,
-  catalog: (params: ConsumerCatalogSearchParams) =>
+  catalog: (params: ConsumerCatalogSearchParams, limit: number) =>
     [
       'consumer',
       'catalog',
       params,
+      limit,
     ] as const,
   title: (titleId: string) =>
     [
@@ -193,14 +194,15 @@ export function useCatalogSearch(
   const { enabled = true, limit = 24, keepPreviousResults = false } = options ?? {};
 
   return useInfiniteQuery({
-    queryKey: consumerQueryKeys.catalog(params),
-    queryFn: async ({ pageParam }) => {
+    queryKey: consumerQueryKeys.catalog(params, limit),
+    queryFn: async ({ pageParam, signal }) => {
       const response = await listConsumerCatalog({
         query: {
           ...params,
           cursor: pageParam,
           limit,
         },
+        signal,
       });
 
       if (response.error || !response.data) {
