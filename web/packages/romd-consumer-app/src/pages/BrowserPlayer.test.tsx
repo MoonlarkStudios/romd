@@ -11,6 +11,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import { IDBFactory } from 'fake-indexeddb';
 import { User } from 'oidc-client-ts';
 import {
   createMemoryRouter,
@@ -458,6 +459,45 @@ describe('BrowserPlayer', () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:verified');
     expect(fetch).toHaveBeenCalledTimes(4);
     expect(bridgeHarness.create).not.toHaveBeenCalled();
+  });
+
+  it('authorizes each launch, skips repeat downloads and isolates server and account changes', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.stubGlobal('Blob', NativeBlob);
+    async function play(expectedRequests: number, server = 'server-a') {
+      vi.mocked(fetch).mockReset();
+      bridgeHarness.create.mockClear();
+      const manifest = createManifest();
+      manifest.serverInstanceId = server;
+      const issue = preparePlayable(createTitle(), manifest);
+      const view = renderPlayer();
+      await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+      expect(issue).toHaveBeenCalledExactlyOnceWith({
+        accountId: authHarness.userId,
+        releaseId: manifest.releaseId,
+        signal: expect.any(AbortSignal),
+      });
+      // Always request both player configurations, even when the ROM is local.
+      expect(fetch).toHaveBeenCalledTimes(expectedRequests);
+      view.unmount();
+    }
+    await play(3);
+    await play(2);
+    vi.mocked(fetch).mockReset();
+    bridgeHarness.create.mockClear();
+    const issue = preparePlayable();
+    issue.mockRejectedValueOnce(new Error('Release access revoked'));
+    const view = renderPlayer();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/could not prepare your game/i);
+    expect(alert).not.toHaveTextContent('Release access revoked');
+    expect(issue).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+    view.unmount();
+    authHarness.userId = 'person-b';
+    await play(3);
+    await play(3, 'server-b');
   });
 
   it('stops before issuing a manifest when an older player only advertises the shared Genesis core', async () => {

@@ -1,12 +1,15 @@
+import { Blob as NativeBlob } from 'node:buffer';
 import type {
   ConsumerReleaseManifest,
   ConsumerReleaseManifestItem,
 } from '@romd/consumer-api-client';
 import { parseDiscCue } from '@romd/player-protocol';
+import { IDBFactory, IDBOpenDBRequest } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { verifyBrowserMedia } from './browserMedia';
 import type { BrowserPlaybackCandidate } from './browserPlayback';
 import { discContentIdentity } from './browserSaveIdentity';
+import { gameCacheForPlayback, gameCacheUsage } from './gameCache';
 
 // jsdom does not implement Blob.text().
 Blob.prototype.text ??= function text(this: Blob) {
@@ -114,8 +117,127 @@ describe('disc downloads', () => {
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
   });
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('reuses a verified sheet and tracks with new grants and fetches only changed bytes', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.stubGlobal('Blob', NativeBlob);
+    const game = await candidate();
+    const options = {
+      account: 'player',
+    };
+    fetchMock.mockResolvedValueOnce(response('data')).mockResolvedValueOnce(response('music'));
+    const cold = await verifyBrowserMedia(game, controller.signal, options);
+    if (cold.status !== 'verified' || !game.disc) throw new Error('Expected disc');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const { next } = grants(game);
+    const refreshed = {
+      ...game,
+      item: next.items[2],
+      disc: {
+        ...game.disc,
+        tracks: next.items.slice(0, 2),
+      },
+    };
+    const warm = await verifyBrowserMedia(refreshed, controller.signal, options);
+    expect(warm).toMatchObject({
+      status: 'verified',
+      file: {
+        contentSha256: cold.file.contentSha256,
+      },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    game.disc.tracks[0] = await entry('two.bin', 'remix');
+    fetchMock.mockResolvedValueOnce(response('remix'));
+    const changed = await verifyBrowserMedia(game, controller.signal, options);
+    if (changed.status !== 'verified') throw new Error('Expected replacement');
+    expect(changed.file.contentSha256).not.toBe(cold.file.contentSha256);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock.mock.calls[3][0]).toContain('two.bin');
+  });
+
+  it('repairs bad cached bytes and never uses a cache hit without a grant', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.stubGlobal('Blob', NativeBlob);
+    const game = await candidate();
+    const cache = await gameCacheForPlayback('player', game.sizeBytes);
+    if (!cache || !game.item.sha256) throw new Error('Expected cache');
+    const options = {
+      account: 'player',
+    };
+    await cache.write(
+      game.item.sha256,
+      new Blob([
+        'x'.repeat(sheet.length),
+      ]),
+    );
+    fetchMock.mockResolvedValueOnce(response('data')).mockResolvedValueOnce(response('music'));
+    expect((await verifyBrowserMedia(game, controller.signal, options)).status).toBe('verified');
+    expect(await (await cache.read(game.item.sha256))?.text()).toBe(sheet);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    game.item.contentGrant = null;
+    expect((await verifyBrowserMedia(game, controller.signal, options)).status).toBe('unavailable');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not cache a failed download', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.stubGlobal('Blob', NativeBlob);
+    fetchMock.mockReset().mockResolvedValueOnce(response('x'.repeat(sheet.length)));
+    const result = await verifyBrowserMedia(await candidate(), controller.signal, {
+      account: 'player',
+    });
+    expect(result.status).toBe('failed');
+    expect((await gameCacheUsage()).usedBytes).toBe(0);
+  });
+
+  it('downloads and verifies a stored GameCube image after a cache open timeout', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.spyOn(indexedDB, 'open').mockReturnValue(new IDBOpenDBRequest());
+    const game: BrowserPlaybackCandidate = {
+      systemName: 'GameCube',
+      core: 'dolphin',
+      item: await entry('disc.iso', 'original'),
+      sizeBytes: 5,
+      disc: {
+        system: 'gc',
+        tracks: [],
+        storedImage: await entry('disc.rvz', 'image'),
+      },
+    };
+    fetchMock.mockReset().mockResolvedValueOnce(response('image'));
+    vi.useFakeTimers();
+    const launch = verifyBrowserMedia(game, controller.signal, {
+      account: 'player',
+    });
+    vi.advanceTimersByTime(5_000);
+    expect(await launch).toMatchObject({
+      status: 'verified',
+      file: {
+        sha256: game.disc?.storedImage?.sha256,
+        contentSha256: game.item.sha256,
+      },
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toContain('disc.rvz');
+  });
+
+  it('cancels a pending cache open before attempting a download', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.spyOn(indexedDB, 'open').mockReturnValue(new IDBOpenDBRequest());
+    const cancel = new AbortController();
+    const launch = verifyBrowserMedia(await candidate(), cancel.signal, {
+      account: 'player',
+    });
+    cancel.abort();
+    await expect(launch).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 
   it('verifies stored bytes but shares the original disc save identity', async () => {

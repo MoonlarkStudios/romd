@@ -23,7 +23,7 @@ Design goals:
 consumer portal (romd origin)                 romd-player (dedicated origin)
 ┌────────────────────────────────┐            ┌────────────────────────────────┐
 │ manifest → signed grant →      │            │ player.html + bridge           │
-│ download → size/SHA-256 verify │            │ reads /player-config.json      │
+│ cache or fetch → verify bytes  │            │ reads /player-config.json      │
 │ (browserMedia.ts)              │            │                                │
 │                                │  iframe    │ EJS_pathtodata =               │
 │ playerBridge.ts ───────────────┼───────────►│  cdn:     https://cdn.emulator │
@@ -71,8 +71,8 @@ consumer portal (romd origin)                 romd-player (dedicated origin)
 ### Trust boundaries
 
 - Tokens and signed grant URLs never cross into the player. The parent
-  redeems grants and checks the size and SHA-256 of the ROM and any selected
-  server BIOS before transferring the verified bytes as Blobs.
+  checks the size and SHA-256 of each game file and any selected server BIOS
+  before transferring the verified bytes as Blobs.
 - Isolation comes from the cross-origin boundary; the sandbox attribute is
   defense in depth. Code running in the player can see the ROM, selected
   firmware and browser saves. It cannot read the portal's ROMD credentials.
@@ -83,6 +83,36 @@ consumer portal (romd origin)                 romd-player (dedicated origin)
   player origin); `connect-src` limited to
   `'self'`, the asset origin, and `blob:`/`data:` as empirically required.
   `frame-ancestors` restricted to the configured parent origins.
+
+### Game file cache
+
+Every launch requires a fresh authorized manifest and the usual compatibility
+and availability checks. The consumer portal can then reuse verified game files
+from its own IndexedDB database, `romd-browser-game-cache`. A key combines the
+installation and user digest used for controls with the selected file's SHA-256.
+The cache holds Blobs and an ordered size index. It stores no grant URLs,
+filenames, credentials, firmware or saves. Ordinary downloads bypass it.
+The delivery transport and responses retain `no-store`.
+
+The portal checks each cached Blob against the manifest length and SHA-256
+before use, including each CUE and BIN and the selected GameCube representation.
+A missing, corrupt or unreadable entry falls back to the current download grant.
+Only verified downloads enter the cache. Playback allows five seconds for
+each index or file lookup and fifteen seconds to store a verified file.
+On timeout the portal skips optional storage for the rest of this launch.
+It still requires a verified file before handing off to the player. These
+deadlines do not limit media transfers or digest checks. Save identity
+still follows the logical game.
+
+One per-origin budget defaults to 2 GiB. The portal skips games larger than
+the limit. Each hit refreshes the file's position in the index. Writes and
+limit reductions evict the least recently used files in the same transaction.
+Clearing or changing the limit increments a generation so pending downloads
+cannot write through an earlier setting. Turning caching off clears the files.
+If the size index is unreadable, playback skips the cache. Opening cache
+settings resets the damaged cache and leaves it off until a new limit is set.
+The [account menu](../features/browsing-and-playing.md#game-cache) manages
+this storage independently of the player origin.
 
 ## Runtime player-origin discovery
 
@@ -219,7 +249,7 @@ whether ROMD can supply the missing descriptor. A launch always requests a
 fresh manifest and checks the layout again.
 
 The portal verifies the sheet, checks all its FILE references against the
-manifest, then downloads and verifies the tracks sequentially in sheet order.
+manifest, then loads and verifies the tracks sequentially in sheet order.
 If a track grant returns HTTP 401, the portal requests a fresh manifest and
 retries that track once. It retains verified tracks and uses the new grants
 for the remaining files only if the installation, title, release, system,

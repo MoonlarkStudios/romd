@@ -1,6 +1,9 @@
 import type { ConsumerReleaseManifestItem } from '@romd/consumer-api-client';
 import { fetchDownloadContent } from '@romd/delivery';
 import { consumerServerOrigin } from '../api/server';
+import type { GameCache } from './gameCache';
+
+const chunkedHashThreshold = 64 * 1024 * 1024;
 
 export type DownloadVerificationStatus =
   | 'idle'
@@ -79,9 +82,9 @@ export type DownloadableFile = Pick<
 export async function verifyManifestItemDownload(
   item: DownloadableFile,
   signal?: AbortSignal,
-  onPhase?: (phase: 'downloading' | 'checking') => void,
+  cache?: GameCache,
 ): Promise<DownloadVerificationResult> {
-  const result = await verifyContentDownload(item, signal, onPhase);
+  const result = await verifyContentDownload(item, signal, cache);
   if (result.status !== 'verified') return result;
   return {
     status: 'verified',
@@ -97,9 +100,9 @@ export async function verifyManifestItemDownload(
 export async function verifyContentDownload(
   item: Pick<ConsumerReleaseManifestItem, 'isAvailable' | 'contentGrant' | 'sha256' | 'sizeBytes'>,
   signal?: AbortSignal,
-  onPhase?: (phase: 'downloading' | 'checking') => void,
+  cache?: GameCache,
 ): Promise<DownloadVerificationResult<VerifiedContent>> {
-  if (!item.isAvailable || !item.contentGrant || !item.sha256) {
+  if (!item.isAvailable || !item.contentGrant?.downloadUrl || !item.sha256) {
     return {
       status: 'unavailable',
       failure: {
@@ -123,7 +126,16 @@ export async function verifyContentDownload(
   }
 
   try {
-    onPhase?.('downloading');
+    if (cache) {
+      const sha256 = item.sha256.toLowerCase();
+      const cached = await verifiedCachedFile(cache, sha256, expectedSize, signal);
+      signal?.throwIfAborted();
+      if (cached)
+        return {
+          status: 'verified',
+          file: cached,
+        };
+    }
     const response = await fetchDownloadContent(
       item.contentGrant.downloadUrl,
       signal,
@@ -142,13 +154,12 @@ export async function verifyContentDownload(
     // Keep large media in a browser-managed Blob. A contiguous ArrayBuffer
     // and WebCrypto's digest copy can otherwise each cost a full GameCube disc.
     const data =
-      expectedSize > 64 * 1024 * 1024 ? await response.blob() : await response.arrayBuffer();
+      expectedSize > chunkedHashThreshold ? await response.blob() : await response.arrayBuffer();
     const actualSize = 'byteLength' in data ? data.byteLength : data.size;
     if (actualSize !== expectedSize) {
       return failedGrant('Downloaded byte count does not match the manifest.');
     }
 
-    onPhase?.('checking');
     const actualSha256 =
       'byteLength' in data
         ? await computeSha256Hex(data)
@@ -169,6 +180,11 @@ export async function verifyContentDownload(
             },
           )
         : data;
+
+    if (cache && !signal?.aborted) {
+      await cache.write(actualSha256, blob);
+      signal?.throwIfAborted();
+    }
 
     return {
       status: 'verified',
@@ -191,6 +207,33 @@ export async function verifyContentDownload(
     }
 
     return failedGrant('Download failed. Request a fresh manifest and try again.');
+  }
+}
+
+// IndexedDB is an untrusted source. Check the same size and digest as a fresh
+// download before using the Blob, and replace bad entries on a successful fetch.
+async function verifiedCachedFile(
+  cache: GameCache,
+  sha256: string,
+  sizeBytes: number,
+  signal?: AbortSignal,
+): Promise<VerifiedContent | undefined> {
+  try {
+    const blob = await cache.read(sha256);
+    if (!blob || blob.size !== sizeBytes || signal?.aborted) return;
+    const digest =
+      sizeBytes > chunkedHashThreshold
+        ? await computeBlobSha256Hex(blob, signal)
+        : await computeSha256Hex(await blob.arrayBuffer());
+    if (digest === sha256)
+      return {
+        blob,
+        sha256,
+        sizeBytes,
+        contentType: blob.type,
+      };
+  } catch {
+    // The browser may have evicted the underlying file since the lookup.
   }
 }
 
