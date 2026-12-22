@@ -4,6 +4,7 @@ import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { AppLayout } from './components/layout/AppLayout';
 import { TitlePreviewScope } from './components/navigation/TitleCardContext';
 import { StatusState } from './components/status/StatusState';
+import { RouteError } from './pages/RouteError';
 
 const Activity = lazy(() =>
   import('./pages/Activity').then((module) => ({
@@ -85,14 +86,17 @@ const SignInSessions = lazy(() =>
 export const routes: RouteObject[] = [
   {
     path: '/login',
+    errorElement: <RouteError />,
     element: <Login />,
   },
   {
     path: '/auth/callback',
+    errorElement: <RouteError />,
     element: <AuthCallback />,
   },
   {
     path: '/titles/:titleId/releases/:releaseId/play',
+    errorElement: <RouteError />,
     element: (
       <ProtectedRoute>
         <BrowserPlayer />
@@ -101,6 +105,7 @@ export const routes: RouteObject[] = [
   },
   {
     path: '/',
+    errorElement: <RouteError />,
     element: (
       <ProtectedRoute>
         <TitlePreviewScope>
@@ -110,94 +115,101 @@ export const routes: RouteObject[] = [
     ),
     children: [
       {
-        index: true,
-        lazy: {
-          Component: async () => (await loadShelves()).Shelves,
-        },
-        // Load the Home module before committing navigation, including on browser Back.
-        // React skips view transitions for commits made inside the native popstate event.
-        loader: async () => {
-          await loadShelves();
-          return null;
-        },
-        hydrateFallbackElement: (
-          <StatusState
-            kind="loading"
-            label="Loading page"
-          />
-        ),
-      },
-      {
-        path: 'library',
-        element: <Library />,
-      },
-      {
-        path: 'my-games',
-        lazy: {
-          Component: async () => (await import('./pages/MyGames')).MyGames,
-        },
-        hydrateFallbackElement: (
-          <StatusState
-            kind="loading"
-            label="Loading My Games"
-          />
-        ),
-      },
-      {
-        path: 'play-later',
-        element: <PlayLater />,
-      },
-      {
-        path: 'systems',
-        element: <Consoles />,
-      },
-      {
-        path: 'systems/:systemKey',
-        element: <ConsoleDetail />,
-      },
-      {
-        path: 'player-controls',
-        element: <PlayerControlSettings />,
-      },
-      {
-        path: 'connections',
-        element: <Connections />,
-      },
-      {
-        path: 'sessions',
-        element: <SignInSessions />,
-      },
-      {
-        path: 'activity',
-        element: <Activity />,
-      },
-      {
-        path: 'activity/sessions/:sessionId',
-        element: <ActivitySession />,
-      },
-      {
-        path: 'titles/:titleId',
-        lazy: {
-          Component: async () => (await import('./pages/TitleDetail')).TitleDetail,
-        },
-        hydrateFallbackElement: (
-          <StatusState
-            kind="loading"
-            label="Loading page"
-          />
-        ),
-      },
-      {
-        path: 'collections',
-        element: <Collections />,
-      },
-      {
-        path: 'collections/:collectionId',
-        element: <CollectionDetail />,
-      },
-      {
-        path: '*',
-        element: <NotFound />,
+        // Inside the layout, so navigation stays available when a page fails.
+        errorElement: <RouteError />,
+        children: [
+          {
+            index: true,
+            lazy: {
+              Component: async () => (await loadShelves()).Shelves,
+            },
+            // Load the Home module before committing navigation, including on browser Back.
+            // React skips view transitions for commits made inside the native popstate event.
+            loader: async () => {
+              await loadShelves();
+              return null;
+            },
+            hydrateFallbackElement: (
+              <StatusState
+                kind="loading"
+                label="Loading page"
+              />
+            ),
+          },
+          {
+            path: 'library',
+            element: <Library />,
+          },
+          {
+            path: 'my-games',
+            // The router ignores a failed `lazy: { Component }` download on a route without a loader.
+            lazy: async () => ({
+              Component: (await import('./pages/MyGames')).MyGames,
+            }),
+            hydrateFallbackElement: (
+              <StatusState
+                kind="loading"
+                label="Loading My Games"
+              />
+            ),
+          },
+          {
+            path: 'play-later',
+            element: <PlayLater />,
+          },
+          {
+            path: 'systems',
+            element: <Consoles />,
+          },
+          {
+            path: 'systems/:systemKey',
+            element: <ConsoleDetail />,
+          },
+          {
+            path: 'player-controls',
+            element: <PlayerControlSettings />,
+          },
+          {
+            path: 'connections',
+            element: <Connections />,
+          },
+          {
+            path: 'sessions',
+            element: <SignInSessions />,
+          },
+          {
+            path: 'activity',
+            element: <Activity />,
+          },
+          {
+            path: 'activity/sessions/:sessionId',
+            element: <ActivitySession />,
+          },
+          {
+            path: 'titles/:titleId',
+            lazy: async () => ({
+              Component: (await import('./pages/TitleDetail')).TitleDetail,
+            }),
+            hydrateFallbackElement: (
+              <StatusState
+                kind="loading"
+                label="Loading page"
+              />
+            ),
+          },
+          {
+            path: 'collections',
+            element: <Collections />,
+          },
+          {
+            path: 'collections/:collectionId',
+            element: <CollectionDetail />,
+          },
+          {
+            path: '*',
+            element: <NotFound />,
+          },
+        ],
       },
     ],
   },
