@@ -76,14 +76,30 @@ async function signIn() {
 }
 
 async function rejectRequestAt(path: string) {
-  window.history.replaceState(null, '', path);
-  await getConsumerCurrentUser({
-    fetch: async () =>
-      new Response(null, {
-        status: 401,
-      }),
+  // Keep the real session storage across the simulated page load. Capture
+  // the interceptor's redirect without asking jsdom to navigate.
+  const { pathname, search, hash, href } = new URL(path, window.location.origin);
+  const location = {
+    pathname,
+    search,
+    hash,
+    href,
+  };
+  vi.stubGlobal('window', {
+    location,
+    sessionStorage: window.sessionStorage,
   });
-  window.history.replaceState(null, '', '/');
+  try {
+    await getConsumerCurrentUser({
+      fetch: async () =>
+        new Response(null, {
+          status: 401,
+        }),
+    });
+    expect(location.href).toBe('/login');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 }
 
 beforeEach(() => {
@@ -96,7 +112,6 @@ beforeEach(() => {
 
 afterEach(() => {
   window.sessionStorage.clear();
-  window.history.replaceState(null, '', '/');
 });
 
 it.each([
