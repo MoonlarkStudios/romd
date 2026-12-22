@@ -56,6 +56,164 @@ gate; an encoding recipe change is a different concern. Follow
 
 ### GameCube browser Preview
 
+#### Merged portal and private player
+
+The release branch through `02e8744b2` integrates main `fc7c5ab33`.
+The private branch at `27f7bdb46` differs only in the player pin.
+It pairs Dolphin Web `d1e5909` (`4.2.3-24`) with that source. Build
+the `romd-player` target from a clean Git archive plus the verified
+local player artifact. Use the normal Dockerfile with rootless Podman.
+Run nginx on loopback and the consumer portal on the source host.
+Both compiler modes served the pinned manifest and all 167 assets
+with matching SHA-256 values. Check Wasm content types, the exact
+allowed portal origin, document isolation and `no-store` on the
+document and configuration in all three administrator settings.
+The GameCube-off control refused the launch before manifest or media
+transfer. The separate synthetic NES fixture passed with the platform
+enabled and disabled.
+
+**Upgrade and cache.** The first launch with the merged portal stopped
+before delivery. The existing RVZ proofs did not match the new media
+assembly. The [verification-only procedure](../self-hosting/media-processing.md#rvz-decoder-re-verification)
+completed in 26 seconds with conversion off. All six RVZ discs had
+proofs matching all three hosts. A digest of the seven retained
+representation records matched before and after.
+
+The [private comparison image](#private-assembly-comparison) at
+`ed1fe23df` then passed the `default cache` test on the merged portal.
+Each of the three launches required a successful new manifest. Cold
+launch used one content transfer. Warm Resume used none. Clear cache
+from the account menu followed by Resume required one transfer. C++
+Resume in the same isolated profile used none. Every visit restored
+the save and detached the player. This check uses the portal's own
+cache with a single disc below the default budget. Storage deadlines
+and late database connections were tested separately with simulated
+stalls.
+
+Repeat on the rebuilt `27f7bdb46` player using Dolphin diagnostics
+`ff9211a`. The same four visits obtained one fresh manifest each
+with transfer counts of 1, 0, 1 and 0. In a separate new profile,
+save two different games into slot 1 in the same tab and return
+to the first. The three authorized launches used 1, 1 and 0 media
+transfers. The first game's own save resumed after the switch.
+
+**Short gameplay.** On the rebuilt image at `27f7bdb46`, launch each
+of six authorized demo titles once in each compiler setting. All 12
+visits obtained one manifest and transferred the media once. All
+reached ready regions, increasing chains, presentation, running
+audio, a validated local diagnostic download and clean frame
+detachment. None reported a refusal, rejection, assembly failure or
+compiler failure. The paired visits installed the same module count
+for each title (36–148). The default installed 4,315–16,125 rewrites
+and a direct replacement on five titles. The remaining title used
+rewrites without a direct replacement. C++ installed neither.
+Per-title observations covered 150–181 advancing fields after
+preparation. These are functional checks during other builds.
+They establish neither sustained speed nor physical output quality.
+
+**Source and delivery.** Reconstruct the pinned player from 45 Git
+inputs using a fresh Cargo home on the same Linux host. The SDK and
+npm caches were available. The archive, manifest, all assets and
+external symbol map matched. The rebuilt checkout passed 549 ordinary
+tests, 57 linked checks, seven upgrade and pacing checks, and 254
+dispatch replays in each of nine configurations. The compiler warning
+categories matched `-23`, including interleaved deprecation output.
+Two independently generated source drafts matched byte for byte.
+ROMD's archive verifier checked their internal pin and outer digest
+against a temporary local pin. The 48 external notice inputs and 20
+staged SVGs matched. Fifteen icons have exact path references. One
+has a verified translated reference with 54 matching moves and
+segments. Five icons remain in manual review. No public download,
+independent host build or redistribution approval is implied.
+
+#### Private assembly comparison
+
+Use ROMD `ed1fe23df` with Dolphin Web `d1e5909` for the private
+`4.2.3-24` candidate. The control is `99e34a7e7` (`-23`). Among
+167 assets only the assembler and source inventory changed. The
+archive grew by 277 bytes. The new assembler copies bodies into the
+final Wasm buffer and checks overlap against the ordered frontier or
+the nine possible conflicting starts for an out-of-order relocation.
+The same code serves worker and inline assembly.
+
+**Output check.** In two separate local Resume diagnostics, assemble
+each group both ways in the worker, alternating which runs first.
+Compare all returned metadata and every byte. Both compiler settings
+matched all 143 modules from 17,436 fragments. Rust emitted
+138,825,631 bytes and C++ 142,713,715. Summed assembler wall time
+fell from 2,875 to 751 ms for Rust and 2,873 to 819 ms for C++.
+Exclude these diagnostic visits from the comparison. They share a
+worker and the C++ visit overlapped other work. Three initial probe
+attempts failed to load or retain worker isolation and are excluded.
+
+**Resume comparison.** Use the two production Dockerfile player
+images with the local source portal at `c407b618e`, before the portal
+game cache merge. Keep the same Chromium profile and checkpoint.
+Run `resume-unpaced` without a warmup override. Measure for 45 seconds
+from the applied restore. Each pair compares the same hardware
+profile, reversing order for the second pair. The reference uses
+four physical cores. Stress uses two cores with measured contention
+targeting half the unloaded worker throughput. This is a simulation.
+The separate backend pairs use only the new player.
+
+| Profile and comparison | Player | Preparation s | Guest speed | Fresh pictures | Longest gap ms | Uncovered audio s | Worst audio gap ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reference | -23 Rust | 6.87 | 95.15% | 2,481 | 267 | 0.82 | 168 |
+| Reference | -24 Rust | 5.00 | 95.50% | 2,492 | 252 | 0.85 | 157 |
+| Reference | -24 Rust | 5.98 | 95.64% | 2,480 | 166 | 0.88 | 132 |
+| Reference | -23 Rust | 6.96 | 94.70% | 2,474 | 217 | 1.00 | 114 |
+| Stress | -24 Rust | 13.54 | 78.48% | 1,190 | 733 | 6.98 | 392 |
+| Stress | -23 Rust | 18.01 | 72.42% | 1,175 | 616 | 8.71 | 498 |
+| Stress | -23 Rust | 17.62 | 73.09% | 1,169 | 683 | 8.97 | 529 |
+| Stress | -24 Rust | 13.25 | 78.42% | 1,295 | 604 | 6.98 | 451 |
+| Stress backend | -24 C++ | 8.96 | 86.22% | 1,301 | 585 | 4.35 | 530 |
+| Stress backend | -24 Rust | 13.31 | 78.21% | 1,265 | 317 | 7.19 | 370 |
+| Stress backend | -24 Rust | 13.18 | 78.95% | 1,271 | 484 | 6.76 | 402 |
+| Stress backend | -24 C++ | 9.23 | 84.90% | 1,387 | 609 | 4.66 | 466 |
+
+In both launch orders the new assembler finished earlier. Mean
+preparation fell from 6.92 to 5.49 seconds on four cores and from
+17.82 to 13.40 seconds under contention. On four cores the candidate
+produced fewer fresh pictures in the first five seconds in both
+orders (157 versus 179 on average). Between 5 and 15 seconds mean
+speed rose from 92.72% to 99.22%. The two 45-second audio results
+moved in opposite directions. Under contention mean uncovered audio
+fell from 8.84 to 6.98 seconds. Most of that improvement came after
+15 seconds. The new player still ran at only 30.47% speed from
+5 to 15 seconds under contention, with longer picture interruptions
+in that window in both orders.
+
+Across the separate stress backend pairs, Rust took 13.25 seconds
+to prepare versus 9.09 seconds for C++. Mean audio coverage loss
+was 6.97 versus 4.51 seconds. Rust had the shorter worst fresh
+picture hold in both orders. Keep the faster assembler for further
+testing in both configurations. Neither qualifies this client profile.
+
+All 12 visits passed calibration and observed browser affinity.
+Worker throughput was 99.89–100.28% on the reference and 49.04–50.00%
+under contention. The harness checked 143 modules, six deferrals,
+no assembly or compiler fallback, no rejected installations and
+active chaining. Rust installed 16,125 rewrites and one direct
+replacement each time. C++ installed neither. Installation counts
+alone do not prove execution.
+
+Measurements use the presentation messages and scheduled Web Audio,
+without physical display or speaker instrumentation. Two pairs per
+comparison at one checkpoint do not establish long-session quality,
+a minimum hardware specification or an emulation-thread CPU ratio.
+
+**Functional checks.** In separate instrumented playback the direct
+completion count increased by 88,267 and the rewrite entry count by
+81,304,033. With the region worker withheld, the player recorded
+one compiler fallback and no rewrites or direct replacements while
+advancing 147 fields. Simulated WebGL refusal stopped before a
+manifest or disc transfer. The default player restored slot 1 twelve
+times. Save & Quit on a fresh profile, resume using C++ on the same
+image, roll back to `-23` Rust and resume again on `-24` Rust all
+passed, including local diagnostic downloads and frame detachment.
+These tests overlapped an independent build and do not count as
+timings.
+
 #### Private preparation comparison
 
 Dolphin Web `a65f530` and ROMD `99e34a7e7` stage `4.2.3-23` on a

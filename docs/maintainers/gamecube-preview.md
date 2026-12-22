@@ -36,6 +36,14 @@ two-core stress profile still failed playback quality with either
 compiler. The public pin remains unchanged. Do not transfer the
 earlier player's endurance results to this build.
 
+The [private assembly comparison](../architecture/media-status.md#private-assembly-comparison)
+tests `4.2.3-24` (`d1e5909`) with ROMD `ed1fe23df`. Preserve the
+assembler change for qualification. The two-core simulation still
+lost about seven seconds of scheduled audio in 45 seconds. For
+the merged portal use the separate `27f7bdb46` qualification pin.
+It adds only that private pin to ROMD `02e8744b2`. Keep the public
+acquisition path unchanged until the distribution gates pass.
+
 **Upgrade risk.** A returning browser could load the old
 player document after a runtime upgrade. Both compiler settings then
 requested missing scripts. ROMD `581534cf8` binds the frame to the
@@ -235,6 +243,27 @@ Recheck affected items when inputs change.
       switching, save and rollback. Compare first Resume against `-22`
       in both orders on four cores and two contended cores. Repeat
       against the same candidate with Rust off under contention.
+- [x] Compare `-24` against `-23` in both launch orders on reference
+      and stress profiles. Repeat the stress comparison against `-24`
+      with Rust off. Check emitted bytes, execution markers, worker
+      loss, 12 restores and cross-version save recovery independently.
+- [x] Merge ROMD main through `fc7c5ab33`. Keep the entry document
+      uncached and preserve conditional responses and isolation. Test
+      fresh grants on cold and cached launches, Clear cache and Resume
+      on the merged portal. Bound optional storage waits independently
+      of media transfer, verification and the lifetime of a grant.
+- [x] Reconstruct `-24` from the source kit. Compare the complete
+      archive, assets, link map, and two private source drafts. Use
+      `28ad321` for translated icon verification. Compare the internal
+      and external player pins with ROMD's local source verifier.
+      Keep the draft's 60-file review list and all five open icon
+      references for human review before distribution.
+- [x] Run the [merged player](../architecture/media-status.md#merged-portal-and-private-player)
+      at `27f7bdb46` on all six GameCube fixtures with Rust on and off,
+      test the separate platform switch and repeat the NES check in
+      both settings. Check the diagnostic download and detachment for
+      each GameCube launch. Require the supported upgrade procedure
+      when the rebuilt decoder cannot serve retained RVZ media.
 - [ ] Requalify the selected package on independent titles and clients.
       The [preparation comparison](../architecture/media-status.md#private-preparation-comparison)
       improved both orders, but still left over nine seconds of
@@ -408,9 +437,21 @@ Recheck affected items when inputs change.
 - [x] On `af3ff22ea`, pass web lint, 2,759 web tests, the production
       build, agent checks, release and security tooling and the web
       publication group. Publication checks used the public `-20` pin.
+- [x] On the merged source through `02e8744b2`, pass web lint,
+      2,793 web tests, the production web build, release and security
+      tooling. The 15,686 deterministic backend tests passed. The
+      runner observed web and documentation changes during that run.
+      The backend files matched `58c39579e` throughout. Repeat the
+      release gates against the final committed candidate.
 - [ ] Obtain hosted CI, advisories, release rehearsal, scans, upgrade,
       recovery and downloaded artifact checks for the successor.
       Recheck the hashes for all selected public inputs.
+      At the merge baseline `fc7c5ab33`, [main CI](https://github.com/MoonlarkStudios/romd/actions/runs/51124734352)
+      and the [source advisory workflow](https://github.com/MoonlarkStudios/romd/actions/runs/51124734295)
+      passed. The [hosted Dolphin review](https://github.com/MoonlarkStudios/dolphin-web/actions/runs/50968762980)
+      covered `af29335`. Both repositories reported disabled Dependabot
+      alerts when queried. The private successor still needs its own
+      hosted evidence.
 - [x] Check the pinned nginx TLS listener, live replacement, broken key
       recovery, HTTP/2 and ingress logging locally. Verify all player assets
       over HTTPS with only the player address substituted for Docker DNS.
