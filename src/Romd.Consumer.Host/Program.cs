@@ -101,6 +101,9 @@ try
         {
             if (!string.Equals(context.File.Name, "index.html", StringComparison.OrdinalIgnoreCase))
                 return;
+            // The portal chooses the player entry URL. Retaining an old document
+            // can send a returning browser to a bundle retired during an upgrade.
+            context.Context.Response.Headers.CacheControl = "no-store";
             context.Context.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
             context.Context.Response.Headers["Cross-Origin-Embedder-Policy"] = "credentialless";
         }

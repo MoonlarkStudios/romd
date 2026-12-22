@@ -426,6 +426,14 @@ and the [schema workflow](../development/dotnet-development.md#postgresql-schema
 6. Verify login, discovery, and **Settings → Server** (**Version** shows the
    bundle tag; **Build** shows the compiled tag/commit—stable releases reuse
    their RC image tag; `GET /api/server/info` exposes both).
+7. After an upgrade or rollback, open the consumer portal in an existing
+   test profile. Check a saved game's preview, Resume and a new launch.
+   An earlier release may have left an old page in the browser cache.
+   If the player requests scripts from the previous version, close other
+   ROMD tabs and reload the portal while bypassing the HTTP cache. Keep
+   site data and browser storage intact to protect local saves. Check
+   that the proxy preserves the origins and the cache policy on HTML
+   and `/player-config.json`.
 
 Plan PostgreSQL major upgrades separately. After a ROMD schema change,
 roll back by restoring the pre-upgrade backup into empty volumes with the

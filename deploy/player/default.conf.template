@@ -3,6 +3,12 @@ map $uri $romd_player_resource_policy {
     ~^/dolphin/ same-origin;
 }
 
+# The HTML selects this image's scripts. Versioned assets retain normal caching.
+map $sent_http_content_type $romd_player_document_cache {
+    default "";
+    ~^text/html no-store;
+}
+
 server {
     listen 8080;
     server_name _;
@@ -15,6 +21,7 @@ server {
     add_header Cross-Origin-Opener-Policy "same-origin" always;
     add_header Cross-Origin-Embedder-Policy "credentialless" always;
     add_header Cross-Origin-Resource-Policy $romd_player_resource_policy always;
+    add_header Cache-Control $romd_player_document_cache always;
 
     location = /player-config.json {
         add_header_inherit merge;

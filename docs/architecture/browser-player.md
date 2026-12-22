@@ -145,6 +145,22 @@ is deferred. The advertised core subset must come from the image's pinned list.
 A custom data path must actually host compatible assets; advertisement alone
 cannot establish that they are present.
 
+### Player document freshness
+
+The image build hashes the final player `index.html`, which selects the
+JavaScript bundle and its version of Dolphin. The public, uncached
+`player-config.json` advertises this value as `entrySha256`. The consumer
+uses it as the `v` query parameter on the player and save preview frames.
+The origin, bridge checks, application paths and browser save keys stay
+unchanged. The value is a cache key. Package verification separately
+checks the playing frame URL and the served HTML against the digest.
+
+An older player or development server can omit this field. The consumer
+then uses the original frame URL. A malformed digest blocks launch.
+Production hosts send `Cache-Control: no-store` on the consumer and player
+HTML so a later upgrade can replace those entry points. Versioned assets
+retain their normal caching policy.
+
 ### Cartridge selection
 
 The consumer's `browserPlaybackPlatforms` maps each stable catalog key to a

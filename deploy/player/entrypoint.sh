@@ -61,6 +61,10 @@ case "${ROMD_PLAYER_PIN_VERSION:-}" in
   ''|*latest*|*stable*) fail 'invalid pinned EmulatorJS version' ;;
 esac
 [ -n "${ROMD_PLAYER_PIN_CORES:-}" ] || fail 'the pinned core list is empty'
+[ "${#ROMD_PLAYER_ENTRY_SHA256}" = 64 ] || fail 'invalid player entry digest'
+case "$ROMD_PLAYER_ENTRY_SHA256" in
+  *[!0-9a-f]*) fail 'invalid player entry digest' ;;
+esac
 
 source=${ROMD_PLAYER_EMULATORJS_SOURCE:-cdn}
 case "$source" in
@@ -174,7 +178,7 @@ shipweb_json=''
 if [ -r "$CONFIG_ROOT/shipweb/ready.json" ]; then
   shipweb_json=',"shipWeb":true'
 fi
-printf '%s\n' "{\"schemaVersion\":1,\"protocol\":2,\"emulatorJs\":{\"version\":\"$ROMD_PLAYER_PIN_VERSION\",\"source\":\"$source\",\"dataPath\":\"$data_path\"},\"cores\":$cores_json,\"allowedParents\":$parents_json$shipweb_json$dolphin_json,\"discMedia\":true}" > "$config_tmp"
+printf '%s\n' "{\"schemaVersion\":1,\"protocol\":2,\"emulatorJs\":{\"version\":\"$ROMD_PLAYER_PIN_VERSION\",\"source\":\"$source\",\"dataPath\":\"$data_path\"},\"cores\":$cores_json,\"allowedParents\":$parents_json$shipweb_json$dolphin_json,\"discMedia\":true,\"entrySha256\":\"$ROMD_PLAYER_ENTRY_SHA256\"}" > "$config_tmp"
 mv "$config_tmp" "$CONFIG_ROOT/player-config.json"
 
 [ -r "$NGINX_TEMPLATE" ] || fail "missing nginx template: $NGINX_TEMPLATE"

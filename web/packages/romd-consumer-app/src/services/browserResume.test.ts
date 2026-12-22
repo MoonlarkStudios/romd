@@ -89,8 +89,19 @@ describe('title resume', () => {
   it('treats a stalled player as unavailable and removes the preview frame', async () => {
     vi.useFakeTimers();
     try {
-      const preview = previewSave(capability, 'snes9x', hash, new AbortController().signal);
-      expect(document.querySelector('iframe')).toBeTruthy();
+      const entrySha256 = 'e'.repeat(64);
+      const preview = previewSave(
+        {
+          ...capability,
+          entrySha256,
+        },
+        'snes9x',
+        hash,
+        new AbortController().signal,
+      );
+      expect(document.querySelector('iframe')?.src).toBe(
+        `${capability.playerOrigin}/?v=${entrySha256}`,
+      );
       vi.advanceTimersByTime(4000);
       await expect(preview).rejects.toThrow('Unable to check');
       expect(document.querySelector('iframe')).toBeNull();

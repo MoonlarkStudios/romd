@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { loadDolphinPackage } from '../../web/tools/emulatorjs/dolphin.mjs';
@@ -65,10 +66,14 @@ async function installedDolphin() {
 const dolphin = await installedDolphin();
 const cores = pin.cores.filter((core) => core !== 'dolphin' || dolphin !== undefined);
 if (!cores.length) throw new Error('The player image has no installed cores.');
+const entry = await readFile(join(dist, 'index.html'));
+if (!entry.length) throw new Error('The player entry document is empty.');
+const entrySha256 = createHash('sha256').update(entry).digest('hex');
 
 await writeFile(imagePinPath, JSON.stringify({ schemaVersion: pin.schemaVersion, version: pin.version, cores, dolphin }) + '\n');
 await writeFile(
   outputPath,
-  `ROMD_PLAYER_PIN_VERSION='${pin.version}'\nROMD_PLAYER_PIN_CORES='${cores.join(',')}'\n`,
+  `ROMD_PLAYER_PIN_VERSION='${pin.version}'\nROMD_PLAYER_PIN_CORES='${cores.join(',')}'\n` +
+    `ROMD_PLAYER_ENTRY_SHA256='${entrySha256}'\n`,
   'utf8',
 );

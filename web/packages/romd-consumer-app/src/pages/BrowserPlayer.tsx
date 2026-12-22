@@ -17,7 +17,6 @@ import {
   type PlayerEventName,
   type PlayerTransportMessage,
   type ResumePoint,
-  SHIPWEB_PLAYER_PATH,
   SHIPWEB_RUNTIME,
   type TimelineMoment,
 } from '@romd/player-protocol';
@@ -113,6 +112,7 @@ import {
   fetchPlayerCapability,
   type PlayerBridge,
   type PlayerCapability,
+  playerDocumentUrl,
 } from '../services/playerBridge';
 import { getShipWebPlaybackSupport } from '../services/shipWebPlayback';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
@@ -1727,7 +1727,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                   data-ready={isReady || isPlaying || isRecovering || undefined}
                   data-recovering={isRecovering || undefined}
                   title={`${title.name} browser player`}
-                  src={`${playerSession.capability.playerOrigin}${shipWeb ? SHIPWEB_PLAYER_PATH : '/'}`}
+                  src={playerDocumentUrl(playerSession.capability, shipWeb)}
                   sandbox="allow-scripts allow-same-origin allow-pointer-lock allow-downloads"
                   allow={`autoplay; gamepad; fullscreen; screen-wake-lock${playerSession.candidate.core === DOLPHIN_CORE ? '; cross-origin-isolated' : ''}`}
                   referrerPolicy="no-referrer"

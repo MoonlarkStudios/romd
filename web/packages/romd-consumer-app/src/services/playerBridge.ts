@@ -24,6 +24,7 @@ import {
   parsePlayerToParentMessage,
   playerFirmware,
   type ResumePoint,
+  SHIPWEB_PLAYER_PATH,
   SHIPWEB_RUNTIME,
   supportsDolphin,
   type TransportCommand,
@@ -39,6 +40,7 @@ const shutdownTimeoutMs = 5_000;
 
 export interface PlayerCapability {
   playerOrigin: string;
+  entrySha256?: string;
   saveStorageWarning?: string;
   discMedia?: boolean;
   shipWeb?: boolean;
@@ -48,6 +50,14 @@ export interface PlayerCapability {
     dataPath: string;
   };
   cores: string[];
+}
+
+// A cached frame at / can select a retired script bundle after an upgrade.
+// Keep the origin stable for storage and use only the public document digest.
+export function playerDocumentUrl(capability: PlayerCapability, shipWeb = false): string {
+  const url = new URL(shipWeb ? SHIPWEB_PLAYER_PATH : '/', capability.playerOrigin);
+  if (capability.entrySha256) url.searchParams.set('v', capability.entrySha256);
+  return url.href;
 }
 
 export type PlayerCapabilityResult =
@@ -104,6 +114,7 @@ export interface PlayerBridge {
 
 interface PlayerRuntimeConfig {
   schemaVersion: 1;
+  entrySha256?: string;
   protocol: typeof PLAYER_PROTOCOL_VERSION;
   emulatorJs: {
     version: string;
@@ -186,6 +197,9 @@ export async function fetchPlayerCapability(signal?: AbortSignal): Promise<Playe
     status: 'available',
     capability: {
       playerOrigin: playerUrl.origin,
+      ...(runtimeConfig.entrySha256 && {
+        entrySha256: runtimeConfig.entrySha256,
+      }),
       ...(saveStorageWarning
         ? {
             saveStorageWarning,
@@ -763,6 +777,8 @@ function parseRuntimeConfig(value: unknown): PlayerRuntimeConfig | null {
     !isRecord(value) ||
     value.schemaVersion !== 1 ||
     value.protocol !== PLAYER_PROTOCOL_VERSION ||
+    (Object.hasOwn(value, 'entrySha256') &&
+      (typeof value.entrySha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.entrySha256))) ||
     !isRecord(value.emulatorJs) ||
     typeof value.emulatorJs.version !== 'string' ||
     value.emulatorJs.source !== 'cdn' ||
@@ -777,6 +793,9 @@ function parseRuntimeConfig(value: unknown): PlayerRuntimeConfig | null {
   return {
     schemaVersion: 1,
     protocol: PLAYER_PROTOCOL_VERSION,
+    ...(typeof value.entrySha256 === 'string' && {
+      entrySha256: value.entrySha256,
+    }),
     emulatorJs: {
       version: value.emulatorJs.version,
       source: value.emulatorJs.source,

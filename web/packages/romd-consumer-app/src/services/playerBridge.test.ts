@@ -1,5 +1,5 @@
 import { PLAYER_PROTOCOL_VERSION } from '@romd/player-protocol';
-import { createPlayerBridge, fetchPlayerCapability } from './playerBridge';
+import { createPlayerBridge, fetchPlayerCapability, playerDocumentUrl } from './playerBridge';
 
 describe('fetchPlayerCapability', () => {
   beforeEach(() => {
@@ -9,6 +9,44 @@ describe('fetchPlayerCapability', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it.each([
+    null,
+    1,
+    '',
+    'a'.repeat(63),
+    'A'.repeat(64),
+    `${'a'.repeat(64)}&path=elsewhere`,
+  ])('rejects an invalid player entry digest %j', async (entrySha256) => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        jsonResponse({
+          playerOrigin: 'http://player.localhost:5175',
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          schemaVersion: 1,
+          protocol: 2,
+          entrySha256,
+          emulatorJs: {
+            version: '4.2.3',
+            source: 'cdn',
+            dataPath: '/data/',
+          },
+          cores: [
+            'snes9x',
+          ],
+          allowedParents: [
+            window.location.origin,
+          ],
+        }),
+      );
+    await expect(fetchPlayerCapability()).resolves.toMatchObject({
+      status: 'unavailable',
+      reason: 'The dedicated browser player returned an invalid capability document.',
+    });
   });
 
   it('loads and validates the anonymous origin and cross-origin capability documents', async () => {
@@ -22,6 +60,7 @@ describe('fetchPlayerCapability', () => {
         jsonResponse({
           schemaVersion: 1,
           protocol: 2,
+          entrySha256: 'a'.repeat(64),
           emulatorJs: {
             version: '4.2.3',
             source: 'cdn',
@@ -42,6 +81,7 @@ describe('fetchPlayerCapability', () => {
       status: 'available',
       capability: {
         playerOrigin: 'http://player.localhost:5175',
+        entrySha256: 'a'.repeat(64),
         emulatorJs: {
           version: '4.2.3',
           source: 'cdn',
@@ -52,6 +92,12 @@ describe('fetchPlayerCapability', () => {
         ],
       },
     });
+    if (result.status !== 'available') throw new Error('Missing capability');
+    const origin = result.capability.playerOrigin;
+    expect(playerDocumentUrl(result.capability)).toBe(`${origin}/?v=${'a'.repeat(64)}`);
+    expect(playerDocumentUrl(result.capability, true)).toBe(
+      `${origin}/shipweb/play?v=${'a'.repeat(64)}`,
+    );
     expect(fetch).toHaveBeenNthCalledWith(
       2,
       new URL('http://player.localhost:5175/player-config.json'),

@@ -11,7 +11,7 @@ import { controlAccount } from '../controls/profiles';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
 import { browserPlaybackCore, getBrowserPlaybackPreflight } from './browserPlayback';
 import { createBrowserSaveId } from './browserSaveIdentity';
-import type { PlayerCapability } from './playerBridge';
+import { type PlayerCapability, playerDocumentUrl } from './playerBridge';
 
 const prefix = 'romd.resume.v1.';
 
@@ -250,7 +250,7 @@ export function previewSave(
         once: true,
       },
     );
-    frame.src = `${origin}/`;
+    frame.src = playerDocumentUrl(capability);
     document.body.appendChild(frame);
   });
 }
