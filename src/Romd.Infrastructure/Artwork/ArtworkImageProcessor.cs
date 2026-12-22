@@ -83,6 +83,10 @@ public sealed class ArtworkImageProcessor : IArtworkImageProcessor
             ArtworkRole.Backdrop => [("preview", 480, 480), ("small", 960, 960), ("backdrop", 1920, 1920), ("large", 2880, 2880), ("ultra", 3840, 3840)],
             _ => throw new ArgumentOutOfRangeException(nameof(role))
         };
+        // Logos stay lossless: their hard edges and transparency show compression that photographic artwork hides.
+        var (format, quality, variantContentType) = role == ArtworkRole.Logo
+            ? (SKEncodedImageFormat.Png, 100, "image/png")
+            : (SKEncodedImageFormat.Webp, 85, "image/webp");
         var variants = new List<ProcessedArtworkVariant>();
         foreach (var (name, maxWidth, maxHeight) in limits)
         {
@@ -105,11 +109,10 @@ public sealed class ArtworkImageProcessor : IArtworkImageProcessor
             }
             output.SetImmutable();
             using var encodedImage = SKImage.FromBitmap(output);
-            var backdrop = role == ArtworkRole.Backdrop;
-            using var encoded = encodedImage.Encode(backdrop ? SKEncodedImageFormat.Webp : SKEncodedImageFormat.Png, backdrop ? 85 : 100);
+            using var encoded = encodedImage.Encode(format, quality);
             if (encoded is null)
                 return ArtworkImageErrors.Invalid();
-            variants.Add(new ProcessedArtworkVariant(name, backdrop ? "image/webp" : "image/png", targetWidth, targetHeight, encoded.ToArray()));
+            variants.Add(new ProcessedArtworkVariant(name, variantContentType, targetWidth, targetHeight, encoded.ToArray()));
             ct.ThrowIfCancellationRequested();
         }
         bool? usableTransparency = null;

@@ -31,7 +31,7 @@ public sealed class ArtworkImageProcessorTests
         {
             variant.Width.ShouldBe(40);
             variant.Height.ShouldBe(20);
-            variant.ContentType.ShouldBe("image/png");
+            variant.ContentType.ShouldBe("image/webp");
             using var decoded = SKBitmap.Decode(variant.EncodedBytes);
             decoded.Width.ShouldBe(40);
             decoded.Height.ShouldBe(20);
@@ -53,6 +53,26 @@ public sealed class ArtworkImageProcessorTests
         var variant = result.Value.Variants.Single(candidate => candidate.Name == name);
         variant.Width.ShouldBe(expectedWidth);
         variant.Height.ShouldBe(expectedHeight);
+    }
+
+    [Theory]
+    [InlineData(ArtworkRole.Poster, "image/webp", SKEncodedImageFormat.Webp)]
+    [InlineData(ArtworkRole.Hero, "image/webp", SKEncodedImageFormat.Webp)]
+    [InlineData(ArtworkRole.Backdrop, "image/webp", SKEncodedImageFormat.Webp)]
+    [InlineData(ArtworkRole.Logo, "image/png", SKEncodedImageFormat.Png)]
+    public async Task ProcessAsync_Role_ChoosesDeliveryFormatAndLabelsItCorrectly(ArtworkRole role,
+        string contentType, SKEncodedImageFormat format)
+    {
+        var result = await new ArtworkImageProcessor().ProcessAsync(Image(800, 1200), role);
+
+        result.IsError.ShouldBeFalse();
+        foreach (var variant in result.Value.Variants)
+        {
+            variant.ContentType.ShouldBe(contentType);
+            using var data = SKData.CreateCopy(variant.EncodedBytes);
+            using var codec = SKCodec.Create(data);
+            codec.EncodedFormat.ShouldBe(format);
+        }
     }
 
     [Theory]
