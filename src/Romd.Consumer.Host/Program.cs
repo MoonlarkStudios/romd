@@ -106,13 +106,16 @@ try
         }
     };
     app.UseStaticFiles(consumerFiles);
-    app.MapFallbackToFile("/", "index.html", consumerFiles);
-    app.MapFallbackToFile("login", "index.html", consumerFiles);
-    app.MapFallbackToFile("auth/callback", "index.html", consumerFiles);
-    app.MapFallbackToFile("library", "index.html", consumerFiles);
-    app.MapFallbackToFile("sessions", "index.html", consumerFiles);
-    app.MapFallbackToFile("titles/{*path:nonfile}", "index.html", consumerFiles);
-    app.MapFallbackToFile("collections/{*path:nonfile}", "index.html", consumerFiles);
+
+    // Match the consumer router on direct visits without intercepting API or missing asset requests.
+    string[] consumerSpaRoutes =
+    [
+        "/", "login", "auth/callback", "library", "my-games", "play-later", "systems", "systems/{systemKey:nonfile}",
+        "player-controls", "connections", "sessions", "activity", "activity/sessions/{sessionId:nonfile}",
+        "titles/{*path:nonfile}", "collections/{*path:nonfile}"
+    ];
+    foreach (string route in consumerSpaRoutes)
+        app.MapFallbackToFile(route, "index.html", consumerFiles);
 
     await app.RunRomdServerAsync();
 }
