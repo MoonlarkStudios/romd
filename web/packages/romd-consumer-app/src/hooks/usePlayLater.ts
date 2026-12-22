@@ -142,7 +142,7 @@ export function usePlayLaterMembership(
         titleId,
         query.isError
           ? {
-              retry: () => void query.refetch(),
+              retry: query.refetch,
             }
           : {
               saved: query.data?.has(titleId),
