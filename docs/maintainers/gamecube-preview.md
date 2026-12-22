@@ -25,9 +25,12 @@ The new browser simulation is in the separate Dolphin harness at
 stack at a single release revision still needs a deployment rehearsal.
 
 Keep the hold. Both compiler settings show a transition stall and
-scheduled audio interruptions. Rust preparation also costs more.
-Prioritize these issues and independent client testing ahead of
-additional compiler passes.
+scheduled audio interruptions. The [first Resume comparison](../architecture/media-status.md#first-resume-on-the-final-local-image)
+on the final local image found long synchronous Rust rewrite bursts.
+Giving the browser time between fragments improved audio coverage
+but worsened the longest fresh picture gap on two constrained cores.
+Keep the existing runtime pin. Prioritize the remaining interruptions
+and independent client testing ahead of additional compiler passes.
 
 ROMD `fa035583f` pinned `4.2.3-19` at `1d4758f`. This control omits 41 unused
 assets and defers allocation of renderer diagnostics. Across retained
@@ -176,6 +179,12 @@ Recheck affected items when inputs change.
       on Resume. The second round used harness `98afe13`. Check early
       audio from acknowledgement on four cores and two constrained
       cores with `1d4758f`. Keep this probe outside the release.
+- [x] On the final local player image, verify retained representations
+      after restarting the development hosts and restore a new test
+      slot 12 times on each compiler. Compare translation pacing in both
+      orders and separate Rust rewrite scheduling from direct compilation
+      using two checkpoints and a calibrated two-core stress case.
+      The modified scheduling probes remain outside the release.
 - [ ] Address first-restore starvation and measure subsequent transitions
       on additional checkpoints. Compare both launch orders with the
       same capture interval. Check that reduced transition stalls do

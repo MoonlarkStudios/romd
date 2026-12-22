@@ -75,8 +75,9 @@ The 167 assets and the manifest matched the gameplay image byte for
 byte. Across 179 web files the only changes were the ROMD revision
 in the player bundle, its generated filename and the HTML reference
 to that filename. The second image passed the Chromium HTTPS asset
-and default configuration checks. The gameplay observations below
-remain attributed to the earlier image.
+and default configuration checks. The [first Resume follow-up](#first-resume-on-the-final-local-image)
+uses the second image. The following restore, execution, playback and
+endurance results use the earlier image.
 
 **Restore regression.** Eight fresh browser visits on the previously
 affected title ran Rust, C++, C++, Rust, C++, Rust, Rust and C++.
@@ -192,6 +193,119 @@ and peaked at 2,339 MiB. GPU process RSS grew from 402 MiB to its
 shutdowns. Process RSS does not identify a leak or measure GPU
 memory allocation. This run does not establish physical controller
 latency, audible continuity or frame pacing on a tester's device.
+
+#### First Resume on the final local image
+
+The later checks used the same pinned package in the local
+`c8b6773f8` player image and the development portal at `3954978ed`.
+The primary title used a copy of the dedicated qualification profile.
+On restarting the source hosts, the consumer initially refused an
+incomplete launch manifest.
+[Verification with conversion off](../self-hosting/media-processing.md#verify-retained-representations)
+completed seven retained items in 22.3 seconds with none skipped or
+failed. The same game then resumed. This checks local recovery only.
+
+**Packaged player.** A new profile saved a second title through
+Rust, reloaded the slot twice and used Save & Quit. Two fresh visits
+then restored that slot 12 times each, first with C++ and then Rust.
+The harness observed temporary file cleanup without replacing any
+player module. All 24 passed the epoch, pause and listener checks.
+The slowest menu operations took 1,087 ms and 1,108 ms respectively.
+Both visits
+confirmed resumed progress, the local diagnostic download and player
+detachment. Both quit without saving.
+
+The `d03c340` Dolphin harness starts at the first applied restore,
+before listener gain necessarily returns. It observes Web Audio buffer
+coverage, guest video interrupts and fresh presenter tags for the
+same 45 seconds. It leaves the scratch worker shutdown unchanged.
+The harness patches verified modules in memory. Use these results
+to choose investigations. Keep ordinary package qualification separate.
+An early pilot accepted an asynchronous polling result without samples.
+Exclude it. The corrected predicate returns a synchronous false until
+both clocks cover 45 seconds and rejects incomplete windows.
+
+**Translation pacing.** A lets translation run normally. B asks the
+translator to wait briefly for audio replenishment. Each row averages
+two fresh processes on four physical cores. Rust ran A B B A, then C++
+ran B A A B. Within each compiler compare adjacent pairs. The order
+across compilers was fixed. Every visit installed 143 modules. Rust
+reported 16,132 rewrites and one direct fragment. C++ reported neither.
+These are preparation counts, without execution markers.
+
+| Compiler | Pacing | Preparation (s) | 0–5 s uncovered (ms) | 5–15 s uncovered (ms) | 45 s uncovered (ms) | Guest progress (s) | Fresh tags | Longest fresh gap (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | Off | 8.80 | 1,214 | 976 | 2,190 | 41.12 | 2,384 | 225 |
+| Rust | On | 9.13 | 970 | 1,086 | 2,056 | 41.07 | 2,359 | 208 |
+| C++ | Off | 4.98 | 310 | 159 | 468 | 43.57 | 2,514 | 175 |
+| C++ | On | 5.60 | 132 | 210 | 341 | 43.73 | 2,519 | 250 |
+
+The pacer waited 708–914 ms on Rust and 888–972 ms on C++. Every
+pair recovered early coverage and lost some of it during seconds
+5–15. No scheduled gaps occurred in seconds 15–45. Rust lost
+7–43 fresh tags and 17–83 ms of guest progress in both orders.
+C++ gained guest progress but its longest fresh gap grew by
+67–84 ms. Keep pacing off. A silent buffer counts as scheduled.
+No test measured speaker output or display scanout.
+
+**Scheduling the Rust passes.** Dolphin harness `eab9c45` used the same
+45-second observer and left audio-based pacing off in both arms.
+The harness intercepted one more verified file, the compiler wrapper.
+One arm ran all fragments in a module consecutively. The other
+yielded to the page after at least 2 ms at a complete fragment
+boundary and rechecked cancellation. It applied throughout preparation.
+Both arms measured the rewrite loop, direct attempts, changed-batch
+assembly waits and validation. None of these elapsed times establishes
+host CPU consumption.
+
+Each title and hardware profile used two fresh pairs in opposite
+orders. The primary title used whole, sliced, sliced, whole. The
+second title reversed that sequence. Before each series the harness
+used a dedicated local browser profile. The 143-module case processed
+17,436 fragments and reported 16,132 rewrites. The 40-module case
+processed 5,235 fragments and reported 4,757 rewrites. All admitted
+one direct fragment, with no rejected modules, compiler or assembler
+fallback or scratch warming. The arms agreed on counts. The diagnostic
+does not compare generated bytes or prove execution of those fragments.
+Two earlier launches failed CPU calibration. The results exclude
+them and the unpaired control. The fresh series passed calibration and isolation
+checks. CPU affinity was verified without an exclusive system reservation.
+
+| Title and profile | Slicing | Preparation (s) | Worst rewrite burst (ms) | 45 s uncovered (ms) | Guest progress (s) | Fresh tags | Longest fresh gap (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Primary, four cores | Off | 9.03 | 145–147 | 2,414 | 40.86 | 2,363 | 185 |
+| Primary, four cores | On | 9.89 | 11–13 | 489 | 42.71 | 2,482 | 215 |
+| Second, four cores | Off | 3.96 | 86–89 | 391 | 44.31 | 2,515.5 | 151 |
+| Second, four cores | On | 3.88 | 5–9 | 209 | 44.72 | 2,537.5 | 192 |
+| Primary, two cores at 50% | Off | 22.92 | 307–332 | 13,137 | 28.18 | 1,011 | 446 |
+| Primary, two cores at 50% | On | 25.96 | 41–48 | 10,681 | 28.70 | 1,055.5 | 574 |
+
+Each row gives means except for the range of worst rewrite bursts.
+Slicing reduced uncovered time and increased guest progress and fresh
+tags in all six pairs. On four cores, the primary title still spent
+3.33–3.40 s in synchronous rewriting across both arms. Direct attempts
+took 3.8–5.1 ms and validation 241–258 ms. Breaking up the long
+bursts recovered 1.72–2.13 s of audio coverage while adding 860–864 ms
+of preparation. The second title recovered 66–299 ms of coverage.
+The first scheduled buffer with signal arrived 101–159 ms earlier on
+the primary title and 448–472 ms earlier on the second.
+Both titles had zero uncovered time after second 15 on four cores.
+The direction of the longest fresh gap changed with launch order on
+each title. No steady-state CPU benefit follows from these results.
+
+Under two-core contention, calibration measured 49.5–49.9% of the
+same mask's unloaded throughput. Both sliced runs took longer to
+prepare (+2.77 and +3.30 s) and worsened the longest fresh gap
+(+93 and +164 ms). All four visits lost more than 10 s of scheduled
+audio in the first 45 s. This profile is unsuitable for dependable
+playback and does not represent a specific device.
+
+**Decision.** Retain the scheduling experiment in the harness only.
+Investigate the late picture holds and reduce the time spent in
+the synchronous Rust passes before changing the pinned runtime.
+Require fresh comparisons with unmodified packages and extended
+playback through the later transition. Physical audio, controller and
+display measurements remain open.
 
 #### Previous save controls
 
