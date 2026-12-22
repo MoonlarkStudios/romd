@@ -124,6 +124,23 @@ describe('verifyManifestItemDownload', () => {
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 
+  it('never creates a player URL if cancelled while writing verified media', async () => {
+    const cancel = new AbortController();
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('hello'));
+    const cache = {
+      read: vi.fn().mockResolvedValue(undefined),
+      write: async () => cancel.abort(),
+    };
+    expect(await verifyManifestItemDownload(createItem(), cancel.signal, cache)).toMatchObject({
+      status: 'failed',
+      failure: {
+        message: 'Download was cancelled.',
+      },
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
   it('cancels large-file verification between chunks without exposing a URL', async () => {
     const cancel = new AbortController();
     const block = new NativeBlob([

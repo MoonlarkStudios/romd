@@ -181,7 +181,10 @@ export async function verifyContentDownload(
           )
         : data;
 
-    if (cache && !signal?.aborted) await cache.write(actualSha256, blob);
+    if (cache && !signal?.aborted) {
+      await cache.write(actualSha256, blob);
+      signal?.throwIfAborted();
+    }
 
     return {
       status: 'verified',

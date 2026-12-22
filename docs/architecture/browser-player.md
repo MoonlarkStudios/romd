@@ -97,8 +97,12 @@ The delivery transport and responses retain `no-store`.
 The portal checks each cached Blob against the manifest length and SHA-256
 before use, including each CUE and BIN and the selected GameCube representation.
 A missing, corrupt or unreadable entry falls back to the current download grant.
-Only verified downloads enter the cache. Storage failures leave playback
-available. Save identity still follows the logical game.
+Only verified downloads enter the cache. Playback allows five seconds for
+each index or file lookup and fifteen seconds to store a verified file.
+On timeout the portal skips optional storage for the rest of this launch.
+It still requires a verified file before handing off to the player. These
+deadlines do not limit media transfers or digest checks. Save identity
+still follows the logical game.
 
 One per-origin budget defaults to 2 GiB. The portal skips games larger than
 the limit. Each hit refreshes the file's position in the index. Writes and

@@ -74,7 +74,9 @@ export async function verifyBrowserMedia(
   signal: AbortSignal,
   { account, onFile, renewal }: VerificationOptions = {},
 ): Promise<DownloadVerificationResult<VerifiedGame>> {
-  const cache = account ? await gameCacheForPlayback(account, candidate.sizeBytes) : undefined;
+  const cache = account
+    ? await gameCacheForPlayback(account, candidate.sizeBytes, signal)
+    : undefined;
   signal.throwIfAborted();
   const main = await verifyManifestItemDownload(
     candidate.disc?.storedImage ?? candidate.item,
