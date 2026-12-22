@@ -45,9 +45,13 @@ export async function requestPlaybackMetadata<T>(
     ]);
   } catch {
     launch.throwIfAborted();
+    // Parallel pages share this signal. A failed request must stop its
+    // siblings before the deadline timer is cleared.
+    const timedOut = deadline.signal.aborted;
+    deadline.abort();
     // Transport errors can contain request URLs or other private details.
     throw new Error(
-      deadline.signal.aborted
+      timedOut
         ? 'Preparing your game timed out. Check your connection and try again.'
         : 'Could not prepare your game. Check your connection and try again.',
     );

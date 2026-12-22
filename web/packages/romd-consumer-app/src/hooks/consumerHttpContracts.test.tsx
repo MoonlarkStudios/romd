@@ -469,6 +469,46 @@ describe('consumer title and connection HTTP traversal', () => {
     }
   });
 
+  it.each([
+    'media',
+    'releases',
+  ])('cancels pending playback pages when the %s feed fails first', async (failed) => {
+    const held = Promise.withResolvers<Response>();
+    let pending: Request | undefined;
+    fetchRequest.mockImplementation(async (request) => {
+      const path = new URL(request.url).pathname;
+      if (path.endsWith('/title-1'))
+        return json({
+          id: 'title-1',
+          media: page([], 'more'),
+          releases: page([], 'more'),
+        });
+      if (path.endsWith(`/${failed}`)) return json({}, 503);
+      pending = request;
+      return held.promise;
+    });
+    const { result } = renderHook(
+      () =>
+        useTitleDetail('title-1', {
+          playbackAccountId: 'one',
+        }),
+      {
+        wrapper: harness().wrapper,
+      },
+    );
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.error?.message).toBe(
+      'Could not prepare your game. Check your connection and try again.',
+    );
+    expect(pending?.signal.aborted).toBe(true);
+    await act(async () => {
+      held.resolve(json(page([], 'late')));
+      await held.promise;
+    });
+    expect(fetchRequest).toHaveBeenCalledTimes(3);
+  });
+
   it('rejects a foreign title before following its embedded continuations', async () => {
     fetchRequest.mockResolvedValue(
       json({
