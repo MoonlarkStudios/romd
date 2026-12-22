@@ -102,6 +102,25 @@ completed all seven subjects with conversion off, added six matching
 proofs and left the seven representation records unchanged. A fresh
 launch then created a new browser slot on the public runtime.
 
+This failure repeated after rebuilding the local source hosts on
+`837044634`. Its changes from `af3ff22ea` were documentation only.
+All three hosts had identical media assemblies, but none of the six
+RVZ discs had a proof matching that assembly's module identifier.
+The debug assembly's informational version included the new commit.
+Verification with conversion off completed all seven subjects again,
+added the six matching proofs and left the representation records
+unchanged. The same isolated profile then resumed successfully.
+
+A separate locked Release build of `Romd.Media` held the exported
+sources, SDK, dependencies and output paths fixed. Varying only
+the SDK's `SourceRevisionId` between those two commits changed the
+module identifier. Repeating the first stamp reproduced the first
+assembly byte for byte. Varying only the deployment property
+`RomdSourceRevision` produced byte-identical assemblies. This test
+covers the managed library in a source export. Check the actual
+decoder identities after a rebuild before deciding whether installed
+containers need re-verification.
+
 The same dedicated profile loaded that slot twelve times per visit
 on `-22` with Rust, `-22` with C++, `-20` with C++, then `-22` with Rust.
 All 48 loads passed. Between the second and third visits a separate
@@ -212,6 +231,116 @@ grew by 161 and 154 ms respectively. These results cover one visit
 per setting on one checkpoint and [earlier startup results](#earlier-controls)
 varied with order. Test deferring warmup until audio stabilizes before
 adopting a new policy.
+
+**Delayed warmup.** Dolphin harness `7b7a417` tested the same private
+`-22` image with Rust enabled. Both diagnostic arms intercepted the
+same verified session module. The control stopped warming on Resume.
+The delayed arm forwarded new offers at least five seconds after the
+first applied restore, and only with at least 17 ms of contiguous
+scheduled audio at the offer. It retained no earlier modules for later
+warming. The existing worker limits and shutdown at the end of
+preparation remained in effect. A worker can spend CPU on offers it
+never acknowledges. A completion does not prove that Chromium later
+reused the compiled function.
+
+Each visit used a fresh Chromium process, the same dedicated profile,
+the same numbered slot and the Linux GPU configuration above. All
+four-core visits passed calibration and isolation. They installed
+143 modules, deferred six, reported 16,125 rewrites and one direct
+fragment, and had no compiler fallback or inline assembly retry. These
+are preparation counts. This diagnostic does not count executed
+instructions.
+
+First use `resume-unpaced` with `ROMD_WARMUP_STUDY` in the order
+shown below. Measure passively from the acknowledgement with no
+second restore, steering input or save. Times in the audio columns
+are milliseconds outside scheduled Web Audio buffers.
+
+| Arm | Warmed / forwarded | Preparation (s) | 0–5 s | 5–15 s | 15–45 s | Longest fresh gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 0 / 0 | 8.26 | 1295 | 678 | 0 | 250 |
+| Delayed | 63 / 67 | 8.39 | 946 | 802 | 0 | 252 |
+| Delayed | 68 / 68 | 8.25 | 960 | 705 | 0.44 | 165 |
+| Off | 0 / 0 | 8.26 | 889 | 698 | 0 | 251 |
+
+First offers came 5,007 and 5,122 ms after acknowledgement. The
+0–5 second differences predate those offers. In the following ten
+seconds, uncovered time increased by 124 and 7 ms in the delayed arm.
+The two differences are small relative to variation across visits.
+
+Next use `transition` with `ROMD_SECONDS=120`. Record the initial
+five seconds from acknowledgement, wait for preparation to finish,
+then load the same slot again. Trace fresh submissions during seconds
+60–90 of the second playback. All four longest intervals were bounded
+by two fresh submissions. No submission had an unknown tag.
+
+| Arm | Warmed / forwarded | Early audio gap total (ms) | Longest fresh gap (ms) | Longest guest output interval (ms) | Fresh Hz | P99.9 (ms) | 120 s audio gap total (ms) | Peak renderer RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Delayed | 60 / 63 | 1064 | 666 | 260 | 55.63 | 307 | 618 | 2232 |
+| Off | 0 / 0 | 948 | 750 | 263 | 55.13 | 236 | 606 | 2132 |
+| Off | 0 / 0 | 810 | 634 | 257 | 55.16 | 270 | 548 | 2118 |
+| Delayed | 63 / 64 | 1093 | 618 | 205 | 56.23 | 143 | 492 | 2221 |
+
+Mean speed was 99.33–99.45% by visit. Fresh-submission P50 was
+16.67 ms, P95 16.75–17.56 ms and P99 33.39–33.44 ms. The longest
+hold was 84 and 16 ms shorter with delayed warming. The P99.9 and
+audio effects reversed between pairs. Peak renderer RSS rose by
+100 and 103 MiB. Keep the ordinary stop on restore. The remaining
+holds, memory cost and lack of a repeatable audio benefit outweigh
+this result on a single checkpoint. These traces cannot identify
+which skipped modules caused a later stall. Prioritize measuring
+which functions actually compile during the interruption.
+
+Repeat the passive `resume-unpaced` observation under two-core
+contention. Measured serial throughput was 49.40–49.80% of the
+uncontended two-core reference across the pre- and post-checks.
+All four visits passed calibration, isolation and worker cleanup
+checks, with the same installation counts as above.
+
+| Arm | Warmed / forwarded | Preparation (s) | Guest progress in 45 s (s) | Speed from 5–15 s | Uncovered audio in 45 s (s) | Longest fresh gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Delayed | 34 / 35 | 21.48 | 29.20 | 26.31% | 12.20 | 717 |
+| Off | 0 / 0 | 21.10 | 29.86 | 27.95% | 11.63 | 602 |
+| Off | 0 / 0 | 22.32 | 29.26 | 26.99% | 11.74 | 518 |
+| Delayed | 39 / 39 | 21.34 | 29.75 | 28.17% | 11.83 | 603 |
+
+During seconds 5–15 delayed warming increased uncovered time by
+229 and 112 ms. The controls alone lost over 5.6 seconds of coverage
+in that interval. During seconds 15–45 guest video progress reached
+80.72–81.41% of real time. A quality measurement beginning after
+preparation misses this initial period. Treat the first restore on
+this stress profile as a playback failure even when the harness
+passes. This simulation cannot establish a minimum consumer CPU.
+
+**Compiler comparison during the first restore.** Unset
+`ROMD_WARMUP_STUDY` and repeat `resume-unpaced` on the same profile
+under two-core contention. Use the same image with the default Rust
+configuration and the administrator's C++ setting in both orders.
+The harness still observes the acknowledgement and presentation.
+The ordinary stop on restore remained active. No modules warmed.
+All four visits installed 143 modules and deferred six without an
+assembly retry. Each Rust visit recorded one direct fragment and
+16,125 rewrites. Each C++ visit recorded zero of both. Calibration
+measured 49.47–49.86% and all isolation checks passed.
+
+| Compiler | Preparation (s) | Guest progress in 45 s (s) | 0–5 s uncovered (ms) | 5–15 s uncovered (ms) | 15–45 s uncovered (ms) | 15–45 s speed | Longest fresh gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | 21.05 | 30.00 | 1999 | 5750 | 3924 | 82.63% | 483 |
+| C++ | 13.37 | 35.39 | 1642 | 4747 | 80 | 98.05% | 397 |
+| C++ | 13.77 | 35.69 | 1602 | 4843 | 118 | 98.27% | 668 |
+| Rust | 21.16 | 29.56 | 2067 | 5593 | 4231 | 81.20% | 568 |
+
+Switching to C++ shortened mean preparation by 7.53 seconds and
+reduced uncovered scheduled audio in the first 45 seconds from
+11.78 to 6.52 seconds. Both implementations still lost several
+seconds of coverage during preparation. The longest picture gap
+changed direction. This comparison identifies a cost of enabling
+the Rust configuration under contention. It cannot assign that
+cost to rewriting, direct compilation or scheduling individually.
+Measure their worker and main-thread costs during preparation before
+expanding the default compiler. Keep the administrator override for
+diagnosis. One simulated profile and one checkpoint cannot establish
+a universal backend choice.
 
 **Two-core stress.** With no warmup intervention, launch the corrected
 player with Rust, C++, C++ and Rust. Pin the browser and harness to two

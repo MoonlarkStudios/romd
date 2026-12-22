@@ -188,8 +188,16 @@ Recheck affected items when inputs change.
       source drafts. Verify 5,759 checksums, 5,599 original source files
       against 45 freshly restored Git revisions, 83 notice files and
       the complete independently linked player. Retain the source draft
-      and its review list outside Git. Check the 48 notice inputs absent
-      from the source subset separately before approving redistribution.
+      and its review list outside Git.
+- [x] Run Dolphin Web `9294d0a` with `--notice-inputs`. The third
+      private draft matched both earlier archives byte for byte.
+      All 48 notice inputs absent from the source subset matched their
+      complete files and selected contents, including five npm archives.
+      All 20 inline SVGs matched the staged player. Fifteen have exact
+      path references. Keep the cache manager's translated geometry
+      and the four unmatched icons in manual review. The 22 source
+      tooling tests passed. This evidence covers bytes and provenance
+      inputs only. Redistribution approval remains open.
 - [x] On `c9e5ac72a`, check all six titles in both compiler settings,
       same-tab switching, rollback, 48 slot restores across two images,
       Rust execution markers, simulated worker failure, both operator
@@ -201,9 +209,21 @@ Recheck affected items when inputs change.
 - [x] Trace the complete fresh-picture hold after the steering change.
       Confirm the lazy compilation burst with both compilers. Retain
       the warmup trial as a diagnostic given the early sound losses.
-- [ ] Evaluate delayed warmup on multiple checkpoints and constrained
-      clients. Check early audio from the applied restore separately
-      from later playback. Preserve memory bounds and worker shutdown.
+- [x] With Dolphin harness `7b7a417`, compare delayed warmup in 12
+      calibrated Rust visits on one checkpoint. Measure from the
+      applied restore on four cores and under two-core contention.
+      Separate the later steering change and retain the ordinary stop.
+      The two-core simulation lost over 11 seconds of scheduled sound
+      coverage during the first 45 seconds in both settings.
+- [ ] Address constrained startup before making low-end compatibility
+      claims. Repeat on independent checkpoints and physical clients.
+      Keep diagnostic interventions out of release acceptance.
+- [x] Compare the default Rust setting and the administrator's C++
+      fallback in both orders during the [first restore under contention](../architecture/media-status.md#privileged-register-access-and-private-player-comparison).
+      Both lost scheduled sound coverage. Rust averaged 7.53 seconds
+      more preparation time and 5.27 seconds more uncovered audio in
+      the first 45 seconds. Prioritize this difference over adding
+      more direct translations to the candidate.
 - [x] With Dolphin harness `0061592`, pass 543 unit tests, the NES
       control with GameCube on and off and six fresh launches of the
       affected GameCube title after all builds ended. The one earlier
