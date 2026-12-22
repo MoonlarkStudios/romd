@@ -1,6 +1,9 @@
+import { Blob as NativeBlob } from 'node:buffer';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { IDBFactory } from 'fake-indexeddb';
 import { useLocation } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
+import { gameCacheForPlayback, gameCacheUsage } from '../../services/gameCache';
 import { render } from '../../test/utils/render';
 import { AppLayout } from './AppLayout';
 
@@ -103,6 +106,83 @@ describe('AppLayout search', () => {
         })
         .every((link) => !link.hasAttribute('aria-current')),
     ).toBe(true);
+  });
+
+  it('manages the browser game cache from the account menu', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    const cache = await gameCacheForPlayback('user', 5);
+    await cache?.write(
+      'file',
+      new NativeBlob([
+        'hello',
+      ]),
+    );
+    render(<AppLayout />, {
+      withAuth: false,
+    });
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Account',
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole('menuitem', {
+        name: 'Game cache',
+      }),
+    );
+    expect(await screen.findByText('5 B cached')).toBeInTheDocument();
+    const limit = screen.getByRole('combobox', {
+      name: 'Storage limit',
+    });
+    expect(limit).toHaveDisplayValue('2 GB');
+    fireEvent.change(limit, {
+      target: {
+        value: String(1024 ** 3),
+      },
+    });
+    const apply = screen.getByRole('button', {
+      name: 'Apply limit',
+    });
+    fireEvent.click(apply);
+    await waitFor(async () => expect((await gameCacheUsage()).limitBytes).toBe(1024 ** 3));
+    const clear = screen.getByRole('button', {
+      name: 'Clear cache',
+    });
+    await waitFor(() => expect(clear).toBeEnabled());
+    fireEvent.click(clear);
+    expect(await screen.findByText('0 B cached')).toBeInTheDocument();
+    expect(limit).toHaveDisplayValue('1 GB');
+    fireEvent.change(limit, {
+      target: {
+        value: '0',
+      },
+    });
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Turn off',
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', {
+          name: 'Turn off',
+        }),
+      ).toBeDisabled(),
+    );
+    await waitFor(() => expect(clear).toBeEnabled());
+    expect(await gameCacheForPlayback('user', 5)).toBeUndefined();
+    clear.focus();
+    fireEvent.keyDown(clear, {
+      key: 'Escape',
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', {
+          name: 'Account',
+        }),
+      ).toHaveFocus(),
+    );
   });
 
   it('lists the primary destinations in a labelled main navigation', () => {

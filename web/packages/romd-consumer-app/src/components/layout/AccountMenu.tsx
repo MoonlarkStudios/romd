@@ -2,11 +2,18 @@ import { Avatar, Menu, UnstyledButton } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import type { CurrentUser } from '@romd/consumer-api-client';
 import { romdLayout } from '@romd/foundation';
-import { IconChevronDown, IconDeviceGamepad2, IconLogout, IconPalette } from '@tabler/icons-react';
+import {
+  IconChevronDown,
+  IconDatabase,
+  IconDeviceGamepad2,
+  IconLogout,
+  IconPalette,
+} from '@tabler/icons-react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { ProfileAccountAvatar, ProfileSpotlight } from '../profile/ProfileSpotlight';
 import { useProfileAppearance } from '../profile/useProfileAppearance';
+import { GameCacheDialog } from './GameCacheDialog';
 
 export function AccountMenu({
   user,
@@ -16,6 +23,7 @@ export function AccountMenu({
   onSignOut: () => void;
 }) {
   const [opened, setOpened] = useState(false);
+  const [cacheOpened, setCacheOpened] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const { profile, catalog, save, conflict } = useProfileAppearance(user?.id, opened, () => {
     setOpened(false);
@@ -86,6 +94,14 @@ export function AccountMenu({
               Player controls
             </Menu.Item>
           )}
+          {user && (
+            <Menu.Item
+              leftSection={<IconDatabase size={16} />}
+              onClick={() => setCacheOpened(true)}
+            >
+              Game cache
+            </Menu.Item>
+          )}
           <Menu.Item
             component={Link}
             to="/connections"
@@ -113,6 +129,14 @@ export function AccountMenu({
           </Menu.Item>
         </Menu.Dropdown>
       </Menu>
+      {user && cacheOpened && (
+        <GameCacheDialog
+          onClose={() => {
+            setCacheOpened(false);
+            trigger.current?.focus();
+          }}
+        />
+      )}
       {user && (
         <ProfileSpotlight
           opened={opened}

@@ -1,3 +1,4 @@
+import { Blob as NativeBlob } from 'node:buffer';
 import { MantineProvider } from '@mantine/core';
 import type { ConsumerPlatformBiosItem, ConsumerReleaseManifest } from '@romd/consumer-api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -9,6 +10,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import { IDBFactory } from 'fake-indexeddb';
 import {
   createMemoryRouter,
   Route,
@@ -192,6 +194,38 @@ describe('BrowserPlayer', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('authorizes each launch, skips repeat downloads and isolates server and account changes', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.stubGlobal('Blob', NativeBlob);
+    async function play(expectedRequests: number, server = 'server-a') {
+      vi.mocked(fetch).mockReset();
+      bridgeHarness.create.mockClear();
+      const manifest = createManifest();
+      manifest.serverInstanceId = server;
+      const issue = preparePlayable(createTitle(), manifest);
+      const view = renderPlayer();
+      await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+      expect(issue).toHaveBeenCalledExactlyOnceWith(manifest.releaseId);
+      // Always request both player configurations, even when the ROM is local.
+      expect(fetch).toHaveBeenCalledTimes(expectedRequests);
+      view.unmount();
+    }
+    await play(3);
+    await play(2);
+    vi.mocked(fetch).mockReset();
+    bridgeHarness.create.mockClear();
+    const issue = preparePlayable();
+    issue.mockRejectedValueOnce(new Error('Release access revoked'));
+    const view = renderPlayer();
+    expect(await screen.findByText('Release access revoked')).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(bridgeHarness.create).not.toHaveBeenCalled();
+    view.unmount();
+    authHarness.userId = 'person-b';
+    await play(3);
+    await play(3, 'server-b');
   });
 
   it('stops before issuing a manifest when an older player only advertises the shared Genesis core', async () => {

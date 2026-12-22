@@ -13,6 +13,7 @@ import {
   verifyContentDownload,
   verifyManifestItemDownload,
 } from './downloadVerification';
+import { gameCacheForPlayback } from './gameCache';
 
 export interface VerifiedGame extends VerifiedDownload {
   disc?: PlayerDisc;
@@ -21,6 +22,7 @@ export interface VerifiedGame extends VerifiedDownload {
 }
 
 interface VerificationOptions {
+  account?: string;
   onFile?: (fileNumber: number) => void;
   renewal?: {
     manifest: ConsumerReleaseManifest;
@@ -70,11 +72,14 @@ function renewedItems(original: ConsumerReleaseManifest, next: ConsumerReleaseMa
 export async function verifyBrowserMedia(
   candidate: BrowserPlaybackCandidate,
   signal: AbortSignal,
-  { onFile, renewal }: VerificationOptions = {},
+  { account, onFile, renewal }: VerificationOptions = {},
 ): Promise<DownloadVerificationResult<VerifiedGame>> {
+  const cache = account ? await gameCacheForPlayback(account, candidate.sizeBytes) : undefined;
+  signal.throwIfAborted();
   const main = await verifyManifestItemDownload(
     candidate.disc?.storedImage ?? candidate.item,
     signal,
+    cache,
   );
   if (main.status !== 'verified') return main;
   const { file } = main;
@@ -107,7 +112,11 @@ export async function verifyBrowserMedia(
         const item = byName.get(name);
         if (!item) throw new Error('Missing disc track.');
         onFile?.(tracks.length + 2);
-        let track = await verifyContentDownload(renewed?.get(item.relativePath) ?? item, signal);
+        let track = await verifyContentDownload(
+          renewed?.get(item.relativePath) ?? item,
+          signal,
+          cache,
+        );
         // At most one fresh manifest per track. A second rejection stops the launch.
         if (track.status === 'failed' && track.failure.httpStatus === 401 && renewal) {
           signal.throwIfAborted();
@@ -116,7 +125,7 @@ export async function verifyBrowserMedia(
           renewed = renewedItems(renewal.manifest, next);
           const current = renewed.get(item.relativePath);
           if (!current) throw new Error('Missing disc track.');
-          track = await verifyContentDownload(current, signal);
+          track = await verifyContentDownload(current, signal, cache);
         }
         if (track.status !== 'verified') return track;
         tracks.push(track.file.blob);
