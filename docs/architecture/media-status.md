@@ -56,6 +56,70 @@ gate; an encoding recipe change is a different concern. Follow
 
 ### GameCube browser Preview
 
+**Packaged `4.2.3-19`.** ROMD `fa035583f` used Dolphin Web
+`1d4758f` and harness `7da3c13`. An independent build directory on
+the same Linux host reproduced the archive and manifest. The local
+rootless Podman build used a clean Git export and the verified archive.
+The image revision, frontend software inventory and all 167 asset hashes
+matched. The authenticated source portal and isolated Chromium profile
+used the normal player origin mapped to the image on loopback. These
+tests used hardware WebGPU launch flags on the development workstation.
+Full Docker deployment, independent clients and physical sound, display
+and controllers remain [open gates](../maintainers/gamecube-preview.md).
+
+The new managed media decoder again required six fresh RVZ proofs.
+Verification with conversion off completed in 23 s and left all seven
+stored representation records unchanged. The original `-18` slot
+resumed on Rust, C++ and Rust again. Each visit checked pause, two
+slot restores, advancing output and chains, Save & Quit and frame
+detachment. A cold default boot and an induced Rust worker fetch
+failure passed. The latter recorded one fallback and kept playing.
+Each downloaded report matched the ROMD revision, package digest
+and observed compiler counts. A separate instrumented 15-second run
+counted 92,715 direct completions and 97,250,211 rewritten entries.
+This verifies both paths on that fixture. It gives no CPU speedup
+estimate and says nothing about coverage on other titles.
+
+**Repeated restores on `-19`.** All six titles eventually resumed
+from `-18` slots and passed on both compiler settings. One title
+failed a paused load on C++ before passing three retries across
+both settings. On that title the first C++ stress visit loaded
+the slot 12 times. The first Rust visit failed on load seven.
+Three subsequent 12-load visits passed before a Rust run failed
+on the first load with a missing acknowledgement. The player
+retired the session. The original saved slot remained loadable.
+
+A diagnostic saw removal of the temporary file before acceptance
+on loads seven, eight and nine. Only the ninth timed out. RetroArch
+queues the path and subsequently opens the file. Once opened, an
+unlink can be harmless. The trace did not time the open. A separate
+synthetic clock test reproduced the race directly. Two writes
+4,999 ms apart left no file for the second task to open after
+the first cleanup. Do not distribute this build. Test the corrected
+package on both compilers and retain these failures.
+
+**Two-minute playback on `-19`.** Each launch used a new Chromium
+process, the same profile, a Resume and the same slot reload. The
+playback measurement begins after the slot restore. Launch includes
+the local login and handoff. Preparation can overlap launch. Keep
+the initial Resume audio interval separate.
+
+| Order | Compiler | Launch (s) | Preparation (s) | Mean speed | Changed canvas samples of 120 | Uncovered audio (ms) | Worst gap (ms) | Renderer peak RSS (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Rust | 5.21 | 8.74 | 99.30% | 117 | 652 | 238 | 2,120 |
+| 2 | C++ | 5.39 | 4.76 | 99.33% | 119 | 609 | 283 | 2,130 |
+| 3 | C++ | 5.45 | 4.83 | 99.41% | 119 | 555 | 218 | 2,136 |
+| 4 | Rust | 5.42 | 8.73 | 99.39% | 116 | 579 | 264 | 2,118 |
+
+All four runs slowed to 97.42–97.81% in seconds 60–90. Compared in
+both launch orders, Rust added 3.90–3.98 s of preparation and 24–43 ms
+of uncovered scheduled audio. The change in the worst gap reversed
+with order. Two pairs cannot establish a systematic regression. A
+changed canvas sample once per second cannot establish continuous
+delivery of fresh frames. The transition remains a playback concern.
+
+#### Earlier controls
+
 **Local candidate only, 2026-12-21.** ROMD `8c4cf3cdf`, Dolphin Web
 `4.2.3-18` at `3387cd0`. Linux x86-64 Chromium on the development workstation
 used explicit hardware WebGPU launch flags. An isolated ROMD source portal
