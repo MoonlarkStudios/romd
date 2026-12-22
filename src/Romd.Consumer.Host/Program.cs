@@ -110,8 +110,8 @@ try
     // Match the consumer router on direct visits without intercepting API or missing asset requests.
     string[] consumerSpaRoutes =
     [
-        "/", "login", "auth/callback", "library", "my-games", "play-later", "systems", "systems/{systemKey:nonfile}",
-        "player-controls", "connections", "sessions", "activity", "activity/sessions/{sessionId:nonfile}",
+        "/", "login", "auth/callback", "library", "my-games", "play-later", "systems", "systems/{path:nonfile}",
+        "player-controls", "connections", "sessions", "activity", "activity/sessions/{path:nonfile}",
         "titles/{*path:nonfile}", "collections/{*path:nonfile}"
     ];
     foreach (string route in consumerSpaRoutes)
