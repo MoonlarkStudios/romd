@@ -11,6 +11,23 @@ function source() {
   return {
     ...privateFields,
     dolphinRustEnabled: true,
+    _DolphinWeb_JitTableFull: () => 0,
+    _DolphinWeb_JitEngineRejectCount: () => 2,
+    _DolphinWeb_JitTransientRejectCount: () => 0,
+    _DolphinWeb_StaleXfbHeld: () => 7,
+    _DolphinWeb_StaleXfbHeldPreload: () => 1,
+    _DolphinWeb_AudioStats: vi.fn(() => 42),
+    UTF8ToString: vi.fn(() =>
+      JSON.stringify({
+        rate: 48000,
+        submitted: 24576,
+        rejected: 0,
+        suspended: 16,
+        restarts: 1,
+        resets: 3,
+        details: 'private',
+      }),
+    ),
     HEAPU8: new Uint8Array([
       17,
       24,
@@ -78,6 +95,11 @@ it('only exports known signals and separates queued work from observed chaining'
       jspi: expect.any(Boolean),
     },
     rustEnabled: true,
+    blockJit: {
+      tableFull: false,
+      engineRejections: 2,
+      transientRejections: 0,
+    },
     compiler: {
       policy: true,
       requested: false,
@@ -98,6 +120,16 @@ it('only exports known signals and separates queued work from observed chaining'
       active: true,
       direct: true,
       restoreAcknowledged: false,
+      stalePicturesHeld: 7,
+      stalePicturesHeldAcrossLoad: 1,
+    },
+    audioDriver: {
+      rateHz: 48000,
+      submittedFrames: 24576,
+      rejectedFrames: 0,
+      suspendedFrames: 16,
+      restarts: 1,
+      resets: 3,
     },
     audioContext: 'running',
   });
@@ -118,9 +150,13 @@ it('omits raw failures and distinguishes unavailable counters from zero', () => 
   expect(missing.compiler).toBeNull();
   expect(missing.presentation).toBeNull();
   expect(missing.audioContext).toBeNull();
+  expect(missing.audioDriver).toBeNull();
   expect(missing.gpuStartupMs).toBeNull();
   expect(missing.wasmMemoryBytes).toBeNull();
   const invalid = gameCubeDiagnostics({
+    _DolphinWeb_JitTableFull: () => 2,
+    _DolphinWeb_JitEngineRejectCount: () => -1,
+    _DolphinWeb_JitTransientRejectCount: () => 2 ** 35,
     dolphinRegions: () => ({
       state: 'private',
       chained: 0,
@@ -166,9 +202,16 @@ it('omits raw failures and distinguishes unavailable counters from zero', () => 
     fallbackEvents: null,
   });
   expect(invalid.audioContext).toBeNull();
+  expect(invalid.blockJit).toEqual({
+    tableFull: null,
+    engineRejections: 4294967295,
+    transientRejections: null,
+  });
   expect(invalid.presentation).toEqual({
     active: null,
     direct: null,
+    stalePicturesHeld: null,
+    stalePicturesHeldAcrossLoad: null,
     restoreAcknowledged: null,
   });
   expect(
@@ -177,6 +220,21 @@ it('omits raw failures and distinguishes unavailable counters from zero', () => 
       invalid,
     ]),
   ).not.toContain('private');
+});
+
+it('bounds driver reads and discards malformed data without failing the report', () => {
+  const core = source();
+  core._DolphinWeb_AudioStats.mockReturnValueOnce(0);
+  expect(gameCubeDiagnostics(core).audioDriver).toBeNull();
+  expect(core.UTF8ToString).not.toHaveBeenCalled();
+  core.UTF8ToString.mockReturnValueOnce('private');
+  expect(gameCubeDiagnostics(core).audioDriver).toBeNull();
+  expect(core.UTF8ToString).toHaveBeenCalledWith(42, 256);
+  core.UTF8ToString.mockReturnValueOnce('{"rate":"private","resets":-1,"restarts":0}');
+  const driver = gameCubeDiagnostics(core).audioDriver;
+  expect(driver?.rateHz).toBeNull();
+  expect(driver?.resets).toBeNull();
+  expect(driver?.restarts).toBe(0);
 });
 
 it('reads on explicit download only, revokes the local URL and removes the control on shutdown', () => {
@@ -199,10 +257,12 @@ it('reads on explicit download only, revokes the local URL and removes the contr
   panel?.querySelector('summary')?.click();
   expect(core.dolphinCompiler).not.toHaveBeenCalled();
   expect(core.dolphinRegions).not.toHaveBeenCalled();
+  expect(core._DolphinWeb_AudioStats).not.toHaveBeenCalled();
   expect(create).not.toHaveBeenCalled();
   button.click();
   expect(core.dolphinCompiler).toHaveBeenCalledOnce();
   expect(core.dolphinRegions).toHaveBeenCalledOnce();
+  expect(core._DolphinWeb_AudioStats).toHaveBeenCalledOnce();
   expect(create).toHaveBeenCalledWith(
     expect.objectContaining({
       type: 'application/json',
