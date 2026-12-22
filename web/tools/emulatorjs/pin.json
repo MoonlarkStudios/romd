@@ -28,13 +28,13 @@
     "dolphin"
   ],
   "dolphin": {
-    "version": "4.2.3-18",
-    "sourceCommit": "3387cd0bc5db728a548a2b7f0a531a75ffd956e0",
-    "manifestSha256": "4b126d8e915e7495c58cf255c0caf0a331c125f5dae05da11810a22bbd7fd1a7",
-    "archiveSha256": "0ffb5f84656fe2d305650a3c5cf1a8f630b701d35ae5c086642010464cc95fa2",
-    "archiveUrl": "https://github.com/MoonlarkStudios/dolphin-web/releases/download/v4.2.3-18/dolphin-web-4.2.3-18.tar.gz",
-    "sourceUrl": "https://github.com/MoonlarkStudios/dolphin-web/releases/download/v4.2.3-18/dolphin-web-4.2.3-18-source.tar.gz",
-    "sourceBytes": 25207743,
-    "sourceSha256": "b255239e5e414721affd6bb4db2cfdf73c150eb65225501542589369adddd57d"
+    "version": "4.2.3-20",
+    "sourceCommit": "af2933545ea57189f52d6a6280c9f9c3d1d09715",
+    "manifestSha256": "b64aae8781b450fafd565952e702ba9624b96a38176b6b1e53c74d283a63d155",
+    "archiveSha256": "79885f8d148f8dedf1f8336a4103970a869e648e2da1b81b551aa9144bcd1a0b",
+    "archiveUrl": "https://github.com/MoonlarkStudios/dolphin-web/releases/download/v4.2.3-20/dolphin-web-4.2.3-20.tar.gz",
+    "sourceUrl": "https://github.com/MoonlarkStudios/dolphin-web/releases/download/v4.2.3-20/dolphin-web-4.2.3-20-source.tar.gz",
+    "sourceBytes": 25276078,
+    "sourceSha256": "de51da5c57c7314feb300e61f186e01329ff9f01f622b1bf738a377c7d5788ce"
   }
 }

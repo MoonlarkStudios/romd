@@ -12,11 +12,15 @@ The 3× native CPU research target is separate from release acceptance.
 
 **Hold for qualification.** The integrated candidate includes
 [My Games](https://github.com/MoonlarkStudios/romd/pull/274) and Dolphin Web
-`3387cd0bc5db728a548a2b7f0a531a75ffd956e0`. The
+`af2933545ea57189f52d6a6280c9f9c3d1d09715`. The
 [player pin](../../web/tools/emulatorjs/pin.json) identifies the player,
-manifest and source digests for `4.2.3-18`. The qualification harness is at `9f9a9b8`.
-Later Dolphin test or documentation commits are
-not inputs to this archive. See the [browser results](../architecture/media-status.md#gamecube-browser-preview)
+manifest and source digests for `4.2.3-20`. This version cancels the
+previous restore’s cleanup timer before reusing the temporary file.
+An older timer could otherwise remove a queued restore and end the
+session. The saved slot format and compiler modules are unchanged.
+Check WebGPU and WebGL 2 availability before issuing a disc grant.
+
+See the [browser results](../architecture/media-status.md#gamecube-browser-preview)
 for tested configurations and unresolved interruptions.
 
 Use the [package procedure](../../web/docs/development.md#gamecube-player-package)

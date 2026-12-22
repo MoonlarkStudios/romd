@@ -56,7 +56,24 @@ gate; an encoding recipe change is a different concern. Follow
 
 ### GameCube browser Preview
 
-**Local candidate only, 2026-12-21.** ROMD `8c4cf3cdf`, Dolphin Web
+**Restore qualification, 2026-12-21.** The local ROMD `26a9ff1c5` player
+used Dolphin Web `4.2.3-20` at `af29335`. In earlier builds, an old
+cleanup timer could delete the temporary input to a second restore.
+The emulator could then miss its acknowledgement deadline and the player
+would end the session. The original browser slot survived. A synthetic
+clock reproduced this on `-18` and `-19`. With the timer fix, all twelve
+synthetic loads passed, including cleanup of the final temporary file.
+Packaged gameplay also passed 48 repeated loads each with Rust and C++.
+The compiler modules and save format are unchanged.
+
+The restore fix does not resolve all presentation and audio interruptions.
+Two local two-minute runs per compiler still measured 563–611 ms of
+uncovered scheduled audio with Rust and 472–599 ms with C++. These
+windows began after Resume and a second slot load. They do not establish
+first-Resume audio continuity, physical controller latency or performance
+on other devices.
+
+**Earlier local candidate, 2026-12-21.** ROMD `8c4cf3cdf`, Dolphin Web
 `4.2.3-18` at `3387cd0`. Linux x86-64 Chromium on the development workstation
 used explicit hardware WebGPU launch flags. An isolated ROMD source portal
 authorized each title and served verified media. Chromium routed the

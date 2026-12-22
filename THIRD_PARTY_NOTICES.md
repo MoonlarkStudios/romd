@@ -148,7 +148,7 @@ WebGPU support and Rust modules. The versioned `/dolphin/<version>/`
 directory on the player origin contains `manifest.json`, `sources.json`
 and `licenses/`. The source index identifies the exact integration commit,
 upstream revisions, build inputs and notices. The
-[Dolphin Web 4.2.3-18 source archive](https://github.com/MoonlarkStudios/dolphin-web/releases/download/v4.2.3-18/dolphin-web-4.2.3-18-source.tar.gz)
+[Dolphin Web 4.2.3-20 source archive](https://github.com/MoonlarkStudios/dolphin-web/releases/download/v4.2.3-20/dolphin-web-4.2.3-20-source.tar.gz)
 includes the integration, upstream source files, patches, Rust inputs,
 rebuild guide and supplementary component credits. A rebuild needs network
 access for the pinned Git trees, tools and npm dependencies. Keep this
