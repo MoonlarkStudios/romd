@@ -1,10 +1,13 @@
 import { getConsumerLibraryPublication } from '@romd/consumer-api-client';
-import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type Query, type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { playLaterAccountKey } from './playLaterQueryKeys';
 
-export function refreshLibraryQueries(cache: QueryClient) {
+export function refreshLibraryQueries(
+  cache: QueryClient,
+  isOutdated: (query: Query) => boolean = () => true,
+) {
   // Reset infinite queries as well as single pages so cursors from an older publication
   // cannot keep old games in a later page or be sent with the new library.
   // Playback capability describes the deployment, not the library. Resetting it
@@ -16,8 +19,14 @@ export function refreshLibraryQueries(cache: QueryClient) {
     predicate: (query) =>
       query.queryKey[1] !== 'currentUser' &&
       query.queryKey[1] !== 'playbackTitle' &&
-      query.queryKey[1] !== 'browser-playback-capability',
+      query.queryKey[1] !== 'browser-playback-capability' &&
+      isOutdated(query),
   });
+}
+
+function settledBefore({ state }: Query, time: number) {
+  const settledAt = Math.max(state.dataUpdatedAt, state.errorUpdatedAt);
+  return settledAt > 0 && settledAt < time;
 }
 
 export function useRefreshLibrary() {
@@ -38,6 +47,7 @@ export function LibraryPublicationObserver() {
     userId?: string;
     version?: string | null;
   }>({});
+  const requestedAt = useRef(0);
   const observed = useQuery({
     queryKey: [
       'library-publication',
@@ -47,6 +57,7 @@ export function LibraryPublicationObserver() {
     staleTime: 0,
     refetchInterval: 15_000,
     queryFn: async ({ signal }) => {
+      requestedAt.current = Date.now();
       const result = await getConsumerLibraryPublication({
         signal,
       });
@@ -79,8 +90,13 @@ export function LibraryPublicationObserver() {
         ],
       });
     } else if (observed.data !== undefined && old.version !== observed.data) {
-      // Browse can already be reading an older snapshot before the first observation resolves.
-      void refreshLibraryQueries(cache);
+      // The first observation is requested ahead of the page's own reads, so those are kept. Only
+      // replace results that settled before it, such as while the version was unavailable.
+      const firstRequest = old.version === undefined ? requestedAt.current : undefined;
+      void refreshLibraryQueries(
+        cache,
+        firstRequest === undefined ? undefined : (query) => settledBefore(query, firstRequest),
+      );
     }
   }, [
     userId,
