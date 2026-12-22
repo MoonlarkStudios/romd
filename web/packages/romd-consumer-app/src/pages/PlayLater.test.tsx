@@ -487,6 +487,70 @@ describe('Play Later', () => {
   it.each([
     false,
     true,
+  ])('changes only the chosen game while Browse checks the others again (already saved: %s)', async (saved) => {
+    const server = fakeServer();
+    if (saved)
+      server.saved.alice = [
+        mario,
+      ];
+    const user = userEvent.setup();
+    render(
+      <Portal
+        id="alice"
+        cache={cacheForTest()}
+      />,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/library',
+          ],
+        },
+      },
+    );
+    const chosen = await screen.findByRole('button', {
+      name: 'Play Later for Super Mario Bros.',
+      pressed: saved,
+    });
+    const other = screen.getByRole('button', {
+      name: 'Play Later for Super Metroid',
+      pressed: false,
+    });
+    const respond = server.respond.getMockImplementation();
+    const recheck = Promise.withResolvers<Response>();
+    const rechecked = vi.fn();
+    server.respond.mockImplementation(async (request) => {
+      if (new URL(request.url).pathname.endsWith('/membership')) {
+        rechecked();
+        return recheck.promise;
+      }
+      return respond?.(request) ?? Response.error();
+    });
+
+    await user.click(chosen);
+    await waitFor(() => expect(rechecked).toHaveBeenCalled());
+
+    expect(other).not.toHaveAttribute('aria-busy');
+    expect(other).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => expect(chosen).not.toHaveAttribute('aria-busy'));
+    expect(chosen).toHaveAttribute('aria-pressed', String(!saved));
+
+    // The server still has the last word, for example after a change on another device.
+    await act(async () =>
+      recheck.resolve(
+        Response.json({
+          titleIds: [
+            metroid.id,
+          ],
+        }),
+      ),
+    );
+    await waitFor(() => expect(other).toHaveAttribute('aria-pressed', 'true'));
+    expect(chosen).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it.each([
+    false,
+    true,
   ])('preserves directional focus until a delayed removal finishes (move away: %s)', async (move) => {
     const server = fakeServer();
     server.saved.alice = [
