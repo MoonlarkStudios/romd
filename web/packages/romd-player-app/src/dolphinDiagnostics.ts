@@ -1,8 +1,11 @@
 import pin from '../../../tools/emulatorjs/pin.json';
 
+declare const __ROMD_PLAYER_REVISION__: string | null;
+
 // Treat all values from the loaded runtime as untrusted. Never serialize
 // a runtime object, a message or a caught exception.
 export interface DolphinDiagnosticsSource {
+  HEAPU8?: Uint8Array;
   dolphinRustEnabled?: boolean;
   dolphinCompiler?(): unknown;
   dolphinRegions?(): unknown;
@@ -40,11 +43,16 @@ function state(value: unknown, allowed: string[]) {
 
 // On demand only. The ordinary presenter does not send per-frame events.
 // A single snapshot cannot measure rendering speed or audible continuity.
-export function gameCubeDiagnostics(core: DolphinDiagnosticsSource) {
+export function gameCubeDiagnostics(core: DolphinDiagnosticsSource, gpuStartupMs?: number) {
   const wasm = globalThis.WebAssembly;
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
+    romdPlayerRevision: __ROMD_PLAYER_REVISION__,
+    emulatorJsVersion: pin.version,
     packageVersion: pin.dolphin.version,
+    packageManifestSha256: pin.dolphin.manifestSha256,
+    gpuStartupMs: count(gpuStartupMs),
+    wasmMemoryBytes: read(() => count(core.HEAPU8?.byteLength)),
     capabilities: {
       isolated: globalThis.crossOriginIsolated === true,
       sharedMemory: typeof SharedArrayBuffer === 'function',
@@ -82,6 +90,9 @@ export function gameCubeDiagnostics(core: DolphinDiagnosticsSource) {
           'closed',
         ]),
         chainingObserved: chained === null ? null : chained > 0,
+        preparationMs: count(regions.ms),
+        modules: count(regions.modules),
+        warmed: count(regions.warmed),
       };
     }),
     presentation: read(() => {
@@ -110,6 +121,7 @@ export function installGameCubeDiagnostics(
   view: Window,
   core: DolphinDiagnosticsSource,
   signal: AbortSignal,
+  gpuStartupMs?: number,
 ): void {
   if (signal.aborted) return;
   const doc = view.document;
@@ -133,7 +145,7 @@ export function installGameCubeDiagnostics(
     () => {
       try {
         const link = doc.createElement('a');
-        const json = JSON.stringify(gameCubeDiagnostics(core), null, 2);
+        const json = JSON.stringify(gameCubeDiagnostics(core, gpuStartupMs), null, 2);
         const url = URL.createObjectURL(
           new Blob(
             [

@@ -11,6 +11,11 @@ function source() {
   return {
     ...privateFields,
     dolphinRustEnabled: true,
+    HEAPU8: new Uint8Array([
+      17,
+      24,
+      31,
+    ]),
     dolphinCompiler: vi.fn(() => ({
       ...privateFields,
       policy: true,
@@ -23,6 +28,9 @@ function source() {
       ...privateFields,
       state: 'ready',
       chained: 75000,
+      ms: 1035,
+      modules: 143,
+      warmed: 0,
     })),
     presentation: {
       stats: {
@@ -54,10 +62,15 @@ afterEach(() => {
 
 it('only exports known signals and separates queued work from observed chaining', () => {
   const core = source();
-  const report = gameCubeDiagnostics(core);
+  const report = gameCubeDiagnostics(core, 306);
   expect(report).toEqual({
-    schemaVersion: 1,
+    schemaVersion: 2,
+    romdPlayerRevision: null,
+    emulatorJsVersion: pin.version,
     packageVersion: pin.dolphin.version,
+    packageManifestSha256: pin.dolphin.manifestSha256,
+    gpuStartupMs: 306,
+    wasmMemoryBytes: 3,
     capabilities: {
       isolated: expect.any(Boolean),
       sharedMemory: expect.any(Boolean),
@@ -77,6 +90,9 @@ it('only exports known signals and separates queued work from observed chaining'
     regions: {
       state: 'ready',
       chainingObserved: true,
+      preparationMs: 1035,
+      modules: 143,
+      warmed: 0,
     },
     presentation: {
       active: true,
@@ -102,10 +118,15 @@ it('omits raw failures and distinguishes unavailable counters from zero', () => 
   expect(missing.compiler).toBeNull();
   expect(missing.presentation).toBeNull();
   expect(missing.audioContext).toBeNull();
+  expect(missing.gpuStartupMs).toBeNull();
+  expect(missing.wasmMemoryBytes).toBeNull();
   const invalid = gameCubeDiagnostics({
     dolphinRegions: () => ({
       state: 'private',
       chained: 0,
+      ms: 'private',
+      modules: 1.5,
+      warmed: -1,
     }),
     dolphinCompiler: () => ({
       policy: 'private',
@@ -131,6 +152,9 @@ it('omits raw failures and distinguishes unavailable counters from zero', () => 
   expect(invalid.regions).toEqual({
     state: null,
     chainingObserved: false,
+    preparationMs: null,
+    modules: null,
+    warmed: null,
   });
   expect(invalid.compiler).toEqual({
     policy: null,
