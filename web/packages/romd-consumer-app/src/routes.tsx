@@ -6,6 +6,11 @@ import { TitlePreviewScope } from './components/navigation/TitleCardContext';
 import { StatusState } from './components/status/StatusState';
 import { RouteError } from './pages/RouteError';
 
+const Account = lazy(() =>
+  import('./pages/Account').then((module) => ({
+    default: module.Account,
+  })),
+);
 const Activity = lazy(() =>
   import('./pages/Activity').then((module) => ({
     default: module.Activity,
@@ -172,6 +177,10 @@ export const routes: RouteObject[] = [
           {
             path: 'connections',
             element: <Connections />,
+          },
+          {
+            path: 'account',
+            element: <Account />,
           },
           {
             path: 'sessions',

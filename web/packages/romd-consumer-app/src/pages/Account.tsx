@@ -1,0 +1,110 @@
+import { Button, PasswordInput, Stack, Text, Title } from '@mantine/core';
+import { type ProblemDetails, replaceConsumerPassword } from '@romd/consumer-api-client';
+import { useMutation } from '@tanstack/react-query';
+import { type FormEvent, useState } from 'react';
+import { useAuth } from '../contexts/AuthContext';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
+
+export function Account() {
+  useDocumentTitle('Account');
+  const { user, logout } = useAuth();
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [mismatched, setMismatched] = useState(false);
+  const change = useMutation({
+    mutationFn: async () => {
+      const { error, response } = await replaceConsumerPassword({
+        body: {
+          currentPassword,
+          newPassword,
+        },
+      });
+      if (!response?.ok) {
+        const problem = error as ProblemDetails | undefined;
+        throw new Error(problem?.detail ?? 'Your password could not be changed.');
+      }
+    },
+    // The server ends every sign-in session, including this one.
+    onSuccess: logout,
+  });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const differs = newPassword !== confirmation;
+    setMismatched(differs);
+    change.reset();
+    if (!differs) change.mutate();
+  };
+
+  return (
+    <Stack maw={420}>
+      <Title
+        order={1}
+        className="romd-page-heading"
+      >
+        Account
+      </Title>
+      {user && <Text c="dimmed">{user.email}</Text>}
+      <Title
+        order={2}
+        className="romd-section-heading"
+      >
+        Change password
+      </Title>
+      <Text>
+        Changing your password signs you out everywhere, including this browser and your other
+        devices.
+      </Text>
+      <form onSubmit={submit}>
+        <Stack>
+          {/* Lets password managers file the new password under the right account. */}
+          <input
+            type="text"
+            autoComplete="username"
+            value={user?.email ?? ''}
+            readOnly
+            hidden
+          />
+          <PasswordInput
+            label="Current password"
+            autoComplete="current-password"
+            required
+            value={currentPassword}
+            onChange={(event) => setCurrentPassword(event.currentTarget.value)}
+          />
+          <PasswordInput
+            label="New password"
+            description="At least 8 characters, with an uppercase letter, a lowercase letter and a number."
+            autoComplete="new-password"
+            required
+            value={newPassword}
+            onChange={(event) => setNewPassword(event.currentTarget.value)}
+          />
+          <PasswordInput
+            label="Confirm new password"
+            autoComplete="new-password"
+            required
+            error={mismatched && 'The passwords do not match.'}
+            value={confirmation}
+            onChange={(event) => setConfirmation(event.currentTarget.value)}
+          />
+          {change.isError && (
+            <Text
+              c="red"
+              role="alert"
+            >
+              {change.error.message}
+            </Text>
+          )}
+          <Button
+            type="submit"
+            loading={change.isPending}
+          >
+            Change password
+          </Button>
+        </Stack>
+      </form>
+    </Stack>
+  );
+}
