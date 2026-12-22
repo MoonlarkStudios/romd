@@ -405,9 +405,17 @@ and the [schema workflow](../development/dotnet-development.md#postgresql-schema
    scripts/deployment/compose.sh stop romd-admin romd-consumer romd-worker
    ```
 5. If the release changes the CHD decoder, continue with
-   [CHD decoder upgrades](#chd-decoder-upgrades). Otherwise, start PostgreSQL
-   and the worker first from the new release directory, then start the rest
-   of the stack.
+   [CHD decoder upgrades](#chd-decoder-upgrades). For retained RVZ discs,
+   plan for [RVZ decoder re-verification](media-processing.md#rvz-decoder-re-verification)
+   when the managed build changes or its identity is unknown. The same
+   retained verification pass covers both formats. For an RVZ-only change,
+   start PostgreSQL, the worker and admin as in step 2 of the decoder
+   upgrade, keep the old consumer stopped, verify the discs, then start
+   the full stack and verify it as in step 4.
+
+   For upgrades requiring neither procedure, start PostgreSQL and the
+   worker first from the new release directory, then start the rest of
+   the stack.
 
    ```bash
    scripts/deployment/compose.sh up -d --wait --wait-timeout 240 postgres romd-worker &&
@@ -610,8 +618,11 @@ need access to critical CHDs during the rollout, export them beforehand with
    will remain unavailable on the new consumer.
 4. From the new release directory, start the full stack and verify it.
    Confirm sign-in, discovery, and the installed version as in step 6 under
-   [Upgrade](#upgrade). Open a known retained CHD through the consumer after
-   cutover to confirm delivery with the new decoder.
+   [Upgrade](#upgrade). After cutover, check the formats you retain.
+   Open a known CHD through the consumer. For RVZ, request a fresh manifest
+   and download a verified disc through the consumer. For GameCube, also
+   test a fresh launch and, where available, restore a previous save with
+   the same account, profile and player origin.
 
    ```bash
    scripts/deployment/compose.sh up -d --wait --wait-timeout 240 &&

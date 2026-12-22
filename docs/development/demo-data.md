@@ -244,3 +244,10 @@ isolation and owned-cleanup rules apply. Private evidence retains receipts, not
 ROM/BIOS copies. See [source qualification](getting-started.md#source-workflow-qualification).
 This does not establish emulator playback, firmware/core compatibility,
 shared-browser-cookie SSO, or every file in the original collection.
+
+If a previously playable GameCube release is complete after a source
+rebuild but both original and RVZ delivery are unsupported, check the
+running worker and API builds. A changed managed decoder identity requires
+[RVZ re-verification](../self-hosting/media-processing.md#rvz-decoder-re-verification)
+in the affected checkout. A ready demo receipt establishes the earlier
+import. It cannot grant delivery under a new decoder.
