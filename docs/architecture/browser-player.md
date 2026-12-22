@@ -114,6 +114,25 @@ Romd__BrowserPlayback__DefaultPlayerOrigin: ""        # optional
 a clear reason; downloads unaffected. Dev: `appsettings.Development`
 defaults to `http://localhost:5175`.
 
+The launch page allows 15 seconds for its account-specific title request
+including any remaining pages of media and releases. Discovery has a
+separate 15-second deadline covering the consumer response, player
+configuration and JSON decoding. Each playback
+manifest request, including a replacement grant for an expired track,
+has its own 15-second deadline. These deadlines exclude media transfer,
+hashing and player startup. A timeout cancels the request and ends the
+wait even if a blocked body reader ignores cancellation. Playback sends
+each grant request directly for the active account, without queuing
+an offline mutation.
+
+Game details can repeat failed discovery with **Check playability**.
+A manual disc check keeps only the decision for the current account and
+selection. Launch still needs its own grant. On the launch page **Try
+again** starts discovery and requests a fresh manifest in the same
+document. It keeps the original Resume intent subject to the normal
+account and verified-content checks. Leaving the page or changing accounts
+invalidates outstanding work. An old response cannot start the player.
+
 ## Declarative player configuration
 
 `web/tools/emulatorjs/pin.json` is the declarative selection the player

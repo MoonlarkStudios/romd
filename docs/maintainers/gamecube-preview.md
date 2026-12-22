@@ -23,8 +23,10 @@ player document after a runtime upgrade. Both compiler settings then
 requested missing scripts. ROMD `581534cf8` binds the frame to the
 installed document and passed the [local upgrade and rollback checks](../architecture/media-status.md#rebuilding-and-upgrading-the-rc4-player).
 The published images lack this fix. Require the actual deployment to
-pass the upgrade checks with an existing browser profile. Investigate
-the intermittent slot menu delays and handoff timeout separately.
+pass the upgrade checks with an existing browser profile. The local
+successor bounds stalled metadata and retries on the same page.
+Investigate the intermittent slot menu delays and the original handoff
+timeout separately. The injected stall does not identify their cause.
 
 The private `4.2.3-21` comparison changes how Rust compacts rewritten
 code during preparation. It preserves the policy, direct compiler and
@@ -246,6 +248,15 @@ Recheck affected items when inputs change.
       returning browser and a rollback. Require no stale asset requests,
       confirmed saves, successful slot loads and clean exit. Investigate
       any timeout even if a subsequent run succeeds.
+- [x] At `e11eb88d3`, pass web lint, 2,756 web tests and the production
+      web build. With Dolphin harness `ad3d4f2`, verify [same-page
+      recovery](../architecture/media-status.md#recovering-from-a-stalled-playback-manifest)
+      on the local source portal and the `307b6b9a8` player image with
+      both compiler settings. Preserve the separate verification refusal.
+- [ ] Repeat the withheld-manifest recovery and interrupted discovery
+      with the exact candidate through HTTPS. Require bounded feedback,
+      a fresh authorized request and the same saved position. Confirm
+      the full disc transfer can exceed the metadata deadline.
 - [ ] Run the opt-in instructions on independent physical clients.
       Record physical gamepad, sound and display results separately from
       software measurements. Track untested devices explicitly.

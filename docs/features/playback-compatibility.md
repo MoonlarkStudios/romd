@@ -107,6 +107,12 @@ settings. Start with a test profile and a game you can safely restart.
 Leave your usual saves alone. If play is unavailable, report the message
 and where it appeared. Avoid turning off browser protections.
 
+If the connection drops, reconnect and use **Check playability** on
+the game page or **Try again** on the launch page. If you chose
+**Resume**, check that your game returns to the saved position.
+Report whether retry worked and which message you saw. A large disc
+may take longer to download and verify.
+
 If ROMD cannot deliver a disc and suggests checking media verification,
 ask your administrator to check the stored disc. Choose **Try again**
 after they confirm delivery is available. Keep your browser profile

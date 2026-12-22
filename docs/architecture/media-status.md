@@ -148,6 +148,37 @@ Rust reported 4,757 rewrites and one direct fragment. C++ reported
 neither. Repeat the same-page retry across deployed hosts before
 accepting the upgrade.
 
+#### Recovering from a stalled playback manifest
+
+The local consumer at `e11eb88d3` used the production player image
+from `307b6b9a8`, Dolphin Web `4.2.3-20` and qualification harness
+`ad3d4f2`. The first attempt stopped with a disc verification hint.
+The retained RVZ proofs did not match the source hosts' decoder build.
+The seven-item verification job completed without errors. The six RVZ
+representations gained matching proofs and the retained representation
+records remained unchanged. No conversion was requested.
+
+One fresh Chromium profile created a slot with Rust enabled. The
+launch restored it twice and completed Save & Quit. The next two
+visits used the same account, profile and origin. The harness held the
+first launch manifest request before it reached the server. Each visit
+showed the timeout alert without a disc request or player frame, then
+issued a fresh successful request from the same document on **Try again**.
+
+| Resume visit | Timeout through new response | Fields in three seconds | Reported direct / rewritten bodies |
+| --- | ---: | ---: | ---: |
+| C++ | 15,409 ms | 180 | 0 / 0 |
+| Rust | 15,392 ms | 181 | 1 / 16,132 |
+
+Both visits acknowledged a restored epoch, advanced region chaining,
+paused and resumed, downloaded diagnostics and detached the frame on
+Quit without writing another save. The audio context was running.
+These observations establish recovery on this fixture only. Body counts
+refer to preparation. They do not measure execution, speaker output or
+steady-state CPU. The timeout was deliberate. The original intermittent
+handoff failure remains unexplained. Repeat with the exact packaged
+consumer and player over the intended HTTPS origins.
+
 #### Timing a numbered slot restore
 
 On December 22, 2026, the source portal and loopback player image at
