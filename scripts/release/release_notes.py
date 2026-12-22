@@ -7,6 +7,7 @@ import re
 from urllib.parse import urlsplit
 
 from consumer_openapi import ASSET_NAME
+from dolphin_source import source_pin
 from preflight import stable_tag, valid_tag
 from upgrade_baseline import read_baseline
 from verify_release import attestations_name
@@ -28,6 +29,7 @@ def render(repository, tag, revision, source_name, *, qualified=False, promoted_
     docs = project + '/blob/' + tag + '/docs/'
     bundle = f'romd-{tag}-deployment.tar.gz'
     attestations = attestations_name(tag)
+    player_source, _, player_digest = source_pin()
     # Releases stay drafts until qualified, so only maintainers see the unqualified page.
     status = ('**Qualified prerelease · Linux amd64 · Docker Compose**' if qualified
               else '**Draft · qualification in progress**')
@@ -67,6 +69,7 @@ def render(repository, tag, revision, source_name, *, qualified=False, promoted_
 - Import and verify games against DAT catalogs.
 - Curate metadata and artwork, organize collections and share household libraries.
 - Browse and download your games, with isolated browser playback for supported systems.
+- Find recently played games in **My Games** and confirm **Save & quit** saved your progress in this browser.
 
 ### GameCube Preview
 
@@ -92,7 +95,7 @@ and [third-party consumer authentication]({docs}self-hosting/third-party-consume
 
 [Attestations]({download}{attestations}) · [CHD tooling source (GPL)]({download}{source_name})
 
-See the [Dolphin Web package pin]({project}/blob/{tag}/web/tools/emulatorjs/pin.json) and [third-party notices]({project}/blob/{tag}/THIRD_PARTY_NOTICES.md) for the browser runtime revisions and source information.
+[Download the Dolphin Web source, rebuild guide and notices]({player_source}) (SHA-256 `{player_digest}`). See the [Dolphin Web package pin]({project}/blob/{tag}/web/tools/emulatorjs/pin.json) and [third-party notices]({project}/blob/{tag}/THIRD_PARTY_NOTICES.md) for the browser runtime revisions.
 
 The attestations file holds signed provenance and an SBOM for the bundle and for five of the six images it runs: the four ROMD images (admin, consumer, worker and player) and PostgreSQL. The sixth, the nginx ingress, is the upstream image pinned by digest in the bundle's `compose.yaml`; the bundle's attestation covers that pin, and ROMD publishes no separate attestation for the image. Verify them with the [GitHub CLI](https://cli.github.com/); no GitHub login is needed:
 

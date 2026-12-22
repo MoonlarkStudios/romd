@@ -123,9 +123,11 @@ The consumer and player require
 HTTPS or loopback and separate origins. A proxy must preserve both
 documents' isolation headers.
 
-The player build reads `web/tools/emulatorjs/pin.json`. Until a public
-archive is pinned, put the matching `dolphin-web-<version>.tar.gz` in
-the ignored `web/tools/emulatorjs/artifacts/` directory. Keep media, saves
+The player build reads `web/tools/emulatorjs/pin.json`. By default it
+fetches the exact Dolphin Web release archive. For a local rehearsal,
+put the matching `dolphin-web-<version>.tar.gz` in the ignored
+`web/tools/emulatorjs/artifacts/` directory. A mismatched local archive
+stops the build. Keep media, saves
 and compiler workspaces outside the player tree. Run from `web/` before
 starting Vite.
 
@@ -142,10 +144,15 @@ version and digest together. Keep the save format ID stable while the
 serialization format remains compatible. Repeating
 the install with identical bytes is safe. For a separate local build,
 `ROMD_DOLPHIN_PACKAGE` can point Vite directly at the package directory.
-Only stage trusted packages. A private source build requires access to
-Dolphin Web and is not part of the public checkout. For an unpacked
+Only stage trusted packages. For an unpacked
 matching build use `pnpm dolphin:stage /absolute/path/to/package`.
 Production image builds always verify the archive independently.
+
+For the matching sources and build instructions, download
+`dolphin.sourceUrl` and verify `sourceBytes` and `sourceSha256`. From the
+ROMD root, `python3 scripts/release/dolphin_source.py` checks availability
+and the exact source bytes without retaining the download. The player
+image serves the compiled files directly from its own origin.
 
 For a private rebuild, use the reviewed tools in Dolphin Web's
 `release/README.md`. Verify the source kit digest independently and
@@ -154,7 +161,7 @@ source kit includes Git metadata and third-party material. Keep it
 outside the image build context. Check both output digests before
 copying the verified archive into a clean ROMD checkout.
 
-To reproduce the package, check out `dolphin.sourceCommit` in a clean
+To reproduce the package from Git, check out `dolphin.sourceCommit` in a clean
 Dolphin Web checkout and follow its pinned Linux linked-player workflow,
 including its upstream source rebuild. With those inputs in place, run
 the following from that checkout. Use a new bundle directory on every run.

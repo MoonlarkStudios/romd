@@ -128,3 +128,11 @@
 .discovery { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mantine-spacing-xl); margin-top: var(--mantine-spacing-xl); }
 .discovery:empty { display: none; }
 .discovery :global(.romd-rail) > * { flex-basis: calc(clamp(10rem, 16vw, 15rem) * var(--romd-poster-aspect, 0.72)); }
+
+.saveCaption .confirmation {
+  color: var(--romd-accent);
+  white-space: normal;
+}
+.confirmation svg {
+  vertical-align: middle;
+}

@@ -10,21 +10,21 @@ The 3× native CPU research target is separate from release acceptance.
 
 ## Current decision
 
-**Hold for qualification.** The [player pin](../../web/tools/emulatorjs/pin.json)
-selects `4.2.3-20` at Dolphin Web `af29335`. Earlier builds can lose
-the temporary file for a queued load. This version cancels obsolete
-cleanup timers before the next write. Only GameManager and the source
-inventory changed from `-19`. The save format is unchanged. Keep
-the five-second confirmation deadline and the failure retirement path.
+[ROMD v0.3.0-rc.4](https://github.com/MoonlarkStudios/romd/releases/tag/v0.3.0-rc.4)
+at `d13819816` is the packaged reference. It includes My Games
+and Dolphin Web `af29335`. The [player pin](../../web/tools/emulatorjs/pin.json)
+binds the compiled package, manifest and source for `4.2.3-20`.
+Keep this pin for comparisons. Changing any of these inputs requires
+a fresh release qualification. Hold wider GameCube compatibility claims
+until the playback and independent client checks below pass.
 
 The corrected package passed the repeated restore checks in the
 local player image built from ROMD `26a9ff1c5`. The consumer portal at
 `132c96844` also checks WebGL 2 allocation before granting a disc.
 The new browser simulation is in the separate Dolphin harness at
-`61016eb`. The player image and package stayed fixed. The complete
-stack at a single release revision still needs a deployment rehearsal.
+`61016eb`. The player image and package stayed fixed.
 
-Keep the hold. Both compiler settings show a transition stall and
+Both compiler settings show a transition stall and
 scheduled audio interruptions. The [first Resume comparison](../architecture/media-status.md#first-resume-on-the-final-local-image)
 on the final local image found long synchronous Rust rewrite bursts.
 Giving the browser time between fragments improved audio coverage
@@ -47,12 +47,12 @@ harnesses run separately from the packaged runtime.
 See the [browser results](../architecture/media-status.md#gamecube-browser-preview)
 for tested configurations and unresolved interruptions.
 
-The first external build still needs an approved distribution channel
-for the verified archive and corresponding source. A checkout without
-the archive fails closed. Do not merge a pin that hosted builds cannot
-acquire. Use the [private staging procedure](../../web/docs/development.md#gamecube-player-package)
-for local rehearsals. When publication is authorized, pin the immutable
-archive URL and rerun every affected build from a clean checkout.
+Use the [package procedure](../../web/docs/development.md#gamecube-player-package)
+for local rehearsals. Keep public player and source archives together on
+the matching Dolphin Web release. Before merging, require a clean hosted
+build that downloads both artifacts, verifies their digests and checks
+the source archive's embedded pin against the player. A local archive
+alone cannot establish availability to recipients.
 
 ## Preview release notes
 
@@ -115,7 +115,7 @@ A checked integration item only covers the named evidence. Record exact
 inputs, test counts, failures and recovery in private maintainer storage.
 Recheck affected items when inputs change.
 
-- [x] Integrate main through `19c195899` in a separate candidate checkout.
+- [x] Integrate main through `d13819816` in a separate candidate checkout.
       Preserve the original lab selection and development worktrees.
 - [x] Compare independently linked packages, including the manifest,
       provenance and notices. Verify the upstream JS and Wasm pins.
@@ -144,8 +144,10 @@ Recheck affected items when inputs change.
 - [x] Exercise the `-18`, `-19` and `-20` archives in local player images.
       Verify the exact asset set, compiler interfaces and inventory. Reject missing,
       stale or altered inputs and verify the served files in a browser.
-- [ ] Confirm the same checks on hosted CI and after deployment, restart
-      and recovery. No lab selector, private profile or test probe may ship.
+- [x] Verify the hosted package at `d13819816`. The deployment browser
+      checks GameCube configuration, isolation, MIME types and manifest
+      bytes in a separate document. Its playable fixture is synthetic NES.
+      No lab selector, private profile or test probe may ship.
 - [x] Distinguish admission policy, rewriting and direct translation on
       `-18`, `-19` and `-20`.
       Require linked interpreter comparisons in both floating-point modes,
@@ -224,27 +226,36 @@ Recheck affected items when inputs change.
 - [x] Check the pinned nginx TLS listener, live replacement, broken key
       recovery, HTTP/2 and ingress logging locally. Verify all player assets
       over HTTPS with only the player address substituted for Docker DNS.
-- [ ] Repeat the full gates on the immutable release input. Require
-      Docker-only coverage, source advisories, hosted CI and the
-      [packaged rehearsal](release-rehearsal.md) on the candidate commit.
-- [ ] Rehearse the [production deployment](../self-hosting/production-deployment.md)
-      with HTTPS and isolated origins, fresh install, worker-first upgrade,
-      restart, backup, restore, recovery and both fault controls. Verify the
-      image inventory and required scans. Review operator instructions,
-      tester limitations and release notes.
-- [ ] Record independent review and explicitly authorize any publication.
-      Public digests, signatures and upgrade acceptance remain subject to
-      [packaged qualification](packaged-release-qualification.md).
+- [x] Verify the hosted gates on `v0.3.0-rc.4` and its source revision.
+      Main CI includes the [packaged rehearsal](release-rehearsal.md),
+      the supported `v0.1.0` upgrade and recovery using the old backup.
+      That upgrade used a rehearsal build at the same commit.
+- [x] Confirm the downloaded Linux amd64 package passed the hosted
+      [deployment checks](packaged-release-qualification.md) for HTTPS,
+      fresh installation, restart, backup, restore to clean volumes and
+      both fault controls. This does not exercise a browser's GameCube saves.
+- [x] Independently verify the downloaded bundle, inventory and anonymous
+      provenance and SBOM attestations for the bundle and five images.
+      Check the public Dolphin source against the pin and compare the
+      public player archive with the independently rebuilt local copy.
+- [ ] Review operator instructions, tester limitations and release notes.
+      For any successor repeat the gates against its own immutable inputs.
+      Obtain explicit authorization before publication or deployment.
 
 ## Baseline findings
 
-The main [advisories job](https://github.com/MoonlarkStudios/romd/actions/runs/50839005935)
-reported Vite 7.3.7 in the web lock. Require a patched lock and the full
-registered advisory check. The [release rehearsal](https://github.com/MoonlarkStudios/romd/actions/runs/50831482626)
-and [main CI](https://github.com/MoonlarkStudios/romd/actions/runs/49989466739)
-failed at the admin image policy for the Ubuntu shadow packages.
-The candidate refreshes these packages and updates Vite to 7.3.8 and
-parse5 to 8.1.1. Require a fresh passing hosted run and source advisory
-check including the Go reader built with Docker Buildx. Local Podman
-builds and offline image scans supplement those gates. They cannot
-establish Docker Compose ingress, an HTTPS upgrade or disaster recovery.
+The earlier [advisory failure](https://github.com/MoonlarkStudios/romd/actions/runs/50839005935)
+covered Vite 7.3.7. An earlier [rehearsal](https://github.com/MoonlarkStudios/romd/actions/runs/50831482626)
+and [main run](https://github.com/MoonlarkStudios/romd/actions/runs/49989466739)
+failed the admin image policy for Ubuntu shadow packages.
+The candidate refreshes those packages and updates Vite to 7.3.8
+and parse5 to 8.1.1.
+
+For `d13819816`, [CI](https://github.com/MoonlarkStudios/romd/actions/runs/50976577968)
+passed all 18 jobs, including Compose recovery and both deployment drills.
+[Source advisories](https://github.com/MoonlarkStudios/romd/actions/runs/50976577949)
+passed. The [release workflow](https://github.com/MoonlarkStudios/romd/actions/runs/50980863630)
+passed the candidate rehearsal, public Dolphin source check, downloaded
+bundle qualification, image scans and attestation checks. These results
+apply only to the tagged inputs. They do not measure commercial GameCube
+gameplay, audio quality or device compatibility.

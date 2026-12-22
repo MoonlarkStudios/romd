@@ -1,5 +1,6 @@
 import unittest
 
+from dolphin_source import source_pin
 from release_notes import render
 
 
@@ -8,7 +9,9 @@ class ReleaseNotesTests(unittest.TestCase):
         for qualified in (False, True):
             with self.subTest(qualified=qualified):
                 page = render('owner/repo', 'v1.2.3-rc.1', 'a' * 40, 'mame0289.tar.gz', qualified=qualified)
-                for term in ('GameCube Preview', 'Rust compilation by default', 'interpreter fallback',
+                url, _, digest = source_pin()
+                self.assertIn(f']({url}) (SHA-256 `{digest}`)', page)
+                for term in ('My Games', 'GameCube Preview', 'Rust compilation by default', 'interpreter fallback',
                              'In-game memory cards are unavailable', 'local diagnostics'):
                     self.assertIn(term, page)
                 for path in ('docs/features/playback-compatibility.md#trying-gamecube-preview',

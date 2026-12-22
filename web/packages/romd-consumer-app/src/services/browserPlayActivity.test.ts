@@ -74,7 +74,9 @@ describe('browser play activity lifecycle', () => {
     setTime(10000);
     activity.pause();
     setTime(12000);
+    expect(activity.activeSeconds).toBe(5);
     await activity.finish();
+    expect(activity.activeSeconds).toBeUndefined();
     expect(record.mock.calls[1]?.[1].activeDurationSeconds).toBe(5);
   });
 

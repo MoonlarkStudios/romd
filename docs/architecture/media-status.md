@@ -79,7 +79,13 @@ and default configuration checks. The [first Resume follow-up](#first-resume-on-
 uses the second image. The following restore, execution, playback and
 endurance results use the earlier image.
 
-**Restore regression.** Eight fresh browser visits on the previously
+**Restore regression.** An obsolete cleanup timer could remove the
+temporary file for a newer restore before the core accepted it. This
+could end the session without damaging the browser slot. A synthetic
+clock reproduced this on both `-18` and `-19`. All twelve synthetic
+loads and final cleanup passed with `-20`.
+
+Eight fresh browser visits on the previously
 affected title ran Rust, C++, C++, Rust, C++, Rust, Rust and C++.
 All 96 slot loads (12 per visit) advanced the acceptance epoch, with
 playback paused and the listener muted at acknowledgement. The slowest
@@ -373,7 +379,7 @@ delivery of fresh frames. The transition remains a playback concern.
 
 #### Earlier controls
 
-**Local candidate only, 2026-12-21.** ROMD `8c4cf3cdf`, Dolphin Web
+**Earlier local candidate, 2026-12-21.** ROMD `8c4cf3cdf`, Dolphin Web
 `4.2.3-18` at `3387cd0`. Linux x86-64 Chromium on the development workstation
 used explicit hardware WebGPU launch flags. An isolated ROMD source portal
 authorized each title and served verified media. Chromium routed the

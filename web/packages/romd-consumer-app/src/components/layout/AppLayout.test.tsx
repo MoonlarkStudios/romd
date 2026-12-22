@@ -58,6 +58,22 @@ describe('AppLayout search', () => {
       active: 'Consoles',
     },
     {
+      titleReturn: {
+        href: '/my-games',
+        label: 'My Games',
+        section: 'personal',
+      },
+      active: 'My Games',
+    },
+    {
+      titleReturn: {
+        href: '/activity',
+        label: 'Play history',
+        section: 'personal',
+      },
+      active: 'My Games',
+    },
+    {
       titleReturn: undefined,
       active: 'Browse',
     },
@@ -109,6 +125,7 @@ describe('AppLayout search', () => {
         'Browse',
         'Collections',
         'Consoles',
+        'My Games',
       ]);
     }
   });

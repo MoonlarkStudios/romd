@@ -8,9 +8,11 @@ export function GamePreview({
   game,
   variant = 'browse',
   eyebrow,
+  metadata,
 }: {
   game: ConsumerTitleCard;
-  variant?: 'browse' | 'pick' | 'series';
+  variant?: 'browse' | 'pick' | 'series' | 'recent';
+  metadata?: ReactNode;
   eyebrow?: ReactNode;
 }) {
   return (
@@ -23,6 +25,7 @@ export function GamePreview({
         game={game}
         variant={variant}
         eyebrow={eyebrow}
+        metadata={metadata}
       />
     </div>
   );
@@ -32,9 +35,11 @@ function Scene({
   game,
   variant,
   eyebrow,
+  metadata,
 }: {
   game: ConsumerTitleCard;
   variant: string;
+  metadata?: ReactNode;
   eyebrow: ReactNode;
 }) {
   const [failed, setFailed] = useState(false);
@@ -43,7 +48,7 @@ function Scene({
     : game.artwork?.some((item) => item.role === 'Hero' && item.url)
       ? 'Hero'
       : null;
-  const withCover = variant !== 'browse' || !landscape || failed;
+  const withCover = variant === 'series' || variant === 'pick' || !landscape || failed;
   const facts = [
     game.system.compactLabel,
     game.releaseDate?.slice(0, 4),
@@ -68,7 +73,7 @@ function Scene({
             style={{
               height: '100%',
             }}
-            priority
+            priority={variant !== 'recent'}
             onError={() => setFailed(true)}
           />
         </div>
@@ -81,7 +86,7 @@ function Scene({
             style={{
               height: '100%',
             }}
-            priority
+            priority={variant !== 'recent'}
             fallback={<ArtworkFallback name={game.name} />}
           />
         </div>
@@ -97,7 +102,7 @@ function Scene({
                 height: '100%',
                 aspectRatio: 'auto',
               }}
-              priority
+              priority={variant !== 'recent'}
               alt={game.name}
               fallback={name}
             />
@@ -105,7 +110,7 @@ function Scene({
             name
           )}
         </div>
-        <div className={`romd-body ${classes.facts}`}>{facts.join('  ·  ')}</div>
+        <div className={`romd-body ${classes.facts}`}>{metadata ?? facts.join('  ·  ')}</div>
       </div>
     </div>
   );

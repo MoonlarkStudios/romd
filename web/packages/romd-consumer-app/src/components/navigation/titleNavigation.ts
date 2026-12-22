@@ -12,7 +12,7 @@ export interface TitleCardReturn {
 export interface ReturnContext {
   href: string;
   label: string;
-  section: 'home' | 'browse' | 'systems' | 'collections';
+  section: 'home' | 'browse' | 'systems' | 'collections' | 'personal';
   scroll?: {
     y: number;
     rails: Record<string, number>;
@@ -24,6 +24,13 @@ export interface ReturnContext {
 }
 export const DestinationNavigationName = createContext<string | null>(null);
 const systemDetailPath = /^\/systems\/[A-Za-z0-9_-]+$/;
+function personalLabel(path: string) {
+  if (path === '/my-games') return 'My Games';
+  if (path === '/play-later') return 'Play Later';
+  if (path === '/activity') return 'Play history';
+  if (/^\/activity\/sessions\/[A-Za-z0-9_-]+$/.test(path)) return 'Play session';
+}
+
 const fallback: ReturnContext = {
   href: '/library',
   label: 'Browse',
@@ -44,18 +51,19 @@ export function readReturnContext(state: unknown): ReturnContext {
   const section =
     path === '/library'
       ? 'browse'
-      : path === '/' || path === '/play-later'
-        ? 'home'
-        : /^\/collections\/[A-Za-z0-9_-]+$/.test(path)
-          ? 'collections'
-          : systemDetailPath.test(path)
-            ? 'systems'
-            : null;
+      : personalLabel(path)
+        ? 'personal'
+        : path === '/'
+          ? 'home'
+          : /^\/collections\/[A-Za-z0-9_-]+$/.test(path)
+            ? 'collections'
+            : systemDetailPath.test(path)
+              ? 'systems'
+              : null;
   if (!section) return fallback;
   const { titleCard: savedCard, browseCard, collectionId, ...entry } = candidate;
   const titleCard = savedCard ?? (section === 'browse' ? browseCard : undefined);
   const validTitleCard =
-    (section === 'browse' || section === 'systems' || section === 'collections' || path === '/') &&
     titleCard &&
     typeof titleCard.titleId === 'string' &&
     typeof titleCard.entryKey === 'string' &&
@@ -79,8 +87,8 @@ export function readReturnContext(state: unknown): ReturnContext {
     label:
       path === '/'
         ? 'Home'
-        : path === '/play-later'
-          ? 'Play Later'
+        : section === 'personal'
+          ? (personalLabel(path) ?? 'My Games')
           : path === '/library'
             ? 'Browse'
             : typeof candidate.label === 'string' && candidate.label.trim()
@@ -116,11 +124,12 @@ export function titleOrigin(
       label: 'Browse',
       section: 'browse',
     };
-  if (location.pathname === '/play-later')
+  const personal = personalLabel(location.pathname);
+  if (personal)
     return {
-      href: '/play-later',
-      label: 'Play Later',
-      section: 'home',
+      href: location.pathname + location.search + location.hash,
+      label: personal,
+      section: 'personal',
     };
   if (/^\/collections\/[A-Za-z0-9_-]+$/.test(location.pathname)) {
     const search = collectionsSearch(location.state);
@@ -147,7 +156,10 @@ export function titleOrigin(
 }
 
 export function titleRailKey(element: Element): string | undefined {
-  return element.closest<HTMLElement>('[data-navigation-rail]')?.dataset.navigationRail;
+  return (
+    element.closest<HTMLElement>('[data-navigation-entry]')?.dataset.navigationEntry ??
+    element.closest<HTMLElement>('[data-navigation-rail]')?.dataset.navigationRail
+  );
 }
 
 export function captureReturnScroll(): NonNullable<ReturnContext['scroll']> {

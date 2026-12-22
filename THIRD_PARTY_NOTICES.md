@@ -147,8 +147,12 @@ package includes the matched EmulatorJS frontend, RetroArch, Dolphin,
 WebGPU support and Rust modules. The versioned `/dolphin/<version>/`
 directory on the player origin contains `manifest.json`, `sources.json`
 and `licenses/`. The source index identifies the exact integration commit,
-upstream revisions, build inputs and notices. Keep corresponding source
-and build instructions available to recipients with the package.
+upstream revisions, build inputs and notices. The
+[Dolphin Web 4.2.3-20 source archive](https://github.com/MoonlarkStudios/dolphin-web/releases/download/v4.2.3-20/dolphin-web-4.2.3-20-source.tar.gz)
+includes the integration, upstream source files, patches, Rust inputs,
+rebuild guide and supplementary component credits. A rebuild needs network
+access for the pinned Git trees, tools and npm dependencies. Keep this
+source, its notices and build instructions available with the player.
 The image inventory records the archive and manifest checksums.
 
 For the other cores, browser playback defaults to the numeric versioned official EmulatorJS CDN

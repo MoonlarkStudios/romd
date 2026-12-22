@@ -697,7 +697,7 @@
       ],
       "cwd": "web",
       "prerequisites": [
-        "Place the pinned archive in web/tools/emulatorjs/artifacts/ until an archive URL is pinned"
+        "Network access or the pinned archive in web/tools/emulatorjs/artifacts/"
       ],
       "local": [
         "pnpm",
@@ -755,6 +755,26 @@
         "web/packages/romd-player-app/dist",
         "{evidence}/player-image-pin.json",
         "--require-dolphin"
+      ],
+      "ci_job": "web",
+      "required_ci": true
+    },
+    {
+      "id": "web.dolphin-source",
+      "groups": [
+        "web.publication"
+      ],
+      "cwd": ".",
+      "prerequisites": [
+        "curl and public access to the matching Dolphin Web source release"
+      ],
+      "local": [
+        "python3",
+        "scripts/release/dolphin_source.py"
+      ],
+      "ci": [
+        "python3",
+        "scripts/release/dolphin_source.py"
       ],
       "ci_job": "web",
       "required_ci": true

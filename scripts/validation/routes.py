@@ -215,7 +215,8 @@ SOURCE_CONTRACTS = '${{ fromJSON(steps.scope.outputs.plan).contracts }}'
 SCOPED_ROUTES = {
     **dict.fromkeys(('quality.dotnet-style', 'quality.dotnet-style-smoke', 'openapi.consumer-compatibility',
                      'openapi.consumer-compatibility-smoke'), SOURCE_CONTRACTS),
-    **dict.fromkeys(('web.dolphin-acquire', 'web.dolphin-verify'), '${{ fromJSON(needs.source-checks.outputs.plan).publication }}'),
+    **dict.fromkeys(('web.dolphin-acquire', 'web.dolphin-verify', 'web.dolphin-source'),
+                    '${{ fromJSON(needs.source-checks.outputs.plan).publication }}'),
     'openapi.drift': '${{ fromJSON(needs.source-checks.outputs.plan).contracts }}',
     'deployment.packaged-rehearsal': "${{ matrix.drill == 'packaged' }}",
     'deployment.upgrade-rehearsal': "${{ matrix.drill == 'packaged' }}",

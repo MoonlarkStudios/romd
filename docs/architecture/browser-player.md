@@ -218,8 +218,13 @@ The consumer selects the Dolphin Libretro core for GameCube. The
 includes a matching EmulatorJS frontend, RetroArch worker, WebGPU presenter,
 planner, compiler, notices and source references. The player serves these
 assets under `/dolphin/<version>/` independently of CDN configuration.
-The pin records the source commit and SHA-256 of both the archive and its
-manifest. Vite and the player image share a verifier. Development without
+The pin records the source commit and SHA-256 digests of the player archive,
+its manifest and the corresponding source archive. Builds acquire the player
+from the pinned release or an exact local copy. A playing browser never
+needs GitHub for the GameCube runtime. The player files are public static
+assets even when an operator disables the GameCube entry. Game media
+requires a separate authorized delivery grant.
+Vite and the player image share a verifier. Development without
 the package omits GameCube. A production image build requires every
 release component, even if the operator disables GameCube at startup.
 Explicit core subsets can only narrow the installed list.

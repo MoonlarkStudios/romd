@@ -566,6 +566,9 @@ jobs:
       - name: Verify the packaged Dolphin player and Rust modules
         if: ${{ fromJSON(needs.source-checks.outputs.plan).publication }}
         run: python3 scripts/validation/run.py --ci --id web.dolphin-verify --evidence-parent coverage/web
+      - name: Verify the matching public Dolphin Web source
+        if: ${{ fromJSON(needs.source-checks.outputs.plan).publication }}
+        run: python3 scripts/validation/run.py --ci --id web.dolphin-source --evidence-parent coverage/web
       - name: Test the web workspace
         env:
           ROMD_WEB_PACKAGES: ${{ toJSON(fromJSON(needs.source-checks.outputs.plan).webPackages) }}

@@ -31,6 +31,10 @@
     "version": "4.2.3-20",
     "sourceCommit": "af2933545ea57189f52d6a6280c9f9c3d1d09715",
     "manifestSha256": "b64aae8781b450fafd565952e702ba9624b96a38176b6b1e53c74d283a63d155",
-    "archiveSha256": "79885f8d148f8dedf1f8336a4103970a869e648e2da1b81b551aa9144bcd1a0b"
+    "archiveSha256": "79885f8d148f8dedf1f8336a4103970a869e648e2da1b81b551aa9144bcd1a0b",
+    "archiveUrl": "https://github.com/MoonlarkStudios/dolphin-web/releases/download/v4.2.3-20/dolphin-web-4.2.3-20.tar.gz",
+    "sourceUrl": "https://github.com/MoonlarkStudios/dolphin-web/releases/download/v4.2.3-20/dolphin-web-4.2.3-20-source.tar.gz",
+    "sourceBytes": 25276078,
+    "sourceSha256": "de51da5c57c7314feb300e61f186e01329ff9f01f622b1bf738a377c7d5788ce"
   }
 }
