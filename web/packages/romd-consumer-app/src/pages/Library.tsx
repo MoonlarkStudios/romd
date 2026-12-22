@@ -19,7 +19,6 @@ import {
   IconAdjustmentsHorizontal,
   IconLayoutGrid,
   IconList,
-  IconRefresh,
   IconSearch,
 } from '@tabler/icons-react';
 import { memo, useEffect, useId, useRef, useState } from 'react';
@@ -27,6 +26,7 @@ import { useLocation, useSearchParams } from 'react-router';
 import classes from '../components/discovery/Browse.module.css';
 import { DiscoveryStrip, systemLabel } from '../components/discovery/DiscoveryStrip';
 import { GamePreview } from '../components/discovery/GamePreview';
+import { LoadMoreGames } from '../components/discovery/LoadMoreGames';
 import { CollectionMatches, Recents } from '../components/discovery/SearchResults';
 import { SurpriseMe } from '../components/discovery/SurpriseMe';
 import { useCoverPreview } from '../components/discovery/useCoverPreview';
@@ -191,6 +191,8 @@ export function Library() {
   });
   // The previous search's results stay visible, dimmed, until the new ones arrive.
   const refreshing = catalogQuery.isPlaceholderData;
+  // A failed later page keeps the loaded games and offers its own retry.
+  const catalogFailed = catalogQuery.isError && !catalogQuery.isFetchNextPageError;
 
   const titles = catalogQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const playLater = usePlayLaterMembership(catalogQuery.data?.pages);
@@ -280,7 +282,7 @@ export function Library() {
   }
 
   const preview = titles.find((title) => title.id === previewId) ?? titles[0];
-  const cinematic = viewMode === 'grid' && !searchTerm && !!preview && !catalogQuery.isError;
+  const cinematic = viewMode === 'grid' && !searchTerm && !!preview && !catalogFailed;
   const scopedName =
     [
       searchTerm,
@@ -295,7 +297,7 @@ export function Library() {
       }}
       games={titles}
       cursor={catalogQuery.data?.pages.at(-1)?.nextCursor}
-      disabled={draftPending || refreshing || catalogQuery.isError}
+      disabled={draftPending || refreshing || catalogFailed}
       label={scopedName}
       size={compactToolbar ? 'md' : 'sm'}
     />
@@ -385,11 +387,7 @@ export function Library() {
     </ActionIcon.Group>
   );
   const showCount =
-    selectionCount > 0 &&
-    !draftPending &&
-    !refreshing &&
-    !catalogQuery.isError &&
-    loadedResultCount > 0;
+    selectionCount > 0 && !draftPending && !refreshing && !catalogFailed && loadedResultCount > 0;
   const loadingResults =
     loadedResultCount === 0 && (catalogQuery.isLoading || draftPending || refreshing);
   const resultCount = `${loadedResultCount} ${loadedResultCount === 1 ? 'game' : 'games'}${
@@ -615,7 +613,7 @@ export function Library() {
           onSelect={() => history.remember(searchTerm)}
         />
       )}
-      {catalogQuery.isError ? (
+      {catalogFailed ? (
         <StatusState
           kind="error"
           message="Catalog results could not be loaded."
@@ -707,16 +705,13 @@ export function Library() {
       )}
 
       {catalogQuery.hasNextPage && !refreshing && (
-        <Group justify="center">
-          <Button
-            leftSection={<IconRefresh size={16} />}
-            onClick={() => catalogQuery.fetchNextPage()}
-            loading={catalogQuery.isFetchingNextPage}
-            variant="light"
-          >
-            Load more
-          </Button>
-        </Group>
+        <LoadMoreGames
+          loadedPages={catalogQuery.data?.pages.length ?? 0}
+          fetchNextPage={catalogQuery.fetchNextPage}
+          isFetching={catalogQuery.isFetching}
+          isFetchingNextPage={catalogQuery.isFetchingNextPage}
+          isFetchNextPageError={catalogQuery.isFetchNextPageError}
+        />
       )}
     </Stack>
   );
