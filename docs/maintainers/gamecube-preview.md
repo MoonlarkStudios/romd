@@ -18,8 +18,24 @@ Keep this pin for comparisons. Changing any of these inputs requires
 a fresh release qualification. Hold wider GameCube compatibility claims
 until the playback and independent client checks below pass.
 
-The corrected package passed the repeated restore checks in the
-local player image built from ROMD `26a9ff1c5`. The consumer portal at
+**Hold the next candidate.** A returning browser could load the old
+player document after a runtime upgrade. Both compiler settings then
+requested missing scripts. ROMD `581534cf8` binds the frame to the
+installed document and passed the [local upgrade and rollback checks](../architecture/media-status.md#rebuilding-and-upgrading-the-rc4-player).
+The published images lack this fix. Require the actual deployment to
+pass the upgrade checks with an existing browser profile. Investigate
+the intermittent slot menu delays and handoff timeout separately.
+
+The private `4.2.3-21` comparison changes how Rust compacts rewritten
+code during preparation. It preserves the policy, direct compiler and
+output in both replay sequences. See the [Resume measurements](../architecture/media-status.md#rust-worker-comparison).
+Keep the draft pin in its separate qualification branch. A decision
+to ship it requires a reviewed source package, a reproducible rebuild
+and all release checks on that pin.
+
+**Previous controls.** The corrected package passed the repeated
+restore checks in the local player image built from ROMD `26a9ff1c5`.
+The consumer portal at
 `132c96844` also checks WebGL 2 allocation before granting a disc.
 The new browser simulation is in the separate Dolphin harness at
 `61016eb`. The player image and package stayed fixed.
@@ -140,7 +156,11 @@ Recheck affected items when inputs change.
       build instructions and redistribution of all assets and dependencies.
       Include the inline SVGs in the pinned EmulatorJS frontend.
       Rebuild the reviewed material on an independent recipient machine.
-      Keep the kit private until review is complete.
+      The `-20` source archive is already public. Keep any successor
+      private until the review and release authorization are complete.
+- [x] Rebuild the published `-20` archive from public sources in a new
+      environment on the same host. Verify all 167 files, both archives,
+      notice hashes, inline SVGs, embedded settings and WC24 data.
 - [x] Exercise the `-18`, `-19` and `-20` archives in local player images.
       Verify the exact asset set, compiler interfaces and inventory. Reject missing,
       stale or altered inputs and verify the served files in a browser.
@@ -191,6 +211,10 @@ Recheck affected items when inputs change.
       on additional checkpoints. Compare both launch orders with the
       same capture interval. Check that reduced transition stalls do
       not increase early audio gaps, resource pressure or save failures.
+- [x] At `23ed1790e`, pass web lint, all 2,730 web tests and the build.
+      Reproduce a delivery refusal on the local hosts. Require no disc
+      transfer before verification, then a fresh manifest, same-page
+      Resume with a pre-existing save and 12 slot loads on each compiler.
 - [ ] Validate authorization, original and stored media, save scoping and
       runtime compatibility on the deployed origins with isolated accounts.
       Exercise [retained RVZ verification](../self-hosting/media-processing.md#rvz-decoder-re-verification)
@@ -207,6 +231,16 @@ Recheck affected items when inputs change.
       profiles and 15, 30 and 60 minute sessions. Investigate new stalls,
       drift, crashes and save failures before accepting the build.
 - [x] Check local diagnostic redaction and the user-initiated download.
+- [x] Test the signed RC.4 player and the private worker trial. Confirm
+      direct and rewritten execution separately, then interrupt the
+      Rust worker download and require automatic recovery through C++.
+- [x] Exercise the local document fix with 72 slot loads across runtime
+      and compiler changes, followed by 24 on the signed reference.
+      Verify the frame URL and document identity in the upgraded player.
+- [ ] Repeat through HTTPS with an upgraded consumer and player, a
+      returning browser and a rollback. Require no stale asset requests,
+      confirmed saves, successful slot loads and clean exit. Investigate
+      any timeout even if a subsequent run succeeds.
 - [ ] Run the opt-in instructions on independent physical clients.
       Record physical gamepad, sound and display results separately from
       software measurements. Track untested devices explicitly.
@@ -223,6 +257,13 @@ Recheck affected items when inputs change.
       passed on this commit. These images use the development version
       label and local build caches. Require the ordinary hosted build,
       scans and production upgrade rehearsal for release.
+- [x] On `581534cf8`, pass agent, release, style, contract, public package
+      and web checks. Local suites passed 15,686 backend, 2,450 host
+      integration and 2,728 web tests. Account for the 31 integration
+      skips and the Docker-only omissions above before sign-off.
+- [ ] Obtain hosted CI, advisories, release rehearsal, scans, upgrade,
+      recovery and downloaded artifact checks for the successor.
+      Recheck the hashes for all selected public inputs.
 - [x] Check the pinned nginx TLS listener, live replacement, broken key
       recovery, HTTP/2 and ingress logging locally. Verify all player assets
       over HTTPS with only the player address substituted for Docker DNS.
@@ -254,6 +295,7 @@ and parse5 to 8.1.1.
 For `d13819816`, [CI](https://github.com/MoonlarkStudios/romd/actions/runs/50976577968)
 passed all 18 jobs, including Compose recovery and both deployment drills.
 [Source advisories](https://github.com/MoonlarkStudios/romd/actions/runs/50976577949)
+and the [readiness rehearsal](https://github.com/MoonlarkStudios/romd/actions/runs/50976691794)
 passed. The [release workflow](https://github.com/MoonlarkStudios/romd/actions/runs/50980863630)
 passed the candidate rehearsal, public Dolphin source check, downloaded
 bundle qualification, image scans and attestation checks. These results

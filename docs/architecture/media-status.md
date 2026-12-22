@@ -56,6 +56,184 @@ gate; an encoding recipe change is a different concern. Follow
 
 ### GameCube browser Preview
 
+#### Rebuilding and upgrading the RC.4 player
+
+**Release inputs, 2026-12-22 UTC.** The [published prerelease](https://github.com/MoonlarkStudios/romd/releases/tag/v0.3.0-rc.4)
+at ROMD `d13819816` contains Dolphin Web `af29335` (`4.2.3-20`).
+The local operator check verified the downloaded Linux amd64 bundle,
+file inventory and the provenance and SBOM attestations for that bundle
+and all five signed images. The bundle pins the upstream ingress separately.
+The [hosted checks](../maintainers/gamecube-preview.md#baseline-findings)
+ran synthetic NES gameplay and authenticated the Dolphin files.
+
+For the public Dolphin rebuild, verify both archives against the ROMD
+pin and follow the source archive's README. A fresh checkout on the
+Linux workstation verified 5,749 internal checksums, 45 Git revisions and
+5,589 supplied source files. The build used a new home, new Rust and
+Emscripten installations, fresh package caches and anonymous network
+fetches. Host tools included Node 24.22.0 and 7-Zip 26.06. All 54 linked
+checks passed. The archive, manifest and 167 assets matched both the
+download and the earlier rebuild from the private kit. This was a second
+build environment on one machine. It still needs network access.
+
+The 83 files in the supplementary notice map matched their hashes.
+Source checks covered 77 checkout and toolchain inputs, the system copy
+of LGPL 2.1 and license files from five independently downloaded npm
+archives. All 20 inventoried SVGs matched the source lines and the player.
+The 15 exact Font Awesome references also matched archive SHA-512,
+member SHA-256 and path strings. All 11 WC24 seed files and 194 generated
+game settings matched the embedded data inventory. Keep the remaining
+attribution and redistribution review separate.
+
+**First checks on the signed player.** The source portal at `1a9bef203`
+matched RC.4 outside documentation. After a new build the portal refused
+the first disc manifest. A verify-only selection completed seven of seven
+items in 22.3 seconds. Using the same portal, the signed player and a
+local `4.2.3-21` image at `5c0aa981f` both executed direct PowerPC code
+and rewritten Wasm. In separate instrumented cold launches, the direct
+hot counters advanced by 92,292 and 79,830 during 15 seconds. The
+rewritten counters increased by over 99 million each. Blocking the
+Rust batch worker on each image caused one automatic fallback, with
+143 installed modules, zero direct fragments and advancing output.
+
+On the second title the signed image passed eight reloads before the
+slot action click timed out on the ninth. The frame stayed attached.
+A second visit saw all 12 acknowledgements, but three operations took
+8.4, 25.1 and 91.7 seconds, and Quit timed out. A separate handoff
+also timed out. These failures remain unexplained. The first timeout
+preceded the Load command. Keep it separate from a missing worker
+acknowledgement. These tests used a dedicated slot and never overwrote it.
+
+**Cached document on upgrade.** In fresh browser processes with the
+same profile, both Rust and C++ visits to the original local `-21` image
+requested `-20` scripts. The image returned 404. The configuration was
+current but the previous HTML document selected the old loader.
+The [document cache fix](browser-player.md#player-document-freshness)
+keeps the origin and saves stable. The release gate now checks the
+actual playing frame URL, document hash and cache policy.
+
+The two corrected builds used ROMD `581534cf8` and private trial
+`26a268753`, differing only in the pin. They used the same source
+portal and the same profile that experienced the 404s. The first four
+visits alternated images, starting with `-21` C++, then `-20` Rust,
+`-21` Rust and `-20` C++. All 48 numbered slot loads passed with pause
+and silence at acknowledgement. The slowest menu operation took 1,104 ms.
+Two further visits with Rust added 24 successful loads and verified
+each actual playing frame and all 167 files. Returning to the signed
+RC.4 player with the updated portal passed 12 loads per compiler.
+Each completed visit also checked forward progress, the diagnostic
+download and frame detachment without saving. The original failures
+remain part of the record. These local checks used loopback containers,
+a desktop browser and development hosts. Repeat against the exact
+successor deployment and independent physical devices.
+
+**Restoring delivery after a decoder change.** The source portal at
+`23ed1790e` used the corrected `581534cf8` player with `4.2.3-20`.
+After rebuilding the hosts, Resume on the second title received a
+complete disc manifest with neither original nor RVZ delivery available.
+The portal showed the verification hint. The browser requested one
+manifest, transferred no disc data and opened no ready gameplay frame.
+With that page still open, [verification without conversion](../self-hosting/media-processing.md#verify-retained-representations)
+completed seven items in 20.3 seconds with none failed or skipped.
+**Try again** requested a second manifest, transferred one disc and
+resumed the previous save with an acknowledged epoch and active chaining.
+The manifest alone cannot identify the cause of a delivery refusal.
+
+Two fresh visits with Dolphin harness `af255f4` then loaded the
+same numbered slot 12 times each, first with C++ and then with Rust.
+The longest menu operations took 1,090 and 1,094 ms respectively.
+Both visits verified continued progress, diagnostic download and
+clean frame detachment without saving. Both installed 40 modules.
+Rust reported 4,757 rewrites and one direct fragment. C++ reported
+neither. Repeat the same-page retry across deployed hosts before
+accepting the upgrade.
+
+#### Rust worker comparison
+
+Dolphin Web `7a4f16b` changes how the Rust worker moves ranges of
+retained bytes and relocation offsets when rewriting Wasm. The compiler
+policy, direct PowerPC worker, pass order and scheduling stay fixed.
+The worker shrank from 64,237 to 63,325 bytes. Replaying 22,671 private
+fragments on both workers matched 45,247 intermediate publications and
+both sequences of final outputs. Eight alternating pairs per title
+showed median CPU reductions of 20.96% and 20.12% on the Node replay
+thread. This measures the cost of preparation.
+
+**First Resume.** Use the two corrected images above with Dolphin
+harness `4703340`. Each visit gets a new browser process. Each pair
+uses the same dedicated slot, profile and calibrated CPU configuration.
+A selects `-20` and B selects `-21`. The primary title ran A B B A,
+the second B A A B and the constrained primary B A A B. The
+`resume-batch` observer patches verified modules in memory. Neither
+arm enabled slicing, pacing or scratch warming. All visits admitted
+one direct fragment with no rejected modules or fallback. The primary
+installed 143 modules and reported 16,132 rewrites from 17,436 fragments.
+The second installed 40 modules and reported 4,757 from 5,235.
+
+The table gives means of two visits from the first applied restore.
+The audio and presentation windows cover 45 seconds. Preparation and
+the rewrite loop use elapsed time and can overlap playback. A fresh
+presenter tag measures picture delivery inside the player.
+
+| Title and profile | Worker | Preparation (s) | Rewrite (s) | 45 s uncovered (ms) | Worst audio gap (ms) | Guest progress (s) | Fresh tags | Longest fresh gap (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Primary, four cores | -20 | 8.94 | 3.30 | 2,166 | 161 | 41.09 | 2,375.5 | 193 |
+| Primary, four cores | -21 | 8.22 | 2.66 | 1,831 | 200 | 41.63 | 2,402.5 | 175 |
+| Second, four cores | -20 | 3.72 | 0.99 | 451 | 96 | 44.14 | 2,498.5 | 133 |
+| Second, four cores | -21 | 3.54 | 0.81 | 279 | 79 | 44.48 | 2,514.5 | 138 |
+| Primary, two cores at 50% | -20 | 22.15 | 7.47 | 12,731 | 540 | 28.64 | 1,058 | 583 |
+| Primary, two cores at 50% | -21 | 21.14 | 6.19 | 11,586 | 499 | 29.89 | 1,099 | 571 |
+
+The trial reduced rewrite time by 17–20% on average in each case.
+All six adjacent pairs reduced preparation time, increased guest
+progress and fresh tags, and reduced total uncovered audio. On four
+cores the primary saved 669 and 773 ms in preparation, the second
+343 and 16 ms. The primary's worst gap in scheduled audio grew by
+3 and 77 ms. In three of six pairs the longest fresh gap grew.
+The stress profile saved about a second in preparation but took
+616 and 123 ms longer to launch. Its first five seconds still
+averaged 1.94 seconds without scheduled audio. Even the faster
+worker advanced less than 30 guest seconds in 45 seconds on this
+profile.
+
+Calibration, affinity and interference checks passed in all 12 visits.
+The stress profile measured 49.46–49.77% throughput on two physical
+cores. It simulates contention on this machine. It cannot establish
+compatibility with a particular client. The sample is too small for
+a reliable tail estimate or to attribute launch variation to Rust.
+Neither arm measured physical sound, scanout or emulation-thread CPU.
+
+**Two minutes after preparation.** Repeat with `quality` on the primary
+title on four physical cores. Keep the packaged files unmodified and
+enable the external audio and input checks. After Resume and region
+preparation, restore the dedicated numbered slot and collect four
+continuous 30-second windows. Run B A A B, then A B B A. The second
+series tests whether the audio loss in both initial pairs persists.
+All eight visits passed calibration and the basic gameplay assertions.
+
+| Worker | Mean launch (s) | Mean preparation (s) | Mean speed | Mean uncovered (ms) | Mean uncovered in seconds 60–90 (ms) | Peak renderer RSS range (MiB) | Peak GPU process RSS range (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| -20 | 5.31 | 8.82 | 99.389% | 553 | 511 | 2,113–2,141 | 501–512 |
+| -21 | 5.46 | 8.46 | 99.381% | 561 | 516 | 2,125–2,149 | 484–508 |
+
+In chronological pairs the trial changed elapsed preparation by
++444, −501, −543 and −861 ms. It changed uncovered audio by
++163, +17, −7 and −140 ms. Each visit had a slowdown in the third
+window with 403–624 ms uncovered. Driver restarts ranged from 9 to 13
+per visit with no rejected submissions. All 32 windows passed guest
+progress, controller input, canvas motion and audio activity checks.
+The Wasm allocator high-water mark was about 877 MiB on both workers.
+Process RSS includes other allocations. These once-per-second motion
+checks cannot measure fresh frame timing.
+
+Keep the optimization for further preparation tests. The repeat
+does not establish a sustained speed or audio advantage or a consistent
+audio regression. The transition interruption on both workers remains
+the stronger finding. Preserve the pinned reference while investigating
+that interruption and first-restore starvation.
+
+#### Earlier packaged controls
+
 **Packaged `4.2.3-20`, 2026-12-22 UTC.** ROMD `26a9ff1c5` used
 Dolphin Web and the qualification harness at `af29335`. Two builds
 on the same host produced identical archives and 167 identical assets.
