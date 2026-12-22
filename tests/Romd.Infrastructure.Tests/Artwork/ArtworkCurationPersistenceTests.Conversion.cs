@@ -67,6 +67,25 @@ public sealed partial class ArtworkCurationPersistenceTests
         (await verify.ArtworkVariants.CountAsync()).ShouldBe(0);
     }
 
+    [Fact]
+    public async Task ConvertAsync_ArtworkMovedToAnotherTitleAfterListing_WaitsForTheNextListing()
+    {
+        await SeedAsync();
+        await using var storage = ConversionStorage();
+        var poster = await SeedArtworkAsync(storage, ArtworkRole.Poster, "image/png");
+        await using var db = _database.CreateContext();
+        var store = new ArtworkConversionStore(db);
+        var stale = (await store.ListPngAsync(0, 10, default)).ShouldHaveSingleItem();
+        await db.ArtworkAssets.ExecuteUpdateAsync(setters => setters.SetProperty(asset => asset.TitleId, 2));
+
+        (await Converter(db, storage).ConvertAsync(stale, default)).Value.ShouldBeFalse();
+
+        await using var verify = _database.CreateContext();
+        (await verify.ArtworkVariants.SingleAsync()).FileId.ShouldBe(poster.Variants[0].FileId);
+        var moved = (await store.ListPngAsync(0, 10, default)).ShouldHaveSingleItem();
+        (await Converter(db, storage).ConvertAsync(moved, default)).Value.ShouldBeTrue();
+    }
+
     private ServiceProvider ConversionStorage() => new ServiceCollection()
         .AddContentAddressableStorage(options => options.RootPath = _root).BuildServiceProvider();
 
