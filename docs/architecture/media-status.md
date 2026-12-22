@@ -56,6 +56,155 @@ gate; an encoding recipe change is a different concern. Follow
 
 ### GameCube browser Preview
 
+#### Private preparation comparison
+
+Dolphin Web `a65f530` and ROMD `99e34a7e7` stage `4.2.3-23` on a
+private qualification branch. Compare with the privilege-corrected
+`-22` player at `c9e5ac72a`. Both use the same translator and Rust
+policy. The candidate inlines Wasm decoding, indexes recent instructions
+in a ring, skips a redundant scan when no self-loop is possible and
+uses existing relocation order when sorted. It adds no new direct
+PowerPC translations. Only the compiler adapter and loader, two Rust
+workers and source record differed among 167 assets. The archive grew
+by 27,224 bytes. Neither the public acquisition pin nor saves changed.
+
+**Compiler checks.** In two full private Resume sequences from before
+the privilege fix, the old and new workers agreed on 22,671 fragments
+and all 45,247 intermediate publications. Compare code bytes, relocation
+sites, masks, counters and probes and check final adapter results against
+the recorded outputs. On one core, warm each adapter once and alternate
+order across eight full pairs per sequence using Node 24.22.0 thread CPU
+time. Median paired CPU fell 53.49% and 58.03%. These measurements
+exclude worker loading, compilation, assembly and execution.
+
+The production oracle matched 360 interpreter comparisons and 18
+invalidations across the two floating-point flag settings. Each mode
+also matched 70 block, 280 privileged region and 452 continuation
+checks. The paired direct path remains eligible only with result flags
+disabled. An instrumented 15-second visit observed 93,552 direct
+completions and 100,295,186 entries into rewritten code. Exclude it
+from timing. With the batch worker withheld, the player reported one
+compiler fallback, no direct or rewritten fragments and 180 fields of
+continuing execution. The C++ setting passed a separate launch.
+Twelve slot restores succeeded on the default player. The simulated
+WebGL failure stopped before disc transfer. The separate NES demo
+reached both playing states with no Dolphin requests.
+
+**First Resume.** Build both nginx images with the production Dockerfile
+and rootless Podman. Use the local source portal at `60f94bca7` and the
+same dedicated Chromium profile and checkpoint. Run the Dolphin
+`resume-unpaced` diagnostic with `ROMD_WARMUP_STUDY` unset. Measure
+45 seconds from the applied restore. The observer uses the presentation
+messages and Web Audio scheduling. These diagnostics cannot establish
+physical display timing, speaker output or emulation-thread CPU relative
+to native.
+
+Under two-core contention, compare the two default players in both
+orders. Then compare the two compiler settings within `-23` separately.
+The following rows are in launch order. Use pairs within each comparison.
+
+| Player | Launch (s) | Preparation (s) | Guest progress (s) | Speed at 15–45 s | Uncovered audio (s) | Fresh pictures | Longest fresh gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-22` Rust | 15.63 | 20.85 | 29.83 | 81.72% | 11.60 | 1077 | 576 |
+| `-23` Rust | 15.31 | 18.68 | 32.02 | 87.71% | 9.62 | 1144 | 481 |
+| `-23` Rust | 15.49 | 18.36 | 32.50 | 88.39% | 9.26 | 1182 | 398 |
+| `-22` Rust | 19.35 | 21.57 | 29.51 | 80.45% | 12.12 | 1080 | 516 |
+| `-23` C++ | 15.50 | 13.30 | 35.67 | 98.77% | 6.43 | 1219 | 484 |
+| `-23` Rust | 15.38 | 18.49 | 32.15 | 87.91% | 9.29 | 1177 | 667 |
+| `-23` Rust | 15.28 | 18.08 | 32.17 | 88.95% | 9.44 | 1161 | 550 |
+| `-23` C++ | 15.44 | 13.11 | 35.90 | 98.90% | 6.41 | 1284 | 619 |
+
+All eight visits passed calibration, affinity, isolation and worker
+cleanup. Serial Wasm throughput ranged from 49.52% to 49.99% of
+the uncontended two-core reference. All installed 143 modules, deferred
+six and warmed none, with no rejection or assembly retry. Every
+default visit reported 16,125 rewrites and one direct fragment. Both
+C++ visits reported zero of each.
+
+In the first four visits `-23` cut mean preparation by 2.70 seconds
+and mean uncovered scheduled audio by 2.42 seconds. Both orders
+improved. From 0–5 seconds the mean uncovered time **increased** by
+31 ms. The gains came after that window. Guest progress rose by 2.59
+seconds, with 84.5 more fresh pictures on average. The last control
+took 19.35 seconds to launch. Two pairs cannot isolate a launch
+effect or establish a reliable picture-tail improvement.
+
+In the second comparison the new Rust player still spent 5.08 seconds
+longer preparing and left 2.95 seconds more scheduled audio uncovered
+than the same image with Rust disabled. The longest fresh gap favored
+a different compiler in each order. Even the C++ visits lost over six
+seconds of coverage. Treat both as failed playback on this simulated
+client regardless of successful harness exits. This does not establish
+a minimum physical CPU.
+
+**Four-core reference.** Repeat the first comparison without contenders.
+The checks measured 99.86–100.02% of reference throughput. All visits
+passed isolation checks with the same Rust installation counts.
+
+| Player | Preparation (s) | Guest progress (s) | Uncovered 0–5 s (ms) | Uncovered 5–15 s (ms) | Fresh pictures | Longest fresh gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `-22` | 8.13 | 41.71 | 1,116 | 698 | 2,424 | 235 |
+| `-23` | 7.09 | 42.71 | 574 | 355 | 2,478 | 217 |
+| `-23` | 6.93 | 42.83 | 536 | 319 | 2,486 | 153 |
+| `-22` | 8.06 | 41.64 | 1,029 | 724 | 2,408 | 250 |
+
+Mean preparation fell from 8.09 to 7.01 seconds. Uncovered scheduled
+audio fell from 1.78 to 0.89 seconds. Both orders improved on these
+metrics and fresh-picture counts. The longest individual audio gap
+increased in one order and decreased in the other. From 15 to 45
+seconds every visit sustained 99.98–100.00% guest speed and full
+scheduled coverage. This ends before the later steering transition.
+Keep the change for further qualification. Two pairs on one checkpoint
+cannot establish smooth startup, endurance or a consumer hardware floor.
+
+**Lifecycle and delivery.** With a fresh disposable profile, save on
+`-23` Rust, resume using the same image with Rust off, roll back to
+`-22` Rust and return to `-23` Rust. Each visit restored slot 1 twice,
+passed pause and resume, confirmed advancing gameplay, checked the
+local diagnostic download and completed Save & Quit. The same profile
+recovered from a withheld launch manifest with Rust and interrupted
+discovery with C++. A second fresh profile saved two separate titles
+and resumed the first in one tab. These functional visits overlapped
+a build and supply no performance evidence.
+
+The qualification checkout passed pinned acquisition, lint, 2,759
+web tests and the web build. A separate Chromium check verified the
+candidate document and all 167 assets via the pinned nginx HTTPS
+ingress with a local certificate and loopback player routing.
+Gameplay used local source hosts. Full deployment, physical clients,
+controller timing and independent tester feedback remain open.
+
+**Reproducibility.** Reconstruct all 45 pinned repositories in a fresh
+directory with an empty Cargo home. Both links passed 54 checks.
+The rebuild matched the player archive, manifest, 167 assets and
+external symbol map byte for byte. This used the provisioned SDK
+and cached npm inputs on the same Linux host. The clean rebuilds
+of `-22` and `-23` each reported 192 compiler warnings. We found no
+new warning category after accounting for interleaved output from
+parallel jobs.
+
+The first upgrade run lacked the standalone upstream Wasm fixture.
+After verifying the player, follow Dolphin Web `325ef2f` to stage
+the upstream pair and the guest profile in the reconstructed checkout.
+The upgrade suite passed 548 ordinary tests, 54 linked checks, seven
+upgrade and pacing checks and 254 matching dispatch replays in each
+of nine configurations.
+
+Two private corresponding source drafts matched byte for byte. We
+verified 5,765 checksums, compared 5,605 original source files against
+a second unpatched checkout, applied the draft and checked the rebuilt
+player. All 83 notice files and 48 external notice inputs matched,
+including five npm archives. All 20 inline SVGs matched the staged
+frontend. Fifteen have exact reference paths. Review `saveSavFiles`,
+`loadSavFiles`, `cacheManager`, `exitEmulation` and `diskButton`
+manually, along with the 54 source changes since `-20`. Independent
+recipient verification and redistribution review remain open.
+
+| Private archive | SHA-256 |
+| --- | --- |
+| Player | `d190ac2ec1d2354ecffb1e278bb9f6c357955fbde8c25e35b34cb7a5af19b94a` |
+| Source draft | `be0098449c48b4d3b38acad571d446ede8a7d487f6652e9d32e3e5de846f881e` |
+
 #### Privileged register access and private player comparison
 
 The shared C++ emitter copied some special registers without checking

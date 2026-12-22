@@ -28,6 +28,14 @@ qualification branch. The public acquisition path remains pinned to
 `-20`. Require reviewed corresponding source, immutable release inputs
 and a complete rehearsal of the corrected package before promotion.
 
+The [next private build](../architecture/media-status.md#private-preparation-comparison)
+uses Dolphin Web `a65f530` (`4.2.3-23`) and ROMD `99e34a7e7`. Retain
+the faster Rust preparation for further qualification. On four cores,
+mean first-restore preparation fell from 8.09 to 7.01 seconds. The
+two-core stress profile still failed playback quality with either
+compiler. The public pin remains unchanged. Do not transfer the
+earlier player's endurance results to this build.
+
 **Upgrade risk.** A returning browser could load the old
 player document after a runtime upgrade. Both compiler settings then
 requested missing scripts. ROMD `581534cf8` binds the frame to the
@@ -135,9 +143,10 @@ of the default package.
   before carrying a test result across commits.
 - Run the linked differential checks in both floating-point modes.
   Require the production build graph to exclude the timing and comparison
-  targets. The separate guest profiling fixture is required by
-  `npm run check:upgrade`. Build it after the release package. Keep it out
-  of the image. Validate the gzip loader with actual startup for every pin.
+  targets. After verifying the release package, stage the standalone
+  upstream pair and guest profiling fixture for `npm run check:upgrade`
+  as documented in Dolphin Web `release/README.md` at `325ef2f`. Keep
+  both out of the image. Check actual startup and gzip loading for every pin.
 - Record the exact image revision and archive hash. Use the Dolphin
   checkout's `test/romd/README.md` for browser controls, execution markers,
   saves and paired playback. Use a fresh fixture account and profile.
@@ -215,6 +224,22 @@ Recheck affected items when inputs change.
       Separate the later steering change and retain the ordinary stop.
       The two-core simulation lost over 11 seconds of scheduled sound
       coverage during the first 45 seconds in both settings.
+- [x] Reconstruct `a65f530` from 45 pinned repositories on the same
+      Linux host. Verify identical player archives, external symbol maps,
+      manifests and 167 assets. Pass the upgrade suite in the reconstructed
+      checkout and compare two private source drafts against the rebuilt
+      player. Keep the five icon references in manual review.
+- [x] Rebuild the private `-23` player with the production Dockerfile.
+      Verify the local HTTPS player, execution markers, worker failure,
+      administrator C++ setting, synthetic NES launch, same-tab title
+      switching, save and rollback. Compare first Resume against `-22`
+      in both orders on four cores and two contended cores. Repeat
+      against the same candidate with Rust off under contention.
+- [ ] Requalify the selected package on independent titles and clients.
+      The [preparation comparison](../architecture/media-status.md#private-preparation-comparison)
+      improved both orders, but still left over nine seconds of
+      scheduled audio uncovered under contention. Check the transition
+      and endurance on that exact package before promotion.
 - [ ] Address constrained startup before making low-end compatibility
       claims. Repeat on independent checkpoints and physical clients.
       Keep diagnostic interventions out of release acceptance.
