@@ -78,7 +78,7 @@ function audioDriver(core: DolphinDiagnosticsSource) {
 export function gameCubeDiagnostics(core: DolphinDiagnosticsSource, gpuStartupMs?: number) {
   const wasm = globalThis.WebAssembly;
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     romdPlayerRevision: __ROMD_PLAYER_REVISION__,
     emulatorJsVersion: pin.version,
     packageVersion: pin.dolphin.version,
@@ -135,6 +135,15 @@ export function gameCubeDiagnostics(core: DolphinDiagnosticsSource, gpuStartupMs
         preparationMs: count(regions.ms),
         modules: count(regions.modules),
         warmed: count(regions.warmed),
+        // The optimizer can defer or refuse planned modules. Compiled
+        // modules can also fail admission even when others are ready.
+        deferred: count(regions.deferred),
+        refused: count(regions.refused),
+        declined: count(regions.declined),
+        invalid: count(regions.invalid),
+        stale: count(regions.stale),
+        // Retrying assembly inline is independent of the Rust compiler.
+        assemblyFallback: flag(regions.assemblyFallback),
       };
     }),
     presentation: read(() => {

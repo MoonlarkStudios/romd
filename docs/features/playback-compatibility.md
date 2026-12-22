@@ -70,8 +70,12 @@ Startup times exclude the disc transfer and the wait for a click.
 Audio driver counters include submitted, suspended and rejected frames,
 restarts and resets. They cannot measure the duration of sound gaps or
 tell us what you heard.
-Block compiler rejections and table capacity are separate from Rust
-fallback events. Picture counters record occasions when the core held
+The report separates Rust compiler fallback from assembly retries and
+block compiler rejections. A ready session can still defer or refuse
+planned modules. The installation counts distinguish queue limits,
+invalid submissions and stale results. A missing measurement appears
+as `null`. These counts cannot tell which code the game executed.
+Picture counters record occasions when the core held
 the last image to avoid showing an older one. They cannot measure
 display refresh rate or all repeated pictures.
 
