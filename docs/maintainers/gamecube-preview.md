@@ -10,6 +10,14 @@ The 3× native CPU research target is separate from release acceptance.
 
 ## Current decision
 
+[ROMD #281](https://github.com/MoonlarkStudios/romd/pull/281) integrated
+GameCube Preview. [Dolphin Web #7](https://github.com/MoonlarkStudios/dolphin-web/pull/7)
+merged at `8b2df99`, including the assembly worker from
+[#6](https://github.com/MoonlarkStudios/dolphin-web/pull/6). The merged
+tree matches `af29335`, the source of the pinned player. Keep the exact
+source commit in the pin. Merging that history neither updates installed
+clients nor resolves the guest exception issue below.
+
 [ROMD v0.3.0-rc.4](https://github.com/MoonlarkStudios/romd/releases/tag/v0.3.0-rc.4)
 at `d13819816` is the packaged reference. It includes My Games
 and Dolphin Web `af29335`. The [player pin](../../web/tools/emulatorjs/pin.json)
@@ -43,6 +51,9 @@ lost about seven seconds of scheduled audio in 45 seconds. For
 the merged portal use the separate `27f7bdb46` qualification pin.
 It adds only that private pin to ROMD `02e8744b2`. Keep the public
 acquisition path unchanged until the distribution gates pass.
+
+Follow the [integration sequence](#integration-sequence) before
+qualifying another player or changing the pin.
 
 **Upgrade risk.** A returning browser could load the old
 player document after a runtime upgrade. Both compiler settings then
@@ -129,17 +140,36 @@ of the default package.
 
 ## Integration sequence
 
-1. Reconcile the GameCube branch with main and keep development selection
-   isolated from production. Fix the actual advisory and rehearsal failures.
-2. Build the regular Dolphin package twice from the same committed source
-   in independent directories. Check source pins, workers and every file,
-   then bind the archive and manifest to the image build and inventory.
-3. Enable qualified compilation on compatible hosts and make fallback safe.
-   Verify the normal portal and player against the packaged build, including
-   controls with Rust and GameCube disabled independently.
-4. Run the source and deployment gates below, record findings against
-   immutable revisions and give testers a local-only diagnostic procedure.
-   No candidate is approved for publication by this checklist.
+1. **Correctness and integration.** Start from the corrected private
+   player line through `-24`. Reconcile the portal changes with current
+   ROMD main, including library paging, account-scoped title requests
+   and player cache recovery. Repeat the exception tests in both
+   floating-point modes and confirm that old translations are refused.
+   Keep the independent GameCube and Rust administrator controls.
+2. **First Resume and transitions.** Compare Rust and C++ in both
+   orders at the same checkpoints. Separate the first 45 seconds from
+   steady play. Inspect time to the first fresh picture, the longest
+   picture hold, field tails, audio gaps and memory growth together.
+   Repeat on the reference profile, under contention and on independent
+   devices. Keep worker scheduling experiments out of the release
+   while faster preparation still trades off against continuity.
+3. **Freeze and verify the package.** Resolve the source and icon review,
+   build twice in independent directories and verify all files, workers
+   and source pins. Reproduce the archive on an independent machine.
+   Repeat the six-title save, fallback, recovery and endurance checks
+   on that build. Verify the NES control, upgrade with a returning
+   browser and rollback.
+   Require separate approval before publishing the player and source.
+4. **Rehearse ROMD.** Pin the approved immutable artifacts together.
+   Verify the image inventory and run the [release gates](release-readiness.md),
+   including hosted checks, advisory review, HTTPS deployment rehearsal,
+   supported upgrade, backup and recovery. Recheck the local-only
+   diagnostic export. Publication and deployment need explicit approval.
+
+Track the five-scene 3× CPU target separately. An optimization earns
+release consideration only after interpreter checks, matched gameplay
+and a packaged player comparison. Keep checkpoint-trained dispatch
+recipes, comparison counters and private captures out of the player.
 
 ## Reproduction and triage
 
