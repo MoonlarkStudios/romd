@@ -591,6 +591,7 @@ public sealed class HostDeployableSmokeTests
             using var document = await client.GetAsync(path);
             document.StatusCode.ShouldBe(HttpStatusCode.OK, path);
             document.Content.Headers.ContentType?.MediaType.ShouldBe("text/html", path);
+            document.Headers.CacheControl?.NoStore.ShouldBe(true, path);
             document.Headers.GetValues("Cross-Origin-Opener-Policy").Single().ShouldBe("same-origin", path);
             document.Headers.GetValues("Cross-Origin-Embedder-Policy").Single().ShouldBe("credentialless", path);
         }

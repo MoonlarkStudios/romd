@@ -24,6 +24,7 @@ import {
   parsePlayerToParentMessage,
   playerFirmware,
   type ResumePoint,
+  SHIPWEB_PLAYER_PATH,
   SHIPWEB_RUNTIME,
   supportsDolphin,
   type TransportCommand,
@@ -39,6 +40,7 @@ const shutdownTimeoutMs = 5_000;
 
 export interface PlayerCapability {
   playerOrigin: string;
+  entrySha256?: string;
   saveStorageWarning?: string;
   discMedia?: boolean;
   shipWeb?: boolean;
@@ -50,6 +52,14 @@ export interface PlayerCapability {
   cores: string[];
 }
 
+// A cached frame at / can select a retired script bundle after an upgrade.
+// Keep the origin stable for storage and use only the public document digest.
+export function playerDocumentUrl(capability: PlayerCapability, shipWeb = false): string {
+  const url = new URL(shipWeb ? SHIPWEB_PLAYER_PATH : '/', capability.playerOrigin);
+  if (capability.entrySha256) url.searchParams.set('v', capability.entrySha256);
+  return url.href;
+}
+
 export type PlayerCapabilityResult =
   | {
       status: 'available';
@@ -58,6 +68,7 @@ export type PlayerCapabilityResult =
   | {
       status: 'unavailable';
       reason: string;
+      retryable?: true;
     };
 
 export interface PlayerBridgeLoad {
@@ -104,6 +115,7 @@ export interface PlayerBridge {
 
 interface PlayerRuntimeConfig {
   schemaVersion: 1;
+  entrySha256?: string;
   protocol: typeof PLAYER_PROTOCOL_VERSION;
   emulatorJs: {
     version: string;
@@ -126,13 +138,28 @@ export class PlayerBridgeError extends Error {
   }
 }
 
+function temporaryFailure(response?: Response) {
+  return (
+    !response ||
+    response.status === 0 ||
+    response.status === 408 ||
+    response.status === 429 ||
+    response.status >= 500
+  );
+}
+
 export async function fetchPlayerCapability(signal?: AbortSignal): Promise<PlayerCapabilityResult> {
   const originResponse = await getConsumerPlaybackConfig({
     baseUrl: consumerServerOrigin(),
     signal,
   });
+  signal?.throwIfAborted();
   if (originResponse.error || !originResponse.data) {
-    return unavailable('Browser playback configuration could not be loaded.');
+    const { response, error } = originResponse;
+    return unavailable(
+      'Browser playback configuration could not be loaded.',
+      temporaryFailure(response) || (response?.ok && error instanceof TypeError),
+    );
   }
 
   const originConfig = parseOriginConfig(originResponse.data);
@@ -160,19 +187,28 @@ export async function fetchPlayerCapability(signal?: AbortSignal): Promise<Playe
       signal,
     });
   } catch {
-    return unavailable('The dedicated browser player could not be reached.');
+    signal?.throwIfAborted();
+    return unavailable('The dedicated browser player could not be reached.', true);
   }
 
+  signal?.throwIfAborted();
   if (!configResponse.ok) {
-    return unavailable('The dedicated browser player did not advertise its capabilities.');
+    return unavailable(
+      'The dedicated browser player did not advertise its capabilities.',
+      temporaryFailure(configResponse),
+    );
   }
 
   let runtimeConfig: PlayerRuntimeConfig | null;
   try {
     runtimeConfig = parseRuntimeConfig(await configResponse.json());
-  } catch {
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error instanceof TypeError)
+      return unavailable('The dedicated browser player could not be reached.', true);
     runtimeConfig = null;
   }
+  signal?.throwIfAborted();
   if (!runtimeConfig) {
     return unavailable('The dedicated browser player returned an invalid capability document.');
   }
@@ -186,6 +222,9 @@ export async function fetchPlayerCapability(signal?: AbortSignal): Promise<Playe
     status: 'available',
     capability: {
       playerOrigin: playerUrl.origin,
+      ...(runtimeConfig.entrySha256 && {
+        entrySha256: runtimeConfig.entrySha256,
+      }),
       ...(saveStorageWarning
         ? {
             saveStorageWarning,
@@ -763,6 +802,8 @@ function parseRuntimeConfig(value: unknown): PlayerRuntimeConfig | null {
     !isRecord(value) ||
     value.schemaVersion !== 1 ||
     value.protocol !== PLAYER_PROTOCOL_VERSION ||
+    (Object.hasOwn(value, 'entrySha256') &&
+      (typeof value.entrySha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.entrySha256))) ||
     !isRecord(value.emulatorJs) ||
     typeof value.emulatorJs.version !== 'string' ||
     value.emulatorJs.source !== 'cdn' ||
@@ -777,6 +818,9 @@ function parseRuntimeConfig(value: unknown): PlayerRuntimeConfig | null {
   return {
     schemaVersion: 1,
     protocol: PLAYER_PROTOCOL_VERSION,
+    ...(typeof value.entrySha256 === 'string' && {
+      entrySha256: value.entrySha256,
+    }),
     emulatorJs: {
       version: value.emulatorJs.version,
       source: value.emulatorJs.source,
@@ -822,9 +866,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-function unavailable(reason: string): PlayerCapabilityResult {
+function unavailable(reason: string, retryable = false): PlayerCapabilityResult {
   return {
     status: 'unavailable',
     reason,
+    ...(retryable && {
+      retryable: true,
+    }),
   };
 }

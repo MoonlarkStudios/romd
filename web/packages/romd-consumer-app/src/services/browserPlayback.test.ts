@@ -1010,6 +1010,45 @@ describe('single-disc launch plans', () => {
     }
     expect(getBrowserPlaybackSupport(gameCube, discRelease, image).status).toBe('unsupported');
   });
+
+  it('keeps the layout warning for missing or incomplete GameCube discs', () => {
+    const manifest = discManifest('gc', 'Disc.iso');
+    manifest.isDeliveryComplete = false;
+    manifest.items[0].isAvailable = false;
+    manifest.items[0].contentGrant = null;
+    const warning = {
+      status: 'unsupported',
+      reason: 'This release needs a complete, supported single-disc launch target.',
+    };
+    expect(getBrowserPlaybackSupport(gameCube, gameCubeRelease, manifest, dolphin)).toEqual(
+      warning,
+    );
+    manifest.items[0].formats.push({
+      format: 'rvz',
+      state: 'unsupported',
+      label: 'RVZ',
+      relativePath: 'Disc.rvz',
+      runtimeApplicability: [],
+      profileVersion: 'unknown',
+    });
+    expect(getBrowserPlaybackSupport(gameCube, gameCubeRelease, manifest, dolphin)).toEqual(
+      warning,
+    );
+    manifest.items[0].formats.push({
+      ...manifest.items[0].formats[0],
+      format: 'original',
+      relativePath: 'Disc.iso',
+    });
+    expect(getBrowserPlaybackSupport(gameCube, gameCubeRelease, manifest, dolphin)).toMatchObject({
+      status: 'unsupported',
+      reason: expect.stringContaining('check media verification'),
+    });
+    manifest.isComplete = false;
+    expect(getBrowserPlaybackSupport(gameCube, gameCubeRelease, manifest, dolphin)).toEqual(
+      warning,
+    );
+  });
+
   it('rejects incomplete, over-limit, unsupported and multi-file GameCube releases', () => {
     const tooLarge = String(DISC_LIMITS.gameCubeBytes + 1);
     for (const testRelease of [

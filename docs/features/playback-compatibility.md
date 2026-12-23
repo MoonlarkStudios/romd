@@ -70,8 +70,12 @@ Startup times exclude the disc transfer and the wait for a click.
 Audio driver counters include submitted, suspended and rejected frames,
 restarts and resets. They cannot measure the duration of sound gaps or
 tell us what you heard.
-Block compiler rejections and table capacity are separate from Rust
-fallback events. Picture counters record occasions when the core held
+The report separates Rust compiler fallback from assembly retries and
+block compiler rejections. A ready session can still defer or refuse
+planned modules. The installation counts distinguish queue limits,
+invalid submissions and stale results. A missing measurement appears
+as `null`. These counts cannot tell which code the game executed.
+Picture counters record occasions when the core held
 the last image to avoid showing an older one. They cannot measure
 display refresh rate or all repeated pictures.
 
@@ -106,6 +110,17 @@ Use a recent desktop browser with hardware acceleration and its normal
 settings. Start with a test profile and a game you can safely restart.
 Leave your usual saves alone. If play is unavailable, report the message
 and where it appeared. Avoid turning off browser protections.
+
+If the connection drops, reconnect and use **Check playability** on
+the game page or **Try again** on the launch page. If you chose
+**Resume**, check that your game returns to the saved position.
+Report whether retry worked and which message you saw. A large disc
+may take longer to download and verify.
+
+If ROMD cannot deliver a disc and suggests checking media verification,
+ask your administrator to check the stored disc. Choose **Try again**
+after they confirm delivery is available. Keep your browser profile
+and site storage so you can still use your saves.
 
 1. Open the game in the library and choose **Play Now**, then **Start game**.
    Note the wait until the first moving picture and usable controls. Open

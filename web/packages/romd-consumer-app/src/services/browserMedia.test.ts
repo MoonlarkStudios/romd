@@ -4,7 +4,7 @@ import type {
   ConsumerReleaseManifestItem,
 } from '@romd/consumer-api-client';
 import { parseDiscCue } from '@romd/player-protocol';
-import { IDBFactory } from 'fake-indexeddb';
+import { IDBFactory, IDBOpenDBRequest } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { verifyBrowserMedia } from './browserMedia';
 import type { BrowserPlaybackCandidate } from './browserPlayback';
@@ -117,6 +117,7 @@ describe('disc downloads', () => {
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
   });
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -191,6 +192,52 @@ describe('disc downloads', () => {
     });
     expect(result.status).toBe('failed');
     expect((await gameCacheUsage()).usedBytes).toBe(0);
+  });
+
+  it('downloads and verifies a stored GameCube image after a cache open timeout', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.spyOn(indexedDB, 'open').mockReturnValue(new IDBOpenDBRequest());
+    const game: BrowserPlaybackCandidate = {
+      systemName: 'GameCube',
+      core: 'dolphin',
+      item: await entry('disc.iso', 'original'),
+      sizeBytes: 5,
+      disc: {
+        system: 'gc',
+        tracks: [],
+        storedImage: await entry('disc.rvz', 'image'),
+      },
+    };
+    fetchMock.mockReset().mockResolvedValueOnce(response('image'));
+    vi.useFakeTimers();
+    const launch = verifyBrowserMedia(game, controller.signal, {
+      account: 'player',
+    });
+    vi.advanceTimersByTime(5_000);
+    expect(await launch).toMatchObject({
+      status: 'verified',
+      file: {
+        sha256: game.disc?.storedImage?.sha256,
+        contentSha256: game.item.sha256,
+      },
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toContain('disc.rvz');
+  });
+
+  it('cancels a pending cache open before attempting a download', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.spyOn(indexedDB, 'open').mockReturnValue(new IDBOpenDBRequest());
+    const cancel = new AbortController();
+    const launch = verifyBrowserMedia(await candidate(), cancel.signal, {
+      account: 'player',
+    });
+    cancel.abort();
+    await expect(launch).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 
   it('verifies stored bytes but shares the original disc save identity', async () => {

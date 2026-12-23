@@ -17,7 +17,6 @@ import {
   type PlayerEventName,
   type PlayerTransportMessage,
   type ResumePoint,
-  SHIPWEB_PLAYER_PATH,
   SHIPWEB_RUNTIME,
   type TimelineMoment,
 } from '@romd/player-protocol';
@@ -82,7 +81,7 @@ import {
   readControls,
   saveControls,
 } from '../controls/profiles';
-import { useIssueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
+import { issueReleaseManifest, useTitleDetail } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { putPlaySessionSnapshot } from '../hooks/usePlayActivity';
 import {
@@ -108,11 +107,13 @@ import {
   type VerifiedDownload,
 } from '../services/downloadVerification';
 import { confirmExitSave } from '../services/exitSave';
+import { checkPlaybackManifest, requestPlaybackMetadata } from '../services/playbackMetadata';
 import {
   createPlayerBridge,
   fetchPlayerCapability,
   type PlayerBridge,
   type PlayerCapability,
+  playerDocumentUrl,
 } from '../services/playerBridge';
 import { getShipWebPlaybackSupport } from '../services/shipWebPlayback';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
@@ -217,7 +218,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const titleQuery = useTitleDetail(titleId, {
     playbackAccountId: userId,
   });
-  const issueManifest = useIssueReleaseManifest();
   const title = titleQuery.data;
   useDocumentTitle(title?.name);
   const release = title?.releases.find((candidate) => candidate.id === releaseId) ?? null;
@@ -655,7 +655,10 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       });
 
       try {
-        const capabilityResult = await fetchPlayerCapability(abortController.signal);
+        const capabilityResult = await requestPlaybackMetadata(
+          abortController.signal,
+          fetchPlayerCapability,
+        );
         if (abortController.signal.aborted) {
           return;
         }
@@ -699,7 +702,19 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         setPlayerStatus({
           status: 'requesting-manifest',
         });
-        const manifest = await issueManifest.mutateAsync(release.id);
+        // Grants belong only to this launch, including any expired-track renewal.
+        const issue = async (releaseId: string) => {
+          const grant = await requestPlaybackMetadata(abortController.signal, (signal) =>
+            issueReleaseManifest({
+              accountId: userId,
+              releaseId,
+              signal,
+            }),
+          );
+          checkPlaybackManifest(title, release.id, grant);
+          return grant;
+        };
+        const manifest = await issue(release.id);
         if (abortController.signal.aborted) {
           return;
         }
@@ -726,7 +741,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           account,
           renewal: {
             manifest,
-            issue: issueManifest.mutateAsync,
+            issue,
           },
           onFile: (fileNumber) => {
             if (!abortController.signal.aborted)
@@ -826,7 +841,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     },
     [
       clearVerifiedFile,
-      issueManifest,
       navigationState,
       playActivity,
       preparePlayer,
@@ -853,6 +867,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     }
 
     void startPlaybackRef.current();
+    return () => abortRef.current?.abort();
   }, [
     release?.id,
   ]);
@@ -1728,7 +1743,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                   data-ready={isReady || isPlaying || isRecovering || undefined}
                   data-recovering={isRecovering || undefined}
                   title={`${title.name} browser player`}
-                  src={`${playerSession.capability.playerOrigin}${shipWeb ? SHIPWEB_PLAYER_PATH : '/'}`}
+                  src={playerDocumentUrl(playerSession.capability, shipWeb)}
                   sandbox="allow-scripts allow-same-origin allow-pointer-lock allow-downloads"
                   allow={`autoplay; gamepad; fullscreen; screen-wake-lock${playerSession.candidate.core === DOLPHIN_CORE ? '; cross-origin-isolated' : ''}`}
                   referrerPolicy="no-referrer"

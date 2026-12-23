@@ -1,9 +1,13 @@
 import { getConsumerLibraryPublication } from '@romd/consumer-api-client';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { act, render, waitFor } from '@testing-library/react';
+import { onlineManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { fetchPlayerCapability } from '../services/playerBridge';
-import { useBrowserPlaybackCapability } from './useBrowserPlaybackCapability';
+import {
+  browserPlaybackCapabilityQueryKey,
+  useBrowserPlaybackAvailability,
+  useBrowserPlaybackCapability,
+} from './useBrowserPlaybackCapability';
 import { LibraryPublicationObserver } from './useLibraryRefresh';
 
 vi.mock('../contexts/AuthContext', () => ({
@@ -25,6 +29,65 @@ function PlaybackDiscovery() {
   useBrowserPlaybackCapability();
   return null;
 }
+
+it('reruns a temporary discovery failure on reconnect without caching a denial', async () => {
+  const client = new QueryClient();
+  const discovery = vi
+    .mocked(fetchPlayerCapability)
+    .mockResolvedValueOnce({
+      status: 'unavailable',
+      reason: 'Temporary failure',
+      retryable: true,
+    })
+    .mockResolvedValueOnce({
+      status: 'unavailable',
+      reason: 'Player disabled',
+    });
+  const online = onlineManager.isOnline();
+  onlineManager.setOnline(false);
+  try {
+    const { result } = renderHook(() => useBrowserPlaybackAvailability('gc'), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(client.getQueryData(browserPlaybackCapabilityQueryKey)).toBeUndefined();
+    expect(discovery).toHaveBeenCalledOnce();
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(result.current.reason).toBe('Player disabled'));
+    expect(discovery).toHaveBeenCalledTimes(2);
+  } finally {
+    onlineManager.setOnline(online);
+    discovery.mockReset();
+  }
+});
+
+it('leaves the library in a settled state after a stalled player discovery', async () => {
+  const client = new QueryClient();
+  const discovery = vi
+    .mocked(fetchPlayerCapability)
+    .mockImplementationOnce(() => new Promise(() => {}));
+  vi.useFakeTimers();
+  try {
+    const { result } = renderHook(() => useBrowserPlaybackAvailability('gc'), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    expect(result.current.loading).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(15_010));
+    expect(discovery).toHaveBeenCalledOnce();
+    expect(result.current).toMatchObject({
+      available: false,
+      loading: false,
+      reason: expect.stringMatching(/try again from game details/i),
+    });
+  } finally {
+    discovery.mockReset();
+    vi.useRealTimers();
+  }
+});
 
 it('discards warmed library pages when the same account receives a new publication', async () => {
   vi.mocked(getConsumerLibraryPublication)

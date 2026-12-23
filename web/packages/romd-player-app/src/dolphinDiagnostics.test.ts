@@ -48,6 +48,12 @@ function source() {
       ms: 1035,
       modules: 143,
       warmed: 0,
+      deferred: 1,
+      refused: 2,
+      declined: 3,
+      invalid: 4,
+      stale: 5,
+      assemblyFallback: false,
     })),
     presentation: {
       stats: {
@@ -81,7 +87,7 @@ it('only exports known signals and separates queued work from observed chaining'
   const core = source();
   const report = gameCubeDiagnostics(core, 306);
   expect(report).toEqual({
-    schemaVersion: 2,
+    schemaVersion: 3,
     romdPlayerRevision: null,
     emulatorJsVersion: pin.version,
     packageVersion: pin.dolphin.version,
@@ -115,6 +121,12 @@ it('only exports known signals and separates queued work from observed chaining'
       preparationMs: 1035,
       modules: 143,
       warmed: 0,
+      deferred: 1,
+      refused: 2,
+      declined: 3,
+      invalid: 4,
+      stale: 5,
+      assemblyFallback: false,
     },
     presentation: {
       active: true,
@@ -163,6 +175,14 @@ it('omits raw failures and distinguishes unavailable counters from zero', () => 
       ms: 'private',
       modules: 1.5,
       warmed: -1,
+      deferred: NaN,
+      refused: 'private',
+      declined: -1,
+      invalid: 1.25,
+      stale: Number.MAX_SAFE_INTEGER + 1,
+      assemblyFallback: {
+        toJSON: () => 'private',
+      },
     }),
     dolphinCompiler: () => ({
       policy: 'private',
@@ -191,6 +211,12 @@ it('omits raw failures and distinguishes unavailable counters from zero', () => 
     preparationMs: null,
     modules: null,
     warmed: null,
+    deferred: null,
+    refused: null,
+    declined: null,
+    invalid: null,
+    stale: null,
+    assemblyFallback: null,
   });
   expect(invalid.compiler).toEqual({
     policy: null,
@@ -220,6 +246,49 @@ it('omits raw failures and distinguishes unavailable counters from zero', () => 
       invalid,
     ]),
   ).not.toContain('private');
+});
+
+it('distinguishes inline assembly retry, zero queue losses and absent planner outcomes', () => {
+  const report = gameCubeDiagnostics({
+    dolphinCompiler: () => ({
+      fallbacks: 0,
+    }),
+    dolphinRegions: () => ({
+      state: 'fallback',
+      modules: 1,
+      declined: 0,
+      invalid: 0,
+      stale: 0,
+      assemblyFallback: true,
+    }),
+  });
+  expect(report.compiler?.fallbackEvents).toBe(0);
+  expect(report.regions).toMatchObject({
+    state: 'fallback',
+    deferred: null,
+    refused: null,
+    declined: 0,
+    invalid: 0,
+    stale: 0,
+    assemblyFallback: true,
+  });
+  for (const state of [
+    'preparing',
+    'failed',
+  ]) {
+    const partial = gameCubeDiagnostics({
+      dolphinRegions: () => ({
+        state,
+      }),
+    });
+    expect(partial.regions).toMatchObject({
+      state,
+      declined: null,
+      invalid: null,
+      stale: null,
+      assemblyFallback: null,
+    });
+  }
 });
 
 it('bounds driver reads and discards malformed data without failing the report', () => {

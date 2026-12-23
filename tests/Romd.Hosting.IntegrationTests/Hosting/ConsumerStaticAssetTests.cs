@@ -94,13 +94,14 @@ public sealed class ConsumerStaticAssetTests : IDisposable
     [InlineData("/index.html", true)]
     [InlineData("/library", true)]
     [InlineData("/favicon.svg", false)]
-    public async Task GetUnhashedFile_Always_RevalidatesByETag(string path, bool isDocument)
+    public async Task GetUnhashedFile_PreservesDocumentPolicyOnConditionalRequests(string path, bool isDocument)
     {
         using var client = _factory.CreateClient();
         using var response = await client.GetAsync(path);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        response.Headers.CacheControl.ShouldNotBeNull().ToString().ShouldBe("no-cache");
+        var expectedCacheControl = isDocument ? "no-store" : "no-cache";
+        response.Headers.CacheControl.ShouldNotBeNull().ToString().ShouldBe(expectedCacheControl);
         response.Headers.Contains("Cross-Origin-Opener-Policy").ShouldBe(isDocument);
         response.Headers.Contains("Cross-Origin-Embedder-Policy").ShouldBe(isDocument);
 
@@ -108,7 +109,9 @@ public sealed class ConsumerStaticAssetTests : IDisposable
         revalidation.Headers.IfNoneMatch.Add(response.Headers.ETag.ShouldNotBeNull());
         using var unchanged = await client.SendAsync(revalidation);
         unchanged.StatusCode.ShouldBe(HttpStatusCode.NotModified);
-        unchanged.Headers.CacheControl.ShouldNotBeNull().ToString().ShouldBe("no-cache");
+        unchanged.Headers.CacheControl.ShouldNotBeNull().ToString().ShouldBe(expectedCacheControl);
+        unchanged.Headers.Contains("Cross-Origin-Opener-Policy").ShouldBe(isDocument);
+        unchanged.Headers.Contains("Cross-Origin-Embedder-Policy").ShouldBe(isDocument);
     }
 
     private static void ShouldBeImmutable(HttpResponseMessage response)

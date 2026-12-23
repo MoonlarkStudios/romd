@@ -1,6 +1,6 @@
 import { Blob as NativeBlob } from 'node:buffer';
-import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { IDBFactory, IDBObjectStore, IDBOpenDBRequest, IDBTransaction } from 'fake-indexeddb';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gameCacheForPlayback, gameCacheUsage, updateGameCache } from './gameCache';
 
 const blob = (text: string) =>
@@ -11,6 +11,102 @@ const blob = (text: string) =>
 describe('browser game cache', () => {
   beforeEach(() => {
     vi.stubGlobal('indexedDB', new IDBFactory());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('ignores a stalled open and closes the connection if it arrives late', async () => {
+    vi.useFakeTimers();
+    const request = new IDBOpenDBRequest();
+    const connection = {
+      close: vi.fn(),
+      transaction: vi.fn(),
+    };
+    Object.defineProperty(request, 'result', {
+      value: connection,
+    });
+    vi.spyOn(indexedDB, 'open').mockReturnValue(request);
+    const playback = gameCacheForPlayback('user', 3);
+    vi.advanceTimersByTime(5_000);
+    expect(await playback).toBeUndefined();
+    request.onsuccess?.(new Event('success'));
+    expect(connection.close).toHaveBeenCalledOnce();
+    expect(connection.transaction).not.toHaveBeenCalled();
+  });
+
+  it('stops a stalled Blob read without a retry or later writes on this launch', async () => {
+    const cache = await gameCacheForPlayback('user', 3);
+    if (!cache) throw new Error('Cache unavailable');
+    await cache.write('one', blob('abc'));
+    vi.useFakeTimers({
+      toFake: [
+        'setTimeout',
+        'clearTimeout',
+      ],
+    });
+    const open = vi.spyOn(indexedDB, 'open');
+    const abort = vi.spyOn(IDBTransaction.prototype, 'abort');
+    const pending = Promise.withResolvers<void>();
+    const get = IDBObjectStore.prototype.get;
+    vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (
+      this: IDBObjectStore,
+      key,
+    ) {
+      const request = get.call(this, key);
+      if (key === 'user:one') pending.resolve();
+      return request;
+    });
+    const read = cache.read('one');
+    await pending.promise;
+    vi.advanceTimersByTime(5_000);
+    expect(await read).toBeUndefined();
+    expect(abort).toHaveBeenCalledOnce();
+    await cache.write('two', blob('def'));
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    'timeout',
+    'cancel',
+  ])('rolls back evictions on a pending write after %s', async (stop) => {
+    const launch = new AbortController();
+    await updateGameCache(3);
+    const cache = await gameCacheForPlayback('user', 3, launch.signal);
+    if (!cache) throw new Error('Cache unavailable');
+    await cache.write('one', blob('abc'));
+    vi.useFakeTimers({
+      toFake: [
+        'setTimeout',
+        'clearTimeout',
+      ],
+    });
+    const abort = vi.spyOn(IDBTransaction.prototype, 'abort');
+    const pending = Promise.withResolvers<void>();
+    const put = IDBObjectStore.prototype.put;
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+      this: IDBObjectStore,
+      value,
+      key,
+    ) {
+      const request = put.call(this, value, key);
+      if (key === 'user:two') pending.resolve();
+      return request;
+    });
+    const write = cache.write('two', blob('def'));
+    await pending.promise;
+    vi.advanceTimersByTime(14_999);
+    expect(abort).not.toHaveBeenCalled();
+    if (stop === 'cancel') launch.abort();
+    else vi.advanceTimersByTime(1);
+    await write;
+    expect(abort).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(launch.signal.aborted).toBe(stop === 'cancel');
+    const fresh = await gameCacheForPlayback('user', 3);
+    expect(await (await fresh?.read('one'))?.text()).toBe('abc');
+    expect(await fresh?.read('two')).toBeUndefined();
   });
 
   it('shares one budget but isolates accounts and refreshes recency on a hit', async () => {

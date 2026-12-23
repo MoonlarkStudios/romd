@@ -57,6 +57,7 @@ function imageFixture(t) {
   const pin = { schemaVersion: 2, version: '4.2.3', cores: ['mgba', 'dolphin'], dolphin: { version: '4.2.3-3' } };
   const dist = join(root, 'dist');
   mkdirSync(dist);
+  writeFileSync(join(dist, 'index.html'), '<script src="/assets/a.js"></script>');
   const bundle = join(dist, 'dolphin', pin.dolphin.version);
   function stage() {
     const files = {};
@@ -94,6 +95,19 @@ function imageFixture(t) {
   }
   return { root, pin, bundle, stage, build, start };
 }
+
+test('player discovery follows the built HTML across upgrades and rollbacks', (t) => {
+  const { root, build, start } = imageFixture(t);
+  const path = join(root, 'dist', 'index.html');
+  const original = readFileSync(path);
+  for (const bytes of [original, '<script src="/assets/b.js"></script>', original]) {
+    writeFileSync(path, bytes);
+    build();
+    assert.equal(start().entrySha256, digest(bytes));
+  }
+  writeFileSync(path, '');
+  assert.throws(build, /entry document is empty/);
+});
 
 test('without an installed Dolphin package neither the image nor an operator override can offer GameCube', (t) => {
   const { build, start } = imageFixture(t);

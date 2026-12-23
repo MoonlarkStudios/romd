@@ -305,7 +305,10 @@ export async function qualifyBrowser(config, chromium) {
     await consumer.waitForFunction(() => document.querySelector('[data-testid="player-launch"]')?.dataset.playing === 'true');
     discovery.dispose();
     stage = 'gamecube-package';
-    await verifyPlayerPackage(context, config.playerOrigin, config.consumerOrigin);
+    const player = await consumer.locator('iframe[title$="browser player"]').elementHandle();
+    const frame = await player.contentFrame();
+    if (!frame) throw new Error('The playing frame detached before package verification');
+    await verifyPlayerPackage(context, config.playerOrigin, config.consumerOrigin, frame.url());
     diagnostics.checks.gameCubePackage = true;
     // Deliberate browser teardown can cancel in-flight requests after qualification.
     context.removeAllListeners('response');

@@ -340,10 +340,10 @@ function getDiscSupport(
   manifest: ConsumerReleaseManifest,
 ): BrowserPlaybackSupport {
   const maxBytes = discByteLimit(mapping.disc);
+  const incomplete = 'This release needs a complete, supported single-disc launch target.';
   const { launch, packaging } = manifest.runtime;
   const item = manifest.items.find((entry) => entry.relativePath === launch?.relativePath);
   if (
-    !manifest.isDeliveryComplete ||
     manifest.releaseId !== release.id ||
     packaging !== 'direct_files' ||
     launch?.type !== 'file' ||
@@ -351,7 +351,23 @@ function getDiscSupport(
     !mapping.extensions.includes(getFileExtension(item.relativePath)) ||
     !toBrowserPlaybackSize(release.sizeBytes, maxBytes)
   ) {
-    return unsupported('This release needs a complete, supported single-disc launch target.');
+    return unsupported(incomplete);
+  }
+  if (!manifest.isDeliveryComplete) {
+    // A retained disc can be complete while the server cannot currently read
+    // either format. The manifest does not establish why delivery was denied.
+    if (
+      mapping.core === DOLPHIN_CORE &&
+      release.isComplete &&
+      manifest.isComplete &&
+      manifest.items.length === 1 &&
+      hasUnavailableRvz(item)
+    ) {
+      return unsupported(
+        'ROMD cannot deliver this disc. Ask your administrator to check media verification, then try again.',
+      );
+    }
+    return unsupported(incomplete);
   }
   const cue = getFileExtension(item.relativePath) === 'cue';
   const derived = cue && item.provenance === 'Derived';
@@ -409,6 +425,21 @@ function getDiscSupport(
       },
     },
   };
+}
+
+function hasUnavailableRvz(item: ConsumerReleaseManifestItem): boolean {
+  const { formats } = item;
+  return (
+    (item.role === 'rom' || item.role === 'disk') &&
+    item.provenance === 'Original' &&
+    item.isAvailable === false &&
+    !item.contentGrant &&
+    Array.isArray(formats) &&
+    formats.length === 2 &&
+    formats.every((entry) => entry?.state === 'unsupported' && !entry.contentGrant) &&
+    formats.some((entry) => entry.format === 'original') &&
+    formats.some((entry) => entry.format === DOLPHIN_STORED_FORMAT)
+  );
 }
 
 // A stored representation has its own launch path, grant and digest. Only

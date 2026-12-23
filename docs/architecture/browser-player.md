@@ -97,8 +97,12 @@ The delivery transport and responses retain `no-store`.
 The portal checks each cached Blob against the manifest length and SHA-256
 before use, including each CUE and BIN and the selected GameCube representation.
 A missing, corrupt or unreadable entry falls back to the current download grant.
-Only verified downloads enter the cache. Storage failures leave playback
-available. Save identity still follows the logical game.
+Only verified downloads enter the cache. Playback allows five seconds for
+each index or file lookup and fifteen seconds to store a verified file.
+On timeout the portal skips optional storage for the rest of this launch.
+It still requires a verified file before handing off to the player. These
+deadlines do not limit media transfers or digest checks. Save identity
+still follows the logical game.
 
 One per-origin budget defaults to 2 GiB. The portal skips games larger than
 the limit. Each hit refreshes the file's position in the index. Writes and
@@ -140,6 +144,25 @@ Romd__BrowserPlayback__DefaultPlayerOrigin: ""        # optional
 a clear reason; downloads unaffected. Dev: `appsettings.Development`
 defaults to `http://localhost:5175`.
 
+The launch page allows 15 seconds for its account-specific title request
+including any remaining pages of media and releases. Discovery has a
+separate 15-second deadline covering the consumer response, player
+configuration and JSON decoding. Each playback
+manifest request, including a replacement grant for an expired track,
+has its own 15-second deadline. These deadlines exclude media transfer,
+hashing and player startup. A timeout cancels the request and ends the
+wait even if a blocked body reader ignores cancellation. Playback sends
+each grant request directly for the active account, without queuing
+an offline mutation.
+
+Game details can repeat failed discovery with **Check playability**.
+A manual disc check keeps only the decision for the current account and
+selection. Launch still needs its own grant. On the launch page **Try
+again** starts discovery and requests a fresh manifest in the same
+document. It keeps the original Resume intent subject to the normal
+account and verified-content checks. Leaving the page or changing accounts
+invalidates outstanding work. An old response cannot start the player.
+
 ## Declarative player configuration
 
 `web/tools/emulatorjs/pin.json` is the declarative selection the player
@@ -170,6 +193,22 @@ asset-loading error. The entrypoint currently accepts only `cdn`; `bundled`
 is deferred. The advertised core subset must come from the image's pinned list.
 A custom data path must actually host compatible assets; advertisement alone
 cannot establish that they are present.
+
+### Player document freshness
+
+The image build hashes the final player `index.html`, which selects the
+JavaScript bundle and its version of Dolphin. The public, uncached
+`player-config.json` advertises this value as `entrySha256`. The consumer
+uses it as the `v` query parameter on the player and save preview frames.
+The origin, bridge checks, application paths and browser save keys stay
+unchanged. The value is a cache key. Package verification separately
+checks the playing frame URL and the served HTML against the digest.
+
+An older player or development server can omit this field. The consumer
+then uses the original frame URL. A malformed digest blocks launch.
+Production hosts send `Cache-Control: no-store` on the consumer and player
+HTML so a later upgrade can replace those entry points. Versioned assets
+retain their normal caching policy.
 
 ### Cartridge selection
 

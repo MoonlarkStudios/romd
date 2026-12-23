@@ -110,9 +110,15 @@ try
                 return;
             }
 
-            headers.CacheControl = "no-cache";
             if (!string.Equals(context.File.Name, "index.html", StringComparison.OrdinalIgnoreCase))
+            {
+                headers.CacheControl = "no-cache";
                 return;
+            }
+
+            // The portal chooses the player entry URL. Retaining an old document
+            // can send a returning browser to a bundle retired during an upgrade.
+            headers.CacheControl = "no-store";
             headers["Cross-Origin-Opener-Policy"] = "same-origin";
             headers["Cross-Origin-Embedder-Policy"] = "credentialless";
         }

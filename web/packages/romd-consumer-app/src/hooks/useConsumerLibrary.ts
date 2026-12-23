@@ -17,11 +17,13 @@ import {
   listConsumerTitleReleases,
 } from '@romd/consumer-api-client';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
+import { bindAccountRequest } from '../auth/userManager';
 import { collectConsumerPages } from '../services/collectConsumerPages';
 import {
   ConsumerGameUnavailableError,
   ConsumerLibraryUnavailableError,
 } from '../services/libraryErrors';
+import { requestPlaybackMetadata } from '../services/playbackMetadata';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
 
 export interface ConsumerCatalogSearchParams {
@@ -233,68 +235,78 @@ export function useTitleDetail(
     // The player keeps these inputs for the mounted session and reads them again on return.
     staleTime: playbackAccountId ? 'static' : undefined,
     gcTime: playbackAccountId ? 0 : undefined,
-    queryFn: async ({ signal }): Promise<ConsumerTitleDetail> => {
-      if (!titleId) {
-        throw new Error('Title ID is required');
-      }
-
-      const response = await getConsumerTitle({
-        path: {
-          titleId,
-        },
-        signal,
-      });
-
-      if (
-        response.error ||
-        !response.data ||
-        response.data.id !== titleId ||
-        !response.data.media ||
-        !response.data.releases
-      ) {
-        if (response.response?.status === 404) throw new ConsumerGameUnavailableError();
-        throw new Error('Unable to load title');
-      }
-
-      const title = response.data;
-      const [media, releases] = await Promise.all([
-        collectConsumerPages(async (cursor) => {
-          const page = await listConsumerTitleMedia({
-            path: {
-              titleId,
-            },
-            query: {
-              cursor,
-              limit: 100,
-            },
-            signal,
-          });
-          if (page.error || !page.data) throw new Error('Unable to load title media');
-          return page.data;
-        }, title.media),
-        collectConsumerPages(async (cursor) => {
-          const page = await listConsumerTitleReleases({
-            path: {
-              titleId,
-            },
-            query: {
-              cursor,
-              limit: 100,
-            },
-            signal,
-          });
-          if (page.error || !page.data) throw new Error('Unable to load title releases');
-          return page.data;
-        }, title.releases),
-      ]);
-      return {
-        ...title,
-        media,
-        releases,
-      };
+    ...(playbackAccountId && {
+      networkMode: 'always' as const,
+      retry: false,
+    }),
+    queryFn: ({ signal }) => {
+      if (!titleId) throw new Error('Title ID is required');
+      return playbackAccountId
+        ? requestPlaybackMetadata(signal, (attempt) => loadTitleDetail(titleId, attempt))
+        : loadTitleDetail(titleId, signal);
     },
     enabled: Boolean(titleId),
   });
+}
+
+async function loadTitleDetail(titleId: string, signal: AbortSignal): Promise<ConsumerTitleDetail> {
+  const response = await getConsumerTitle({
+    path: {
+      titleId,
+    },
+    signal,
+  });
+
+  signal.throwIfAborted();
+  if (
+    response.error ||
+    !response.data ||
+    response.data.id !== titleId ||
+    !response.data.media ||
+    !response.data.releases
+  ) {
+    if (response.response?.status === 404) throw new ConsumerGameUnavailableError();
+    throw new Error('Unable to load title');
+  }
+
+  const title = response.data;
+  const [media, releases] = await Promise.all([
+    collectConsumerPages(async (cursor) => {
+      signal.throwIfAborted();
+      const page = await listConsumerTitleMedia({
+        path: {
+          titleId,
+        },
+        query: {
+          cursor,
+          limit: 100,
+        },
+        signal,
+      });
+      if (page.error || !page.data) throw new Error('Unable to load title media');
+      return page.data;
+    }, title.media),
+    collectConsumerPages(async (cursor) => {
+      signal.throwIfAborted();
+      const page = await listConsumerTitleReleases({
+        path: {
+          titleId,
+        },
+        query: {
+          cursor,
+          limit: 100,
+        },
+        signal,
+      });
+      if (page.error || !page.data) throw new Error('Unable to load title releases');
+      return page.data;
+    }, title.releases),
+  ]);
+  return {
+    ...title,
+    media,
+    releases,
+  };
 }
 
 export function useCollections(systemKey?: string, enabled = true) {
@@ -374,20 +386,41 @@ export function useCollectionDetail(collectionId: string | undefined) {
   });
 }
 
+type ManifestRequest =
+  | string
+  | {
+      releaseId: string;
+      signal: AbortSignal;
+      accountId: string;
+    };
+
+export async function issueReleaseManifest(
+  request: ManifestRequest,
+): Promise<ConsumerReleaseManifest> {
+  const releaseId = typeof request === 'string' ? request : request.releaseId;
+  const signal = typeof request === 'string' ? undefined : request.signal;
+  const account = typeof request === 'string' ? undefined : bindAccountRequest(request.accountId);
+  signal?.throwIfAborted();
+  const response = await issueConsumerReleaseManifest({
+    ...(account && {
+      fetch: account.fetch,
+    }),
+    signal,
+    path: {
+      releaseId,
+    },
+  });
+  signal?.throwIfAborted();
+
+  if (response.error || !response.data || (account && !account.isCurrent())) {
+    throw new Error('Unable to issue Release manifest');
+  }
+
+  return response.data;
+}
+
 export function useIssueReleaseManifest() {
   return useMutation({
-    mutationFn: async (releaseId: string): Promise<ConsumerReleaseManifest> => {
-      const response = await issueConsumerReleaseManifest({
-        path: {
-          releaseId,
-        },
-      });
-
-      if (response.error || !response.data) {
-        throw new Error('Unable to issue Release manifest');
-      }
-
-      return response.data;
-    },
+    mutationFn: (releaseId: string) => issueReleaseManifest(releaseId),
   });
 }

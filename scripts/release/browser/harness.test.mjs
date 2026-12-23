@@ -33,11 +33,15 @@ test('rehearsal binds the served compiler bytes and headers to an authenticated 
   const files = { 'worker.wasm': hash('compiler'), 'present.js': hash('presenter') };
   const manifest = JSON.stringify({ version: '1', files });
   const check = async ({ isolated = true, wasm = 'compiler', mime = 'application/wasm',
+    entry = '<html>', entrySha256 = hash('<html>'), cache = 'no-store', playingUrl = origin + '/?v=' + entrySha256,
     corp = 'same-origin', digest = hash(manifest), required = Object.keys(files) } = {}) => {
     const fetch = async (path, options) => {
       assert.equal(options.credentials, 'omit');
       assert.equal(options.redirect, 'error');
       assert.equal(options.mode, 'same-origin');
+      if (path === '/?v=' + entrySha256) {
+        return new Response(entry, { headers: { 'Content-Type': 'text/html', 'Cache-Control': cache } });
+      }
       const name = path.split('/').at(-1);
       const assets = {
         'manifest.json': [manifest, 'application/json'],
@@ -50,9 +54,14 @@ test('rehearsal binds the served compiler bytes and headers to an authenticated 
     const fn = runInNewContext('(' + verifyDeliveredAssets + ')', {
       location: { origin }, crossOriginIsolated: isolated, fetch, AbortSignal, crypto, TextDecoder,
     });
-    return fn({ origin, version: '1', manifestSha256: digest, required });
+    return fn({ origin, playingUrl, entrySha256, version: '1', manifestSha256: digest, required });
   };
   assert.equal(await check({}), 2);
+  await assert.rejects(check({ entrySha256: null }), /entry digest/);
+  await assert.rejects(check({ playingUrl: origin + '/' }), /playing frame/);
+  await assert.rejects(check({ playingUrl: origin + '/?v=' + hash('old') }), /playing frame/);
+  await assert.rejects(check({ entry: '<old>' }), /stale/);
+  await assert.rejects(check({ cache: 'public, max-age=120' }), /cacheable/);
   await assert.rejects(check({ isolated: false }), /isolation/);
   await assert.rejects(check({ corp: 'cross-origin' }), /isolation/);
   await assert.rejects(check({ mime: 'text/html' }), /MIME/);

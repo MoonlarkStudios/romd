@@ -61,6 +61,7 @@ function wasm(imports, functions) {
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'dolphin-acquire-'));
+  writeFileSync(join(root, 'index.html'), '<html></html>');
   t.after(() =>
     rmSync(root, {
       recursive: true,

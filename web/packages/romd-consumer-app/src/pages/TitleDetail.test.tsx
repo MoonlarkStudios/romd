@@ -1,10 +1,12 @@
-import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Outlet, Route, Routes, useLocation } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TitlePreviewContext } from '../components/navigation/TitleCardContext';
+import { AuthContext } from '../contexts/AuthContext';
 import { useBrowserPlaybackCapability } from '../hooks/useBrowserPlaybackCapability';
 import {
+  issueReleaseManifest,
   useCatalogSearch,
   useCollectionDetail,
   useCollectionTitles,
@@ -14,6 +16,7 @@ import {
 import { useTitleResume } from '../hooks/useTitleResume';
 import { confirmExitSave } from '../services/exitSave';
 import { ConsumerGameUnavailableError } from '../services/libraryErrors';
+import * as playerBridge from '../services/playerBridge';
 import { render } from '../test/utils/render';
 import type { ConsumerTitleDetail } from '../types/consumerTitle';
 import { TitleDetail } from './TitleDetail';
@@ -23,6 +26,7 @@ vi.mock('../components/library/DiscSetDownloads', () => ({
 }));
 
 vi.mock('../hooks/useConsumerLibrary', () => ({
+  issueReleaseManifest: vi.fn(),
   useCatalogSearch: vi.fn(() => ({})),
   useCollectionTitles: vi.fn(() => ({})),
   useCollectionDetail: vi.fn(() => ({})),
@@ -43,6 +47,7 @@ describe('TitleDetail', () => {
 
   beforeEach(() => {
     issueManifest.mockReset();
+    vi.mocked(issueReleaseManifest).mockReset().mockImplementation(issueManifest);
     vi.mocked(useTitleResume).mockReturnValue({
       failedReleaseId: undefined,
       resume: null,
@@ -79,6 +84,10 @@ describe('TitleDetail', () => {
       isPending: false,
       isError: false,
     } as ReturnType<typeof useIssueReleaseManifest>);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it.each([
@@ -542,10 +551,30 @@ describe('TitleDetail', () => {
     await waitFor(() => expect(issueManifest).toHaveBeenCalledWith('release-2'));
   });
 
-  it.each([
-    true,
-    false,
-  ])('checks an incomplete disc only on request before offering play (delivery complete: %s)', async (isDeliveryComplete) => {
+  function DiscTitle({ account = 'person-a' }: { account?: string }) {
+    return (
+      <AuthContext.Provider
+        value={{
+          user: {
+            id: account,
+            username: account,
+            email: 'test@example.invalid',
+            roles: [],
+          },
+          isAuthenticated: true,
+          isLoading: false,
+          error: null,
+          login: vi.fn(),
+          logout: vi.fn(),
+          retry: vi.fn(),
+        }}
+      >
+        <TitleDetail />
+      </AuthContext.Provider>
+    );
+  }
+
+  function prepareDiscCheck(isDeliveryComplete: boolean) {
     const title = createTitle();
     title.system.key = 'segacd';
     title.releases[0].isComplete = false;
@@ -564,7 +593,7 @@ describe('TitleDetail', () => {
         expiresAt: '2099-01-01',
       },
     };
-    issueManifest.mockResolvedValueOnce({
+    return {
       releaseId: 'release-1',
       titleId: 'title-1',
       systemKey: 'segacd',
@@ -590,19 +619,33 @@ describe('TitleDetail', () => {
           isAvailable: isDeliveryComplete,
         },
       ],
-    });
-    vi.mocked(useIssueReleaseManifest).mockImplementation(function useCheck() {
-      return useMutation({
-        mutationFn: (id: string) => issueManifest(id),
-      });
-    });
-    render(<TitleDetail />, {
-      routerOptions: {
-        initialEntries: [
-          '/titles/title-1',
-        ],
+    };
+  }
+
+  it.each([
+    true,
+    false,
+  ])('checks an incomplete disc only on request before offering play (delivery complete: %s)', async (isDeliveryComplete) => {
+    issueManifest.mockResolvedValueOnce(prepareDiscCheck(isDeliveryComplete));
+    const cache = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retry: false,
+        },
       },
     });
+    render(
+      <QueryClientProvider client={cache}>
+        <DiscTitle />
+      </QueryClientProvider>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/titles/title-1',
+          ],
+        },
+      },
+    );
     const play = {
       name: 'Play Now',
     };
@@ -622,7 +665,254 @@ describe('TitleDetail', () => {
       expect(await screen.findByText(/complete, supported single-disc/)).toBeInTheDocument();
       expect(screen.queryByRole('link', play)).toBeNull();
     }
-    expect(issueManifest).toHaveBeenCalledExactlyOnceWith('release-1');
+    expect(issueManifest).toHaveBeenCalledExactlyOnceWith({
+      accountId: 'person-a',
+      releaseId: 'release-1',
+      signal: expect.any(AbortSignal),
+    });
+    const decision = cache.getQueriesData({
+      queryKey: [
+        'consumer',
+        'disc-playability',
+      ],
+    });
+    expect(decision).toHaveLength(1);
+    expect(decision[0][1]).toMatchObject({
+      status: isDeliveryComplete ? 'playable' : 'download-only',
+    });
+    expect(JSON.stringify(decision)).not.toMatch(
+      /contentGrant|delivery\/content|Game\.cue|Track\.bin/,
+    );
+  });
+
+  async function useRealDiscoveryForTitle() {
+    const actual = await vi.importActual<typeof import('../hooks/useBrowserPlaybackCapability')>(
+      '../hooks/useBrowserPlaybackCapability',
+    );
+    vi.mocked(useBrowserPlaybackCapability).mockImplementation(actual.useBrowserPlaybackCapability);
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: createTitle(),
+      isLoading: false,
+      isError: false,
+    } as ReturnType<typeof useTitleDetail>);
+  }
+
+  it.each([
+    'portal',
+    'player',
+  ])('offers a fresh discovery after a rejected %s request without exposing transport details', async (stage) => {
+    await useRealDiscoveryForTitle();
+    const origin = () =>
+      Response.json({
+        playerOrigin: 'http://player.localhost:5175',
+      });
+    const requests = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', requests);
+    if (stage === 'player') requests.mockResolvedValueOnce(origin());
+    requests
+      .mockRejectedValueOnce(new TypeError('https://private.invalid/?token=sensitive'))
+      .mockResolvedValueOnce(origin())
+      .mockResolvedValueOnce(
+        Response.json({
+          schemaVersion: 1,
+          protocol: 2,
+          emulatorJs: {
+            version: '4.2.3',
+            source: 'cdn',
+            dataPath: '/data/',
+          },
+          cores: [
+            'snes9x',
+          ],
+          allowedParents: [
+            window.location.origin,
+          ],
+        }),
+      );
+    render(<TitleDetail />);
+    const button = await screen.findByRole('button', {
+      name: 'Check playability',
+    });
+    expect(screen.getByText(/could not check browser play availability/i)).toBeVisible();
+    expect(screen.queryByText(/private\.invalid|sensitive/)).toBeNull();
+    expect(requests).toHaveBeenCalledTimes(stage === 'player' ? 2 : 1);
+    fireEvent.click(button);
+    expect(
+      await screen.findByRole('link', {
+        name: 'Play Now',
+      }),
+    ).toBeVisible();
+    expect(requests).toHaveBeenCalledTimes(stage === 'player' ? 4 : 3);
+    expect(issueReleaseManifest).not.toHaveBeenCalled();
+  });
+
+  it('ends stalled discovery and retries from Check playability without requesting a grant', async () => {
+    await useRealDiscoveryForTitle();
+    const stale = Promise.withResolvers<playerBridge.PlayerCapabilityResult>();
+    const discovery = vi
+      .spyOn(playerBridge, 'fetchPlayerCapability')
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce({
+        status: 'available',
+        capability: {
+          playerOrigin: 'http://player.localhost:5175',
+          emulatorJs: {
+            version: '4.2.3',
+            source: 'bundled',
+            dataPath: '/data/',
+          },
+          cores: [
+            'snes9x',
+          ],
+        },
+      });
+    vi.useFakeTimers();
+    render(<TitleDetail />);
+    await act(() => vi.advanceTimersByTimeAsync(15_010));
+    expect(discovery).toHaveBeenCalledOnce();
+    expect(discovery.mock.calls[0][0]?.aborted).toBe(true);
+    expect(screen.getByText(/could not check browser play availability/i)).toBeVisible();
+    expect(
+      screen.getByRole('link', {
+        name: 'Download',
+      }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('link', {
+        name: 'Play Now',
+      }),
+    ).toBeNull();
+    vi.useRealTimers();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Check playability',
+      }),
+    );
+    expect(
+      await screen.findByRole('link', {
+        name: 'Play Now',
+      }),
+    ).toBeVisible();
+    await act(async () =>
+      stale.resolve({
+        status: 'unavailable',
+        reason: 'stale',
+      }),
+    );
+    expect(
+      screen.getByRole('link', {
+        name: 'Play Now',
+      }),
+    ).toBeVisible();
+    expect(discovery).toHaveBeenCalledTimes(2);
+    expect(issueManifest).not.toHaveBeenCalled();
+  });
+
+  it('aborts a stalled disc check and ignores a late grant after a successful retry', async () => {
+    const manifest = prepareDiscCheck(true);
+    const stale = Promise.withResolvers<typeof manifest>();
+    issueManifest.mockReturnValueOnce(stale.promise).mockResolvedValueOnce(manifest);
+    vi.useFakeTimers();
+    render(<DiscTitle />);
+    const check = {
+      name: 'Check playability',
+    };
+    fireEvent.click(screen.getByRole('button', check));
+    await act(() => vi.advanceTimersByTimeAsync(15_010));
+    expect(issueManifest).toHaveBeenCalledOnce();
+    expect(issueManifest.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(screen.getByText(/could not check this release/i)).toBeVisible();
+    expect(
+      screen.queryByRole('link', {
+        name: 'Play Now',
+      }),
+    ).toBeNull();
+    vi.useRealTimers();
+    fireEvent.click(screen.getByRole('button', check));
+    expect(
+      await screen.findByRole('link', {
+        name: 'Play Now',
+      }),
+    ).toBeVisible();
+    await act(async () =>
+      stale.resolve({
+        ...manifest,
+        isDeliveryComplete: false,
+      }),
+    );
+    expect(
+      screen.getByRole('link', {
+        name: 'Play Now',
+      }),
+    ).toBeVisible();
+    expect(issueManifest).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels pending disc checks on account changes and when leaving game details', async () => {
+    prepareDiscCheck(true);
+    issueManifest.mockImplementation(() => new Promise(() => {}));
+    const view = render(<DiscTitle />);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Check playability',
+      }),
+    );
+    const { signal } = issueManifest.mock.calls[0][0];
+    expect(signal.aborted).toBe(false);
+    view.rerender(<DiscTitle account="person-b" />);
+    expect(signal.aborted).toBe(true);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Check playability',
+      }),
+    );
+    const current = issueManifest.mock.calls[1][0];
+    expect(current.accountId).toBe('person-b');
+    expect(current.signal.aborted).toBe(false);
+    view.unmount();
+    expect(current.signal.aborted).toBe(true);
+  });
+
+  it('refuses a manifest issued for a different title', async () => {
+    issueManifest.mockResolvedValueOnce({
+      ...prepareDiscCheck(true),
+      titleId: 'another',
+    });
+    render(<DiscTitle />);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Check playability',
+      }),
+    );
+    expect(await screen.findByText(/could not check this release/i)).toBeVisible();
+    expect(
+      screen.queryByRole('link', {
+        name: 'Play Now',
+      }),
+    ).toBeNull();
+  });
+
+  it('keeps unsupported platforms download-only after a failed capability check', () => {
+    const title = createTitle();
+    title.system.key = 'unsupported';
+    vi.mocked(useTitleDetail).mockReturnValue({
+      data: title,
+    } as ReturnType<typeof useTitleDetail>);
+    vi.mocked(useBrowserPlaybackCapability).mockReturnValue({
+      isLoading: false,
+      isError: true,
+    } as ReturnType<typeof useBrowserPlaybackCapability>);
+    render(<TitleDetail />);
+    expect(
+      screen.queryByRole('button', {
+        name: 'Check playability',
+      }),
+    ).toBeNull();
+    expect(
+      screen.getByRole('link', {
+        name: 'Download',
+      }),
+    ).toBeVisible();
   });
 
   it('keeps unsupported platforms Download-only on detail actions', () => {
@@ -903,7 +1193,8 @@ describe('TitleDetail', () => {
         name: 'Play Now',
       }),
     ).toHaveAccessibleDescription('USA · Rev 2 · French, Japanese');
-    expect(useIssueReleaseManifest().mutateAsync).not.toHaveBeenCalled();
+    expect(issueReleaseManifest).not.toHaveBeenCalled();
+    expect(issueManifest).not.toHaveBeenCalled();
   });
 
   it('opens artwork-only titles and browses unique images with buttons and arrow keys', async () => {

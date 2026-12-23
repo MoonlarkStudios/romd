@@ -9,6 +9,7 @@ operating, tuning, and recovering the supervised media worker.
 | Diagnose a worker startup failure | [Installation and startup](#installation-and-startup) |
 | Investigate deferred or failed jobs | [Capacity and failures](#capacity-and-failures) |
 | Recover interrupted work or stuck slots | [Recovery](#recovery) |
+| Restore access to retained RVZ discs after an upgrade | [RVZ decoder re-verification](#rvz-decoder-re-verification) |
 | Re-verify CHDs after a decoder upgrade | [CHD decoder re-verification](#chd-decoder-re-verification) |
 | Check current platform/format limits | [Known limitations](#known-limitations) and [media status](../architecture/media-status.md) |
 
@@ -83,13 +84,40 @@ admission leases so interrupted jobs recover safely across restarts:
   [staging recovery](../architecture/temporary-staging.md#ownership-and-recovery)
   for quarantined payloads and markers.
 
+## RVZ decoder re-verification
+
+The serving host requires a proof for its exact managed decoder build.
+Rebuilding the media assembly or changing its compression dependencies
+can change that identity even when the RVZ format stays the same. The
+identity includes the .NET runtime version and runtime identifier.
+Check that the worker and serving hosts agree on both. A successful
+verification on a different architecture can leave the disc unavailable.
+
+A complete GameCube or Wii release can then show both original and RVZ
+delivery as unsupported. For a complete, single GameCube disc, the
+consumer can ask the administrator to check media verification. Older
+portals may report an incomplete disc. Neither message identifies the
+cause. Inspect the worker and serving hosts before retrying.
+
+During the [upgrade](production-deployment.md#upgrade), use the new worker
+and admin to [verify retained representations](#verify-retained-representations)
+with conversion off. This reads the existing discs and adds proofs for
+the new decoder while retaining earlier proofs. Allow time for full disc
+reads. Keep the backup and the original files. After verification, request
+a fresh consumer manifest and confirm delivery before resuming play. If a
+disc remains unavailable, inspect its job and the host versions before
+retrying.
+
 ## CHD decoder re-verification
 
 After a decoder change, run verification before switching consumers. See
 [CHD decoder upgrades](production-deployment.md#chd-decoder-upgrades) for
 the rollout order. Verification uses stored CHDs and, for CD archives,
 their retained CUEs and sidecars. It checks recorded hashes and boot
-profiles and keeps earlier decoder proofs.
+profiles and keeps earlier decoder proofs. Use the same verification
+procedure as for RVZ.
+
+## Verify retained representations
 
 1. In **Storage → Media reconciliation**, choose **Verify retained
    representations**. This mode leaves conversion off. Set **Maximum
