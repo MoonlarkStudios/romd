@@ -35,6 +35,12 @@ const playLaterTitlesKey = (accountId: string) =>
     'titles',
   ] as const;
 
+const playLaterMembershipKey = (accountId: string) =>
+  [
+    ...playLaterAccountKey(accountId),
+    'membership',
+  ] as const;
+
 export function usePlayLaterTitles(enabled = true) {
   const accountId = usePlayLaterAccountId();
   const cache = useQueryClient();
@@ -113,8 +119,7 @@ export function usePlayLaterMembership(
   const queries = useQueries({
     queries: batches.map((titleIds) => ({
       queryKey: [
-        ...playLaterAccountKey(accountId),
-        'membership',
+        ...playLaterMembershipKey(accountId),
         titleIds,
       ],
       enabled: Boolean(accountId) && titleIds.length > 0,
@@ -142,7 +147,7 @@ export function usePlayLaterMembership(
         titleId,
         query.isError
           ? {
-              retry: () => void query.refetch(),
+              retry: query.refetch,
             }
           : {
               saved: query.data?.has(titleId),
@@ -156,10 +161,10 @@ export function usePlayLaterMembership(
 export function useChangePlayLater(titleId: string) {
   const accountId = usePlayLaterAccountId();
   const queryClient = useQueryClient();
-  const accountKey = playLaterAccountKey(accountId);
   const titlesKey = playLaterTitlesKey(accountId);
+  const membershipKey = playLaterMembershipKey(accountId);
   const mutationKey = [
-    ...accountKey,
+    ...playLaterAccountKey(accountId),
     'setMembership',
     titleId,
   ];
@@ -195,10 +200,15 @@ export function useChangePlayLater(titleId: string) {
       if (!request.isCurrent()) return;
       // Cancellation is local and keeps a GET started before the write from
       // restoring stale membership while the replacement GET is still pending.
-      await queryClient.cancelQueries({
-        queryKey: titlesKey,
-        exact: true,
-      });
+      await Promise.all([
+        queryClient.cancelQueries({
+          queryKey: titlesKey,
+          exact: true,
+        }),
+        queryClient.cancelQueries({
+          queryKey: membershipKey,
+        }),
+      ]);
       if (!request.isCurrent()) return;
       onApplied?.(request.isCurrent);
       const list = queryClient.getQueryCache().find({
@@ -219,14 +229,32 @@ export function useChangePlayLater(titleId: string) {
             },
         );
       }
-      // Drop inactive list data and membership as before. Keep the active
-      // list's page depth and refresh it independently of the write lock.
-      void queryClient.resetQueries({
-        queryKey: accountKey,
-        predicate: (query) => !activeList || query.queryKey[3] !== titlesKey[3],
+      // The write is confirmed, so show it now and check the server in the
+      // background. Clearing membership would put every other game in its loading state.
+      queryClient.setQueriesData<Set<string>>(
+        {
+          queryKey: membershipKey,
+        },
+        (titleIds) => {
+          if (!titleIds) return undefined;
+          const updated = new Set(titleIds);
+          if (save) updated.add(titleId);
+          else updated.delete(titleId);
+          return updated;
+        },
+      );
+      void queryClient.invalidateQueries({
+        queryKey: membershipKey,
       });
+      // Drop inactive list data. Keep the active list's page depth and refresh
+      // it independently of the write lock.
       if (activeList)
         void queryClient.invalidateQueries({
+          queryKey: titlesKey,
+          exact: true,
+        });
+      else
+        void queryClient.resetQueries({
           queryKey: titlesKey,
           exact: true,
         });

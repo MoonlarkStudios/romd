@@ -12,7 +12,6 @@ public sealed class ArtworkDeliveryService(IArtworkReader reader, IContentAddres
         if (file is null)
             return null;
         var content = await store.RetrieveAsync(StorageKey.FromHash(file.Sha256), ct);
-        return content is null ? null : new ArtworkDelivery(content, file.ContentType, file.Sha256.ToString(), file.IsProvisional,
-            file.RequiresRevalidation);
+        return content is null ? null : new ArtworkDelivery(content, file.ContentType, file.Sha256.ToString());
     }
 }

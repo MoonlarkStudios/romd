@@ -325,6 +325,84 @@ describe('consumer catalog search', () => {
       'kart',
     ]);
   });
+
+  it('requests its own page size when another view cached the same search with fewer games', async () => {
+    fetchRequest.mockImplementation(async (request) => {
+      const limit = Number(new URL(request.url).searchParams.get('limit'));
+      return json(
+        page(
+          Array.from(
+            {
+              length: limit,
+            },
+            (_, index) => ({
+              id: `${index}`,
+              name: `${index}`,
+            }),
+          ),
+        ),
+      );
+    });
+    const { queryClient, wrapper } = harness();
+    queryClient.setDefaultOptions({
+      queries: {
+        retry: false,
+        staleTime: 60_000,
+      },
+    });
+    const search = (limit: number) =>
+      renderHook(
+        () =>
+          useCatalogSearch(
+            {
+              sortBy: 'rating',
+            },
+            {
+              limit,
+            },
+          ),
+        {
+          wrapper,
+        },
+      );
+
+    const shelf = search(18);
+    await waitFor(() => expect(shelf.result.current.isSuccess).toBe(true));
+    const browse = search(36);
+
+    await waitFor(() => expect(browse.result.current.data?.pages[0].items).toHaveLength(36));
+    expect(shelf.result.current.data?.pages[0].items).toHaveLength(18);
+  });
+
+  it('cancels a search that a newer one replaced', async () => {
+    const signals = new Map<string | null, AbortSignal>();
+    fetchRequest.mockImplementation((request) => {
+      const query = new URL(request.url).searchParams.get('query');
+      signals.set(query, request.signal);
+      return query === 'mar' ? new Promise(() => {}) : Promise.resolve(json(page([])));
+    });
+    const { result, rerender } = renderHook(
+      ({ query }) =>
+        useCatalogSearch({
+          query,
+        }),
+      {
+        wrapper: harness().wrapper,
+        initialProps: {
+          query: 'mar',
+        },
+      },
+    );
+    await waitFor(() => expect(signals.has('mar')).toBe(true));
+
+    rerender({
+      query: 'mario',
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(signals.get('mar')?.aborted).toBe(true);
+    expect(signals.get('mario')?.aborted).toBe(false);
+  });
 });
 
 describe('consumer title and connection HTTP traversal', () => {
