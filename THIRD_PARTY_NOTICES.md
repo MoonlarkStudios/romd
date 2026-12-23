@@ -155,6 +155,33 @@ access for the pinned Git trees, tools and npm dependencies. Keep this
 source, its notices and build instructions available with the player.
 The image inventory records the archive and manifest checksums.
 
+The EmulatorJS frontend's save file and load file icons come from
+[Iconoir](https://github.com/iconoir-icons/iconoir), under the MIT license:
+
+```text
+MIT License
+
+Copyright (c) 2021 Luca Burgio
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 For the other cores, browser playback defaults to the numeric versioned official EmulatorJS CDN
 path selected by `web/tools/emulatorjs/pin.json`. Operators can instead point
 the dedicated player origin at a compatible mirror. CDN mode discloses the
