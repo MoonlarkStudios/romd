@@ -1,9 +1,22 @@
 .browse {
-  --preview-height: clamp(11.5rem, 26svh, 18rem);
+  --selection-height: calc(3.75rem + env(safe-area-inset-bottom, 0px));
+  --filter-gutter: clamp(5rem, 7vw, 8.25rem);
+  display: grid;
+  grid-template-columns: var(--filter-gutter) minmax(0, 1fr);
+  row-gap: var(--mantine-spacing-md);
+  margin-inline-start: calc(-1 * var(--romd-content-gutter));
   isolation: isolate;
+  margin-block-start: calc(var(--mantine-spacing-lg) - var(--mantine-spacing-xl));
 }
-.browse :global(.romd-game-backdrop) {
-  mask-image: linear-gradient(transparent calc(var(--app-shell-header-height) + var(--preview-height)), black 70%);
+/* The header and tools scroll away together, leaving the controls at the bottom. */
+:global(.romd-consumer-shell):has(.browse) :global(.romd-header) {
+  position: absolute;
+}
+:global(.romd-consumer-shell):has(.browse) :global(.romd-header)::before {
+  display: none;
+}
+.browse :global(.romd-game-backdrop)::after {
+  background: linear-gradient(var(--romd-surface-deepest), color-mix(in srgb, var(--romd-surface-deepest) 65%, transparent) 45%, var(--romd-panel-strong));
 }
 .browse .grid {
   grid-template-columns: repeat(auto-fill, minmax(clamp(7.5rem, 10vw, 11.5rem), 1fr));
@@ -13,60 +26,253 @@
   font-size: var(--romd-body-size);
   -webkit-line-clamp: 1;
 }
-.toolbar :global(.mantine-Input-input) {
-  background: color-mix(in srgb, var(--romd-surface-deepest) 65%, transparent);
-  border-radius: var(--mantine-radius-xl);
-}
-.toolbar :global(.mantine-Input-input:focus) { border-color: var(--romd-accent); }
-.toolbar :global(.mantine-Button-root) { border-radius: var(--mantine-radius-xl); }
-.preview {
-  margin: calc(-1 * (var(--mantine-spacing-xl) + var(--app-shell-header-height))) calc(-1 * var(--romd-content-gutter)) 0;
-}
-.eyebrow {
-  color: var(--romd-accent-hover);
-  margin: 0;
-}
-.toolbar {
-  gap: var(--mantine-spacing-sm);
-}
-.toolbar[data-preview] {
-  margin-top: calc(-1 * var(--mantine-spacing-xs));
-}
-.actions {
-  margin-inline-start: auto;
+.toolbar, .heading, .views, .selection, .details, .actions, .rating, .players {
   display: flex;
   align-items: center;
   gap: var(--mantine-spacing-sm);
 }
-@media (min-width: 56em) and (min-height: 42em) {
-  .preview {
-    position: sticky;
-    top: 0;
-    z-index: 4;
-  }
-  .browse:has(.preview) :is(a, button, input) {
-    /* Directional navigation already reserves the header via scroll-padding. */
-    scroll-margin-top: var(--preview-height);
-  }
-  :global(html:not([data-navigation-input])) .browse:has(.preview) :is(a, button, input) {
-    scroll-margin-top: calc(
-      var(--app-shell-header-height) +
-      var(--preview-height) +
-      var(--mantine-spacing-md)
-    );
-  }
+
+.toolbar, .content { grid-column: 2; min-width: 0; }
+.toolbar { grid-row: 1; padding-bottom: var(--mantine-spacing-xs); }
+.content { grid-row: 2; }
+.heading h1 { margin: 0; white-space: nowrap; }
+.count { color: var(--romd-text-muted); font-variant-numeric: tabular-nums; font-size: var(--romd-card-title-size); }
+.filters, .sort, .chips button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--romd-text-strong);
+  gap: var(--mantine-spacing-xs);
+  cursor: pointer;
+  font: inherit;
+  background: none;
+  padding: 0;
+  border: 0;
+}
+.filters {
+  grid-area: 2 / 1;
+  place-self: start center;
+  position: sticky;
+  top: var(--mantine-spacing-lg);
+  flex-direction: column;
+  color: var(--romd-text-muted);
+  font-size: var(--romd-metadata-size);
+  font-weight: 600;
+}
+/* The badge is outside the centering calculation, even on a filtered grid. */
+.disc {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 3rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid var(--romd-border-strong);
+  color: var(--romd-text-strong);
+  background: var(--romd-panel-strong);
+}
+.disc > svg { display: block; }
+.badge {
+  position: absolute;
+  inset: -4px -5px auto auto;
+  display: grid;
+  place-items: center;
+  width: 1.375rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 2px solid var(--romd-surface-deep);
+  color: var(--romd-on-accent);
+  background: var(--romd-text-strong);
+}
+.filters:is(:hover,:focus-visible,[aria-expanded=true],:has(.badge)) .disc {
+  background: var(--romd-accent);
+  color: var(--romd-on-accent);
+  border-color: var(--romd-accent);
+}
+.filters:is(:hover,:focus-visible,:has(.badge)), .sort:is(:hover,:focus-visible) { color: var(--romd-accent-hover); }
+.browse :is(.filters,.sort,.chips button):focus-visible { outline: 2px solid var(--romd-accent); outline-offset: 4px; }
+.sort {
+  margin-inline-start: auto;
+  min-height: 2.625rem;
+  white-space: nowrap;
+  font-size: var(--romd-body-size);
+  font-weight: 550;
+}
+.sort span { color: var(--romd-text-muted); font-weight: 400; }
+.chips {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  min-width: 0;
+}
+.chips button {
+  min-width: 0;
+  background: var(--romd-accent-soft);
+  border-radius: var(--mantine-radius-xl);
+  color: var(--romd-accent);
+  font-size: var(--romd-body-size);
+  padding: 0 var(--mantine-spacing-sm);
+  min-height: 2.125rem;
+}
+.chips button span { max-width: 13vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chips svg { flex-shrink: 0; }
+.chips .clear { color: var(--romd-text-muted); background: none; flex-shrink: 0; }
+.chips button:is(:hover,:focus-visible) { background: var(--romd-accent); color: var(--romd-on-accent); }
+.shortcut kbd {
+  display: grid;
+  place-items: center;
+  padding-inline: var(--mantine-spacing-xs);
+  min-height: 1.6rem;
+  font-family: var(--romd-font-mono);
+  font-size: var(--romd-metadata-size);
+  background: var(--romd-panel);
+  border: 1px solid var(--romd-border-strong);
+  border-radius: var(--mantine-radius-xs);
+}
+
+
+/* Reserve one row for the game and its actions across input changes. */
+:global(html:not([data-navigation-input])) .browse:has(.selection) {
+  padding-bottom: var(--selection-height);
+}
+:global(html:not([data-navigation-input])) .browse :is(a, button, input) {
+  scroll-margin-block: calc(var(--app-shell-header-height) + var(--mantine-spacing-md)) calc(var(--selection-height) + var(--mantine-spacing-md));
+}
+.selection {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 5;
+  min-height: var(--selection-height);
+  padding: 0 var(--romd-content-gutter) env(safe-area-inset-bottom, 0px);
+  background: var(--romd-surface-deep);
+  border-top: 1px solid var(--romd-border);
+  padding-inline-start: var(--filter-gutter);
+  justify-content: space-between;
+  white-space: nowrap;
+  font-size: var(--romd-body-size);
+}
+.details {
+  min-width: 0;
+  gap: var(--mantine-spacing-md);
+  color: var(--romd-text-muted);
+}
+.name, .genre {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.genre { max-width: 17vw; }
+.rating, .players { gap: 5px; flex-shrink: 0; }
+.rating { color: var(--romd-catalog-accent); }
+.actions { gap: var(--mantine-spacing-lg); }
+.selection .actions :is(button, a) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 2.75rem;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--romd-text-strong);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.selection .actions :is(button, a):is(:hover, :focus-visible), .selection .actions .view {
+  color: var(--romd-accent-hover);
+}
+.selection .actions .view { font-weight: 700; }
+.actions :global(.mantine-Button-section) { margin-inline-end: 6px; }
+.actions :global([aria-disabled="true"]) { opacity: .65; }
+.view kbd {
+  color: var(--romd-on-accent);
+  border-color: var(--romd-accent);
+  background: var(--romd-accent);
+}
+.shortcut { display: none; }
+/* A shortcut only replaces an icon when there is room for its action label. */
+@media (width > 48em) {
+  :global(html[data-navigation-input]) .browse:has(:global(.romd-browse-results [data-controller-default]:focus)) .shortcut { display: flex; }
+  :global(html[data-navigation-input]) .browse:has(:global(.romd-browse-results [data-controller-default]:focus)) .shortcut + svg,
+  :global(html[data-navigation-input="controller"]) .shortcut > :first-child,
+  :global(html[data-navigation-input="arrows"]) .shortcut > :last-child { display: none; }
+}
+.shortcut svg circle:not([data-lit]) { fill: none; stroke: currentColor; stroke-width: 1.25; }
+.shortcut svg [data-lit] { color: var(--romd-accent); }
+
+
+@media (max-width: 65em) {
+  .toolbar, .views { gap: var(--mantine-spacing-xs); }
+  .toolbar { flex-wrap: wrap; }
+  .chips { order: 1; flex: 0 0 100%; flex-wrap: wrap; }
+  .chips button span { max-width: 22vw; }
+  .players { display: none; }
+  .heading h1 { font-size: var(--romd-section-heading-size); }
+  .actions { gap: var(--mantine-spacing-sm); }
+}
+@media (max-width: 58em) {
+  .genre { display: none; }
+  .heading, .details { gap: var(--mantine-spacing-xs); }
 }
 @media (max-width: 48em) {
+  .browse {
+    margin-block-start: calc(-1 * var(--mantine-spacing-xl));
+    margin-inline-start: 0;
+    --filter-gutter: var(--romd-content-gutter);
+    --selection-height: calc(3.375rem + env(safe-area-inset-bottom, 0px));
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--mantine-spacing-xs) 4px;
+  }
+  .toolbar { display: contents; }
+  .heading { grid-area: 1 / 1; }
+  .views { grid-area: 1 / 2; }
+  .filters {
+    position: static;
+    justify-self: start;
+    flex-direction: row;
+    font-size: var(--romd-body-size);
+    min-height: 2.375rem;
+    padding-inline: var(--mantine-spacing-sm);
+    border: 1px solid var(--romd-border-strong);
+    border-radius: var(--mantine-radius-xl);
+    background: var(--romd-panel);
+  }
+  .disc { width: 1.25rem; border: 0; }
+  .disc > svg { width: 100%; height: auto; }
+  .filters .disc, .filters:is(:hover,:focus-visible,[aria-expanded=true],:has(.badge)) .disc { background: none; color: inherit; }
+  .badge { display: none; }
+  .sort { grid-area: 2 / 2; min-height: 2.375rem; font-size: var(--mantine-font-size-sm); gap: 4px; }
+  .chips { grid-area: 3 / 1 / 4 / -1; }
+  .chips button span { max-width: 38vw; }
+  .chips button { font-size: var(--mantine-font-size-sm); }
+  .content { grid-column: 1 / -1; grid-row: 4; }
+  .count { font-size: var(--romd-body-size); }
+  .toolbar .views :global(.mantine-ActionIcon-root) {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+    width: 2.25rem;
+    height: 2.25rem;
+  }
   .browse .grid {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
+    row-gap: var(--mantine-spacing-md);
   }
-  .actions {
-    margin-inline-start: 0;
-    flex-wrap: wrap;
-  }
+  .grid :global(.romd-poster-caption) { margin-top: 5px; gap: 1px; }
+  .name { font-size: var(--romd-card-title-size); }
+  .actions .label, .actions :global(.mantine-Button-label) { display: none; }
+  .actions :global(.mantine-Button-section) { margin: 0; }
+  .actions { gap: 0; }
+  .selection .actions button { justify-content: center; min-width: 2.5rem; }
+  .actions .view { margin-inline-start: var(--mantine-spacing-xs); }
 }
-@media (max-height: 30em) {
-  .preview, .browse :global(.romd-game-backdrop) {
-    display: none;
-  }
+@media (max-width: 35em) {
+  .rating { display: none; }
+  .selection .actions button { min-width: 2.25rem; }
+  .actions .view { font-size: var(--mantine-font-size-sm); }
+}
+@media (max-width: 24em) {
+  .selection .actions button { min-width: 2.125rem; }
+  .heading .count { display: none; }
+  .heading { gap: 2px; }
+  .views { gap: 4px; }
+  .sort span { display: none; }
 }

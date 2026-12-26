@@ -17,7 +17,13 @@ const SKELETON_PLACEHOLDERS = [
 ];
 
 /** A grid of poster placeholders laid out like the library grids. */
-export function PosterGridSkeleton({ showSystem = true }: { showSystem?: boolean }) {
+export function PosterGridSkeleton({
+  showSystem = true,
+  className = '',
+}: {
+  showSystem?: boolean;
+  className?: string;
+}) {
   return (
     <SimpleGrid
       cols={{
@@ -27,7 +33,7 @@ export function PosterGridSkeleton({ showSystem = true }: { showSystem?: boolean
         xl: 6,
       }}
       spacing="lg"
-      className="romd-loading-placeholder"
+      className={`romd-loading-placeholder ${className}`}
       aria-hidden
     >
       {SKELETON_PLACEHOLDERS.map((placeholder) => (

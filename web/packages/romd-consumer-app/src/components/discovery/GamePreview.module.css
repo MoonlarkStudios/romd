@@ -2,7 +2,7 @@
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  height: var(--preview-height, clamp(12rem, 28svh, 19rem));
+  height: clamp(12rem, 28svh, 19rem);
   background:
     radial-gradient(ellipse at 78% 45%, var(--romd-accent-glow), transparent 58%),
     var(--romd-portal-bg);
@@ -192,9 +192,6 @@
   height: auto;
 }
 @media (max-width: 48em) {
-  .stage[data-variant="browse"] .name:has(img) {
-    height: 4.5rem;
-  }
   .stage[data-variant="pick"] .scene {
     position: relative;
     min-height: inherit;
@@ -274,44 +271,4 @@
   .stage[data-variant="recent"] .scene[data-cover] time::before {
     display: none;
   }
-}
-
-/* Browse keeps the preview height constant as focus moves. Allow two lines
-   for long names and clamp the optional facts before they can cover the grid. */
-.stage[data-variant="browse"] {
-  height: calc(var(--preview-height) + var(--app-shell-header-height));
-}
-.stage[data-variant="browse"] .scene { padding-top: var(--app-shell-header-height); }
-.stage[data-variant="browse"] .cover { top: calc(var(--app-shell-header-height) + 4%); }
-.stage[data-variant="browse"] .landscape { left: 0; }
-.stage[data-variant="browse"] .landscape::after { background: var(--romd-scene-shade); }
-.stage[data-variant="browse"] .info {
-  width: 64%;
-  gap: var(--mantine-spacing-xs);
-  text-shadow: 0 1px 5px var(--romd-surface-deepest);
-}
-.stage[data-variant="browse"] .scene[data-cover] .info { width: 58%; }
-.stage[data-variant="browse"] .facts {
-  white-space: normal;
-  text-wrap: wrap;
-  max-height: 4.5rem;
-  overflow: hidden;
-}
-.stage[data-variant="browse"] :global(.romd-game-metadata) {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--mantine-spacing-xs) var(--mantine-spacing-md);
-}
-.stage[data-variant="browse"] :global(.romd-rating-mark) { height: 1.75rem; }
-.stage[data-variant="browse"] .name:has(img) {
-  height: clamp(4rem, 10svh, 7.5rem);
-  filter: drop-shadow(0 4px 8px var(--romd-panel));
-}
-@media (max-width: 48em) {
-  .stage[data-variant="browse"] .info { width: 96%; }
-  .stage[data-variant="browse"] .name:has(img) { width: 70%; height: 4rem; }
-  .stage[data-variant="browse"] .facts { max-height: 4rem; }
-  .stage[data-variant="browse"] :global(.romd-game-metadata) { font-size: var(--romd-metadata-size); }
-  .stage[data-variant="browse"] .scene[data-cover] .facts { max-height: 2rem; }
 }

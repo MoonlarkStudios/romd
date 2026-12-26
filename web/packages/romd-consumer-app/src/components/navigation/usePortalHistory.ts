@@ -50,7 +50,8 @@ function nextEntry(entries: Entry[], location: Location, replace: boolean): Entr
     key,
     path,
     href,
-    backKey: parentEntry?.path === path ? parentEntry.backKey : parentEntry?.key,
+    backKey:
+      parentEntry?.path === path && !state?.catalogSearch ? parentEntry.backKey : parentEntry?.key,
   };
 }
 

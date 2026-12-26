@@ -530,6 +530,11 @@ describe('Portal navigation', () => {
     const guide = within(menu).getByRole('table', {
       name: 'Navigation shortcuts',
     });
+    expect(
+      within(guide).getByRole('row', {
+        name: 'Browse filters LT Left trigger F',
+      }),
+    ).toBeVisible();
     await waitFor(() =>
       expect(
         within(menu).getByRole('link', {
@@ -847,6 +852,256 @@ describe('Portal navigation', () => {
     await waitFor(() =>
       expect(within(screen.getByRole('main')).getByText('Featured')).toHaveFocus(),
     );
+  });
+
+  it('opens global search and uses Left for filters only at the grid edge', async () => {
+    const open = vi.fn();
+    render(
+      <Routes>
+        <Route element={<AppLayout />}>
+          <Route
+            path="/library"
+            element={
+              <>
+                <button
+                  type="button"
+                  onClick={open}
+                  data-controller-action="filters"
+                >
+                  Filters
+                </button>
+                <div className="romd-browse-results">
+                  <button
+                    type="button"
+                    data-controller-default
+                    data-cell="0 1"
+                  >
+                    First
+                  </button>
+                  <button
+                    type="button"
+                    data-controller-default
+                    data-cell="2 1"
+                  >
+                    Third
+                  </button>
+                </div>
+              </>
+            }
+          />
+        </Route>
+      </Routes>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/library',
+          ],
+        },
+      },
+    );
+    fireEvent.keyDown(document.body, {
+      key: '/',
+    });
+    const search = await screen.findByRole('searchbox');
+    await waitFor(() => expect(search).toHaveFocus());
+    expect(
+      fireEvent.keyDown(search, {
+        key: 'f',
+      }),
+    ).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.keyDown(search, {
+      key: 'Escape',
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const first = screen.getByText('First');
+    act(() => screen.getByText('Third').focus());
+    press('left');
+    expect(first).toHaveFocus();
+    expect(open).not.toHaveBeenCalled();
+    press('left');
+    expect(open).toHaveBeenCalledOnce();
+    open.mockClear();
+    fireEvent.keyDown(first, {
+      key: 'f',
+    });
+    expect(open).toHaveBeenCalledTimes(1);
+    press('filters');
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(first).toHaveFocus();
+  });
+
+  it('moves through offscreen filter options before the fixed actions and applies with Start or a keyboard shortcut', () => {
+    const apply = vi.fn();
+    render(
+      <>
+        <AppLayout />
+        <div
+          role="dialog"
+          aria-label="Filter & sort"
+        >
+          <div data-controller-filter-options>
+            <button
+              type="button"
+              data-cell="0 1"
+            >
+              Adventure
+            </button>
+            <button
+              type="button"
+              data-cell="0 3"
+            >
+              Rating
+            </button>
+          </div>
+          <button
+            type="button"
+            data-cell="0 2"
+            data-controller-action="apply-filters"
+            onClick={apply}
+          >
+            Show games
+          </button>
+        </div>
+      </>,
+    );
+    act(() =>
+      screen
+        .getByRole('button', {
+          name: 'Adventure',
+        })
+        .focus(),
+    );
+    press('down');
+    expect(
+      screen.getByRole('button', {
+        name: 'Rating',
+      }),
+    ).toHaveFocus();
+    press('down');
+    expect(
+      screen.getByRole('button', {
+        name: 'Show games',
+      }),
+    ).toHaveFocus();
+    press('up');
+    expect(
+      screen.getByRole('button', {
+        name: 'Rating',
+      }),
+    ).toHaveFocus();
+    press('start');
+    expect(apply).toHaveBeenCalledOnce();
+    fireEvent.keyDown(
+      screen.getByRole('button', {
+        name: 'Rating',
+      }),
+      {
+        key: 'Enter',
+        metaKey: true,
+      },
+    );
+    fireEvent.keyDown(
+      screen.getByRole('button', {
+        name: 'Rating',
+      }),
+      {
+        key: 'Enter',
+        ctrlKey: true,
+      },
+    );
+    expect(apply).toHaveBeenCalledTimes(3);
+  });
+
+  it('returns from a global search to the filtered Browse entry and the exact selected game', async () => {
+    function Browse() {
+      const { search } = useLocation();
+      return search.includes('q=') ? (
+        <div className="romd-browse-results">
+          <button
+            type="button"
+            data-controller-default
+          >
+            New result
+          </button>
+        </div>
+      ) : (
+        <>
+          <Link
+            to="/titles/first"
+            data-title-card-link="first"
+            data-controller-default
+          >
+            First game
+          </Link>
+          <Link
+            to="/titles/selected"
+            data-title-card-link="selected"
+            data-title-card-link-role="cover"
+            data-controller-default
+          >
+            Selected game
+          </Link>
+          <div data-browse-selection="selected" />
+        </>
+      );
+    }
+    render(
+      <>
+        <Location />
+        <Routes>
+          <Route element={<AppLayout />}>
+            <Route
+              path="/library"
+              element={<Browse />}
+            />
+          </Route>
+        </Routes>
+      </>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/library?systemKey=snes',
+          ],
+        },
+      },
+    );
+    act(() =>
+      screen
+        .getByRole('link', {
+          name: 'Selected game',
+        })
+        .focus(),
+    );
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: '/',
+    });
+    const field = await screen.findByRole('searchbox');
+    fireEvent.change(field, {
+      target: {
+        value: 'moon',
+      },
+    });
+    const form = field.closest('form');
+    if (!form) throw new Error('Missing global search form');
+    fireEvent.submit(form);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByTestId('location').textContent).toBe('/library?q=moon');
+    const result = screen.getByRole('button', {
+      name: 'New result',
+    });
+    act(() => result.focus());
+    fireEvent.keyDown(result, {
+      key: 'Escape',
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole('link', {
+          name: 'Selected game',
+        }),
+      ).toHaveFocus(),
+    );
+    expect(screen.getByTestId('location').textContent).toBe('/library?systemKey=snes');
   });
 
   it('cycles sections, hands listbox keys to Mantine, and keeps Back local to an open list', async () => {

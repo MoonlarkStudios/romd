@@ -137,6 +137,8 @@
 @media (max-width: 21em) {
   .actions > span:nth-last-child(n+3) { display: none; }
 }
+/* Browse provides its own actionable version of the hints for the selected card. */
+:global(body:has(.romd-browse-results [data-controller-default]:focus)) .bar,
 :global(body:has([role='dialog'])) .bar { display: none; }
 /* Only the compact keyboard has room for an additional command strip.
    Keep other dialog footers and full-height sheets unobstructed. */

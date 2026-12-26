@@ -2,6 +2,7 @@ import { forwardRef, useContext } from 'react';
 import { Link, type LinkProps, useLocation, useNavigate } from 'react-router';
 import { TitleCardContext, TitlePreviewContext } from './TitleCardContext';
 import {
+  captureBrowseOrigin,
   captureReturnScroll,
   DestinationNavigationName,
   type TitleCardLinkRole,
@@ -54,12 +55,15 @@ export const TitleLink = forwardRef<HTMLAnchorElement, TitleLinkProps>(function 
         event.preventDefault();
         const isReturnPage =
           origin.href === `${location.pathname}${location.search}${location.hash}`;
-        const titleReturn = isReturnPage
-          ? {
-              ...origin,
-              scroll: captureReturnScroll(),
-            }
-          : origin;
+        const titleReturn =
+          isReturnPage && !titleCard && origin.section === 'browse'
+            ? captureBrowseOrigin(location)
+            : isReturnPage
+              ? {
+                  ...origin,
+                  scroll: captureReturnScroll(),
+                }
+              : origin;
         if (titleCard) titlePreview?.show(titleCard);
         if (titleCard && isReturnPage) {
           titleReturn.titleCard = {

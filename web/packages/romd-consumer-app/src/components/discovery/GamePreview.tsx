@@ -7,12 +7,12 @@ import classes from './GamePreview.module.css';
 
 export function GamePreview({
   game,
-  variant = 'browse',
+  variant,
   eyebrow,
   metadata,
 }: {
   game: ConsumerTitleCard;
-  variant?: 'browse' | 'pick' | 'series' | 'recent';
+  variant: 'pick' | 'series' | 'recent';
   metadata?: ReactNode;
   eyebrow?: ReactNode;
 }) {
@@ -24,11 +24,7 @@ export function GamePreview({
     game.genre,
     game.players ? (game.players === 1 ? '1 player' : `${game.players} players`) : null,
   ].filter(Boolean);
-  const name = (
-    <span className={variant === 'browse' ? 'romd-page-heading' : 'romd-section-heading'}>
-      {game.name}
-    </span>
-  );
+  const name = <span className="romd-section-heading">{game.name}</span>;
   return (
     <div
       className={classes.stage}

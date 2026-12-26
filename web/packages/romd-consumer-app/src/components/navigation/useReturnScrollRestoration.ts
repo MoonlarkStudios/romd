@@ -47,7 +47,13 @@ export function useReturnScrollRestoration() {
     const previousTitle =
       navigationType === 'POP' && previous?.pathname.startsWith('/titles/')
         ? readReturnContext(previous.state)
-        : undefined;
+        : navigationType === 'POP' &&
+            previous?.pathname === '/library' &&
+            previous.state?.browseOrigin
+          ? readReturnContext({
+              titleReturn: previous.state.browseOrigin,
+            })
+          : undefined;
     const context = explicitReturn
       ? readReturnContext({
           titleReturn: explicitReturn,
@@ -83,7 +89,8 @@ export function useReturnScrollRestoration() {
     if (
       !scroll &&
       changedPage &&
-      ((location.pathname === '/' && window.scrollY > 0) ||
+      (((location.pathname === '/' || (previous && location.pathname === '/library')) &&
+        window.scrollY > 0) ||
         isConsolePage ||
         isPersonalPage ||
         isCollectionPage ||

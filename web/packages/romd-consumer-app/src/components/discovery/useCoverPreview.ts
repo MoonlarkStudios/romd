@@ -1,10 +1,13 @@
 import { useDebouncedCallback } from '@mantine/hooks';
+import { romdMotion } from '@romd/foundation';
 import { type FocusEvent, type PointerEvent, useEffect, useRef, useState } from 'react';
 
-function titleId(node: EventTarget | null) {
-  return node instanceof Element
-    ? node.closest<HTMLElement>('[data-title-card-link]')?.dataset.titleCardLink
-    : undefined;
+function titleLink(node: EventTarget | null) {
+  if (!(node instanceof Element)) return;
+  return (
+    node.closest<HTMLElement>('[data-title-card-link]') ??
+    node.closest('li')?.querySelector<HTMLElement>('[data-title-card-link]')
+  );
 }
 
 type Preview = {
@@ -13,19 +16,41 @@ type Preview = {
 };
 
 // Delegate on the list so the preview doesn't make every cover a separate listener.
-export function useCoverPreview(scope: string, { clearOnLeave = false } = {}) {
+export function useCoverPreview(
+  scope: string,
+  { clearOnLeave = false, immediateFocus = false } = {},
+) {
   const [selection, select] = useState<Preview>();
   // Crossing covers quickly should not re-render the whole grid.
   const pending = useRef<Preview | undefined>(undefined);
-  const settle = useDebouncedCallback((preview: Preview) => select(preview), 280);
+  const settle = useDebouncedCallback((preview: Preview, card?: HTMLElement | null) => {
+    // Switching to the pointer should never leave Enter on a different game.
+    // Only follow an existing card focus, never interrupt search or a dialog.
+    const focused = document.activeElement;
+    if (
+      immediateFocus &&
+      card &&
+      !document.documentElement.dataset.navigationInput &&
+      focused instanceof HTMLElement &&
+      focused.matches('[data-controller-default]') &&
+      card.closest('ul')?.contains(focused) &&
+      focused.dataset.titleCardLink !== preview.id
+    ) {
+      card.closest('li')?.querySelector<HTMLElement>('[data-controller-default]')?.focus({
+        preventScroll: true,
+      });
+    }
+    select(preview);
+  }, romdMotion.durationMs.screen);
   // Focus can be restored during mount, before React replays the timer's effects.
   useEffect(() => {
     if (pending.current?.scope !== scope) {
       pending.current = undefined;
       settle.cancel();
-    } else if (!settle.isPending()) settle(pending.current);
+    } else if (!immediateFocus && !settle.isPending()) settle(pending.current);
   }, [
     scope,
+    immediateFocus,
     settle,
   ]);
 
@@ -39,19 +64,26 @@ export function useCoverPreview(scope: string, { clearOnLeave = false } = {}) {
   }
   function enter(event: FocusEvent | PointerEvent) {
     if (ignorePointer(event)) return;
-    const id = titleId(event.target);
-    if (!id || (pending.current?.id === id && pending.current.scope === scope)) return;
+    const link = titleLink(event.target);
+    const id = link?.dataset.titleCardLink;
+    const immediate = immediateFocus && event.type === 'focus';
+    if (!id || (!immediate && pending.current?.id === id && pending.current.scope === scope))
+      return;
     pending.current = {
       id,
       scope,
     };
-    settle(pending.current);
+    // Don't switch the bottom actions while the mouse crosses other covers to reach them.
+    if (immediate) {
+      settle.cancel();
+      select(pending.current);
+    } else settle(pending.current, link);
   }
   function leave(event: FocusEvent | PointerEvent) {
     if (ignorePointer(event)) return;
     const inside =
       event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget);
-    if (inside && titleId(event.target) === titleId(event.relatedTarget)) return;
+    if (inside && titleLink(event.target) === titleLink(event.relatedTarget)) return;
     pending.current = undefined;
     settle.cancel();
     if (clearOnLeave && !inside) select(undefined);
@@ -61,7 +93,9 @@ export function useCoverPreview(scope: string, { clearOnLeave = false } = {}) {
     events: {
       onFocus: enter,
       onBlur: leave,
-      onPointerOver: enter,
+      // Dismissing an overlay also fires pointerover on the uncovered game.
+      // In Browse wait for movement before handing keyboard focus to the mouse.
+      onPointerOver: immediateFocus ? undefined : enter,
       onPointerMove: enter,
       onPointerOut: leave,
     },

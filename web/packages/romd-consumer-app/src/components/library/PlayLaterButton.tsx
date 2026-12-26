@@ -1,17 +1,24 @@
 import { ActionIcon, Button, Tooltip } from '@mantine/core';
 import type { ConsumerTitleCard } from '@romd/consumer-api-client';
 import { IconBookmark, IconBookmarkFilled, IconRefresh } from '@tabler/icons-react';
-import type { MouseEvent } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { type PlayLaterMembership, useChangePlayLater } from '../../hooks/usePlayLater';
 
 interface PlayLaterButtonProps {
   title: Pick<ConsumerTitleCard, 'id' | 'name'>;
   membership?: PlayLaterMembership;
   compact?: boolean;
+  shortcut?: ReactNode;
   onRemoved?: (removal: { isCurrent: () => boolean; focusUndo: boolean }) => void;
 }
 
-export function PlayLaterButton({ title, membership, compact, onRemoved }: PlayLaterButtonProps) {
+export function PlayLaterButton({
+  title,
+  membership,
+  compact,
+  shortcut,
+  onRemoved,
+}: PlayLaterButtonProps) {
   const { available, pending, change } = useChangePlayLater(title.id);
   if (!available) return null;
 
@@ -78,8 +85,19 @@ export function PlayLaterButton({ title, membership, compact, onRemoved }: PlayL
         size="md"
         variant="subtle"
         color="gray"
-        aria-label={saved && !retry ? 'Saved, remove from Play Later' : undefined}
-        leftSection={icon}
+        aria-label={
+          saved && !retry ? 'Saved, remove from Play Later' : retry || loading ? label : caption
+        }
+        leftSection={
+          shortcut ? (
+            <>
+              {shortcut}
+              {icon}
+            </>
+          ) : (
+            icon
+          )
+        }
         {...control}
       >
         {retry || loading ? label : caption}

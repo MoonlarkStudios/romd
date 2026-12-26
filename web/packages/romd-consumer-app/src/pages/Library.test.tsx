@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../test/utils/render';
@@ -160,28 +161,57 @@ describe('Library', () => {
     } as unknown as ReturnType<typeof useCollections>);
   });
 
-  it('filters in place from the visual system and genre strip', () => {
-    render(<Library />);
-    fireEvent.click(
+  it('applies the system and genre together without changing the query or sort', async () => {
+    const user = userEvent.setup();
+    render(<Library />, {
+      routerOptions: {
+        initialEntries: [
+          '/library?q=mario&sortBy=rating',
+        ],
+      },
+    });
+    await user.click(
       screen.getByRole('button', {
-        name: /Nintendo Entertainment System 4 games/,
+        name: 'Filters',
       }),
     );
-    expect(vi.mocked(useCatalogSearch).mock.lastCall?.[0].systemKey).toBe('platform-1');
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Genres',
+    const panel = within(
+      screen.getByRole('dialog', {
+        name: 'Filter & sort',
       }),
     );
-    fireEvent.click(
-      screen.getByRole('button', {
+    await user.click(
+      panel.getByRole('button', {
+        name: 'Nintendo Entertainment System',
+      }),
+    );
+    await user.click(
+      panel.getByRole('button', {
         name: 'Platformer',
       }),
     );
-    expect(vi.mocked(useCatalogSearch).mock.lastCall?.[0]).toMatchObject({
+    const liveRequests = () =>
+      vi.mocked(useCatalogSearch).mock.calls.filter(([, options]) => options?.keepPreviousResults);
+    expect(liveRequests().at(-1)?.[0]).toEqual({
+      query: 'mario',
+      sortBy: 'rating',
+    });
+    await user.click(
+      panel.getByRole('button', {
+        name: /Show .*game/,
+      }),
+    );
+    expect(liveRequests().at(-1)?.[0]).toEqual({
       systemKey: 'platform-1',
       genre: 'Platformer',
+      query: 'mario',
+      sortBy: 'rating',
     });
+    expect(
+      await screen.findByRole('button', {
+        name: 'Remove Platformer',
+      }),
+    ).toBeVisible();
   });
 
   it('uses rows and announces progress when the saved list layout loads', () => {
@@ -204,26 +234,31 @@ describe('Library', () => {
     ).toBeInTheDocument();
   });
 
-  it('shows system, genre, sort, and both views directly on desktop', () => {
+  it('provides Filters, sort and both layouts without an inline search field', () => {
     render(<Library />);
     expect(
-      screen.queryByRole('button', {
-        name: /Filters/,
+      screen.getByRole('button', {
+        name: 'Filters',
+      }),
+    ).toHaveAttribute('aria-expanded', 'false');
+    expect(
+      screen.queryByRole('combobox', {
+        name: 'System',
       }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole('combobox', {
-        name: 'Platform',
-      }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole('combobox', {
+      screen.queryByRole('combobox', {
         name: 'Genre',
       }),
-    ).toBeVisible();
+    ).not.toBeInTheDocument();
     expect(
-      screen.getByRole('combobox', {
-        name: 'Sort',
+      screen.queryByRole('button', {
+        name: 'Systems',
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', {
+        name: /Sort by/,
       }),
     ).toBeVisible();
     expect(
@@ -240,41 +275,8 @@ describe('Library', () => {
     expect(screen.queryByLabelText('Release completeness')).not.toBeInTheDocument();
   });
 
-  it('keeps the visual strip inside Filters on narrow grids', () => {
-    const matchMedia = window.matchMedia;
-    vi.stubGlobal('matchMedia', (query: string) => ({
-      ...matchMedia(query),
-      matches: query === '(width < 48em)',
-    }));
-    render(<Library />);
-    expect(
-      screen.queryByRole('button', {
-        name: 'Genres',
-      }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Filters',
-      }),
-    );
-    expect(
-      screen.getByRole('button', {
-        name: 'Genres',
-      }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole('button', {
-        name: /Nintendo Entertainment System 4 games/,
-      }),
-    ).toBeVisible();
-  });
-
-  it('groups system and genre on mobile and keeps applied filters removable when closed', () => {
-    const matchMedia = window.matchMedia;
-    vi.stubGlobal('matchMedia', (query: string) => ({
-      ...matchMedia(query),
-      matches: query === '(width < 48em)',
-    }));
+  it('discards an unconfirmed reset and allows clearing just one applied filter', async () => {
+    const user = userEvent.setup();
     render(<Library />, {
       routerOptions: {
         initialEntries: [
@@ -282,66 +284,191 @@ describe('Library', () => {
         ],
       },
     });
-    const toggle = screen.getByRole('button', {
-      name: 'Filters (2)',
-    });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(
-      screen.getByRole('combobox', {
-        name: 'Sort',
-      }),
-    ).toHaveValue('Rating');
-    expect(
+    await user.click(
       screen.getByRole('button', {
-        name: 'List view',
-      }),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole('combobox', {
-        name: 'Platform',
-      }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('combobox', {
-        name: 'Genre',
-      }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    const panel = document.getElementById(toggle.getAttribute('aria-controls') ?? '');
-    expect(panel).toContainElement(
-      screen.getByRole('combobox', {
-        name: 'Platform',
+        name: 'Filter games',
       }),
     );
-    expect(
-      screen.getByRole('combobox', {
-        name: 'Genre',
-      }),
-    ).toHaveValue('Platformer');
-    expect(
-      screen.queryByRole('button', {
-        name: 'Remove Platformer filter',
-      }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(toggle);
-    fireEvent.click(
+    await user.click(
       screen.getByRole('button', {
-        name: 'Remove Nintendo Entertainment System filter',
+        name: 'Reset',
       }),
     );
-    expect(toggle).toHaveAccessibleName('Filters (1)');
-    expect(
-      screen.getByRole('button', {
-        name: 'Remove Platformer filter',
-      }),
-    ).toBeVisible();
-    expect(vi.mocked(useCatalogSearch).mock.calls.at(-1)?.[0]).toEqual({
-      systemKey: undefined,
+    await user.keyboard('{Escape}');
+    expect(vi.mocked(useCatalogSearch).mock.lastCall?.[0]).toMatchObject({
+      systemKey: 'platform-1',
       genre: 'Platformer',
+    });
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Filters (2)',
+      }),
+    );
+    expect(
+      screen.getByRole('button', {
+        name: 'Platformer',
+      }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await user.click(
+      screen.getByRole('button', {
+        name: 'All systems',
+      }),
+    );
+    await user.click(
+      screen.getByRole('button', {
+        name: /Show .*game/,
+      }),
+    );
+    expect(
+      vi
+        .mocked(useCatalogSearch)
+        .mock.calls.filter(([, options]) => options?.keepPreviousResults)
+        .at(-1)?.[0],
+    ).toEqual({
       query: 'mario',
       sortBy: 'rating',
+      systemKey: undefined,
+      genre: 'Platformer',
     });
+  });
+
+  it('keeps matched collections accessible without placing a row above matching games', async () => {
+    vi.mocked(useCollections).mockReturnValue({
+      data: [
+        {
+          id: 'one',
+          name: 'Family games',
+          itemCount: 3,
+        },
+      ],
+    } as ReturnType<typeof useCollections>);
+    try {
+      render(<Library />, {
+        routerOptions: {
+          initialEntries: [
+            '/library?q=family',
+          ],
+        },
+      });
+      expect(
+        screen.queryByRole('link', {
+          name: /Family games/,
+        }),
+      ).not.toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: '1 matching collection',
+        }),
+      );
+      expect(
+        await screen.findByRole('link', {
+          name: /Family games/,
+        }),
+      ).toHaveAttribute('href', '/collections/one');
+    } finally {
+      vi.mocked(useCollections).mockReturnValue({
+        data: [],
+      } as unknown as ReturnType<typeof useCollections>);
+    }
+  });
+
+  it.each([
+    'grid',
+    'list',
+  ])('tracks the selected game and actions in %s view without a preview above the games', (mode) => {
+    localStorage.setItem('romd.library.viewMode', mode);
+    const catalog = vi.mocked(useCatalogSearch)(
+      {},
+      {
+        limit: 36,
+      },
+    );
+    const first = catalog.data?.pages[0].items[0];
+    if (!first || !catalog.data) throw new Error('Missing game');
+    const second = {
+      ...first,
+      id: 'title-2',
+      name: 'Metroid',
+      genre: 'Adventure',
+      rating: 91,
+      players: 1,
+    };
+    vi.mocked(useCatalogSearch).mockReturnValue({
+      ...catalog,
+      data: {
+        ...catalog.data,
+        pages: [
+          {
+            ...catalog.data.pages[0],
+            items: [
+              first,
+              second,
+            ],
+          },
+        ],
+      },
+    } as ReturnType<typeof useCatalogSearch>);
+    const { container } = render(<Library />);
+    const selection = screen.getByRole('region', {
+      name: 'Selected game',
+    });
+    expect(selection).toHaveTextContent('Super Mario Bros.');
+    expect(container.querySelector('[data-variant="browse"]')).toBeNull();
+    act(() =>
+      screen
+        .getByRole('link', {
+          name: 'Metroid',
+        })
+        .focus(),
+    );
+    expect(selection).toHaveTextContent('Metroid');
+    expect(selection).toHaveTextContent('91');
+    expect(selection).toHaveTextContent('Adventure');
+    expect(selection).toHaveTextContent('1 player');
+    expect(
+      within(selection).getByRole('link', {
+        name: 'View game',
+      }),
+    ).toHaveAttribute('href', '/titles/title-2');
+    vi.useFakeTimers();
+    const firstLink = screen.getByRole('link', {
+      name: first.name,
+    });
+    fireEvent.pointerOver(firstLink, {
+      pointerType: 'mouse',
+    });
+    act(() => vi.advanceTimersByTime(320));
+    expect(selection).toHaveTextContent('Metroid');
+    fireEvent.pointerMove(firstLink, {
+      pointerType: 'mouse',
+    });
+    expect(selection).toHaveTextContent('Metroid');
+    act(() => vi.advanceTimersByTime(320));
+    expect(firstLink).toHaveFocus();
+    expect(selection).toHaveTextContent(first.name);
+    const search = vi.fn();
+    const trigger = document.createElement('button');
+    trigger.dataset.controllerAction = 'search';
+    trigger.onclick = search;
+    container.append(trigger);
+    fireEvent.click(
+      within(selection).getByRole('button', {
+        name: 'Find a game',
+      }),
+    );
+    expect(search).toHaveBeenCalledOnce();
+    act(() => trigger.focus());
+    fireEvent.pointerMove(
+      screen.getByRole('link', {
+        name: 'Metroid',
+      }),
+      {
+        pointerType: 'mouse',
+      },
+    );
+    act(() => vi.advanceTimersByTime(320));
+    expect(trigger).toHaveFocus();
+    localStorage.removeItem('romd.library.viewMode');
   });
 
   it('renders the library context, filters, and title links without play overlays', () => {
@@ -354,12 +481,12 @@ describe('Library', () => {
     ).not.toBeInTheDocument();
     expect(
       screen.getByRole('heading', {
-        name: /browse games/i,
+        name: 'All games',
       }),
     ).toBeInTheDocument();
     expect(screen.queryByText('Owned')).not.toBeInTheDocument();
-    expect(screen.getByLabelText(/search/i)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('All systems')).toBeInTheDocument();
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(screen.getByText('10')).toBeVisible();
     const card = screen.getByRole('link', {
       name: 'Super Mario Bros.',
     });
@@ -374,7 +501,7 @@ describe('Library', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('keeps search controls in a search landmark and announces the result count', () => {
+  it('labels the query in the grid and announces the result count', () => {
     render(<Library />, {
       routerOptions: {
         initialEntries: [
@@ -382,20 +509,12 @@ describe('Library', () => {
         ],
       },
     });
-    // Testing Library's role table predates <search>, so find the landmark by its element.
-    const landmark = document.querySelector('search');
-    if (!landmark) throw new Error('Missing search landmark');
-    const search = within(landmark);
     expect(
-      search.getByRole('searchbox', {
-        name: 'Search',
+      screen.getByRole('button', {
+        name: 'Clear search for mario',
       }),
-    ).toHaveAttribute('enterkeyhint', 'search');
-    expect(
-      search.getByRole('combobox', {
-        name: 'Sort',
-      }),
-    ).toBeInTheDocument();
+    ).toHaveTextContent('“mario”');
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('1 game');
   });
 
@@ -484,21 +603,25 @@ describe('Library', () => {
       },
     );
     expect(
-      screen.getByRole('combobox', {
-        name: 'Sort',
+      screen.getByRole('button', {
+        name: /Sort by/,
       }),
-    ).toHaveValue('Rating');
+    ).toHaveTextContent('Rating');
     expect(
-      screen.getByRole('searchbox', {
-        name: 'Search',
+      screen.getByRole('button', {
+        name: 'Clear search for mario',
       }),
-    ).toHaveValue('mario');
-    expect(screen.queryByText('"mario"')).not.toBeInTheDocument();
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Filters (2)',
+      }),
+    );
     expect(
-      screen.getByRole('combobox', {
-        name: 'Genre',
+      screen.getByRole('button', {
+        name: 'Platformer',
       }),
-    ).toHaveValue('Platformer');
+    ).toHaveAttribute('aria-pressed', 'true');
   });
 
   it.each([
@@ -527,10 +650,10 @@ describe('Library', () => {
     });
 
     expect(
-      screen.getByRole('combobox', {
-        name: 'Sort',
+      screen.getByRole('button', {
+        name: /Sort by/,
       }),
-    ).toHaveValue(label);
+    ).toHaveTextContent(label);
     expect(screen.queryByText('Top rated first')).not.toBeInTheDocument();
     expect(vi.mocked(useCatalogSearch).mock.calls.at(-1)?.[0]).toMatchObject({
       sortBy,
@@ -588,7 +711,11 @@ describe('Library', () => {
     const expected = new URLSearchParams(search);
     expected.delete(filter);
     expect(screen.getByLabelText('Current location')).toHaveTextContent(`?${expected}`);
-    expect(screen.getByLabelText('Search')).toHaveValue('mario');
+    expect(
+      screen.getByRole('button', {
+        name: 'Clear search for mario',
+      }),
+    ).toBeVisible();
     expect(
       screen.queryByRole('button', {
         name: action,
@@ -596,11 +723,70 @@ describe('Library', () => {
     ).not.toBeInTheDocument();
   });
 
-  it.each([
-    false,
-    true,
-  ])('clears the URL and input without restoring a search (pending edit: %s)', async (pending) => {
-    vi.useFakeTimers();
+  it('clears all filters and the query together', () => {
+    render(
+      <>
+        <Library />
+        <NavigationProbe />
+      </>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/library?q=mario&systemKey=platform-1&sortBy=rating',
+          ],
+        },
+      },
+    );
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Clear all',
+      }),
+    );
+    expect(screen.getByLabelText('Current location')).toHaveTextContent(/^$/);
+    expect(
+      screen.queryByRole('button', {
+        name: /Clear search/,
+      }),
+    ).not.toBeInTheDocument();
+    expect(vi.mocked(useCatalogSearch).mock.lastCall?.[0]).toMatchObject({
+      query: undefined,
+      systemKey: undefined,
+      sortBy: 'name',
+    });
+  });
+  it('updates the query chip on browser history navigation', () => {
+    render(
+      <>
+        <Library />
+        <NavigationProbe />
+      </>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/library?q=zelda',
+            '/library?q=mario',
+          ],
+          initialIndex: 1,
+        },
+      },
+    );
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Previous search',
+      }),
+    );
+    expect(
+      screen.getByRole('button', {
+        name: 'Clear search for zelda',
+      }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Clear search for mario',
+      }),
+    ).not.toBeInTheDocument();
+  });
+  it('clears a search without discarding the active system', () => {
     render(
       <>
         <Library />
@@ -614,109 +800,105 @@ describe('Library', () => {
         },
       },
     );
-    if (pending)
-      fireEvent.change(screen.getByLabelText('Search'), {
-        target: {
-          value: 'samus',
-        },
-      });
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'Clear all',
+        name: 'Clear search for mario',
       }),
     );
-    await act(() => vi.advanceTimersByTimeAsync(350));
-    expect(screen.getByLabelText('Search')).toHaveValue('');
-    expect(screen.getByLabelText('Current location')).toHaveTextContent(/^$/);
-    expect(vi.mocked(useCatalogSearch).mock.calls.at(-1)?.[0]).toMatchObject({
-      query: undefined,
-      systemKey: undefined,
-    });
-  });
-
-  it.each([
-    'zelda',
-    'mario',
-  ])('cancels a pending draft when browser history restores %s', async (previousQuery) => {
-    vi.useFakeTimers();
-    render(
-      <>
-        <Library />
-        <NavigationProbe />
-      </>,
-      {
-        routerOptions: {
-          initialEntries: [
-            `/library?q=${previousQuery}`,
-            '/library?q=mario',
-          ],
-          initialIndex: 1,
-        },
-      },
-    );
-    fireEvent.change(screen.getByLabelText('Search'), {
-      target: {
-        value: 'samus',
-      },
-    });
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Previous search',
-      }),
-    );
-    await act(() => vi.advanceTimersByTimeAsync(350));
-    expect(screen.getByLabelText('Search')).toHaveValue(previousQuery);
-    expect(screen.getByLabelText('Current location')).toHaveTextContent(`?q=${previousQuery}`);
-    expect(vi.mocked(useCatalogSearch).mock.calls.at(-1)?.[0]).toMatchObject({
-      query: previousQuery,
-    });
-  });
-
-  it('commits typed search after debounce while preserving URL filters', async () => {
-    vi.useFakeTimers();
-    render(
-      <>
-        <Library />
-        <NavigationProbe />
-      </>,
-      {
-        routerOptions: {
-          initialEntries: [
-            '/library?systemKey=platform-1',
-          ],
-        },
-      },
-    );
-    fireEvent.change(screen.getByLabelText('Search'), {
-      target: {
-        value: '  mario  ',
-      },
-    });
-    expect(screen.getByLabelText('Current location')).not.toHaveTextContent('q=');
-    await act(() => vi.advanceTimersByTimeAsync(300));
-    expect(screen.getByLabelText('Current location')).toHaveTextContent(
-      'systemKey=platform-1&q=mario',
-    );
-    expect(vi.mocked(useCatalogSearch).mock.calls.at(-1)?.[0]).toMatchObject({
-      query: 'mario',
-      systemKey: 'platform-1',
-    });
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Clear search',
-      }),
-    );
-    expect(
-      screen.getByRole('searchbox', {
-        name: 'Search',
-      }),
-    ).toHaveFocus();
-    await act(() => vi.advanceTimersByTimeAsync(300));
     expect(screen.getByLabelText('Current location')).toHaveTextContent(/^\?systemKey=platform-1$/);
+    expect(
+      screen.getByRole('button', {
+        name: 'Remove Nintendo Entertainment System',
+      }),
+    ).toBeVisible();
     expect(
       screen.queryByRole('button', {
         name: 'Clear all',
       }),
     ).not.toBeInTheDocument();
+  });
+
+  it('previews a lower bound for a paginated draft without changing the URL', async () => {
+    const catalog = vi.mocked(useCatalogSearch)({});
+    vi.mocked(useCatalogSearch).mockReturnValue({
+      ...catalog,
+      hasNextPage: true,
+    } as ReturnType<typeof useCatalogSearch>);
+    const user = userEvent.setup();
+    render(
+      <>
+        <Library />
+        <NavigationProbe />
+      </>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/library',
+          ],
+        },
+      },
+    );
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Filters',
+      }),
+    );
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Platformer',
+      }),
+    );
+    expect(
+      await screen.findByRole('button', {
+        name: 'Show 1+ games',
+      }),
+    ).toBeVisible();
+    expect(screen.getByLabelText('Current location')).toHaveTextContent(/^$/);
+    await user.keyboard('{Escape}');
+    expect(
+      await screen.findByRole('button', {
+        name: 'Filters',
+      }),
+    ).toHaveAttribute('aria-expanded', 'false');
+  });
+  it('opens sort at the active choice and stages the new order until applied', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <Library />
+        <NavigationProbe />
+      </>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/library?q=mario&genre=Platformer',
+          ],
+        },
+      },
+    );
+    await user.click(
+      screen.getByRole('button', {
+        name: /Sort by/,
+      }),
+    );
+    expect(
+      screen.getByRole('button', {
+        name: 'Best match',
+      }),
+    ).toHaveAttribute('data-autofocus');
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Rating',
+      }),
+    );
+    expect(screen.getByLabelText('Current location')).not.toHaveTextContent('sortBy');
+    await user.click(
+      screen.getByRole('button', {
+        name: /Show .*game/,
+      }),
+    );
+    expect(screen.getByLabelText('Current location')).toHaveTextContent(
+      '?q=mario&genre=Platformer&sortBy=rating',
+    );
   });
 });

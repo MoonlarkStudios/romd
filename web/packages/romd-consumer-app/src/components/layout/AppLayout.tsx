@@ -14,7 +14,7 @@ import { useRecentSearches } from '../discovery/useRecentSearches';
 import { ControllerKeyboard } from '../navigation/ControllerKeyboard';
 import { PortalNavigation } from '../navigation/PortalNavigation';
 import { QuickMenu } from '../navigation/QuickMenu';
-import { readReturnContext } from '../navigation/titleNavigation';
+import { captureBrowseOrigin, readReturnContext } from '../navigation/titleNavigation';
 import { useReturnScrollRestoration } from '../navigation/useReturnScrollRestoration';
 import { StatusState } from '../status/StatusState';
 import { AccountMenu } from './AccountMenu';
@@ -85,13 +85,12 @@ export function AppLayout() {
     return () => window.removeEventListener('scroll', update);
   }, []);
 
-  // Keep the header field in step with the library page's ?q= param so it
-  // never shows a stale query after navigation.
-  useEffect(() => {
-    setSearch(new URLSearchParams(location.search).get('q') ?? '');
-  }, [
-    location.search,
-  ]);
+  const openSearch = () => {
+    setSearch(
+      location.pathname === '/library' ? (new URLSearchParams(location.search).get('q') ?? '') : '',
+    );
+    setSearchOpened(true);
+  };
 
   const handleLogout = () => {
     logout();
@@ -113,7 +112,12 @@ export function AppLayout() {
 
   const showResults = (query: string) => {
     history.remember(query);
-    navigate(query ? `/library?q=${encodeURIComponent(query)}` : '/library');
+    navigate(query ? `/library?q=${encodeURIComponent(query)}` : '/library', {
+      state: {
+        catalogSearch: true,
+        browseOrigin: location.pathname === '/library' ? captureBrowseOrigin(location) : undefined,
+      },
+    });
     close();
     setSearchOpened(false);
   };
@@ -274,18 +278,25 @@ export function AppLayout() {
               justifySelf: 'end',
             }}
           >
-            {location.pathname !== '/library' && (
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                size={romdLayout.headerControlSize}
-                aria-label="Search games"
-                data-controller-action="search"
-                onClick={() => setSearchOpened(true)}
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size={romdLayout.headerControlSize}
+              aria-label="Search games"
+              aria-keyshortcuts="/"
+              title="Search games and collections (/)"
+              className="romd-catalog-search"
+              data-controller-action="search"
+              onClick={openSearch}
+            >
+              <IconSearch size={20} />
+              <span
+                className="romd-catalog-search-label"
+                aria-hidden
               >
-                <IconSearch size={20} />
-              </ActionIcon>
-            )}
+                Search<kbd>/</kbd>
+              </span>
+            </ActionIcon>
             <QuickMenu />
             <AccountMenu
               key={user?.id}

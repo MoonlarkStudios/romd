@@ -1,6 +1,7 @@
-import { Button, Group, Stack, Text } from '@mantine/core';
+import { ActionIcon, Button, Group, Modal, Stack, Text } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { IconChevronRight, IconHistory, IconStack2 } from '@tabler/icons-react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { useCatalogSearch, useCollections } from '../../hooks/useConsumerLibrary';
 import { ArtworkFallback } from '../library/ArtworkFallback';
@@ -55,30 +56,30 @@ export function CollectionMatches({
   term,
   onSelect,
   limit = 4,
-  showGamesHeading = false,
+  compact = false,
 }: {
   term: string;
   onSelect: () => void;
   limit?: number;
-  showGamesHeading?: boolean;
+  compact?: boolean;
 }) {
+  const [opened, setOpened] = useState(false);
   const collections = useCollections();
-  if (collections.isError)
-    return (
-      <StatusState
-        kind="error"
-        message="Collections could not be searched."
-        onRetry={() => void collections.refetch()}
-        retrying={collections.isRefetching}
-      />
-    );
+  const failure = collections.isError && (
+    <StatusState
+      kind="error"
+      message="Collections could not be searched."
+      onRetry={() => void collections.refetch()}
+      retrying={collections.isRefetching}
+    />
+  );
   const all = matchingCollections(collections.data ?? [], term);
   const matches = all.sort(
     (a, b) => Number(fold(b.name).includes(fold(term))) - Number(fold(a.name).includes(fold(term))),
   );
-  if (!matches.length) return null;
+  if (!failure && !matches.length) return null;
   const search = `?q=${encodeURIComponent(term)}`;
-  return (
+  const results = failure || (
     <section aria-label="Matching collections">
       <Group
         justify="space-between"
@@ -123,8 +124,32 @@ export function CollectionMatches({
           </Link>
         ))}
       </div>
-      {showGamesHeading && <div className={`romd-eyebrow ${classes.gamesHeading}`}>Games</div>}
     </section>
+  );
+  if (!compact) return results;
+  const label = failure
+    ? 'Search collections'
+    : `${matches.length} matching ${matches.length === 1 ? 'collection' : 'collections'}`;
+  return (
+    <>
+      <ActionIcon
+        variant="light"
+        aria-label={label}
+        title={label}
+        aria-haspopup="dialog"
+        onClick={() => setOpened(true)}
+      >
+        <IconStack2 size={18} />
+      </ActionIcon>
+      <Modal
+        opened={opened}
+        onClose={() => setOpened(false)}
+        centered
+        title="Matching collections"
+      >
+        {results}
+      </Modal>
+    </>
   );
 }
 
