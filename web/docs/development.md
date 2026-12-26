@@ -301,9 +301,9 @@ for the package, media and save contracts.
 The opt-in source runner uses the production portal/player bridges, pinned
 EmulatorJS CDN assets, an original synthetic battery-backed NES ROM and a
 disposable browser profile. It checks two concurrent accounts, save/state
-namespaces, explicit older-save recovery, exact backup downloads, protection of
-existing progress and a browser-process restart. It needs loopback sockets,
-outbound CDN access and Playwright's Chromium. From the repository root:
+namespaces, byte-for-byte state export and resume after a browser restart.
+It needs loopback sockets, outbound CDN access and Playwright's Chromium.
+From the repository root:
 
 ```sh
 mise exec -- pnpm --dir web test:prepare

@@ -80,7 +80,6 @@ export interface PlayerBridgeLoad {
   verifiedBios?: Blob;
   disc?: PlayerDisc;
   saveId: string;
-  recoverOlderSaves?: boolean;
   resume?: ResumePoint;
   controls?: InitialLayout;
 }
@@ -472,13 +471,15 @@ export function createPlayerBridge(
             }
           : {}),
         saveId: load.saveId,
+        ...(message.features?.includes('launch-navigation') && {
+          launchNavigation: true,
+        }),
         ...(resumeEnabled && {
           resumeEnabled: true,
         }),
         ...(load.resume && {
           resume: load.resume,
         }),
-        recoverOlderSaves: load.recoverOlderSaves === true,
         relativePath,
         rom: blob,
         ...(bios
@@ -539,20 +540,6 @@ export function createPlayerBridge(
       return;
     }
 
-    if (message.event === 'save-recovery-required') clearTimer(emulatorTimer);
-    if (message.event === 'save-recovery-complete') {
-      clearTimer(emulatorTimer);
-      emulatorTimer = setTimeout(
-        () =>
-          settleFailure(
-            new PlayerBridgeError(
-              'The emulator assets did not finish loading.',
-              'asset-load-timeout',
-            ),
-          ),
-        emulatorLoadTimeoutMs,
-      );
-    }
     if (message.event === 'controls-ready') controlsReady = controlsNegotiated;
     if (message.event === 'controls-unavailable' || message.event === 'exit') controlsReady = false;
     if (message.event === 'shell-ready') shellReady = shellNegotiated;

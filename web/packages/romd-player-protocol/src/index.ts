@@ -48,6 +48,9 @@ export const PLAYER_PROTOCOL_LIMITS = {
 
 export const PLAYER_EVENT_NAMES = [
   'ready',
+  'launch-back',
+  'launch-previous',
+  'launch-next',
   'game-started',
   'controls-ready',
   'controls-unavailable',
@@ -67,8 +70,6 @@ export const PLAYER_EVENT_NAMES = [
   'activity',
   'controls-closed',
   'save-updated',
-  'save-recovery-required',
-  'save-recovery-complete',
   'exit',
   'error',
 ] as const;
@@ -121,7 +122,25 @@ export function isPadShortcutEnabled(
 }
 
 export type PlayerEventName = (typeof PLAYER_EVENT_NAMES)[number];
+export type LaunchNavigation = Extract<PlayerEventName, `launch-${string}`>;
 export type EmulatorJsSource = 'cdn' | 'bundled';
+
+/** Both documents handle the same navigation keys before the game starts.
+ * Leave activation, Tab and browser shortcuts to the focused control. */
+export function launchNavigationKey(event: KeyboardEvent): LaunchNavigation | undefined {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  )
+    return;
+  if (event.key === 'Escape' && !event.repeat) return 'launch-back';
+  if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') return 'launch-previous';
+  if (event.key === 'ArrowDown' || event.key === 'ArrowRight') return 'launch-next';
+}
 
 export interface PlayerInitMessage {
   type: 'init';
@@ -134,7 +153,8 @@ export interface PlayerLoadMessage {
   displayName: string;
   contentSha256: string;
   saveId: string;
-  recoverOlderSaves: boolean;
+  /** Forward navigation keys from the focused launch frame to the portal. */
+  launchNavigation?: true;
   /** Opt-in keeps older portals from receiving an unrecognized slot. */
   resumeEnabled?: true;
   resume?: ResumePoint;
@@ -641,14 +661,14 @@ export function parseParentToPlayerMessage(value: unknown): ParentToPlayerMessag
 
   const resume = parseResumePoint(value.resume);
   if (
+    (value.launchNavigation !== undefined && value.launchNavigation !== true) ||
     (value.resumeEnabled !== undefined && value.resumeEnabled !== true) ||
-    (value.resume !== undefined && (!resume || !value.resumeEnabled || value.recoverOlderSaves)) ||
+    (value.resume !== undefined && (!resume || !value.resumeEnabled)) ||
     value.type !== 'load' ||
     !isBoundedString(value.core, 1, PLAYER_PROTOCOL_LIMITS.coreLength) ||
     !isBoundedString(value.displayName, 1, PLAYER_PROTOCOL_LIMITS.displayNameLength) ||
     !isSha256(value.contentSha256) ||
     !isSha256(value.saveId) ||
-    typeof value.recoverOlderSaves !== 'boolean' ||
     !isBoundedString(value.relativePath, 1, PLAYER_PROTOCOL_LIMITS.relativePathLength) ||
     !(value.rom instanceof Blob)
   ) {
@@ -672,13 +692,15 @@ export function parseParentToPlayerMessage(value: unknown): ParentToPlayerMessag
     displayName: value.displayName,
     contentSha256: value.contentSha256,
     saveId: value.saveId,
+    ...(value.launchNavigation && {
+      launchNavigation: true as const,
+    }),
     ...(value.resumeEnabled && {
       resumeEnabled: true as const,
     }),
     ...(resume && {
       resume,
     }),
-    recoverOlderSaves: value.recoverOlderSaves,
     relativePath: value.relativePath,
     rom: value.rom,
     ...(disc

@@ -871,75 +871,6 @@ describe('BrowserPlayer', () => {
     expect(localStorage.getItem(await biosPreferenceKey())).toBe(biosItem.sha256);
   });
 
-  it.each([
-    'local',
-    'server',
-  ])('keeps the %s BIOS source when recovering older saves', async (source) => {
-    const key = await biosPreferenceKey();
-    localStorage.setItem(key, biosItem.sha256);
-    prepareColeco([
-      biosItem,
-      alternateBios,
-    ]);
-    vi.mocked(fetch).mockResolvedValueOnce(new Response(new Uint8Array(8192)));
-    renderPlayer();
-    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
-    const initial = bridgeHarness.create.mock.calls[0][2];
-    act(() =>
-      bridgeHarness.create.mock.calls[0][3]({
-        event: 'ready',
-      }),
-    );
-    if (source === 'local') {
-      vi.mocked(fetch).mockResolvedValueOnce(
-        jsonResponse({
-          systemKey: 'coleco',
-          items: [
-            biosItem,
-            alternateBios,
-          ],
-        }),
-      );
-      fireEvent.click(
-        screen.getByRole('button', {
-          name: 'Change BIOS',
-        }),
-      );
-      await screen.findByRole('radio', {
-        name: biosItem.name,
-      });
-      fireEvent.click(
-        screen.getByRole('button', {
-          name: 'Use a local file',
-        }),
-      );
-      await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledTimes(2));
-      act(() =>
-        bridgeHarness.create.mock.calls[1][3]({
-          event: 'ready',
-        }),
-      );
-    }
-    const frame = screen.getByTitle(/browser player/i);
-    const requests = vi.mocked(fetch).mock.calls.length;
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Recover older saves',
-      }),
-    );
-    await waitFor(() =>
-      expect(bridgeHarness.create.mock.calls.at(-1)?.[2].recoverOlderSaves).toBe(true),
-    );
-    const recovered = bridgeHarness.create.mock.calls.at(-1)?.[2];
-    expect(screen.getByTitle(/browser player/i)).not.toBe(frame);
-    expect(recovered.verifiedFile).toBe(initial.verifiedFile);
-    expect(recovered.saveId).toBe(initial.saveId);
-    if (source === 'local') expect(recovered).not.toHaveProperty('verifiedBios');
-    else expect(recovered.verifiedBios).toBe(initial.verifiedBios);
-    expect(fetch).toHaveBeenCalledTimes(requests);
-    expect(localStorage.getItem(key)).toBe(biosItem.sha256);
-  });
-
   it('allows a remembered BIOS to be changed before Start without downloading the game again', async () => {
     const key = await biosPreferenceKey();
     localStorage.setItem(key, alternateBios.sha256);
@@ -1429,34 +1360,6 @@ describe('BrowserPlayer', () => {
     });
     expect(bridgeHarness.create).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledTimes(3);
-  });
-
-  it('opens explicit recovery from the pre-game screen with the same account identity', async () => {
-    preparePlayable();
-    renderPlayer();
-    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
-    const first = bridgeHarness.create.mock.calls[0][2];
-    act(() =>
-      bridgeHarness.create.mock.calls[0][3]({
-        event: 'ready',
-      }),
-    );
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Recover older saves',
-      }),
-    );
-    await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledTimes(2));
-    expect(bridgeHarness.create.mock.calls[1][2]).toMatchObject({
-      saveId: first.saveId,
-      recoverOlderSaves: true,
-    });
-    act(() =>
-      bridgeHarness.create.mock.calls[1][3]({
-        event: 'save-recovery-required',
-      }),
-    );
-    expect(screen.getByTitle(/browser player/i)).toHaveAttribute('data-recovering', 'true');
   });
 
   it('shares an in-flight shutdown so rapid exits cannot remove the iframe early', async () => {
@@ -2188,6 +2091,57 @@ describe('BrowserPlayer', () => {
       };
     }
 
+    it('lands on Start without a controller, navigates across the frame and exits with Escape', async () => {
+      preparePlayable();
+      renderPlayer();
+      const frame = await screen.findByTitle(/browser player/i);
+      await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+      const report = (event: string) =>
+        act(() =>
+          bridgeHarness.create.mock.calls[0][3]({
+            type: 'event',
+            event,
+          }),
+        );
+      report('ready');
+      expect(frame).toHaveFocus();
+      expect(screen.getByText('Enter')).toBeInTheDocument();
+      report('launch-previous');
+      const back = screen.getByRole('button', {
+        name: 'Back to game details',
+      });
+      expect(back).toHaveFocus();
+      report('launch-back');
+      expect(bridgeHarness.shutdown).not.toHaveBeenCalled();
+      fireEvent.keyDown(back, {
+        key: 'ArrowDown',
+      });
+      expect(frame).toHaveFocus();
+      report('launch-back');
+      expect(bridgeHarness.shutdown).toHaveBeenCalledOnce();
+      expect(await screen.findByTestId('title-destination')).toBeInTheDocument();
+    });
+
+    it('leaves intentional focus on Game details when the player becomes ready', async () => {
+      preparePlayable();
+      renderPlayer();
+      await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
+      const back = screen.getByRole('button', {
+        name: 'Back to game details',
+      });
+      act(() => back.focus());
+      act(() =>
+        bridgeHarness.create.mock.calls[0][3]({
+          event: 'ready',
+        }),
+      );
+      expect(back).toHaveFocus();
+      fireEvent.keyDown(back, {
+        key: 'Escape',
+      });
+      expect(await screen.findByTestId('title-destination')).toBeInTheDocument();
+    });
+
     it('hands Start to the ready frame and honours controller Back through normal shutdown', async () => {
       const { tap } = connectPad();
       const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
@@ -2203,6 +2157,8 @@ describe('BrowserPlayer', () => {
         );
         expect(frame).toHaveFocus();
         expect(screen.getByText('Start')).toBeVisible();
+        await tap(4);
+        expect(frame).toHaveFocus();
         await tap(0);
         expect(bridgeHarness.create).toHaveBeenCalledOnce();
         expect(bridgeHarness.shutdown).not.toHaveBeenCalled();
@@ -2215,38 +2171,54 @@ describe('BrowserPlayer', () => {
       }
     });
 
-    it('focuses recovery with the shoulder, requires selection, and quits safely from the prompt', async () => {
-      const { tap } = connectPad();
+    it('lets a newly connected controller pick a BIOS and return to Start', async () => {
+      const { tap, frames } = connectPad(false);
       const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
       try {
-        preparePlayable();
+        prepareColeco([
+          biosItem,
+          alternateBios,
+        ]);
+        vi.mocked(fetch).mockResolvedValueOnce(new Response(new Uint8Array(8192).fill(1)));
         renderPlayer();
+        const first = await screen.findByRole('radio', {
+          name: 'System BIOS',
+        });
+        await tap(13);
+        act(() => window.dispatchEvent(new Event('gamepadconnected')));
+        await frames();
+        await tap(13);
+        expect(first).toHaveFocus();
+        await tap(13);
+        await tap(0);
+        expect(
+          screen.getByRole('radio', {
+            name: 'Alternate',
+          }),
+        ).toBeChecked();
+        await tap(13);
+        expect(
+          screen.getByRole('button', {
+            name: 'Use ROMD BIOS',
+          }),
+        ).toHaveFocus();
+        await tap(0);
         await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledOnce());
         act(() =>
           bridgeHarness.create.mock.calls[0][3]({
             event: 'ready',
           }),
         );
-        await tap(4);
+        const frame = screen.getByTitle(/browser player/i);
+        expect(frame).toHaveFocus();
+        await tap(13);
         expect(
           screen.getByRole('button', {
-            name: 'Recover older saves',
+            name: 'Change BIOS',
           }),
         ).toHaveFocus();
-        expect(bridgeHarness.create).toHaveBeenCalledOnce();
-        preparePlayable();
-        await tap(0);
-        await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledTimes(2));
-        expect(bridgeHarness.create.mock.calls[1][2].recoverOlderSaves).toBe(true);
-        act(() =>
-          bridgeHarness.create.mock.calls[1][3]({
-            event: 'save-recovery-required',
-          }),
-        );
-        expect(screen.getByTitle(/browser player/i)).toHaveFocus();
-        await tap(1);
-        expect(bridgeHarness.shutdown).toHaveBeenCalledOnce();
-        expect(await screen.findByTestId('title-destination')).toBeInTheDocument();
+        await tap(12);
+        expect(frame).toHaveFocus();
       } finally {
         focused.mockRestore();
         Reflect.deleteProperty(navigator, 'getGamepads');
@@ -2267,6 +2239,11 @@ describe('BrowserPlayer', () => {
             message: 'Failed to start',
           }),
         );
+        expect(
+          screen.getByRole('button', {
+            name: 'Try again',
+          }),
+        ).toHaveFocus();
         preparePlayable();
         await tap(0);
         await waitFor(() => expect(bridgeHarness.create).toHaveBeenCalledTimes(2));

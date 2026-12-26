@@ -2,8 +2,8 @@ import { IDBFactory } from 'fake-indexeddb';
 import {
   browserSaveDatabase,
   browserSaveName,
-  copyOlderSaves,
-  inspectOlderSaves,
+  hasNativeState,
+  readNativeState,
   resolveDiscSaveId,
   scopeBrowserSaveDatabase,
 } from './saveStorage';
@@ -24,7 +24,7 @@ const payload = {
   ]),
 };
 
-describe('pinned EmulatorJS save recovery', () => {
+describe('pinned EmulatorJS save storage', () => {
   let factory: IDBFactory;
   beforeEach(() => {
     factory = new IDBFactory();
@@ -106,202 +106,23 @@ describe('pinned EmulatorJS save recovery', () => {
     shared.close();
   });
 
-  it('does not create empty legacy databases while inspecting a new browser', async () => {
-    expect(await inspectOlderSaves(factory, hash, saveId)).toEqual({
-      files: [],
-      hasCurrentSaves: false,
-    });
-    expect(await factory.databases()).toEqual([]);
-  });
-
-  it('keeps legacy progress unassigned until explicit recovery, then copies files and states without deleting originals', async () => {
-    await seed('/data/saves', 21, 'FILE_DATA', [
-      [
-        oldPath,
-        payload,
-      ],
-      [
-        '/data/saves/FCEUmm',
-        {
-          mode: 16895,
-        },
-      ],
-      [
-        `/data/saves/FCEUmm/${hash}0.srm`,
-        payload,
-      ],
-    ]);
+  it('only reads native states named for this account and game', async () => {
     await seed('EmulatorJS-states', 1, 'states', [
       [
         `${hash}.state`,
         new Uint8Array([
-          16,
-          23,
-          42,
+          7,
         ]),
       ],
-    ]);
-    const recovery = await inspectOlderSaves(factory, hash, saveId);
-    expect(recovery.files).toHaveLength(2);
-    expect(recovery.hasCurrentSaves).toBe(false);
-    expect(await read(accountDatabase, 'FILE_DATA', newPath)).toBeUndefined();
-    await copyOlderSaves(factory, recovery);
-    expect(JSON.stringify(await read('/data/saves', 'FILE_DATA', oldPath))).toBe(
-      JSON.stringify(payload),
-    );
-    expect(JSON.stringify(await read(accountDatabase, 'FILE_DATA', newPath))).toBe(
-      JSON.stringify(payload),
-    );
-    expect(JSON.stringify(await read('EmulatorJS-states', 'states', `${hash}.state`))).toBe(
-      JSON.stringify(
-        new Uint8Array([
-          16,
-          23,
-          42,
-        ]),
-      ),
-    );
-    expect(
-      JSON.stringify(await read('EmulatorJS-states', 'states', `${browserSaveName(saveId)}.state`)),
-    ).toBe(
-      JSON.stringify(
-        new Uint8Array([
-          16,
-          23,
-          42,
-        ]),
-      ),
-    );
-    expect((await inspectOlderSaves(factory, hash, 'c'.repeat(64))).hasCurrentSaves).toBe(false);
-  });
-
-  it('protects existing account progress and still makes older files available for download', async () => {
-    await seed('/data/saves', 21, 'FILE_DATA', [
-      [
-        oldPath,
-        payload,
-      ],
-    ]);
-    await seed(accountDatabase, 21, 'FILE_DATA', [
-      [
-        newPath,
-        {
-          ...payload,
-          contents: new Uint8Array([
-            99,
-          ]),
-        },
-      ],
-    ]);
-    const recovery = await inspectOlderSaves(factory, hash, saveId);
-    expect(recovery.files[0].data).toEqual(payload.contents);
-    expect(recovery.hasCurrentSaves).toBe(true);
-    await expect(copyOlderSaves(factory, recovery)).rejects.toThrow(/already has progress/);
-    expect(JSON.stringify((await read(accountDatabase, 'FILE_DATA', newPath))?.contents)).toBe(
-      JSON.stringify(
-        new Uint8Array([
-          99,
-        ]),
-      ),
-    );
-  });
-
-  it('aborts the whole database copy if another tab writes the destination after inspection', async () => {
-    const rtc = oldPath.replace('.srm', '.rtc');
-    await seed('/data/saves', 21, 'FILE_DATA', [
-      [
-        oldPath,
-        payload,
-      ],
-      [
-        rtc,
-        payload,
-      ],
-    ]);
-    const recovery = await inspectOlderSaves(factory, hash, saveId);
-    const changed = {
-      ...payload,
-      contents: new Uint8Array([
-        99,
-      ]),
-    };
-    await seed(accountDatabase, 21, 'FILE_DATA', [
-      [
-        newPath,
-        changed,
-      ],
-    ]);
-    await expect(copyOlderSaves(factory, recovery)).rejects.toBeDefined();
-    expect(JSON.stringify(await read(accountDatabase, 'FILE_DATA', newPath))).toBe(
-      JSON.stringify(changed),
-    );
-    expect(
-      await read(accountDatabase, 'FILE_DATA', newPath.replace('.srm', '.rtc')),
-    ).toBeUndefined();
-    expect(JSON.stringify(await read('/data/saves', 'FILE_DATA', oldPath))).toBe(
-      JSON.stringify(payload),
-    );
-    expect(JSON.stringify(await read('/data/saves', 'FILE_DATA', rtc))).toBe(
-      JSON.stringify(payload),
-    );
-  });
-
-  it('refuses unfamiliar storage instead of starting with apparently missing progress', async () => {
-    await seed('/data/saves', 21, 'FILE_DATA', [
-      [
-        oldPath,
-        {
-          contents: 'unrecognized',
-        },
-      ],
-    ]);
-    await expect(inspectOlderSaves(factory, hash, saveId)).rejects.toThrow(/unsupported format/);
-    expect(await read('/data/saves', 'FILE_DATA', oldPath)).toEqual({
-      contents: 'unrecognized',
-    });
-  });
-
-  it('can launch existing account states without touching malformed unowned file data', async () => {
-    await seed('/data/saves', 21, 'FILE_DATA', [
-      [
-        oldPath,
-        {
-          contents: 'unrecognized',
-        },
-      ],
-    ]);
-    await seed('EmulatorJS-states', 1, 'states', [
       [
         `${browserSaveName(saveId)}.state`,
-        new Uint8Array([
-          99,
-        ]),
+        payload.contents,
       ],
     ]);
-    expect(await inspectOlderSaves(factory, hash, saveId, true)).toEqual({
-      files: [],
-      hasCurrentSaves: true,
-    });
-    expect(await read('/data/saves', 'FILE_DATA', oldPath)).toEqual({
-      contents: 'unrecognized',
-    });
-  });
-
-  it('does not mistake a different account, game, or a directory for this game’s shared save', async () => {
-    await seed('/data/saves', 21, 'FILE_DATA', [
-      [
-        `/data/saves/FCEUmm/${'d'.repeat(64)}.srm`,
-        payload,
-      ],
-      [
-        `/data/saves/FCEUmm/${browserSaveName('c'.repeat(64))}.srm`,
-        payload,
-      ],
-    ]);
-    expect(await inspectOlderSaves(factory, hash, saveId)).toEqual({
-      files: [],
-      hasCurrentSaves: false,
-    });
+    expect(await hasNativeState(factory, hash)).toBe(false);
+    expect(await readNativeState(factory, hash)).toBeNull();
+    expect(await hasNativeState(factory, saveId)).toBe(true);
+    expect(await readNativeState(factory, saveId)).toEqual(payload.contents);
   });
 
   async function seed(
@@ -336,19 +157,5 @@ describe('pinned EmulatorJS save recovery', () => {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
-  }
-
-  async function read(name: string, store: string, key: string) {
-    if (!(await factory.databases()).some((database) => database.name === name)) return undefined;
-    const db = await open(name);
-    try {
-      return await new Promise<Record<string, unknown> & Uint8Array>((resolve, reject) => {
-        const request = db.transaction(store).objectStore(store).get(key);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-    } finally {
-      db.close();
-    }
   }
 });

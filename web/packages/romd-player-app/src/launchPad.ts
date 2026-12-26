@@ -1,19 +1,31 @@
-type LaunchAction = 'up' | 'down' | 'select' | 'start';
+import { type LaunchNavigation, launchNavigationKey } from '@romd/player-protocol';
 
-// Observe only fresh, unambiguous presses before the runtime takes over.
-export function watchLaunchPad(
-  target: HTMLElement,
+// Enter and Space must activate the real control inside the player origin.
+// Arrow keys and Escape cannot bubble across the frame boundary.
+export function watchLaunchInput(
+  button: HTMLElement,
   view: Window,
-  onPress: (action: LaunchAction) => void,
+  navigate?: (event: LaunchNavigation) => void,
 ) {
-  if (typeof view.navigator.getGamepads !== 'function') return;
   let frame: number | undefined;
   let released = new Set<number>();
+  const keydown = (event: KeyboardEvent) => {
+    const action = launchNavigationKey(event);
+    if (!action || !navigate) return;
+    event.preventDefault();
+    navigate(action);
+  };
   const wake = () => {
     released.clear();
+    const doc = view.document;
+    if (doc.hidden || !doc.hasFocus()) return;
+    if (doc.activeElement === doc.body) button.focus();
+    if (button instanceof HTMLInputElement || typeof view.navigator.getGamepads !== 'function')
+      return;
     if (frame === undefined) frame = view.requestAnimationFrame(poll);
   };
   const stop = () => {
+    view.removeEventListener('keydown', keydown);
     view.removeEventListener('focus', wake);
     view.removeEventListener('gamepadconnected', wake);
     view.document.removeEventListener('visibilitychange', wake);
@@ -21,18 +33,18 @@ export function watchLaunchPad(
   };
   const poll = () => {
     frame = undefined;
-    if (!target.isConnected) return stop();
+    if (!button.isConnected) return stop();
     if (view.document.hidden || !view.document.hasFocus()) return;
     let pads: ReturnType<Navigator['getGamepads']>;
     try {
       pads = view.navigator.getGamepads();
     } catch {
-      // Some embedding policies disable the Gamepad API.
-      return stop();
+      // Keyboard navigation remains available when the Gamepad API is blocked.
+      return;
     }
     const next = new Set<number>();
     let connected = false;
-    let action: LaunchAction | undefined;
+    let start = false;
     for (const pad of pads) {
       if (pad?.mapping !== 'standard' || pad.connected === false) continue;
       connected = true;
@@ -40,36 +52,33 @@ export function watchLaunchPad(
       // neutral sample in this frame, including on reconnect and refocus.
       const held = (index: number) =>
         pad.buttons[index]?.pressed || pad.buttons[index]?.value >= 0.5;
-      // The portal owns Back and the shortcut to Recover older saves.
-      if (held(1) || held(4)) continue;
-      const axis = pad.axes?.[1] ?? 0;
-      const up = held(12) || axis < -0.65;
-      const down = held(13) || axis > 0.65;
-      if (!up && !down && !held(0) && !held(9)) next.add(pad.index);
-      else if (released.has(pad.index) && !action) {
-        if (up || down) {
-          if (up !== down && !held(0) && !held(9)) action = up ? 'up' : 'down';
-        } else if (held(0) !== held(9)) action = held(0) ? 'select' : 'start';
-      }
+      if (
+        held(1) ||
+        held(12) ||
+        held(13) ||
+        held(14) ||
+        held(15) ||
+        Math.abs(pad.axes?.[0] ?? 0) > 0.5 ||
+        Math.abs(pad.axes?.[1] ?? 0) > 0.5
+      )
+        continue;
+      if (!held(0) && !held(9)) next.add(pad.index);
+      else if (released.has(pad.index) && held(0) !== held(9)) start = true;
     }
     released = next;
-    if (connected) frame = view.requestAnimationFrame(poll);
-    if (action) onPress(action);
+    if (!connected) return;
+    frame = view.requestAnimationFrame(poll);
+    if (start && view.document.activeElement === button) {
+      stop();
+      button.click();
+      return;
+    }
+    if (start) button.focus();
   };
+  view.addEventListener('keydown', keydown);
   view.addEventListener('focus', wake);
   view.addEventListener('gamepadconnected', wake);
   view.document.addEventListener('visibilitychange', wake);
   wake();
-  return stop;
-}
-
-// Keep launch inside the player origin. A pad can request a click, but only
-// a real pointer or keyboard gesture can grant browser user activation.
-export function watchControllerStart(button: HTMLElement, view: Window) {
-  const stop = watchLaunchPad(button, view, (action) => {
-    if (action !== 'select' && action !== 'start') return;
-    stop?.();
-    button.click();
-  });
   return stop;
 }

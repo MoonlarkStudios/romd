@@ -657,23 +657,11 @@ describe('createPlayerBridge', () => {
       displayName: 'Super Metroid',
       contentSha256: 'a'.repeat(64),
       saveId: 'b'.repeat(64),
-      recoverOlderSaves: false,
       relativePath: 'SNES/Super Metroid.sfc',
       rom: verifiedFile.blob,
     });
     expect(JSON.stringify(loadMessage)).not.toContain('secret-object-url');
     expect(JSON.stringify(loadMessage)).not.toContain('downloadUrl');
-
-    channel.port1.receive({
-      type: 'event',
-      event: 'save-recovery-required',
-    });
-    vi.advanceTimersByTime(60_000);
-    expect(channel.port1.close).not.toHaveBeenCalled();
-    channel.port1.receive({
-      type: 'event',
-      event: 'save-recovery-complete',
-    });
 
     channel.port1.receive({
       type: 'event',
@@ -693,7 +681,7 @@ describe('createPlayerBridge', () => {
   it.each([
     true,
     false,
-  ])('negotiates controls safely (advertised: %s)', async (supported) => {
+  ])('negotiates launch navigation and controls when advertised (%s)', async (supported) => {
     const channel = installMessageChannel();
     const frame = document.createElement('iframe');
     document.body.appendChild(frame);
@@ -738,6 +726,7 @@ describe('createPlayerBridge', () => {
       ...(supported
         ? {
             features: [
+              'launch-navigation',
               'session-controls',
             ],
           }
@@ -748,6 +737,10 @@ describe('createPlayerBridge', () => {
       event: 'ready',
     });
     await bridge.ready;
+    const load = channel.port1.postMessage.mock.calls.at(-1)?.[0];
+    expect(load).toHaveProperty('type', 'load');
+    if (supported) expect(load).toHaveProperty('launchNavigation', true);
+    else expect(load).not.toHaveProperty('launchNavigation');
     expect(
       channel.port1.postMessage.mock.calls.some(
         ([message]) =>
