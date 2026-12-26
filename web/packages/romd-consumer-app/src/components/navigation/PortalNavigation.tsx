@@ -268,6 +268,18 @@ export function PortalNavigation({
       } else release();
       return;
     }
+    if (layer && (input === 'earlier' || input === 'later')) {
+      const tabs = Array.from(
+        layer.querySelectorAll<HTMLElement>('[data-appearance-tabs] [role="tab"]:not(:disabled)'),
+      );
+      const index = tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true');
+      if (index >= 0) {
+        const target = tabs[(index + (input === 'earlier' ? -1 : 1) + tabs.length) % tabs.length];
+        focusControl(target);
+        target.click();
+      }
+      return;
+    }
     if (!layer) {
       if (input === 'earlier' || input === 'later') {
         const index =
@@ -293,6 +305,11 @@ export function PortalNavigation({
       alternateAction(item)?.button?.click();
       return;
     }
+    if (
+      input === 'select' &&
+      item.matches('[data-appearance-tabs] [role="tab"][aria-selected="true"]')
+    )
+      return moveFocus(item, 'down', layer);
     if (input === 'select') {
       if (item instanceof HTMLSelectElement) return cycleOption(item);
       if (

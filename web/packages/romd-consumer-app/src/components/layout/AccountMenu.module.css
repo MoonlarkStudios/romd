@@ -1,0 +1,109 @@
+.menu.menu {
+  background: var(--romd-surface);
+  border: 1px solid var(--romd-border);
+  border-radius: var(--mantine-radius-lg);
+  box-shadow: var(--mantine-shadow-xl);
+  padding: var(--mantine-spacing-xs);
+  max-height: calc(100dvh - 5.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.menu .row {
+  display: flex;
+  gap: var(--mantine-spacing-xs);
+  padding-inline: var(--mantine-spacing-md);
+  min-height: 2.875rem;
+  border-radius: var(--mantine-radius-md);
+  font-size: var(--romd-card-title-size);
+  color: var(--romd-text-strong);
+}
+.menu .row:is([data-hovered], :hover, :focus-visible) {
+  background: var(--romd-surface-raised);
+}
+.menu .row:focus-visible,
+:global(html[data-navigation-input]) .menu .row:focus {
+  outline: 2px solid var(--romd-accent);
+  outline-offset: 1px;
+}
+.menu .label {
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-md) 4px;
+  font-family: var(--romd-font-mono);
+  font-size: var(--romd-eyebrow-size);
+  letter-spacing: var(--romd-eyebrow-tracking);
+  text-transform: uppercase;
+  color: var(--romd-text-faint);
+}
+.usage {
+  font-size: var(--romd-metadata-size);
+  color: var(--romd-text-muted);
+}
+.menu .card {
+  --romd-profile-avatar-size: 6rem;
+  --romd-profile-portrait-height: 9rem;
+  isolation: isolate;
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  margin-bottom: var(--mantine-spacing-xs);
+  background: var(--romd-surface-deep);
+}
+.card .itemLabel {
+  min-width: 0;
+}
+.card :global(.romd-profile-portrait) {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  justify-items: end;
+  padding-right: var(--mantine-spacing-lg);
+}
+.card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    90deg,
+    var(--romd-surface-deepest),
+    color-mix(in srgb, var(--romd-surface-deepest) 68%, transparent) 47%,
+    transparent 78%
+  );
+}
+.info {
+  display: flex;
+  min-height: var(--romd-profile-portrait-height);
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: var(--mantine-spacing-lg);
+  padding-right: calc(var(--romd-profile-avatar-size) + var(--mantine-spacing-lg));
+  overflow-wrap: anywhere;
+}
+.info > :first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--romd-body-size);
+}
+.card:is(:hover, :focus-visible) .edit {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+@media (max-width: 47.5em) {
+  /* Anchor the floating menu to the viewport edge on phones. */
+  .menu.menu {
+    inset: auto 0 0 !important;
+    width: 100% !important;
+    max-width: none;
+    max-height: calc(100dvh - var(--mantine-spacing-md));
+    padding-bottom: max(var(--mantine-spacing-xs), env(safe-area-inset-bottom));
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+}

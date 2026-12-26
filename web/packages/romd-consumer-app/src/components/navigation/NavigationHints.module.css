@@ -141,8 +141,14 @@
   .actions > span:nth-last-child(n+3) { display: none; }
 }
 :global(body:has([role='dialog'])) .bar { display: none; }
-/* Only the compact keyboard has room for an additional command strip.
-   Keep other dialog footers and full-height sheets unobstructed. */
+/* The editor reserves the strip's height on desktop. Leave full-screen
+   sheets and other dialogs unobstructed. */
+@media (min-width: 48em) and (min-height: 46em) {
+  :global(html[data-navigation-input='controller'] body:has([data-appearance-tabs])) .bar {
+    display: flex;
+    z-index: 205;
+  }
+}
 @media (min-height: 38em) {
   :global(body:has([data-controller-keyboard])) .bar { display: flex; z-index: 205; }
 }
