@@ -5,7 +5,11 @@ import { mix } from './profileColors';
 export const sceneWidth = 192;
 export const sceneHeight = 144;
 
-export function paintLandscape(ctx: CanvasRenderingContext2D, scene: string, accent: string) {
+export function paintLandscape(
+  ctx: CanvasRenderingContext2D,
+  scene: 'grid' | 'afterglow' | 'stars',
+  accent: string,
+) {
   let seed = 555;
   const random = () => {
     seed = (seed * 16807) % 2147483647;
@@ -24,8 +28,8 @@ export function paintLandscape(ctx: CanvasRenderingContext2D, scene: string, acc
   }
   const sky = ctx.createLinearGradient(0, 0, 0, sceneHeight);
   sky.addColorStop(0, mix(ink, dusk, 0.23));
-  sky.addColorStop(0.36, dusk);
-  sky.addColorStop(0.59, mix(dusk, horizon, 0.81));
+  sky.addColorStop(0.36, sunset ? mix(dusk, horizon, 0.36) : dusk);
+  sky.addColorStop(0.59, mix(dusk, horizon, sunset ? 0.93 : 0.81));
   sky.addColorStop(0.69, glow);
   sky.addColorStop(1, ink);
   rect(0, 0, sceneWidth, sceneHeight, sky);
@@ -33,76 +37,93 @@ export function paintLandscape(ctx: CanvasRenderingContext2D, scene: string, acc
     const x = random() * sceneWidth;
     const y = random() * 92;
     const color = mix(dusk, light, random() * 0.8);
-    if (x > 44 || y > 23) rect(x, y, 1, 1, color);
-  }
-  for (const [x, y, r] of [
-    [
-      14,
-      39,
-      1,
-    ],
-    [
-      50,
-      18,
-      2,
-    ],
-    [
-      62,
-      34,
-      1,
-    ],
-    [
-      117,
-      15,
-      1,
-    ],
-    [
-      149,
-      51,
-      2,
-    ],
-    [
-      179,
-      33,
-      1,
-    ],
-    [
-      45,
-      59,
-      1,
-    ],
-    [
-      11,
-      7,
-      1,
-    ],
-    [
-      166,
-      67,
-      1,
-    ],
-    [
-      81,
-      22,
-      1,
-    ],
-    [
-      48,
-      32,
-      1,
-    ],
-  ]) {
-    rect(x - r, y, r * 2 + 1, 1, glow);
-    rect(x, y - r, 1, r * 2 + 1, glow);
-    rect(x, y, 1, 1, light);
+    if ((!sunset || y < 28) && (x > 44 || y > 23)) rect(x, y, 1, 1, color);
   }
   if (sunset) {
-    for (let y = -44; y <= 44; y++) {
+    // Keep the sunset visible beside a full-size portrait.
+    const radius = 30;
+    for (let y = -radius; y <= radius; y++) {
       if (y > 5 && y % 6 < Math.ceil((y - 4) / 12)) continue;
-      const half = Math.round(Math.sqrt(44 ** 2 - y * y));
-      rect(96 - half, 73 + y, half * 2 + 1, 1, mix('#ffe698', '#f58168', (y + 44) / 88));
+      const half = Math.round(Math.sqrt(radius ** 2 - y * y));
+      rect(
+        151 - half,
+        63 + y,
+        half * 2 + 1,
+        1,
+        mix('#ffe698', '#f58168', (y + radius) / (2 * radius)),
+      );
     }
+    const cloud = mix(horizon, light, 0.32);
+    rect(0, 48, 32, 2, cloud);
+    rect(12, 46, 33, 2, cloud);
+    rect(30, 44, 9, 2, cloud);
+    rect(7, 61, 19, 2, cloud);
+    rect(36, 61, 20, 2, cloud);
+    rect(147, 55, 34, 2, cloud);
+    rect(172, 53, 20, 2, cloud);
+    rect(167, 70, 25, 2, cloud);
   } else {
+    for (const [x, y, r] of [
+      [
+        14,
+        39,
+        1,
+      ],
+      [
+        50,
+        18,
+        2,
+      ],
+      [
+        62,
+        34,
+        1,
+      ],
+      [
+        117,
+        15,
+        1,
+      ],
+      [
+        149,
+        51,
+        2,
+      ],
+      [
+        179,
+        33,
+        1,
+      ],
+      [
+        45,
+        59,
+        1,
+      ],
+      [
+        11,
+        7,
+        1,
+      ],
+      [
+        166,
+        67,
+        1,
+      ],
+      [
+        81,
+        22,
+        1,
+      ],
+      [
+        48,
+        32,
+        1,
+      ],
+    ]) {
+      rect(x - r, y, r * 2 + 1, 1, glow);
+      rect(x, y - r, 1, r * 2 + 1, glow);
+      rect(x, y, 1, 1, light);
+    }
     for (const [x, y, length] of [
       [
         135,
@@ -132,19 +153,29 @@ export function paintLandscape(ctx: CanvasRenderingContext2D, scene: string, acc
       }
       x += width;
     }
-    for (let y = 0; y < 45; y++) {
-      for (let i = -15; i <= 15; i++) rect(96 + i * (6 + y * 0.8), 99 + y, 1, 1, accent);
+    // Span each pair of scanlines to keep steep perspective lines connected.
+    const near = mix(ink, accent, 0.37);
+    const far = mix(ink, accent, 0.8);
+    rect(0, 99, sceneWidth, 45, ink);
+    rect(0, 99, sceneWidth, 4, near);
+    rect(0, 99, sceneWidth, 1, accent);
+    for (let y = 0; y < 41; y++) {
+      const line = mix(far, near, y / 40);
+      for (let i = -10; i <= 10; i++) {
+        const here = 96 + Math.round(i * (15 + y * 0.86));
+        const next = 96 + Math.round(i * (15 + (y + 1) * 0.86));
+        rect(Math.min(here, next), 103 + y, Math.max(1, Math.abs(next - here)), 1, line);
+      }
     }
     for (const y of [
-      0,
-      2,
-      5,
-      10,
-      17,
-      26,
-      39,
+      103,
+      109,
+      117,
+      128,
+      142,
     ])
-      rect(0, 99 + y, sceneWidth, 1, accent);
+      rect(0, y, sceneWidth, 1, mix(far, near, (y - 103) / 54));
+
     return;
   }
 
@@ -173,7 +204,7 @@ export function paintLandscape(ctx: CanvasRenderingContext2D, scene: string, acc
     for (let i = 0; i < 9; i++)
       rect(random() * sceneWidth, 104 + y, random() * 14, 1, mix(color, accent, random() * 0.5));
     rect(
-      96 - (random() - 0.1) * (46 - y),
+      (sunset ? 120 : 96) - (random() - 0.1) * (46 - y),
       104 + y,
       3 + random() * (36 - y * 0.7),
       1,

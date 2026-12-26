@@ -42,22 +42,11 @@
   filter: drop-shadow(0 0.45rem 0 color-mix(in srgb, var(--romd-surface-deepest) 65%, transparent));
 }
 
-.romd-profile-portrait::before,
 .romd-profile-portrait > canvas,
 .romd-profile-portrait > img {
   position: absolute;
   inset: 0;
   z-index: -1;
-}
-
-.romd-profile-portrait::before {
-  content: '';
-  color: var(--profile-accent);
-  opacity: 0.32;
-}
-
-.romd-profile-portrait > canvas,
-.romd-profile-portrait > img {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -66,43 +55,4 @@
 .romd-profile-portrait > canvas {
   image-rendering: pixelated;
   object-position: center 62%;
-}
-.romd-profile-portrait[data-backdrop='marquee']::before {
-  opacity: 0.85;
-  border: 5px solid var(--romd-surface-deepest);
-  outline: 2px solid currentColor;
-  outline-offset: -7px;
-  background:
-    radial-gradient(circle, var(--romd-text-strong) 0 2px, transparent 3px) 0 6px / 16px 12px
-    repeat-x,
-    radial-gradient(circle, var(--romd-text-strong) 0 2px, transparent 3px) left 0 bottom 6px / 16px
-    12px repeat-x,
-    repeating-linear-gradient(
-      135deg,
-      transparent 0 16px,
-      color-mix(in srgb, currentColor 16%, transparent) 16px 24px
-    );
-  box-shadow:
-    inset 0 0 0 17px var(--romd-surface-deepest),
-    inset 0 0 0 20px currentColor;
-}
-.romd-profile-portrait[data-backdrop='cartridge']::before {
-  opacity: 0.9;
-  background:
-    repeating-linear-gradient(0deg, transparent 0 4px, var(--romd-border) 4px 5px),
-    linear-gradient(
-      155deg,
-      transparent 32%,
-      currentColor 32% 42%,
-      var(--romd-text-strong) 42% 49%,
-      var(--romd-surface-deepest) 49% 58%,
-      currentColor 58% 63%,
-      transparent 63%
-    );
-}
-.romd-profile-portrait[data-backdrop='dot-matrix']::before {
-  opacity: 0.65;
-  background:
-    radial-gradient(var(--romd-surface-deepest) 1.5px, transparent 2px) 0 0 / 6px 6px,
-    linear-gradient(transparent, currentColor 60%, transparent);
 }

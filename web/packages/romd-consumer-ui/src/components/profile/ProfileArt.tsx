@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { useAssetUrl } from '../../assetOrigin';
-import { paintLandscape, sceneHeight, sceneWidth } from './profileLandscape';
+import { type BackdropPainter, backdropPainter } from './profileBackdrops';
+import { sceneHeight, sceneWidth } from './profileLandscape';
 import { spritePalette, spriteSize, sprites } from './profileSprites';
 
 interface ProfileArt {
@@ -82,13 +83,13 @@ export function ProfileAvatarArt({ art, color }: { art: ProfileArt; color: strin
   );
 }
 
-function Landscape({ scene, color }: { scene: string; color: string }) {
+function Backdrop({ paint, color }: { paint: BackdropPainter; color: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const ctx = canvas.current?.getContext('2d');
-    if (ctx) paintLandscape(ctx, scene, color);
+    if (ctx) paint(ctx, color);
   }, [
-    scene,
+    paint,
     color,
   ]);
   return (
@@ -116,16 +117,15 @@ export function ProfilePortrait({
 }) {
   const backdropUrl =
     backdropPreviewUrl ?? (backdrop?.assetHash ? `/api/assets/${backdrop.assetHash}` : undefined);
-  const scene = backdrop?.builtInKey;
+  const paint = backdropPainter(backdrop?.builtInKey);
   return (
     <span
       className="romd-profile-portrait"
-      data-backdrop={backdrop?.builtInKey}
       style={profileAccentStyle(color)}
     >
-      {!backdropUrl && (scene === 'stars' || scene === 'afterglow' || scene === 'grid') && (
-        <Landscape
-          scene={scene}
+      {!backdropUrl && paint && (
+        <Backdrop
+          paint={paint}
           color={color}
         />
       )}

@@ -49,12 +49,6 @@
 .playerCard > :global(.romd-profile-portrait) {
   flex: 1;
 }
-.wordmark {
-  position: absolute;
-  top: var(--mantine-spacing-lg);
-  left: var(--mantine-spacing-lg);
-  width: 3.625rem;
-}
 .caption {
   display: flex;
   align-items: center;
@@ -314,11 +308,6 @@
   }
   .playerCard > :global(.romd-profile-portrait) {
     flex: 0 0 clamp(5rem, 23dvh, 14rem);
-  }
-  .wordmark {
-    width: 2.625rem;
-    top: 12px;
-    left: 12px;
   }
   .caption {
     padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);

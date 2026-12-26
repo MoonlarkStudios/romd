@@ -8,7 +8,6 @@ import type {
 import { ProfileAvatarArt, ProfilePortrait, profileAccentStyle } from '@romd/consumer-ui';
 import '@romd/consumer-ui/styles.css';
 import { romdColors } from '@romd/foundation';
-import wordmark from '@romd/foundation/brand/romd-wordmark-cream.svg';
 import { IconArrowBackUp, IconArrowsShuffle, IconCheck } from '@tabler/icons-react';
 import { useId, useState } from 'react';
 import { StatusState } from '../status/StatusState';
@@ -334,11 +333,6 @@ function AppearanceEditor({
               avatar={look.avatar}
               backdrop={look.backdrop}
               color={color}
-            />
-            <img
-              className={classes.wordmark}
-              src={wordmark}
-              alt=""
             />
             <figcaption
               className={classes.caption}
