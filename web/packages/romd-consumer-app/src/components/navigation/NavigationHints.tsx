@@ -42,10 +42,10 @@ export function NavigationHints({
             <kbd>Start</kbd> Menu
           </span>
         )}
-        {!hint.overlay && controller && (
+        {controller && (!hint.overlay || hint.appearance) && (
           <span className={classes.shoulders}>
             <ShoulderGlyph side="left" />
-            <ShoulderGlyph side="right" /> Sections
+            <ShoulderGlyph side="right" /> {hint.appearance ? 'Tabs' : 'Sections'}
           </span>
         )}
         {!hint.overlay && !controller && (

@@ -1,6 +1,8 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { useAssetUrl } from '../../assetOrigin';
-import { sprites } from './profileSprites';
+import { type BackdropPainter, backdropPainter } from './profileBackdrops';
+import { sceneHeight, sceneWidth } from './profileLandscape';
+import { spritePalette, spriteSize, sprites } from './profileSprites';
 
 interface ProfileArt {
   builtInKey: string | null;
@@ -35,16 +37,16 @@ function Sprite({ name, color }: { name: string | null; color: string }) {
     const context = canvas.current?.getContext('2d');
     if (!context) return;
 
-    const { pixels, colors } = name && Object.hasOwn(sprites, name) ? sprites[name] : sprites.otter;
-    context.clearRect(0, 0, 16, 16);
+    const pixels = name && Object.hasOwn(sprites, name) ? sprites[name] : sprites.otter;
+    const palette = spritePalette(color);
+    context.clearRect(0, 0, spriteSize, spriteSize);
     pixels.forEach((row, y) => {
-      [
-        ...row,
-      ].forEach((pixel, x) => {
-        if (pixel === '.') return;
-        context.fillStyle = pixel === 'a' ? color : colors[pixel];
+      for (let x = 0; x < row.length; x++) {
+        const pixel = row[x];
+        if (pixel === '.') continue;
+        context.fillStyle = palette[pixel];
         context.fillRect(x, y, 1, 1);
-      });
+      }
     });
   }, [
     name,
@@ -54,8 +56,8 @@ function Sprite({ name, color }: { name: string | null; color: string }) {
   return (
     <canvas
       ref={canvas}
-      width={16}
-      height={16}
+      width={spriteSize}
+      height={spriteSize}
     />
   );
 }
@@ -81,6 +83,25 @@ export function ProfileAvatarArt({ art, color }: { art: ProfileArt; color: strin
   );
 }
 
+function Backdrop({ paint, color }: { paint: BackdropPainter; color: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const ctx = canvas.current?.getContext('2d');
+    if (ctx) paint(ctx, color);
+  }, [
+    paint,
+    color,
+  ]);
+  return (
+    <canvas
+      aria-hidden
+      ref={canvas}
+      width={sceneWidth}
+      height={sceneHeight}
+    />
+  );
+}
+
 export function ProfilePortrait({
   avatar,
   backdrop,
@@ -96,12 +117,18 @@ export function ProfilePortrait({
 }) {
   const backdropUrl =
     backdropPreviewUrl ?? (backdrop?.assetHash ? `/api/assets/${backdrop.assetHash}` : undefined);
+  const paint = backdropPainter(backdrop?.builtInKey);
   return (
     <span
       className="romd-profile-portrait"
-      data-backdrop={backdrop?.builtInKey}
       style={profileAccentStyle(color)}
     >
+      {!backdropUrl && paint && (
+        <Backdrop
+          paint={paint}
+          color={color}
+        />
+      )}
       {backdropUrl && (
         <ProfileArtworkImage
           key={backdropUrl}

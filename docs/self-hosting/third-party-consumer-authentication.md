@@ -18,8 +18,9 @@ You can view and clear synced play history from the ROMD consumer portal.
 
 ROMD shows the app and device names supplied by the client. Use the code to
 confirm the pairing. In the ROMD consumer portal, open the account menu and
-choose **Sign-in sessions** to identify and revoke a device. Revocation ends
-that pairing immediately, including refresh. Other sessions stay signed in.
+choose **Password & sessions**. Under **Sign-in sessions**, identify the device
+and choose **Revoke**. Revocation ends that pairing immediately, including
+refresh. Other sessions stay signed in.
 
 ## Approve a separately hosted web app
 
