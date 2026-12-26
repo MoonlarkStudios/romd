@@ -1,11 +1,12 @@
 import { Button, Group, SimpleGrid, Skeleton, Stack, Text, Title } from '@mantine/core';
 import type { ConsumerPlatformDetail } from '@romd/consumer-api-client';
 import { TextSkeleton } from '@romd/consumer-ui';
-import { IconArrowLeft } from '@tabler/icons-react';
+import { IconArrowDown, IconArrowLeft } from '@tabler/icons-react';
 import { Link, useLocation, useParams } from 'react-router';
 import { PosterCard } from '../components/library/PosterCard';
 import { PosterGridSkeleton } from '../components/library/PosterGridSkeleton';
-import { readConsoleCardReturn } from '../components/navigation/consoleNavigation';
+import { readConsoleCardReturn } from '../components/navigation/directoryNavigation';
+import { focusControl } from '../components/navigation/spatialNavigation';
 import { TitleCardContext } from '../components/navigation/TitleCardContext';
 import { DestinationNavigationName } from '../components/navigation/titleNavigation';
 import { StatusState } from '../components/status/StatusState';
@@ -104,7 +105,9 @@ function ConsoleHeaderSkeleton() {
 export function ConsoleDetail() {
   const { systemKey } = useParams();
   const location = useLocation();
-  const cardReturn = readConsoleCardReturn(location.state?.consoleCardReturn);
+  const cardReturn = readConsoleCardReturn(
+    location.state?.consoleCardReturn ?? location.state?.restoreTitleReturn?.consoleCardReturn,
+  );
   const detail = usePlatformDetail(systemKey);
   const system = detail.data;
   useDocumentTitle(system?.name);
@@ -118,13 +121,19 @@ export function ConsoleDetail() {
   );
   const titles = games.data?.pages.flatMap((page) => page.items) ?? [];
   const eraPeers = system?.eraPeers ?? [];
+  const waitingForGames = detail.isLoading || games.isLoading;
 
   return (
     <Stack gap="var(--romd-page-gap)">
       <Group>
         <Button
           component={Link}
-          to="/systems"
+          data-controller-back
+          data-controller-default={(!waitingForGames && !titles.length) || undefined}
+          to={{
+            pathname: '/systems',
+            search: cardReturn?.search,
+          }}
           state={{
             restoreConsoleList: true,
             restoreConsoleCard: cardReturn,
@@ -135,6 +144,31 @@ export function ConsoleDetail() {
         >
           Consoles
         </Button>
+        {(waitingForGames || titles.length > 0) && (
+          <Button
+            data-controller-default
+            data-controller-jump
+            data-controller-loading={waitingForGames || undefined}
+            aria-controls="console-games"
+            variant="light"
+            radius="xl"
+            rightSection={
+              <IconArrowDown
+                size={16}
+                aria-hidden
+              />
+            }
+            disabled={!titles.length}
+            onClick={() =>
+              focusControl(
+                document.querySelector<HTMLElement>('#console-games [data-title-card-link]') ??
+                  undefined,
+              )
+            }
+          >
+            Browse games
+          </Button>
+        )}
       </Group>
       {detail.isError ? (
         <StatusState
@@ -155,7 +189,8 @@ export function ConsoleDetail() {
           <Stack
             component="section"
             gap="lg"
-            aria-labelledby="console-games"
+            id="console-games"
+            aria-labelledby="console-games-heading"
           >
             <Group
               gap="sm"
@@ -163,7 +198,7 @@ export function ConsoleDetail() {
             >
               <Title
                 order={2}
-                id="console-games"
+                id="console-games-heading"
               >
                 Games
               </Title>

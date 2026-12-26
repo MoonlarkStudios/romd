@@ -3,7 +3,15 @@ import { useLocation, useNavigate } from 'react-router';
 import { type PortalPadInput, usePortalGamepad } from '../player/useMenuGamepad';
 import { type InputMode, NavigationHints } from './NavigationHints';
 import { alternateAction, control, describeFocus, type FocusHint } from './navigationActions';
-import { firstControl, focusControl, isTarget, moveFocus, topLayer } from './spatialNavigation';
+import {
+  firstControl,
+  focusControl,
+  focusFirstShelf,
+  isTarget,
+  moveFocus,
+  tabBackTarget,
+  topLayer,
+} from './spatialNavigation';
 import { usePortalHistory } from './usePortalHistory';
 
 interface PortalNavigationProps {
@@ -89,8 +97,14 @@ export function PortalNavigation({
     if (!mode) return;
     document.documentElement.dataset.navigationInput = mode;
     // The first directional input can land before the hint bar reserves its space.
+    // Home already reserves it, and an instant scroll would cancel the transition.
     const focused = document.activeElement;
-    if (focused instanceof HTMLElement && focused.closest('main') && isTarget(focused))
+    if (
+      focused instanceof HTMLElement &&
+      focused.closest('main') &&
+      isTarget(focused) &&
+      !focused.closest('[data-controller-spotlight], [data-home-shelves] [data-controller-shelf]')
+    )
       focused.scrollIntoView({
         block: 'nearest',
         inline: 'nearest',
@@ -152,7 +166,9 @@ export function PortalNavigation({
     // must still choose its own landing control or restore its saved card.
     const changedPage = previousFocus.current && previousFocus.current.path !== location.pathname;
     if (
-      (!changedPage || layer || current?.matches('[data-title-card-link], [data-console-card]')) &&
+      (!changedPage ||
+        layer ||
+        current?.matches('[data-title-card-link], [data-console-card], [data-collection-card]')) &&
       current instanceof HTMLElement &&
       isTarget(current) &&
       (layer ? layer.contains(current) : !!current.closest('main, [data-controller-header]'))
@@ -217,23 +233,15 @@ export function PortalNavigation({
   }, []);
 
   function search(controller: boolean) {
-    const field =
-      location.pathname === '/library'
-        ? document.querySelector<HTMLInputElement>('main input[type="search"]')
-        : null;
-    if (field) {
-      focusControl(field);
-      if (controller) openKeyboard(field);
-    } else {
-      pendingSearch.current = controller;
-      control('search')?.click();
-    }
+    pendingSearch.current = controller;
+    control('search')?.click();
   }
 
   function perform(input: PortalPadInput, source: InputMode) {
     const pad = source === 'controller';
     const layer = topLayer();
     if (editor && !layer) return;
+    if (input === 'filters' && (layer || !control('filters'))) return;
     if (pad) window.dispatchEvent(new Event('romd-controller-input'));
     setMode(source);
     const focused = document.activeElement;
@@ -259,11 +267,13 @@ export function PortalNavigation({
         return focusControl(control('drawer') ?? undefined);
       }
       if (layer) return sendKey(item ?? layer, 'Escape');
+      const parent = item && tabBackTarget(item);
+      if (parent) return focusControl(parent);
       if (!home) return history.back();
       const first = document.querySelector<HTMLElement>('main');
       const start = first && firstControl(first);
       if (start && start !== item) {
-        window.scrollTo(0, 0);
+        if (!start.closest('[data-controller-spotlight]')) window.scrollTo(0, 0);
         focusControl(start);
       } else release();
       return;
@@ -289,16 +299,32 @@ export function PortalNavigation({
         return;
       }
       if (input === 'search') return search(pad);
+      if (input === 'filters') return control('filters')?.click();
       if (input === 'start') {
         control('guide')?.click();
         return;
       }
     }
     if (keys && input === 'start') return control('done', keys)?.click();
+    if (layer && input === 'start' && control('apply-filters', layer))
+      return control('apply-filters', layer)?.click();
     if (input === 'start' && layer?.querySelector('[data-controller-guide]'))
       return sendKey(item ?? layer, 'Escape');
     if (!item) {
-      focusControl(landing(layer));
+      const target = landing(layer);
+      if (
+        !layer &&
+        input === 'left' &&
+        target?.closest('.romd-browse-results, [data-directory-results]')
+      )
+        return moveFocus(target, 'left');
+      if (
+        input === 'down' &&
+        target?.closest('[data-controller-spotlight]') &&
+        focusFirstShelf(target)
+      )
+        return;
+      focusControl(target);
       return;
     }
     if (input === 'alternate') {
@@ -311,6 +337,8 @@ export function PortalNavigation({
     )
       return moveFocus(item, 'down', layer);
     if (input === 'select') {
+      if (item.matches('[data-controller-tabs] [role="tab"][aria-selected="true"]'))
+        return moveFocus(item, 'down');
       if (item instanceof HTMLSelectElement) return cycleOption(item);
       if (
         item instanceof HTMLInputElement &&
@@ -346,6 +374,20 @@ export function PortalNavigation({
   const keydown = useEffectEvent((event: KeyboardEvent) => {
     if (forwarded.has(event) || event.defaultPrevented || event.isComposing || !active) return;
     if (event.key === 'Tab') return release();
+    if (
+      event.key === 'Enter' &&
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
+      const layer = topLayer();
+      const apply = layer && control('apply-filters', layer);
+      if (apply && !event.repeat) {
+        event.preventDefault();
+        apply.click();
+      }
+      return;
+    }
     if (event.metaKey || event.altKey || event.ctrlKey || (event.shiftKey && event.key !== '?'))
       return;
     const target = event.target;
@@ -355,7 +397,9 @@ export function PortalNavigation({
       target.closest('input, textarea, select, [contenteditable="true"], [role="menu"]')
     ) {
       const verticalSearch =
-        target.matches('main input[type="search"], [data-controller-search] input') &&
+        target.matches(
+          'main input[type="search"], [data-controller-search] input, [data-controller-facet]',
+        ) &&
         (event.key === 'ArrowDown' || event.key === 'ArrowUp');
       if (!verticalSearch) return release();
     }
@@ -367,10 +411,15 @@ export function PortalNavigation({
       return;
     const direction = directions[event.key];
     let input = direction ?? shortcuts[event.key];
+    if (event.key.toLowerCase() === 'f' && !topLayer() && control('filters')) input = 'filters';
     if (mode && event.key.toLowerCase() === 'x') input = 'alternate';
     if (event.key === 'Escape') {
       const drawer = target instanceof HTMLElement && target.closest('[data-controller-drawer]');
-      if (drawer || (mode && !topLayer())) input = 'back';
+      // Typing in global search releases directional mode. Its results still
+      // support Back immediately, before the user has pressed another arrow.
+      // Empty and failed searches land on Filters, outside the results grid.
+      const searchResults = location.pathname === '/library' && location.state?.catalogSearch;
+      if (drawer || ((mode || searchResults) && !topLayer())) input = 'back';
     }
     if (!input || (event.repeat && !direction)) return;
     event.preventDefault();

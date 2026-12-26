@@ -328,7 +328,7 @@ describe('Play Later', () => {
       ]);
     }
 
-    title.focus();
+    act(() => title.focus());
     await user.tab();
     expect(save).toHaveFocus();
     await user.keyboard('{Enter}');
@@ -340,7 +340,7 @@ describe('Play Later', () => {
     expect(remove).toHaveFocus();
     expect(
       screen.getByRole('heading', {
-        name: 'Browse games',
+        name: 'All games',
       }),
     ).toBeInTheDocument();
     expect(server.requests.filter(({ method }) => method === 'PUT')).toHaveLength(1);
@@ -430,7 +430,7 @@ describe('Play Later', () => {
       card: PosterCard,
       membership: 'failed',
     },
-  ])('does not render Browse games again while typing ($layout, membership $membership)', async ({
+  ])('does not render Browse games again while editing filter choices ($layout, membership $membership)', async ({
     layout,
     card,
     membership,
@@ -475,12 +475,21 @@ describe('Play Later', () => {
     });
     vi.mocked(card).mockClear();
 
-    const search = screen.getByRole('searchbox', {
-      name: 'Search',
-    });
-    await user.type(search, 'mar');
-
-    expect(search).toHaveValue('mar');
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Filters',
+      }),
+    );
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Rating',
+      }),
+    );
+    expect(
+      screen.getByRole('button', {
+        name: 'Rating',
+      }),
+    ).toHaveAttribute('aria-pressed', 'true');
     expect(card).not.toHaveBeenCalled();
   });
 

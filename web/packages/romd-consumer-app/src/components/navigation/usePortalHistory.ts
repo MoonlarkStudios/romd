@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { type Location, useLocation, useNavigate, useNavigationType } from 'react-router';
-import { readConsoleCardReturn } from './consoleNavigation';
+import { readCollectionCardReturn, readConsoleCardReturn } from './directoryNavigation';
 import { collectionsSearch, readReturnContext, titleRailKey } from './titleNavigation';
 
 interface Entry {
@@ -30,12 +30,14 @@ function nextEntry(entries: Entry[], location: Location, replace: boolean): Entr
   const { key, pathname: path, search, hash, state } = location;
   const href = path + search + hash;
   const previous = replace ? entries.pop() : entries.at(-1);
-  if (state?.restoreTitleReturn || state?.restoreConsoleList) {
+  if (state?.restoreTitleReturn || state?.restoreConsoleList || state?.restoreCollectionList) {
     const originKey = state.restoreConsoleList
       ? readConsoleCardReturn(state.restoreConsoleCard)?.entryKey
-      : readReturnContext({
-          titleReturn: state.restoreTitleReturn,
-        }).titleCard?.entryKey;
+      : state.restoreCollectionList
+        ? readCollectionCardReturn(state.restoreCollectionCard)?.entryKey
+        : readReturnContext({
+            titleReturn: state.restoreTitleReturn,
+          }).titleCard?.entryKey;
     const origin = entries.find((entry) => entry.key === originKey && entry.href === href);
     return {
       key,
@@ -50,7 +52,8 @@ function nextEntry(entries: Entry[], location: Location, replace: boolean): Entr
     key,
     path,
     href,
-    backKey: parentEntry?.path === path ? parentEntry.backKey : parentEntry?.key,
+    backKey:
+      parentEntry?.path === path && !state?.catalogSearch ? parentEntry.backKey : parentEntry?.key,
   };
 }
 

@@ -7,12 +7,16 @@ one, ask them to check the [first-library setup](first-library.md#if-the-library
 
 ## Find a game
 
-**Home** shows discovery shelves, including featured collections when the
-administrator has attached them. **Browse** opens the searchable library.
-Search by a game's name or alternate release name. **Best match** puts exact
-names first. You can also sort by title or rating. Use **Filters & view** to
-narrow the results by system, genre or release availability, or to switch
-between the grid and list. If no games match, an action such as **Search all
+**Home** opens on a full-screen featured game when one is available.
+Choose **View game** to open it. Press Down, scroll, or choose **Browse
+shelves** to reach the games below. Move across a shelf to preview a game.
+Press Up from the first shelf to return to the featured game.
+
+**Browse** opens the searchable library. Search by a game's name or alternate
+release name. **Best match** puts exact names first. You can also sort by
+title or rating, filter by system or genre, and switch between the grid and
+list. On a phone, open **Filters** to see the system and genre options.
+If no games match, an action such as **Search all
 systems** removes one filter and keeps your search. Open a title to see its
 description, artwork and releases. Open a screenshot to fill the window and
 step through images with Left and Right on the keyboard or controller. The
@@ -25,6 +29,11 @@ A **title** is the game; a **release** is a particular version, such as a region
 or revision. Use the **Releases** tab when you want a specific version. A
 catalog entry can exist without the files needed to play it, and availability
 can differ between releases of the same title.
+
+On a controller, move left or right across the game information tabs. Press
+Down or the bottom face button to enter the selected tab. From a release
+or a file, press the right face button to return to the tab. Press it again
+to return to the main game action, then once more to leave the game page.
 
 ## Save games for later
 
@@ -112,14 +121,28 @@ ROMD checks and prepares the game before showing **Start game**. Starting the
 game loads its emulator; supported systems, required firmware, browser
 capabilities and available files determine whether playback is offered.
 
-While a game runs, press Esc to pause it and open the ROMD menu. On a
-controller, press Select and the top face button together, or press the Home
-button. The game
+When the player is ready, **Start game** or **Resume game** gets focus.
+Press Enter or Space, click the button, or press the bottom face button
+or Start on a standard controller. Release the button used to open the
+player before pressing it again.
+
+Move Up to **Game details** or Down to **Change BIOS** when available.
+Use the arrow keys, D-pad or left stick. Press Esc or the right face
+button to return to the game page before play starts.
+
+The first time you play on this browser, a brief hint shows how to open
+the ROMD menu. Press Esc to pause and open it. On a controller, press
+Select and the top face button together or press the Home button.
+On a touchscreen, tap the game to reveal **Menu**. The game
 blurs behind the menu, which has **Resume**, **Controls**, **Audio**,
 **Saves**, **Full screen** and **Quit game**; move through it with the arrow keys and
 Enter, and press Esc to resume. **Controls** opens the key and controller
-mappings. **Quit game** asks before it closes the session. If **Save & quit**
-is unavailable, save in the game first.
+mappings.
+
+**Quit game** opens a confirmation with **Keep playing** selected. Move between
+options with the arrow keys, D-pad or left stick. Press Enter or the bottom
+face button to confirm, or Esc or the right face button to cancel. If
+**Save & quit** is unavailable, save in the game first.
 
 **Audio** shows the current volume and opens a pane beside the menu with
 **Volume** and **Mute**. Press Enter or the right arrow to go in, the left and
@@ -167,12 +190,11 @@ controller your browser recognizes with the standard button layout. If yours
 isn't recognized, it still plays the game; use Esc and the keyboard for the
 menu.
 
-Moving the pointer over the game shows a bar with the game's name, a **Menu**
-button and a full-screen button. The bar and the pointer hide again after a
-couple of seconds. In full screen, Esc opens the menu in Chrome and Edge; hold
-Esc to leave full screen. In Firefox and Safari, Esc leaves full screen and the
-menu opens. iPhone has no full-screen option. **Expand player** above the game
-fills the browser window instead.
+The player fills the browser window. Move the pointer over the game to see
+its name, **Menu** and, where supported, **Full screen**. The bar and pointer
+hide again after a couple of seconds. In full screen, Esc opens the menu in
+Chrome and Edge. Hold Esc to leave full screen. In Firefox and Safari, Esc
+leaves full screen and opens the menu.
 
 Ship of Harkinian, and any player that predates this menu, keeps the earlier
 controls: **Pause**, **Controls** and **Quit** above the game, and the
@@ -183,19 +205,6 @@ and game-file identity. They live in the browser's storage for the player
 origin. Another browser, device or player hostname has separate storage.
 Download the saves you want to keep from **Saves** before clearing site data or
 moving to another browser. Server backups do not capture a household browser's local storage.
-
-If this browser has saves from before account isolation, ROMD offers **Older
-shared saves found** before starting the emulator. Those older saves have no
-recorded owner. Download a backup, then choose **Copy older saves into my
-account** only if they are yours, or **Start with separate saves**. Copying keeps
-the originals. It does not replace progress already saved for your account.
-
-To revisit recovery, choose **Recover older saves** on the player's pre-game
-screen, before **Start game**. If your account already has progress, the older
-files remain downloadable for manual import through the emulator's save tools.
-If copying fails, keep the originals and use those downloads; do not clear site
-data to retry. Each browser account can deliberately recover its own copy of
-the former shared data.
 
 If playback is unavailable, read the reason on the game page. A downloadable
 game is not necessarily compatible with the browser player. Native emulator

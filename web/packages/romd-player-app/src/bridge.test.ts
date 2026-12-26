@@ -1,8 +1,9 @@
 import * as protocol from '@romd/player-protocol';
-import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { IDBFactory, IDBObjectStore, IDBOpenDBRequest } from 'fake-indexeddb';
 import { PlayerBridge } from './bridge';
 import type { PlayerRuntimeConfig } from './config';
 import * as dolphin from './dolphin';
+import { browserSaveDatabase, scopeBrowserSaveDatabase } from './saveStorage';
 import { FRAME_CAPTURE_TIMEOUT_MS } from './saves';
 import { SAVE_FLUSH_GRACE_MS } from './shutdown';
 import * as stateStorage from './stateStorage';
@@ -119,6 +120,7 @@ vi.mock('./timelinePreview', async (original) => ({
 describe('PlayerBridge', () => {
   const createObjectURL = vi.fn(() => 'blob:https://play.romd.example/player-rom');
   const revokeObjectURL = vi.fn();
+  const scopeSaveDatabase = vi.fn();
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -126,6 +128,7 @@ describe('PlayerBridge', () => {
     document.body.innerHTML = '<div id="game"></div><div id="status"></div>';
     createObjectURL.mockClear();
     revokeObjectURL.mockClear();
+    scopeSaveDatabase.mockReset();
     window.EJS_emulator = undefined;
     window.EJS_ready = undefined;
     window.EJS_onGameStart = undefined;
@@ -151,6 +154,7 @@ describe('PlayerBridge', () => {
       {
         type: 'hello',
         features: [
+          'launch-navigation',
           'session-controls',
           'coleco-bios',
           'disc-media',
@@ -740,6 +744,7 @@ describe('PlayerBridge', () => {
   it('uses account-scoped storage identity and creates the ROM URL on the player origin', async () => {
     const { bridge, port } = initializedBridge();
     port.receive(validLoad());
+    await Promise.resolve();
 
     expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
     expect(window.EJS_gameName).toBe(saveName);
@@ -750,12 +755,54 @@ describe('PlayerBridge', () => {
     expect(window.EJS_alignStartButton).toBe('center');
     expect(window.EJS_pathtodata).toBe('https://cdn.emulatorjs.org/4.2.3/data/');
     expect(document.title).toBe('Example Game — ROMD Player');
-    await Promise.resolve();
+    expect(scopeSaveDatabase).toHaveBeenCalledExactlyOnceWith(window.indexedDB, saveId);
     expect(document.head.querySelector<HTMLScriptElement>('script')?.src).toBe(
       'https://cdn.emulatorjs.org/4.2.3/data/loader.js',
     );
     expect(window).not.toHaveProperty('EJS_onSaveState');
     expect(window).not.toHaveProperty('EJS_onLoadState');
+    bridge.dispose();
+  });
+
+  it.each([
+    'throw',
+    'error',
+  ])('stops before loading emulator assets when IndexedDB denies open (%s)', async (failure) => {
+    const { bridge, port } = initializedBridge();
+    const factory = new IDBFactory();
+    const denied = new DOMException('Storage unavailable', 'SecurityError');
+    const open = vi.spyOn(factory, 'open').mockImplementation(() => {
+      if (failure === 'throw') throw denied;
+      const request = new IDBOpenDBRequest();
+      Object.defineProperty(request, 'error', {
+        value: denied,
+      });
+      queueMicrotask(() => request.onerror?.(new Event('error')));
+      return request;
+    });
+    scopeSaveDatabase.mockImplementationOnce(() => scopeBrowserSaveDatabase(factory, saveId));
+    port.receive(validLoad());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open).toHaveBeenCalledExactlyOnceWith(browserSaveDatabase(saveId));
+    expect(lastMessage(port)).toMatchObject({
+      type: 'event',
+      event: 'error',
+      code: 'save-storage-failed',
+      message: expect.stringContaining('Allow site storage'),
+    });
+    expect(document.head.querySelector('script')).toBeNull();
+    bridge.dispose();
+  });
+
+  it('does not append a late loader after shutdown during the save check', async () => {
+    const { bridge, port } = initializedBridge();
+    scopeSaveDatabase.mockResolvedValueOnce(undefined);
+    port.receive(validLoad());
+    port.receive({
+      type: 'shutdown',
+    });
+    await Promise.resolve();
+    expect(document.head.querySelector('script')).toBeNull();
     bridge.dispose();
   });
 
@@ -805,12 +852,17 @@ describe('PlayerBridge', () => {
       'gg',
       'segaGG',
     ],
-    [
-      'genesis_plus_gx',
-      'Game.MD',
+    ...[
       'md',
+      'gen',
+      'bin',
+      'smd',
+    ].map((extension) => [
+      'genesis_plus_gx',
+      `Game.${extension.toUpperCase()}`,
+      extension,
       'segaMD',
-    ],
+    ]),
     [
       'smsplus',
       'Game.SMS',
@@ -823,7 +875,7 @@ describe('PlayerBridge', () => {
       '32x',
       'sega32x',
     ],
-  ])('preserves the ROM extension for %s %s without using the title as save identity', (core, path, extension, controlScheme) => {
+  ])('launches %s %s directly without a generated CUE or title-based save name', (core, path, extension, controlScheme) => {
     const { bridge, port } = initializedBridge();
     port.receive(
       validLoad({
@@ -839,6 +891,7 @@ describe('PlayerBridge', () => {
     expect(rom.size).toBe(3);
     expect(window.EJS_core).toBe(core);
     expect(window.EJS_controlScheme).toBe(controlScheme);
+    expect(window.EJS_disableCue).toBe(true);
     bridge.dispose();
   });
 
@@ -1227,6 +1280,57 @@ describe('PlayerBridge', () => {
     bridge.dispose();
   });
 
+  it('focuses Start without a gamepad and forwards navigation only before launch', () => {
+    const { bridge, port } = initializedBridge();
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    try {
+      port.receive(
+        validLoad({
+          launchNavigation: true,
+        }),
+      );
+      const button = document.createElement('div');
+      button.className = 'ejs_start_button';
+      document.querySelector('#game')?.appendChild(button);
+      const emulator = new StubEmulator();
+      window.EJS_emulator = emulator;
+      window.EJS_ready?.();
+      expect(document.activeElement).not.toBe(button);
+      focused.mockReturnValue(true);
+      window.dispatchEvent(new Event('focus'));
+      expect(document.activeElement).toBe(button);
+      function press(key: string, options?: KeyboardEventInit) {
+        return button.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key,
+            ...options,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      }
+      expect(
+        press('ArrowLeft', {
+          altKey: true,
+        }),
+      ).toBe(true);
+      expect(press('Tab')).toBe(true);
+      expect(lastEvent(port)).toBe('ready');
+      expect(press('ArrowUp')).toBe(false);
+      expect(lastEvent(port)).toBe('launch-previous');
+      expect(press('ArrowDown')).toBe(false);
+      expect(lastEvent(port)).toBe('launch-next');
+      expect(press('Escape')).toBe(false);
+      expect(lastEvent(port)).toBe('launch-back');
+      emulator.emit('start-clicked');
+      expect(press('ArrowUp')).toBe(true);
+      expect(lastEvent(port)).toBe('launch-back');
+    } finally {
+      focused.mockRestore();
+      bridge.dispose();
+    }
+  });
+
   it.each([
     0,
     9,
@@ -1263,6 +1367,7 @@ describe('PlayerBridge', () => {
     try {
       window.EJS_ready?.();
       vi.advanceTimersByTime(32);
+      expect(document.activeElement).toBe(button);
       expect(clicked).not.toHaveBeenCalled();
       pressed = false;
       vi.advanceTimersByTime(32);
@@ -2758,8 +2863,7 @@ describe('PlayerBridge', () => {
       revokeObjectURL,
       setTimeout: window.setTimeout.bind(window),
       clearTimeout: window.clearTimeout.bind(window),
-      prepareSaves: vi.fn().mockResolvedValue(undefined),
-      scopeSaveDatabase: vi.fn(),
+      scopeSaveDatabase,
     });
     bridge.start();
     return bridge;
@@ -2802,7 +2906,6 @@ function validLoad(overrides: Record<string, unknown> = {}): Record<string, unkn
     displayName: 'Example Game',
     contentSha256,
     saveId,
-    recoverOlderSaves: false,
     relativePath: 'example.nes',
     rom: new Blob([
       new Uint8Array([

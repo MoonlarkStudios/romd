@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { consumerServerOrigin } from '../../api/server';
 import { artworkDeliveryUrl } from '../../utils/artwork';
+import directoryClasses from '../discovery/Directory.module.css';
 import { ArtworkFallback } from './ArtworkFallback';
 import classes from './CollectionCards.module.css';
 
@@ -37,38 +38,45 @@ function CollectionCover({ collection }: { collection: ConsumerCollection }) {
 export function CollectionCards({ collections }: { collections: ConsumerCollection[] }) {
   const location = useLocation();
   return (
-    <ul className={`romd-plain-list ${classes.grid}`}>
+    <ul className={`romd-plain-list ${directoryClasses.grid}`}>
       {collections.map((collection) => (
         <li key={collection.id}>
           <Link
             className={classes.card}
+            data-collection-card={collection.id}
             data-controller-default
             data-controller-label={collection.name}
             data-controller-select="Open collection"
             to={`/collections/${collection.id}`}
             state={{
               collectionsSearch: location.search,
+              collectionCardReturn: {
+                collectionId: collection.id,
+                entryKey: location.key,
+              },
             }}
           >
-            <div
-              className={classes.art}
-              aria-hidden
-            >
+            <div className={classes.art}>
               <CollectionCover collection={collection} />
-            </div>
-            <div className={classes.label}>
-              <div className={classes.count}>
+              <span className={`romd-metadata ${classes.count}`}>
                 <IconStack2
                   size={16}
                   aria-hidden
                 />
-                <span className="romd-metadata">{gameCount(collection.itemCount ?? 0)}</span>
-              </div>
-              <span className="romd-card-title">{collection.name}</span>
-              {collection.description && (
-                <span className={`romd-body ${classes.description}`}>{collection.description}</span>
-              )}
+                {gameCount(collection.itemCount ?? 0)}
+              </span>
             </div>
+            <h2 className={`romd-card-title ${classes.name}`}>{collection.name}</h2>
+            {(collection.system || collection.description) && (
+              <span className={`romd-metadata ${classes.description}`}>
+                {[
+                  collection.system?.compactLabel,
+                  collection.description,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            )}
           </Link>
         </li>
       ))}

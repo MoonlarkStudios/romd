@@ -31,7 +31,7 @@ export function requestLocalFirmware(
   files: Record<string, Blob>,
   signal: AbortSignal,
   onReady: () => void,
-): void {
+): HTMLInputElement | undefined {
   if (signal.aborted) return;
   const document = start.ownerDocument;
 
@@ -68,4 +68,5 @@ export function requestLocalFirmware(
     onReady();
     start.focus();
   });
+  return input;
 }

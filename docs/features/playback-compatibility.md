@@ -156,8 +156,7 @@ Choose **Change BIOS** before **Start game** to switch. If no BIOS matches,
 PlayStation and Saturn can use their built-in emulation, which can have
 compatibility limits. Other systems that require firmware open the local
 file picker. **Use a local file** keeps the file on your device for this
-session. After **Recover older saves**, select a local file again when the
-player reopens.
+session.
 
 ### Browser requirements
 
@@ -168,7 +167,7 @@ to those assets. Operators can configure a compatible mirror; a packaged
 bundled-runtime mode is not available yet.
 
 Browser saves are scoped to the account, installation and game within the
-browser/player origin. Older shared saves have an explicit recovery path.
+browser/player origin.
 Export important saves before clearing site data or changing devices. See
 [browsing and playing](browsing-and-playing.md).
 

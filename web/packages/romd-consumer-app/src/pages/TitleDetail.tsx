@@ -284,6 +284,7 @@ export function TitleDetail() {
         }
       />
       <Tabs
+        data-controller-tabs
         value={tab}
         onChange={(value) => {
           setDownloadRelease(null);
@@ -492,6 +493,7 @@ function TitleOverview({
   return (
     <FeaturedGameTransition
       enabled={transitionEnabled}
+      titleId={title?.id}
       part="hero"
     >
       {/* Give the snapshot one host element, including the presentation provider's styles. */}
@@ -538,6 +540,7 @@ function TitleOverview({
               ? (logo) => (
                   <FeaturedGameTransition
                     enabled={transitionEnabled}
+                    titleId={title?.id}
                     part="logo"
                   >
                     {logo}

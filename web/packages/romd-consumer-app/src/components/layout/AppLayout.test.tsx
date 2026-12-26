@@ -250,7 +250,7 @@ describe('AppLayout search', () => {
     await waitFor(() => expect(main).toHaveFocus());
   });
 
-  it('opens search, submits an encoded query, and leaves browsing with one search entry point', async () => {
+  it('opens search and keeps it available after submitting an encoded query', async () => {
     render(
       <>
         <AppLayout />
@@ -285,9 +285,35 @@ describe('AppLayout search', () => {
       expect(screen.getByTestId('location')).toHaveTextContent('/library?q=Mario%20%26%20Luigi'),
     );
     expect(
-      screen.queryByRole('button', {
+      await screen.findByRole('button', {
         name: 'Search games',
       }),
-    ).not.toBeInTheDocument();
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Search games',
+      }),
+    );
+    const again = await screen.findByRole('searchbox', {
+      name: 'Search',
+    });
+    expect(again).toHaveValue('Mario & Luigi');
+    expect(again).toHaveAttribute('enterkeyhint', 'search');
+    expect(again.closest('search')).not.toBeNull();
+    fireEvent.change(again, {
+      target: {
+        value: 'another',
+      },
+    });
+    fireEvent.keyDown(again, {
+      key: 'Escape',
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Search games',
+      }),
+    );
+    expect(await screen.findByRole('searchbox')).toHaveValue('Mario & Luigi');
   });
 });

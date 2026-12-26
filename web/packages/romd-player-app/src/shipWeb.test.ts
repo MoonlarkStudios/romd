@@ -9,7 +9,6 @@ const load: PlayerLoadMessage = {
   displayName: 'Game',
   contentSha256: 'a'.repeat(64),
   saveId: 'b'.repeat(64),
-  recoverOlderSaves: false,
   relativePath: 'game.z64',
   rom: new Blob(),
 };
@@ -137,6 +136,7 @@ describe('ShipWeb', () => {
     });
     try {
       frame?.(0);
+      expect(document.activeElement).toBe(document.querySelector('.shipweb-start'));
       expect(request).not.toHaveBeenCalled();
       pressed = false;
       frame?.(0);

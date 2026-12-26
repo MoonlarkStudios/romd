@@ -80,7 +80,6 @@ export interface PlayerBridgeLoad {
   verifiedBios?: Blob;
   disc?: PlayerDisc;
   saveId: string;
-  recoverOlderSaves?: boolean;
   resume?: ResumePoint;
   controls?: InitialLayout;
 }
@@ -472,13 +471,15 @@ export function createPlayerBridge(
             }
           : {}),
         saveId: load.saveId,
+        ...(message.features?.includes('launch-navigation') && {
+          launchNavigation: true,
+        }),
         ...(resumeEnabled && {
           resumeEnabled: true,
         }),
         ...(load.resume && {
           resume: load.resume,
         }),
-        recoverOlderSaves: load.recoverOlderSaves === true,
         relativePath,
         rom: blob,
         ...(bios
@@ -539,20 +540,6 @@ export function createPlayerBridge(
       return;
     }
 
-    if (message.event === 'save-recovery-required') clearTimer(emulatorTimer);
-    if (message.event === 'save-recovery-complete') {
-      clearTimer(emulatorTimer);
-      emulatorTimer = setTimeout(
-        () =>
-          settleFailure(
-            new PlayerBridgeError(
-              'The emulator assets did not finish loading.',
-              'asset-load-timeout',
-            ),
-          ),
-        emulatorLoadTimeoutMs,
-      );
-    }
     if (message.event === 'controls-ready') controlsReady = controlsNegotiated;
     if (message.event === 'controls-unavailable' || message.event === 'exit') controlsReady = false;
     if (message.event === 'shell-ready') shellReady = shellNegotiated;
@@ -569,9 +556,19 @@ export function createPlayerBridge(
     }
 
     if (message.event === 'error') {
-      const messageText = isAssetLoadCode(message.code)
-        ? 'The emulator assets could not be loaded from the configured CDN or asset mirror.'
-        : message.message;
+      let messageText = message.message;
+      if (isAssetLoadCode(message.code))
+        messageText =
+          'The emulator assets could not be loaded from the configured CDN or asset mirror.';
+      // Earlier v2 frames reject the account-only load request during a rolling upgrade.
+      if (
+        !readySettled &&
+        message.code === 'invalid-message' &&
+        hello &&
+        !hello.features?.includes('launch-navigation')
+      )
+        messageText =
+          'The game page and browser player may be different versions. Refresh the page and try again after the player updates.';
       const error = new PlayerBridgeError(messageText, message.code);
       shutdownReject?.(error);
       settleFailure(error);

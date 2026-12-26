@@ -53,6 +53,11 @@ export function NavigationHints({
             <kbd>?</kbd> Menu
           </span>
         )}
+        {!hint.overlay && hint.filters && (
+          <span className={classes.filters}>
+            <kbd>{controller ? 'LT' : 'F'}</kbd> Filters
+          </span>
+        )}
         {!hint.overlay && (
           <span className={classes.search}>
             {controller ? <FaceButtonGlyph lit="top" /> : <kbd>/</kbd>} Search

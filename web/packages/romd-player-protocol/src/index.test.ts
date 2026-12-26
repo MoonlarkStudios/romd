@@ -19,7 +19,6 @@ function validLoadMessage() {
     displayName: 'Super Metroid',
     contentSha256: validSha256,
     saveId: 'b'.repeat(64),
-    recoverOlderSaves: false,
     relativePath: 'Super Metroid.sfc',
     rom: new Blob([
       'rom',
@@ -109,19 +108,22 @@ describe('parseParentToPlayerMessage', () => {
     ).toBeNull();
   });
 
-  it.each([
-    undefined,
-    null,
-    'true',
-    1,
-  ])('rejects malformed recovery consent: %j', (recoverOlderSaves) => {
+  it('requires an explicit opt-in to launch navigation events', () => {
+    const load = validLoadMessage();
+    expect(parseParentToPlayerMessage(load)).not.toHaveProperty('launchNavigation');
+    const enabled = {
+      ...load,
+      launchNavigation: true,
+    };
+    expect(parseParentToPlayerMessage(enabled)).toEqual(enabled);
     expect(
       parseParentToPlayerMessage({
-        ...validLoadMessage(),
-        recoverOlderSaves,
+        ...load,
+        launchNavigation: 'true',
       }),
     ).toBeNull();
   });
+
   it('accepts only a single 8 KiB BIOS blob for Gearcoleco', () => {
     const bios = new Blob([
       new Uint8Array(8192),
@@ -1412,12 +1414,6 @@ describe('resume protocol', () => {
       parseParentToPlayerMessage({
         ...launch,
         resumeEnabled: undefined,
-      }),
-    ).toBeNull();
-    expect(
-      parseParentToPlayerMessage({
-        ...launch,
-        recoverOlderSaves: true,
       }),
     ).toBeNull();
     expect(

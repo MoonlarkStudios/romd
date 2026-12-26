@@ -2,6 +2,7 @@ import { Stack, Title, VisuallyHidden } from '@mantine/core';
 import type { ConsumerCollection, ConsumerTitleCard } from '@romd/consumer-api-client';
 import { IconArrowRight } from '@tabler/icons-react';
 import { Link } from 'react-router';
+import { HomeBackdrops } from '../components/library/GameBackdrop';
 import {
   SpotlightCarousel,
   SpotlightCarouselSkeleton,
@@ -204,10 +205,7 @@ export function Shelves() {
   }
 
   return (
-    <Stack
-      gap="var(--romd-page-gap)"
-      className="romd-home"
-    >
+    <HomeBackdrops>
       <VisuallyHidden>
         <Title order={1}>Your games</Title>
       </VisuallyHidden>
@@ -224,100 +222,106 @@ export function Shelves() {
         )
       )}
 
-      {firstRow ? (
-        <Shelf
-          shelf={firstRow}
-          collectionCount={collections.length}
-        />
-      ) : (
-        available &&
-        !emptyLibrary &&
-        collections.length > 0 && <CollectionsLink count={collections.length} />
-      )}
-      {collectionsQuery.isError && (
-        <StatusState
-          kind="error"
-          message="Your collections could not be loaded."
-          onRetry={() => void collectionsQuery.refetch()}
-        />
-      )}
-
-      {available && !playLaterQuery.isError && playLaterTitles.length > 0 && (
-        <TitleRail
-          title="Play Later"
-          seeAllTo="/play-later"
-          seeAllLabel="See all"
-          titles={playLaterTitles}
-        />
-      )}
-
-      {available && (recentlyPlayedQuery.data?.length ?? 0) > 0 && (
-        <TitleRail
-          title="Recently Played"
-          seeAllTo="/activity"
-          titles={recentlyPlayedQuery.data ?? []}
-        />
-      )}
-
-      {recentlyPlayedQuery.isError && (
-        <StatusState
-          kind="error"
-          message="Your recently played games could not be loaded."
-          onRetry={() => void recentlyPlayedQuery.refetch()}
-        />
-      )}
-      {remainingRows.map((shelf) => (
-        <Shelf
-          key={shelf.collection.id}
-          shelf={shelf}
-        />
-      ))}
-
-      {readyToPlayQuery.isError && (
-        <StatusState
-          kind="error"
-          message="Your games could not be loaded."
-          onRetry={() => void readyToPlayQuery.refetch()}
-        />
-      )}
-      {emptyLibrary && (
-        <StatusState
-          kind="empty"
-          title="No games in your library yet"
-          message="Games will appear after they are published to your library."
-        />
-      )}
-      {loadingExplore ? (
-        <TitleRailSkeleton />
-      ) : (
-        exploreTitles.length > 0 && (
-          <TitleRail
-            title="Explore your games"
-            seeAllTo="/library"
-            titles={exploreTitles}
+      <Stack
+        gap="var(--romd-page-gap)"
+        className="romd-home-shelves"
+        data-home-shelves
+      >
+        {firstRow ? (
+          <Shelf
+            shelf={firstRow}
+            collectionCount={collections.length}
           />
-        )
-      )}
-
-      {topRatedQuery.isError && (
-        <StatusState
-          kind="error"
-          message="Top rated games could not be loaded."
-          onRetry={() => void topRatedQuery.refetch()}
-        />
-      )}
-
-      {loadingSpotlight || loadingExplore ? (
-        <TitleRailSkeleton />
-      ) : (
-        distinctTopRated.length > 0 && (
-          <TitleRail
-            title="Top Rated"
-            seeAllTo="/library?sortBy=rating"
-            titles={distinctTopRated}
+        ) : (
+          available &&
+          !emptyLibrary &&
+          collections.length > 0 && <CollectionsLink count={collections.length} />
+        )}
+        {collectionsQuery.isError && (
+          <StatusState
+            kind="error"
+            message="Your collections could not be loaded."
+            onRetry={() => void collectionsQuery.refetch()}
           />
-        )
-      )}
-    </Stack>
+        )}
+
+        {available && !playLaterQuery.isError && playLaterTitles.length > 0 && (
+          <TitleRail
+            title="Play Later"
+            seeAllTo="/play-later"
+            seeAllLabel="See all"
+            titles={playLaterTitles}
+          />
+        )}
+
+        {available && (recentlyPlayedQuery.data?.length ?? 0) > 0 && (
+          <TitleRail
+            title="Recently Played"
+            seeAllTo="/activity"
+            titles={recentlyPlayedQuery.data ?? []}
+          />
+        )}
+
+        {recentlyPlayedQuery.isError && (
+          <StatusState
+            kind="error"
+            message="Your recently played games could not be loaded."
+            onRetry={() => void recentlyPlayedQuery.refetch()}
+          />
+        )}
+        {remainingRows.map((shelf) => (
+          <Shelf
+            key={shelf.collection.id}
+            shelf={shelf}
+          />
+        ))}
+
+        {readyToPlayQuery.isError && (
+          <StatusState
+            kind="error"
+            message="Your games could not be loaded."
+            onRetry={() => void readyToPlayQuery.refetch()}
+          />
+        )}
+        {emptyLibrary && (
+          <StatusState
+            kind="empty"
+            title="No games in your library yet"
+            message="Games will appear after they are published to your library."
+          />
+        )}
+        {loadingExplore ? (
+          <TitleRailSkeleton />
+        ) : (
+          exploreTitles.length > 0 && (
+            <TitleRail
+              title="Explore your games"
+              seeAllTo="/library"
+              titles={exploreTitles}
+            />
+          )
+        )}
+
+        {topRatedQuery.isError && (
+          <StatusState
+            kind="error"
+            message="Top rated games could not be loaded."
+            onRetry={() => void topRatedQuery.refetch()}
+          />
+        )}
+
+        {loadingSpotlight || loadingExplore ? (
+          <TitleRailSkeleton />
+        ) : (
+          distinctTopRated.length > 0 && (
+            <TitleRail
+              title="Top Rated"
+              seeAllTo="/library?sortBy=rating"
+              titles={distinctTopRated}
+            />
+          )
+        )}
+      </Stack>
+    </HomeBackdrops>
   );
 }

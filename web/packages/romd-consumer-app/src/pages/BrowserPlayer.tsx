@@ -1,18 +1,9 @@
-import {
-  ActionIcon,
-  Badge,
-  Box,
-  Button,
-  Group,
-  Modal,
-  Popover,
-  Stack,
-  Text,
-  Tooltip,
-} from '@mantine/core';
+import { Badge, Box, Button, Group, Modal, Popover, Stack, Text } from '@mantine/core';
 import romdLogo from '@romd/foundation/brand/romd-lockup-horizontal-dark.svg';
 import {
   DOLPHIN_CORE,
+  type LaunchNavigation,
+  launchNavigationKey,
   type PlayerBindingsMessage,
   type PlayerEventName,
   type PlayerTransportMessage,
@@ -23,16 +14,13 @@ import {
 import {
   IconArrowLeft,
   IconDeviceGamepad2,
-  IconHistory,
-  IconMaximize,
-  IconMinimize,
   IconPlayerPause,
   IconPlayerPlayFilled,
   IconPlayerTrackNextFilled,
   IconPower,
 } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
   Link,
   type Location,
@@ -44,7 +32,7 @@ import {
 } from 'react-router';
 import { ArtworkImage } from '../components/library/ArtworkImage';
 import { FirmwarePicker } from '../components/player/FirmwarePicker';
-import { FaceButtonGlyph, ShoulderGlyph } from '../components/player/PadGlyphs';
+import { FaceButtonGlyph } from '../components/player/PadGlyphs';
 import { PlayerCase } from '../components/player/PlayerCase';
 import {
   PlayerMenu,
@@ -52,15 +40,15 @@ import {
   type PlayerSaves,
   type PlayerSound,
 } from '../components/player/PlayerMenu';
-import { PlayerShortcuts } from '../components/player/PlayerShortcuts';
+import { PlayerMenuHint, PlayerShortcuts } from '../components/player/PlayerShortcuts';
 import { PlayerTimeline } from '../components/player/PlayerTimeline';
 import { PlayerTopBar } from '../components/player/PlayerTopBar';
 import { useIdleChrome } from '../components/player/useIdleChrome';
 import {
+  type MenuPadInput,
   selectMenuFocus,
   stepMenuFocus,
   useForegroundGamepad,
-  useMenuGamepad,
 } from '../components/player/useMenuGamepad';
 import { useStageFullscreen } from '../components/player/useStageFullscreen';
 import { useWakeLock } from '../components/player/useWakeLock';
@@ -141,7 +129,7 @@ type PlayerStatus =
       fileName: string;
     }
   | {
-      status: 'awaiting-start' | 'recovering-saves';
+      status: 'awaiting-start';
       candidate: BrowserPlaybackCandidate;
       fileName: string;
     }
@@ -178,7 +166,6 @@ interface PlayerSession {
   release: ConsumerTitleDetail['releases'][number];
   profile: ControlProfile;
   previousSaveId?: string;
-  recoveryAttempt: number;
 }
 
 export function BrowserPlayer() {
@@ -296,11 +283,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const [isLeaving, setIsLeaving] = useState(false);
   const [playerSession, setPlayerSession] = useState<PlayerSession | null>(null);
 
-  const [expanded, setExpanded] = useState(false);
-
   const shellActive = shellAvailable && controlsAvailable && playerStatus.status === 'playing';
   const shellMode =
-    overlay === 'controls'
+    overlay === 'controls' && !showLeaveDialog
       ? 'panel'
       : overlay === 'menu' || overlay === 'timeline' || showLeaveDialog
         ? 'menu'
@@ -379,6 +364,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   };
   // Esc, Home or Select with the top face button: open the menu, or step back to it.
   const handleMenuRequested = () => {
+    if (showLeaveDialog) return;
     if (overlay === 'timeline') finishTimeline(null);
     else if (overlay === 'menu') resumeGame();
     else openMenu(overlay === 'controls' ? 'controls' : 'resume');
@@ -456,8 +442,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   }, [
     stageNotice,
   ]);
-  // A controller reached the leave dialog through ROMD's menu, so it can answer it.
-  useMenuGamepad(shellActive && showLeaveDialog && !isLeaving && !savingExit, (input) => {
+  // Browser Back and the fallback player can open this dialog without ROMD's pause menu.
+  const leaveActive = showLeaveDialog && !isLeaving && !savingExit;
+  useForegroundGamepad(leaveActive, (input) => {
     if (input === 'left' || input === 'up') stepMenuFocus(leaveActionsRef.current, -1);
     if (input === 'right' || input === 'down') stepMenuFocus(leaveActionsRef.current, 1);
     if (input === 'select') selectMenuFocus(leaveActionsRef.current);
@@ -465,11 +452,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   });
   // Where Esc leaves fullscreen (Firefox, Safari), land in the menu instead.
   const fullscreen = useStageFullscreen(stage, () => openMenu('fullscreen'));
-
-  function togglePlayerSize() {
-    setExpanded((value) => !value);
-    playerFrameRef.current?.focus();
-  }
 
   const clearVerifiedFile = useCallback(() => {
     if (verifiedFileRef.current) {
@@ -822,7 +804,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                 },
               }
             : undefined,
-          recoveryAttempt: 0,
         });
       } catch (error) {
         if (abortController.signal.aborted) {
@@ -886,6 +867,11 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     ],
   );
 
+  const handleFrameNavigation = useEffectEvent((input: LaunchNavigation) => {
+    if (launchActive && isReady && document.activeElement === playerFrameRef.current)
+      navigateLaunch(input);
+  });
+
   useEffect(() => {
     const frame = playerFrameRef.current;
     if (!frame || !playerSession) {
@@ -933,7 +919,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           layout: playbackLayout(controls, shortcuts),
           importLegacy: controls.importLegacy,
         },
-        recoverOlderSaves: playerSession.recoveryAttempt > 0,
       },
       (event) => {
         if (!active) return;
@@ -984,18 +969,12 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           });
           return;
         }
-        if (event.event === 'save-recovery-required')
-          setPlayerStatus({
-            status: 'recovering-saves',
-            candidate: playerSession.candidate,
-            fileName: playerSession.fileName,
-          });
-        if (event.event === 'save-recovery-complete')
-          setPlayerStatus({
-            status: 'loading-emulator',
-            candidate: playerSession.candidate,
-            fileName: playerSession.fileName,
-          });
+        if (
+          event.event === 'launch-back' ||
+          event.event === 'launch-previous' ||
+          event.event === 'launch-next'
+        )
+          return handleFrameNavigation(event.event);
         if (event.event === 'controls-ready') setControlsAvailable(true);
         if (event.event === 'controls-unavailable') setControlsAvailable(false);
         if (event.event === 'shell-ready') setShellAvailable(true);
@@ -1205,14 +1184,13 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const offerCheckpoint = canCheckpoint && !!saves && shellAvailable;
   const isPlaying = playerStatus.status === 'playing';
   const isReady = playerStatus.status === 'awaiting-start';
-  const isRecovering = playerStatus.status === 'recovering-saves';
-  const launchActive = !isLeaving && !isPlaying;
-  const recoverButton = useRef<HTMLButtonElement>(null);
-  const [recoverFocused, setRecoverFocused] = useState(false);
+  const launchActive = !isLeaving && !isPlaying && !showLeaveDialog;
+  const launchDeck = useRef<HTMLDivElement>(null);
+  const launchBack = useRef<HTMLButtonElement>(null);
+  const [secondaryFocused, setSecondaryFocused] = useState(false);
   const [padConnected, setPadConnected] = useState(false);
   const showLaunchPad = launchActive && padConnected;
   useEffect(() => {
-    if (!launchActive) return;
     const update = () =>
       setPadConnected(readGamepads()?.some((pad) => pad.mapping === 'standard') ?? false);
     update();
@@ -1222,36 +1200,73 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       window.removeEventListener('gamepadconnected', update);
       window.removeEventListener('gamepaddisconnected', update);
     };
-  }, [
-    launchActive,
-  ]);
+  }, []);
+  const failed = playerStatus.status === 'failed';
   useEffect(() => {
-    if ((isReady || isRecovering) && showLaunchPad && document.activeElement === document.body)
+    if (!launchActive || document.activeElement !== document.body) return;
+    if (isReady) {
+      setSecondaryFocused(false);
       playerFrameRef.current?.focus();
-    if (!isReady) setRecoverFocused(false);
+    } else if (failed) launchDeck.current?.querySelector('button')?.focus();
   }, [
+    failed,
     isReady,
-    isRecovering,
-    showLaunchPad,
+    launchActive,
   ]);
 
   // The frame owns Start. Back and Retry belong to the launch screen
   // until the game takes over, even when the frame has keyboard focus.
-  useForegroundGamepad(showLaunchPad, (input) => {
+  function launchInput(input: MenuPadInput) {
     if (input === 'back') return void quitGame();
+    if (input === 'select' && document.activeElement === launchBack.current) return void quitGame();
     if (input === 'select' && titleQuery.isError) return void titleQuery.refetch();
-    if (input === 'select' && playerStatus.status === 'failed') return void startPlayback('retry');
-    // A shoulder only moves focus. Opening recovery needs a second, explicit selection.
-    const recover = recoverButton.current;
-    if (input === 'earlier' && recover) {
-      if (document.activeElement === recover) playerFrameRef.current?.focus();
-      else recover.focus();
+    if (input === 'select' && failed) return void startPlayback('retry');
+    const frame = playerFrameRef.current;
+    if (input === 'start' && isReady) return frame?.focus();
+    const controls = Array.from(
+      launchDeck.current?.querySelectorAll<HTMLElement>(
+        ':is(iframe[data-ready], input[type="radio"]:enabled, button:enabled)',
+      ) ?? [],
+    );
+    const active = document.activeElement;
+    if (active === launchBack.current) {
+      if (input === 'down' || input === 'right') controls[0]?.focus();
       return;
     }
-    if (input === 'select' && recover && document.activeElement === recover) return recover.click();
-    if ((isReady || isRecovering) && (input === 'select' || input === 'start'))
-      playerFrameRef.current?.focus();
+    const index = active instanceof HTMLElement ? controls.indexOf(active) : -1;
+    if (index < 0) {
+      controls[0]?.focus();
+      return;
+    }
+    if (input === 'select' && controls[index] !== frame) return controls[index].click();
+    if (input === 'down' || input === 'right') controls[index + 1]?.focus();
+    if (input === 'up' || input === 'left') (controls[index - 1] ?? launchBack.current)?.focus();
+  }
+  useForegroundGamepad(showLaunchPad, launchInput);
+
+  function navigateLaunch(action: LaunchNavigation) {
+    launchInput(action === 'launch-back' ? 'back' : action === 'launch-previous' ? 'up' : 'down');
+  }
+  const launchKey = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      event.target instanceof HTMLInputElement &&
+      event.target.type === 'radio' &&
+      (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+    )
+      return;
+    const action = launchNavigationKey(event);
+    if (!action) return;
+    event.preventDefault();
+    navigateLaunch(action);
   });
+  useEffect(() => {
+    if (!launchActive) return;
+    const keydown = (event: KeyboardEvent) => launchKey(event);
+    window.addEventListener('keydown', keydown);
+    return () => window.removeEventListener('keydown', keydown);
+  }, [
+    launchActive,
+  ]);
 
   if (titleQuery.isLoading || titleQuery.isError || !title || !release) {
     return (
@@ -1356,19 +1371,33 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     setSound(next);
     playerBridgeRef.current?.setSound(next.volume, next.muted);
   };
-  const sizeAction = expanded ? 'Restore player size' : 'Expand player';
-  const SizeIcon = expanded ? IconMinimize : IconMaximize;
 
   return (
     <Box
       id="romd-browser-player"
       className={classes.page}
-      data-expanded={expanded || undefined}
       data-playing={isPlaying || undefined}
     >
       <Modal
         opened={showLeaveDialog}
         onClose={keepPlaying}
+        onKeyDown={(event) => {
+          // The buttons handle Enter and Space, and the dialog handles Tab and Escape.
+          if (
+            !leaveActive ||
+            event.defaultPrevented ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.nativeEvent.isComposing
+          )
+            return;
+          const previous = event.key === 'ArrowLeft' || event.key === 'ArrowUp';
+          if (!previous && event.key !== 'ArrowRight' && event.key !== 'ArrowDown') return;
+          event.preventDefault();
+          stepMenuFocus(leaveActionsRef.current, previous ? -1 : 1);
+        }}
         returnFocus={false}
         onExitTransitionEnd={() => {
           if (!isLeaving && (overlay === 'none' || overlay === 'controls'))
@@ -1390,9 +1419,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         title="Leave this game?"
         centered
         size={offerCheckpoint ? 'lg' : 'sm'}
-        closeOnEscape={!isLeaving && !savingExit}
-        closeOnClickOutside={!isLeaving && !savingExit}
-        withCloseButton={!isLeaving && !savingExit}
+        closeOnEscape={leaveActive}
+        closeOnClickOutside={leaveActive}
+        withCloseButton={leaveActive}
       >
         <Stack gap="lg">
           <Text>
@@ -1471,8 +1500,11 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           {!isPlaying ? (
             <header className={classes.launchHeader}>
               <button
+                ref={launchBack}
                 type="button"
                 className={classes.back}
+                onFocus={() => setSecondaryFocused(true)}
+                onBlur={() => setSecondaryFocused(false)}
                 aria-label="Back to game details"
                 disabled={isLeaving}
                 onClick={quitGame}
@@ -1486,12 +1518,20 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                   />
                 )}
                 Game details
+                {!showLaunchPad && <kbd className={classes.key}>Esc</kbd>}
               </button>
               <div className={classes.brand}>
-                {showLaunchPad && (isReady || isRecovering || playerStatus.status === 'failed') ? (
-                  <span className={`romd-eyebrow ${classes.padHint}`}>
-                    <FaceButtonGlyph lit="bottom" />
-                    {isRecovering || recoverFocused
+                {(isReady || failed) && (
+                  <span
+                    className={`romd-eyebrow ${classes.padHint}`}
+                    data-keys={!showLaunchPad || undefined}
+                  >
+                    {showLaunchPad ? (
+                      <FaceButtonGlyph lit="bottom" />
+                    ) : (
+                      <kbd className={classes.key}>Enter</kbd>
+                    )}
+                    {secondaryFocused
                       ? 'Select'
                       : isReady
                         ? playerSession?.resume
@@ -1499,8 +1539,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                           : 'Start'
                         : 'Retry'}
                   </span>
-                ) : (
-                  isReady && <span className={`romd-eyebrow ${classes.ready}`}>Ready</span>
+                )}
+                {isReady && !showLaunchPad && (
+                  <span className={`romd-eyebrow ${classes.ready}`}>Ready</span>
                 )}
                 <img
                   src={romdLogo}
@@ -1538,22 +1579,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                         ? 'Paused'
                         : 'In session'}
                   </Badge>
-                  <Tooltip
-                    label={sizeAction}
-                    position="bottom"
-                  >
-                    <ActionIcon
-                      aria-label={sizeAction}
-                      color="gray"
-                      variant="subtle"
-                      size="lg"
-                      disabled={isLeaving}
-                      onClick={togglePlayerSize}
-                    >
-                      <SizeIcon size={18} />
-                    </ActionIcon>
-                  </Tooltip>
-
                   {controlsAvailable && (
                     <>
                       <Button
@@ -1673,17 +1698,20 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           <div
             className={classes.launch}
             data-playing={isPlaying || undefined}
-            data-recovering={isRecovering || undefined}
             data-testid="player-launch"
           >
-            {!isPlaying && !isRecovering && (
+            {!isPlaying && (
               <div className={classes.art}>
                 <PlayerCase title={title} />
               </div>
             )}
             {/* Keep the same frame mounted from the real start gesture through play. */}
-            <div className={classes.deck}>
-              {!isPlaying && !isRecovering && (
+            <div
+              ref={launchDeck}
+              className={classes.deck}
+              data-launch-pad={showLaunchPad || undefined}
+            >
+              {!isPlaying && (
                 <div className={classes.identity}>
                   <div className={`romd-eyebrow ${classes.platform}`}>
                     <IconDeviceGamepad2
@@ -1709,7 +1737,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                   </h1>
                 </div>
               )}
-              {isRecovering && <h1 className="romd-section-heading">{title.name}</h1>}
               {pendingFirmware && firmware && playerSession && (
                 <div className={classes.launchState}>
                   <FirmwarePicker
@@ -1734,14 +1761,13 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
               )}
               {!pendingFirmware && playerSession && (
                 <iframe
-                  key={`${playerSession.file.objectUrl}:${playerSession.recoveryAttempt}`}
+                  key={playerSession.file.objectUrl}
                   data-local-firmware={
                     (isReady && firmware?.choice.source === 'local') || undefined
                   }
                   ref={playerFrameRef}
                   className={classes.frame}
-                  data-ready={isReady || isPlaying || isRecovering || undefined}
-                  data-recovering={isRecovering || undefined}
+                  data-ready={isReady || isPlaying || undefined}
                   title={`${title.name} browser player`}
                   src={playerDocumentUrl(playerSession.capability, shipWeb)}
                   sandbox="allow-scripts allow-same-origin allow-pointer-lock allow-downloads"
@@ -1752,11 +1778,12 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
               {isReady && playerSession && firmware && (
                 <button
                   type="button"
-                  className={classes.recover}
+                  className={classes.changeBios}
+                  onFocus={() => setSecondaryFocused(true)}
+                  onBlur={() => setSecondaryFocused(false)}
                   onClick={() =>
                     preparePlayer({
                       ...playerSession,
-                      recoveryAttempt: 0,
                       firmware: {
                         ...firmware,
                         choice: {
@@ -1770,33 +1797,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                   Change BIOS
                 </button>
               )}
-              {isReady && playerSession && !shipWeb && (
-                <button
-                  type="button"
-                  ref={recoverButton}
-                  className={classes.recover}
-                  onFocus={() => setRecoverFocused(true)}
-                  onBlur={() => setRecoverFocused(false)}
-                  onClick={() =>
-                    preparePlayer({
-                      ...playerSession,
-                      resume: undefined,
-                      recoveryAttempt: playerSession.recoveryAttempt + 1,
-                    })
-                  }
-                >
-                  {showLaunchPad ? (
-                    <ShoulderGlyph side="left" />
-                  ) : (
-                    <IconHistory
-                      size={18}
-                      aria-hidden="true"
-                    />
-                  )}
-                  Recover older saves
-                </button>
-              )}
-              {!pendingFirmware && !isReady && !isPlaying && !isRecovering && (
+              {!pendingFirmware && !isReady && !isPlaying && (
                 <div className={classes.launchState}>
                   {playerStatus.status === 'failed' ? (
                     <StatusState
@@ -1833,6 +1834,19 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           </div>
           {shellActive && !isLeaving && (
             <>
+              {playerSession && (
+                <PlayerMenuHint
+                  key={playerSession.profile.account}
+                  account={playerSession.profile.account}
+                  controller={padConnected}
+                  dismissed={
+                    shellMode !== 'play' ||
+                    shortcutsShown ||
+                    !!stageNotice ||
+                    transport?.speeding === true
+                  }
+                />
+              )}
               {stageNotice && (
                 <output
                   key={stageNotice.at}
@@ -1883,8 +1897,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                     return entered;
                   },
                 }}
-                expanded={expanded}
-                onResize={togglePlayerSize}
                 onRewind={transport?.rewind ? openTimeline : undefined}
                 sound={sound}
                 onSoundChange={(next) => {
