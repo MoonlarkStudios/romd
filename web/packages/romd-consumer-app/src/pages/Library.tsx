@@ -101,9 +101,13 @@ export function Library() {
   const [drawer, setDrawer] = useState<FilterPanel>();
   const applied = useRef(false);
   const [focusResults, setFocusResults] = useState(false);
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>(() =>
-    window.localStorage.getItem('romd.library.viewMode') === 'list' ? 'list' : 'grid',
-  );
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
+    try {
+      return window.localStorage.getItem('romd.library.viewMode') === 'list' ? 'list' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
   const systemKey = params.get('systemKey') || undefined;
   const genre = params.get('genre') || undefined;
   const sortParam = params.get('sortBy');
@@ -194,7 +198,11 @@ export function Library() {
 
   const changeViewMode = (mode: 'grid' | 'list') => {
     setViewMode(mode);
-    window.localStorage.setItem('romd.library.viewMode', mode);
+    try {
+      window.localStorage.setItem('romd.library.viewMode', mode);
+    } catch {
+      // Keep the current view usable when preferences cannot be persisted.
+    }
   };
 
   const activeFilters = [

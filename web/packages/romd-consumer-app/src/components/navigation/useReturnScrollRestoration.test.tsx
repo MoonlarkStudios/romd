@@ -365,39 +365,54 @@ it('starts a new page at its main content and a return at the card that left', (
   function Pages() {
     useReturnScrollRestoration();
     const location = useLocation();
+    const navigate = useNavigate();
     const returnTo = readReturnContext(location.state);
     return (
       <main tabIndex={-1}>
         {location.pathname === '/library' ? (
-          <TitleCardContext
-            value={{
-              id: 'game',
-              name: 'A game',
-              releaseCount: 1,
-              system: {
-                key: 'snes',
-                name: 'Super Nintendo',
-                compactLabel: 'SNES',
-              },
-            }}
-          >
-            <TitleLink to="/titles/game">A game</TitleLink>
-          </TitleCardContext>
+          [
+            'A game',
+            'B game',
+          ].map((name, index) => (
+            <TitleCardContext
+              key={name}
+              value={{
+                id: String(index),
+                name,
+                releaseCount: 1,
+                system: {
+                  key: 'snes',
+                  name: 'Super Nintendo',
+                  compactLabel: 'SNES',
+                },
+              }}
+            >
+              <TitleLink to={`/titles/${index}`}>{name}</TitleLink>
+            </TitleCardContext>
+          ))
         ) : (
-          <Link
-            to={returnTo.href}
-            state={{
-              restoreTitleReturn: returnTo,
-            }}
-          >
-            Browse link
-          </Link>
+          <>
+            <button
+              type="button"
+              onClick={() => void navigate(-1)}
+            >
+              Back
+            </button>
+            <Link
+              to={returnTo.href}
+              state={{
+                restoreTitleReturn: returnTo,
+              }}
+            >
+              Browse link
+            </Link>
+          </>
         )}
       </main>
     );
   }
 
-  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   render(<Pages />, {
     withAuth: false,
     routerOptions: {
@@ -422,6 +437,12 @@ it('starts a new page at its main content and a return at the card that left', (
       name: 'A game',
     }),
   ).toHaveFocus();
+  vi.spyOn(window, 'scrollY', 'get').mockReturnValue(620);
+  fireEvent.click(screen.getByText('B game'));
+  fireEvent.click(screen.getByText('Back'));
+  act(() => vi.runOnlyPendingTimers());
+  expect(screen.getByText('B game')).toHaveFocus();
+  expect(scroll).toHaveBeenCalledWith(0, 620);
 });
 
 it('returns focus to the name link when the clicked cover is out of the tab order', () => {

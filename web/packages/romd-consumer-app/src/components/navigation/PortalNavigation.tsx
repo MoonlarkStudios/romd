@@ -417,10 +417,8 @@ export function PortalNavigation({
       const drawer = target instanceof HTMLElement && target.closest('[data-controller-drawer]');
       // Typing in global search releases directional mode. Its results still
       // support Back immediately, before the user has pressed another arrow.
-      const searchResults =
-        location.state?.catalogSearch &&
-        target instanceof HTMLElement &&
-        target.closest('.romd-browse-results');
+      // Empty and failed searches land on Filters, outside the results grid.
+      const searchResults = location.pathname === '/library' && location.state?.catalogSearch;
       if (drawer || ((mode || searchResults) && !topLayer())) input = 'back';
     }
     if (!input || (event.repeat && !direction)) return;

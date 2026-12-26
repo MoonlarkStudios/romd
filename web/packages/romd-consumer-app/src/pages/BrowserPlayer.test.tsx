@@ -2107,6 +2107,14 @@ describe('BrowserPlayer', () => {
       const frames = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
       return {
         frames,
+        hold(index: number) {
+          pressed = [
+            index,
+          ];
+        },
+        release() {
+          pressed = [];
+        },
         async tap(index: number) {
           visible = true;
           pressed = [
@@ -2290,7 +2298,8 @@ describe('BrowserPlayer', () => {
     });
 
     it('lets a controller answer Quit even when the game uses its own menu', async () => {
-      const { tap } = connectPad();
+      const { tap, hold, release, frames } = connectPad();
+      const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
       try {
         const { emit, frame } = await startShellSession();
         emit('shell-unavailable');
@@ -2309,6 +2318,16 @@ describe('BrowserPlayer', () => {
             name: 'Leave game',
           }),
         ).toHaveFocus();
+        focused.mockReturnValue(false);
+        act(() => window.dispatchEvent(new Event('blur')));
+        hold(0);
+        await frames();
+        focused.mockReturnValue(true);
+        act(() => window.dispatchEvent(new Event('focus')));
+        await frames();
+        release();
+        await frames();
+        expect(bridgeHarness.shutdown).not.toHaveBeenCalled();
         await tap(15);
         expect(keep).toHaveFocus();
         await tap(0);
@@ -2316,12 +2335,14 @@ describe('BrowserPlayer', () => {
         expect(frame).toHaveFocus();
         expect(bridgeHarness.shutdown).not.toHaveBeenCalled();
       } finally {
+        focused.mockRestore();
         Reflect.deleteProperty(navigator, 'getGamepads');
       }
     });
 
     it('lets a controller move through the menu, answer the leave dialog and resume', async () => {
       const { frames, tap } = connectPad(false);
+      const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
       try {
         const { emit } = await startShellSession();
         emit('menu-requested');
@@ -2359,6 +2380,7 @@ describe('BrowserPlayer', () => {
         ).not.toBeInTheDocument();
         expect(bridgeHarness.control).toHaveBeenLastCalledWith('resume');
       } finally {
+        focused.mockRestore();
         Reflect.deleteProperty(navigator, 'getGamepads');
       }
     });

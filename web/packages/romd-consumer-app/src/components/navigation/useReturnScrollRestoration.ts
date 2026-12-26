@@ -46,13 +46,16 @@ export function useReturnScrollRestoration() {
               titleReturn: previous.state.browseOrigin,
             })
           : undefined;
-    const context = explicitReturn
-      ? readReturnContext({
-          titleReturn: explicitReturn,
-        })
-      : previousTitle?.titleCard?.entryKey === location.key
+    // A breadcrumb entry can still carry the first game's restore state after
+    // the player has opened a different game from that same entry.
+    const context =
+      previousTitle?.titleCard?.entryKey === location.key
         ? previousTitle
-        : undefined;
+        : explicitReturn
+          ? readReturnContext({
+              titleReturn: explicitReturn,
+            })
+          : undefined;
     const returningToOrigin =
       context?.href === `${location.pathname}${location.search}${location.hash}`;
     const titleCard = returningToOrigin ? context?.titleCard : undefined;

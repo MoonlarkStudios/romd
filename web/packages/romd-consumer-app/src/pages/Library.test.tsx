@@ -214,6 +214,27 @@ describe('Library', () => {
     ).toBeVisible();
   });
 
+  it('keeps Browse usable when the browser blocks view preferences', () => {
+    const storage = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError');
+    });
+    try {
+      render(<Library />);
+      expect(
+        screen.getByRole('button', {
+          name: 'Grid view',
+        }),
+      ).toHaveAttribute('aria-pressed', 'true');
+      const list = screen.getByRole('button', {
+        name: 'List view',
+      });
+      fireEvent.click(list);
+      expect(list).toHaveAttribute('aria-pressed', 'true');
+    } finally {
+      storage.mockRestore();
+    }
+  });
+
   it('uses rows and announces progress when the saved list layout loads', () => {
     localStorage.setItem('romd.library.viewMode', 'list');
     vi.mocked(useCatalogSearch).mockReturnValue({

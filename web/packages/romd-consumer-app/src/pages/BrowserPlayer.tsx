@@ -49,7 +49,6 @@ import {
   selectMenuFocus,
   stepMenuFocus,
   useForegroundGamepad,
-  useMenuGamepad,
 } from '../components/player/useMenuGamepad';
 import { useStageFullscreen } from '../components/player/useStageFullscreen';
 import { useWakeLock } from '../components/player/useWakeLock';
@@ -445,7 +444,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   ]);
   // Browser Back and the fallback player can open this dialog without ROMD's pause menu.
   const leaveActive = showLeaveDialog && !isLeaving && !savingExit;
-  useMenuGamepad(leaveActive, (input) => {
+  useForegroundGamepad(leaveActive, (input) => {
     if (input === 'left' || input === 'up') stepMenuFocus(leaveActionsRef.current, -1);
     if (input === 'right' || input === 'down') stepMenuFocus(leaveActionsRef.current, 1);
     if (input === 'select') selectMenuFocus(leaveActionsRef.current);

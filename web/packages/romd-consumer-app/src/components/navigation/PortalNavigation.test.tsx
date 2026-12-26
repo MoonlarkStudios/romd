@@ -1113,9 +1113,21 @@ describe('Portal navigation', () => {
     expect(apply).toHaveBeenCalledTimes(3);
   });
 
-  it('returns from a global search to the filtered Browse entry and the exact selected game', async () => {
+  it.each([
+    'New result',
+    'Filters',
+  ])('returns from global search with focus on %s to the selected Browse game', async (destination) => {
     function Browse() {
       const { search } = useLocation();
+      if (search.includes('q=') && destination === 'Filters')
+        return (
+          <button
+            type="button"
+            data-controller-action="filters"
+          >
+            Filters
+          </button>
+        );
       return search.includes('q=') ? (
         <div className="romd-browse-results">
           <button
@@ -1177,6 +1189,9 @@ describe('Portal navigation', () => {
       key: '/',
     });
     const field = await screen.findByRole('searchbox');
+    fireEvent.keyDown(field, {
+      key: 'm',
+    });
     fireEvent.change(field, {
       target: {
         value: 'moon',
@@ -1188,7 +1203,7 @@ describe('Portal navigation', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByTestId('location').textContent).toBe('/library?q=moon');
     const result = screen.getByRole('button', {
-      name: 'New result',
+      name: destination,
     });
     act(() => result.focus());
     fireEvent.keyDown(result, {
