@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { type Location, useLocation, useNavigationType } from 'react-router';
 import { readConsoleCardReturn } from './consoleNavigation';
+import { focusControl } from './spatialNavigation';
 import { type ReturnContext, readReturnContext, titleRailKey } from './titleNavigation';
 
 /** Wait briefly for cached/asynchronous shelves to mount; user scrolling always wins. */
@@ -46,7 +47,13 @@ export function useReturnScrollRestoration() {
     const previousTitle =
       navigationType === 'POP' && previous?.pathname.startsWith('/titles/')
         ? readReturnContext(previous.state)
-        : undefined;
+        : navigationType === 'POP' &&
+            previous?.pathname === '/library' &&
+            previous.state?.browseOrigin
+          ? readReturnContext({
+              titleReturn: previous.state.browseOrigin,
+            })
+          : undefined;
     const context = explicitReturn
       ? readReturnContext({
           titleReturn: explicitReturn,
@@ -65,10 +72,26 @@ export function useReturnScrollRestoration() {
             rails: {},
           }
         : undefined);
+    // Selecting Home again is the pointer equivalent of Back from the shelves.
+    if (
+      !scroll &&
+      !changedPage &&
+      location.pathname === '/' &&
+      navigationType !== 'POP' &&
+      previous?.key !== location.key
+    ) {
+      const featured = document.querySelector<HTMLElement>(
+        '[data-controller-spotlight] [data-controller-default]:not([inert] *)',
+      );
+      if (featured) focusControl(featured);
+      else if (window.scrollY > 0) window.scrollTo(0, 0);
+    }
     if (
       !scroll &&
       changedPage &&
-      (isConsolePage ||
+      (((location.pathname === '/' || (previous && location.pathname === '/library')) &&
+        window.scrollY > 0) ||
+        isConsolePage ||
         isPersonalPage ||
         isCollectionPage ||
         previous?.pathname.startsWith('/collections') ||

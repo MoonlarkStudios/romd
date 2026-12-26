@@ -9,6 +9,7 @@
   gap: 22px;
   overflow-x: auto;
   scroll-snap-type: x proximity;
+  scrollbar-width: none;
   scroll-behavior: smooth;
   padding: 12px var(--romd-rail-inset) 28px;
 }
@@ -28,18 +29,18 @@
 ::view-transition { pointer-events: none; }
 ::view-transition-old(root) { display: none; }
 ::view-transition-new(root) { animation: none; }
-::view-transition-group(romd-featured-hero),
-::view-transition-group(romd-featured-logo) {
+::view-transition-group(*.romd-featured-hero),
+::view-transition-group(*.romd-featured-logo) {
   animation-duration: var(--romd-duration-screen);
   animation-timing-function: var(--romd-ease-standard);
 }
-::view-transition-old(romd-featured-logo) { display: none; }
-::view-transition-new(romd-featured-logo) { animation: none; mix-blend-mode: normal; }
+::view-transition-old(*.romd-featured-logo) { display: none; }
+::view-transition-new(*.romd-featured-logo) { animation: none; mix-blend-mode: normal; }
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(romd-featured-hero),
-  ::view-transition-old(romd-featured-hero),
-  ::view-transition-new(romd-featured-hero),
-  ::view-transition-group(romd-featured-logo) { animation: none; }
+  ::view-transition-group(*.romd-featured-hero),
+  ::view-transition-old(*.romd-featured-hero),
+  ::view-transition-new(*.romd-featured-hero),
+  ::view-transition-group(*.romd-featured-logo) { animation: none; }
 }
 
 /* Keep the animated frame separate from the clipped artwork. */
@@ -57,29 +58,26 @@
 .romd-poster > a:first-child:focus-visible {
   outline: none; /* The enclosing frame supplies the visible focus indicator. */
 }
-.romd-poster-caption {
-  margin-block-start: var(--mantine-spacing-xs);
+/* Keep the full box visible even when it is square or landscape. */
+.romd-poster-mat {
+  position: absolute;
+  inset: -12%;
+  background: center / cover;
+  filter: blur(14px) brightness(.52);
 }
-.romd-shelf-cover { overflow: hidden; }
-.romd-shelf-cover > * { grid-area: 1 / 1; }
-.romd-shelf-cover .romd-game-poster-surface { width: 100%; align-self: start; }
-.romd-shelf-name {
-  visibility: hidden;
-  align-self: end;
-  position: relative;
-  margin: 0;
-  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+.romd-poster .romd-game-poster-surface {
   background: var(--romd-portal-surface);
-  color: var(--romd-text-strong);
+  box-shadow: 0 5px 14px var(--romd-panel);
+}
+.romd-poster-caption {
+  display: grid;
+  gap: 3px;
+  margin-block-start: var(--mantine-spacing-xs);
   overflow-wrap: anywhere;
 }
-.romd-shelf-cover:focus-visible .romd-shelf-name,
-.romd-shelf-cover:has([data-artwork-missing]) .romd-shelf-name {
-  visibility: visible;
-}
-@media (any-hover: hover) {
-  .romd-shelf-cover:hover .romd-shelf-name { visibility: visible; }
-}
+.romd-poster-caption .romd-metadata span + span::before { content: '  ·  '; white-space: pre; }
+html:not([data-navigation-input]) .romd-poster > a:hover .romd-card-title,
+.romd-poster > a:focus-visible .romd-card-title { color: var(--romd-accent-hover); }
 .romd-play-later-undo {
   position: fixed;
   inset-inline-end: var(--mantine-spacing-lg);
@@ -91,7 +89,7 @@
   background: var(--romd-portal-surface);
   box-shadow: var(--mantine-shadow-md);
 }
-.romd-poster:has(> a:first-child:focus-visible) {
+.romd-poster:not(:has(.romd-game-poster-surface)):has(> a:first-child:focus-visible) {
   outline: 3px solid var(--romd-text-strong);
   outline-offset: 3px;
 }
@@ -132,7 +130,7 @@
   }
 }
 @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
-  .romd-poster:hover {
+  html:not([data-navigation-input]) .romd-poster:hover {
     transform: translateY(-3px);
   }
   .romd-poster-play-later .romd-play-later-icon {
@@ -150,6 +148,12 @@
   position: relative;
   margin-inline-start: calc(-1 * var(--romd-rail-inset));
 }
+.romd-rail-arrow button {
+  color: var(--romd-text-strong);
+  background: color-mix(in srgb, var(--romd-surface-deepest) 85%, transparent);
+  border: 1px solid var(--romd-border);
+}
+.romd-rail-arrow button:is(:hover, :focus-visible) { background: var(--romd-surface-raised); }
 .romd-rail-arrow {
   opacity: 0;
   transition: opacity var(--romd-duration-focus) var(--romd-ease-standard);
@@ -161,6 +165,29 @@
 
 /* Header search — the input itself is borderless, so focus lands on the
    containing field with the accent ring. */
+.romd-catalog-search-label { display: none; }
+@media (width > 65em) {
+  .romd-header .romd-catalog-search {
+    width: auto;
+    padding-inline: var(--mantine-spacing-xs);
+  }
+  .romd-catalog-search-label {
+    display: flex;
+    align-items: center;
+    margin-left: var(--mantine-spacing-xs);
+    gap: var(--mantine-spacing-xs);
+    font-size: var(--romd-body-size);
+    font-weight: 600;
+  }
+  .romd-catalog-search-label kbd {
+    border: 1px solid var(--romd-border-strong);
+    border-radius: var(--mantine-radius-xs);
+    font: inherit;
+    font-family: var(--romd-font-mono);
+    font-size: var(--romd-metadata-size);
+    padding: 3px 6px;
+  }
+}
 .romd-header-search:focus-within {
   border-color: var(--romd-accent-line);
   box-shadow: 0 0 0 1px var(--romd-accent-line), 0 0 12px var(--romd-accent-glow);
@@ -215,31 +242,94 @@
 }
 
 
-.romd-primary-nav { position: relative; }
-.romd-primary-nav[aria-current='page']::after { content: ''; position: absolute; bottom: 0; left: var(--mantine-spacing-sm); right: var(--mantine-spacing-sm); height: 2px; background: var(--romd-accent); }
 @media (max-width: 48em) {
   .romd-rail > * { flex-basis: 150px; }
 }
 
 
-/* Consumer composition uses the shared palette and type ramp with a quieter hierarchy. */
+/* Align the header, featured games, shelves and grids on the same inset. */
 body.romd-consumer {
   --romd-bg: var(--romd-portal-bg);
   --romd-backdrop: none;
   --romd-page-gap: clamp(24px, 3vw, 40px);
-  --romd-content-gutter: var(--mantine-spacing-xl);
+  --romd-content-gutter: clamp(var(--mantine-spacing-xl), 4.2vw, 5.5rem);
+  --romd-scene-shade:
+    linear-gradient(0deg, var(--romd-bg), color-mix(in srgb, var(--romd-bg) 42%, transparent) 27%, transparent 68%),
+    linear-gradient(90deg, color-mix(in srgb, var(--romd-surface-deepest) 90%, transparent), color-mix(in srgb, var(--romd-surface-deepest) 58%, transparent) 32%, transparent 74%);
   background: var(--romd-bg);
 }
-.romd-consumer-shell .romd-hero { font-weight: 650; letter-spacing: -.025em; }
-.romd-consumer-shell .romd-page-heading { font-weight: 650; }
-.romd-consumer-shell .romd-section-heading { font-weight: 500; letter-spacing: 0; }
-.romd-consumer-shell .romd-card-title { font-weight: 500; }
-.romd-consumer-shell .romd-metadata { font-family: var(--romd-font-display); font-weight: 400; }
-.romd-consumer-shell .romd-eyebrow { font-family: var(--romd-font-display); font-weight: 500; letter-spacing: .08em; }
+.romd-consumer-shell .romd-metadata { font-family: var(--romd-font-display); }
+@property --romd-header-feather {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+.romd-consumer-shell .romd-header {
+  border: 0;
+  background: transparent;
+}
+/* The stops on either side of the bar's edge converge to the same shade.
+   A single mask prevents a brightness spike during the transition. */
+.romd-header::before {
+  --bar: color-mix(in srgb, black 88%, transparent);
+  --edge: color-mix(in srgb, black 52%, transparent);
+  content: '';
+  position: absolute;
+  inset: 0 0 -85%;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--romd-bg);
+  backdrop-filter: blur(20px);
+  mask-image: linear-gradient(
+    color-mix(in srgb, black var(--romd-header-feather), var(--bar)),
+    color-mix(in srgb, var(--edge) var(--romd-header-feather), var(--bar)) var(--app-shell-header-height),
+    color-mix(in srgb, var(--edge) var(--romd-header-feather), transparent) var(--app-shell-header-height),
+    transparent
+  );
+}
+.romd-consumer-shell:has(.romd-spotlight-carousel, .romd-detail-hero) .romd-header:not([data-scrolled])::before {
+  --romd-header-feather: 100%;
+  background-color: var(--romd-surface-deepest);
+  backdrop-filter: blur(0);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .romd-header::before {
+    transition-property: --romd-header-feather, background-color, backdrop-filter;
+    transition-duration: var(--romd-duration-intro);
+    transition-timing-function: var(--romd-ease-spatial);
+  }
+}
+.romd-header .romd-primary-nav {
+  --nav-inset: clamp(6px, 1vw, 1rem);
+  display: grid;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: var(--nav-inset);
+  position: relative;
+  font-size: var(--romd-card-title-size);
+  color: var(--romd-text-muted);
+  text-decoration: none;
+  white-space: nowrap;
+  border-radius: var(--mantine-radius-sm);
+}
+.romd-header .romd-primary-nav:is([aria-current], :hover, :focus-visible) { color: var(--romd-text-strong); }
+.romd-primary-nav[aria-current]::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  inset-inline: var(--nav-inset);
+  height: 3px;
+  border-radius: var(--mantine-radius-xl);
+  background: var(--romd-accent);
+}
+.romd-header :is(a, button):focus-visible { outline: 3px solid var(--romd-accent); outline-offset: 2px; }
+@media (width < 65em) {
+  .romd-header .romd-primary-nav { --nav-inset: 6px; font-size: var(--romd-body-size); }
+}
 .romd-home .romd-rail-wrap { margin-inline-end: calc(-1 * var(--romd-content-gutter)); }
-.romd-home { --romd-page-gap: var(--mantine-spacing-lg); }
+.romd-home { --romd-page-gap: var(--mantine-spacing-lg); isolation: isolate; }
 .romd-home .romd-rail {
-  --romd-rail-height: clamp(12rem, 18vw, 18.75rem);
+  --romd-rail-height: clamp(11rem, min(17vw, 30svh), 19rem);
   gap: var(--mantine-spacing-md);
   padding-block: var(--mantine-spacing-xs) var(--mantine-spacing-md);
   padding-inline-end: var(--romd-content-gutter);
@@ -260,27 +350,13 @@ body.romd-consumer {
   .romd-home .romd-rail {
     --romd-rail-height: clamp(9.75rem, 45vw, 13rem);
     gap: var(--mantine-spacing-sm);
-    padding-block-start: 4px;
+    padding-block-start: var(--mantine-spacing-xs);
   }
   .romd-all-collections { font-size: var(--romd-metadata-size); }
   .romd-all-collections svg { display: none; }
 }
 .romd-consumer-shell summary:focus-visible { outline: 2px solid var(--romd-accent); outline-offset: 4px; }
 
-.romd-browse-toolbar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 16%) minmax(0, 15%) minmax(0, 10rem) auto;
-  align-items: center;
-  gap: var(--mantine-spacing-sm);
-}
-.romd-browse-toolbar[data-compact] {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--mantine-spacing-xs);
-}
-.romd-browse-toolbar[data-compact] .romd-browse-search { grid-column: 1 / -1; }
-@media (width < 21em) {
-  .romd-browse-heading { --romd-page-heading-size: var(--mantine-h2-font-size); }
-}
 @media (width < 48em) {
   body.romd-consumer { --romd-content-gutter: var(--mantine-spacing-md); }
 }
@@ -315,124 +391,103 @@ body.romd-consumer {
 
 
 
-/* Carousel owns the full-bleed frame; every slide shares its natural height. */
-.romd-spotlight-carousel { position: relative; margin: calc(-1 * var(--mantine-spacing-xl)) calc(-1 * var(--romd-content-gutter)) 0; }
-.romd-spotlight-carousel .romd-spotlight-surface, .romd-spotlight-carousel .romd-home-spotlight { height: 100%; }
-.romd-feature-label { color: var(--romd-accent); overflow-wrap: anywhere; }
-.romd-feature-intro {
-  margin: 0;
-  overflow-wrap: anywhere;
-  text-wrap: pretty;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.romd-spotlight-carousel .romd-home-spotlight {
-  --romd-spotlight-min-height: clamp(21rem, min(33cqw, 45svh), 27rem);
-  --romd-spotlight-logo-height: clamp(80px, 10cqw, 118px);
-  --romd-spotlight-gutter: clamp(64px, 6cqw, 100px);
-  align-items: center;
-}
-.romd-spotlight-carousel .romd-home-spotlight-info {
-  --romd-spotlight-info-width: clamp(22rem, 37cqw, 32rem);
-  gap: var(--mantine-spacing-sm);
-}
-.romd-spotlight-carousel .romd-home-spotlight-info > .mantine-Group-root { gap: var(--mantine-spacing-xs); }
-.romd-spotlight-carousel .mantine-Button-root { padding-inline: var(--mantine-spacing-md); }
-.romd-spotlight-carousel .romd-game-metadata { display: flex; flex-wrap: wrap; align-items: center; }
-.romd-spotlight-carousel .romd-home-spotlight-art::after {
-  background:
-    linear-gradient(90deg, var(--romd-bg), color-mix(in srgb, var(--romd-bg) 80%, transparent) 26%, transparent 76%),
-    linear-gradient(0deg, var(--romd-bg), transparent 40%);
-}
-@container romd-spotlight (max-width: 48em) {
-  .romd-spotlight-carousel .romd-home-spotlight {
-    --romd-spotlight-min-height: 0px;
-    --romd-spotlight-logo-height: clamp(60px, 18cqw, 86px);
-    --romd-spotlight-gutter: var(--romd-content-gutter);
-    --romd-spotlight-bottom: 50px;
-    background: var(--romd-bg);
-    align-items: flex-end;
-  }
-  .romd-spotlight-carousel .romd-home-spotlight-art {
-    inset: 0 0 auto;
-    /* Keep the subject near either edge of a wide banner in the phone crop. */
-    height: clamp(120px, 39cqw, 268px);
-  }
-  .romd-spotlight-carousel .romd-home-spotlight-art::after {
-    background: linear-gradient(0deg, var(--romd-bg), transparent 42%);
-  }
-  .romd-spotlight-carousel [data-has-art] .romd-home-spotlight-content {
-    padding-top: clamp(98px, 33cqw, 224px);
-  }
-  .romd-spotlight-carousel .romd-home-spotlight-content {
-    --romd-logo-position: left center;
-    --romd-logo-fallback-alignment: center start;
-    text-align: start;
-    align-items: start;
-    gap: var(--mantine-spacing-xs);
-  }
-  .romd-spotlight-carousel .romd-home-spotlight-poster { align-self: center; }
-  .romd-spotlight-carousel .romd-home-spotlight-info {
-    --romd-spotlight-info-width: 100%;
-    align-items: start;
-    gap: var(--mantine-spacing-xs);
-  }
-  .romd-spotlight-carousel .romd-home-spotlight-content .romd-hero { max-width: none; }
-  .romd-spotlight-carousel .romd-game-metadata-badges,
-  .romd-spotlight-carousel .romd-game-metadata-facts { justify-content: flex-start; }
-  .romd-spotlight-carousel .romd-platform-mark img { width: auto; max-width: 110px; height: 36px; }
-  .romd-spotlight-carousel .mantine-Button-root { padding-inline: var(--mantine-spacing-sm); }
-  .romd-spotlight-carousel .romd-home-spotlight-info > .mantine-Group-root { margin-top: 0; }
-}
-/* Position the returning slide for the view transition capture before Embla sets its inline transform. */
-.romd-spotlight-slides {
-  align-items: stretch;
-  transform: translateX(calc(var(--romd-spotlight-start-index, 0) * -100%));
-}
-.romd-spotlight-slides:dir(rtl) {
-  transform: translateX(calc(var(--romd-spotlight-start-index, 0) * 100%));
-}
-.romd-spotlight-control { background: color-mix(in srgb, var(--romd-bg) 45%, transparent); color: var(--romd-text-strong); border: 1px solid transparent; box-shadow: none; opacity: .75; }
-.romd-spotlight-control:hover { background: var(--romd-panel); opacity: 1; }
-.romd-spotlight-control:focus-visible, .romd-spotlight-indicator:focus-visible { outline: 2px solid var(--romd-text-strong); outline-offset: 3px; }
-.romd-spotlight-pagination { position: absolute; inset-inline: 0; bottom: var(--mantine-spacing-md); display: flex; justify-content: center; pointer-events: none; }
-.romd-spotlight-indicator { width: 44px; height: 44px; display: grid; place-items: center; pointer-events: auto; border-radius: var(--mantine-radius-xl); }
-.romd-spotlight-indicator span { width: 8px; height: 8px; border-radius: var(--mantine-radius-xl); background: var(--romd-text-muted); }
-.romd-spotlight-indicator[aria-current] span { width: 28px; background: var(--romd-text-strong); }
-/* At tablet widths the centered indicators would intercept the second action. */
-@media (48em < width < 80em) {
-  .romd-spotlight-pagination {
-    justify-content: flex-end;
-    padding-inline-end: var(--romd-content-gutter);
-  }
-}
-@media (max-width: 48em) {
-  .romd-spotlight-pagination { bottom: 0; }
-  .romd-spotlight-controls { top: auto; bottom: 0; }
-}
-
-/* Keep the boxes legible while a settled selection colours its own shelf. */
-.romd-art-shelf { position: relative; isolation: isolate; }
-.romd-rail-backdrop {
-  position: absolute;
-  pointer-events: none;
-  inset: -1.25rem 0;
-  z-index: -1;
-  opacity: .32;
-  overflow: hidden;
-  mask-image: linear-gradient(transparent, black 28%, black 72%, transparent);
-}
-.romd-rail-backdrop::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, var(--romd-bg), transparent 72%, var(--romd-bg)); }
-.romd-rail-backdrop img { width: 100%; height: 100%; object-fit: cover; }
-@media (prefers-reduced-motion: no-preference) {
-  .romd-rail-backdrop { animation: shelf-enter var(--romd-duration-chrome) var(--romd-ease-standard); }
-}
-@keyframes shelf-enter { from { opacity: 0; } }
-
 /* Leave space for the five top-level destinations on compact landscape screens. */
-@media (min-width: 48em) and (max-width: 56em) {
+@media (min-width: 48em) and (max-width: 59em) {
   .romd-consumer-shell .romd-brand-icon { display: inline-block; }
   .romd-consumer-shell .romd-brand-wordmark { display: none; }
+}
+
+/* Keep the score, platform and release facts legible over busy illustrations. */
+.romd-consumer-shell .romd-game-metadata-badges { gap: var(--mantine-spacing-xs) var(--mantine-spacing-md); }
+.romd-consumer-shell .romd-game-metadata-facts { color: var(--romd-text-body); }
+.romd-consumer-shell .romd-game-metadata-score { gap: 5px; }
+.romd-consumer-shell .romd-game-metadata-score svg { fill: var(--romd-catalog-accent); color: var(--romd-catalog-accent); }
+.romd-consumer-shell .romd-platform-badge {
+  min-height: 1.75rem;
+  padding: 0 var(--mantine-spacing-xs);
+  color: var(--romd-text-strong);
+  background: var(--romd-panel-strong);
+  border-color: var(--romd-border);
+  font-size: var(--romd-metadata-size);
+}
+
+/* The outline follows the box, leaving the caption on the same baseline. */
+html[data-navigation-input] .romd-consumer-shell .romd-poster > a:has(.romd-game-poster-surface):focus {
+  outline: none;
+  box-shadow: none;
+}
+.romd-poster > a:focus-visible .romd-game-poster-surface,
+html[data-navigation-input] .romd-poster > a:focus .romd-game-poster-surface {
+  outline: 3px solid var(--romd-text-strong);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px var(--romd-surface-deepest), 0 4px 22px var(--romd-accent-glow);
+}
+@media (any-hover: hover) {
+  html:not([data-navigation-input]) .romd-poster > a:hover .romd-game-poster-surface {
+    outline: 2px solid var(--romd-accent);
+    outline-offset: 3px;
+  }
+}
+.romd-shelf-cover { scroll-margin-block: 4rem 1rem; }
+.romd-shelf-selection { display: none; }
+@media (min-width: 56em) {
+  .romd-home .romd-shelf-heading { min-height: 2rem; }
+  .romd-home .romd-shelf-selection {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    align-items: center;
+    gap: var(--mantine-spacing-md);
+    border-inline-start: 1px solid var(--romd-border);
+    padding-inline-start: var(--mantine-spacing-md);
+    pointer-events: none;
+  }
+  .romd-shelf-selection > span, .romd-shelf-selection .romd-game-metadata-facts li {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--romd-text-body);
+  }
+  .romd-shelf-selection .romd-game-metadata {
+    display: flex;
+    align-items: center;
+    font-size: var(--romd-metadata-size);
+    max-width: 58%;
+    max-height: 2rem;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .romd-shelf-selection .romd-game-metadata-badges,
+  .romd-shelf-selection .romd-game-metadata-facts { flex-wrap: nowrap; min-width: 0; }
+  .romd-shelf-selection .romd-game-metadata-badges { flex: none; }
+  .romd-shelf-selection .romd-rating-mark { height: 1.5rem; }
+  .romd-shelf-selection .romd-game-metadata-facts li:first-child { flex-shrink: 0; }
+}
+.romd-game-backdrop {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+/* In a detail panel only the related shelf should pick up the colour. */
+.romd-art-shelf { position: relative; }
+.romd-art-shelf:not(.romd-home *) { isolation: isolate; }
+.romd-art-shelf:not(.romd-home *) .romd-game-backdrop {
+  position: absolute;
+  mask-image: linear-gradient(transparent, black 25%, black 75%, transparent);
+}
+html[data-navigation-input] .romd-art-shelf:not(:focus-within) .romd-shelf-selection { display: none; }
+.romd-game-backdrop img {
+  object-fit: cover !important;
+  transform: scale(1.06);
+  filter: blur(15px) saturate(1.15);
+}
+.romd-game-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, var(--romd-panel-strong), transparent 75%),
+    color-mix(in srgb, var(--romd-surface-deepest) 65%, transparent);
 }

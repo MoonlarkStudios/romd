@@ -1,3 +1,4 @@
+import { romdLayout } from '@romd/foundation';
 import { control } from './navigationActions';
 
 export type Direction = 'up' | 'down' | 'left' | 'right';
@@ -97,12 +98,63 @@ export function neighbour(current: HTMLElement, items: HTMLElement[], direction:
   return winner;
 }
 
+export function focusFirstShelf(from: HTMLElement) {
+  const shelves = from.closest('.romd-home')?.querySelector<HTMLElement>('[data-home-shelves]');
+  const target = shelves && firstControl(shelves);
+  if (!target) return false;
+  focusControl(target);
+  return true;
+}
+
+// Commit focus before starting the scroll. A second direction can immediately
+// retarget native scrolling, even while the previous row is still in flight.
+function revealHomeControl(item: HTMLElement) {
+  const feature = item.closest('[data-controller-spotlight]');
+  const shelf = item.closest('[data-home-shelves] [data-controller-shelf]');
+  if (!feature && !shelf) return false;
+
+  const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? 'instant'
+    : 'smooth';
+  const rect = item.getBoundingClientRect();
+  const inset = romdLayout.headerHeight + romdLayout.sectionGap;
+  const top = shelf ? window.scrollY + shelf.getBoundingClientRect().top - inset : 0;
+  // Long descriptions and short landscape windows can put a control below the
+  // fold even with its heading at the top. Keep the action above the hints.
+  const visible =
+    feature && feature.getBoundingClientRect().height <= window.innerHeight
+      ? 0
+      : window.scrollY + rect.bottom - window.innerHeight + inset;
+  window.scrollTo({
+    top: Math.max(0, top, visible),
+    behavior,
+  });
+
+  const rail = item.closest<HTMLElement>('[data-navigation-rail]');
+  if (rail) {
+    const bounds = rail.getBoundingClientRect();
+    const left =
+      Math.min(0, rect.left - bounds.left - 10) + Math.max(0, rect.right - bounds.right + 10);
+    if (left)
+      rail.scrollBy({
+        left,
+        behavior: 'instant',
+      });
+  }
+  return true;
+}
+
 export function focusControl(item: HTMLElement | undefined) {
   if (!item) return;
   item.focus({
     preventScroll: true,
   });
-  if (document.activeElement !== item || item.closest('[data-controller-header]')) return;
+  if (document.activeElement !== item) return;
+  if (item.closest('[data-controller-header]')) {
+    if (item.getBoundingClientRect().top < 0) window.scrollTo(0, 0);
+    return;
+  }
+  if (revealHomeControl(item)) return;
   item.scrollIntoView({
     block: 'nearest',
     inline: 'nearest',
@@ -130,7 +182,54 @@ export function moveFocus(current: HTMLElement, direction: Direction, layer?: HT
   if (!layer && inHeader && direction === 'down' && main) {
     return focusControl(firstControl(main));
   }
+  if (layer && direction === 'down' && current.matches('[data-controller-search] input')) {
+    const result = controls(layer).find(
+      (item) =>
+        !item.closest('form') &&
+        (current.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    );
+    if (result) return focusControl(result);
+  }
+  if (
+    !layer &&
+    direction === 'left' &&
+    current.matches('.romd-browse-results [data-controller-default]')
+  ) {
+    // The sticky filter control can sit beside any row. Keep horizontal movement
+    // within that row until the first column, then open without moving focus off the card.
+    const results = current.closest<HTMLElement>('.romd-browse-results');
+    if (results) {
+      const previous = neighbour(current, controls(results), 'left');
+      if (previous) return focusControl(previous);
+      return control('filters')?.click();
+    }
+  }
   const horizontal = direction === 'left' || direction === 'right';
+  // The drawer scrolls between two fixed rows. Measuring all three regions
+  // together would jump to Apply before reaching the options below the fold.
+  const options = layer?.querySelector<HTMLElement>('[data-controller-filter-options]');
+  if (options && layer) {
+    if (options.contains(current)) {
+      const next = neighbour(current, controls(options), direction);
+      if (next || horizontal) return focusControl(next);
+      const fixed = controls(layer).filter((item) => !options.contains(item));
+      return focusControl(direction === 'up' ? fixed[0] : fixed.at(-1));
+    }
+    if (!horizontal) {
+      const before =
+        (current.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      if (before && direction === 'down') return focusControl(controls(options)[0]);
+      if (!before && direction === 'up') return focusControl(controls(options).at(-1));
+      return;
+    }
+    return focusControl(
+      neighbour(
+        current,
+        controls(layer).filter((item) => !options.contains(item)),
+        direction,
+      ),
+    );
+  }
   const rail = horizontal && current.closest<HTMLElement>('[data-navigation-rail]');
   // Overflowing guides need a reading position of their own so Select
   // can't activate a link that has scrolled behind the sticky header.

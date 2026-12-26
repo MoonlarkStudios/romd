@@ -1,4 +1,4 @@
-import { Button, Group, Modal, Text } from '@mantine/core';
+import { ActionIcon, Button, Group, Modal, Text } from '@mantine/core';
 import type { ConsumerTitleCard } from '@romd/consumer-api-client';
 import { IconArrowRight, IconDice5, IconRefresh } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
@@ -18,6 +18,7 @@ interface PickProps {
   cursor?: string | null;
   disabled?: boolean;
   size?: 'sm' | 'md';
+  compact?: boolean;
 }
 
 export function SurpriseMe(props: PickProps) {
@@ -27,17 +28,33 @@ export function SurpriseMe(props: PickProps) {
     user?.id,
     ...pickScope(props.source),
   ]);
+  const trigger = {
+    onClick: () => setOpen(true),
+    disabled: !props.games.length || props.disabled,
+  };
   return (
     <>
-      <Button
-        variant="default"
-        size={props.size ?? 'md'}
-        leftSection={<IconDice5 size={18} />}
-        onClick={() => setOpen(true)}
-        disabled={!props.games.length || props.disabled}
-      >
-        Surprise me
-      </Button>
+      {props.compact ? (
+        <ActionIcon
+          variant="default"
+          size="input-md"
+          radius="xl"
+          aria-label="Surprise me"
+          title="Surprise me"
+          {...trigger}
+        >
+          <IconDice5 size={20} />
+        </ActionIcon>
+      ) : (
+        <Button
+          variant="default"
+          size={props.size ?? 'md'}
+          leftSection={<IconDice5 size={18} />}
+          {...trigger}
+        >
+          Surprise me
+        </Button>
+      )}
       <Modal
         opened={open}
         onClose={() => setOpen(false)}

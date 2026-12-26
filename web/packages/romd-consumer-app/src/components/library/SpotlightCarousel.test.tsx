@@ -37,6 +37,65 @@ describe('SpotlightCarousel', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it('finishes a wheel gesture between screens and ignores stale wheel input after a click', () => {
+    const scroll = vi.fn();
+    vi.stubGlobal('scrollTo', scroll);
+    vi.stubGlobal('scrollY', 90);
+    const { container } = render(
+      <div className="romd-home">
+        <SpotlightCarousel
+          titles={[
+            {
+              id: 'game',
+              name: 'Game',
+              system,
+              releaseCount: 1,
+            },
+          ]}
+        />
+        <div data-home-shelves>
+          <a
+            href="/titles/one"
+            data-controller-default
+          >
+            First game
+          </a>
+        </div>
+      </div>,
+    );
+    const feature = container.querySelector('[data-controller-spotlight]') as HTMLElement;
+    feature.getBoundingClientRect = () =>
+      new DOMRect(0, -90, window.innerWidth, window.innerHeight);
+    const finish = () => fireEvent(window, new Event('scrollend'));
+    fireEvent.wheel(feature, {
+      deltaY: 90,
+    });
+    finish();
+    expect(scroll).toHaveBeenLastCalledWith({
+      top: window.innerHeight,
+      behavior: 'smooth',
+    });
+    fireEvent.wheel(feature, {
+      deltaY: -60,
+    });
+    finish();
+    expect(scroll).toHaveBeenLastCalledWith({
+      top: 0,
+      behavior: 'smooth',
+    });
+    fireEvent.wheel(feature, {
+      deltaY: -60,
+    });
+    fireEvent.pointerDown(feature);
+    finish();
+    fireEvent.wheel(feature, {
+      deltaX: 50,
+      deltaY: 30,
+    });
+    finish();
+    expect(scroll).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     1,
     2,

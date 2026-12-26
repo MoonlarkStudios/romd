@@ -74,6 +74,14 @@ const shortcuts = [
     pad: 'Top',
   },
   {
+    label: 'Browse filters',
+    keys: [
+      'F',
+    ],
+    icon: <kbd>LT</kbd>,
+    pad: 'Left trigger',
+  },
+  {
     label: 'Collection / Play Later',
     keys: [
       'X',
@@ -178,8 +186,7 @@ export function QuickMenu() {
                 <th scope="row">{label}</th>
                 <td>
                   <span className={classes.pad}>
-                    {icon}
-                    {pad && <span>{pad}</span>}
+                    {icon} {pad && <span>{pad}</span>}
                   </span>
                 </td>
                 <td>

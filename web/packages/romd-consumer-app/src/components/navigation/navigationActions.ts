@@ -1,5 +1,7 @@
 type Control =
   | 'search'
+  | 'filters'
+  | 'apply-filters'
   | 'guide'
   | 'drawer'
   | 'cancel'

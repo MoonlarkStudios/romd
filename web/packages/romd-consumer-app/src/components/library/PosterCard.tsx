@@ -17,8 +17,8 @@ interface PosterCardProps {
   title: PosterTitle;
   position?: string;
   collectionId?: string;
-  /** Rails reveal the name on hover or focus; grids always show it below the cover. */
-  caption: 'reveal' | 'below';
+  /** Shelves follow the box shape. Grids align the captions in uniform columns. */
+  caption: 'shelf' | 'below';
   /** Shown below the name in grids; leave it out where every title shares a system. */
   showSystem?: boolean;
   matchedName?: string | null;
@@ -34,25 +34,22 @@ export function PosterCard({
   matchedName,
   playLaterAction,
 }: PosterCardProps) {
-  const reveal = caption === 'reveal';
-  const poster = reveal
-    ? title.artwork?.find((item) => item.role === 'Poster' && item.url)
-    : undefined;
+  const shelf = caption === 'shelf';
+  const poster = title.artwork?.find((item) => item.role === 'Poster' && item.url);
   const width = poster?.width ?? poster?.originalWidth;
   const height = poster?.height ?? poster?.originalHeight;
-  const aspect =
-    width && height && width > 0 && height > 0
-      ? Math.min(1.5, Math.max(0.55, width / height))
-      : undefined;
+  const aspect = width && height && width > 0 && height > 0 ? width / height : undefined;
+  const frame = shelf && aspect ? Math.min(1.5, Math.max(0.55, aspect)) : undefined;
+  const year = title.releaseDate?.match(/^\d{4}(?=-|$)/)?.[0];
 
   return (
     <Box
       component="li"
       className="romd-poster"
       style={
-        aspect
+        frame
           ? {
-              '--romd-poster-aspect': aspect,
+              '--romd-poster-aspect': frame,
             }
           : undefined
       }
@@ -68,10 +65,10 @@ export function PosterCard({
         data-controller-select="View game"
         data-controller-position={position}
         data-controller-system={title.system.compactLabel}
-        aria-description={!reveal && showSystem ? title.system.name : undefined}
-        className={reveal ? 'romd-shelf-cover' : undefined}
+        aria-description={showSystem ? title.system.name : undefined}
+        className={shelf ? 'romd-shelf-cover' : undefined}
         style={{
-          display: reveal ? 'grid' : 'block',
+          display: 'block',
           color: 'inherit',
           textDecoration: 'none',
         }}
@@ -80,40 +77,32 @@ export function PosterCard({
           <ArtworkImage
             artwork={title.artwork}
             fullImagePosition="center bottom"
+            fillGaps={aspect !== undefined && Math.abs(aspect - (frame ?? 2 / 3)) > 0.03}
             style={{
               aspectRatio: 'var(--romd-poster-aspect)',
             }}
             fallback={<ArtworkFallback name={title.name} />}
           />
         </GamePosterSurface>
-        {reveal ? (
+        <Box className="romd-poster-caption">
           <Text
-            className="romd-body romd-shelf-name"
-            aria-hidden
+            className="romd-card-title"
+            lineClamp={shelf ? 1 : 2}
+            title={title.name}
           >
             {title.name}
           </Text>
-        ) : (
-          <Box className="romd-poster-caption">
+          {(showSystem || year) && (
             <Text
-              className="romd-card-title"
-              lineClamp={2}
-              title={title.name}
+              className="romd-metadata"
+              lineClamp={1}
+              title={showSystem ? title.system.name : undefined}
             >
-              {title.name}
+              {showSystem && <span>{title.system.compactLabel}</span>}
+              {year && <span>{year}</span>}
             </Text>
-            {showSystem && (
-              <Text
-                className="romd-metadata"
-                c="dimmed"
-                lineClamp={1}
-                title={title.system.name}
-              >
-                {title.system.compactLabel}
-              </Text>
-            )}
-          </Box>
-        )}
+          )}
+        </Box>
       </Box>
       {matchedName && (
         <Text

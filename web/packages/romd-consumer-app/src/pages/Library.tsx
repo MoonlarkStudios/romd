@@ -1,40 +1,43 @@
 import {
   ActionIcon,
-  Box,
   Button,
-  CloseButton,
+  Drawer,
   Group,
-  Pill,
-  Select,
   SimpleGrid,
   Stack,
-  Text,
-  TextInput,
-  Title,
   VisuallyHidden,
 } from '@mantine/core';
-import { useDebouncedCallback, useMediaQuery } from '@mantine/hooks';
+import { useDebouncedValue } from '@mantine/hooks';
 import type { ConsumerTitleCard } from '@romd/consumer-api-client';
+import { romdMotion } from '@romd/foundation';
 import {
   IconAdjustmentsHorizontal,
+  IconChevronDown,
   IconLayoutGrid,
   IconList,
-  IconSearch,
+  IconX,
 } from '@tabler/icons-react';
-import { memo, useEffect, useId, useRef, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router';
+import { memo, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigationType, useSearchParams } from 'react-router';
 import classes from '../components/discovery/Browse.module.css';
-import { DiscoveryStrip, systemLabel } from '../components/discovery/DiscoveryStrip';
-import { GamePreview } from '../components/discovery/GamePreview';
+import {
+  BrowseFilters,
+  type BrowseOptions,
+  sortLabels,
+} from '../components/discovery/BrowseFilters';
+import filterClasses from '../components/discovery/BrowseFilters.module.css';
+import { BrowseSelection } from '../components/discovery/BrowseSelection';
 import { LoadMoreGames } from '../components/discovery/LoadMoreGames';
-import { CollectionMatches, Recents } from '../components/discovery/SearchResults';
+import { CollectionMatches } from '../components/discovery/SearchResults';
 import { SurpriseMe } from '../components/discovery/SurpriseMe';
 import { useCoverPreview } from '../components/discovery/useCoverPreview';
 import { useRecentSearches } from '../components/discovery/useRecentSearches';
+import { GameBackdrop } from '../components/library/GameBackdrop';
 import { PlayLaterButton } from '../components/library/PlayLaterButton';
 import { PosterCard } from '../components/library/PosterCard';
 import { PosterGridSkeleton } from '../components/library/PosterGridSkeleton';
 import { TitleListRow, TitleListSkeleton } from '../components/library/TitleListRow';
+import { control } from '../components/navigation/navigationActions';
 import { TitleCardContext } from '../components/navigation/TitleCardContext';
 import { LibraryUnavailable } from '../components/status/LibraryUnavailable';
 import { StatusState } from '../components/status/StatusState';
@@ -42,39 +45,12 @@ import {
   type ConsumerCatalogSearchParams,
   useCatalogSearch,
   useCurrentLibrary,
-  usePlatforms,
 } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useRefreshLibrary } from '../hooks/useLibraryRefresh';
 import { usePlayLaterMembership } from '../hooks/usePlayLater';
 import { ConsumerLibraryUnavailableError } from '../services/libraryErrors';
-
-const sortOptions = [
-  {
-    value: 'name',
-    label: 'Title (A-Z)',
-  },
-  {
-    value: 'rating',
-    label: 'Rating',
-  },
-];
-
-const searchSortOptions = [
-  {
-    value: 'relevance',
-    label: 'Best match',
-  },
-  ...sortOptions,
-];
-
-function withSearchQuery(params: URLSearchParams, value: string) {
-  const next = new URLSearchParams(params);
-  const query = value.trim();
-  if (query) next.set('q', query);
-  else next.delete('q');
-  return next;
-}
+import { formatCount } from '../utils/format';
 
 interface BrowseGameProps {
   title: ConsumerTitleCard;
@@ -83,8 +59,7 @@ interface BrowseGameProps {
   retryPlayLater?: () => void;
 }
 
-// Browse renders on every keystroke. Membership arrives as separate props because
-// its object is rebuilt each time, which would defeat the memo.
+// Moving the selection should not re-render every other game.
 const BrowseGame = memo(function BrowseGame({
   title,
   viewMode,
@@ -122,65 +97,37 @@ const BrowseGame = memo(function BrowseGame({
 });
 
 export function Library() {
-  const [urlSearchParams, setSearchParams] = useSearchParams();
-  useDocumentTitle('Browse games');
+  const [params, setSearchParams] = useSearchParams();
   const location = useLocation();
-  const urlQuery = urlSearchParams.get('q') ?? '';
-  const searchTerm = urlQuery.trim();
-  const [query, setQuery] = useState(urlQuery);
+  const navigationType = useNavigationType();
+  const searchTerm = params.get('q')?.trim() ?? '';
   const history = useRecentSearches();
-  const [showHistory, setShowHistory] = useState(false);
-  const { previewId, events } = useCoverPreview(location.search);
-  const searchInput = useRef<HTMLInputElement>(null);
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const filtersId = useId();
-  const compactToolbar = useMediaQuery('(width < 48em)', undefined, {
-    getInitialValueInEffect: false,
+  const { previewId, events } = useCoverPreview(location.search, {
+    immediateFocus: true,
   });
+  const [backgroundId] = useDebouncedValue(previewId, romdMotion.durationMs.focus);
+  const browse = useRef<HTMLDivElement>(null);
+  const [drawer, setDrawer] = useState<'filters' | 'sort'>();
+  const applied = useRef(false);
+  const [focusResults, setFocusResults] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() =>
     window.localStorage.getItem('romd.library.viewMode') === 'list' ? 'list' : 'grid',
   );
-  const commitQuery = useDebouncedCallback((value: string) => {
-    setSearchParams((current) => withSearchQuery(current, value), {
-      replace: true,
-    });
-  }, 250);
-  const systemKey = urlSearchParams.get('systemKey');
-  const genre = urlSearchParams.get('genre');
-  const sortParam = urlSearchParams.get('sortBy');
-  const sortBy =
-    sortParam === 'name' || sortParam === 'rating' ? sortParam : searchTerm ? 'relevance' : 'name';
+  const systemKey = params.get('systemKey') || undefined;
+  const genre = params.get('genre') || undefined;
+  const sortParam = params.get('sortBy');
+  const defaultSort = searchTerm ? 'relevance' : 'name';
+  const sortBy = sortParam === 'name' || sortParam === 'rating' ? sortParam : defaultSort;
 
   const libraryQuery = useCurrentLibrary();
   const refresh = useRefreshLibrary();
   const library = libraryQuery.data;
   const platforms = library?.platforms ?? [];
   const genres = library?.genres ?? [];
-  const systems = usePlatforms('name', {
-    limit: 100,
-    enabled: platforms.length > 0,
-  });
-  const consoles = new Map(
-    systems.data?.pages.flatMap((page) =>
-      page.items.map(
-        (system) =>
-          [
-            system.key,
-            system,
-          ] as const,
-      ),
-    ),
-  );
-  const systemOptions = platforms.map((facet) => ({
-    value: facet.id,
-    label: systemLabel(facet, consoles.get(facet.id)),
-    name: facet.name,
-  }));
-
   const catalogSearchParams: ConsumerCatalogSearchParams = {
     query: searchTerm || undefined,
-    systemKey: systemKey ?? undefined,
-    genre: genre ?? undefined,
+    systemKey,
+    genre,
     sortBy,
   };
 
@@ -189,55 +136,70 @@ export function Library() {
     enabled: !!library,
     keepPreviousResults: true,
   });
-  // The previous search's results stay visible, dimmed, until the new ones arrive.
   const refreshing = catalogQuery.isPlaceholderData;
   // A failed later page keeps the loaded games and offers its own retry.
   const catalogFailed = catalogQuery.isError && !catalogQuery.isFetchNextPageError;
-
   const titles = catalogQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const playLater = usePlayLaterMembership(catalogQuery.data?.pages);
   const loadedResultCount = titles.length;
-  const draftPending = query.trim() !== searchTerm;
+  const loadingResults = loadedResultCount === 0 && (catalogQuery.isLoading || refreshing);
 
-  // URL navigation owns the committed query. Cancel drafts instead of writing an old
-  // debounced value back over Clear all or a browser-history entry.
+  // Searches are new history entries. Returning to a previous one restores its
+  // saved cover instead of restarting at the first result.
   useEffect(() => {
-    commitQuery.cancel();
-    setQuery(new URLSearchParams(location.search).get('q') ?? '');
+    if (navigationType === 'PUSH' && location.state?.catalogSearch) setFocusResults(true);
   }, [
     location,
-    commitQuery,
+    navigationType,
   ]);
 
-  const changeQuery = (value: string) => {
-    setQuery(value);
-    commitQuery(value);
-  };
+  useEffect(() => {
+    if (!focusResults || !library || refreshing || loadingResults) return;
+    setFocusResults(false);
+    const target = browse.current?.querySelector<HTMLElement>(
+      '.romd-browse-results [data-controller-default]',
+    );
+    (target ?? control('filters'))?.focus({
+      preventScroll: true,
+    });
+    if (window.scrollY) window.scrollTo(0, 0);
+  }, [
+    focusResults,
+    library,
+    refreshing,
+    loadingResults,
+  ]);
 
-  const updateFilter = (name: string, value: string | null) => {
-    commitQuery.cancel();
-    const next = withSearchQuery(urlSearchParams, query);
-    if (value) {
-      next.set(name, value);
-    } else {
-      next.delete(name);
-    }
-
+  function update(next: URLSearchParams) {
     setSearchParams(next, {
       replace: true,
+      state: location.state?.catalogSearch ? location.state : null,
     });
-  };
+  }
 
-  const clearFilters = () => {
-    commitQuery.cancel();
-    setQuery('');
-    setSearchParams(
-      {},
-      {
-        replace: true,
-      },
-    );
-  };
+  function remove(key: string) {
+    const next = new URLSearchParams(params);
+    next.delete(key);
+    if (key === 'q' && sortBy === 'relevance') next.delete('sortBy');
+    update(next);
+    setFocusResults(true);
+  }
+
+  function apply(next: BrowseOptions) {
+    setDrawer(undefined);
+    if (next.systemKey === systemKey && next.genre === genre && next.sortBy === sortBy) return;
+    const values = new URLSearchParams(params);
+    for (const [key, value] of Object.entries({
+      systemKey: next.systemKey,
+      genre: next.genre,
+      sortBy: next.sortBy === defaultSort ? undefined : next.sortBy,
+    })) {
+      if (value) values.set(key, value);
+      else values.delete(key);
+    }
+    applied.current = true;
+    update(values);
+  }
 
   const changeViewMode = (mode: 'grid' | 'list') => {
     setViewMode(mode);
@@ -259,9 +221,9 @@ export function Library() {
     },
   ].filter((filter) => filter.value);
   const selectionCount =
-    activeFilters.length +
-    Number(Boolean(query.trim())) +
-    Number(sortBy !== (searchTerm ? 'relevance' : 'name'));
+    activeFilters.length + Number(Boolean(searchTerm)) + Number(sortBy !== defaultSort);
+  const heading = searchTerm || activeFilters.length ? 'Results' : 'All games';
+  useDocumentTitle(heading);
   const emptyLibrary = library?.counts.availableTitleCount === 0;
 
   if (libraryQuery.isLoading && !library) {
@@ -281,8 +243,8 @@ export function Library() {
     );
   }
 
-  const preview = titles.find((title) => title.id === previewId) ?? titles[0];
-  const cinematic = viewMode === 'grid' && !searchTerm && !!preview && !catalogFailed;
+  const selected = titles.find((title) => title.id === previewId) ?? titles[0];
+  const background = titles.find((title) => title.id === backgroundId) ?? titles[0];
   const scopedName =
     [
       searchTerm,
@@ -290,77 +252,6 @@ export function Library() {
     ]
       .filter(Boolean)
       .join(' · ') || 'All games';
-  const surprise = (
-    <SurpriseMe
-      source={{
-        filters: catalogSearchParams,
-      }}
-      games={titles}
-      cursor={catalogQuery.data?.pages.at(-1)?.nextCursor}
-      disabled={draftPending || refreshing || catalogFailed}
-      label={scopedName}
-      size={compactToolbar ? 'md' : 'sm'}
-    />
-  );
-  function submitSearch(term: string) {
-    history.remember(term);
-    setShowHistory(false);
-    commitQuery.cancel();
-    setQuery(term);
-    setSearchParams(withSearchQuery(urlSearchParams, term), {
-      replace: true,
-    });
-  }
-
-  const controlSize = compactToolbar ? 'md' : 'sm';
-  const filterFields = (
-    <>
-      <Select
-        size={controlSize}
-        aria-label="Platform"
-        placeholder="All systems"
-        clearable
-        clearButtonProps={{
-          'aria-label': 'Clear system',
-          'aria-hidden': false,
-          tabIndex: 0,
-        }}
-        searchable
-        openOnFocus={false}
-        value={systemKey}
-        onChange={(value) => updateFilter('systemKey', value)}
-        data={systemOptions}
-        renderOption={({ option }) =>
-          platforms.find((facet) => facet.id === option.value)?.name ?? option.label
-        }
-        filter={({ search }) =>
-          systemOptions.filter((option) =>
-            `${option.name} ${option.label}`.toLowerCase().includes(search.trim().toLowerCase()),
-          )
-        }
-      />
-      <Select
-        size={controlSize}
-        aria-label="Genre"
-        placeholder="All genres"
-        clearable
-        clearButtonProps={{
-          'aria-label': 'Clear genre',
-          'aria-hidden': false,
-          tabIndex: 0,
-        }}
-        searchable
-        openOnFocus={false}
-        value={genre}
-        onChange={(value) => updateFilter('genre', value)}
-        data={genres.map((facet) => ({
-          value: facet.name,
-          label: facet.name,
-        }))}
-      />
-    </>
-  );
-
   const viewSwitch = (
     <ActionIcon.Group
       role="group"
@@ -371,7 +262,7 @@ export function Library() {
         aria-label="Grid view"
         aria-pressed={viewMode === 'grid'}
         onClick={() => changeViewMode('grid')}
-        size={compactToolbar ? 'xl' : 'lg'}
+        size="input-md"
       >
         <IconLayoutGrid size={18} />
       </ActionIcon>
@@ -380,339 +271,316 @@ export function Library() {
         aria-label="List view"
         aria-pressed={viewMode === 'list'}
         onClick={() => changeViewMode('list')}
-        size={compactToolbar ? 'xl' : 'lg'}
+        size="input-md"
       >
         <IconList size={18} />
       </ActionIcon>
     </ActionIcon.Group>
   );
-  const showCount =
-    selectionCount > 0 && !draftPending && !refreshing && !catalogFailed && loadedResultCount > 0;
-  const loadingResults =
-    loadedResultCount === 0 && (catalogQuery.isLoading || draftPending || refreshing);
+  const showCount = selectionCount > 0 && !refreshing && !catalogFailed && loadedResultCount > 0;
   const resultCount = `${loadedResultCount} ${loadedResultCount === 1 ? 'game' : 'games'}${
     catalogQuery.hasNextPage ? ' shown' : ''
   }`;
-  const resultSummary = (
-    <>
-      {showCount && (
-        // The visible count moves with the layout; the status region below announces it.
-        <Text
-          size="sm"
-          c="dimmed"
-          aria-hidden
-        >
-          {resultCount}
-        </Text>
-      )}
-      {selectionCount > 1 && (
-        <Button
-          ml="auto"
-          variant="subtle"
-          color="gray"
-          size="compact-sm"
-          onClick={clearFilters}
-        >
-          Clear all
-        </Button>
-      )}
-    </>
-  );
-
+  const total =
+    !searchTerm && !activeFilters.length ? library?.counts.availableTitleCount : undefined;
+  const count = total ?? loadedResultCount;
+  const filterLabel = activeFilters.length ? `Filters (${activeFilters.length})` : 'Filters';
+  const openFilters = () => setDrawer('filters');
+  const hasGames = !catalogFailed && !!selected;
+  const matchCollections = searchTerm && !activeFilters.length;
   return (
-    <Stack
-      gap="md"
+    <div
+      ref={browse}
       className={classes.browse}
       onClickCapture={(event) => {
         if (event.target instanceof Element && event.target.closest('[data-title-card-link]'))
           history.remember(searchTerm);
       }}
     >
-      {cinematic && (
-        <div
-          className={classes.preview}
-          aria-hidden
-        >
-          <GamePreview
-            game={preview}
-            eyebrow={<span className={`romd-eyebrow ${classes.eyebrow}`}>Browse games</span>}
-          />
+      {hasGames && <GameBackdrop game={background} />}
+      <div className={classes.toolbar}>
+        <div className={classes.heading}>
+          <h1 className="romd-page-heading">{heading}</h1>
+          {!refreshing && !catalogFailed && (total != null || loadedResultCount > 0) && (
+            <span className={classes.count}>
+              {formatCount(count)}
+              {total == null && catalogQuery.hasNextPage && '+'}
+            </span>
+          )}
+          {matchCollections && hasGames && (
+            <CollectionMatches
+              compact
+              term={searchTerm}
+              onSelect={() => history.remember(searchTerm)}
+            />
+          )}
         </div>
-      )}
-      <Stack
-        className={classes.toolbar}
-        data-preview={cinematic || undefined}
-      >
-        {cinematic && library && (library.platforms.length > 0 || library.genres.length > 0) && (
-          <DiscoveryStrip
-            library={library}
-            consoles={consoles}
+        {(searchTerm || activeFilters.length > 0) && (
+          <div className={classes.chips}>
+            {searchTerm && (
+              <button
+                type="button"
+                aria-label={`Clear search for ${searchTerm}`}
+                title={searchTerm}
+                onClick={() => remove('q')}
+              >
+                <span>“{searchTerm}”</span>
+                <IconX
+                  size={15}
+                  aria-hidden
+                />
+              </button>
+            )}
+            {activeFilters.map(({ key, label }) => (
+              <button
+                key={key}
+                type="button"
+                aria-label={`Remove ${label}`}
+                title={label}
+                onClick={() => remove(key)}
+              >
+                <span>{label}</span>
+                <IconX
+                  size={15}
+                  aria-hidden
+                />
+              </button>
+            ))}
+            {selectionCount > 1 && (
+              <button
+                type="button"
+                className={classes.clear}
+                onClick={() => {
+                  update(new URLSearchParams());
+                  setFocusResults(true);
+                }}
+              >
+                Clear all
+              </button>
+            )}
+          </div>
+        )}
+        <button
+          type="button"
+          className={classes.sort}
+          aria-haspopup="dialog"
+          aria-expanded={drawer === 'sort'}
+          onClick={() => setDrawer('sort')}
+        >
+          <span>Sort by</span> {sortLabels[sortBy]}{' '}
+          <IconChevronDown
+            size={16}
+            aria-hidden
+          />
+        </button>
+        <div className={classes.views}>
+          <SurpriseMe
+            compact
+            source={{
+              filters: catalogSearchParams,
+            }}
             games={titles}
-            systemKey={systemKey}
-            genre={genre}
-            onFilter={updateFilter}
+            cursor={catalogQuery.data?.pages.at(-1)?.nextCursor}
+            disabled={refreshing || catalogFailed}
+            label={scopedName}
+          />
+          {viewSwitch}
+        </div>
+        <VisuallyHidden role="status">
+          {loadingResults ? 'Loading games' : showCount ? resultCount : ''}
+        </VisuallyHidden>
+      </div>
+      <button
+        type="button"
+        className={classes.filters}
+        aria-label={filterLabel}
+        title={activeFilters.length ? activeFilters.map((f) => f.label).join(' · ') : 'Filters'}
+        aria-haspopup="dialog"
+        aria-expanded={drawer === 'filters'}
+        aria-keyshortcuts="F"
+        data-controller-action="filters"
+        onClick={openFilters}
+      >
+        <span className={classes.disc}>
+          <IconAdjustmentsHorizontal
+            size={24}
+            aria-hidden
+          />
+          {activeFilters.length > 0 && (
+            <span className={classes.badge}>{activeFilters.length}</span>
+          )}
+        </span>
+        Filters
+      </button>
+      <Drawer
+        opened={!!drawer}
+        onClose={() => setDrawer(undefined)}
+        onExitTransitionEnd={() => {
+          if (applied.current) setFocusResults(true);
+          applied.current = false;
+        }}
+        title={
+          <span className={`romd-section-heading ${filterClasses.title}`}>
+            <IconAdjustmentsHorizontal
+              size={24}
+              aria-hidden
+            />
+            Filter &amp; sort
+          </span>
+        }
+        position="left"
+        size="min(24.25rem, 100vw)"
+        classNames={{
+          content: filterClasses.drawer,
+          header: filterClasses.header,
+          body: filterClasses.body,
+        }}
+        closeButtonProps={{
+          'aria-label': 'Close filters',
+        }}
+        overlayProps={{
+          backgroundOpacity: 0.5,
+          blur: 2,
+        }}
+        transitionProps={{
+          duration: romdMotion.durationMs.screen,
+          timingFunction: romdMotion.easing.emphasized,
+        }}
+      >
+        <BrowseFilters
+          platforms={platforms}
+          genres={genres}
+          total={library?.counts.availableTitleCount}
+          query={catalogSearchParams.query}
+          focusSort={drawer === 'sort'}
+          applied={{
+            systemKey,
+            genre,
+            sortBy,
+          }}
+          onApply={apply}
+        />
+      </Drawer>
+      <Stack
+        className={classes.content}
+        gap="md"
+      >
+        {matchCollections && !hasGames && (
+          <CollectionMatches
+            term={searchTerm}
+            onSelect={() => history.remember(searchTerm)}
           />
         )}
-        <Group
-          display={
-            cinematic && !compactToolbar && !showCount && selectionCount <= 1 ? 'none' : undefined
-          }
-          align={compactToolbar ? 'center' : 'baseline'}
-          justify={compactToolbar ? 'space-between' : 'flex-start'}
-          gap="sm"
-        >
-          {!cinematic && (
-            <Title
-              order={1}
-              className="romd-page-heading romd-browse-heading"
-            >
-              Browse games
-            </Title>
-          )}
-          {compactToolbar ? (
-            <>
-              {cinematic && surprise}
-              {viewSwitch}
-            </>
+        {catalogFailed ? (
+          <StatusState
+            kind="error"
+            message="Catalog results could not be loaded."
+            onRetry={() => void catalogQuery.refetch()}
+            retrying={catalogQuery.isRefetching}
+          />
+        ) : loadingResults ? (
+          viewMode === 'grid' ? (
+            <PosterGridSkeleton className={classes.grid} />
           ) : (
-            resultSummary
-          )}
-        </Group>
-
-        {cinematic && <VisuallyHidden component="h1">Browse games</VisuallyHidden>}
-        <Stack
-          component="search"
-          gap="sm"
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) setShowHistory(false);
-          }}
-        >
-          <Box
-            className="romd-browse-toolbar"
-            data-compact={compactToolbar || undefined}
+            <TitleListSkeleton />
+          )
+        ) : loadedResultCount === 0 ? (
+          <StatusState
+            kind="empty"
+            title={
+              emptyLibrary
+                ? 'No games in your library yet'
+                : searchTerm
+                  ? `No results for “${searchTerm}”`
+                  : 'No games match your filters'
+            }
+            message={
+              emptyLibrary
+                ? 'Games will appear after they are published to your library.'
+                : activeFilters.length > 0
+                  ? 'Remove a filter to broaden your search.'
+                  : 'Try a different name or a shorter search.'
+            }
+            action={
+              !emptyLibrary && activeFilters.length > 0 ? (
+                <Group justify="center">
+                  {activeFilters.map(({ key, recoveryLabel }) => (
+                    <Button
+                      key={key}
+                      variant="light"
+                      onClick={() => remove(key)}
+                    >
+                      {recoveryLabel}
+                    </Button>
+                  ))}
+                </Group>
+              ) : undefined
+            }
+          />
+        ) : viewMode === 'grid' ? (
+          <SimpleGrid
+            component="ul"
+            {...events}
+            className={`romd-plain-list romd-browse-results ${classes.grid}`}
+            aria-busy={refreshing || undefined}
+            cols={{
+              base: 2,
+              xs: 3,
+              sm: 4,
+              md: 5,
+              lg: 6,
+              xl: 7,
+            }}
+            spacing="lg"
           >
-            <form
-              className="romd-browse-search"
-              data-controller-search
-              onSubmit={(event) => {
-                event.preventDefault();
-                submitSearch(query.trim());
-              }}
-            >
-              <TextInput
-                size={controlSize}
-                ref={searchInput}
-                type="search"
-                enterKeyHint="search"
-                placeholder="Find games and collections"
-                onFocus={() => setShowHistory(true)}
-                aria-label="Search"
-                leftSection={<IconSearch size={16} />}
-                rightSectionPointerEvents="all"
-                rightSection={
-                  query && (
-                    <CloseButton
-                      size="sm"
-                      aria-label="Clear search"
-                      onClick={() => {
-                        changeQuery('');
-                        searchInput.current?.focus();
-                      }}
-                    />
-                  )
-                }
-                value={query}
-                onChange={(event) => changeQuery(event.currentTarget.value)}
+            {titles.map((title) => (
+              <BrowseGame
+                key={title.id}
+                title={title}
+                viewMode="grid"
+                saved={playLater.get(title.id)?.saved}
+                retryPlayLater={playLater.get(title.id)?.retry}
               />
-            </form>
-            {compactToolbar ? (
-              <Button
-                size={controlSize}
-                variant={filtersOpen ? 'light' : 'default'}
-                leftSection={<IconAdjustmentsHorizontal size={16} />}
-                aria-controls={filtersId}
-                aria-expanded={filtersOpen}
-                onClick={() => setFiltersOpen((open) => !open)}
-              >
-                Filters{activeFilters.length > 0 ? ` (${activeFilters.length})` : ''}
-              </Button>
-            ) : (
-              filterFields
-            )}
-            <Select
-              size={controlSize}
-              aria-label="Sort"
-              value={sortBy}
-              onChange={(value) =>
-                updateFilter(
-                  'sortBy',
-                  value === (query.trim() ? 'relevance' : 'name') ? null : value,
-                )
-              }
-              data={searchTerm ? searchSortOptions : sortOptions}
-              allowDeselect={false}
-            />
-            {!compactToolbar && (
-              <div className={classes.actions}>
-                {surprise}
-                {viewSwitch}
-              </div>
-            )}
-          </Box>
-          {compactToolbar && !cinematic && titles.length > 0 && <Group>{surprise}</Group>}
-          {showHistory && !query.trim() && (
-            <Recents
-              history={history}
-              select={submitSearch}
-            />
-          )}
-          {compactToolbar && (
-            <Box
-              id={filtersId}
-              hidden={!filtersOpen}
-            >
-              <SimpleGrid
-                cols={2}
-                spacing="xs"
-              >
-                {filterFields}
-              </SimpleGrid>
-            </Box>
-          )}
-          {compactToolbar && !filtersOpen && activeFilters.length > 0 && (
-            <Group gap="xs">
-              {activeFilters.map(({ key, label }) => (
-                <Pill
-                  key={key}
-                  withRemoveButton
-                  removeButtonProps={{
-                    'aria-label': `Remove ${label} filter`,
-                    'aria-hidden': false,
-                    tabIndex: 0,
-                  }}
-                  onRemove={() => updateFilter(key, null)}
-                >
-                  {label}
-                </Pill>
-              ))}
-            </Group>
-          )}
-          {compactToolbar && (showCount || selectionCount > 1) && (
-            <Group gap="sm">{resultSummary}</Group>
-          )}
-          <VisuallyHidden role="status">
-            {loadingResults ? 'Loading games' : showCount ? resultCount : ''}
-          </VisuallyHidden>
-        </Stack>
-      </Stack>
-
-      {searchTerm && !draftPending && !activeFilters.length && (
-        <CollectionMatches
-          showGamesHeading
-          term={searchTerm}
-          onSelect={() => history.remember(searchTerm)}
-        />
-      )}
-      {catalogFailed ? (
-        <StatusState
-          kind="error"
-          message="Catalog results could not be loaded."
-          onRetry={() => void catalogQuery.refetch()}
-          retrying={catalogQuery.isRefetching}
-        />
-      ) : loadingResults ? (
-        viewMode === 'grid' ? (
-          <PosterGridSkeleton />
+            ))}
+          </SimpleGrid>
         ) : (
-          <TitleListSkeleton />
-        )
-      ) : loadedResultCount === 0 ? (
-        <StatusState
-          kind="empty"
-          title={
-            emptyLibrary
-              ? 'No games in your library yet'
-              : searchTerm
-                ? `No results for “${searchTerm}”`
-                : 'No games match your filters'
-          }
-          message={
-            emptyLibrary
-              ? 'Games will appear after they are published to your library.'
-              : activeFilters.length > 0
-                ? 'Remove a filter to broaden your search.'
-                : 'Try a different name or a shorter search.'
-          }
-          action={
-            !emptyLibrary && activeFilters.length > 0 ? (
-              <Group justify="center">
-                {activeFilters.map(({ key, recoveryLabel }) => (
-                  <Button
-                    key={key}
-                    variant="light"
-                    onClick={() => updateFilter(key, null)}
-                  >
-                    {recoveryLabel}
-                  </Button>
-                ))}
-              </Group>
-            ) : undefined
-          }
-        />
-      ) : viewMode === 'grid' ? (
-        <SimpleGrid
-          component="ul"
-          {...events}
-          className={`romd-plain-list romd-browse-results ${classes.grid}`}
-          aria-busy={refreshing || undefined}
-          cols={{
-            base: 2,
-            xs: 3,
-            sm: 4,
-            md: 5,
-            lg: 6,
-            xl: 7,
-          }}
-          spacing="lg"
-        >
-          {titles.map((title) => (
-            <BrowseGame
-              key={title.id}
-              title={title}
-              viewMode="grid"
-              saved={playLater.get(title.id)?.saved}
-              retryPlayLater={playLater.get(title.id)?.retry}
-            />
-          ))}
-        </SimpleGrid>
-      ) : (
-        <Stack
-          component="ul"
-          className="romd-plain-list romd-browse-results"
-          aria-busy={refreshing || undefined}
-          gap="sm"
-        >
-          {titles.map((title) => (
-            <BrowseGame
-              key={title.id}
-              title={title}
-              viewMode="list"
-              saved={playLater.get(title.id)?.saved}
-              retryPlayLater={playLater.get(title.id)?.retry}
-            />
-          ))}
-        </Stack>
-      )}
+          <Stack
+            component="ul"
+            {...events}
+            className="romd-plain-list romd-browse-results"
+            aria-busy={refreshing || undefined}
+            gap="sm"
+          >
+            {titles.map((title) => (
+              <BrowseGame
+                key={title.id}
+                title={title}
+                viewMode="list"
+                saved={playLater.get(title.id)?.saved}
+                retryPlayLater={playLater.get(title.id)?.retry}
+              />
+            ))}
+          </Stack>
+        )}
 
-      {catalogQuery.hasNextPage && !refreshing && (
-        <LoadMoreGames
-          loadedPages={catalogQuery.data?.pages.length ?? 0}
-          fetchNextPage={catalogQuery.fetchNextPage}
-          isFetching={catalogQuery.isFetching}
-          isFetchingNextPage={catalogQuery.isFetchingNextPage}
-          isFetchNextPageError={catalogQuery.isFetchNextPageError}
-        />
-      )}
-    </Stack>
+        {hasGames && (
+          <BrowseSelection
+            game={selected}
+            membership={playLater.get(selected.id)}
+            onSearch={() => control('search')?.click()}
+            onFilters={openFilters}
+          />
+        )}
+        {catalogQuery.hasNextPage && !refreshing && (
+          <LoadMoreGames
+            loadedPages={catalogQuery.data?.pages.length ?? 0}
+            fetchNextPage={catalogQuery.fetchNextPage}
+            isFetching={catalogQuery.isFetching}
+            isFetchingNextPage={catalogQuery.isFetchingNextPage}
+            isFetchNextPageError={catalogQuery.isFetchNextPageError}
+          />
+        )}
+      </Stack>
+    </div>
   );
 }

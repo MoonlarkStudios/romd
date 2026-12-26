@@ -2,7 +2,7 @@
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  height: var(--preview-height, clamp(12rem, 28svh, 19rem));
+  height: clamp(12rem, 28svh, 19rem);
   background:
     radial-gradient(ellipse at 78% 45%, var(--romd-accent-glow), transparent 58%),
     var(--romd-portal-bg);
@@ -192,9 +192,6 @@
   height: auto;
 }
 @media (max-width: 48em) {
-  .stage[data-variant="browse"] .name:has(img) {
-    height: 4.5rem;
-  }
   .stage[data-variant="pick"] .scene {
     position: relative;
     min-height: inherit;

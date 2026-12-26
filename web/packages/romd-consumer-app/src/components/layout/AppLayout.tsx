@@ -14,7 +14,7 @@ import { useRecentSearches } from '../discovery/useRecentSearches';
 import { ControllerKeyboard } from '../navigation/ControllerKeyboard';
 import { PortalNavigation } from '../navigation/PortalNavigation';
 import { QuickMenu } from '../navigation/QuickMenu';
-import { readReturnContext } from '../navigation/titleNavigation';
+import { captureBrowseOrigin, readReturnContext } from '../navigation/titleNavigation';
 import { useReturnScrollRestoration } from '../navigation/useReturnScrollRestoration';
 import { StatusState } from '../status/StatusState';
 import { AccountMenu } from './AccountMenu';
@@ -75,14 +75,22 @@ export function AppLayout() {
   const [searchOpened, setSearchOpened] = useState(false);
   const [search, setSearch] = useState('');
   const featuredGame = useState<ConsumerTitleCard | null>(null);
+  const [scrolled, setScrolled] = useState(() => window.scrollY > 16);
 
-  // Keep the header field in step with the library page's ?q= param so it
-  // never shows a stale query after navigation.
   useEffect(() => {
-    setSearch(new URLSearchParams(location.search).get('q') ?? '');
-  }, [
-    location.search,
-  ]);
+    const update = () => setScrolled(window.scrollY > 16);
+    window.addEventListener('scroll', update, {
+      passive: true,
+    });
+    return () => window.removeEventListener('scroll', update);
+  }, []);
+
+  const openSearch = () => {
+    setSearch(
+      location.pathname === '/library' ? (new URLSearchParams(location.search).get('q') ?? '') : '',
+    );
+    setSearchOpened(true);
+  };
 
   const handleLogout = () => {
     logout();
@@ -104,7 +112,12 @@ export function AppLayout() {
 
   const showResults = (query: string) => {
     history.remember(query);
-    navigate(query ? `/library?q=${encodeURIComponent(query)}` : '/library');
+    navigate(query ? `/library?q=${encodeURIComponent(query)}` : '/library', {
+      state: {
+        catalogSearch: true,
+        browseOrigin: location.pathname === '/library' ? captureBrowseOrigin(location) : undefined,
+      },
+    });
     close();
     setSearchOpened(false);
   };
@@ -128,11 +141,6 @@ export function AppLayout() {
         root: {
           background: 'transparent',
         },
-        header: {
-          background: 'color-mix(in srgb, var(--romd-bg) 72%, transparent)',
-          borderColor: 'var(--romd-border-subtle)',
-          backdropFilter: 'blur(18px) saturate(1.3)',
-        },
         navbar: {
           background: 'color-mix(in srgb, var(--romd-bg) 97%, transparent)',
           borderColor: 'var(--romd-border-subtle)',
@@ -155,10 +163,14 @@ export function AppLayout() {
         closeDrawer={close}
         openKeyboard={setKeyboard}
       />
-      <AppShell.Header data-controller-header>
+      <AppShell.Header
+        data-controller-header
+        className="romd-header"
+        data-scrolled={scrolled || opened || undefined}
+      >
         <Box
           h="100%"
-          px={romdLayout.headerPadding}
+          px="var(--romd-content-gutter)"
           style={{
             display: 'grid',
             gridTemplateColumns: 'auto minmax(0, 1fr) auto',
@@ -239,7 +251,7 @@ export function AppLayout() {
                 {navItems.map((item) => (
                   <li key={item.path}>
                     <Text
-                      className="romd-primary-nav"
+                      className="romd-card-title romd-primary-nav"
                       aria-current={
                         isNavActive(item.path, location.pathname, location.state)
                           ? 'page'
@@ -247,20 +259,6 @@ export function AppLayout() {
                       }
                       component={Link}
                       to={item.path}
-                      fw={600}
-                      fz="sm"
-                      px="sm"
-                      py={6}
-                      c={
-                        isNavActive(item.path, location.pathname, location.state)
-                          ? 'var(--romd-text-strong)'
-                          : 'dimmed'
-                      }
-                      style={{
-                        borderRadius: 'var(--mantine-radius-sm)',
-                        textDecoration: 'none',
-                        whiteSpace: 'nowrap',
-                      }}
                     >
                       {item.label}
                     </Text>
@@ -280,18 +278,25 @@ export function AppLayout() {
               justifySelf: 'end',
             }}
           >
-            {location.pathname !== '/library' && (
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                size={romdLayout.headerControlSize}
-                aria-label="Search games"
-                data-controller-action="search"
-                onClick={() => setSearchOpened(true)}
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size={romdLayout.headerControlSize}
+              aria-label="Search games"
+              aria-keyshortcuts="/"
+              title="Search games and collections (/)"
+              className="romd-catalog-search"
+              data-controller-action="search"
+              onClick={openSearch}
+            >
+              <IconSearch size={20} />
+              <span
+                className="romd-catalog-search-label"
+                aria-hidden
               >
-                <IconSearch size={20} />
-              </ActionIcon>
-            )}
+                Search<kbd>/</kbd>
+              </span>
+            </ActionIcon>
             <QuickMenu />
             <AccountMenu
               key={user?.id}

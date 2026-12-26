@@ -162,6 +162,29 @@ export function titleRailKey(element: Element): string | undefined {
   );
 }
 
+/** A global search can leave Browse without clicking the selected game. */
+export function captureBrowseOrigin(location: {
+  key: string;
+  pathname: string;
+  search: string;
+  hash: string;
+  state: unknown;
+}): ReturnContext {
+  const titleId =
+    document.querySelector<HTMLElement>('[data-browse-selection]')?.dataset.browseSelection;
+  return {
+    ...titleOrigin(location, null),
+    scroll: captureReturnScroll(),
+    titleCard: titleId
+      ? {
+          titleId,
+          entryKey: location.key,
+          linkRole: 'cover',
+        }
+      : undefined,
+  };
+}
+
 export function captureReturnScroll(): NonNullable<ReturnContext['scroll']> {
   const rails: Record<string, number> = {};
   for (const element of document.querySelectorAll<HTMLElement>('[data-navigation-rail]')) {

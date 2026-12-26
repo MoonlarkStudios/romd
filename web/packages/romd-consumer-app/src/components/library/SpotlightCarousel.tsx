@@ -3,19 +3,27 @@ import { Box, Button, UnstyledButton, VisuallyHidden } from '@mantine/core';
 import { useReducedMotion } from '@mantine/hooks';
 import type { ConsumerCollection, ConsumerTitleCard } from '@romd/consumer-api-client';
 import { GameSpotlight, GameSpotlightSkeleton } from '@romd/consumer-ui';
-import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
+import {
+  IconChevronDown,
+  IconChevronLeft,
+  IconChevronRight,
+  IconDeviceGamepad2,
+  IconStack2,
+} from '@tabler/icons-react';
 import type { EmblaCarouselType } from 'embla-carousel';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useOutletContext } from 'react-router';
 import { titleLogoWidth } from '../../utils/artwork';
 import {
   type FeaturedGameSelection,
   FeaturedGameTransition,
 } from '../navigation/FeaturedGameTransition';
+import { focusFirstShelf } from '../navigation/spatialNavigation';
 import { TitleLink } from '../navigation/TitleLink';
 import { ArtworkFallback } from './ArtworkFallback';
 import { ArtworkImage } from './ArtworkImage';
 import { SpotlightMetadata } from './SpotlightMetadata';
+import './SpotlightCarousel.css';
 
 type SpotlightTitle = ConsumerTitleCard & {
   collection?: ConsumerCollection;
@@ -28,6 +36,7 @@ function pickControl(side: 'next' | 'previous') {
 }
 
 export function SpotlightCarousel({ titles }: { titles: SpotlightTitle[] }) {
+  const feature = useRef<HTMLDivElement>(null);
   const selection = useOutletContext<FeaturedGameSelection | null>();
   const [initialSlide] = useState(() =>
     Math.max(
@@ -41,8 +50,65 @@ export function SpotlightCarousel({ titles }: { titles: SpotlightTitle[] }) {
     getInitialValueInEffect: false,
   });
   const multiple = titles.length > 1;
+  // Let the browser handle trackpad momentum and horizontal gestures. Only
+  // finish a vertical wheel gesture that stopped between the two screens.
+  useEffect(() => {
+    if (reducedMotion) return;
+    let vertical = 0;
+    const cancel = () => {
+      vertical = 0;
+    };
+    const wheel = (event: WheelEvent) => {
+      if (
+        event.ctrlKey ||
+        event.shiftKey ||
+        Math.abs(event.deltaX) >= Math.abs(event.deltaY) ||
+        (window.scrollY <= 0 && event.deltaY < 0)
+      )
+        return cancel();
+      // Composited scrolling may already have moved the page before the
+      // passive event arrives. Read intent from the wheel, not scrollY.
+      if (event.target instanceof Element && event.target.closest('.romd-home')) {
+        if (vertical * event.deltaY < 0) cancel();
+        vertical += event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 1 : 24);
+      }
+    };
+    const settle = () => {
+      const delta = vertical;
+      cancel();
+      if (Math.abs(delta) < 24 || document.documentElement.dataset.navigationInput) return;
+      const bounds = feature.current?.getBoundingClientRect();
+      if (
+        !bounds ||
+        bounds.height > window.innerHeight + 1 ||
+        bounds.top >= 0 ||
+        bounds.bottom <= 0 ||
+        !feature.current?.nextElementSibling?.matches('[data-home-shelves]:not(:empty)')
+      )
+        return;
+      window.scrollTo({
+        top: delta > 0 ? window.scrollY + bounds.bottom : 0,
+        behavior: 'smooth',
+      });
+    };
+    window.addEventListener('wheel', wheel, {
+      passive: true,
+    });
+    window.addEventListener('scrollend', settle);
+    window.addEventListener('pointerdown', cancel);
+    window.addEventListener('keydown', cancel);
+    return () => {
+      window.removeEventListener('wheel', wheel);
+      window.removeEventListener('scrollend', settle);
+      window.removeEventListener('pointerdown', cancel);
+      window.removeEventListener('keydown', cancel);
+    };
+  }, [
+    reducedMotion,
+  ]);
   return (
     <Box
+      ref={feature}
       className="romd-spotlight-carousel"
       data-controller-spotlight
     >
@@ -117,6 +183,17 @@ export function SpotlightCarousel({ titles }: { titles: SpotlightTitle[] }) {
           ))}
         </nav>
       )}
+      <UnstyledButton
+        className="romd-browse-shelves romd-body"
+        data-controller-skip
+        onClick={(event) => focusFirstShelf(event.currentTarget)}
+      >
+        Browse shelves
+        <IconChevronDown
+          size={20}
+          aria-hidden
+        />
+      </UnstyledButton>
       <VisuallyHidden
         aria-live="polite"
         aria-atomic="true"
@@ -160,13 +237,16 @@ function TitleSpotlight({
   return (
     <FeaturedGameTransition
       enabled={transitionEnabled}
+      titleId={title.id}
       part="hero"
     >
       <GameSpotlight
         name={title.name}
         headingOrder={2}
         eyebrow={
-          collection && <span className="romd-eyebrow romd-feature-label">{collection.name}</span>
+          <span className="romd-eyebrow romd-feature-label">
+            {collection?.name ?? 'Featured game'}
+          </span>
         }
         art={
           heroUrl && (
@@ -201,6 +281,7 @@ function TitleSpotlight({
           availableArt('Logo') && (
             <FeaturedGameTransition
               enabled={transitionEnabled}
+              titleId={title.id}
               part="logo"
             >
               <ArtworkImage
@@ -242,6 +323,12 @@ function TitleSpotlight({
               data-controller-system={title.system.compactLabel}
               variant="default"
               className="romd-spotlight-details"
+              leftSection={
+                <IconDeviceGamepad2
+                  size={22}
+                  aria-hidden
+                />
+              }
             >
               View game
             </Button>
@@ -250,6 +337,12 @@ function TitleSpotlight({
                 size="md"
                 variant="default"
                 component={Link}
+                leftSection={
+                  <IconStack2
+                    size={20}
+                    aria-hidden
+                  />
+                }
                 to={`/collections/${collection.id}`}
                 data-controller-label={collection.name}
                 data-controller-select="Open collection"
