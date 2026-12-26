@@ -10,11 +10,12 @@ import {
   replaceConsumerProfile,
 } from '@romd/consumer-api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { AuthContextValue } from '../../contexts/AuthContext';
 import { render } from '../../test/utils/render';
+import { usePortalGamepad } from '../player/useMenuGamepad';
 import { AppLayout } from './AppLayout';
 
 vi.mock('@romd/consumer-api-client', async (importOriginal) => ({
@@ -22,6 +23,9 @@ vi.mock('@romd/consumer-api-client', async (importOriginal) => ({
   getConsumerProfile: vi.fn(),
   getConsumerProfileAppearance: vi.fn(),
   replaceConsumerProfile: vi.fn(),
+}));
+vi.mock('../player/useMenuGamepad', () => ({
+  usePortalGamepad: vi.fn(),
 }));
 vi.mock('../../hooks/useBrowserPlaybackCapability', () => ({
   useBrowserPlaybackCapability: vi.fn(),
@@ -118,12 +122,12 @@ async function openSpotlight(user: ReturnType<typeof userEvent.setup>) {
   );
   await user.click(
     screen.getByRole('menuitem', {
-      name: 'Profile appearance',
+      name: 'Edit player card for Mira',
     }),
   );
   const dialog = within(
     await screen.findByRole('dialog', {
-      name: 'Player spotlight',
+      name: 'Edit player card',
     }),
   );
   await dialog.findByRole('figure', {
@@ -196,7 +200,7 @@ it('previews each choice and saves the selected IDs with the loaded revision', a
     }),
   );
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  expect(await screen.findByText('Look saved to your account.')).toBeVisible();
+  expect(await screen.findByText('Player card saved.')).toBeVisible();
 });
 
 it('refreshes the catalog when reopened within the portal cache lifetime', async () => {
@@ -269,6 +273,11 @@ it('applies a starter pack or a browser look as a draft and lets the player canc
   const preview = dialog.getByRole('figure', {
     name: 'Appearance preview',
   });
+  await user.click(
+    dialog.getByRole('tab', {
+      name: 'Presets',
+    }),
+  );
   const packs = within(
     dialog.getByRole('region', {
       name: 'Starter packs',
@@ -279,9 +288,7 @@ it('applies a starter pack or a browser look as a draft and lets the player canc
     pressed: false,
   });
   expect(midnightCard).toBeVisible();
-  expect(midnightCard).toHaveAccessibleDescription(
-    'Ghost avatar, Violet accent, Starfield backdrop',
-  );
+  expect(midnightCard).toHaveAccessibleDescription('Ghost · Violet · Starfield');
   expect(preview).toHaveTextContent('Otter · Mint · Marquee');
   await user.click(
     dialog.getByRole('button', {
@@ -296,6 +303,11 @@ it('applies a starter pack or a browser look as a draft and lets the player canc
   await user.click(
     dialog.getByRole('button', {
       name: 'Cancel',
+    }),
+  );
+  await user.click(
+    dialog.getByRole('button', {
+      name: 'Discard',
     }),
   );
   expect(replaceConsumerProfile).not.toHaveBeenCalled();
@@ -355,4 +367,126 @@ it('offers to reload after a stale save and uses the newer server look', async (
       name: 'Use this browser’s look',
     }),
   ).not.toBeInTheDocument();
+});
+
+it('keeps shuffles reversible and guards unsaved changes on Escape', async () => {
+  const user = userEvent.setup();
+  renderAccount();
+  const dialog = await openSpotlight(user);
+  const preview = dialog.getByRole('figure', {
+    name: 'Appearance preview',
+  });
+  const save = () =>
+    dialog.getByRole('button', {
+      name: 'Save changes',
+    });
+  expect(save()).toBeDisabled();
+  await user.click(
+    dialog.getByRole('button', {
+      name: 'Shuffle',
+    }),
+  );
+  expect(preview).toHaveTextContent('Ghost · Violet · Starfield');
+  await user.keyboard('{Escape}');
+  await user.click(
+    dialog.getByRole('button', {
+      name: 'Keep editing',
+    }),
+  );
+  expect(save()).toBeEnabled();
+  await user.click(
+    dialog.getByRole('button', {
+      name: 'Undo',
+    }),
+  );
+  expect(preview).toHaveTextContent('Otter · Mint · Marquee');
+  expect(save()).toBeDisabled();
+  expect(replaceConsumerProfile).not.toHaveBeenCalled();
+});
+
+it('keeps account actions and browser shortcuts directly accessible', async () => {
+  const user = userEvent.setup();
+  renderAccount();
+  await user.click(
+    screen.getByRole('button', {
+      name: 'Account',
+    }),
+  );
+  const menu = within(await screen.findByRole('menu'));
+  expect(menu.getByText('This browser')).toBeVisible();
+  expect(
+    menu.getByRole('menuitem', {
+      name: 'Password & sessions',
+    }),
+  ).toHaveAttribute('href', '/account');
+  expect(
+    menu.getByRole('menuitem', {
+      name: 'Play history',
+    }),
+  ).toHaveAttribute('href', '/activity');
+  expect(
+    menu.getByRole('menuitem', {
+      name: 'Connections',
+    }),
+  ).toHaveAttribute('href', '/connections');
+  expect(
+    menu.getByRole('menuitem', {
+      name: 'Player controls',
+    }),
+  ).toHaveAttribute('href', '/player-controls');
+});
+
+it('uses the shoulder buttons to cycle editor tabs without navigating away', async () => {
+  const user = userEvent.setup();
+  renderAccount();
+  const dialog = await openSpotlight(user);
+  // jsdom does not lay out dialogs. Expose the current modal to portal navigation.
+  const visible = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return (this.isConnected
+      ? [
+          this.getBoundingClientRect(),
+        ]
+      : []) as unknown as DOMRectList;
+  });
+  const scroll = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  try {
+    const shoulder = (input: 'earlier' | 'later') => {
+      const pad = vi.mocked(usePortalGamepad).mock.lastCall;
+      if (!pad?.[0]) throw new Error('Portal controller disabled');
+      act(() => pad[1](input));
+    };
+    shoulder('earlier');
+    expect(
+      dialog.getByRole('tab', {
+        name: 'Presets',
+        selected: true,
+      }),
+    ).toHaveFocus();
+    shoulder('later');
+    expect(
+      dialog.getByRole('tab', {
+        name: 'Avatar',
+        selected: true,
+      }),
+    ).toHaveFocus();
+    shoulder('later');
+    expect(
+      dialog.getByRole('tab', {
+        name: 'Accent',
+        selected: true,
+      }),
+    ).toHaveFocus();
+    expect(
+      dialog.getByRole('radio', {
+        name: 'Mint',
+      }),
+    ).toBeChecked();
+    expect(replaceConsumerProfile).not.toHaveBeenCalled();
+  } finally {
+    visible.mockRestore();
+    HTMLElement.prototype.scrollIntoView = scroll;
+  }
 });

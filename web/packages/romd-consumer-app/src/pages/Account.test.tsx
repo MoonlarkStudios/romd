@@ -9,6 +9,21 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('@romd/consumer-api-client', () => ({
   replaceConsumerPassword: api.replace,
+  listConsumerSignInSessions: async () => ({
+    data: {
+      items: [
+        {
+          id: 'current',
+          device: 'My desktop',
+          isCurrent: true,
+          status: 'Current',
+          lastUsedAt: '2026-11-23T15:00:00Z',
+        },
+      ],
+      hasNextPage: false,
+      nextCursor: null,
+    },
+  }),
 }));
 
 const logout = vi.fn();
@@ -62,6 +77,10 @@ it('does not send a password whose confirmation differs', async () => {
 
   expect(screen.getByText('The passwords do not match.')).toBeVisible();
   expect(api.replace).not.toHaveBeenCalled();
+  expect(screen.getByText(/signs you out everywhere/)).toHaveTextContent(
+    /connection’s app password/,
+  );
+  expect(await screen.findByText('My desktop')).toBeVisible();
 });
 
 it('shows why the server rejected the change and stays signed in', async () => {

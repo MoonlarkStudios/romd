@@ -21,16 +21,20 @@ const queryKey = [
   'game-cache',
 ];
 
-export function GameCacheDialog({ onClose }: { onClose: () => void }) {
-  const client = useQueryClient();
-  const [selection, setSelection] = useState<number>();
-  const usage = useQuery({
+export function useGameCacheUsage() {
+  return useQuery({
     queryKey,
     queryFn: gameCacheUsage,
     retry: false,
     gcTime: 0,
     networkMode: 'always',
   });
+}
+
+export function GameCacheDialog({ onClose }: { onClose: () => void }) {
+  const client = useQueryClient();
+  const [selection, setSelection] = useState<number>();
+  const usage = useGameCacheUsage();
   const update = useMutation({
     mutationFn: updateGameCache,
     networkMode: 'always',

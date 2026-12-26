@@ -73,6 +73,18 @@ Formats depend on the available stored representations. See
 [downloads and exports](downloads-and-exports.md) for original files, RVZ/CHD
 choices and administrator exports.
 
+## Player card and account
+
+Select your avatar to open the account menu. Choose **Edit player card** to
+preview an avatar, accent and backdrop together. Start from **Presets** or
+try **Shuffle**, then adjust individual choices. **Undo** steps back one
+change. **Save changes** updates your card on the account. On a controller,
+use the shoulder buttons to switch tabs.
+
+**Password & sessions** lists your signed-in devices. Revoke an individual
+session to sign out that device. Changing your password signs you out
+everywhere and invalidates the app passwords under **Connections**.
+
 ## Game cache
 
 When you play in the browser, ROMD keeps up to 2 GB of game files by default.
