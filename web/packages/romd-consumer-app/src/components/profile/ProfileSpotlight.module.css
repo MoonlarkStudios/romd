@@ -149,6 +149,10 @@
   overflow-wrap: anywhere;
   transition: background var(--romd-duration-focus) var(--romd-ease-standard);
 }
+.choices[data-kind='Avatar'] .choice {
+  gap: 3px;
+  padding-block: 3px;
+}
 .choice {
   flex-direction: column;
   justify-content: center;

@@ -5,6 +5,13 @@
   flex: none;
 }
 
+/* Keep the built-in 24px grid uniform at every responsive size. */
+@supports (width: round(nearest, 48px, 24px)) {
+  .romd-profile-avatar:has(> canvas) {
+    width: max(24px, round(nearest, var(--romd-profile-avatar-size, 1.5rem), 24px));
+  }
+}
+
 .romd-profile-avatar canvas,
 .romd-profile-avatar img {
   display: block;
