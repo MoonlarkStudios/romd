@@ -1,8 +1,9 @@
 import * as protocol from '@romd/player-protocol';
-import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { IDBFactory, IDBObjectStore, IDBOpenDBRequest } from 'fake-indexeddb';
 import { PlayerBridge } from './bridge';
 import type { PlayerRuntimeConfig } from './config';
 import * as dolphin from './dolphin';
+import { browserSaveDatabase, scopeBrowserSaveDatabase } from './saveStorage';
 import { FRAME_CAPTURE_TIMEOUT_MS } from './saves';
 import { SAVE_FLUSH_GRACE_MS } from './shutdown';
 import * as stateStorage from './stateStorage';
@@ -740,9 +741,10 @@ describe('PlayerBridge', () => {
     });
   });
 
-  it('uses account-scoped storage identity and creates the ROM URL on the player origin', () => {
+  it('uses account-scoped storage identity and creates the ROM URL on the player origin', async () => {
     const { bridge, port } = initializedBridge();
     port.receive(validLoad());
+    await Promise.resolve();
 
     expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
     expect(window.EJS_gameName).toBe(saveName);
@@ -762,17 +764,44 @@ describe('PlayerBridge', () => {
     bridge.dispose();
   });
 
-  it('stops before loading emulator assets when account storage cannot be isolated', () => {
+  it.each([
+    'throw',
+    'error',
+  ])('stops before loading emulator assets when IndexedDB denies open (%s)', async (failure) => {
     const { bridge, port } = initializedBridge();
-    scopeSaveDatabase.mockImplementationOnce(() => {
-      throw new Error('Storage unavailable');
+    const factory = new IDBFactory();
+    const denied = new DOMException('Storage unavailable', 'SecurityError');
+    const open = vi.spyOn(factory, 'open').mockImplementation(() => {
+      if (failure === 'throw') throw denied;
+      const request = new IDBOpenDBRequest();
+      Object.defineProperty(request, 'error', {
+        value: denied,
+      });
+      queueMicrotask(() => request.onerror?.(new Event('error')));
+      return request;
     });
+    scopeSaveDatabase.mockImplementationOnce(() => scopeBrowserSaveDatabase(factory, saveId));
     port.receive(validLoad());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open).toHaveBeenCalledExactlyOnceWith(browserSaveDatabase(saveId));
     expect(lastMessage(port)).toMatchObject({
       type: 'event',
       event: 'error',
       code: 'save-storage-failed',
+      message: expect.stringContaining('Allow site storage'),
     });
+    expect(document.head.querySelector('script')).toBeNull();
+    bridge.dispose();
+  });
+
+  it('does not append a late loader after shutdown during the save check', async () => {
+    const { bridge, port } = initializedBridge();
+    scopeSaveDatabase.mockResolvedValueOnce(undefined);
+    port.receive(validLoad());
+    port.receive({
+      type: 'shutdown',
+    });
+    await Promise.resolve();
     expect(document.head.querySelector('script')).toBeNull();
     bridge.dispose();
   });

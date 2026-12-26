@@ -680,11 +680,16 @@ export class PlayerBridge {
         );
       });
       try {
-        this.dependencies.scopeSaveDatabase(playerWindow.indexedDB, saveId);
-      } catch (error) {
-        this.failLoading('save-storage-failed', toErrorMessage(error));
+        await this.dependencies.scopeSaveDatabase(playerWindow.indexedDB, saveId);
+      } catch {
+        if (!this.savePreparation.signal.aborted)
+          this.failLoading(
+            'save-storage-failed',
+            'The player couldn’t open your saves. Allow site storage, close other game tabs and retry.',
+          );
         return;
       }
+      if (this.savePreparation.signal.aborted || this.failed || this.exited) return;
       this.assetTimer = this.dependencies.setTimeout(() => {
         this.failLoading(
           'asset-loading-timeout',

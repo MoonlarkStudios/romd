@@ -1329,7 +1329,10 @@ describe('createPlayerBridge', () => {
     vi.useRealTimers();
   });
 
-  it('reports and terminates on an invalid message after readiness', async () => {
+  it.each([
+    'before',
+    'after',
+  ])('reports incompatible messages %s readiness', async (stage) => {
     const channel = installMessageChannel();
     const frame = document.createElement('iframe');
     document.body.appendChild(frame);
@@ -1373,6 +1376,18 @@ describe('createPlayerBridge', () => {
         'snes9x',
       ],
     });
+    if (stage === 'before') {
+      channel.port1.receive({
+        type: 'event',
+        event: 'error',
+        code: 'invalid-message',
+        message: 'The player rejected an invalid parent message.',
+      });
+      await expect(bridge.ready).rejects.toThrow('after the player updates');
+      expect(channel.port1.close).toHaveBeenCalled();
+      frame.remove();
+      return;
+    }
     channel.port1.receive({
       type: 'event',
       event: 'ready',
