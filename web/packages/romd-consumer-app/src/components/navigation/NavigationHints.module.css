@@ -18,9 +18,6 @@
   opacity: 0;
   pointer-events: none;
 }
-:global(html[data-navigation-input] .romd-shelf-cover:not(:has([data-artwork-missing])) .romd-shelf-name) {
-  visibility: hidden;
-}
 :global(html[data-navigation-input] .romd-poster:has(> a:first-child:focus-visible)) {
   outline: none;
 }

@@ -20,11 +20,14 @@ interface ArtworkImageProps {
   alt?: string;
   style?: CSSProperties;
   fullImagePosition?: 'center' | 'center bottom';
+  /** Use the decoded cover as a soft mat behind a differently shaped box. */
+  fillGaps?: boolean;
   fallback?: ReactNode;
   missingArtworkLabel?: ReactNode;
   priority?: boolean;
   /** Source width available before layout for artwork captured in a view transition. */
   transitionWidth?: number;
+  onReady?: () => void;
   onError?: () => void;
 }
 
@@ -34,10 +37,12 @@ export function ArtworkImage({
   alt = '',
   style,
   fullImagePosition,
+  fillGaps,
   fallback,
   missingArtworkLabel,
   priority = false,
   transitionWidth,
+  onReady,
   onError,
 }: ArtworkImageProps) {
   const element = useRef<HTMLDivElement>(null);
@@ -64,6 +69,7 @@ export function ArtworkImage({
       ? null
       : selectArtwork(artwork, role, displayWidth, window.devicePixelRatio);
   const source = artworkDeliveryUrl(selected?.url, consumerServerOrigin());
+  const unavailable = selected !== null && !source;
   const requestKey = source
     ? JSON.stringify([
         source,
@@ -80,7 +86,11 @@ export function ArtworkImage({
       : source;
 
   useEffect(() => {
-    if (!source) return;
+    // A rejected delivery URL has no image element to report the failure.
+    if (!source) {
+      if (unavailable) reportError();
+      return;
+    }
     let active = true;
     const refresh = async () => {
       try {
@@ -102,6 +112,7 @@ export function ArtworkImage({
     };
   }, [
     source,
+    unavailable,
   ]);
 
   useLayoutEffect(() => {
@@ -242,6 +253,15 @@ export function ArtworkImage({
           {fallback}
         </div>
       )}
+      {fillGaps && ready && url && (
+        <div
+          aria-hidden
+          className="romd-poster-mat"
+          style={{
+            backgroundImage: `url("${url}")`,
+          }}
+        />
+      )}
       {url && (
         <img
           ref={image}
@@ -256,11 +276,13 @@ export function ArtworkImage({
           onLoad={
             showImmediately
               ? undefined
-              : () =>
+              : () => {
                   setLoaded({
                     requestKey,
                     url,
-                  })
+                  });
+                  onReady?.();
+                }
           }
           onError={() => {
             if (directFailed) setCachedImage(null);

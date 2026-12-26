@@ -1,3 +1,4 @@
+import { romdLayout } from '@romd/foundation';
 import { control } from './navigationActions';
 
 export type Direction = 'up' | 'down' | 'left' | 'right';
@@ -97,12 +98,59 @@ export function neighbour(current: HTMLElement, items: HTMLElement[], direction:
   return winner;
 }
 
+export function focusFirstShelf(from: HTMLElement) {
+  const shelves = from.closest('.romd-home')?.querySelector<HTMLElement>('[data-home-shelves]');
+  const target = shelves && firstControl(shelves);
+  if (!target) return false;
+  focusControl(target);
+  return true;
+}
+
+// Commit focus before starting the scroll. A second direction can immediately
+// retarget native scrolling, even while the previous row is still in flight.
+function revealHomeControl(item: HTMLElement) {
+  const feature = item.closest('[data-controller-spotlight]');
+  const shelf = item.closest('[data-home-shelves] [data-controller-shelf]');
+  if (!feature && !shelf) return false;
+
+  const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ? 'instant'
+    : 'smooth';
+  const rect = item.getBoundingClientRect();
+  const inset = romdLayout.headerHeight + romdLayout.sectionGap;
+  const top = shelf ? window.scrollY + shelf.getBoundingClientRect().top - inset : 0;
+  // Long descriptions and short landscape windows can put a control below the
+  // fold even with its heading at the top. Keep the action above the hints.
+  const visible =
+    feature && feature.getBoundingClientRect().height <= window.innerHeight
+      ? 0
+      : window.scrollY + rect.bottom - window.innerHeight + inset;
+  window.scrollTo({
+    top: Math.max(0, top, visible),
+    behavior,
+  });
+
+  const rail = item.closest<HTMLElement>('[data-navigation-rail]');
+  if (rail) {
+    const bounds = rail.getBoundingClientRect();
+    const left =
+      Math.min(0, rect.left - bounds.left - 10) + Math.max(0, rect.right - bounds.right + 10);
+    if (left)
+      rail.scrollBy({
+        left,
+        behavior: 'instant',
+      });
+  }
+  return true;
+}
+
 export function focusControl(item: HTMLElement | undefined) {
   if (!item) return;
   item.focus({
     preventScroll: true,
   });
   if (document.activeElement !== item || item.closest('[data-controller-header]')) return;
+  if (revealHomeControl(item)) return;
   item.scrollIntoView({
     block: 'nearest',
     inline: 'nearest',

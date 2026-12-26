@@ -1,0 +1,231 @@
+/* The header floats over the scene. Keep space for it in the content flow,
+   including while Embla measures the tallest slide. */
+.romd-spotlight-carousel {
+  --feature-bottom: calc(max(5.5rem, 9svh) + env(safe-area-inset-bottom, 0px));
+  --feature-button: 3rem;
+  position: relative;
+  margin: calc(-1 * (var(--mantine-spacing-xl) + var(--app-shell-header-height))) calc(-1 * var(--romd-content-gutter)) 0;
+}
+.romd-spotlight-carousel .romd-spotlight-surface,
+.romd-spotlight-carousel .romd-home-spotlight { height: 100%; }
+.romd-spotlight-carousel .romd-home-spotlight {
+  --romd-spotlight-min-height: 100dvh;
+  --romd-spotlight-logo-height: clamp(6rem, min(16cqw, 20svh), 14rem);
+  --romd-spotlight-gutter: var(--romd-content-gutter);
+  --romd-spotlight-bottom: var(--feature-bottom);
+  background: var(--romd-bg);
+}
+.romd-spotlight-carousel .romd-home-spotlight-art::after {
+  background:
+    linear-gradient(0deg, var(--romd-surface-deepest), color-mix(in srgb, var(--romd-surface-deepest) 48%, transparent) 20%, transparent 60%),
+    linear-gradient(50deg, var(--romd-surface-deepest), color-mix(in srgb, var(--romd-surface-deepest) 66%, transparent) 24%, transparent 62%);
+}
+.romd-spotlight-carousel .romd-home-spotlight-content {
+  padding-top: calc(var(--app-shell-header-height) + 1.5rem);
+}
+.romd-spotlight-carousel .romd-home-spotlight-info {
+  --romd-spotlight-info-width: clamp(24rem, 44cqw, 42rem);
+  gap: var(--mantine-spacing-sm);
+  text-shadow: 0 1px 6px var(--romd-surface-deepest);
+}
+.romd-spotlight-carousel .romd-home-spotlight-logo {
+  max-width: min(100%, 37rem);
+  filter: drop-shadow(0 5px 9px var(--romd-panel));
+}
+.romd-spotlight-carousel .romd-home-spotlight-poster { width: clamp(8rem, min(16cqw, 25svh), 16rem); }
+.romd-spotlight-carousel .romd-feature-label {
+  display: flex;
+  gap: var(--mantine-spacing-sm);
+  align-items: center;
+  color: var(--romd-accent-hover);
+  overflow-wrap: anywhere;
+}
+.romd-feature-label::before {
+  content: '';
+  width: 2rem;
+  height: 2px;
+  background: currentColor;
+  flex: none;
+}
+.romd-feature-intro {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.romd-spotlight-carousel .mantine-Button-root {
+  min-height: var(--feature-button);
+  padding-inline: var(--mantine-spacing-lg);
+  border-radius: var(--mantine-radius-xl);
+  text-shadow: none;
+}
+.romd-spotlight-carousel .mantine-Button-root:not(.romd-spotlight-details) {
+  background: var(--romd-panel-strong);
+  border-color: var(--romd-border);
+}
+.romd-spotlight-carousel .mantine-Button-root:not(.romd-spotlight-details):is(:hover, :focus-visible) {
+  background: var(--romd-surface-raised);
+  border-color: var(--romd-text-muted);
+}
+.romd-spotlight-carousel .romd-game-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+}
+
+/* Position the returning slide before Embla sets its inline transform. */
+.romd-spotlight-slides {
+  align-items: stretch;
+  transform: translateX(calc(var(--romd-spotlight-start-index, 0) * -100%));
+}
+.romd-spotlight-slides:dir(rtl) {
+  transform: translateX(calc(var(--romd-spotlight-start-index, 0) * 100%));
+}
+
+/* A single control group opposite the actions, clear of the artwork. */
+.romd-spotlight-carousel .romd-spotlight-controls,
+.romd-spotlight-pagination {
+  position: absolute;
+  top: auto;
+  bottom: calc(var(--feature-bottom) + (var(--feature-button) - 44px) / 2);
+  inset-inline: auto var(--romd-content-gutter);
+  display: flex;
+  width: 14rem;
+  padding: 0;
+  transform: none;
+  pointer-events: none;
+}
+.romd-spotlight-carousel .romd-spotlight-control {
+  background: var(--romd-panel);
+  color: var(--romd-text-strong);
+  border: 1px solid var(--romd-border);
+  box-shadow: none;
+  pointer-events: auto;
+}
+.romd-spotlight-carousel .romd-spotlight-control:is(:hover, :focus-visible) { background: var(--romd-surface-raised); }
+.romd-spotlight-control:focus-visible,
+.romd-spotlight-indicator:focus-visible,
+.romd-spotlight-carousel a:focus-visible { outline: 3px solid var(--romd-text-strong); outline-offset: 3px; }
+.romd-spotlight-pagination { justify-content: center; }
+.romd-spotlight-indicator {
+  width: 34px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  border-radius: var(--mantine-radius-xl);
+}
+.romd-spotlight-indicator span {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--mantine-radius-xl);
+  background: var(--romd-text-faint);
+}
+.romd-spotlight-indicator[aria-current] span { width: 28px; background: var(--romd-accent); }
+.romd-spotlight-indicator:is(:hover, :focus-visible) span { background: var(--romd-text-strong); }
+@media (prefers-reduced-motion: no-preference) {
+  .romd-spotlight-indicator span { transition: width var(--romd-duration-enter) var(--romd-ease-standard); }
+}
+
+@container romd-spotlight (max-width: 48em) {
+  .romd-spotlight-carousel .romd-home-spotlight {
+    --romd-spotlight-logo-height: clamp(5rem, 22cqw, 8rem);
+  }
+  .romd-spotlight-carousel:has(.romd-spotlight-pagination) .romd-home-spotlight {
+    --romd-spotlight-bottom: calc(var(--feature-bottom) + 3.5rem);
+  }
+  .romd-spotlight-carousel .romd-home-spotlight-art { height: min(100%, 110cqw); }
+  .romd-spotlight-carousel .romd-home-spotlight-art::after {
+    background: linear-gradient(0deg, var(--romd-bg), transparent 58%);
+  }
+  .romd-spotlight-carousel .romd-home-spotlight-content {
+    --romd-logo-position: left center;
+    --romd-logo-fallback-alignment: center start;
+    text-align: start;
+    align-items: start;
+    gap: var(--mantine-spacing-xs);
+  }
+  .romd-spotlight-carousel .romd-home-spotlight-poster { align-self: center; width: 6rem; }
+  .romd-spotlight-carousel .romd-home-spotlight-info {
+    --romd-spotlight-info-width: 100%;
+    align-items: start;
+    gap: var(--mantine-spacing-xs);
+  }
+  .romd-spotlight-carousel .romd-home-spotlight-content .romd-hero { max-width: none; }
+  .romd-spotlight-carousel .romd-game-metadata-badges,
+  .romd-spotlight-carousel .romd-game-metadata-facts { justify-content: flex-start; }
+  .romd-spotlight-carousel .mantine-Button-root { padding-inline: var(--mantine-spacing-sm); }
+  .romd-spotlight-carousel .romd-home-spotlight-info > .mantine-Group-root { margin-top: 0; gap: var(--mantine-spacing-xs); }
+}
+@media (width <= 48em) {
+  .romd-spotlight-carousel .romd-spotlight-controls,
+  .romd-spotlight-pagination { inset-inline: 0; bottom: var(--feature-bottom); margin-inline: auto; }
+}
+@media (width < 24em) {
+  .romd-spotlight-carousel .mantine-Button-section { display: none; }
+}
+
+/* A cover-only feature gets a pool of light behind the box. */
+.romd-spotlight-carousel .romd-home-spotlight:not([data-has-art]) {
+  background: radial-gradient(ellipse at 74% 42%, var(--romd-accent-glow), transparent 62%), var(--romd-bg);
+}
+.romd-spotlight-carousel .romd-home-spotlight-poster { border-radius: var(--mantine-radius-md); overflow: hidden; }
+@media (width > 48em) and (height > 31em) {
+  .romd-spotlight-carousel .romd-home-spotlight-poster {
+    position: absolute;
+    inset-inline-end: 13%;
+    top: 45%;
+    width: min(27cqw, 37svh);
+    transform: translateY(-50%) rotate(5deg);
+  }
+  .romd-spotlight-carousel .romd-home-spotlight:not([data-has-art]) .romd-home-spotlight-info {
+    max-width: 55cqw;
+  }
+}
+@media (48em < width < 61em) {
+  .romd-spotlight-carousel .mantine-Button-root { padding-inline: var(--mantine-spacing-sm); }
+}
+@media (min-width: 32em) and (max-height: 31em) {
+  .romd-spotlight-carousel { --feature-bottom: 4rem; --feature-button: 44px; }
+  .romd-spotlight-carousel .romd-home-spotlight {
+    --romd-spotlight-logo-height: 3.5rem;
+  }
+  .romd-spotlight-carousel .romd-home-spotlight-info {
+    width: min(31rem, 100%);
+    gap: var(--mantine-spacing-xs);
+  }
+  .romd-spotlight-carousel .romd-home-spotlight-content { padding-top: calc(var(--app-shell-header-height) + 8px); }
+  .romd-spotlight-carousel .romd-home-spotlight-info > .mantine-Group-root { margin-top: 0; }
+  .romd-spotlight-carousel .romd-feature-intro { -webkit-line-clamp: 1; }
+}
+
+/* Leave the bottom edge to the directional hints, or a clickable invitation
+   to the shelves. The actions stay put when switching input devices. */
+.romd-browse-shelves { display: none; }
+.romd-spotlight-carousel:has(+ [data-home-shelves] [data-controller-default]) .romd-browse-shelves {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc((var(--feature-bottom) - 44px) / 2);
+  margin-inline: auto;
+  width: fit-content;
+  min-height: 44px;
+  padding-inline: var(--mantine-spacing-md);
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  color: var(--romd-text-muted);
+  border-radius: var(--mantine-radius-xl);
+}
+.romd-spotlight-carousel .romd-browse-shelves:is(:hover, :focus-visible) {
+  color: var(--romd-text-strong);
+  background: var(--romd-panel-strong);
+}
+html[data-navigation-input] .romd-browse-shelves { visibility: hidden; }
+.romd-spotlight-carousel + .romd-home-shelves:not(:empty) {
+  padding-top: calc(var(--app-shell-header-height) + 1.5rem);
+  min-height: 100dvh;
+}

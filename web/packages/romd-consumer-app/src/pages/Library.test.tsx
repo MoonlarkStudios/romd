@@ -240,6 +240,35 @@ describe('Library', () => {
     expect(screen.queryByLabelText('Release completeness')).not.toBeInTheDocument();
   });
 
+  it('keeps the visual strip inside Filters on narrow grids', () => {
+    const matchMedia = window.matchMedia;
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      ...matchMedia(query),
+      matches: query === '(width < 48em)',
+    }));
+    render(<Library />);
+    expect(
+      screen.queryByRole('button', {
+        name: 'Genres',
+      }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Filters',
+      }),
+    );
+    expect(
+      screen.getByRole('button', {
+        name: 'Genres',
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', {
+        name: /Nintendo Entertainment System 4 games/,
+      }),
+    ).toBeVisible();
+  });
+
   it('groups system and genre on mobile and keeps applied filters removable when closed', () => {
     const matchMedia = window.matchMedia;
     vi.stubGlobal('matchMedia', (query: string) => ({

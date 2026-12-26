@@ -15,6 +15,7 @@ import {
 } from '@mantine/core';
 import { useDebouncedCallback, useMediaQuery } from '@mantine/hooks';
 import type { ConsumerTitleCard } from '@romd/consumer-api-client';
+import { GameMetadata } from '@romd/consumer-ui';
 import {
   IconAdjustmentsHorizontal,
   IconLayoutGrid,
@@ -31,6 +32,7 @@ import { CollectionMatches, Recents } from '../components/discovery/SearchResult
 import { SurpriseMe } from '../components/discovery/SurpriseMe';
 import { useCoverPreview } from '../components/discovery/useCoverPreview';
 import { useRecentSearches } from '../components/discovery/useRecentSearches';
+import { GameBackdrop } from '../components/library/GameBackdrop';
 import { PlayLaterButton } from '../components/library/PlayLaterButton';
 import { PosterCard } from '../components/library/PosterCard';
 import { PosterGridSkeleton } from '../components/library/PosterGridSkeleton';
@@ -283,6 +285,18 @@ export function Library() {
 
   const preview = titles.find((title) => title.id === previewId) ?? titles[0];
   const cinematic = viewMode === 'grid' && !searchTerm && !!preview && !catalogFailed;
+  const discovery = cinematic &&
+    library &&
+    (library.platforms.length > 0 || library.genres.length > 0) && (
+      <DiscoveryStrip
+        library={library}
+        consoles={consoles}
+        games={titles}
+        systemKey={systemKey}
+        genre={genre}
+        onFilter={updateFilter}
+      />
+    );
   const scopedName =
     [
       searchTerm,
@@ -428,6 +442,7 @@ export function Library() {
           history.remember(searchTerm);
       }}
     >
+      {cinematic && <GameBackdrop game={preview} />}
       {cinematic && (
         <div
           className={classes.preview}
@@ -435,6 +450,7 @@ export function Library() {
         >
           <GamePreview
             game={preview}
+            metadata={<GameMetadata {...preview} />}
             eyebrow={<span className={`romd-eyebrow ${classes.eyebrow}`}>Browse games</span>}
           />
         </div>
@@ -443,16 +459,7 @@ export function Library() {
         className={classes.toolbar}
         data-preview={cinematic || undefined}
       >
-        {cinematic && library && (library.platforms.length > 0 || library.genres.length > 0) && (
-          <DiscoveryStrip
-            library={library}
-            consoles={consoles}
-            games={titles}
-            systemKey={systemKey}
-            genre={genre}
-            onFilter={updateFilter}
-          />
-        )}
+        {!compactToolbar && discovery}
         <Group
           display={
             cinematic && !compactToolbar && !showCount && selectionCount <= 1 ? 'none' : undefined
@@ -571,6 +578,7 @@ export function Library() {
               id={filtersId}
               hidden={!filtersOpen}
             >
+              {discovery}
               <SimpleGrid
                 cols={2}
                 spacing="xs"

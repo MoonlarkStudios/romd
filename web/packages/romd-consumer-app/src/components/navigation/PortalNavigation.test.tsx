@@ -235,6 +235,80 @@ beforeEach(() => {
   };
 });
 describe('Portal navigation', () => {
+  it('moves into shelves on the first Down and accepts another move before scrolling finishes', () => {
+    render(
+      <Routes>
+        <Route element={<AppLayout />}>
+          <Route
+            path="/"
+            element={
+              <div className="romd-home">
+                <div data-controller-spotlight>
+                  <button
+                    type="button"
+                    data-cell="0 0"
+                    data-controller-default
+                  >
+                    View game
+                  </button>
+                </div>
+                <div data-home-shelves>
+                  <div
+                    data-controller-shelf="One"
+                    data-cell="0 10"
+                  >
+                    <button
+                      type="button"
+                      data-cell="0 11"
+                      data-controller-default
+                    >
+                      First cover
+                    </button>
+                  </div>
+                  <div
+                    data-controller-shelf="Two"
+                    data-cell="0 15"
+                  >
+                    <button
+                      type="button"
+                      data-cell="0 16"
+                      data-controller-default
+                    >
+                      Second cover
+                    </button>
+                  </div>
+                </div>
+              </div>
+            }
+          />
+        </Route>
+      </Routes>,
+    );
+    const main = within(screen.getByRole('main'));
+    press('down');
+    expect(main.getByText('First cover')).toHaveFocus();
+    expect(window.scrollTo).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        behavior: 'smooth',
+      }),
+    );
+    press('down');
+    expect(main.getByText('Second cover')).toHaveFocus();
+    press('up');
+    press('up');
+    expect(main.getByText('View game')).toHaveFocus();
+    expect(window.scrollTo).toHaveBeenLastCalledWith({
+      top: 0,
+      behavior: 'smooth',
+    });
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: 'ArrowDown',
+    });
+    expect(main.getByText('First cover')).toHaveFocus();
+    press('back');
+    expect(main.getByText('View game')).toHaveFocus();
+  });
+
   it('enters a sticky release list and backs out to the tab and game action before leaving', () => {
     render(
       <Routes>

@@ -6,6 +6,7 @@ import { alternateAction, control, describeFocus, type FocusHint } from './navig
 import {
   firstControl,
   focusControl,
+  focusFirstShelf,
   isTarget,
   moveFocus,
   tabBackTarget,
@@ -96,8 +97,14 @@ export function PortalNavigation({
     if (!mode) return;
     document.documentElement.dataset.navigationInput = mode;
     // The first directional input can land before the hint bar reserves its space.
+    // Home already reserves it, and an instant scroll would cancel the transition.
     const focused = document.activeElement;
-    if (focused instanceof HTMLElement && focused.closest('main') && isTarget(focused))
+    if (
+      focused instanceof HTMLElement &&
+      focused.closest('main') &&
+      isTarget(focused) &&
+      !focused.closest('[data-controller-spotlight], [data-home-shelves] [data-controller-shelf]')
+    )
       focused.scrollIntoView({
         block: 'nearest',
         inline: 'nearest',
@@ -272,7 +279,7 @@ export function PortalNavigation({
       const first = document.querySelector<HTMLElement>('main');
       const start = first && firstControl(first);
       if (start && start !== item) {
-        window.scrollTo(0, 0);
+        if (!start.closest('[data-controller-spotlight]')) window.scrollTo(0, 0);
         focusControl(start);
       } else release();
       return;
@@ -295,7 +302,14 @@ export function PortalNavigation({
     if (input === 'start' && layer?.querySelector('[data-controller-guide]'))
       return sendKey(item ?? layer, 'Escape');
     if (!item) {
-      focusControl(landing(layer));
+      const target = landing(layer);
+      if (
+        input === 'down' &&
+        target?.closest('[data-controller-spotlight]') &&
+        focusFirstShelf(target)
+      )
+        return;
+      focusControl(target);
       return;
     }
     if (input === 'alternate') {

@@ -1,11 +1,29 @@
 .browse {
-  --preview-height: clamp(10.5rem, 25svh, 19rem);
+  --preview-height: clamp(11.5rem, 26svh, 18rem);
+  isolation: isolate;
 }
+.browse :global(.romd-game-backdrop) {
+  mask-image: linear-gradient(transparent calc(var(--app-shell-header-height) + var(--preview-height)), black 70%);
+}
+.browse .grid {
+  grid-template-columns: repeat(auto-fill, minmax(clamp(7.5rem, 10vw, 11.5rem), 1fr));
+  gap: var(--mantine-spacing-lg) var(--mantine-spacing-md);
+}
+.grid :global(.romd-card-title) {
+  font-size: var(--romd-body-size);
+  -webkit-line-clamp: 1;
+}
+.toolbar :global(.mantine-Input-input) {
+  background: color-mix(in srgb, var(--romd-surface-deepest) 65%, transparent);
+  border-radius: var(--mantine-radius-xl);
+}
+.toolbar :global(.mantine-Input-input:focus) { border-color: var(--romd-accent); }
+.toolbar :global(.mantine-Button-root) { border-radius: var(--mantine-radius-xl); }
 .preview {
-  margin: calc(-1 * var(--mantine-spacing-xl)) calc(-1 * var(--romd-content-gutter)) 0;
+  margin: calc(-1 * (var(--mantine-spacing-xl) + var(--app-shell-header-height))) calc(-1 * var(--romd-content-gutter)) 0;
 }
 .eyebrow {
-  color: var(--romd-accent);
+  color: var(--romd-accent-hover);
   margin: 0;
 }
 .toolbar {
@@ -21,17 +39,9 @@
   gap: var(--mantine-spacing-sm);
 }
 @media (min-width: 56em) and (min-height: 42em) {
-  /* The same cover should stay put as the active input changes. Size the grid
-     from the available TV height and reserve the bottom shortcut bar. */
-  .browse .grid {
-    grid-template-columns: repeat(auto-fill, minmax(clamp(8rem, 19svh, 12.5rem), 1fr));
-  }
-  :global(html[data-navigation-input]) .browse:has(.preview) :global(.romd-poster-caption) {
-    display: none;
-  }
   .preview {
     position: sticky;
-    top: var(--app-shell-header-height);
+    top: 0;
     z-index: 4;
   }
   .browse:has(.preview) :is(a, button, input) {
@@ -47,13 +57,16 @@
   }
 }
 @media (max-width: 48em) {
+  .browse .grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
+  }
   .actions {
     margin-inline-start: 0;
     flex-wrap: wrap;
   }
 }
 @media (max-height: 30em) {
-  .preview {
+  .preview, .browse :global(.romd-game-backdrop) {
     display: none;
   }
 }

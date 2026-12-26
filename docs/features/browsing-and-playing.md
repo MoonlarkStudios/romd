@@ -7,12 +7,16 @@ one, ask them to check the [first-library setup](first-library.md#if-the-library
 
 ## Find a game
 
-**Home** shows discovery shelves, including featured collections when the
-administrator has attached them. **Browse** opens the searchable library.
-Search by a game's name or alternate release name. **Best match** puts exact
-names first. You can also sort by title or rating. Use **Filters & view** to
-narrow the results by system, genre or release availability, or to switch
-between the grid and list. If no games match, an action such as **Search all
+**Home** opens on a full-screen featured game when one is available.
+Choose **View game** to open it. Press Down, scroll, or choose **Browse
+shelves** to reach the games below. Move across a shelf to preview a game.
+Press Up from the first shelf to return to the featured game.
+
+**Browse** opens the searchable library. Search by a game's name or alternate
+release name. **Best match** puts exact names first. You can also sort by
+title or rating, filter by system or genre, and switch between the grid and
+list. On a phone, open **Filters** to see the system and genre options.
+If no games match, an action such as **Search all
 systems** removes one filter and keeps your search. Open a title to see its
 description, artwork and releases. Open a screenshot to fill the window and
 step through images with Left and Right on the keyboard or controller. The

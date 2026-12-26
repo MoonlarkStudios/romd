@@ -52,13 +52,13 @@
 }
 .tile {
   flex: none;
-  height: 3.8rem;
+  height: 3.5rem;
   min-width: 8.5rem;
   max-width: 18rem;
   gap: var(--mantine-spacing-sm);
   border: 1px solid var(--romd-border-subtle);
   border-radius: var(--mantine-radius-md);
-  background: var(--romd-portal-surface);
+  background: var(--romd-panel);
   padding: 0 var(--mantine-spacing-xs) 0 var(--mantine-spacing-xs);
   transition: background var(--romd-duration-focus) var(--romd-ease-standard);
 }

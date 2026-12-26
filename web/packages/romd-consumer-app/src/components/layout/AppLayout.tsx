@@ -75,6 +75,15 @@ export function AppLayout() {
   const [searchOpened, setSearchOpened] = useState(false);
   const [search, setSearch] = useState('');
   const featuredGame = useState<ConsumerTitleCard | null>(null);
+  const [scrolled, setScrolled] = useState(() => window.scrollY > 16);
+
+  useEffect(() => {
+    const update = () => setScrolled(window.scrollY > 16);
+    window.addEventListener('scroll', update, {
+      passive: true,
+    });
+    return () => window.removeEventListener('scroll', update);
+  }, []);
 
   // Keep the header field in step with the library page's ?q= param so it
   // never shows a stale query after navigation.
@@ -128,11 +137,6 @@ export function AppLayout() {
         root: {
           background: 'transparent',
         },
-        header: {
-          background: 'color-mix(in srgb, var(--romd-bg) 72%, transparent)',
-          borderColor: 'var(--romd-border-subtle)',
-          backdropFilter: 'blur(18px) saturate(1.3)',
-        },
         navbar: {
           background: 'color-mix(in srgb, var(--romd-bg) 97%, transparent)',
           borderColor: 'var(--romd-border-subtle)',
@@ -155,10 +159,14 @@ export function AppLayout() {
         closeDrawer={close}
         openKeyboard={setKeyboard}
       />
-      <AppShell.Header data-controller-header>
+      <AppShell.Header
+        data-controller-header
+        className="romd-header"
+        data-scrolled={scrolled || opened || undefined}
+      >
         <Box
           h="100%"
-          px={romdLayout.headerPadding}
+          px="var(--romd-content-gutter)"
           style={{
             display: 'grid',
             gridTemplateColumns: 'auto minmax(0, 1fr) auto',
@@ -239,7 +247,7 @@ export function AppLayout() {
                 {navItems.map((item) => (
                   <li key={item.path}>
                     <Text
-                      className="romd-primary-nav"
+                      className="romd-card-title romd-primary-nav"
                       aria-current={
                         isNavActive(item.path, location.pathname, location.state)
                           ? 'page'
@@ -247,20 +255,6 @@ export function AppLayout() {
                       }
                       component={Link}
                       to={item.path}
-                      fw={600}
-                      fz="sm"
-                      px="sm"
-                      py={6}
-                      c={
-                        isNavActive(item.path, location.pathname, location.state)
-                          ? 'var(--romd-text-strong)'
-                          : 'dimmed'
-                      }
-                      style={{
-                        borderRadius: 'var(--mantine-radius-sm)',
-                        textDecoration: 'none',
-                        whiteSpace: 'nowrap',
-                      }}
                     >
                       {item.label}
                     </Text>
