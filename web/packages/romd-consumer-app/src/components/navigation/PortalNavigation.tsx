@@ -3,7 +3,14 @@ import { useLocation, useNavigate } from 'react-router';
 import { type PortalPadInput, usePortalGamepad } from '../player/useMenuGamepad';
 import { type InputMode, NavigationHints } from './NavigationHints';
 import { alternateAction, control, describeFocus, type FocusHint } from './navigationActions';
-import { firstControl, focusControl, isTarget, moveFocus, topLayer } from './spatialNavigation';
+import {
+  firstControl,
+  focusControl,
+  isTarget,
+  moveFocus,
+  tabBackTarget,
+  topLayer,
+} from './spatialNavigation';
 import { usePortalHistory } from './usePortalHistory';
 
 interface PortalNavigationProps {
@@ -259,6 +266,8 @@ export function PortalNavigation({
         return focusControl(control('drawer') ?? undefined);
       }
       if (layer) return sendKey(item ?? layer, 'Escape');
+      const parent = item && tabBackTarget(item);
+      if (parent) return focusControl(parent);
       if (!home) return history.back();
       const first = document.querySelector<HTMLElement>('main');
       const start = first && firstControl(first);
@@ -294,6 +303,8 @@ export function PortalNavigation({
       return;
     }
     if (input === 'select') {
+      if (item.matches('[data-controller-tabs] [role="tab"][aria-selected="true"]'))
+        return moveFocus(item, 'down');
       if (item instanceof HTMLSelectElement) return cycleOption(item);
       if (
         item instanceof HTMLInputElement &&

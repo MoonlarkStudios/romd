@@ -110,6 +110,17 @@ export function focusControl(item: HTMLElement | undefined) {
   });
 }
 
+// The sticky title tabs can overlap scrolled rows. Follow the tab/panel
+// relationship at those boundaries instead of measuring the sticky position.
+export function tabBackTarget(item: HTMLElement) {
+  const tabs = item.closest('[data-controller-tabs]');
+  if (!tabs) return;
+  const target = item.matches('[role="tab"]')
+    ? tabs.closest('main')?.querySelector<HTMLElement>('[data-controller-default]')
+    : tabs.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+  if (target && isTarget(target)) return target;
+}
+
 export function moveFocus(current: HTMLElement, direction: Direction, layer?: HTMLElement) {
   const header = document.querySelector<HTMLElement>('[data-controller-header]');
   const main = document.querySelector<HTMLElement>('main');
@@ -136,12 +147,27 @@ export function moveFocus(current: HTMLElement, direction: Direction, layer?: HT
     }
     return;
   }
-  const next = neighbour(current, controls(rail || scope), direction);
+  const tabs = current.closest<HTMLElement>('[data-controller-tabs]');
+  const panel = tabs && current.closest<HTMLElement>('[role="tabpanel"]');
+  let candidates = controls(rail || panel || tabs || scope);
+  if (tabs && !panel) {
+    if (direction === 'up') {
+      candidates = controls(scope).filter((item) => !tabs.contains(item));
+    } else if (direction === 'down') {
+      const first = candidates.find((item) => item.closest('[role="tabpanel"]'));
+      if (first) return focusControl(first);
+      candidates = [];
+    } else {
+      candidates = candidates.filter((item) => item.matches('[role="tab"]'));
+    }
+  }
+  const next = neighbour(current, candidates, direction);
   if (next) {
     focusControl(next);
     if (current.matches('[role="tab"]') && next.matches('[role="tab"]')) next.click();
     return;
   }
+  if (panel && direction === 'up') return focusControl(tabBackTarget(current));
   if (layer && direction === 'down' && layer.scrollHeight > layer.clientHeight) {
     const guide = layer.querySelector<HTMLElement>('[data-controller-scroll]');
     if (!guide) return;

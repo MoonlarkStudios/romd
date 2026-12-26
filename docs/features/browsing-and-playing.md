@@ -26,6 +26,11 @@ or revision. Use the **Releases** tab when you want a specific version. A
 catalog entry can exist without the files needed to play it, and availability
 can differ between releases of the same title.
 
+On a controller, move left or right across the game information tabs. Press
+Down or the bottom face button to enter the selected tab. From a release
+or a file, press the right face button to return to the tab. Press it again
+to return to the main game action, then once more to leave the game page.
+
 ## Save games for later
 
 Choose **Play Later** on a game's title page or use its bookmark in **Browse**.
@@ -100,6 +105,15 @@ ROMD checks and prepares the game before showing **Start game**. Starting the
 game loads its emulator; supported systems, required firmware, browser
 capabilities and available files determine whether playback is offered.
 
+When the player is ready, **Start game** or **Resume game** gets focus.
+Press Enter or Space, click the button, or press the bottom face button
+or Start on a standard controller. Release the button used to open the
+player before pressing it again.
+
+Move Up to **Game details** or Down to **Change BIOS** when available.
+Use the arrow keys, D-pad or left stick. Press Esc or the right face
+button to return to the game page before play starts.
+
 While a game runs, press Esc to pause it and open the ROMD menu. On a
 controller, press Select and the top face button together, or press the Home
 button. The game
@@ -171,19 +185,6 @@ and game-file identity. They live in the browser's storage for the player
 origin. Another browser, device or player hostname has separate storage.
 Download the saves you want to keep from **Saves** before clearing site data or
 moving to another browser. Server backups do not capture a household browser's local storage.
-
-If this browser has saves from before account isolation, ROMD offers **Older
-shared saves found** before starting the emulator. Those older saves have no
-recorded owner. Download a backup, then choose **Copy older saves into my
-account** only if they are yours, or **Start with separate saves**. Copying keeps
-the originals. It does not replace progress already saved for your account.
-
-To revisit recovery, choose **Recover older saves** on the player's pre-game
-screen, before **Start game**. If your account already has progress, the older
-files remain downloadable for manual import through the emulator's save tools.
-If copying fails, keep the originals and use those downloads; do not clear site
-data to retry. Each browser account can deliberately recover its own copy of
-the former shared data.
 
 If playback is unavailable, read the reason on the game page. A downloadable
 game is not necessarily compatible with the browser player. Native emulator

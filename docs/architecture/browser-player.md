@@ -226,6 +226,12 @@ the opaque save identity and lowercase extension. PicoDrive needs explicit
 32X controls because the pinned runtime first associates it with Master System.
 melonDS uses absolute touch input with mouse lock disabled.
 
+The player sets `EJS_disableCue` to `true` for every launch. ROMD supplies
+the verified launch file, including a CUE when needed. Explicitly setting
+the flag to `false` makes EmulatorJS 4.2.3 generate a CUE for cartridges on
+cores such as Genesis Plus GX. RetroArch can then open its main menu even
+though the cartridge is present and the player reported `game-started`.
+
 ### Disc selection and verification
 
 The protocol's `DISC_SYSTEMS` defines the media extensions, controls and
@@ -404,11 +410,6 @@ For Sega CD the selected BIOS is mounted under all three regional aliases
 so the core can open the one requested by the disc. Firmware bytes stay
 in memory for the session and leave the game's save identity unchanged.
 
-**Recover older saves** remounts the iframe with the current verified game,
-save identity and firmware source. A server BIOS is reused from memory. For
-a local BIOS the new frame asks for the file again because only the previous
-frame had access to it.
-
 With the web dependencies and shared packages built, the browser harness
 dependencies installed and Playwright Chromium available, run
 `npm --prefix scripts/release/browser run test:firmware` from the repository
@@ -425,8 +426,10 @@ The protocol lives in the workspace package **`@romd/player-protocol`**
 - the allowed event-name set;
 - the protocol-version check.
 
-Type-only sharing is insufficient — both sides parse untrusted runtime
-messages.
+Both sides parse untrusted runtime messages. Deploy the portal and player
+together when required fields change. For local testing against a deployed
+API, use [`--local-player`](../../web/docs/development.md#start-a-session)
+to run the matching player from the checkout.
 
 Sequence:
 
@@ -437,7 +440,7 @@ Sequence:
    when `event.origin` is in its configured parent allowlist; adopts the
    port; replies `hello { protocol, emulatorJs: { version, source }, cores, features }`.
 3. Parent validates `hello`, then sends
-   `load { core, displayName, contentSha256, saveId, recoverOlderSaves, relativePath, rom: Blob, bios?: Blob, disc?: PlayerDisc }`.
+   `load { core, displayName, contentSha256, saveId, relativePath, rom: Blob, bios?: Blob, disc?: PlayerDisc }`.
    The player validates `core` against its own configured core list and
    rejects media over the size ceiling. The portal requires `coleco-bios`
    for a supplied ColecoVision BIOS and `disc-media` for all discs, including
@@ -450,10 +453,11 @@ Sequence:
    content hash. Only the opaque digest crosses into the player. Missing save
    identity and version-1 peers fail closed. The player uses `romd-v2-<saveId>`
    for its game name and named ROM files; `displayName` is presentation only.
-   Before loading emulator assets, it inspects old shared saves and offers
-   explicit recovery when appropriate. Recovery-required/completed events suspend
-   the parent's asset timeout while the user chooses. It then scopes the save
-   database and loads the configured emulator assets from its own Blob URL.
+   The player scopes the save database before loading the configured emulator
+   assets. When the frame is ready, the portal transfers focus unless the
+   user already focused another control. The frame focuses Start, Resume
+   or the local firmware picker. Controller launch requires a fresh press
+   after a neutral sample. Mouse and keyboard use the same button.
 5. Player emits `ready`, `game-started`, `save-updated`, `exit`, `error`
    over the port. All events are schema-validated by the parent; the
    global `window.message` path is used only for the initial handshake.
@@ -467,6 +471,11 @@ player lists them in `hello.features`, the parent opts in before or during `load
 the player sends the matching messages only after that opt-in. A peer that
 lacks a feature keeps the behavior it had before.
 
+- **`launch-navigation`** lets the parent opt in with `launchNavigation: true`
+  in `load`. Until activation, the frame forwards Escape and arrow keys as
+  `launch-back`, `launch-previous` and `launch-next`. The parent handles them
+  only while the ready frame owns focus. Enter and Space stay inside the
+  frame so the browser sees the user's activation.
 - **`session-controls`**: the parent sends `enable-controls`, then
   `control { action }` with `pause`, `resume`, `open-controls` or
   `close-controls`. The player reports `controls-ready` or
@@ -522,7 +531,7 @@ lacks a feature keeps the behavior it had before.
   the selection. The player reads the chosen slot and timestamp atomically,
   keeps the previous game save, and restores the snapshot before reporting
   `game-started`. A changed or missing snapshot fails the launch. Normal
-  play and older-save recovery do not request a restore.
+  play starts without a restore.
 - **`session-transport`** adds the Timeline and momentary 2× fast-forward.
   After `enable-transport`, the frame reports `transport { rewind, fastForward, speeding }`
   and includes `rewindMode` when the core supports recording.
@@ -824,7 +833,7 @@ hash keep separate saves. Abrupt page closure or authentication replacement
 cannot wait for the controlled shutdown acknowledgement; normal native
 autosaving still applies.
 
-### Account isolation and older shared saves
+### Account isolation
 
 The pinned 4.2.3 IDBFS adapter redirects the frame's `/data/saves` database to
 `romd-browser-saves-v2-<saveId>` for the entire frame lifetime, including late
@@ -833,16 +842,6 @@ store and timestamp index. Separate backing databases prevent concurrent tabs'
 whole-filesystem synchronization from overwriting another account's files.
 Browser states remain in `EmulatorJS-states`, under account-scoped keys.
 Review both storage mechanisms before changing the emulator pin.
-
-Pre-v2 files and states have no recorded owner. The player offers download and
-explicit copy before loading a core; it never automatically claims them for the
-next account. Recovery retains originals and uses insert-only transactions in
-the destination databases. Existing progress disables copying; a raced insert
-aborts that database's transaction. A failure between database copies can leave
-some copied data, so failure remains visible and all originals remain available
-for download/manual import. Never clear browser storage as a recovery step.
-The pre-game **Recover older saves** action reopens this path even after an
-account has progress; normal launches with existing progress skip the prompt.
 
 The consumer waits for its authenticated profile and keys the player session by
 account. Switching accounts cancels pending preparation and discards old frame
@@ -932,7 +931,7 @@ outbound requests from the player origin.
   remedy.
 - **Pinned save adapters**: ROM filenames, browser-state keys and the IDBFS
   database redirect depend on the reviewed 4.2.3 runtime. The source browser
-  regression covers isolation, recovery and restart; a pin change needs renewed
+  regression covers isolation, state export and restart; a pin change needs renewed
   storage review and browser qualification.
 - **Pinned shell adapter**: the session shell depends on the 4.2.3 gamepad
   listeners and the toolbar, context-menu and key-capture selectors. A pin

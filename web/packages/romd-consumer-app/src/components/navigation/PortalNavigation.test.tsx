@@ -1,4 +1,4 @@
-import { Select } from '@mantine/core';
+import { Select, Tabs } from '@mantine/core';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Link, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -235,6 +235,98 @@ beforeEach(() => {
   };
 });
 describe('Portal navigation', () => {
+  it('enters a sticky release list and backs out to the tab and game action before leaving', () => {
+    render(
+      <Routes>
+        <Route element={<AppLayout />}>
+          <Route
+            path="/titles/one"
+            element={
+              <>
+                <button
+                  type="button"
+                  data-controller-default
+                  data-cell="0 0"
+                >
+                  Play Now
+                </button>
+                <Tabs
+                  data-controller-tabs
+                  defaultValue="details"
+                  keepMounted={false}
+                >
+                  <Tabs.List>
+                    <Tabs.Tab
+                      value="details"
+                      data-cell="0 2"
+                    >
+                      Details
+                    </Tabs.Tab>
+                    <Tabs.Tab
+                      value="releases"
+                      data-cell="1 2"
+                    >
+                      Releases
+                    </Tabs.Tab>
+                  </Tabs.List>
+                  <Tabs.Panel value="details">Description</Tabs.Panel>
+                  <Tabs.Panel value="releases">
+                    {/* After scrolling, the first row sits above the sticky tabs. */}
+                    <button
+                      type="button"
+                      data-cell="0 1"
+                    >
+                      First release
+                    </button>
+                    <button
+                      type="button"
+                      data-cell="0 3"
+                    >
+                      Last release
+                    </button>
+                  </Tabs.Panel>
+                </Tabs>
+              </>
+            }
+          />
+          <Route
+            path="/library"
+            element={<span>Game list</span>}
+          />
+        </Route>
+      </Routes>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/titles/one',
+          ],
+        },
+      },
+    );
+    const main = within(screen.getByRole('main'));
+    press('down');
+    press('down');
+    press('right');
+    const tab = main.getByRole('tab', {
+      name: 'Releases',
+    });
+    expect(tab).toHaveFocus();
+    press('select');
+    expect(main.getByText('First release')).toHaveFocus();
+    press('up');
+    expect(tab).toHaveFocus();
+    press('down');
+    press('down');
+    expect(main.getByText('Last release')).toHaveFocus();
+    press('back');
+    expect(tab).toHaveFocus();
+    press('back');
+    expect(main.getByText('Play Now')).toHaveFocus();
+    expect(tab).toHaveAttribute('aria-selected', 'true');
+    press('back');
+    expect(main.getByText('Game list')).toBeVisible();
+  });
+
   it('skips the departed game when mixing explicit return links and controller Back', async () => {
     render(
       <>

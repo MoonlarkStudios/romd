@@ -284,6 +284,7 @@ export function TitleDetail() {
         }
       />
       <Tabs
+        data-controller-tabs
         value={tab}
         onChange={(value) => {
           setDownloadRelease(null);

@@ -6,6 +6,7 @@ import {
   DOLPHIN_STATE_BYTES,
   type FirmwareSpec,
   type InitialLayout,
+  type LaunchNavigation,
   PLAYER_PROTOCOL_VERSION,
   type PlayerErrorEventMessage,
   type PlayerEventMessage,
@@ -37,9 +38,8 @@ import {
 } from './dolphin';
 import { createExternalFiles, requestLocalFirmware } from './firmware';
 import { repairGamepads } from './gamepads';
-import { watchControllerStart } from './launchPad';
+import { watchLaunchInput } from './launchPad';
 import { previewResume } from './resume';
-import { prepareBrowserSaves } from './saveRecovery';
 import {
   browserSaveName,
   hasNativeState,
@@ -113,7 +113,6 @@ export interface PlayerBridgeDependencies {
   revokeObjectURL: (url: string) => void;
   setTimeout: typeof window.setTimeout;
   clearTimeout: typeof window.clearTimeout;
-  prepareSaves: typeof prepareBrowserSaves;
   scopeSaveDatabase: typeof scopeBrowserSaveDatabase;
 }
 
@@ -125,12 +124,12 @@ const defaultDependencies = (): PlayerBridgeDependencies => ({
   revokeObjectURL: URL.revokeObjectURL.bind(URL),
   setTimeout: window.setTimeout.bind(window),
   clearTimeout: window.clearTimeout.bind(window),
-  prepareSaves: prepareBrowserSaves,
   scopeSaveDatabase: scopeBrowserSaveDatabase,
 });
 
 export class PlayerBridge {
-  private stopControllerStart: (() => void) | undefined;
+  private stopLaunchInput: (() => void) | undefined;
+  private navigateLaunch?: (event: LaunchNavigation) => void;
   private disposeGamepads: (() => void) | null = null;
   private controlsEnabled = false;
   private controls: ReturnType<typeof createSessionControls> = null;
@@ -256,8 +255,11 @@ export class PlayerBridge {
     this.post({
       type: 'hello',
       features: this.shipWebFrame
-        ? []
+        ? [
+            'launch-navigation',
+          ]
         : [
+            'launch-navigation',
             'session-controls',
             ...(this.runtimes.includes(COLECO_BIOS.core)
               ? [
@@ -474,6 +476,7 @@ export class PlayerBridge {
     }
 
     this.acceptedLoad = true;
+    if (message.launchNavigation) this.navigateLaunch = (event) => this.postEvent(event);
     if (message.resume && (this.shipWebFrame || !this.savesEnabled || !this.shellEnabled)) {
       this.failResume();
       return;
@@ -486,6 +489,7 @@ export class PlayerBridge {
           this.dependencies.document,
           {
             ready: () => this.postEvent('ready'),
+            navigate: this.navigateLaunch,
             started: () => this.postEvent('game-started'),
             exit: () => this.finishExit(),
             fail: (code, text) => this.failLoading(code, text),
@@ -539,7 +543,9 @@ export class PlayerBridge {
         ? createExternalFiles(firmware, message.bios, this.savePreparation.signal)
         : undefined;
       playerWindow.EJS_externalFiles = files;
-      playerWindow.EJS_disableCue = !!disc;
+      // ROMD supplies the launch file, including any required CUE. Otherwise
+      // EmulatorJS can wrap a cartridge in a disc image on dual-purpose cores.
+      playerWindow.EJS_disableCue = true;
       let rom = message.rom;
       if (message.disc?.tracks.length && files) {
         try {
@@ -673,32 +679,19 @@ export class PlayerBridge {
           'The pinned EmulatorJS loader could not be loaded.',
         );
       });
-      void this.dependencies
-        .prepareSaves(
-          playerWindow,
-          this.dependencies.document,
-          message.contentSha256,
-          saveId,
-          this.savePreparation.signal,
-          () => this.postEvent('save-recovery-required'),
-          message.recoverOlderSaves,
-        )
-        .then(() => {
-          if (this.savePreparation.signal.aborted || this.failed || this.exited) return;
-          this.dependencies.scopeSaveDatabase(playerWindow.indexedDB, saveId);
-          this.postEvent('save-recovery-complete');
-          this.assetTimer = this.dependencies.setTimeout(() => {
-            this.failLoading(
-              'asset-loading-timeout',
-              'The pinned EmulatorJS assets did not become ready in time.',
-            );
-          }, ASSET_LOADING_TIMEOUT_MS);
-          this.dependencies.document.head.appendChild(loader);
-        })
-        .catch((error: unknown) => {
-          if (!this.savePreparation.signal.aborted)
-            this.failLoading('save-storage-failed', toErrorMessage(error));
-        });
+      try {
+        this.dependencies.scopeSaveDatabase(playerWindow.indexedDB, saveId);
+      } catch (error) {
+        this.failLoading('save-storage-failed', toErrorMessage(error));
+        return;
+      }
+      this.assetTimer = this.dependencies.setTimeout(() => {
+        this.failLoading(
+          'asset-loading-timeout',
+          'The pinned EmulatorJS assets did not become ready in time.',
+        );
+      }, ASSET_LOADING_TIMEOUT_MS);
+      this.dependencies.document.head.appendChild(loader);
     } catch (error) {
       this.failLoading('asset-loading-failed', toErrorMessage(error));
     }
@@ -730,15 +723,28 @@ export class PlayerBridge {
       emulator.on('saveSaveFiles', this.handleSaveUpdated);
       emulator.on('exit', this.handleEmulatorExit);
       const start = this.enhanceStartButton();
+      const watch = (element: HTMLElement) => {
+        this.stopLaunchInput?.();
+        this.stopLaunchInput = watchLaunchInput(
+          element,
+          this.dependencies.window,
+          this.navigateLaunch,
+        );
+      };
       if (this.localFirmware) {
         const files = this.dependencies.window.EJS_externalFiles;
         if (!start || !files)
           throw new Error(`The ${this.localFirmware.label} prompt could not be opened.`);
-        requestLocalFirmware(this.localFirmware, start, files, this.savePreparation.signal, () => {
-          this.stopControllerStart = watchControllerStart(start, this.dependencies.window);
-        });
+        const input = requestLocalFirmware(
+          this.localFirmware,
+          start,
+          files,
+          this.savePreparation.signal,
+          () => watch(start),
+        );
+        if (input) watch(input);
       } else if (start) {
-        this.stopControllerStart = watchControllerStart(start, this.dependencies.window);
+        watch(start);
       }
     } catch (error) {
       this.failLoading('asset-loading-failed', toErrorMessage(error));
@@ -778,8 +784,8 @@ export class PlayerBridge {
     ) {
       return;
     }
-    this.stopControllerStart?.();
-    this.stopControllerStart = undefined;
+    this.stopLaunchInput?.();
+    this.stopLaunchInput = undefined;
     this.coreTimer = this.dependencies.setTimeout(
       () => {
         this.failLoading(
@@ -813,8 +819,8 @@ export class PlayerBridge {
       this.dependencies.clearTimeout(this.coreTimer);
       this.coreTimer = undefined;
     }
-    this.stopControllerStart?.();
-    this.stopControllerStart = undefined;
+    this.stopLaunchInput?.();
+    this.stopLaunchInput = undefined;
     const resume = this.pendingResume;
     if (resume) {
       // The core is already running while IndexedDB reads the resume slot.
@@ -1207,8 +1213,8 @@ export class PlayerBridge {
   };
 
   private disposeShell(): void {
-    this.stopControllerStart?.();
-    this.stopControllerStart = undefined;
+    this.stopLaunchInput?.();
+    this.stopLaunchInput = undefined;
     this.bindings?.dispose();
     this.bindings = null;
     this.transport?.dispose();
