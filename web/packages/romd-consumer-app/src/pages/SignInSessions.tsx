@@ -18,6 +18,20 @@ const queryKey = [
 
 export function SignInSessions() {
   useDocumentTitle('Sign-in sessions');
+  return (
+    <Stack>
+      <Title
+        order={1}
+        className="romd-page-heading"
+      >
+        Sign-in sessions
+      </Title>
+      <SessionList />
+    </Stack>
+  );
+}
+
+export function SessionList() {
   const { logout } = useAuth();
   const cache = useQueryClient();
   const [selected, setSelected] = useState<ConsumerSignInSession | null>(null);
@@ -56,12 +70,6 @@ export function SignInSessions() {
 
   return (
     <Stack>
-      <Title
-        order={1}
-        className="romd-page-heading"
-      >
-        Sign-in sessions
-      </Title>
       {sessions.isPending && (
         <StatusState
           kind="loading"

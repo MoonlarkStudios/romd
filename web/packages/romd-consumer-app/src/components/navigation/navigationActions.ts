@@ -69,6 +69,9 @@ export function describeFocus(item: HTMLElement, overlay: boolean) {
     position: item.dataset.controllerPosition,
     alternate: alternateAction(item)?.label,
     select,
+    appearance: !!item
+      .closest('[role="dialog"]')
+      ?.querySelector('[data-appearance-tabs] [role="tab"]:enabled'),
     overlay,
     field,
     typing: !!keys,
