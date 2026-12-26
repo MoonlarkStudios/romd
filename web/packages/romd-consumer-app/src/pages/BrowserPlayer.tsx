@@ -40,7 +40,7 @@ import {
   type PlayerSaves,
   type PlayerSound,
 } from '../components/player/PlayerMenu';
-import { PlayerShortcuts } from '../components/player/PlayerShortcuts';
+import { PlayerMenuHint, PlayerShortcuts } from '../components/player/PlayerShortcuts';
 import { PlayerTimeline } from '../components/player/PlayerTimeline';
 import { PlayerTopBar } from '../components/player/PlayerTopBar';
 import { useIdleChrome } from '../components/player/useIdleChrome';
@@ -1191,7 +1191,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const [padConnected, setPadConnected] = useState(false);
   const showLaunchPad = launchActive && padConnected;
   useEffect(() => {
-    if (!launchActive) return;
     const update = () =>
       setPadConnected(readGamepads()?.some((pad) => pad.mapping === 'standard') ?? false);
     update();
@@ -1201,9 +1200,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       window.removeEventListener('gamepadconnected', update);
       window.removeEventListener('gamepaddisconnected', update);
     };
-  }, [
-    launchActive,
-  ]);
+  }, []);
   const failed = playerStatus.status === 'failed';
   useEffect(() => {
     if (!launchActive || document.activeElement !== document.body) return;
@@ -1837,6 +1834,19 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           </div>
           {shellActive && !isLeaving && (
             <>
+              {playerSession && (
+                <PlayerMenuHint
+                  key={playerSession.profile.account}
+                  account={playerSession.profile.account}
+                  controller={padConnected}
+                  dismissed={
+                    shellMode !== 'play' ||
+                    shortcutsShown ||
+                    !!stageNotice ||
+                    transport?.speeding === true
+                  }
+                />
+              )}
               {stageNotice && (
                 <output
                   key={stageNotice.at}
