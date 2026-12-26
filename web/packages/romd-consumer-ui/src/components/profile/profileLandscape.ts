@@ -1,3 +1,5 @@
+import { mix } from './profileColors';
+
 // Draw at the sprite's resolution. Keep the scene deterministic when the
 // preview is resized, recolored or shown in the menu and admin catalog.
 export const sceneWidth = 192;
@@ -242,22 +244,4 @@ export function paintLandscape(ctx: CanvasRenderingContext2D, scene: string, acc
       pine(column(x), y, height + Math.round(9 * random() - 4), ink);
     }
   }
-}
-
-// Published accent colors are six-digit RGB. Keep custom catalog colors
-// usable without coupling the palette to the built-in option IDs.
-function mix(from: string, to: string, amount: number) {
-  let color = '#';
-  for (const start of [
-    1,
-    3,
-    5,
-  ]) {
-    const a = Number.parseInt(from.slice(start, start + 2), 16);
-    const b = Number.parseInt(to.slice(start, start + 2), 16);
-    color += Math.round(a + (b - a) * amount)
-      .toString(16)
-      .padStart(2, '0');
-  }
-  return color;
 }

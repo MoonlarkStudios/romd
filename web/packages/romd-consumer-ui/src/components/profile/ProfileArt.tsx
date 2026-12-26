@@ -1,7 +1,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { useAssetUrl } from '../../assetOrigin';
 import { paintLandscape, sceneHeight, sceneWidth } from './profileLandscape';
-import { sprites } from './profileSprites';
+import { spritePalette, spriteSize, sprites } from './profileSprites';
 
 interface ProfileArt {
   builtInKey: string | null;
@@ -36,16 +36,16 @@ function Sprite({ name, color }: { name: string | null; color: string }) {
     const context = canvas.current?.getContext('2d');
     if (!context) return;
 
-    const { pixels, colors } = name && Object.hasOwn(sprites, name) ? sprites[name] : sprites.otter;
-    context.clearRect(0, 0, 16, 16);
+    const pixels = name && Object.hasOwn(sprites, name) ? sprites[name] : sprites.otter;
+    const palette = spritePalette(color);
+    context.clearRect(0, 0, spriteSize, spriteSize);
     pixels.forEach((row, y) => {
-      [
-        ...row,
-      ].forEach((pixel, x) => {
-        if (pixel === '.') return;
-        context.fillStyle = pixel === 'a' ? color : colors[pixel];
+      for (let x = 0; x < row.length; x++) {
+        const pixel = row[x];
+        if (pixel === '.') continue;
+        context.fillStyle = palette[pixel];
         context.fillRect(x, y, 1, 1);
-      });
+      }
     });
   }, [
     name,
@@ -55,8 +55,8 @@ function Sprite({ name, color }: { name: string | null; color: string }) {
   return (
     <canvas
       ref={canvas}
-      width={16}
-      height={16}
+      width={spriteSize}
+      height={spriteSize}
     />
   );
 }
