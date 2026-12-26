@@ -2,12 +2,16 @@ import { useDebouncedCallback } from '@mantine/hooks';
 import { romdMotion } from '@romd/foundation';
 import { type FocusEvent, type PointerEvent, useEffect, useRef, useState } from 'react';
 
-function titleLink(node: EventTarget | null) {
+function previewLink(node: EventTarget | null) {
   if (!(node instanceof Element)) return;
   return (
-    node.closest<HTMLElement>('[data-title-card-link]') ??
-    node.closest('li')?.querySelector<HTMLElement>('[data-title-card-link]')
+    node.closest<HTMLElement>('[data-title-card-link], [data-console-card]') ??
+    node.closest('li')?.querySelector<HTMLElement>('[data-title-card-link], [data-console-card]')
   );
+}
+
+function cardId(link?: HTMLElement | null) {
+  return link?.dataset.titleCardLink ?? link?.dataset.consoleCard;
 }
 
 type Preview = {
@@ -34,7 +38,7 @@ export function useCoverPreview(
       focused instanceof HTMLElement &&
       focused.matches('[data-controller-default]') &&
       card.closest('ul')?.contains(focused) &&
-      focused.dataset.titleCardLink !== preview.id
+      cardId(focused) !== preview.id
     ) {
       card.closest('li')?.querySelector<HTMLElement>('[data-controller-default]')?.focus({
         preventScroll: true,
@@ -64,8 +68,8 @@ export function useCoverPreview(
   }
   function enter(event: FocusEvent | PointerEvent) {
     if (ignorePointer(event)) return;
-    const link = titleLink(event.target);
-    const id = link?.dataset.titleCardLink;
+    const link = previewLink(event.target);
+    const id = cardId(link);
     const immediate = immediateFocus && event.type === 'focus';
     if (!id || (!immediate && pending.current?.id === id && pending.current.scope === scope))
       return;
@@ -83,7 +87,7 @@ export function useCoverPreview(
     if (ignorePointer(event)) return;
     const inside =
       event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget);
-    if (inside && titleLink(event.target) === titleLink(event.relatedTarget)) return;
+    if (inside && previewLink(event.target) === previewLink(event.relatedTarget)) return;
     pending.current = undefined;
     settle.cancel();
     if (clearOnLeave && !inside) select(undefined);

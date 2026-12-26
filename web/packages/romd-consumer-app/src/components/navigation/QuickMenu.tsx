@@ -74,7 +74,7 @@ const shortcuts = [
     pad: 'Top',
   },
   {
-    label: 'Browse filters',
+    label: 'Filters & sort',
     keys: [
       'F',
     ],

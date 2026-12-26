@@ -148,6 +148,66 @@ it.each([
   if (source === '/systems') expect(screen.getByText('Open console')).toHaveFocus();
 });
 
+it('returns to the latest collection after using a breadcrumb and then browser Back', () => {
+  function CollectionNavigation() {
+    useReturnScrollRestoration();
+    const location = useLocation();
+    const navigate = useNavigate();
+    return (
+      <>
+        {[
+          'first',
+          'second',
+        ].map((collectionId) => (
+          <Link
+            key={collectionId}
+            to={`/collections/${collectionId}`}
+            data-collection-card={collectionId}
+            state={{
+              collectionCardReturn: {
+                collectionId,
+                entryKey: location.key,
+              },
+            }}
+          >
+            {collectionId}
+          </Link>
+        ))}
+        <Link
+          to="/collections?featured=1"
+          state={{
+            restoreCollectionList: true,
+            restoreCollectionCard: location.state?.collectionCardReturn,
+          }}
+        >
+          Directory
+        </Link>
+        <button
+          type="button"
+          onClick={() => void navigate(-1)}
+        >
+          Back
+        </button>
+      </>
+    );
+  }
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  render(<CollectionNavigation />, {
+    routerOptions: {
+      initialEntries: [
+        '/collections?featured=1',
+      ],
+    },
+  });
+  fireEvent.click(screen.getByText('first'));
+  fireEvent.click(screen.getByText('Directory'));
+  expect(screen.getByText('first')).toHaveFocus();
+  fireEvent.click(screen.getByText('second'));
+  fireEvent.click(screen.getByText('Back'));
+  act(() => vi.runOnlyPendingTimers());
+  expect(screen.getByText('second')).toHaveFocus();
+});
+
 it('restores page and rail positions after asynchronous content mounts', () => {
   let y = 0;
   vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => y);

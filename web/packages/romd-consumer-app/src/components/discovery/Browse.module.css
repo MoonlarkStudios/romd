@@ -223,8 +223,9 @@
     gap: var(--mantine-spacing-xs) 4px;
   }
   .toolbar { display: contents; }
-  .heading { grid-area: 1 / 1; }
-  .views { grid-area: 1 / 2; }
+  .heading { grid-area: 1 / 1; min-height: 2.25rem; }
+  .toolbar:not(:has(.views)) .heading { grid-column: 1 / -1; }
+  .views { grid-area: 1 / 2; justify-self: end; }
   .filters {
     position: static;
     justify-self: start;

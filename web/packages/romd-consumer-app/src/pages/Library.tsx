@@ -1,22 +1,8 @@
-import {
-  ActionIcon,
-  Button,
-  Drawer,
-  Group,
-  SimpleGrid,
-  Stack,
-  VisuallyHidden,
-} from '@mantine/core';
+import { ActionIcon, Button, Group, SimpleGrid, Stack, VisuallyHidden } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import type { ConsumerTitleCard } from '@romd/consumer-api-client';
 import { romdMotion } from '@romd/foundation';
-import {
-  IconAdjustmentsHorizontal,
-  IconChevronDown,
-  IconLayoutGrid,
-  IconList,
-  IconX,
-} from '@tabler/icons-react';
+import { IconLayoutGrid, IconList, IconX } from '@tabler/icons-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigationType, useSearchParams } from 'react-router';
 import classes from '../components/discovery/Browse.module.css';
@@ -25,8 +11,13 @@ import {
   type BrowseOptions,
   sortLabels,
 } from '../components/discovery/BrowseFilters';
-import filterClasses from '../components/discovery/BrowseFilters.module.css';
 import { BrowseSelection } from '../components/discovery/BrowseSelection';
+import {
+  FilterButton,
+  FilterDrawer,
+  type FilterPanel,
+  SortButton,
+} from '../components/discovery/FilterControls';
 import { LoadMoreGames } from '../components/discovery/LoadMoreGames';
 import { CollectionMatches } from '../components/discovery/SearchResults';
 import { SurpriseMe } from '../components/discovery/SurpriseMe';
@@ -107,7 +98,7 @@ export function Library() {
   });
   const [backgroundId] = useDebouncedValue(previewId, romdMotion.durationMs.focus);
   const browse = useRef<HTMLDivElement>(null);
-  const [drawer, setDrawer] = useState<'filters' | 'sort'>();
+  const [drawer, setDrawer] = useState<FilterPanel>();
   const applied = useRef(false);
   const [focusResults, setFocusResults] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() =>
@@ -284,8 +275,6 @@ export function Library() {
   const total =
     !searchTerm && !activeFilters.length ? library?.counts.availableTitleCount : undefined;
   const count = total ?? loadedResultCount;
-  const filterLabel = activeFilters.length ? `Filters (${activeFilters.length})` : 'Filters';
-  const openFilters = () => setDrawer('filters');
   const hasGames = !catalogFailed && !!selected;
   const matchCollections = searchTerm && !activeFilters.length;
   return (
@@ -360,19 +349,11 @@ export function Library() {
             )}
           </div>
         )}
-        <button
-          type="button"
-          className={classes.sort}
-          aria-haspopup="dialog"
-          aria-expanded={drawer === 'sort'}
+        <SortButton
+          label={sortLabels[sortBy]}
+          expanded={drawer === 'sort'}
           onClick={() => setDrawer('sort')}
-        >
-          <span>Sort by</span> {sortLabels[sortBy]}{' '}
-          <IconChevronDown
-            size={16}
-            aria-hidden
-          />
-        </button>
+        />
         <div className={classes.views}>
           <SurpriseMe
             compact
@@ -390,61 +371,17 @@ export function Library() {
           {loadingResults ? 'Loading games' : showCount ? resultCount : ''}
         </VisuallyHidden>
       </div>
-      <button
-        type="button"
-        className={classes.filters}
-        aria-label={filterLabel}
-        title={activeFilters.length ? activeFilters.map((f) => f.label).join(' · ') : 'Filters'}
-        aria-haspopup="dialog"
-        aria-expanded={drawer === 'filters'}
-        aria-keyshortcuts="F"
-        data-controller-action="filters"
-        onClick={openFilters}
-      >
-        <span className={classes.disc}>
-          <IconAdjustmentsHorizontal
-            size={24}
-            aria-hidden
-          />
-          {activeFilters.length > 0 && (
-            <span className={classes.badge}>{activeFilters.length}</span>
-          )}
-        </span>
-        Filters
-      </button>
-      <Drawer
+      <FilterButton
+        active={activeFilters.map(({ label }) => label ?? '')}
+        expanded={drawer === 'filters'}
+        onClick={() => setDrawer('filters')}
+      />
+      <FilterDrawer
         opened={!!drawer}
         onClose={() => setDrawer(undefined)}
-        onExitTransitionEnd={() => {
+        onExit={() => {
           if (applied.current) setFocusResults(true);
           applied.current = false;
-        }}
-        title={
-          <span className={`romd-section-heading ${filterClasses.title}`}>
-            <IconAdjustmentsHorizontal
-              size={24}
-              aria-hidden
-            />
-            Filter &amp; sort
-          </span>
-        }
-        position="left"
-        size="min(24.25rem, 100vw)"
-        classNames={{
-          content: filterClasses.drawer,
-          header: filterClasses.header,
-          body: filterClasses.body,
-        }}
-        closeButtonProps={{
-          'aria-label': 'Close filters',
-        }}
-        overlayProps={{
-          backgroundOpacity: 0.5,
-          blur: 2,
-        }}
-        transitionProps={{
-          duration: romdMotion.durationMs.screen,
-          timingFunction: romdMotion.easing.emphasized,
         }}
       >
         <BrowseFilters
@@ -460,7 +397,7 @@ export function Library() {
           }}
           onApply={apply}
         />
-      </Drawer>
+      </FilterDrawer>
       <Stack
         className={classes.content}
         gap="md"
@@ -568,7 +505,7 @@ export function Library() {
             game={selected}
             membership={playLater.get(selected.id)}
             onSearch={() => control('search')?.click()}
-            onFilters={openFilters}
+            onFilters={() => setDrawer('filters')}
           />
         )}
         {catalogQuery.hasNextPage && !refreshing && (

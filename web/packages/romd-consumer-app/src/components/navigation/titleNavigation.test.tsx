@@ -89,10 +89,18 @@ describe('title return context', () => {
         hash: '',
         state: {
           collectionsSearch: search,
+          collectionCardReturn: {
+            collectionId: 'series',
+            entryKey: 'original',
+          },
         },
       },
       'Series',
     );
+    expect(origin.collectionCardReturn).toEqual({
+      collectionId: 'series',
+      entryKey: 'original',
+    });
     expect(
       collectionsSearch({
         restoreTitleReturn: readReturnContext({
@@ -105,6 +113,48 @@ describe('title return context', () => {
         collectionsSearch: '//external',
       }),
     ).toBe('');
+  });
+
+  it('keeps the original console and validated filter query across a nested title return', () => {
+    const consoleCardReturn = {
+      entryKey: 'original',
+      systemKey: 'snes',
+      search: '?manufacturer=Nintendo',
+    };
+    const location = {
+      pathname: '/systems/snes',
+      search: '',
+      hash: '',
+      state: {
+        consoleCardReturn,
+      },
+    };
+    const origin = titleOrigin(location, 'SNES');
+    expect(
+      titleOrigin(
+        {
+          ...location,
+          state: {
+            restoreTitleReturn: origin,
+          },
+        },
+        'SNES',
+      ).consoleCardReturn,
+    ).toEqual(consoleCardReturn);
+    expect(
+      titleOrigin(
+        {
+          ...location,
+          state: {
+            consoleCardReturn: {
+              ...consoleCardReturn,
+              search: '//external',
+            },
+          },
+        },
+        'SNES',
+      ).consoleCardReturn?.search,
+    ).toBeUndefined();
   });
 
   it('restores the activity scroll position on the history page', () => {

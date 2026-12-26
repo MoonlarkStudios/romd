@@ -69,6 +69,7 @@ export function describeFocus(item: HTMLElement, overlay: boolean) {
     label: keys ? 'Keyboard' : label,
     system: item.dataset.controllerSystem,
     position: item.dataset.controllerPosition,
+    filters: !!item.closest('[data-directory-results]'),
     alternate: alternateAction(item)?.label,
     select,
     overlay,

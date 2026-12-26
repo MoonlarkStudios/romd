@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Link, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../../test/utils/render';
+import { Directory } from '../discovery/Directory';
 import { SurpriseMe } from '../discovery/SurpriseMe';
 import { AppLayout } from '../layout/AppLayout';
 import { type PortalPadInput, usePortalGamepad } from '../player/useMenuGamepad';
@@ -532,7 +533,7 @@ describe('Portal navigation', () => {
     });
     expect(
       within(guide).getByRole('row', {
-        name: 'Browse filters LT Left trigger F',
+        name: 'Filters & sort LT Left trigger F',
       }),
     ).toBeVisible();
     await waitFor(() =>
@@ -929,6 +930,105 @@ describe('Portal navigation', () => {
     press('filters');
     expect(open).toHaveBeenCalledTimes(2);
     expect(first).toHaveFocus();
+  });
+
+  it.each([
+    'Collections',
+    'Consoles',
+  ] as const)('keeps %s focus on the row until Left reaches filters and applies with Start', async (title) => {
+    const apply = vi.fn();
+    const path = title === 'Collections' ? '/collections' : '/systems';
+    render(
+      <Routes>
+        <Route element={<AppLayout />}>
+          <Route
+            path={path}
+            element={
+              <Directory
+                title={title}
+                filters={{
+                  query: '',
+                  facet: '',
+                  sort: 'name',
+                }}
+                onApply={apply}
+                facet={{
+                  label: 'Selection',
+                  options: [
+                    {
+                      value: 'one',
+                      label: 'One',
+                    },
+                  ],
+                }}
+                sorts={[
+                  {
+                    value: 'name',
+                    label: 'Name',
+                  },
+                ]}
+                count={2}
+              >
+                <Link
+                  to={`${path}/a`}
+                  data-controller-default
+                  data-cell="0 1"
+                >
+                  First card
+                </Link>
+                <Link
+                  to={`${path}/b`}
+                  data-controller-default
+                  data-cell="1 1"
+                >
+                  Second card
+                </Link>
+              </Directory>
+            }
+          />
+        </Route>
+      </Routes>,
+      {
+        routerOptions: {
+          initialEntries: [
+            path,
+          ],
+        },
+      },
+    );
+    press('down');
+    press('right');
+    const second = screen.getByText('Second card');
+    expect(second).toHaveFocus();
+    press('filters');
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', {
+          name: 'One',
+        }),
+      ).toHaveFocus(),
+    );
+    press('select');
+    press('back');
+    await waitFor(() => expect(second).toHaveFocus());
+    expect(apply).not.toHaveBeenCalled();
+    press('left');
+    expect(screen.getByText('First card')).toHaveFocus();
+    press('left');
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', {
+          name: 'One',
+        }),
+      ).toHaveFocus(),
+    );
+    press('select');
+    press('start');
+    expect(apply).toHaveBeenCalledExactlyOnceWith({
+      query: '',
+      facet: 'one',
+      sort: 'name',
+    });
   });
 
   it('moves through offscreen filter options before the fixed actions and applies with Start or a keyboard shortcut', () => {

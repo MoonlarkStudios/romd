@@ -450,6 +450,8 @@ export function AppLayout() {
           maw={
             location.pathname === '/' ||
             location.pathname === '/library' ||
+            location.pathname === '/collections' ||
+            location.pathname === '/systems' ||
             /^\/titles\/[^/]+$/.test(location.pathname)
               ? 'none'
               : 'var(--romd-content-max)'

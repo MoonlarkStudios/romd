@@ -182,6 +182,10 @@ export function moveFocus(current: HTMLElement, direction: Direction, layer?: HT
   if (!layer && inHeader && direction === 'down' && main) {
     return focusControl(firstControl(main));
   }
+  if (!layer && direction === 'down' && current.hasAttribute('data-controller-jump')) {
+    current.click();
+    return;
+  }
   if (layer && direction === 'down' && current.matches('[data-controller-search] input')) {
     const result = controls(layer).find(
       (item) =>
@@ -190,14 +194,10 @@ export function moveFocus(current: HTMLElement, direction: Direction, layer?: HT
     );
     if (result) return focusControl(result);
   }
-  if (
-    !layer &&
-    direction === 'left' &&
-    current.matches('.romd-browse-results [data-controller-default]')
-  ) {
+  if (!layer && direction === 'left' && current.matches('[data-controller-default]')) {
     // The sticky filter control can sit beside any row. Keep horizontal movement
     // within that row until the first column, then open without moving focus off the card.
-    const results = current.closest<HTMLElement>('.romd-browse-results');
+    const results = current.closest<HTMLElement>('.romd-browse-results, [data-directory-results]');
     if (results) {
       const previous = neighbour(current, controls(results), 'left');
       if (previous) return focusControl(previous);

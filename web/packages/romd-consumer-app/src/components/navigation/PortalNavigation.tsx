@@ -166,7 +166,9 @@ export function PortalNavigation({
     // must still choose its own landing control or restore its saved card.
     const changedPage = previousFocus.current && previousFocus.current.path !== location.pathname;
     if (
-      (!changedPage || layer || current?.matches('[data-title-card-link], [data-console-card]')) &&
+      (!changedPage ||
+        layer ||
+        current?.matches('[data-title-card-link], [data-console-card], [data-collection-card]')) &&
       current instanceof HTMLElement &&
       isTarget(current) &&
       (layer ? layer.contains(current) : !!current.closest('main, [data-controller-header]'))
@@ -298,7 +300,11 @@ export function PortalNavigation({
       return sendKey(item ?? layer, 'Escape');
     if (!item) {
       const target = landing(layer);
-      if (!layer && input === 'left' && target?.closest('.romd-browse-results'))
+      if (
+        !layer &&
+        input === 'left' &&
+        target?.closest('.romd-browse-results, [data-directory-results]')
+      )
         return moveFocus(target, 'left');
       if (
         input === 'down' &&

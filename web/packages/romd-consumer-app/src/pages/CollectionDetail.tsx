@@ -46,7 +46,9 @@ function Poster({ game }: { game: ConsumerCollectionTitle }) {
 }
 
 function Breadcrumbs() {
-  const search = collectionsSearch(useLocation().state);
+  const { state } = useLocation();
+  const search = collectionsSearch(state);
+  const cardReturn = state?.collectionCardReturn ?? state?.restoreTitleReturn?.collectionCardReturn;
   return (
     <nav
       aria-label="Breadcrumb"
@@ -58,10 +60,19 @@ function Breadcrumbs() {
         aria-hidden
       />
       <Link
+        data-controller-back
         to={{
           pathname: '/collections',
           search,
         }}
+        state={
+          cardReturn
+            ? {
+                restoreCollectionList: true,
+                restoreCollectionCard: cardReturn,
+              }
+            : undefined
+        }
       >
         Collections
       </Link>

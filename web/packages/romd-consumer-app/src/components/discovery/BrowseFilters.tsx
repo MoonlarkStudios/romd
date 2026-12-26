@@ -11,6 +11,7 @@ import {
 } from '../../hooks/useConsumerLibrary';
 import { formatCount } from '../../utils/format';
 import classes from './BrowseFilters.module.css';
+import { ApplyFilters, FilterChoices, FilterOptions } from './FilterControls';
 
 export type BrowseOptions = {
   systemKey?: string;
@@ -172,23 +173,11 @@ function ShowGames({
         ? 'No matches'
         : `Show ${formatCount(count)}${more ? '+' : ''} ${count === 1 && !more ? 'game' : 'games'}`;
   return (
-    <Button
-      size="md"
-      radius="xl"
-      flex={1}
-      onClick={apply}
+    <ApplyFilters
+      label={label}
+      apply={apply}
       disabled={count === 0}
-      data-controller-action="apply-filters"
-      aria-keyshortcuts="Meta+Enter Control+Enter"
-    >
-      <span aria-live="polite">{label}</span>
-      <kbd
-        className={classes.start}
-        aria-hidden
-      >
-        Start
-      </kbd>
-    </Button>
+    />
   );
 }
 
@@ -229,16 +218,7 @@ export function BrowseFilters({
       ];
   return (
     <>
-      <div
-        data-controller-filter-options
-        className={classes.groups}
-        onFocusCapture={(event) =>
-          event.target.scrollIntoView?.({
-            block: 'nearest',
-            behavior: 'instant',
-          })
-        }
-      >
+      <FilterOptions>
         <Choices
           label="System"
           limit={10}
@@ -272,38 +252,22 @@ export function BrowseFilters({
             })
           }
         />
-        <section aria-label="Sort by">
-          <h3 className="romd-card-title">Sort by</h3>
-          <div className={classes.options}>
-            {sorts.map((sortBy) => (
-              <button
-                type="button"
-                key={sortBy}
-                aria-pressed={draft.sortBy === sortBy}
-                data-autofocus={
-                  ((focusSort || (!platforms.length && !genres.length)) &&
-                    applied.sortBy === sortBy) ||
-                  undefined
-                }
-                onClick={() =>
-                  setDraft({
-                    ...draft,
-                    sortBy,
-                  })
-                }
-              >
-                {sortLabels[sortBy]}
-                {draft.sortBy === sortBy && (
-                  <IconCheck
-                    size={17}
-                    aria-hidden
-                  />
-                )}
-              </button>
-            ))}
-          </div>
-        </section>
-      </div>
+        <FilterChoices
+          label="Sort by"
+          options={sorts.map((value) => ({
+            value,
+            label: sortLabels[value],
+          }))}
+          selected={draft.sortBy}
+          initial={focusSort || (!platforms.length && !genres.length) ? applied.sortBy : undefined}
+          onSelect={(sortBy) =>
+            setDraft({
+              ...draft,
+              sortBy,
+            })
+          }
+        />
+      </FilterOptions>
       <div className={classes.commit}>
         <Button
           variant="default"
