@@ -69,11 +69,15 @@ export async function resolveDiscSaveId(
  * Keep this redirect for the frame's lifetime, including late native flushes.
  * Sharing that database would let one tab's whole-filesystem sync erase another's files.
  */
-export function scopeBrowserSaveDatabase(factory: IDBFactory, saveId: string): void {
+export async function scopeBrowserSaveDatabase(factory: IDBFactory, saveId: string): Promise<void> {
   if (!factory) throw new Error('Browser saves are unavailable. Allow site storage and retry.');
   const open = factory.open;
   const remove = factory.deleteDatabase;
   const scoped = browserSaveDatabase(saveId);
+  // Some browsers expose indexedDB but deny open(). Check only this account's
+  // mount before starting the core. IDBFS owns creation and schema upgrades.
+  const existing = await openExisting(factory, scoped);
+  existing?.close();
   factory.open = (name, version) => {
     const target = name === fileDatabase ? scoped : name;
     return version === undefined ? open.call(factory, target) : open.call(factory, target, version);

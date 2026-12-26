@@ -466,6 +466,12 @@ Sequence:
 
 ### Session controls and shell
 
+Roll out the isolated player before the consumer portal. Verify the player's
+`hello.features` includes `launch-navigation` before switching the portal.
+Earlier v2 players require a retired field in `load` and reject launches
+from the updated portal. The updated player accepts the previous portal's
+load request and ignores the retired field.
+
 Optional features extend protocol v2 without a version change. The
 player lists them in `hello.features`, the parent opts in before or during `load`, and
 the player sends the matching messages only after that opt-in. A peer that

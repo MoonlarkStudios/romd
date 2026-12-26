@@ -556,9 +556,19 @@ export function createPlayerBridge(
     }
 
     if (message.event === 'error') {
-      const messageText = isAssetLoadCode(message.code)
-        ? 'The emulator assets could not be loaded from the configured CDN or asset mirror.'
-        : message.message;
+      let messageText = message.message;
+      if (isAssetLoadCode(message.code))
+        messageText =
+          'The emulator assets could not be loaded from the configured CDN or asset mirror.';
+      // Earlier v2 frames reject the account-only load request during a rolling upgrade.
+      if (
+        !readySettled &&
+        message.code === 'invalid-message' &&
+        hello &&
+        !hello.features?.includes('launch-navigation')
+      )
+        messageText =
+          'The game page and browser player may be different versions. Refresh the page and try again after the player updates.';
       const error = new PlayerBridgeError(messageText, message.code);
       shutdownReject?.(error);
       settleFailure(error);

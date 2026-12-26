@@ -83,7 +83,10 @@ describe('pinned EmulatorJS save storage', () => {
       ],
     ]);
     const shared = await open('/data/saves');
-    scopeBrowserSaveDatabase(factory, saveId);
+    await scopeBrowserSaveDatabase(factory, saveId);
+    expect((await factory.databases()).map((database) => database.name)).toEqual([
+      '/data/saves',
+    ]);
     await seed('/data/saves', 21, 'FILE_DATA', [
       [
         newPath,
