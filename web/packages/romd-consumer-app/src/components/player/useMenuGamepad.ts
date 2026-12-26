@@ -12,7 +12,7 @@ export type MenuPadInput =
   | 'earlier'
   | 'later';
 
-export type PortalPadInput = MenuPadInput | 'search' | 'alternate';
+export type PortalPadInput = MenuPadInput | 'search' | 'alternate' | 'filters';
 
 type Repeat = 'horizontal' | 'vertical' | 'portal';
 const STICK_THRESHOLD = 0.5;
@@ -48,6 +48,10 @@ const BUTTON_INPUTS: ReadonlyArray<
   [
     5,
     'later',
+  ],
+  [
+    6,
+    'filters',
   ],
   [
     9,
@@ -107,7 +111,7 @@ export function useMenuGamepad(
   usePadNavigation(
     active,
     (input) => {
-      if (input !== 'search' && input !== 'alternate') onInput(input);
+      if (input !== 'search' && input !== 'alternate' && input !== 'filters') onInput(input);
     },
     repeat,
     scope,

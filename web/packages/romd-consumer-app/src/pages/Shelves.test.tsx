@@ -183,7 +183,7 @@ describe('Shelves', () => {
     expect(screen.getByText('/ collection-1')).toBeVisible();
   });
 
-  it('leads with the first collection and its introduction ahead of ratings', () => {
+  it('features the game and collection introduction without repeating the shelf name', () => {
     vi.mocked(useCollectionTitles).mockReturnValue({
       data: {
         pages: [
@@ -212,25 +212,30 @@ describe('Shelves', () => {
       },
     } as ReturnType<typeof useCollectionTitles>);
     render(<Shelves />);
+    const featured = within(
+      screen.getByRole('region', {
+        name: 'Featured games',
+      }),
+    );
     expect(
-      screen.getByRole('heading', {
+      featured.getByRole('heading', {
         name: 'EarthBound',
       }),
     ).toBeVisible();
+    expect(featured.queryByText('SNES Favorites')).not.toBeInTheDocument();
+    expect(featured.getByText('Top shelf')).toBeVisible();
     expect(
-      within(
-        screen.getByRole('region', {
-          name: 'Featured games',
-        }),
-      ).getByText('Top shelf'),
+      screen.getByRole('heading', {
+        name: 'SNES Favorites',
+      }),
     ).toBeVisible();
     expect(
-      screen.getByRole('link', {
+      featured.getByRole('link', {
         name: 'Open collection',
       }),
     ).toHaveAttribute('href', '/collections/collection-1');
     expect(
-      screen.getByRole('link', {
+      featured.getByRole('link', {
         name: 'View game',
       }),
     ).toHaveAttribute('href', '/titles/title-collection');

@@ -1,0 +1,16 @@
+.grid {
+  --romd-poster-aspect: 16 / 10;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(15rem, 20vw, 20rem)), 1fr));
+  gap: var(--mantine-spacing-lg) var(--mantine-spacing-md);
+}
+.grid > li { min-width: 0; }
+@media (max-width: 48em) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--mantine-spacing-sm);
+  }
+}
+@media (max-width: 22em) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+}

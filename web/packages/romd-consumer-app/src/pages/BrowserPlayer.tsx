@@ -1,15 +1,4 @@
-import {
-  ActionIcon,
-  Badge,
-  Box,
-  Button,
-  Group,
-  Modal,
-  Popover,
-  Stack,
-  Text,
-  Tooltip,
-} from '@mantine/core';
+import { Badge, Box, Button, Group, Modal, Popover, Stack, Text } from '@mantine/core';
 import romdLogo from '@romd/foundation/brand/romd-lockup-horizontal-dark.svg';
 import {
   DOLPHIN_CORE,
@@ -25,8 +14,6 @@ import {
 import {
   IconArrowLeft,
   IconDeviceGamepad2,
-  IconMaximize,
-  IconMinimize,
   IconPlayerPause,
   IconPlayerPlayFilled,
   IconPlayerTrackNextFilled,
@@ -53,7 +40,7 @@ import {
   type PlayerSaves,
   type PlayerSound,
 } from '../components/player/PlayerMenu';
-import { PlayerShortcuts } from '../components/player/PlayerShortcuts';
+import { PlayerMenuHint, PlayerShortcuts } from '../components/player/PlayerShortcuts';
 import { PlayerTimeline } from '../components/player/PlayerTimeline';
 import { PlayerTopBar } from '../components/player/PlayerTopBar';
 import { useIdleChrome } from '../components/player/useIdleChrome';
@@ -62,7 +49,6 @@ import {
   selectMenuFocus,
   stepMenuFocus,
   useForegroundGamepad,
-  useMenuGamepad,
 } from '../components/player/useMenuGamepad';
 import { useStageFullscreen } from '../components/player/useStageFullscreen';
 import { useWakeLock } from '../components/player/useWakeLock';
@@ -297,11 +283,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const [isLeaving, setIsLeaving] = useState(false);
   const [playerSession, setPlayerSession] = useState<PlayerSession | null>(null);
 
-  const [expanded, setExpanded] = useState(false);
-
   const shellActive = shellAvailable && controlsAvailable && playerStatus.status === 'playing';
   const shellMode =
-    overlay === 'controls'
+    overlay === 'controls' && !showLeaveDialog
       ? 'panel'
       : overlay === 'menu' || overlay === 'timeline' || showLeaveDialog
         ? 'menu'
@@ -380,6 +364,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   };
   // Esc, Home or Select with the top face button: open the menu, or step back to it.
   const handleMenuRequested = () => {
+    if (showLeaveDialog) return;
     if (overlay === 'timeline') finishTimeline(null);
     else if (overlay === 'menu') resumeGame();
     else openMenu(overlay === 'controls' ? 'controls' : 'resume');
@@ -457,8 +442,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   }, [
     stageNotice,
   ]);
-  // A controller reached the leave dialog through ROMD's menu, so it can answer it.
-  useMenuGamepad(shellActive && showLeaveDialog && !isLeaving && !savingExit, (input) => {
+  // Browser Back and the fallback player can open this dialog without ROMD's pause menu.
+  const leaveActive = showLeaveDialog && !isLeaving && !savingExit;
+  useForegroundGamepad(leaveActive, (input) => {
     if (input === 'left' || input === 'up') stepMenuFocus(leaveActionsRef.current, -1);
     if (input === 'right' || input === 'down') stepMenuFocus(leaveActionsRef.current, 1);
     if (input === 'select') selectMenuFocus(leaveActionsRef.current);
@@ -466,11 +452,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   });
   // Where Esc leaves fullscreen (Firefox, Safari), land in the menu instead.
   const fullscreen = useStageFullscreen(stage, () => openMenu('fullscreen'));
-
-  function togglePlayerSize() {
-    setExpanded((value) => !value);
-    playerFrameRef.current?.focus();
-  }
 
   const clearVerifiedFile = useCallback(() => {
     if (verifiedFileRef.current) {
@@ -1210,7 +1191,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
   const [padConnected, setPadConnected] = useState(false);
   const showLaunchPad = launchActive && padConnected;
   useEffect(() => {
-    if (!launchActive) return;
     const update = () =>
       setPadConnected(readGamepads()?.some((pad) => pad.mapping === 'standard') ?? false);
     update();
@@ -1220,9 +1200,7 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
       window.removeEventListener('gamepadconnected', update);
       window.removeEventListener('gamepaddisconnected', update);
     };
-  }, [
-    launchActive,
-  ]);
+  }, []);
   const failed = playerStatus.status === 'failed';
   useEffect(() => {
     if (!launchActive || document.activeElement !== document.body) return;
@@ -1393,19 +1371,33 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
     setSound(next);
     playerBridgeRef.current?.setSound(next.volume, next.muted);
   };
-  const sizeAction = expanded ? 'Restore player size' : 'Expand player';
-  const SizeIcon = expanded ? IconMinimize : IconMaximize;
 
   return (
     <Box
       id="romd-browser-player"
       className={classes.page}
-      data-expanded={expanded || undefined}
       data-playing={isPlaying || undefined}
     >
       <Modal
         opened={showLeaveDialog}
         onClose={keepPlaying}
+        onKeyDown={(event) => {
+          // The buttons handle Enter and Space, and the dialog handles Tab and Escape.
+          if (
+            !leaveActive ||
+            event.defaultPrevented ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.nativeEvent.isComposing
+          )
+            return;
+          const previous = event.key === 'ArrowLeft' || event.key === 'ArrowUp';
+          if (!previous && event.key !== 'ArrowRight' && event.key !== 'ArrowDown') return;
+          event.preventDefault();
+          stepMenuFocus(leaveActionsRef.current, previous ? -1 : 1);
+        }}
         returnFocus={false}
         onExitTransitionEnd={() => {
           if (!isLeaving && (overlay === 'none' || overlay === 'controls'))
@@ -1427,9 +1419,9 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
         title="Leave this game?"
         centered
         size={offerCheckpoint ? 'lg' : 'sm'}
-        closeOnEscape={!isLeaving && !savingExit}
-        closeOnClickOutside={!isLeaving && !savingExit}
-        withCloseButton={!isLeaving && !savingExit}
+        closeOnEscape={leaveActive}
+        closeOnClickOutside={leaveActive}
+        withCloseButton={leaveActive}
       >
         <Stack gap="lg">
           <Text>
@@ -1587,22 +1579,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                         ? 'Paused'
                         : 'In session'}
                   </Badge>
-                  <Tooltip
-                    label={sizeAction}
-                    position="bottom"
-                  >
-                    <ActionIcon
-                      aria-label={sizeAction}
-                      color="gray"
-                      variant="subtle"
-                      size="lg"
-                      disabled={isLeaving}
-                      onClick={togglePlayerSize}
-                    >
-                      <SizeIcon size={18} />
-                    </ActionIcon>
-                  </Tooltip>
-
                   {controlsAvailable && (
                     <>
                       <Button
@@ -1858,6 +1834,19 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
           </div>
           {shellActive && !isLeaving && (
             <>
+              {playerSession && (
+                <PlayerMenuHint
+                  key={playerSession.profile.account}
+                  account={playerSession.profile.account}
+                  controller={padConnected}
+                  dismissed={
+                    shellMode !== 'play' ||
+                    shortcutsShown ||
+                    !!stageNotice ||
+                    transport?.speeding === true
+                  }
+                />
+              )}
               {stageNotice && (
                 <output
                   key={stageNotice.at}
@@ -1908,8 +1897,6 @@ function AccountBrowserPlayer({ userId, shipWeb }: { userId: string; shipWeb: bo
                     return entered;
                   },
                 }}
-                expanded={expanded}
-                onResize={togglePlayerSize}
                 onRewind={transport?.rewind ? openTimeline : undefined}
                 sound={sound}
                 onSoundChange={(next) => {

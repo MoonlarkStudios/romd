@@ -1,125 +1,81 @@
-import { Button, CloseButton, Group, Select, Stack, Text, TextInput, Title } from '@mantine/core';
-import { IconSearch } from '@tabler/icons-react';
-import { useEffect, useState } from 'react';
-import { useNavigationType, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 import { matchingCollections } from '../components/discovery/collectionSearch';
+import { Directory, type DirectoryFilters } from '../components/discovery/Directory';
+import directoryClasses from '../components/discovery/Directory.module.css';
 import { CollectionCards } from '../components/library/CollectionCards';
 import { PosterGridSkeleton } from '../components/library/PosterGridSkeleton';
 import { StatusState } from '../components/status/StatusState';
 import { useCollections } from '../hooks/useConsumerLibrary';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+
+const visibility = {
+  label: 'Collection type',
+  options: [
+    {
+      value: '1',
+      label: 'Featured',
+    },
+  ],
+};
+const sorts = [
+  {
+    value: 'curator',
+    label: 'Curator order',
+  },
+  {
+    value: 'name',
+    label: 'Name A–Z',
+  },
+];
+
 export function Collections() {
   useDocumentTitle('Collections');
   const [params, setParams] = useSearchParams();
-  const navigation = useNavigationType();
-  const urlQuery = params.get('q') ?? '';
-  // Router transitions can lag behind fast typing. Keep the input synchronous.
-  const [query, setQuery] = useState(urlQuery);
-  useEffect(() => {
-    if (navigation !== 'REPLACE') setQuery(urlQuery);
-  }, [
-    navigation,
-    urlQuery,
-  ]);
-  const featured = params.get('featured') === '1';
-  const alphabetical = params.get('sort') === 'name';
-  const update = (key: string, value: string) => {
-    if (key === 'q') setQuery(value);
+  const filters: DirectoryFilters = {
+    query: params.get('q') ?? '',
+    facet: params.get('featured') === '1' ? '1' : '',
+    sort: params.get('sort') === 'name' ? 'name' : 'curator',
+  };
+  const update = ({ query, facet, sort }: DirectoryFilters) => {
     const next = new URLSearchParams(params);
-    if (value) next.set(key, value);
-    else next.delete(key);
+    if (query) next.set('q', query);
+    else next.delete('q');
+    if (facet) next.set('featured', facet);
+    else next.delete('featured');
+    if (sort === 'name') next.set('sort', sort);
+    else next.delete('sort');
     setParams(next, {
       replace: true,
     });
   };
+
   const result = useCollections();
   const all = result.data ?? [];
-  const visible = matchingCollections(all, query).filter(
-    (c) => !featured || c.isFeatured !== false,
+  const visible = matchingCollections(all, filters.query).filter(
+    (c) => !filters.facet || c.isFeatured !== false,
   );
-  if (alphabetical)
+  if (filters.sort === 'name')
     visible.sort((a, b) =>
       a.name.localeCompare(b.name, undefined, {
         numeric: true,
       }),
     );
+
   return (
-    <Stack gap="xl">
-      <Group
-        gap="md"
-        align="baseline"
-      >
-        <Title
-          order={1}
-          className="romd-page-heading"
-        >
-          Collections
-        </Title>
-        {result.data && (
-          <Text
-            className="romd-metadata"
-            role="status"
-          >
-            {visible.length !== all.length && `${visible.length} of `}
-            {all.length === 1 ? '1 collection' : `${all.length} collections`}
-          </Text>
-        )}
-      </Group>
-      <Group
-        component="search"
-        gap="sm"
-      >
-        <TextInput
-          type="search"
-          aria-label="Search collections"
-          placeholder="Search collections"
-          value={query}
-          style={{
-            flex: '1 1 18rem',
-          }}
-          onChange={(e) => update('q', e.currentTarget.value)}
-          leftSection={<IconSearch size={18} />}
-          rightSection={
-            query && (
-              <CloseButton
-                aria-label="Clear search"
-                onClick={() => update('q', '')}
-              />
-            )
-          }
-        />
-        <Button
-          variant={featured ? 'filled' : 'default'}
-          aria-pressed={featured}
-          onClick={() => update('featured', featured ? '' : '1')}
-        >
-          Featured
-        </Button>
-        <Select
-          aria-label="Sort collections"
-          value={alphabetical ? 'name' : 'curator'}
-          allowDeselect={false}
-          style={{
-            flex: '0 1 11rem',
-          }}
-          data={[
-            {
-              value: 'curator',
-              label: 'Curator order',
-            },
-            {
-              value: 'name',
-              label: 'Name A–Z',
-            },
-          ]}
-          onChange={(v) => update('sort', v === 'name' ? 'name' : '')}
-        />
-      </Group>
+    <Directory
+      title="Collections"
+      filters={filters}
+      onApply={update}
+      facet={visibility}
+      sorts={sorts}
+      count={result.isError ? undefined : result.data && visible.length}
+      total={result.data?.length}
+    >
       {result.isLoading ? (
         <StatusState
           kind="loading"
           label="Loading collections"
-          skeleton={<PosterGridSkeleton />}
+          skeleton={<PosterGridSkeleton className={directoryClasses.grid} />}
         />
       ) : result.isError ? (
         <StatusState
@@ -134,30 +90,9 @@ export function Collections() {
           title="No collections yet"
           message="Collections will appear here as they’re added to your library."
         />
-      ) : !visible.length ? (
-        <StatusState
-          kind="empty"
-          title="No matching collections"
-          action={
-            <Button
-              variant="light"
-              onClick={() => {
-                setQuery('');
-                setParams(
-                  {},
-                  {
-                    replace: true,
-                  },
-                );
-              }}
-            >
-              Show all collections
-            </Button>
-          }
-        />
       ) : (
         <CollectionCards collections={visible} />
       )}
-    </Stack>
+    </Directory>
   );
 }

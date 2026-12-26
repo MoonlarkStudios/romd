@@ -4,53 +4,16 @@ import type {
   ConsumerTitleCard,
   RecentlyPlayedTitle,
 } from '@romd/consumer-api-client';
-import { TextSkeleton } from '@romd/consumer-ui';
+import { GameMetadata, TextSkeleton } from '@romd/consumer-ui';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { useCoverPreview } from '../discovery/useCoverPreview';
 import { TitleCardContext } from '../navigation/TitleCardContext';
-import { ArtworkImage } from './ArtworkImage';
+import { ShelfBackdrop } from './GameBackdrop';
 import { PosterCard } from './PosterCard';
 
 type RailTitle = ConsumerTitleCard | ConsumerCollectionTitle | RecentlyPlayedTitle;
-
-/** Wait for browsing to settle before requesting a full-width image. */
-function RailBackdrop({ title }: { title?: RailTitle }) {
-  const [visible, setVisible] = useState<string>();
-  const role = title?.artwork?.some((item) => item.role === 'Backdrop' && item.url)
-    ? 'Backdrop'
-    : title?.artwork?.some((item) => item.role === 'Hero' && item.url)
-      ? 'Hero'
-      : null;
-  const id = role ? title?.id : undefined;
-  useEffect(() => {
-    if (!id) {
-      setVisible(undefined);
-      return;
-    }
-    const timer = setTimeout(() => setVisible(id), 350);
-    return () => clearTimeout(timer);
-  }, [
-    id,
-  ]);
-  if (!role || !id || visible !== id) return null;
-  return (
-    <div
-      className="romd-rail-backdrop"
-      aria-hidden
-    >
-      <ArtworkImage
-        artwork={title?.artwork}
-        artworkRole={role}
-        style={{
-          height: '100%',
-          aspectRatio: 'auto',
-        }}
-        fallback={null}
-      />
-    </div>
-  );
-}
 
 interface TitleRailProps<T extends RailTitle> {
   title: string;
@@ -76,14 +39,11 @@ export function TitleRail<T extends RailTitle>({
   const railRef = useRef<HTMLUListElement | null>(null);
 
   const railId = useId();
-  const [preview, setPreview] = useState<string>();
-  function previewCover(target: EventTarget | null) {
-    setPreview(
-      target instanceof Element
-        ? target.closest<HTMLElement>('[data-title-card-link]')?.dataset.titleCardLink
-        : undefined,
-    );
-  }
+  const { previewId, events } = useCoverPreview(railId, {
+    clearOnLeave: true,
+  });
+  const preview =
+    previewId && !renderCard ? titles.find((game) => game.id === previewId) : undefined;
   const [edges, setEdges] = useState({
     left: false,
     right: false,
@@ -157,11 +117,10 @@ export function TitleRail<T extends RailTitle>({
       data-controller-shelf={title}
       className="romd-art-shelf"
     >
-      {!renderCard && (
-        <RailBackdrop title={preview ? titles.find((game) => game.id === preview) : undefined} />
-      )}
+      <ShelfBackdrop game={preview} />
       <Group
-        align="baseline"
+        className="romd-shelf-heading"
+        align="center"
         gap="sm"
         wrap="nowrap"
       >
@@ -196,6 +155,15 @@ export function TitleRail<T extends RailTitle>({
             {seeAllLabel}
           </Anchor>
         )}
+        {preview && (
+          <div
+            className="romd-shelf-selection"
+            aria-hidden
+          >
+            <span className="romd-card-title">{preview.name}</span>
+            <GameMetadata {...preview} />
+          </div>
+        )}
         {action}
       </Group>
       {subtitle && (
@@ -221,12 +189,7 @@ export function TitleRail<T extends RailTitle>({
           data-left={edges.left || undefined}
           data-right={edges.right || undefined}
           ref={railRef}
-          onFocus={(event) => previewCover(event.target)}
-          onBlur={() => setPreview(undefined)}
-          onPointerOver={(event) => {
-            if (event.pointerType === 'mouse') previewCover(event.target);
-          }}
-          onPointerLeave={() => setPreview(undefined)}
+          {...(renderCard ? {} : events)}
           data-navigation-rail={seeAllTo ?? title}
           className="romd-rail romd-plain-list"
         >
@@ -242,7 +205,7 @@ export function TitleRail<T extends RailTitle>({
                   title={railTitle}
                   collectionId={collectionId}
                   position={`${index + 1} / ${titleCount}`}
-                  caption="reveal"
+                  caption="shelf"
                 />
               )}
             </TitleCardContext>
@@ -275,7 +238,7 @@ function RailArrow({ side, onClick, disabled, controls }: RailArrowProps) {
       style={{
         position: 'absolute',
         top: 0,
-        bottom: 28,
+        bottom: 56,
         [side]: 0,
         zIndex: 5,
         display: 'flex',
@@ -289,11 +252,11 @@ function RailArrow({ side, onClick, disabled, controls }: RailArrowProps) {
         variant="subtle"
         color="gray"
         radius="xl"
-        size="lg"
+        size="xl"
         aria-label={side === 'left' ? 'Scroll left' : 'Scroll right'}
         onClick={onClick}
       >
-        {side === 'left' ? <IconChevronLeft size={18} /> : <IconChevronRight size={18} />}
+        {side === 'left' ? <IconChevronLeft size={22} /> : <IconChevronRight size={22} />}
       </ActionIcon>
     </Box>
   );

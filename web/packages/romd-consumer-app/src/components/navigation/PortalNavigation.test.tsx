@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Link, Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../../test/utils/render';
+import { Directory } from '../discovery/Directory';
 import { SurpriseMe } from '../discovery/SurpriseMe';
 import { AppLayout } from '../layout/AppLayout';
 import { type PortalPadInput, usePortalGamepad } from '../player/useMenuGamepad';
@@ -235,6 +236,80 @@ beforeEach(() => {
   };
 });
 describe('Portal navigation', () => {
+  it('moves into shelves on the first Down and accepts another move before scrolling finishes', () => {
+    render(
+      <Routes>
+        <Route element={<AppLayout />}>
+          <Route
+            path="/"
+            element={
+              <div className="romd-home">
+                <div data-controller-spotlight>
+                  <button
+                    type="button"
+                    data-cell="0 0"
+                    data-controller-default
+                  >
+                    View game
+                  </button>
+                </div>
+                <div data-home-shelves>
+                  <div
+                    data-controller-shelf="One"
+                    data-cell="0 10"
+                  >
+                    <button
+                      type="button"
+                      data-cell="0 11"
+                      data-controller-default
+                    >
+                      First cover
+                    </button>
+                  </div>
+                  <div
+                    data-controller-shelf="Two"
+                    data-cell="0 15"
+                  >
+                    <button
+                      type="button"
+                      data-cell="0 16"
+                      data-controller-default
+                    >
+                      Second cover
+                    </button>
+                  </div>
+                </div>
+              </div>
+            }
+          />
+        </Route>
+      </Routes>,
+    );
+    const main = within(screen.getByRole('main'));
+    press('down');
+    expect(main.getByText('First cover')).toHaveFocus();
+    expect(window.scrollTo).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        behavior: 'smooth',
+      }),
+    );
+    press('down');
+    expect(main.getByText('Second cover')).toHaveFocus();
+    press('up');
+    press('up');
+    expect(main.getByText('View game')).toHaveFocus();
+    expect(window.scrollTo).toHaveBeenLastCalledWith({
+      top: 0,
+      behavior: 'smooth',
+    });
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: 'ArrowDown',
+    });
+    expect(main.getByText('First cover')).toHaveFocus();
+    press('back');
+    expect(main.getByText('View game')).toHaveFocus();
+  });
+
   it('enters a sticky release list and backs out to the tab and game action before leaving', () => {
     render(
       <Routes>
@@ -456,6 +531,11 @@ describe('Portal navigation', () => {
     const guide = within(menu).getByRole('table', {
       name: 'Navigation shortcuts',
     });
+    expect(
+      within(guide).getByRole('row', {
+        name: 'Filters & sort LT Left trigger F',
+      }),
+    ).toBeVisible();
     await waitFor(() =>
       expect(
         within(menu).getByRole('link', {
@@ -773,6 +853,370 @@ describe('Portal navigation', () => {
     await waitFor(() =>
       expect(within(screen.getByRole('main')).getByText('Featured')).toHaveFocus(),
     );
+  });
+
+  it('opens global search and uses Left for filters only at the grid edge', async () => {
+    const open = vi.fn();
+    render(
+      <Routes>
+        <Route element={<AppLayout />}>
+          <Route
+            path="/library"
+            element={
+              <>
+                <button
+                  type="button"
+                  onClick={open}
+                  data-controller-action="filters"
+                >
+                  Filters
+                </button>
+                <div className="romd-browse-results">
+                  <button
+                    type="button"
+                    data-controller-default
+                    data-cell="0 1"
+                  >
+                    First
+                  </button>
+                  <button
+                    type="button"
+                    data-controller-default
+                    data-cell="2 1"
+                  >
+                    Third
+                  </button>
+                </div>
+              </>
+            }
+          />
+        </Route>
+      </Routes>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/library',
+          ],
+        },
+      },
+    );
+    fireEvent.keyDown(document.body, {
+      key: '/',
+    });
+    const search = await screen.findByRole('searchbox');
+    await waitFor(() => expect(search).toHaveFocus());
+    expect(
+      fireEvent.keyDown(search, {
+        key: 'f',
+      }),
+    ).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.keyDown(search, {
+      key: 'Escape',
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const first = screen.getByText('First');
+    act(() => screen.getByText('Third').focus());
+    press('left');
+    expect(first).toHaveFocus();
+    expect(open).not.toHaveBeenCalled();
+    press('left');
+    expect(open).toHaveBeenCalledOnce();
+    open.mockClear();
+    fireEvent.keyDown(first, {
+      key: 'f',
+    });
+    expect(open).toHaveBeenCalledTimes(1);
+    press('filters');
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(first).toHaveFocus();
+  });
+
+  it.each([
+    'Collections',
+    'Consoles',
+  ] as const)('keeps %s focus on the row until Left reaches filters and applies with Start', async (title) => {
+    const apply = vi.fn();
+    const path = title === 'Collections' ? '/collections' : '/systems';
+    render(
+      <Routes>
+        <Route element={<AppLayout />}>
+          <Route
+            path={path}
+            element={
+              <Directory
+                title={title}
+                filters={{
+                  query: '',
+                  facet: '',
+                  sort: 'name',
+                }}
+                onApply={apply}
+                facet={{
+                  label: 'Selection',
+                  options: [
+                    {
+                      value: 'one',
+                      label: 'One',
+                    },
+                  ],
+                }}
+                sorts={[
+                  {
+                    value: 'name',
+                    label: 'Name',
+                  },
+                ]}
+                count={2}
+              >
+                <Link
+                  to={`${path}/a`}
+                  data-controller-default
+                  data-cell="0 1"
+                >
+                  First card
+                </Link>
+                <Link
+                  to={`${path}/b`}
+                  data-controller-default
+                  data-cell="1 1"
+                >
+                  Second card
+                </Link>
+              </Directory>
+            }
+          />
+        </Route>
+      </Routes>,
+      {
+        routerOptions: {
+          initialEntries: [
+            path,
+          ],
+        },
+      },
+    );
+    press('down');
+    press('right');
+    const second = screen.getByText('Second card');
+    expect(second).toHaveFocus();
+    press('filters');
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', {
+          name: 'One',
+        }),
+      ).toHaveFocus(),
+    );
+    press('select');
+    press('back');
+    await waitFor(() => expect(second).toHaveFocus());
+    expect(apply).not.toHaveBeenCalled();
+    press('left');
+    expect(screen.getByText('First card')).toHaveFocus();
+    press('left');
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', {
+          name: 'One',
+        }),
+      ).toHaveFocus(),
+    );
+    press('select');
+    press('start');
+    expect(apply).toHaveBeenCalledExactlyOnceWith({
+      query: '',
+      facet: 'one',
+      sort: 'name',
+    });
+  });
+
+  it('moves through offscreen filter options before the fixed actions and applies with Start or a keyboard shortcut', () => {
+    const apply = vi.fn();
+    render(
+      <>
+        <AppLayout />
+        <div
+          role="dialog"
+          aria-label="Filter & sort"
+        >
+          <div data-controller-filter-options>
+            <button
+              type="button"
+              data-cell="0 1"
+            >
+              Adventure
+            </button>
+            <button
+              type="button"
+              data-cell="0 3"
+            >
+              Rating
+            </button>
+          </div>
+          <button
+            type="button"
+            data-cell="0 2"
+            data-controller-action="apply-filters"
+            onClick={apply}
+          >
+            Show games
+          </button>
+        </div>
+      </>,
+    );
+    act(() =>
+      screen
+        .getByRole('button', {
+          name: 'Adventure',
+        })
+        .focus(),
+    );
+    press('down');
+    expect(
+      screen.getByRole('button', {
+        name: 'Rating',
+      }),
+    ).toHaveFocus();
+    press('down');
+    expect(
+      screen.getByRole('button', {
+        name: 'Show games',
+      }),
+    ).toHaveFocus();
+    press('up');
+    expect(
+      screen.getByRole('button', {
+        name: 'Rating',
+      }),
+    ).toHaveFocus();
+    press('start');
+    expect(apply).toHaveBeenCalledOnce();
+    fireEvent.keyDown(
+      screen.getByRole('button', {
+        name: 'Rating',
+      }),
+      {
+        key: 'Enter',
+        metaKey: true,
+      },
+    );
+    fireEvent.keyDown(
+      screen.getByRole('button', {
+        name: 'Rating',
+      }),
+      {
+        key: 'Enter',
+        ctrlKey: true,
+      },
+    );
+    expect(apply).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    'New result',
+    'Filters',
+  ])('returns from global search with focus on %s to the selected Browse game', async (destination) => {
+    function Browse() {
+      const { search } = useLocation();
+      if (search.includes('q=') && destination === 'Filters')
+        return (
+          <button
+            type="button"
+            data-controller-action="filters"
+          >
+            Filters
+          </button>
+        );
+      return search.includes('q=') ? (
+        <div className="romd-browse-results">
+          <button
+            type="button"
+            data-controller-default
+          >
+            New result
+          </button>
+        </div>
+      ) : (
+        <>
+          <Link
+            to="/titles/first"
+            data-title-card-link="first"
+            data-controller-default
+          >
+            First game
+          </Link>
+          <Link
+            to="/titles/selected"
+            data-title-card-link="selected"
+            data-title-card-link-role="cover"
+            data-controller-default
+          >
+            Selected game
+          </Link>
+          <div data-browse-selection="selected" />
+        </>
+      );
+    }
+    render(
+      <>
+        <Location />
+        <Routes>
+          <Route element={<AppLayout />}>
+            <Route
+              path="/library"
+              element={<Browse />}
+            />
+          </Route>
+        </Routes>
+      </>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/library?systemKey=snes',
+          ],
+        },
+      },
+    );
+    act(() =>
+      screen
+        .getByRole('link', {
+          name: 'Selected game',
+        })
+        .focus(),
+    );
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: '/',
+    });
+    const field = await screen.findByRole('searchbox');
+    fireEvent.keyDown(field, {
+      key: 'm',
+    });
+    fireEvent.change(field, {
+      target: {
+        value: 'moon',
+      },
+    });
+    const form = field.closest('form');
+    if (!form) throw new Error('Missing global search form');
+    fireEvent.submit(form);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByTestId('location').textContent).toBe('/library?q=moon');
+    const result = screen.getByRole('button', {
+      name: destination,
+    });
+    act(() => result.focus());
+    fireEvent.keyDown(result, {
+      key: 'Escape',
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole('link', {
+          name: 'Selected game',
+        }),
+      ).toHaveFocus(),
+    );
+    expect(screen.getByTestId('location').textContent).toBe('/library?systemKey=snes');
   });
 
   it('cycles sections, hands listbox keys to Mantine, and keeps Back local to an open list', async () => {

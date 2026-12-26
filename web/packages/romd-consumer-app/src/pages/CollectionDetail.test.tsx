@@ -1,4 +1,5 @@
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
+import { useLocation } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { useCollectionDetail, useCollectionTitles } from '../hooks/useConsumerLibrary';
 import { render } from '../test/utils/render';
@@ -10,6 +11,53 @@ vi.mock('../hooks/useConsumerLibrary', () => ({
 }));
 
 describe('CollectionDetail', () => {
+  it('returns to the filtered directory and selected card even after visiting a game', () => {
+    vi.mocked(useCollectionDetail).mockReturnValue({
+      isLoading: true,
+    } as ReturnType<typeof useCollectionDetail>);
+    vi.mocked(useCollectionTitles).mockReturnValue({
+      isLoading: true,
+    } as ReturnType<typeof useCollectionTitles>);
+    const card = {
+      collectionId: 'series',
+      entryKey: 'directory',
+    };
+    function ReturnState() {
+      return <output aria-label="Return state">{JSON.stringify(useLocation().state)}</output>;
+    }
+    render(
+      <>
+        <CollectionDetail />
+        <ReturnState />
+      </>,
+      {
+        routerOptions: {
+          initialEntries: [
+            {
+              pathname: '/collections/series',
+              state: {
+                restoreTitleReturn: {
+                  collectionsSearch: '?featured=1&q=quest',
+                  collectionCardReturn: card,
+                },
+              },
+            },
+          ],
+        },
+      },
+    );
+    const back = screen.getByRole('link', {
+      name: 'Collections',
+    });
+    expect(back).toHaveAttribute('href', '/collections?featured=1&q=quest');
+    expect(back).toHaveAttribute('data-controller-back');
+    fireEvent.click(back);
+    expect(JSON.parse(screen.getByLabelText('Return state').textContent ?? '')).toMatchObject({
+      restoreCollectionList: true,
+      restoreCollectionCard: card,
+    });
+  });
+
   it('preserves the curator introduction and play order across pages even without art', () => {
     vi.mocked(useCollectionDetail).mockReturnValue({
       data: {

@@ -3,11 +3,79 @@ import {
   PLAYER_PAD_SHORTCUTS,
   type PlayerEventName,
 } from '@romd/player-protocol';
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, type ReactNode, useEffect, useState } from 'react';
 import { FaceButtonGlyph, ShoulderGlyph } from './PadGlyphs';
 import classes from './PlayerShell.module.css';
 
 type PadShortcut = (typeof PLAYER_PAD_SHORTCUTS)[number];
+
+const hintDuration = 5000;
+
+/** The player shell owns this hint, so it never appears over a native emulator menu. */
+export function PlayerMenuHint({
+  account,
+  controller,
+  dismissed,
+}: {
+  account: string;
+  controller: boolean;
+  dismissed: boolean;
+}) {
+  const key = `romd.player.menuHint.v1.${account}`;
+  const [visible, setVisible] = useState(() => {
+    try {
+      return localStorage.getItem(key) !== 'seen';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    if (!visible) return;
+    const finish = () => {
+      setVisible(false);
+      try {
+        localStorage.setItem(key, 'seen');
+      } catch {
+        // The hint can still dismiss for this game when preferences are blocked.
+      }
+    };
+    if (dismissed) return finish();
+    const timer = window.setTimeout(finish, hintDuration);
+    return () => window.clearTimeout(timer);
+  }, [
+    dismissed,
+    key,
+    visible,
+  ]);
+
+  if (!visible || dismissed) return null;
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  return (
+    <output className={classes.shortcuts}>
+      <span className={`romd-body ${classes.shortcut}`}>
+        {controller ? (
+          <>
+            <kbd className={classes.key}>Select</kbd>+
+            <span
+              role="img"
+              aria-label="Top face button"
+              className={classes.hintButton}
+            >
+              <FaceButtonGlyph lit="top" />
+            </span>
+            Open game menu
+          </>
+        ) : touch ? (
+          'Tap the game to show the menu button'
+        ) : (
+          <>
+            <kbd className={classes.key}>Esc</kbd> Open game menu
+          </>
+        )}
+      </span>
+    </output>
+  );
+}
 
 /** Face-button letters vary by controller, so Menu shows the button's position. */
 const glyphs: Record<PadShortcut['button'], ReactNode> = {

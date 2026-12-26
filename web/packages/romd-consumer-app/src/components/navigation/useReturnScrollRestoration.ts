@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { type Location, useLocation, useNavigationType } from 'react-router';
-import { readConsoleCardReturn } from './consoleNavigation';
+import { directoryCard } from './directoryNavigation';
+import { focusControl } from './spatialNavigation';
 import { type ReturnContext, readReturnContext, titleRailKey } from './titleNavigation';
 
 /** Wait briefly for cached/asynchronous shelves to mount; user scrolling always wins. */
@@ -22,20 +23,12 @@ export function useReturnScrollRestoration() {
       location.pathname === '/activity' ||
       location.pathname === '/play-later';
     const isConsolePage = isConsoleList || location.pathname.startsWith('/systems/');
-    const explicitConsoleReturn = isConsoleList && location.state?.restoreConsoleList === true;
-    const previousConsoleCard = isConsoleList
-      ? readConsoleCardReturn(previous?.state?.consoleCardReturn)
-      : undefined;
-    const consoleCard = explicitConsoleReturn
-      ? readConsoleCardReturn(location.state?.restoreConsoleCard)
-      : previousConsoleCard &&
-          (navigationType !== 'POP' || previousConsoleCard.entryKey === location.key) &&
-          previous?.pathname === `/systems/${encodeURIComponent(previousConsoleCard.systemKey)}`
-        ? previousConsoleCard
-        : undefined;
+    const explicitConsoleReturn =
+      navigationType !== 'POP' && isConsoleList && location.state?.restoreConsoleList === true;
+    const card = directoryCard(location, previous, navigationType === 'POP');
     const positions = pagePositions.current;
     const savedKey =
-      consoleCard?.entryKey ??
+      card?.entryKey ??
       (explicitConsoleReturn
         ? consoleListKey.current
         : (isConsolePage || isCollectionPage || isPersonalPage) && navigationType === 'POP'
@@ -46,14 +39,23 @@ export function useReturnScrollRestoration() {
     const previousTitle =
       navigationType === 'POP' && previous?.pathname.startsWith('/titles/')
         ? readReturnContext(previous.state)
-        : undefined;
-    const context = explicitReturn
-      ? readReturnContext({
-          titleReturn: explicitReturn,
-        })
-      : previousTitle?.titleCard?.entryKey === location.key
+        : navigationType === 'POP' &&
+            previous?.pathname === '/library' &&
+            previous.state?.browseOrigin
+          ? readReturnContext({
+              titleReturn: previous.state.browseOrigin,
+            })
+          : undefined;
+    // A breadcrumb entry can still carry the first game's restore state after
+    // the player has opened a different game from that same entry.
+    const context =
+      previousTitle?.titleCard?.entryKey === location.key
         ? previousTitle
-        : undefined;
+        : explicitReturn
+          ? readReturnContext({
+              titleReturn: explicitReturn,
+            })
+          : undefined;
     const returningToOrigin =
       context?.href === `${location.pathname}${location.search}${location.hash}`;
     const titleCard = returningToOrigin ? context?.titleCard : undefined;
@@ -65,10 +67,26 @@ export function useReturnScrollRestoration() {
             rails: {},
           }
         : undefined);
+    // Selecting Home again is the pointer equivalent of Back from the shelves.
+    if (
+      !scroll &&
+      !changedPage &&
+      location.pathname === '/' &&
+      navigationType !== 'POP' &&
+      previous?.key !== location.key
+    ) {
+      const featured = document.querySelector<HTMLElement>(
+        '[data-controller-spotlight] [data-controller-default]:not([inert] *)',
+      );
+      if (featured) focusControl(featured);
+      else if (window.scrollY > 0) window.scrollTo(0, 0);
+    }
     if (
       !scroll &&
       changedPage &&
-      (isConsolePage ||
+      (((location.pathname === '/' || (previous && location.pathname === '/library')) &&
+        window.scrollY > 0) ||
+        isConsolePage ||
         isPersonalPage ||
         isCollectionPage ||
         previous?.pathname.startsWith('/collections') ||
@@ -77,7 +95,7 @@ export function useReturnScrollRestoration() {
       window.scrollTo(0, 0);
     }
     // A new page starts reading from its content; a return puts focus back on the card that left.
-    if (changedPage && navigationType === 'PUSH' && !titleCard && !consoleCard) {
+    if (changedPage && navigationType === 'PUSH' && !titleCard && !card) {
       document.querySelector<HTMLElement>('main')?.focus({
         preventScroll: true,
       });
@@ -116,10 +134,10 @@ export function useReturnScrollRestoration() {
       typeof scroll.rails === 'object'
         ? scroll
         : undefined;
-    if (!savedScroll && !titleCard && !consoleCard) return stopRemembering;
+    if (!savedScroll && !titleCard && !card) return stopRemembering;
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
-    let focusRestored = !titleCard && !consoleCard;
+    let focusRestored = !titleCard && !card;
     const deadline = Date.now() + 5000;
     const stop = () => {
       stopped = true;
@@ -159,10 +177,10 @@ export function useReturnScrollRestoration() {
         });
         focusRestored = Boolean(link && document.activeElement === link);
       }
-      if (!focusRestored && consoleCard) {
-        const link = Array.from(
-          document.querySelectorAll<HTMLAnchorElement>('a[data-console-card]'),
-        ).find((item) => item.dataset.consoleCard === consoleCard.systemKey);
+      if (!focusRestored && card) {
+        const link = Array.from(document.querySelectorAll<HTMLAnchorElement>(card.selector)).find(
+          (item) => item.dataset[card.key] === card.value,
+        );
         link?.focus({
           preventScroll: true,
         });
@@ -171,7 +189,7 @@ export function useReturnScrollRestoration() {
       if ((scrollRestored && focusRestored) || Date.now() >= deadline) return;
       timer = setTimeout(restore, 50);
     };
-    if (navigationType === 'POP' && (pagePosition !== undefined || consoleCard)) {
+    if (navigationType === 'POP' && (pagePosition !== undefined || card)) {
       // Let the browser finish its history traversal before restoring the SPA position.
       timer = setTimeout(restore, 0);
     } else {

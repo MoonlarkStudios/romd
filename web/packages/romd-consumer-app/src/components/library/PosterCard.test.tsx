@@ -44,7 +44,7 @@ describe('PosterCard', () => {
   });
 
   it.each([
-    'reveal',
+    'shelf',
     'below',
   ] as const)('fits the full cover to the bottom of a %s card and labels failed artwork', async (caption) => {
     const title = createTitle();
@@ -85,7 +85,7 @@ describe('PosterCard', () => {
     const cover = card.getByRole('presentation');
     const monogram = card.getByText('CT');
     expect(cover.closest('li')?.style.getPropertyValue('--romd-poster-aspect')).toBe(
-      caption === 'reveal' ? '1.5' : '',
+      caption === 'shelf' ? '1.5' : '',
     );
     expect(cover).toHaveStyle({
       objectFit: 'contain',
@@ -94,13 +94,13 @@ describe('PosterCard', () => {
     expect(monogram).not.toBeVisible();
     await act(async () => fireEvent.load(cover));
     expect(monogram).not.toBeVisible();
-    if (caption === 'below') {
-      expect(card.getByText(title.name)).toBeVisible();
-      expect(card.getByText('SNES')).toBeVisible();
-    } else {
-      expect(card.getByText(title.name)).not.toBeVisible();
-    }
+    expect(card.getByText(title.name)).toBeVisible();
+    expect(card.getByText('SNES')).toBeVisible();
+    expect(Boolean(cover.parentElement?.querySelector('.romd-poster-mat'))).toBe(
+      caption === 'below',
+    );
     fireEvent.error(cover);
+    expect(document.querySelector('.romd-poster-mat')).toBeNull();
     expect(monogram).toBeVisible();
     expect(card.getByText(title.name)).toBeVisible();
   });

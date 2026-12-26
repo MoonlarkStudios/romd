@@ -1,6 +1,4 @@
 import {
-  IconArrowsDiagonal,
-  IconArrowsDiagonalMinimize,
   IconMaximize,
   IconMinimize,
   IconPlayerPauseFilled,
@@ -26,8 +24,6 @@ interface PlayerTopBarProps {
   /** Out of reach entirely, while a menu or panel owns the stage. */
   inert: boolean;
   fullscreen: StageFullscreen;
-  expanded: boolean;
-  onResize: () => void;
   sound: PlayerSound | null;
   onSoundChange: (sound: PlayerSound) => void;
   onRewind?: () => void;
@@ -48,8 +44,6 @@ export function PlayerTopBar({
   hidden,
   inert,
   fullscreen,
-  expanded,
-  onResize,
   sound,
   onSoundChange,
   onRewind,
@@ -64,8 +58,6 @@ export function PlayerTopBar({
     at: number;
     wasOn: boolean;
   } | null>(null);
-  const sizeLabel = expanded ? 'Restore player size' : 'Expand player';
-  const SizeIcon = expanded ? IconArrowsDiagonalMinimize : IconArrowsDiagonal;
   const soundLabel = sound?.muted ? 'Unmute' : 'Mute';
   const SoundIcon = sound?.muted ? IconVolumeOff : IconVolume;
   const fullscreenLabel = fullscreen.active ? 'Exit full screen' : 'Full screen';
@@ -157,20 +149,6 @@ export function PlayerTopBar({
             onClick={() => onSoundChange(toggleMute(sound))}
           >
             <SoundIcon
-              size={21}
-              aria-hidden="true"
-            />
-          </button>
-        )}
-        {!fullscreen.active && (
-          <button
-            type="button"
-            className={`${classes.topBarButton} ${classes.resize}`}
-            aria-label={sizeLabel}
-            title={sizeLabel}
-            onClick={onResize}
-          >
-            <SizeIcon
               size={21}
               aria-hidden="true"
             />

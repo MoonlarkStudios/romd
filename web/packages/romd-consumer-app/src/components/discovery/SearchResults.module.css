@@ -56,6 +56,3 @@
   margin-inline-start: auto;
   color: var(--romd-text-muted);
 }
-.gamesHeading {
-  margin-top: var(--mantine-spacing-lg);
-}

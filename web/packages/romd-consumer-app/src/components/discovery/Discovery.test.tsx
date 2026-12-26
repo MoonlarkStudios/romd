@@ -4,6 +4,7 @@ import {
   listConsumerCollectionTitles,
 } from '@romd/consumer-api-client';
 import { act, fireEvent, screen, within } from '@testing-library/react';
+import { useLayoutEffect, useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../../test/utils/render';
 import { matchingCollections, quickMatches } from './collectionSearch';
@@ -110,6 +111,82 @@ describe('discovery', () => {
     act(() => vi.advanceTimersByTime(400));
     expect(screen.getByRole('status')).toHaveTextContent('Last');
   });
+  it('previews a cover focused by scroll restoration during mount', () => {
+    vi.useFakeTimers();
+    function ReturningShelf() {
+      const { previewId, events } = useCoverPreview('shelf');
+      const link = useRef<HTMLAnchorElement>(null);
+      useLayoutEffect(() => {
+        link.current?.focus({
+          preventScroll: true,
+        });
+      }, []);
+      return (
+        <section {...events}>
+          <output>{previewId}</output>
+          <a
+            ref={link}
+            href="/last"
+            data-title-card-link="last"
+          >
+            Last
+          </a>
+        </section>
+      );
+    }
+    render(<ReturningShelf />, {
+      reactStrictMode: true,
+    });
+    act(() => vi.advanceTimersByTime(350));
+    expect(screen.getByRole('status')).toHaveTextContent('last');
+  });
+  it('keeps directional focus during scroll and releases the shelf preview on exit', () => {
+    vi.useFakeTimers();
+    function Shelf() {
+      const { previewId, events } = useCoverPreview('shelf', {
+        clearOnLeave: true,
+      });
+      return (
+        <section {...events}>
+          <output>{previewId}</output>
+          <a
+            href="/first"
+            data-title-card-link="first"
+          >
+            First
+          </a>
+          <a
+            href="/last"
+            data-title-card-link="last"
+          >
+            Last
+          </a>
+        </section>
+      );
+    }
+    render(<Shelf />);
+    const [first, last] = screen.getAllByRole('link');
+    document.documentElement.dataset.navigationInput = 'controller';
+    try {
+      fireEvent.focus(first);
+      fireEvent.pointerOver(last, {
+        pointerType: 'mouse',
+      });
+      act(() => vi.advanceTimersByTime(350));
+      expect(screen.getByRole('status')).toHaveTextContent('first');
+      fireEvent.pointerMove(last, {
+        pointerType: 'mouse',
+        movementX: 8,
+      });
+      act(() => vi.advanceTimersByTime(350));
+      expect(screen.getByRole('status')).toHaveTextContent('last');
+    } finally {
+      delete document.documentElement.dataset.navigationInput;
+    }
+    fireEvent.pointerOut(last);
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
   it('remembers five distinct committed searches only for their own account and supports clearing', () => {
     function Searches() {
       const history = useRecentSearches();

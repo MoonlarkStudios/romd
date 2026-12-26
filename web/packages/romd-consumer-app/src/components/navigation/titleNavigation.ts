@@ -1,4 +1,10 @@
 import { createContext } from 'react';
+import {
+  type CollectionCardReturn,
+  type ConsoleCardReturn,
+  readCollectionCardReturn,
+  readConsoleCardReturn,
+} from './directoryNavigation';
 
 export type TitleCardLinkRole = 'cover' | 'title' | 'details';
 
@@ -19,6 +25,8 @@ export interface ReturnContext {
   };
   titleCard?: TitleCardReturn;
   collectionsSearch?: string;
+  collectionCardReturn?: CollectionCardReturn;
+  consoleCardReturn?: ConsoleCardReturn;
   /** The curated shelf can differ from the destination of the Back button. */
   collectionId?: string;
 }
@@ -131,9 +139,19 @@ export function titleOrigin(
       label: personal,
       section: 'personal',
     };
+  const state = location.state as {
+    collectionCardReturn?: unknown;
+    consoleCardReturn?: unknown;
+    restoreTitleReturn?: ReturnContext;
+  } | null;
+  const origin = state?.restoreTitleReturn ?? state;
   if (/^\/collections\/[A-Za-z0-9_-]+$/.test(location.pathname)) {
     const search = collectionsSearch(location.state);
+    const collectionCardReturn = readCollectionCardReturn(origin?.collectionCardReturn);
     return {
+      ...(collectionCardReturn && {
+        collectionCardReturn,
+      }),
       ...(search && {
         collectionsSearch: search,
       }),
@@ -142,12 +160,17 @@ export function titleOrigin(
       section: 'collections',
     };
   }
-  if (systemDetailPath.test(location.pathname))
+  if (systemDetailPath.test(location.pathname)) {
+    const consoleCardReturn = readConsoleCardReturn(origin?.consoleCardReturn);
     return {
+      ...(consoleCardReturn && {
+        consoleCardReturn,
+      }),
       href: `${location.pathname}${location.search}${location.hash}`,
       label: destinationName ?? 'Console',
       section: 'systems',
     };
+  }
   return {
     href: location.pathname === '/' ? `/${location.search}${location.hash}` : '/',
     label: 'Home',
@@ -160,6 +183,29 @@ export function titleRailKey(element: Element): string | undefined {
     element.closest<HTMLElement>('[data-navigation-entry]')?.dataset.navigationEntry ??
     element.closest<HTMLElement>('[data-navigation-rail]')?.dataset.navigationRail
   );
+}
+
+/** A global search can leave Browse without clicking the selected game. */
+export function captureBrowseOrigin(location: {
+  key: string;
+  pathname: string;
+  search: string;
+  hash: string;
+  state: unknown;
+}): ReturnContext {
+  const titleId =
+    document.querySelector<HTMLElement>('[data-browse-selection]')?.dataset.browseSelection;
+  return {
+    ...titleOrigin(location, null),
+    scroll: captureReturnScroll(),
+    titleCard: titleId
+      ? {
+          titleId,
+          entryKey: location.key,
+          linkRole: 'cover',
+        }
+      : undefined,
+  };
 }
 
 export function captureReturnScroll(): NonNullable<ReturnContext['scroll']> {

@@ -1,0 +1,25 @@
+.blend, .layer {
+  position: absolute;
+  inset: 0;
+}
+.blend {
+  isolation: isolate;
+}
+.layer, .landscape::after {
+  opacity: 0;
+}
+.layer {
+  /* Add the two complementary opacities without dimming the midpoint. */
+  mix-blend-mode: plus-lighter;
+}
+.layer[data-active], .landscape[data-visible]::after {
+  opacity: 1;
+}
+.layer img {
+  transition: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .layer, .landscape::after {
+    transition: opacity var(--romd-duration-intro) var(--romd-ease-spatial);
+  }
+}

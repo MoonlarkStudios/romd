@@ -18,19 +18,6 @@
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
 }
-/* Windowed play frames the game. Expanding removes the surround without
-   entering browser fullscreen or replacing the player document. */
-@media (min-width: 48em) and (min-height: 32em) {
-  .page[data-playing]:not([data-expanded]) {
-    padding: clamp(12px, 1.5vw, 28px);
-    background: radial-gradient(ellipse at top, var(--romd-surface-high), var(--romd-surface-deepest) 80%);
-  }
-  .page[data-playing]:not([data-expanded]) .player {
-    max-width: 1920px;
-    border-radius: var(--mantine-radius-lg);
-    box-shadow: 0 0 0 1px var(--romd-border), 0 12px 36px var(--romd-media-chip);
-  }
-}
 .stage { position: relative; min-height: 0; isolation: isolate; }
 .page[data-playing] .stage { background: black; }
 .stage[data-cursor-hidden], .stage[data-cursor-hidden] * { cursor: none; }
