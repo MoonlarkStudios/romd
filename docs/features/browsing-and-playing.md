@@ -130,9 +130,10 @@ Move Up to **Game details** or Down to **Change BIOS** when available.
 Use the arrow keys, D-pad or left stick. Press Esc or the right face
 button to return to the game page before play starts.
 
-While a game runs, press Esc to pause it and open the ROMD menu. On a
-controller, press Select and the top face button together, or press the Home
-button. The game
+The first time you play on this browser, a brief hint shows how to open
+the ROMD menu. Press Esc to pause and open it. On a controller, press
+Select and the top face button together or press the Home button.
+On a touchscreen, tap the game to reveal **Menu**. The game
 blurs behind the menu, which has **Resume**, **Controls**, **Audio**,
 **Saves**, **Full screen** and **Quit game**; move through it with the arrow keys and
 Enter, and press Esc to resume. **Controls** opens the key and controller

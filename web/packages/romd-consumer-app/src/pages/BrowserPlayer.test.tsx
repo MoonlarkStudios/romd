@@ -1787,6 +1787,7 @@ describe('BrowserPlayer', () => {
 
     it('replaces the header controls with a pause menu that Esc opens and closes', async () => {
       const { frame, emit } = await startShellSession();
+      expect(screen.getByText('Open game menu')).toBeVisible();
       for (const name of [
         'Pause',
         'Controls',
@@ -1809,6 +1810,7 @@ describe('BrowserPlayer', () => {
       expect(bridgeHarness.setShell).toHaveBeenLastCalledWith('play', false);
 
       emit('menu-requested');
+      expect(screen.queryByText('Open game menu')).not.toBeInTheDocument();
       expect(bridgeHarness.control).toHaveBeenLastCalledWith('pause');
       expect(bridgeHarness.setShell).toHaveBeenLastCalledWith('menu', false);
       expect(menuItem('Resume')).toHaveFocus();
