@@ -124,8 +124,12 @@ button. The game
 blurs behind the menu, which has **Resume**, **Controls**, **Audio**,
 **Saves**, **Full screen** and **Quit game**; move through it with the arrow keys and
 Enter, and press Esc to resume. **Controls** opens the key and controller
-mappings. **Quit game** asks before it closes the session. If **Save & quit**
-is unavailable, save in the game first.
+mappings.
+
+**Quit game** opens a confirmation with **Keep playing** selected. Move between
+options with the arrow keys, D-pad or left stick. Press Enter or the bottom
+face button to confirm, or Esc or the right face button to cancel. If
+**Save & quit** is unavailable, save in the game first.
 
 **Audio** shows the current volume and opens a pane beside the menu with
 **Volume** and **Mute**. Press Enter or the right arrow to go in, the left and
@@ -173,12 +177,11 @@ controller your browser recognizes with the standard button layout. If yours
 isn't recognized, it still plays the game; use Esc and the keyboard for the
 menu.
 
-Moving the pointer over the game shows a bar with the game's name, a **Menu**
-button and a full-screen button. The bar and the pointer hide again after a
-couple of seconds. In full screen, Esc opens the menu in Chrome and Edge; hold
-Esc to leave full screen. In Firefox and Safari, Esc leaves full screen and the
-menu opens. iPhone has no full-screen option. **Expand player** above the game
-fills the browser window instead.
+The player fills the browser window. Move the pointer over the game to see
+its name, **Menu** and, where supported, **Full screen**. The bar and pointer
+hide again after a couple of seconds. In full screen, Esc opens the menu in
+Chrome and Edge. Hold Esc to leave full screen. In Firefox and Safari, Esc
+leaves full screen and opens the menu.
 
 Ship of Harkinian, and any player that predates this menu, keeps the earlier
 controls: **Pause**, **Controls** and **Quit** above the game, and the

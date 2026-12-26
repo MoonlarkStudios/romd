@@ -11,6 +11,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { IDBFactory } from 'fake-indexeddb';
 import { User } from 'oidc-client-ts';
 import {
@@ -1053,7 +1054,7 @@ describe('BrowserPlayer', () => {
     expect(bridgeHarness.create).not.toHaveBeenCalled();
   });
 
-  it('expands the viewport without taking fullscreen from EmulatorJS or reloading the game', async () => {
+  it('leaves fullscreen to the fallback player and keeps the frame mounted through Quit', async () => {
     const requestFullscreen = vi.fn();
     Object.defineProperty(document, 'fullscreenEnabled', {
       configurable: true,
@@ -1075,18 +1076,13 @@ describe('BrowserPlayer', () => {
         }),
       );
       const player = frame.closest('#romd-browser-player');
+      expect(player).toHaveAttribute('data-playing');
+      expect(player).not.toHaveAttribute('data-expanded');
       expect(
         screen.queryByRole('button', {
-          name: 'Fullscreen',
+          name: /full ?screen|expand player|restore player size/i,
         }),
       ).not.toBeInTheDocument();
-
-      fireEvent.click(
-        screen.getByRole('button', {
-          name: 'Expand player',
-        }),
-      );
-      expect(player).toHaveAttribute('data-expanded', 'true');
       expect(requestFullscreen).not.toHaveBeenCalled();
 
       fireEvent.click(
@@ -1103,14 +1099,6 @@ describe('BrowserPlayer', () => {
         }),
       );
       await waitFor(() => expect(dialog).not.toBeInTheDocument());
-      expect(player).toHaveAttribute('data-expanded', 'true');
-
-      fireEvent.click(
-        screen.getByRole('button', {
-          name: 'Restore player size',
-        }),
-      );
-      expect(player).not.toHaveAttribute('data-expanded');
       expect(screen.getByTitle(/browser player/i)).toBe(frame);
       expect(bridgeHarness.create).toHaveBeenCalledOnce();
       expect(bridgeHarness.shutdown).not.toHaveBeenCalled();
@@ -1804,6 +1792,8 @@ describe('BrowserPlayer', () => {
         'Controls',
         'Quit',
         'Full screen',
+        'Expand player',
+        'Restore player size',
       ]) {
         expect(
           screen.queryByRole('button', {
@@ -1811,11 +1801,6 @@ describe('BrowserPlayer', () => {
           }),
         ).not.toBeInTheDocument();
       }
-      expect(
-        screen.getByRole('button', {
-          name: 'Expand player',
-        }),
-      ).toBeInTheDocument();
       expect(
         screen.getByRole('button', {
           name: 'Menu',
@@ -1905,6 +1890,42 @@ describe('BrowserPlayer', () => {
       emit('controls-closed');
       expect(menuItem('Controls')).toHaveFocus();
       expect(bridgeHarness.control).not.toHaveBeenCalled();
+    });
+
+    it('moves between all three quit choices with the arrows and cancels with Escape', async () => {
+      const user = userEvent.setup();
+      const { emit } = await startShellSession();
+      reportSaves([]);
+      emit('menu-requested');
+      emit('paused');
+      fireEvent.click(menuItem('Quit game'));
+      const dialog = within(
+        await screen.findByRole('dialog', {
+          name: 'Leave this game?',
+        }),
+      );
+      const keep = dialog.getByRole('button', {
+        name: 'Keep playing',
+      });
+      const save = dialog.getByRole('button', {
+        name: 'Save & quit',
+      });
+      const leave = dialog.getByRole('button', {
+        name: 'Leave without saving',
+      });
+      await waitFor(() => expect(keep).toHaveFocus());
+      await user.keyboard('{ArrowLeft}');
+      expect(save).toHaveFocus();
+      await user.keyboard('{ArrowUp}');
+      expect(leave).toHaveFocus();
+      await user.keyboard('{ArrowRight}');
+      expect(save).toHaveFocus();
+      await user.keyboard('{ArrowDown}');
+      expect(keep).toHaveFocus();
+      await user.keyboard('{ArrowLeft}{Escape}');
+      await waitFor(() => expect(menuItem('Quit game')).toHaveFocus());
+      expect(bridgeHarness.requestSaves).not.toHaveBeenCalled();
+      expect(bridgeHarness.shutdown).not.toHaveBeenCalled();
     });
 
     it('confirms Quit over the menu and returns to it on Keep playing', async () => {
@@ -2018,6 +2039,11 @@ describe('BrowserPlayer', () => {
         });
       try {
         const { frame, stage } = await startShellSession();
+        expect(
+          screen.queryByRole('button', {
+            name: /expand player|restore player size/i,
+          }),
+        ).not.toBeInTheDocument();
         fireEvent.click(
           screen.getByRole('button', {
             name: 'Full screen',
@@ -2042,6 +2068,8 @@ describe('BrowserPlayer', () => {
         ).toBeInTheDocument();
 
         changeFullscreen(null);
+        expect(screen.getByTitle(/browser player/i)).toBe(frame);
+        expect(bridgeHarness.create).toHaveBeenCalledOnce();
         expect(keyboard.unlock).toHaveBeenCalledOnce();
         expect(bridgeHarness.control).toHaveBeenLastCalledWith('pause');
         expect(menuItem('Full screen')).toHaveFocus();
@@ -2257,6 +2285,37 @@ describe('BrowserPlayer', () => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       } finally {
         focused.mockRestore();
+        Reflect.deleteProperty(navigator, 'getGamepads');
+      }
+    });
+
+    it('lets a controller answer Quit even when the game uses its own menu', async () => {
+      const { tap } = connectPad();
+      try {
+        const { emit, frame } = await startShellSession();
+        emit('shell-unavailable');
+        fireEvent.click(
+          screen.getByRole('button', {
+            name: 'Quit',
+          }),
+        );
+        const keep = await screen.findByRole('button', {
+          name: 'Keep playing',
+        });
+        await waitFor(() => expect(keep).toHaveFocus());
+        await tap(14);
+        expect(
+          screen.getByRole('button', {
+            name: 'Leave game',
+          }),
+        ).toHaveFocus();
+        await tap(15);
+        expect(keep).toHaveFocus();
+        await tap(0);
+        await waitFor(() => expect(keep).not.toBeInTheDocument());
+        expect(frame).toHaveFocus();
+        expect(bridgeHarness.shutdown).not.toHaveBeenCalled();
+      } finally {
         Reflect.deleteProperty(navigator, 'getGamepads');
       }
     });
@@ -2600,8 +2659,8 @@ describe('BrowserPlayer', () => {
         name: 'Mute',
       });
 
-    it('keeps one game heading and resizes in place from the session toolbar', async () => {
-      const { frame } = await startShellSession();
+    it('keeps one game heading in the session toolbar', async () => {
+      await startShellSession();
       const toolbar = screen.getByRole('toolbar', {
         name: 'Player',
       });
@@ -2611,20 +2670,6 @@ describe('BrowserPlayer', () => {
         }),
       );
       expect(screen.getAllByText('Super Metroid')).toHaveLength(1);
-      fireEvent.click(
-        within(toolbar).getByRole('button', {
-          name: 'Expand player',
-        }),
-      );
-      expect(frame.closest('#romd-browser-player')).toHaveAttribute('data-expanded');
-      fireEvent.click(
-        within(toolbar).getByRole('button', {
-          name: 'Restore player size',
-        }),
-      );
-      expect(screen.getByTitle(/browser player/i)).toBe(frame);
-      expect(frame).toHaveFocus();
-      expect(bridgeHarness.create).toHaveBeenCalledOnce();
     });
 
     it('exposes toolbar shortcuts only when available and returns input to the game after muting', async () => {
@@ -2849,6 +2894,7 @@ describe('BrowserPlayer', () => {
       });
 
     it('keeps the paused game on a failed checkpoint and waits for the separate slot on retry', async () => {
+      const user = userEvent.setup();
       const { emit } = await startShellSession();
       reportSaves([]);
       emit('menu-requested');
@@ -2860,7 +2906,11 @@ describe('BrowserPlayer', () => {
       bridgeHarness.requestSaves.mockResolvedValueOnce({
         ok: false,
       });
-      fireEvent.click(checkpoint);
+      const keep = screen.getByRole('button', {
+        name: 'Keep playing',
+      });
+      await waitFor(() => expect(keep).toHaveFocus());
+      await user.keyboard('{ArrowLeft}{Enter}');
       expect(await screen.findByRole('alert')).toHaveTextContent('Your game is still open');
       expect(checkpoint).toHaveAccessibleName('Retry save & quit');
       expect(checkpoint).toHaveFocus();
@@ -2870,7 +2920,7 @@ describe('BrowserPlayer', () => {
         slot: 'resume',
       });
       savesSucceed();
-      fireEvent.click(checkpoint);
+      await user.keyboard('{Enter}');
       await waitFor(() => expect(bridgeHarness.shutdown).toHaveBeenCalledOnce());
     });
 

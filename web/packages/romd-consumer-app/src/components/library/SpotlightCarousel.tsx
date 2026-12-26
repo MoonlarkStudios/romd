@@ -243,11 +243,6 @@ function TitleSpotlight({
       <GameSpotlight
         name={title.name}
         headingOrder={2}
-        eyebrow={
-          <span className="romd-eyebrow romd-feature-label">
-            {collection?.name ?? 'Featured game'}
-          </span>
-        }
         art={
           heroUrl && (
             <ArtworkImage

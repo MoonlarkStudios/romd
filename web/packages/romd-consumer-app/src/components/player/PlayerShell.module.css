@@ -446,7 +446,6 @@ button.setting { cursor: pointer; }
   .topBar[data-hidden], .menuItem:focus { transform: none; }
 }
 @media (max-width: 48em), (max-height: 32em) {
-  .resize { display: none; }
   .topBar { padding: max(8px, env(safe-area-inset-top)) 12px 32px; }
   .session > :nth-child(2), .menuToggle kbd.key { display: none; }
   .menu { --edge: var(--mantine-spacing-md); }

@@ -33,20 +33,6 @@
   filter: drop-shadow(0 5px 9px var(--romd-panel));
 }
 .romd-spotlight-carousel .romd-home-spotlight-poster { width: clamp(8rem, min(16cqw, 25svh), 16rem); }
-.romd-spotlight-carousel .romd-feature-label {
-  display: flex;
-  gap: var(--mantine-spacing-sm);
-  align-items: center;
-  color: var(--romd-accent-hover);
-  overflow-wrap: anywhere;
-}
-.romd-feature-label::before {
-  content: '';
-  width: 2rem;
-  height: 2px;
-  background: currentColor;
-  flex: none;
-}
 .romd-feature-intro {
   margin: 0;
   overflow-wrap: anywhere;
