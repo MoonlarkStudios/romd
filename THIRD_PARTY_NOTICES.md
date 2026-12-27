@@ -148,19 +148,36 @@ WebGPU support and Rust modules. The versioned `/dolphin/<version>/`
 directory on the player origin contains `manifest.json`, `sources.json`
 and `licenses/`. The source index identifies the exact integration commit,
 upstream revisions, build inputs and notices. The
-[Dolphin Web 4.2.3-20 source archive](https://github.com/MoonlarkStudios/dolphin-web/releases/download/v4.2.3-20/dolphin-web-4.2.3-20-source.tar.gz)
+[Dolphin Web 4.2.3-24 source archive](https://github.com/MoonlarkStudios/dolphin-web/releases/download/v4.2.3-24/dolphin-web-4.2.3-24-source.tar.gz)
 includes the integration, upstream source files, patches, Rust inputs,
 rebuild guide and supplementary component credits. A rebuild needs network
 access for the pinned Git trees, tools and npm dependencies. Keep this
 source, its notices and build instructions available with the player.
 The image inventory records the archive and manifest checksums.
 
-The EmulatorJS frontend's save file and load file icons come from
-[Iconoir](https://github.com/iconoir-icons/iconoir), under the MIT license:
+The following references cover controls embedded in the
+[EmulatorJS frontend](https://github.com/EmulatorJS/EmulatorJS/blob/e150dc0491ae747028919fb82d6598954976ede6/data/src/emulator.js).
+The source archive also lists the individual SVG and path checksums.
+
+- The cache manager uses the [Font Awesome 4.7 database](https://fontawesome.com/v4/icon/database/)
+  design by Dave Gandy, translated 128 units horizontally. See the
+  [Font Awesome 4 license](https://fontawesome.com/v4/license/).
+- The disk selector matches the path of [Floppy Disks Pair](https://www.svgrepo.com/svg/163195/floppy-disks-pair)
+  from the Basic Application collection. The reference uses the
+  [SVG Repo License](https://www.svgrepo.com/page/licensing/). The frontend
+  changes the fill and SVG wrapper.
+- The exit control matches [Exit](https://www.svgrepo.com/svg/491227/exit)
+  from Will Kelly's Ikono Bold Line Icons with rounded coordinates,
+  scaling and a different view box.
+- The save file and load file controls use paths from
+  [Iconoir](https://github.com/iconoir-icons/iconoir) by Luca Burgio.
+
+The MIT license applies to the Ikono and Iconoir references.
 
 ```text
 MIT License
 
+Copyright (c) Will Kelly
 Copyright (c) 2021 Luca Burgio
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
