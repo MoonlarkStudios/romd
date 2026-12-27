@@ -56,6 +56,28 @@ gate; an encoding recipe change is a different concern. Follow
 
 ### GameCube browser Preview
 
+#### Published GameCube player
+
+[Dolphin Web 4.2.3-24](https://github.com/MoonlarkStudios/dolphin-web/releases/tag/v4.2.3-24)
+packages `d1e5909`. The local build used macOS arm64 for Emscripten
+and Linux x86-64 for Rust and final packaging. GNU tar 1.35 reproduced
+the [hosted candidate](https://github.com/MoonlarkStudios/dolphin-web/actions/runs/51242168300)
+archive. Both public downloads matched the local files. A fresh Linux
+checkout verified 45 Git revisions and 5,607 source files. This check
+stopped before recompilation. See the [earlier Linux rebuild](#merged-portal-and-private-player)
+for separate build evidence.
+
+The [Iconoir update](https://github.com/MoonlarkStudios/dolphin-web/pull/9)
+supplies the save and load credits. The [additional references](../../THIRD_PARTY_NOTICES.md#emulatorjs-browser-runtime)
+cover the translated cache icon, the disk selector and the scaled
+exit paths. Keep the supplementary credits with the source notices.
+
+On the local portal all 167 assets matched the manifest over HTTPS.
+Both floating-point configurations rejected the earlier compiler
+key and loaded the matching workers. The maintainer reported successful
+local gameplay. The [contention results](#private-assembly-comparison)
+still limit expectations on constrained clients.
+
 #### Rewriting in the assembly worker
 
 **Diagnostic only.** Use Dolphin harness `ff9211a` with the
@@ -178,8 +200,8 @@ ROMD's archive verifier checked their internal pin and outer digest
 against a temporary local pin. The 48 external notice inputs and 20
 staged SVGs matched. Fifteen icons have exact path references. One
 has a verified translated reference with 54 matching moves and
-segments. Five icons remain in manual review. No public download,
-independent host build or redistribution approval is implied.
+segments. Five icons still needed manual review at this stage. See the
+[published player](#published-gamecube-player) for the subsequent checks.
 
 #### Private assembly comparison
 

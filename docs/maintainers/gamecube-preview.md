@@ -10,47 +10,29 @@ The 3× native CPU research target is separate from release acceptance.
 
 ## Current decision
 
-[ROMD #281](https://github.com/MoonlarkStudios/romd/pull/281) integrated
-GameCube Preview. [Dolphin Web #7](https://github.com/MoonlarkStudios/dolphin-web/pull/7)
-merged at `8b2df99`, including the assembly worker from
-[#6](https://github.com/MoonlarkStudios/dolphin-web/pull/6). The merged
-tree matches `af29335`, the source of the pinned player. Keep the exact
-source commit in the pin. Merging that history neither updates installed
-clients nor resolves the guest exception issue below.
+The [player pin](../../web/tools/emulatorjs/pin.json) selects
+[Dolphin Web 4.2.3-24](https://github.com/MoonlarkStudios/dolphin-web/releases/tag/v4.2.3-24)
+at `d1e5909` for GameCube Preview. Keep the published player and its
+corresponding source together. Use the exact integration commit in
+the package, even after merging [Dolphin Web #8](https://github.com/MoonlarkStudios/dolphin-web/pull/8).
+The maintainer approved this preview after local testing. Require the
+normal ROMD release gates on the integrated candidate. Keep wider
+compatibility claims on hold pending independent client testing.
 
 [ROMD v0.3.0-rc.4](https://github.com/MoonlarkStudios/romd/releases/tag/v0.3.0-rc.4)
-at `d13819816` is the packaged reference. It includes My Games
-and Dolphin Web `af29335`. The [player pin](../../web/tools/emulatorjs/pin.json)
-binds the compiled package, manifest and source for `4.2.3-20`.
-Keep this pin for comparisons. Changing any of these inputs requires
-a fresh release qualification. Hold wider GameCube compatibility claims
-until the playback and independent client checks below pass.
+at `d13819816` is the upgrade control. Its `4.2.3-20` player
+(`af29335`) can deliver guest exceptions at the wrong time on privileged
+register accesses. Disabling Rust leaves the same error in the original
+compiler. The [correction](../architecture/media-status.md#privileged-register-access-and-private-player-comparison)
+first tested in `-22` is included in `-24`. The compiler version changed
+to invalidate old translations. Browser save slots keep their format.
 
-**Hold the next candidate.** An interpreter comparison found incorrect
-guest exception timing on privileged register accesses. Both the
-original compiler and Rust rewrites can inherit the error. Turning
-off Rust does not fix it. Keep `-20` and `-21` only as controls.
-The [corrected private build](../architecture/media-status.md#privileged-register-access-and-private-player-comparison)
-uses Dolphin Web `a3d069d` (`4.2.3-22`) with ROMD `c9e5ac72a` on a separate
-qualification branch. The public acquisition path remains pinned to
-`-20`. Require reviewed corresponding source, immutable release inputs
-and a complete rehearsal of the corrected package before promotion.
-
-The [next private build](../architecture/media-status.md#private-preparation-comparison)
-uses Dolphin Web `a65f530` (`4.2.3-23`) and ROMD `99e34a7e7`. Retain
-the faster Rust preparation for further qualification. On four cores,
-mean first-restore preparation fell from 8.09 to 7.01 seconds. The
-two-core stress profile still failed playback quality with either
-compiler. The public pin remains unchanged. Do not transfer the
-earlier player's endurance results to this build.
-
-The [private assembly comparison](../architecture/media-status.md#private-assembly-comparison)
-tests `4.2.3-24` (`d1e5909`) with ROMD `ed1fe23df`. Preserve the
-assembler change for qualification. The two-core simulation still
-lost about seven seconds of scheduled audio in 45 seconds. For
-the merged portal use the separate `27f7bdb46` qualification pin.
-It adds only that private pin to ROMD `02e8744b2`. Keep the public
-acquisition path unchanged until the distribution gates pass.
+The selected build includes the [preparation](../architecture/media-status.md#private-preparation-comparison)
+and [assembly](../architecture/media-status.md#private-assembly-comparison)
+changes. The two-core simulation still lost about seven seconds of
+scheduled audio in 45 seconds. Do not transfer the earlier player's
+endurance results to this build or include the experimental
+[worker placement](../architecture/media-status.md#rewriting-in-the-assembly-worker).
 
 Follow the [integration sequence](#integration-sequence) before
 qualifying another player or changing the pin.
@@ -59,7 +41,7 @@ qualifying another player or changing the pin.
 player document after a runtime upgrade. Both compiler settings then
 requested missing scripts. ROMD `581534cf8` binds the frame to the
 installed document and passed the [local upgrade and rollback checks](../architecture/media-status.md#rebuilding-and-upgrading-the-rc4-player).
-The published images lack this fix. Require the actual deployment to
+The RC.4 images lack this fix. Require the actual deployment to
 pass the upgrade checks with an existing browser profile. The local
 successor bounds stalled metadata and retries on the same page.
 Investigate the intermittent slot menu delays and the original handoff
@@ -90,7 +72,7 @@ scheduled audio interruptions. The [first Resume comparison](../architecture/med
 on the final local image found long synchronous Rust rewrite bursts.
 Giving the browser time between fragments improved audio coverage
 but worsened the longest fresh picture gap on two constrained cores.
-Keep the existing runtime pin. Prioritize the remaining interruptions
+Prioritize the remaining interruptions
 and independent client testing ahead of additional compiler passes.
 
 ROMD `fa035583f` pinned `4.2.3-19` at `1d4758f`. This control omits 41 unused
@@ -140,8 +122,8 @@ of the default package.
 
 ## Integration sequence
 
-1. **Correctness and integration.** Start from the corrected private
-   player line through `-24`. Reconcile the portal changes with current
+1. **Correctness and integration.** Start from the published
+   `-24` player. Reconcile the portal changes with current
    ROMD main, including library paging, account-scoped title requests
    and player cache recovery. Repeat the exception tests in both
    floating-point modes and confirm that old translations are refused.
@@ -286,8 +268,8 @@ Recheck affected items when inputs change.
       archive, assets, link map, and two private source drafts. Use
       `28ad321` for translated icon verification. Compare the internal
       and external player pins with ROMD's local source verifier.
-      Keep the draft's 60-file review list and all five open icon
-      references for human review before distribution.
+      For the published package, see the [source and icon review](../architecture/media-status.md#published-gamecube-player)
+      and [supplementary credits](../../THIRD_PARTY_NOTICES.md#emulatorjs-browser-runtime).
 - [x] Run the [merged player](../architecture/media-status.md#merged-portal-and-private-player)
       at `27f7bdb46` on all six GameCube fixtures with Rust on and off,
       test the separate platform switch and repeat the NES check in
@@ -488,7 +470,7 @@ Recheck affected items when inputs change.
       and the [source advisory workflow](https://github.com/MoonlarkStudios/romd/actions/runs/51124734295)
       passed. The [hosted Dolphin review](https://github.com/MoonlarkStudios/dolphin-web/actions/runs/50968762980)
       covered `af29335`. Both repositories reported disabled Dependabot
-      alerts when queried. The private successor still needs its own
+      alerts when queried. Each successor needs its own
       hosted evidence.
 - [x] Check the pinned nginx TLS listener, live replacement, broken key
       recovery, HTTP/2 and ingress logging locally. Verify all player assets
