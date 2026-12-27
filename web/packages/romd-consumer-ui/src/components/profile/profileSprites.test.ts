@@ -35,5 +35,6 @@ it('keeps highlights and shadows in step with a custom accent', () => {
   expect(custom.a).toBe('#b04167');
   expect(custom.h).not.toBe(sky.h);
   expect(custom.s).not.toBe(sky.s);
+  expect(custom.b).not.toBe(sky.b);
   expect(custom.k).toBe(sky.k);
 });
