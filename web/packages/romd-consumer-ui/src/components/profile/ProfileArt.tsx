@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useAssetUrl } from '../../assetOrigin';
 import { type BackdropPainter, backdropPainter } from './profileBackdrops';
 import { sceneHeight, sceneWidth } from './profileLandscape';
@@ -18,10 +18,18 @@ export function profileAccentStyle(accent: string): CSSProperties {
   return style;
 }
 
-export function ProfileArtworkImage({ src }: { src: string }) {
+export function ProfileArtworkImage({
+  src,
+  fallback = null,
+}: {
+  src: string;
+  fallback?: ReactNode;
+}) {
   const [failed, setFailed] = useState(false);
   const url = useAssetUrl(src);
-  return failed ? null : (
+  return failed ? (
+    fallback
+  ) : (
     <img
       src={url}
       alt=""
@@ -63,6 +71,12 @@ function Sprite({ name, color }: { name: string | null; color: string }) {
 }
 
 export function ProfileAvatarArt({ art, color }: { art: ProfileArt; color: string }) {
+  const sprite = (
+    <Sprite
+      name={art.builtInKey}
+      color={color}
+    />
+  );
   return (
     <span
       className="romd-profile-avatar"
@@ -72,12 +86,10 @@ export function ProfileAvatarArt({ art, color }: { art: ProfileArt; color: strin
         <ProfileArtworkImage
           key={art.assetHash}
           src={`/api/assets/${art.assetHash}`}
+          fallback={sprite}
         />
       ) : (
-        <Sprite
-          name={art.builtInKey}
-          color={color}
-        />
+        sprite
       )}
     </span>
   );
