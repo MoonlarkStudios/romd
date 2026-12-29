@@ -1,10 +1,10 @@
 using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using Romd.Admin.Application.Libraries;
+using Romd.Admin.Application.Libraries.Queries.GetLibraryExperience;
 using Romd.Application.Common.Ids;
+using Romd.Application.Common.Validation;
 using Romd.Contracts.Management.Libraries;
-using Romd.Domain.Libraries;
-using Romd.Persistence.Queries;
 
 namespace Romd.Persistence.Repositories;
 
@@ -14,102 +14,118 @@ public sealed partial class LibraryDraftEvaluator
 
     public async Task<ErrorOr<LibraryPublicationReview>> ReviewPublicationAsync(int libraryId, Guid reviewedRevision, CancellationToken ct)
     {
-        var library = await libraries.GetByIdAsync(libraryId, ct);
-        if (library is null)
-            return LibraryErrors.NotFound();
-        if (library.MaterializationRevision != reviewedRevision)
-            return LibraryErrors.PublicationReviewExpired();
-        if (!library.HasValidConfiguration)
-            return Error.Conflict("Libraries.InvalidBaseline", "Repair the saved library rules before publishing.");
+        var observed = await ObserveAsync(libraryId, reviewedRevision, true, ct);
+        if (observed.IsError)
+            return observed.Errors;
 
-        var config = library.Configuration;
-        if (config.SourceLibraryId is int parentId && !await context.PublishedLibraries().AnyAsync(l => l.Id == parentId, ct))
-            return LibraryErrors.SourceUnavailable();
-        var handpicked = config.TitleSelectionMode == Romd.Domain.Libraries.LibraryTitleSelectionMode.IncludeOnly;
-        var dirty = await catalog.GetPlatformIdsNeedingRebuildAsync(ct);
-        if (dirty.Count > 0)
-        {
-            var dependencySystems = handpicked
-                ? await libraries.GetHandpickedPlatformIdsAsync(config.IncludeTitleIds, ct)
-                : config.AllowedPlatformIds;
-            if ((!handpicked && dependencySystems.Count == 0) || dependencySystems.Any(dirty.Contains))
-                return Error.Conflict("Libraries.CatalogUpdating", "A system used by this library is updating. Review changes again when it finishes.");
-        }
-
-        var checkedAt = DateTimeOffset.UtcNow;
-        var published = context.MaterializedLibraryTitles.Where(title => title.LibraryId == libraryId &&
-            title.IsOwned && library.LastMaterializedAt.HasValue);
-        var attachments = context.LibraryCollections.Where(attachment => attachment.LibraryId == libraryId);
-        var publishedShelves = await attachments
-            .Where(attachment => context.CollectionItems.Any(item => item.CollectionId == attachment.CollectionId &&
-                published.Any(title => title.TitleId == item.TitleId)))
-            .Join(context.Collections, attachment => attachment.CollectionId, collection => collection.Id,
-                (_, collection) => new { collection.Id, collection.Name })
-            .OrderBy(collection => collection.Name).ThenBy(collection => collection.Id).ToListAsync(ct);
-        var shelvesToCheck = publishedShelves.Select(shelf => shelf.Id).ToArray();
-        var shelvesStillVisible = new HashSet<int>();
-
-        // Filter before loading release data, keeping all previously visible titles
-        // so review can explain removals after changes to the source or local rules.
-        var members = context.PublishedTitleIds(config.SourceLibraryId);
-        var additions = config.SourceAdditions();
-        var titles = context.Titles.Where(title => published.Any(row => row.TitleId == title.Id) ||
-            ((config.SourceLibraryId == null || members.Contains(title.Id) || additions.Contains(title.Id)) &&
-             (handpicked ? config.IncludeTitleIds.Contains(title.Id) :
-                config.AllowedPlatformIds.Count == 0 || config.AllowedPlatformIds.Contains(title.PlatformId)) &&
-             (config.IncludeUntrackedTitles || context.TrackedTitles.Any(tracked => tracked.TitleId == title.Id))));
-        var addedExamples = new List<LibraryPublicationGame>(ExampleLimit);
-        var removedExamples = new List<LibraryPublicationGame>(ExampleLimit);
-        int lastId = 0, publishedCount = 0, projectedCount = 0, added = 0, removed = 0;
-        while (true)
-        {
-            var batch = await titles.Where(title => title.Id > lastId).OrderBy(title => title.Id)
-                .Select(title => new { title.Id, title.Name, WasVisible = published.Any(row => row.TitleId == title.Id) })
-                .Take(titleBatchSize).ToListAsync(ct);
-            if (batch.Count == 0)
-                break;
-
-            var ids = batch.Select(title => title.Id).ToArray();
-            var candidates = await dataProvider.GetCandidatesAsync(ReadScope(ids), ct);
-            candidates = await context.WithSourceMembershipAsync(candidates, config.SourceLibraryId, ct);
-            var byId = candidates.ToDictionary(candidate => candidate.TitleId);
-            var owned = MaterializedLibraryProjectionBuilder.Build(libraryId, candidates, config).Titles
-                .Where(title => title.IsOwned).Select(title => title.TitleId).ToHashSet();
-            projectedCount += owned.Count;
-            foreach (var row in batch)
-            {
-                var willBeVisible = owned.Contains(row.Id);
-                if (row.WasVisible)
-                    publishedCount++;
-                if (row.WasVisible == willBeVisible)
-                    continue;
-                if (willBeVisible)
-                {
-                    added++;
-                    if (addedExamples.Count < ExampleLimit)
-                        addedExamples.Add(new(IdCoder.Encode(row.Id), row.Name, null));
-                }
-                else
-                {
-                    removed++;
-                    if (removedExamples.Count < ExampleLimit)
-                        removedExamples.Add(new(IdCoder.Encode(row.Id), row.Name,
-                            byId.TryGetValue(row.Id, out var candidate)
-                                ? MaterializedLibraryProjectionBuilder.GetExclusionReason(candidate, config) ?? "MissingRom"
-                                : "NoLinkedRelease"));
-                }
-            }
-            if (owned.Count > 0 && shelvesStillVisible.Count < shelvesToCheck.Length)
-                shelvesStillVisible.UnionWith(await context.CollectionItems
-                    .Where(item => shelvesToCheck.Contains(item.CollectionId) && owned.Contains(item.TitleId))
-                    .Select(item => item.CollectionId).Distinct().ToListAsync(ct));
-            lastId = batch[^1].Id;
-        }
-
-        var emptied = publishedShelves.Where(shelf => !shelvesStillVisible.Contains(shelf.Id)).ToArray();
+        var counts = new AudienceCounts();
+        var stats = await SummarizeAsync(observed.Value, counts, ct);
+        var draft = stats.Draft!;
         int accounts = await context.Users.CountAsync(user => user.LibraryId == libraryId, ct);
-        return new LibraryPublicationReview(library.MaterializationRevision, checkedAt, library.LastMaterializedAt, publishedCount,
-            projectedCount, accounts, added, removed, addedExamples, removedExamples, emptied.Length,
-            emptied.Take(ExampleLimit).Select(shelf => shelf.Name).ToArray());
+        var emptied = stats.Collections.Where(s => s.LiveCount > 0 && s.DraftCount == 0)
+            .OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.CollectionId, StringComparer.Ordinal);
+        return new LibraryPublicationReview(reviewedRevision, stats.CheckedAt, stats.PublishedAt, stats.LiveCount ?? 0,
+            draft.VisibleCount, accounts, draft.AddedCount, draft.RemovedCount, counts.AddedExamples, counts.RemovedExamples,
+            draft.EmptiedCollectionCount, emptied.Take(ExampleLimit).Select(s => s.Name).ToArray())
+        { ObservationId = stats.ObservationId };
+    }
+
+    public async Task<ErrorOr<LibraryPreviewStats>> GetPreviewStatsAsync(GetLibraryPreviewStatsQuery query,
+        Guid? claimedRevision, CancellationToken ct)
+    {
+        if (!Enum.IsDefined(query.View))
+            return FieldErrors.Validation("Libraries.InvalidView", "Choose a valid stats view.", "view");
+        bool draft = query.View == LibraryPreviewStatsView.Draft;
+        if (draft && claimedRevision is null)
+            return LibraryErrors.MaterializationInputsChanging();
+        var observed = await ObserveAsync(query.LibraryId, claimedRevision, draft, ct);
+        if (observed.IsError)
+            return observed.Errors;
+        return await SummarizeAsync(observed.Value, draft ? new AudienceCounts() : null, ct);
+    }
+
+    private async Task<LibraryPreviewStats> SummarizeAsync(Audience audience, AudienceCounts? counts, CancellationToken ct)
+    {
+        var library = audience.Library;
+        var checkedAt = clock.GetUtcNow();
+        var published = PublishedTitles(library);
+        int? liveCount = audience.LiveCount;
+        var shelfIds = audience.Totals.Keys.ToArray();
+        var members = context.CollectionItems.Where(i => shelfIds.Contains(i.CollectionId));
+        var live = liveCount > 0 && shelfIds.Length > 0
+            ? await members.Where(i => published.Any(p => p.TitleId == i.TitleId))
+                .GroupBy(i => i.CollectionId).Select(g => new { Id = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(g => g.Id, g => g.Count, ct)
+            : new Dictionary<int, int>();
+        var draft = new Dictionary<int, int>();
+        if (counts is not null)
+        {
+            await foreach (var batch in ReadFactsAsync(library, null, null, null, null, ct))
+            {
+                foreach (var fact in batch)
+                    counts.Record(fact);
+                if (shelfIds.Length == 0)
+                    continue;
+                int[] visible = batch.Where(f => f.Owned).Select(f => f.Id).ToArray();
+                if (visible.Length == 0)
+                    continue;
+                var intersections = await members.Where(i => visible.Contains(i.TitleId))
+                    .GroupBy(i => i.CollectionId).Select(g => new { Id = g.Key, Count = g.Count() }).ToListAsync(ct);
+                foreach (var row in intersections)
+                    draft[row.Id] = draft.GetValueOrDefault(row.Id) + row.Count;
+            }
+        }
+        var shelves = audience.Shelves.Select(s => DescribeShelf(s, audience.Totals[s.Id],
+            liveCount.HasValue ? live.GetValueOrDefault(s.Id) : null, counts is null ? null : draft.GetValueOrDefault(s.Id))).ToArray();
+        return new(counts is null ? audience.LiveId : audience.DraftId, checkedAt, library.LastMaterializedAt,
+            liveCount, counts?.Health(shelves), shelves);
+    }
+
+    private sealed class AudienceCounts
+    {
+        private int selected, visible, playable, untracked, uncovered, overlap, added, removed;
+        private readonly Dictionary<string, int> reasons = new(StringComparer.Ordinal);
+        public List<LibraryPublicationGame> AddedExamples { get; } = new(ExampleLimit);
+        public List<LibraryPublicationGame> RemovedExamples { get; } = new(ExampleLimit);
+
+        public void Record(TitleFact fact)
+        {
+            if (fact.Selected == true)
+            {
+                selected++;
+                if (!fact.Tracked)
+                    untracked++;
+                if (!fact.Owned)
+                    reasons[fact.Reason!] = reasons.GetValueOrDefault(fact.Reason!) + 1;
+            }
+            if (fact.Owned)
+            {
+                visible++;
+                if (fact.Playable)
+                    playable++;
+                if (fact.Coverage == 0)
+                    uncovered++;
+                if (fact.Coverage > 1)
+                    overlap++;
+            }
+            if (fact.Published == fact.Owned)
+                return;
+            if (fact.Owned)
+                added++;
+            else
+                removed++;
+            var examples = fact.Owned ? AddedExamples : RemovedExamples;
+            if (examples.Count < ExampleLimit)
+                examples.Add(new(IdCoder.Encode(fact.Id), fact.Name, fact.Reason));
+        }
+
+        public LibraryDraftHealth Health(LibraryPreviewCollection[] shelves) =>
+            new(selected, visible, playable, visible - playable, untracked, selected - visible,
+                reasons.OrderByDescending(r => r.Value).ThenBy(r => r.Key, StringComparer.Ordinal)
+                    .Select(r => new LibraryEvaluationReason(r.Key, r.Value)).ToArray(),
+                uncovered, overlap, added, removed, shelves.Count(s => s.DraftCount == 0),
+                shelves.Count(s => s.IsFeatured && s.DraftCount > 0),
+                shelves.Count(s => (s.LiveCount ?? 0) == 0 && s.DraftCount > 0),
+                shelves.Count(s => s.LiveCount > 0 && s.DraftCount == 0));
     }
 }

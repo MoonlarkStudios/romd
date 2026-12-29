@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Romd.Domain.Hashing;
+using Romd.Domain.ReferenceData;
 using Romd.Admin.Application.Titles.Matching;
 using Romd.Persistence.Search;
 using Romd.Domain.Source.Rom;
@@ -43,7 +44,13 @@ public sealed partial class DatasetGenerator
             INSERT INTO romd."DatFiles" ("Id","Name","Description","Type","OriginalFilename","FileId","PlatformId","DatSourceId","GameCount","RomCount","DiskCount","Lifecycle","CreatedAt","CreatedByUserId")
             SELECT s,'Preview source '||s,'Synthetic duplicate release assertions','NoIntro','source'||s||'.dat',33,
                    (s+1)/2,s,0,0,0,'Active',@now,@actor FROM generate_series(1,16) s;
-            UPDATE romd."Libraries" SET "ConfigurationJson"=@config;
+            INSERT INTO romd."Collections" ("Id","Name","SortOrder","IsSystem","CreatedAt","CreatedByUserId")
+            SELECT s,'Preview shelf '||s,s,false,@now,@actor FROM generate_series(1,@shelves) s;
+            INSERT INTO romd."LibraryCollections" ("LibraryId","CollectionId","SortOrder","IsFeatured")
+            SELECT l,s,@shelves-s,s>3 FROM generate_series(1,2) l CROSS JOIN generate_series(1,@shelves) s;
+            INSERT INTO romd."CollectionItems" ("Id","CollectionId","TitleId","SortOrder","AddedAt","CreatedAt","CreatedByUserId")
+            SELECT (s-1)*2*@shared+t,s,CASE WHEN t<=@shared THEN t ELSE t+(s-1)*@shared END,2*@shared-t,@now,@now,@actor
+            FROM generate_series(1,@shelves) s CROSS JOIN generate_series(1,2*@shared) t;
             INSERT INTO romd."CatalogReleases" ("Id","PlatformId","CatalogTitleId","Fingerprint","Name","SourceCount","HasTitleConflict","SizeBytes","FileCount","CreatedAt","CreatedByUserId","UpdatedAt")
             SELECT "Id","PlatformId","Id",'preview-'||"Id","Name",2,false,32,2,@now,@actor,@now
             FROM romd."Titles" WHERE ("Id"-1)%10<>9;
@@ -78,12 +85,14 @@ public sealed partial class DatasetGenerator
             """, connection);
         command.Parameters.AddWithValue("now", DeterministicDataset.BaseTime.ToUnixTimeMilliseconds());
         command.Parameters.AddWithValue("actor", DeterministicDataset.SystemUserId);
-        command.Parameters.AddWithValue("config", JsonSerializer.Serialize(LibraryPreviewDataset.SavedConfiguration));
+        command.Parameters.AddWithValue("shelves", LibraryPreviewDataset.ShelfCount);
+        command.Parameters.AddWithValue("shared", LibraryPreviewDataset.SharedTitles);
         await command.ExecuteNonQueryAsync(ct);
 
         foreach (string table in new[] { "Titles", "TrackedTitles", "TitleContentRatings", "DatFiles", "SourceEntries", "DatGames",
             "DatRoms", "CatalogReleases", "CatalogReleaseSources", "CatalogReleaseFiles", "CatalogReleaseFileSources",
-            "DatGameRegions", "DatGameLanguages", "Roms", "Representations", "RepresentationOutputs", "Verifications" })
+            "DatGameRegions", "DatGameLanguages", "Roms", "Representations", "RepresentationOutputs", "Verifications",
+            "Libraries", "LibraryCollections", "Collections", "CollectionItems" })
             _rowCounts[table] = await ScalarAsync(connection, $"SELECT count(*) FROM romd.\"{table}\"", ct);
         long linked = Enumerable.Range(0, Scale.Titles).Count(LibraryPreviewDataset.HasCandidates);
         if (_rowCounts["Titles"] != Scale.Titles || _rowCounts["CatalogReleases"] != linked ||
@@ -117,6 +126,10 @@ public sealed partial class DatasetGenerator
                 Id = id,
                 Name = $"Platform {id:D2}",
                 ShortName = $"plat{id:D2}",
+                Ownership = ReferenceOwnership.Installation,
+                CanonicalKey = $"local-plat{id:D2}",
+                BaseName = $"Platform {id:D2}",
+                BaseCompactLabel = $"P{id:D2}",
                 CreatedAt = DeterministicDataset.BaseTime
             });
         for (int id = 1; id <= ScaleParameters.RegionCount; id++)
@@ -143,6 +156,13 @@ public sealed partial class DatasetGenerator
             Id = 1,
             Name = "Preview baseline",
             ConfigurationJson = JsonSerializer.Serialize(LibraryPreviewDataset.SavedConfiguration),
+            CreatedAt = DeterministicDataset.BaseTime
+        });
+        db.Libraries.Add(new LibraryEntity
+        {
+            Id = 2,
+            Name = "Preview handpicks",
+            ConfigurationJson = JsonSerializer.Serialize(LibraryPreviewDataset.HandpickedConfiguration(_data)),
             CreatedAt = DeterministicDataset.BaseTime
         });
         await db.SaveChangesAsync(ct);

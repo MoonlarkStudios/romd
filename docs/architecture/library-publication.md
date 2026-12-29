@@ -89,6 +89,52 @@ customization. Readers use the same relation for coverage, previews and
 consumer shelves. Placement changes take effect on save, independently of
 game publication.
 
+## Saved audience previews
+
+Admin callers start with `GET /api/libraries/{libraryId}/preview/stats`.
+The default `Draft` view compares saved rules with the published audience
+and returns ordered collection counts, coverage, primary hidden reasons
+and an opaque `observationId`. A null live count means the library has never
+been published. A published empty library has a live count of zero.
+`view=Live` omits draft facts and skips the revision claim and game evaluation,
+so a catalog rebuild can block Draft while Live stays available.
+
+`GET /api/libraries/{libraryId}/preview` defaults to Live for existing callers.
+Use the Draft observation for Draft, Added, Removed, Selected, Playable,
+Incomplete, Untracked, Hidden, Uncovered, Overlap and HiddenOnShelf. Either
+observation works for Live. Optional `collectionId` restricts results to an
+attached shelf and is required for HiddenOnShelf. That view includes every
+member absent from Draft, even outside the selection. Hidden, HiddenOnShelf
+and Removed accept a primary `reason`. Name search uses `query`. Pages contain
+48 titles by default, up to 100, ordered by item position then title ID on a
+shelf and by title ID elsewhere. Artwork and system labels resolve at read
+time. Collection notes remain private.
+
+Stats and publication review claim the pending input revision before opening
+a repeatable-read snapshot. Both use the same saved policy and comparison.
+Only review returns a revision usable for publication. Reading pages never
+claims inputs, queues work or changes consumer access. Each request checks
+the published generation and streams the ordered keys of attached shelves
+and members, including placement flags and collection presentation. Draft
+also checks the saved input revision. Restart from stats on a 409 expired
+observation. A cursor for different filters or a different observation is
+invalid and returns 400.
+
+The evaluator reads the saved scope plus formerly visible games in batches of
+up to 2,048 titles. It keeps release groups intact and loads ownership even
+when metadata-only results are eligible. Selection precedes tracking, rating
+and release checks. Draft visibility requires an eligible owned release.
+Incomplete games can be visible. Coverage counts each visible title once
+across all attached shelves, including nonfeatured shelves. The direct title
+visibility query uses the same facts. The separate unsaved comparison below
+counts eligibility and retains its deferred ownership optimization.
+
+The [Essentials test](../../tests/Romd.Hosting.IntegrationTests/Endpoints/EssentialsLibraryEndpointsTests.cs)
+compares the saved preview, reviewed publication and consumer reads for 67
+synthetic games on eight shelves. It also checks that a later one-for-one swap
+leaves the published audience unchanged. The current Admin UI still requests
+the Live list.
+
 ## Configuration previews
 
 Library policies own immutable snapshots of their nested lists. Creation and

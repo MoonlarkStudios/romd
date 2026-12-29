@@ -125,7 +125,13 @@ public static class LibraryEndpoints
             .WithName("ReplaceLibraryAttachments").Produces(StatusCodes.Status204NoContent).ProducesProblems(404)
             .ProducesProblems(StatusCodes.Status400BadRequest);
         group.MapGet("{libraryId}/preview", GetPreview)
-            .WithName("ListLibraryPreviewTitles").Produces<Page<LibraryPreviewTitle>>().ProducesProblems(400, 404);
+            .WithName("ListLibraryPreviewTitles")
+            .WithDescription("Defaults to Live. All other views require a Draft observationId from preview/stats. HiddenOnShelf requires collectionId. Only Hidden, HiddenOnShelf and Removed accept a reason.")
+            .Produces<Page<LibraryPreviewTitle>>().ProducesProblems(400, 404, 409);
+        group.MapGet("{libraryId}/preview/stats", GetPreviewStats)
+            .WithName("GetLibraryPreviewStats")
+            .WithDescription("Start a preview observation. Draft compares the saved configuration with Live. Live reads only the published audience.")
+            .Produces<LibraryPreviewStats>().ProducesProblems(400, 404, 409);
         app.MapGet("/collections/{collectionId}/library-placements", GetCollectionPlacements).RequireAuthorization(AuthorizationPolicies.RequireAdmin)
             .WithName("ListCollectionLibraryPlacements").Produces<Page<CollectionLibraryPlacement>>().ProducesProblems(400, 404);
         group.MapPost("{libraryId}/configuration/preview", Evaluate)
@@ -174,8 +180,15 @@ public static class LibraryEndpoints
     }
 
     private static async Task<IResult> GetPreview(Sqid libraryId, IQueryHandler<GetLibraryPreviewQuery, Page<LibraryPreviewTitle>> handler,
-        Sqid? collectionId = null, string? cursor = null, [Range(1, 100)] int limit = 48, CancellationToken ct = default) =>
-        (await handler.HandleAsync(new(libraryId.Value, collectionId?.Value, cursor, limit), ct)).Match(Results.Ok, ToLibraryProblem);
+        Sqid? collectionId = null, string? cursor = null, [Range(1, 100)] int limit = 48, LibraryPreviewView view = LibraryPreviewView.Live,
+        [StringLength(100, MinimumLength = 1)] string? observationId = null, [StringLength(200)] string? query = null,
+        [StringLength(100, MinimumLength = 1)] string? reason = null, CancellationToken ct = default) =>
+        (await handler.HandleAsync(new(libraryId.Value, collectionId?.Value, cursor, limit, view, observationId, query, reason), ct))
+            .Match(Results.Ok, ToLibraryProblem);
+
+    private static async Task<IResult> GetPreviewStats(Sqid libraryId, IQueryHandler<GetLibraryPreviewStatsQuery, LibraryPreviewStats> handler,
+        LibraryPreviewStatsView view = LibraryPreviewStatsView.Draft, CancellationToken ct = default) =>
+        (await handler.HandleAsync(new(libraryId.Value, view), ct)).Match(Results.Ok, ToLibraryProblem);
 
     private static async Task<IResult> GetAll(IQueryHandler<ListLibrariesQuery, Page<ContractLibrary>> handler,
         string? query, string? cursor, CancellationToken cancellationToken, [Range(1, 100)] int limit = 50)

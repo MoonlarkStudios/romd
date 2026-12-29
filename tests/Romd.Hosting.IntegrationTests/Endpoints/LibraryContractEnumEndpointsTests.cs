@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Romd.Application.Common.Ids;
 using Romd.Hosting.IntegrationTests.Infrastructure;
 using Shouldly;
 using Xunit;
@@ -14,6 +15,33 @@ namespace Romd.Hosting.IntegrationTests.Endpoints;
 [Collection(IntegrationTestCollection.Name)]
 public sealed class LibraryContractEnumEndpointsTests(IntegrationTestFixture fixture)
 {
+    [Theory]
+    [InlineData("preview", "1")]
+    [InlineData("preview", "draft")]
+    [InlineData("preview/stats", "0")]
+    [InlineData("preview/stats", "Hidden")]
+    public async Task Preview_InvalidView_Returns400NamingView(string path, string view)
+    {
+        using var client = fixture.CreateAuthenticatedClient();
+        using var response = await client.GetAsync($"/api/libraries/{IdCoder.Encode(7)}/{path}?view={view}");
+
+        using var body = await ProblemEnvelope.ReadAsync(response, 400, "Request.InvalidParameter");
+        body.RootElement.GetProperty("errors").TryGetProperty("view", out _).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Preview_OversizedFiltersAndPage_ReturnsAllViolationsTogether()
+    {
+        using var client = fixture.CreateAuthenticatedClient();
+        string oversized = new('x', 101);
+        using var response = await client.GetAsync($"/api/libraries/{IdCoder.Encode(7)}/preview" +
+            $"?view=Hidden&limit=101&observationId={oversized}&query={oversized}{oversized}&reason={oversized}");
+
+        using var body = await ProblemEnvelope.ReadAsync(response, 400, "Request.InvalidParameter");
+        body.RootElement.GetProperty("errors").EnumerateObject().Select(field => field.Name)
+            .ShouldBe(["limit", "observationId", "query", "reason"], ignoreOrder: true);
+    }
+
     [Fact]
     public async Task CreateLibrary_NamedPolicyEnums_MapAndSerializeAsNamedStrings()
     {

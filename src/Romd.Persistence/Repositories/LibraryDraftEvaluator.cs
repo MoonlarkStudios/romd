@@ -28,14 +28,15 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
     private readonly ILibraryCandidateReader dataProvider;
     private readonly ICatalogProjectionService catalog;
     private readonly int titleBatchSize;
+    private readonly TimeProvider clock;
 
     public LibraryDraftEvaluator(RomdDbContext context, ILibraryRepository libraries,
-        ILibraryCandidateReader dataProvider, ICatalogProjectionService catalog)
-        : this(context, libraries, dataProvider, catalog, DefaultTitleBatchSize) { }
+        ILibraryCandidateReader dataProvider, ICatalogProjectionService catalog, TimeProvider? clock = null)
+        : this(context, libraries, dataProvider, catalog, DefaultTitleBatchSize, clock) { }
 
     // The harness compares bounded scopes without exposing a runtime policy/configuration knob.
     internal LibraryDraftEvaluator(RomdDbContext context, ILibraryRepository libraries,
-        ILibraryCandidateReader dataProvider, ICatalogProjectionService catalog, int titleBatchSize)
+        ILibraryCandidateReader dataProvider, ICatalogProjectionService catalog, int titleBatchSize, TimeProvider? clock = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(titleBatchSize);
         this.context = context;
@@ -43,53 +44,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         this.dataProvider = dataProvider;
         this.catalog = catalog;
         this.titleBatchSize = titleBatchSize;
+        this.clock = clock ?? TimeProvider.System;
     }
-
-    public async Task<ErrorOr<LibraryTitleVisibility>> GetTitleVisibilityAsync(int libraryId, int titleId, CancellationToken ct)
-    {
-        var library = await libraries.GetByIdAsync(libraryId, ct);
-        if (library is null)
-            return LibraryErrors.NotFound();
-        if (!library.HasValidConfiguration)
-            return Error.Conflict("Libraries.InvalidBaseline", "Repair the saved library rules before inspecting game visibility.");
-
-        var title = await context.Titles.AsNoTracking().Where(title => title.Id == titleId)
-            .Select(title => new EvaluationTitle(title.Id, title.Name, title.PlatformId, title.Genre,
-                context.TrackedTitles.Any(tracked => tracked.TitleId == title.Id)))
-            .SingleOrDefaultAsync(ct);
-        if (title is null)
-            return CatalogErrors.TitleNotFound();
-        if ((await catalog.GetPlatformIdsNeedingRebuildAsync(ct)).Contains(title.PlatformId))
-            return Error.Conflict("Libraries.CatalogUpdating", "This system's catalog is updating. Try inspecting again when it finishes.");
-
-        var loaded = await dataProvider.GetCandidatesAsync(ReadScope([titleId]), ct);
-        var candidate = loaded.SingleOrDefault();
-        if (candidate is null)
-        {
-            var ratings = await context.TitleContentRatings.AsNoTracking()
-                .Where(rating => rating.TitleId == titleId).ToListAsync(ct);
-            candidate = new(titleId, title.PlatformId, title.Genre, ratings.Select(rating => rating.ToDomain()).ToArray(),
-                [], title.IsTracked);
-        }
-
-        var configuration = library.Configuration;
-        candidate = (await context.WithSourceMembershipAsync([candidate], configuration.SourceLibraryId, ct)).Single();
-        var projected = MaterializedLibraryProjectionBuilder.Build(libraryId, [candidate], configuration).Titles.SingleOrDefault();
-        var basis = ContentRatingPolicyEvaluator.Evaluate(configuration.ContentRatingPolicy, candidate.ContentRatings).Basis;
-        var isPublished = await context.MaterializedLibraryTitles.AsNoTracking()
-            .AnyAsync(item => item.LibraryId == libraryId && item.TitleId == titleId && item.IsOwned, ct);
-        return new LibraryTitleVisibility(IdCoder.Encode(titleId), title.Name, library.LastMaterializedAt is not null,
-            isPublished, library.NeedsRefresh, projected is not null, projected?.IsOwned ?? false,
-            projected is null ? MaterializedLibraryProjectionBuilder.GetExclusionReason(candidate, configuration) : null,
-            basis?.Board.ToString(), basis?.Code, basis?.MinimumAge);
-    }
-
-    private static LibraryConfiguration ReadScope(IReadOnlyList<int> titleIds) => new()
-    {
-        IncludeUntrackedTitles = true,
-        TitleSelectionMode = Romd.Domain.Libraries.LibraryTitleSelectionMode.IncludeOnly,
-        IncludeTitleIds = titleIds
-    };
 
     public async Task<ErrorOr<LibraryEvaluation>> EvaluateAsync(int libraryId,
         LibraryConfiguration configuration, string view, string? search, int afterId, CancellationToken ct, string? cursor = null, int limit = 48)
@@ -140,7 +96,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         if (dirtyPlatforms.Count > 0)
             return Error.Conflict("Libraries.CatalogUpdating", "The catalog is updating. Try evaluating again when it finishes.");
 
-        var evaluatedAt = DateTimeOffset.UtcNow;
+        var evaluatedAt = clock.GetUtcNow();
         int savedCount = 0, matchingCount = 0, addedCount = 0, removedCount = 0;
         var removalReasons = new Dictionary<string, int>(StringComparer.Ordinal);
         var filtered = new List<(TitleCandidates Title, string Name, bool WasEligible, string? Reason)>(limit);
@@ -335,6 +291,4 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
     {
         public int Id => Metadata.TitleId;
     }
-
-    private sealed record EvaluationTitle(int Id, string Name, int PlatformId, string? Genre, bool IsTracked);
 }

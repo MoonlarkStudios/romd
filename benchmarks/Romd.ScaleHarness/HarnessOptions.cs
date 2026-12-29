@@ -21,7 +21,7 @@ public sealed record HarnessOptions(
     public bool UsesCatalogRebuildDataset => Scenario is "catalog-rebuild";
     public bool UsesMaterializationDataset => Scenario is "materialization";
 
-    public string DatasetKind => UsesLibraryPreviewDataset ? "library-preview-v1"
+    public string DatasetKind => UsesLibraryPreviewDataset ? "library-preview-v2"
         : UsesCatalogRebuildDataset ? "catalog-rebuild-v1"
         : UsesMaterializationDataset ? "library-materialization-v1" : "admin-v4";
 

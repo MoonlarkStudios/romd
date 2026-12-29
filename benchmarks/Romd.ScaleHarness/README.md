@@ -157,6 +157,12 @@ allow missing games. A fourth case requires ownership in the draft and uses
 the [production batch limits](../../docs/architecture/library-publication.md#configuration-previews).
 Only the harness and tests can override the default batch size.
 
+The saved preview cases use the Admin query handlers. Two unpublished
+libraries share eight shelves with 512 common titles and 512 distinct titles
+each. The broad rules yield 6,000 visible games at 30k. The tracked-only
+handpicked library has 67 visible games, all on every shelf. The preview
+fixture version changed to v2, so the first run replaces a v1 fixture.
+
 Run against a task-owned, disposable PostgreSQL 18 server on its own loopback
 port. The harness creates or replaces `romd_scale_30k_preview` on the configured
 server; never point it at a shared development server. For example, after
@@ -192,6 +198,14 @@ of duplicate sources.
 - When the draft requires ownership, it checks the ordered IDs, ownership and
   playability of the first matching page. Game lookups should skip exactly the
   titles blocked by both policies before release evaluation.
+
+The saved cases measure Draft stats and the first global and shelf pages
+separately for each library. Live stats provide a baseline that includes the
+shelf fingerprint and skips draft candidate evaluation. The harness checks
+health and shelf counts, then follows every cursor outside the timed samples
+to compare exact title IDs, order and coverage with the fixture. It records
+warm-up SQL statement counts alongside the usual first-iteration command
+count, query plans, timings and allocations.
 
 Measured iterations include the preview call and lightweight batch counters.
 

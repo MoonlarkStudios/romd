@@ -1336,6 +1336,24 @@ export type LibraryDiscSetOptions = {
     page: PageOfLibraryDiscSetOption;
 };
 
+export type LibraryDraftHealth = {
+    selectedCount: number;
+    visibleCount: number;
+    playableCount: number;
+    incompleteCount: number;
+    untrackedCount: number;
+    hiddenCount: number;
+    hiddenReasons: Array<LibraryEvaluationReason>;
+    uncoveredCount: number;
+    overlapCount: number;
+    addedCount: number;
+    removedCount: number;
+    emptyCollectionCount: number;
+    visibleFeaturedCount: number;
+    newlyVisibleCollectionCount: number;
+    emptiedCollectionCount: number;
+};
+
 export type LibraryEvaluation = {
     evaluatedAt: string;
     savedCount: number;
@@ -1381,12 +1399,48 @@ export type LibraryFacet = {
     count: number;
 };
 
+export type LibraryPreviewCollection = {
+    collectionId: string;
+    name: string;
+    description: null | string;
+    coverUrl: null | string;
+    sortOrder: number;
+    isFeatured: boolean;
+    totalCount: number;
+    liveCount: null | number;
+    draftCount: null | number;
+};
+
+export type LibraryPreviewStats = {
+    observationId: string;
+    checkedAt: string;
+    publishedAt: null | string;
+    liveCount: null | number;
+    draft: null | LibraryDraftHealth;
+    collections: Array<LibraryPreviewCollection>;
+};
+
+export type LibraryPreviewStatsView = 'Draft' | 'Live';
+
 export type LibraryPreviewTitle = {
     id: string;
     name: string;
     platformName: string;
     coverUrl: null | string;
+    system?: null | SystemSummary;
+    releaseDate?: null | string;
+    artwork?: Array<ResolvedArtwork>;
+    isPublished?: boolean;
+    isTracked?: boolean;
+    isSelected?: null | boolean;
+    isEligible?: boolean;
+    isOwned?: boolean;
+    isPlayable?: boolean;
+    reason?: null | string;
+    attachedCollectionCount?: number;
 };
+
+export type LibraryPreviewView = 'Live' | 'Draft' | 'Added' | 'Removed' | 'Selected' | 'Playable' | 'Incomplete' | 'Untracked' | 'Hidden' | 'Uncovered' | 'Overlap' | 'HiddenOnShelf';
 
 export type LibraryPublicationAttempt = {
     jobId: string;
@@ -1418,6 +1472,7 @@ export type LibraryPublicationReview = {
     removedExamples: Array<LibraryPublicationGame>;
     shelvesEmptied: number;
     shelvesEmptiedExamples: Array<string>;
+    observationId?: string;
 };
 
 export type LibraryPublicationStatus = {
@@ -2672,6 +2727,13 @@ export type SystemResource = {
     consoleArtwork?: null | ReferenceAsset;
     controllerArtwork?: null | ReferenceAsset;
     revision: string;
+};
+
+export type SystemSummary = {
+    key: string;
+    name: string;
+    compactLabel: string;
+    icon?: null | ReferenceAsset;
 };
 
 export type TaxonomyMergeImpact = {
@@ -5088,6 +5150,10 @@ export type ListLibraryPreviewTitlesData = {
         collectionId?: string;
         cursor?: string;
         limit?: number;
+        view?: LibraryPreviewView;
+        observationId?: string;
+        query?: string;
+        reason?: string;
     };
     url: '/api/libraries/{libraryId}/preview';
 };
@@ -5101,6 +5167,10 @@ export type ListLibraryPreviewTitlesErrors = {
      * Not Found
      */
     404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
 };
 
 export type ListLibraryPreviewTitlesError = ListLibraryPreviewTitlesErrors[keyof ListLibraryPreviewTitlesErrors];
@@ -5113,6 +5183,43 @@ export type ListLibraryPreviewTitlesResponses = {
 };
 
 export type ListLibraryPreviewTitlesResponse = ListLibraryPreviewTitlesResponses[keyof ListLibraryPreviewTitlesResponses];
+
+export type GetLibraryPreviewStatsData = {
+    body?: never;
+    path: {
+        libraryId: string;
+    };
+    query?: {
+        view?: LibraryPreviewStatsView;
+    };
+    url: '/api/libraries/{libraryId}/preview/stats';
+};
+
+export type GetLibraryPreviewStatsErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type GetLibraryPreviewStatsError = GetLibraryPreviewStatsErrors[keyof GetLibraryPreviewStatsErrors];
+
+export type GetLibraryPreviewStatsResponses = {
+    /**
+     * OK
+     */
+    200: LibraryPreviewStats;
+};
+
+export type GetLibraryPreviewStatsResponse = GetLibraryPreviewStatsResponses[keyof GetLibraryPreviewStatsResponses];
 
 export type PreviewLibraryConfigurationData = {
     body: LibraryEvaluationRequest;

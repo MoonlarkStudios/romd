@@ -12,7 +12,10 @@ public sealed record LibraryPublicationReview(
     IReadOnlyList<LibraryPublicationGame> AddedExamples,
     IReadOnlyList<LibraryPublicationGame> RemovedExamples,
     int ShelvesEmptied,
-    IReadOnlyList<string> ShelvesEmptiedExamples);
+    IReadOnlyList<string> ShelvesEmptiedExamples)
+{
+    public string ObservationId { get; init; } = string.Empty;
+}
 
 public sealed record LibraryPublicationGame(string Id, string Name, string? Reason);
 

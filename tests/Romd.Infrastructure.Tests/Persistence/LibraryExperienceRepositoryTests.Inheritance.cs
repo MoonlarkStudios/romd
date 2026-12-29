@@ -72,7 +72,9 @@ public sealed partial class LibraryExperienceRepositoryTests
         var evaluator = EvaluationService(db, observed, batchSize: 2);
         var review = await evaluator.ReviewPublicationAsync(2, child.MaterializationRevision, default);
         review.IsError.ShouldBeFalse();
-        observed.ReviewTitleIds.ShouldBe([1, 2, 3, 6]);
+        // The removal is explained from title metadata. Do not probe its releases.
+        observed.ReviewTitleIds.ShouldBe([1, 3, 6]);
+        review.Value.RemovedExamples.Single().Id.ShouldBe(IdCoder.Encode(2));
         review.Value.RemovedExamples.Single().Reason.ShouldBe("OutsideSourceLibrary");
     }
 

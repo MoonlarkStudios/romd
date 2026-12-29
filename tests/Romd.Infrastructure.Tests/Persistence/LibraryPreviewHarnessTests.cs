@@ -24,7 +24,7 @@ public sealed class LibraryPreviewHarnessTests
         preview.DatabaseName.ShouldNotBe(ordinary.DatabaseName);
         preview.ManifestPath.ShouldNotBe(ordinary.ManifestPath);
         ordinary.ManifestPath.ShouldEndWith("romd-scale-30k.manifest.json");
-        preview.DatasetKind.ShouldBe("library-preview-v1");
+        preview.DatasetKind.ShouldBe("library-preview-v2");
         preview.PreviewIterations.ShouldBe(7);
         preview.PrepareOnly.ShouldBeTrue();
         preview.DatabaseDescription.ShouldNotContain("synthetic");
@@ -42,7 +42,7 @@ public sealed class LibraryPreviewHarnessTests
         var legacy = JsonSerializer.Deserialize<DatasetManifest>(json.ToJsonString())!;
 
         legacy.Matches(ScaleParameters.Scale100K, "romd_scale_100k").ShouldBeTrue();
-        legacy.Matches(ScaleParameters.Scale100K, "romd_scale_100k", "library-preview-v1").ShouldBeFalse();
+        legacy.Matches(ScaleParameters.Scale100K, "romd_scale_100k", "library-preview-v2").ShouldBeFalse();
     }
 
     [Theory]
@@ -81,6 +81,28 @@ public sealed class LibraryPreviewHarnessTests
                 draft.Titles[0].IsPlayable.ShouldBe(LibraryPreviewDataset.IsOwned(t));
             }
         }
+    }
+
+    [Fact]
+    public void SavedPreview_ThirtyThousandTitles_SeparatesSharedPicksAndUncoveredGames()
+    {
+        var data = new DeterministicDataset(ScaleParameters.Scale30K);
+        var handpicked = LibraryPreviewDataset.HandpickedConfiguration(data);
+        var picks = handpicked.IncludeTitleIds.Select(id => id - 1).ToArray();
+        var visible = Enumerable.Range(0, data.Scale.Titles)
+            .Where(t => LibraryPreviewDataset.WasEligible(data, t) && LibraryPreviewDataset.IsOwned(t)).ToArray();
+        var shelves = Enumerable.Range(1, LibraryPreviewDataset.ShelfCount).ToArray();
+
+        handpicked.TitleSelectionMode.ShouldBe(LibraryTitleSelectionMode.IncludeOnly);
+        handpicked.IncludeUntrackedTitles.ShouldBeFalse();
+        picks.Distinct().Count().ShouldBe(67);
+        picks.ShouldAllBe(t => data.TitleTracked(t) && LibraryPreviewDataset.IsOwned(t));
+        picks.ShouldAllBe(t => shelves.All(id => LibraryPreviewDataset.OnShelf(t, id)));
+        visible.Length.ShouldBe(6_000);
+        visible.Count(t => shelves.All(id => !LibraryPreviewDataset.OnShelf(t, id))).ShouldBe(5_077);
+        visible.Count(t => shelves.Count(id => LibraryPreviewDataset.OnShelf(t, id)) > 1).ShouldBe(103);
+        shelves.Select(id => visible.Count(t => LibraryPreviewDataset.OnShelf(t, id)))
+            .ShouldBe([207, 204, 206, 204, 206, 207, 204, 206]);
     }
 
     [Fact]

@@ -12,7 +12,7 @@ using Romd.Persistence.Repositories;
 namespace Romd.ScaleHarness.Scenarios;
 
 /// <summary>Real evaluator/provider queries over exact global counts; no preview result cache.</summary>
-public sealed class LibraryPreviewScenario(int iterations = 5) : IScenario
+public sealed partial class LibraryPreviewScenario(int iterations = 5) : IScenario
 {
     public string Name => "library-preview";
     public static IReadOnlyList<int> BatchSizes { get; } = Array.AsReadOnly(new[] { 256, 1024, 2048 });
@@ -52,6 +52,7 @@ public sealed class LibraryPreviewScenario(int iterations = 5) : IScenario
             });
         }
         reports.Add(await RunOwnedPreviewAsync(context, runner, cancellationToken));
+        await RunSavedPreviewAsync(context, runner, reports, cancellationToken);
         return new(Name, reports);
     }
 
@@ -166,7 +167,8 @@ public sealed class LibraryPreviewScenario(int iterations = 5) : IScenario
         }
     }
 
-    private sealed class ObservedCandidates(ILibraryCandidateReader inner, int size, bool verifyShape) : ILibraryCandidateReader
+    private sealed class ObservedCandidates(ILibraryCandidateReader inner, int size, bool verifyShape, bool shelfOrder = false)
+        : ILibraryCandidateReader
     {
         public int MaximumTitles { get; private set; }
         public int MaximumCandidates { get; private set; }
@@ -181,7 +183,7 @@ public sealed class LibraryPreviewScenario(int iterations = 5) : IScenario
         public async Task<IReadOnlyDictionary<int, IReadOnlyList<GameCandidate>>> GetPreviewGamesAsync(
             IReadOnlyList<int> titleIds, CancellationToken ct = default)
         {
-            if (titleIds.Count is < 1 || titleIds.Count > size || titleIds[0] <= lastId)
+            if (titleIds.Count is < 1 || titleIds.Count > size || (!shelfOrder && titleIds[0] <= lastId))
                 throw new InvalidOperationException("Candidate request is not a bounded title keyset scope.");
             lastId = titleIds[^1];
             RequestedTitles += titleIds.Count;

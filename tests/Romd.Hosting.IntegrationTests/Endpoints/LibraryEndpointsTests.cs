@@ -90,9 +90,41 @@ public sealed class LibraryEndpointsTests
         handler.HandleAsync(Arg.Any<GetLibraryPreviewQuery>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<ErrorOr<Page<LibraryPreviewTitle>>>(
                 FieldErrors.Validation("Libraries.InvalidCursor", "The cursor is invalid for this query.", "cursor")));
-        var result = await InvokeAsync("GetPreview", new Sqid(7), handler, new Sqid(9), cursor, 23, CancellationToken.None);
+        var result = await InvokeAsync("GetPreview", new Sqid(7), handler, new Sqid(9), cursor, 23,
+            LibraryPreviewView.HiddenOnShelf, "observation", "Mario", "Untracked", CancellationToken.None);
         AssertFieldProblem(result, "Libraries.InvalidCursor", "cursor");
-        await handler.Received(1).HandleAsync(new GetLibraryPreviewQuery(7, 9, cursor, 23), Arg.Any<CancellationToken>());
+        await handler.Received(1).HandleAsync(new GetLibraryPreviewQuery(7, 9, cursor, 23,
+            LibraryPreviewView.HiddenOnShelf, "observation", "Mario", "Untracked"), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Preview_NoFilters_DefaultsToUnpinnedLivePage()
+    {
+        var handler = Substitute.For<IQueryHandler<GetLibraryPreviewQuery, Page<LibraryPreviewTitle>>>();
+        handler.HandleAsync(Arg.Any<GetLibraryPreviewQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new Page<LibraryPreviewTitle> { Items = [], HasNextPage = false });
+
+        var result = await InvokeAsync("GetPreview", new Sqid(7), handler, null, null, Type.Missing, Type.Missing,
+            null, null, null, CancellationToken.None);
+
+        result.ShouldBeOfType<Ok<Page<LibraryPreviewTitle>>>();
+        await handler.Received(1).HandleAsync(new GetLibraryPreviewQuery(7, null, null, 48, LibraryPreviewView.Live),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task PreviewStats_DefaultsToDraftAndPreservesClaimContention()
+    {
+        var handler = Substitute.For<IQueryHandler<GetLibraryPreviewStatsQuery, LibraryPreviewStats>>();
+        handler.HandleAsync(Arg.Any<GetLibraryPreviewStatsQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<ErrorOr<LibraryPreviewStats>>(LibraryErrors.MaterializationInputsChanging()));
+
+        var result = await InvokeAsync("GetPreviewStats", new Sqid(7), handler, Type.Missing, CancellationToken.None);
+
+        await handler.Received(1).HandleAsync(new GetLibraryPreviewStatsQuery(7, LibraryPreviewStatsView.Draft), Arg.Any<CancellationToken>());
+        result.ShouldBeAssignableTo<IStatusCodeHttpResult>().StatusCode.ShouldBe(StatusCodes.Status409Conflict);
+        var problem = result.ShouldBeAssignableTo<IValueHttpResult<ProblemDetails>>().Value.ShouldNotBeNull();
+        problem.Extensions[ProblemResults.ErrorCodeExtensionName].ShouldBe("Libraries.MaterializationInputsChanging");
     }
 
     [Fact]
@@ -466,7 +498,8 @@ public sealed class LibraryEndpointsTests
             new("/libraries/{libraryId}/configuration/preview", "POST", "PreviewLibraryConfiguration", [200, 400, 404, 409], typeof(LibraryEvaluation)),
             new("/libraries/{libraryId}/attachments", "GET", "ListLibraryAttachments", [200, 404], typeof(IReadOnlyList<LibraryAttachment>)),
             new("/libraries/{libraryId}/attachments", "PUT", "ReplaceLibraryAttachments", [204, 400, 404], typeof(void)),
-            new("/libraries/{libraryId}/preview", "GET", "ListLibraryPreviewTitles", [200, 400, 404], typeof(Page<LibraryPreviewTitle>)),
+            new("/libraries/{libraryId}/preview", "GET", "ListLibraryPreviewTitles", [200, 400, 404, 409], typeof(Page<LibraryPreviewTitle>)),
+            new("/libraries/{libraryId}/preview/stats", "GET", "GetLibraryPreviewStats", [200, 400, 404, 409], typeof(LibraryPreviewStats)),
             new("/collections/{collectionId}/library-placements", "GET", "ListCollectionLibraryPlacements", [200, 400, 404], typeof(Page<CollectionLibraryPlacement>)),
             new("/libraries", "GET", "ListLibraries", [200, 400], typeof(Page<ContractLibrary>)),
             new("/libraries/{libraryId}", "GET", "GetLibrary", [200, 404], typeof(ContractLibrary)),
@@ -603,6 +636,7 @@ public sealed class LibraryEndpointsTests
         services.AddSingleton(Substitute.For<IQueryHandler<EvaluateLibraryQuery, LibraryEvaluation>>());
         services.AddSingleton(Substitute.For<IQueryHandler<GetLibraryAttachmentsQuery, IReadOnlyList<LibraryAttachment>>>());
         services.AddSingleton(Substitute.For<IQueryHandler<GetLibraryPreviewQuery, Page<LibraryPreviewTitle>>>());
+        services.AddSingleton(Substitute.For<IQueryHandler<GetLibraryPreviewStatsQuery, LibraryPreviewStats>>());
         services.AddSingleton(Substitute.For<IQueryHandler<GetCollectionPlacementsQuery, Page<CollectionLibraryPlacement>>>());
         services.AddSingleton(Substitute.For<ICommandHandler<SetLibraryAttachmentsCommand, Success>>());
         services.AddSingleton(Substitute.For<IQueryHandler<ListLibrariesQuery, Page<ContractLibrary>>>());

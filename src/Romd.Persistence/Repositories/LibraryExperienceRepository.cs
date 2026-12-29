@@ -1,6 +1,3 @@
-using Romd.Application.Common.Pagination;
-using Romd.Application.Common.Validation;
-using Romd.Contracts.Common.Models;
 using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using Romd.Admin.Application.Libraries;
@@ -78,36 +75,4 @@ public sealed partial class LibraryExperienceRepository(RomdDbContext context) :
             return Error.Validation("Libraries.CollectionNotFound", "One or more collections no longer exist.");
         return await new LibraryShelfInheritance(context).ReconcileAsync(libraryId, items, ct);
     }
-
-    public async Task<LibraryPreview> GetPreviewAsync(int libraryId, int? collectionId, int afterId, int afterOrder, CancellationToken ct)
-    {
-        var titles = context.MaterializedLibraryTitles.Where(t => t.LibraryId == libraryId && t.IsOwned &&
-            context.Libraries.Any(l => l.Id == libraryId && l.ConfigurationState == "Valid"));
-        if (collectionId is int id)
-            titles = titles.Where(t => context.LibraryCollections.Any(a => a.LibraryId == libraryId && a.CollectionId == id) &&
-                context.CollectionItems.Any(i => i.CollectionId == id && i.TitleId == t.TitleId));
-        var ordered = titles.Join(context.Titles, m => m.TitleId, t => t.Id, (m, t) => new
-        {
-            Title = t,
-            SortOrder = collectionId == null ? 0 : context.CollectionItems
-                .Where(i => i.CollectionId == collectionId && i.TitleId == t.Id).Select(i => i.SortOrder).First()
-        });
-        var rows = await ordered.Where(x => x.SortOrder > afterOrder || (x.SortOrder == afterOrder && x.Title.Id > afterId))
-            .OrderBy(x => x.SortOrder).ThenBy(x => x.Title.Id)
-            .Select(x => new PreviewRow(x.Title.Id, x.Title.Name, x.SortOrder,
-                context.Platforms.Where(p => p.Id == x.Title.PlatformId).Select(p => p.Name).First()))
-            .Take(49).ToListAsync(ct);
-        return new LibraryPreview(await ResolvePreviewTitlesAsync(rows.Take(48).ToArray(), ct),
-            rows.Count > 48 ? $"{rows[47].SortOrder}:{IdCoder.Encode(rows[47].Id)}" : null);
-    }
-
-    private async Task<LibraryPreviewTitle[]> ResolvePreviewTitlesAsync(PreviewRow[] page, CancellationToken ct)
-    {
-        var posters = await new ArtworkReader(context).ResolvePosterUrlsAsync(page.Select(row => row.Id).ToArray(), ct);
-        return page.Select(row => new LibraryPreviewTitle(IdCoder.Encode(row.Id), row.Name, row.PlatformName,
-            posters.GetValueOrDefault(row.Id)))
-            .ToArray();
-    }
-
-    private sealed record PreviewRow(int Id, string Name, int SortOrder, string PlatformName);
 }

@@ -1,3 +1,6 @@
+using Romd.Contracts.Common.Artwork;
+using Romd.Contracts.Common.ReferenceCatalog;
+
 namespace Romd.Contracts.Management.Libraries;
 
 public sealed record LibraryAttachment(
@@ -7,7 +10,19 @@ public sealed record LibraryAttachment(
 public sealed record LibraryAttachmentRequest(string CollectionId, bool IsFeatured);
 public sealed record SetLibraryAttachmentsRequest(IReadOnlyList<LibraryAttachmentRequest> Collections);
 
-public sealed record LibraryPreviewTitle(string Id, string Name, string PlatformName, string? CoverUrl);
-public sealed record LibraryPreview(IReadOnlyList<LibraryPreviewTitle> Items, string? NextCursor);
+public sealed record LibraryPreviewTitle(string Id, string Name, string PlatformName, string? CoverUrl)
+{
+    public SystemSummary? System { get; init; }
+    public DateOnly? ReleaseDate { get; init; }
+    public IReadOnlyList<ResolvedArtwork> Artwork { get; init; } = [];
+    public bool IsPublished { get; init; }
+    public bool IsTracked { get; init; }
+    public bool? IsSelected { get; init; }
+    public bool IsEligible { get; init; }
+    public bool IsOwned { get; init; }
+    public bool IsPlayable { get; init; }
+    public string? Reason { get; init; }
+    public int AttachedCollectionCount { get; init; }
+}
 
 public sealed record CollectionLibraryPlacement(string LibraryId, string Name, bool IsFeatured);
