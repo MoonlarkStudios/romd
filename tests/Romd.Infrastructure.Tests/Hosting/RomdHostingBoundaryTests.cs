@@ -53,6 +53,7 @@ using Romd.Admin.Application.Taxonomy.ReadModels;
 using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Libraries.Commands.CreateLibrary;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryDiscSetOptions;
+using Romd.Admin.Application.Libraries.Queries.GetLibraryExperience;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryTitleVisibility;
 using Romd.Admin.Application.Libraries.Commands.ForceMaterializeLibrary;
 using Romd.Admin.Application.Titles;
@@ -784,12 +785,16 @@ public sealed class RomdHostingBoundaryTests
             .Distinct()
             .ToArray();
 
-        libraryHandlerServiceTypes.Length.ShouldBe(19);
+        libraryHandlerServiceTypes.Length.ShouldBe(20);
+        libraryHandlerServiceTypes.ShouldContain(typeof(IQueryHandler<GetLibraryPreviewStatsQuery,
+            Romd.Contracts.Management.Libraries.LibraryPreviewStats>));
         libraryHandlerServiceTypes.ShouldContain(typeof(IQueryHandler<GetLibraryDiscSetOptionsQuery,
             Romd.Contracts.Management.Libraries.LibraryDiscSetOptions>));
         libraryHandlerServiceTypes.ShouldContain(typeof(IQueryHandler<GetLibraryTitleVisibilityQuery,
             Romd.Contracts.Management.Libraries.LibraryTitleVisibility>));
         services.ShouldAllBe(descriptor => !libraryHandlerServiceTypes.Contains(descriptor.ServiceType));
+        services.ShouldNotResolveService<IQueryHandler<GetLibraryPreviewStatsQuery,
+            Romd.Contracts.Management.Libraries.LibraryPreviewStats>>();
         services.ShouldNotResolveService<
             ICommandHandler<ForceMaterializeLibraryCommand, Guid>>();
         services.ShouldNotResolveService<IQueryHandler<GetLibraryDiscSetOptionsQuery,
