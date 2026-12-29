@@ -44,7 +44,7 @@ public sealed partial class LibraryDraftEvaluator
 
         var rows = query.View == View.Live
             ? await LivePageAsync(audience.Library, query, term, cursor.Value, ct)
-            : await DraftPageAsync(audience.Library, query, term, cursor.Value, ct);
+            : await DraftPageAsync(audience, query, term, cursor.Value, ct);
         bool more = rows.Count > query.Limit;
         if (more)
             rows.RemoveAt(query.Limit);
@@ -81,11 +81,11 @@ public sealed partial class LibraryDraftEvaluator
         return null;
     }
 
-    private async Task<List<TitleFact>> DraftPageAsync(Library library, GetLibraryPreviewQuery query, string? term,
+    private async Task<List<TitleFact>> DraftPageAsync(Audience audience, GetLibraryPreviewQuery query, string? term,
         AudiencePosition? position, CancellationToken ct)
     {
         var rows = new List<TitleFact>(query.Limit + 1);
-        await foreach (var batch in ReadFactsAsync(library, query.CollectionId, term, position, null, ct))
+        await foreach (var batch in ReadFactsAsync(audience.Library, audience.Source, query.CollectionId, term, position, null, ct))
         {
             foreach (var fact in batch)
             {

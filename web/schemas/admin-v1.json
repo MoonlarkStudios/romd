@@ -24675,6 +24675,9 @@
               "string"
             ]
           },
+          "sourceMode": {
+            "$ref": "#/components/schemas/LibrarySourceMode"
+          },
           "inheritCollections": {
             "type": "boolean"
           },
@@ -25466,6 +25469,12 @@
             ]
           }
         }
+      },
+      "LibrarySourceMode": {
+        "enum": [
+          "Published",
+          "LiveRules"
+        ]
       },
       "LibraryStats": {
         "required": [

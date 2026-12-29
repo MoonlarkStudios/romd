@@ -331,6 +331,7 @@ public static class LibraryEndpoints
             ShowMissingGames = dto.ShowMissingGames,
             SelectedDiscSetIds = selectedDiscSetIds,
             SourceLibraryId = sourceId,
+            SourceMode = dto.SourceMode.ToDomain(),
             InheritCollections = dto.InheritCollections,
             IncludeTitleIds = includeTitleIds,
             ExcludeTitleIds = excludeTitleIds

@@ -189,7 +189,7 @@ public static class MaterializedLibraryProjectionBuilder
             return "NotInIncludeList";
         }
 
-        if (config.SourceLibraryId is int sourceId && title.PublishedSourceId != sourceId &&
+        if (config.SourceLibraryId is int sourceId && title.SourceMemberId != sourceId &&
             !(config.TitleSelectionMode == LibraryTitleSelectionMode.Rules && config.IncludeTitleIds.Contains(title.TitleId)))
             return "OutsideSourceLibrary";
 

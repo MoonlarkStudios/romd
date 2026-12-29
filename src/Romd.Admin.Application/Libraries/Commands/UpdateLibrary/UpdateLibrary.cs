@@ -59,9 +59,10 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                     return LibraryErrors.NotFound();
                 }
 
-                var configuration = command.Configuration ?? library.Configuration;
+                var previous = library.Configuration;
+                var configuration = command.Configuration ?? previous;
                 if (configuration.SourceLibraryId is int sourceId &&
-                    !await libraryRepository.CanUseSourceAsync(command.LibraryId, sourceId, token))
+                    !await libraryRepository.CanUseSourceAsync(command.LibraryId, sourceId, configuration.SourceMode, token))
                     return LibraryErrors.SourceUnavailable();
 
                 bool resetShelves = library.Configuration.InheritCollections != configuration.InheritCollections ||
@@ -89,9 +90,13 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                 }
 
                 await libraryRepository.UpdateStagedAsync(library, token);
-                if (resetShelves)
+                if (command.Configuration is not null)
                 {
                     await unitOfWork.FlushAsync(token);
+                    await libraryRepository.InvalidateLiveDependentsAsync(library.Id, previous, configuration, token);
+                }
+                if (resetShelves)
+                {
                     var shelves = await libraryRepository.ResetInheritedShelvesAsync(library.Id, token);
                     if (shelves.IsError)
                         return shelves.Errors;

@@ -21,7 +21,7 @@ public sealed partial class LibraryDraftEvaluator
 
     private sealed record AudiencePosition(int Order, int Id, string ObservationId);
 
-    private IQueryable<TitleEntity> SavedScope(Library library)
+    private IQueryable<TitleEntity> SavedScope(Library library, LibrarySourcePlan source)
     {
         var config = library.Configuration;
         var published = PublishedTitles(library);
@@ -31,19 +31,12 @@ public sealed partial class LibraryDraftEvaluator
         else if (config.AllowedPlatformIds.Count > 0)
             titles = titles.Where(t => config.AllowedPlatformIds.Contains(t.PlatformId) || published.Any(p => p.TitleId == t.Id));
 
-        if (config.SourceLibraryId is int parentId)
-        {
-            var source = context.PublishedTitleIds(parentId);
-            var additions = config.SourceAdditions();
-            titles = titles.Where(t => source.Contains(t.Id) || additions.Contains(t.Id) || published.Any(p => p.TitleId == t.Id));
-        }
-
-        return titles;
+        return source.Restrict(context, titles, config, published.Select(p => p.TitleId));
     }
 
     // Read the entire saved scope plus prior members. A shelf drill also needs members
     // outside that scope, and a direct lookup must work for any catalog title.
-    private async IAsyncEnumerable<TitleFact[]> ReadFactsAsync(Library library, int? collectionId,
+    private async IAsyncEnumerable<TitleFact[]> ReadFactsAsync(Library library, LibrarySourcePlan source, int? collectionId,
         string? term, AudiencePosition? after, int? singleTitleId, [EnumeratorCancellation] CancellationToken ct)
     {
         var config = library.Configuration;
@@ -55,7 +48,7 @@ public sealed partial class LibraryDraftEvaluator
         else if (collectionId.HasValue)
             titles = titles.Where(t => members.Any(i => i.TitleId == t.Id));
         else
-            titles = SavedScope(library);
+            titles = SavedScope(library, source);
 
         if (term is not null)
             titles = titles.Where(t => t.Name.ToLower().Contains(term));
@@ -96,11 +89,16 @@ public sealed partial class LibraryDraftEvaluator
                 yield break;
 
             var batch = rows.Select(r => new TitleCandidates(r.Id, r.PlatformId, r.Genre, r.Ratings, [], r.Tracked)).ToArray();
-            var metadata = await context.WithSourceMembershipAsync(batch, config.SourceLibraryId, ct);
-            var gameIds = metadata.Where(t => MaterializedLibraryProjectionBuilder.GetTitleBlockReason(t, config) is null)
+            var snapshot = await source.ReadPublishedMembersAsync(context, batch.Select(t => t.TitleId).ToArray(), ct);
+            var metadata = batch.Select(t => source.Apply(t, snapshot.Contains(t.TitleId), metadataOnly: true)).ToArray();
+            // A live parent's ownership can also affect the editorial selection count
+            // for a locally blocked title, even when that title will not be playable.
+            var gameIds = metadata.Where(t => source.NeedsReleases(t, config,
+                    MaterializedLibraryProjectionBuilder.GetTitleBlockReason(t, config), countSelection: true))
                 .Select(t => t.TitleId).ToArray();
             var games = gameIds.Length > 0 ? await dataProvider.GetPreviewGamesAsync(gameIds, ct) : null;
-            var candidates = metadata.Select(t => t with { Candidates = games?.GetValueOrDefault(t.TitleId) ?? [] }).ToArray();
+            var candidates = batch.Select(t => source.Apply(t with { Candidates = games?.GetValueOrDefault(t.TitleId) ?? [] },
+                snapshot.Contains(t.TitleId))).ToArray();
             var projection = MaterializedLibraryProjectionBuilder.Build(library.Id, candidates, config)
                 .Titles.ToDictionary(t => t.TitleId);
             var coverage = await CoverageAsync(library.Id, rows.Select(r => r.Id).ToArray(), ct);
@@ -139,7 +137,9 @@ public sealed partial class LibraryDraftEvaluator
             return LibraryErrors.NotFound();
         if (!library.HasValidConfiguration)
             return Error.Conflict("Libraries.InvalidBaseline", "Repair the saved library rules before inspecting game visibility.");
-        if (library.Configuration.SourceLibraryId is int sourceId && !await context.PublishedLibraries().AnyAsync(l => l.Id == sourceId, ct))
+        var source = await LibrarySourcePlan.ResolveAsync(context, libraryId, library.Configuration.SourceLibraryId,
+            library.Configuration.SourceMode, ct);
+        if (source is null)
             return LibraryErrors.SourceUnavailable();
         var systemId = await context.Titles.Where(t => t.Id == titleId).Select(t => (int?)t.PlatformId).SingleOrDefaultAsync(ct);
         if (systemId is null)
@@ -147,7 +147,7 @@ public sealed partial class LibraryDraftEvaluator
         if ((await catalog.GetPlatformIdsNeedingRebuildAsync(ct)).Contains(systemId.Value))
             return Error.Conflict("Libraries.CatalogUpdating", "This system's catalog is updating. Try inspecting again when it finishes.");
 
-        await foreach (var batch in ReadFactsAsync(library, null, null, null, titleId, ct))
+        await foreach (var batch in ReadFactsAsync(library, source, null, null, null, titleId, ct))
         {
             var fact = batch.Single();
             var basis = fact.Rating?.Basis;

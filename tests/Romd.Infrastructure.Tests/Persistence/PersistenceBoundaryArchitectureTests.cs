@@ -254,7 +254,7 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "LockLibraryGraphAsync", "ExecuteSqlRawAsync"),
         Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "LockLibraryGraphAsync", "ExecuteSqlInterpolatedAsync"),
         // A recursive ancestor query rejects cycles. Compare staged and published keys before replacing the snapshot.
-        Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "CanUseSourceAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "WouldCreateCycleAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "InvalidateDerivedLibrariesAsync", "SqlQuery"),
         // Worker publication prepares and analyzes its connection-local staging tables before the topology fence.
         // Each merge uses the library scope and compare token already locked by the caller's publication.

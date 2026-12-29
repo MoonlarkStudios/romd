@@ -70,6 +70,7 @@ public sealed class LibraryContractEnumEndpointsTests(IntegrationTestFixture fix
         response.StatusCode.ShouldBe(HttpStatusCode.Created);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var configuration = document.RootElement.GetProperty("configuration");
+        configuration.GetProperty("sourceMode").GetString().ShouldBe("Published");
         configuration.GetProperty("titleSelectionMode").GetString().ShouldBe("IncludeOnly");
         configuration.GetProperty("unknownGenrePolicy").GetString().ShouldBe("NeedsReview");
 
@@ -83,6 +84,8 @@ public sealed class LibraryContractEnumEndpointsTests(IntegrationTestFixture fix
     }
 
     [Theory]
+    [InlineData("{\"sourceMode\":1}")]
+    [InlineData("{\"sourceMode\":\"Unknown\"}")]
     [InlineData("{\"titleSelectionMode\":0}")]
     [InlineData("{\"titleSelectionMode\":\"NotAMode\"}")]
     [InlineData("{\"titleSelectionMode\":\"includeonly\"}")]

@@ -91,6 +91,7 @@ public static class LibraryMapping
         new()
         {
             SourceLibraryId = config.SourceLibraryId is int sourceId ? IdCoder.Encode(sourceId) : null,
+            SourceMode = config.SourceMode.ToContract(),
             InheritCollections = config.InheritCollections,
             TitleSelectionMode = config.TitleSelectionMode.ToContract(),
             AllowedSystemKeys = config.AllowedPlatformIds.Select(systemKeys.Required).ToList(),

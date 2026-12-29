@@ -60,7 +60,7 @@ public sealed partial class LibraryDraftEvaluator
         var draft = new Dictionary<int, int>();
         if (counts is not null)
         {
-            await foreach (var batch in ReadFactsAsync(library, null, null, null, null, ct))
+            await foreach (var batch in ReadFactsAsync(library, audience.Source, null, null, null, null, ct))
             {
                 foreach (var fact in batch)
                     counts.Record(fact);

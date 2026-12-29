@@ -1,6 +1,7 @@
 using Contract = Romd.Contracts.Management.Libraries;
 using ContractModels = Romd.Contracts.Management.Models;
 using DomainRatings = Romd.Domain.Catalog.Ratings;
+using DomainLibrarySourceMode = Romd.Domain.Libraries.LibrarySourceMode;
 using DomainLibraryTitleSelectionMode = Romd.Domain.Libraries.LibraryTitleSelectionMode;
 using DomainRatingBasisSelection = Romd.Domain.Libraries.RatingBasisSelection;
 using DomainUnknownMetadataPolicy = Romd.Domain.Libraries.UnknownMetadataPolicy;
@@ -14,6 +15,20 @@ namespace Romd.Admin.Application.Libraries;
 /// </summary>
 public static class LibraryConfigurationContractMapping
 {
+    public static Contract.LibrarySourceMode ToContract(this DomainLibrarySourceMode value) => value switch
+    {
+        DomainLibrarySourceMode.Published => Contract.LibrarySourceMode.Published,
+        DomainLibrarySourceMode.LiveRules => Contract.LibrarySourceMode.LiveRules,
+        _ => throw UnmirroredDomainValue(value)
+    };
+
+    public static DomainLibrarySourceMode ToDomain(this Contract.LibrarySourceMode value) => value switch
+    {
+        Contract.LibrarySourceMode.Published => DomainLibrarySourceMode.Published,
+        Contract.LibrarySourceMode.LiveRules => DomainLibrarySourceMode.LiveRules,
+        _ => throw UnmirroredContractValue(value)
+    };
+
     public static Contract.LibraryTitleSelectionMode ToContract(
         this DomainLibraryTitleSelectionMode value) => value switch
         {

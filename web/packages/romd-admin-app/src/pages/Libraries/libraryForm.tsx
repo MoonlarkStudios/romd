@@ -85,6 +85,7 @@ export function toFormState(library: Library | null): LibraryFormState {
 
   return {
     sourceLibraryId: configuration.sourceLibraryId ?? null,
+    sourceMode: configuration.sourceMode ?? 'Published',
     inheritCollections: configuration.inheritCollections ?? false,
     name: library?.name ?? '',
     isDefault: library?.isDefault ?? false,
@@ -129,6 +130,7 @@ export function toFormState(library: Library | null): LibraryFormState {
 export function toConfiguration(form: LibraryFormState): LibraryConfiguration {
   const source = {
     sourceLibraryId: form.sourceLibraryId,
+    sourceMode: form.sourceMode,
     inheritCollections: !!form.sourceLibraryId && form.inheritCollections,
   };
   const contentRatingPolicy = {

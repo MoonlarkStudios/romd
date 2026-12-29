@@ -19,7 +19,7 @@ public sealed partial class LibraryDraftEvaluator
         int? PlatformId, int SortOrder, bool IsFeatured);
 
     private sealed record Audience(Library Library, List<Shelf> Shelves, Dictionary<int, int> Totals,
-        int? LiveCount, string LiveId, string DraftId);
+        int? LiveCount, string LiveId, string DraftId, LibrarySourcePlan Source);
 
     private async Task<ErrorOr<Audience>> ObserveAsync(int libraryId, Guid? claimedRevision, bool draft, CancellationToken ct)
     {
@@ -31,17 +31,13 @@ public sealed partial class LibraryDraftEvaluator
         if (!library.HasValidConfiguration)
             return Error.Conflict("Libraries.InvalidBaseline", "Repair the saved library rules before inspecting this library.");
 
-        long? sourceGeneration = null;
+        var source = new LibrarySourcePlan();
         if (draft)
         {
             var config = library.Configuration;
-            if (config.SourceLibraryId is int parentId)
-            {
-                sourceGeneration = await context.PublishedLibraries().Where(l => l.Id == parentId)
-                    .Select(l => (long?)l.MaterializationGeneration).SingleOrDefaultAsync(ct);
-                if (sourceGeneration is null)
-                    return LibraryErrors.SourceUnavailable();
-            }
+            source = await LibrarySourcePlan.ResolveAsync(context, libraryId, config.SourceLibraryId, config.SourceMode, ct);
+            if (source is null)
+                return LibraryErrors.SourceUnavailable();
             if (await libraries.ValidateConfigurationReferencesAsync(config, ct, libraryId) is not null)
                 return Error.Conflict("Libraries.InvalidBaseline", "Repair missing or invalid references in the saved library rules.");
             var dirty = await catalog.GetPlatformIdsNeedingRebuildAsync(ct);
@@ -89,18 +85,18 @@ public sealed partial class LibraryDraftEvaluator
             library.MaterializationGeneration, library.LastMaterializedAt, liveCount, shelves, hash.GetHashAndReset());
         string draftId = draft
             ? "D" + KeysetCursor.Fingerprint("library.draft.v1", liveId, library.MaterializationRevision,
-                sourceGeneration, await TrackingSignatureAsync(library, totals.Keys.ToArray(), ct))
+                source.Inputs, await TrackingSignatureAsync(library, source, totals.Keys.ToArray(), ct))
             : string.Empty;
-        return new Audience(library, shelves, totals, liveCount, liveId, draftId);
+        return new Audience(library, shelves, totals, liveCount, liveId, draftId, source);
     }
 
     // Tracking-independent rules do not rotate the publication revision when a title is
     // tracked. Health still changes. Shelved and formerly published games can also change
     // their primary hidden reason even when they are outside the current selection.
-    private async Task<byte[]> TrackingSignatureAsync(Library library, int[] shelves, CancellationToken ct)
+    private async Task<byte[]> TrackingSignatureAsync(Library library, LibrarySourcePlan source, int[] shelves, CancellationToken ct)
     {
         var ids = library.Configuration.IncludeUntrackedTitles
-            ? SavedScope(library).Select(t => t.Id)
+            ? SavedScope(library, source).Select(t => t.Id)
             : PublishedTitles(library).Select(t => t.TitleId);
         if (shelves.Length > 0)
             ids = ids.Concat(context.CollectionItems.Where(i => shelves.Contains(i.CollectionId)).Select(i => i.TitleId));

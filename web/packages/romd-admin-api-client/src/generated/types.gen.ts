@@ -1305,6 +1305,7 @@ export type LibraryCollection = {
 
 export type LibraryConfiguration = {
     sourceLibraryId?: null | string;
+    sourceMode?: LibrarySourceMode;
     inheritCollections?: boolean;
     includeUntrackedTitles?: boolean;
     titleSelectionMode?: LibraryTitleSelectionMode;
@@ -1478,6 +1479,8 @@ export type LibraryPublicationReview = {
 export type LibraryPublicationStatus = {
     latestAttempt: null | LibraryPublicationAttempt;
 };
+
+export type LibrarySourceMode = 'Published' | 'LiveRules';
 
 export type LibraryStats = {
     totalRomFiles: number;

@@ -46,29 +46,45 @@ A rejected refresh is **Deferred**; refresh again after changes settle.
 
 ## Source libraries
 
-A library can read one valid, published source. The relational
-`Libraries.SourceLibraryId` matches the saved configuration. A mismatch makes
-the configuration invalid. A restrictive foreign key protects the parent.
-Commands serialize changes to library relationships and shelf replacements
-with the same transaction advisory lock before checking the ancestor chain.
-This prevents concurrent reparenting from closing a cycle. When adding a
-relationship, a shared row lock on the proposed source orders the edit against
-its publication. A publisher either sees the new child or finishes before
-the edit validates its source. Other sources can publish concurrently.
+A library can read one source. The relational `Libraries.SourceLibraryId`
+matches the saved configuration. A mismatch makes the configuration invalid.
+A restrictive foreign key protects the parent. `SourceMode` is stored in the
+configuration JSON. Omitted values and existing configurations default to
+`Published` (0). `LiveRules` (1) requires a source ID.
 
-`PublishedTitleIds` reads visible titles from the last publication. The child
-evaluates releases, tracking and content policy independently. The projection
-checks membership for the selected source, with one exception for explicit
-`Rules` additions. Handpicks must belong to the source. Draft comparisons test
-saved and proposed sources independently. The preview cursor includes the
-proposed source generation, covering a change of source before the first save.
+Commands serialize relationship edits and shelf replacements with the same
+transaction advisory lock before checking the full ancestor chain for cycles.
+A shared row lock on the proposed source orders new links against publication
+and upstream invalidation. The edit either becomes visible to the writer or
+validates its source after the writer commits.
 
-During publication the worker compares the incoming and previous visible
-title keys before merging rows. A changed set or withdrawn publication marks
-direct children for review and rotates their revisions in the same transaction.
-This expires stale reviews even for a swap that leaves counts unchanged.
-A grandchild sees the same published child snapshot until its own parent
-publishes. No dependent publication job is enqueued.
+`LibrarySourcePlan` resolves the contributing inputs once per policy and
+request. A Live rules link reads the parent's saved configuration and follows
+its own link. A Published link stops there and uses `PublishedTitleIds` from
+that library's last publication. A valid saved library can supply Live rules
+before its first publication. Unavailable inputs defer publication, preserving
+the child's last snapshot. A valid source with zero members can publish an
+empty result.
+
+The evaluator bounds candidate queries by handpicks, system scope, tracking
+or the published set. It retains lower-level Rules additions and previously
+published child members for removal explanations. It reads release facts in
+batches and applies policies from the furthest source toward the child.
+Each level checks its own releases, tracking and content policy. Only title
+membership passes to the next level. Explicit `Rules` additions can bypass
+source membership at that level. Handpicks must belong to the source.
+Configuration comparisons resolve the proposed and saved modes independently,
+including when only the mode changes. Cursors bind the contributing saved
+revisions and terminal publication generations for both plans.
+
+Saving a changed selection policy rotates revisions on direct Live rules
+children. During publication the worker compares incoming and previous
+visible title keys before merging rows. A changed set rotates revisions on
+direct Published children even for a same-count swap. Withdrawal invalidates
+both modes. Each operation continues through Live rules links, stopping at
+the next Published link. Updates mark the affected libraries for review in
+the same transaction. Review acceptance and worker activation require the
+current child revision. No dependent publication job is enqueued.
 
 ## Counts and collections
 
@@ -96,6 +112,8 @@ The default `Draft` view compares saved rules with the published audience
 and returns ordered collection counts, coverage, primary hidden reasons
 and an opaque `observationId`. A null live count means the library has never
 been published. A published empty library has a live count of zero.
+The Live view always reads this library's last published audience. It remains
+available when a Live rules source cannot currently supply a draft.
 `view=Live` omits draft facts and skips the revision claim and game evaluation,
 so a catalog rebuild can block Draft while Live stays available.
 
@@ -116,8 +134,8 @@ Only review returns a revision usable for publication. Reading pages never
 claims inputs, queues work or changes consumer access. Each request checks
 the published generation and owned count and streams the ordered keys of attached shelves
 and members, including placement flags and collection presentation. Draft
-also checks the saved input revision, the source publication generation
-and tracking state for diagnostics that can change without a new revision. Restart from stats on a 409 expired
+also checks the saved input revision, contributing Live rules revisions,
+any terminal source publication generation and tracking state for diagnostics that can change without a new revision. Restart from stats on a 409 expired
 observation. A cursor for different filters or a different observation is
 invalid and returns 400.
 

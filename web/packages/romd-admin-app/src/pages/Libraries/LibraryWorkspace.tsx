@@ -444,6 +444,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
       {reviewing && (
         <LibraryPublishDialog
           libraryId={libraryId}
+          usesLiveRules={library.configuration?.sourceMode === 'LiveRules'}
           action={publishLabel}
           blockedReason={publishBlockedReason}
           close={() => setReviewing(false)}

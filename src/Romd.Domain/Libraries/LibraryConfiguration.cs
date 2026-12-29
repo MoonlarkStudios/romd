@@ -7,6 +7,12 @@ public enum UnknownMetadataPolicy
     NeedsReview = 2
 }
 
+public enum LibrarySourceMode
+{
+    Published = 0,
+    LiveRules = 1
+}
+
 public enum LibraryTitleSelectionMode
 {
     Rules = 0,
@@ -58,6 +64,7 @@ public sealed record LibraryConfiguration
 
     // Scope
     public int? SourceLibraryId { get; init; }
+    public LibrarySourceMode SourceMode { get; init; } = LibrarySourceMode.Published;
     public bool InheritCollections { get; init; }
     public bool IncludeUntrackedTitles { get; init; } = false;
     public LibraryTitleSelectionMode TitleSelectionMode { get; init; } = LibraryTitleSelectionMode.Rules;
@@ -140,6 +147,9 @@ public static class LibraryConfigurationValidator
 
         if (!Enum.IsDefined(config.UnknownGenrePolicy))
             return "Unknown genre policy is invalid.";
+
+        if (!Enum.IsDefined(config.SourceMode) || (config.SourceMode == LibrarySourceMode.LiveRules && config.SourceLibraryId is null))
+            return "Live rules require a source library.";
 
         if (config.SourceLibraryId is <= 0 || (config.InheritCollections && config.SourceLibraryId is null))
             return "Choose a valid source library before inheriting collections.";

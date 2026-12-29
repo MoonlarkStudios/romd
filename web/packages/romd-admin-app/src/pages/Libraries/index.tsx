@@ -30,7 +30,7 @@ import { workspaceActionProps } from '../../components/Workspace/workspaceAction
 import { useCreateLibrary, useLibraries } from '../../hooks/api/useLibraryManagement';
 import { usePlatforms } from '../../hooks/api/usePlatforms';
 import classes from './Libraries.module.css';
-import { LibrarySource, type SourceSettings } from './LibrarySource';
+import { LibrarySource, requiresSource, type SourceSettings } from './LibrarySource';
 import { TitleOverridePicker } from './libraryForm';
 import { libraryDirectory } from './libraryNavigation';
 import {
@@ -67,8 +67,10 @@ export function Libraries() {
   const [selection, setSelection] = useState<LibrarySelection>('Rules');
   const [source, setSource] = useState<SourceSettings>({
     sourceLibraryId: null,
+    sourceMode: 'Published',
     inheritCollections: false,
   });
+  const needsLibrary = selection !== 'AllTitles' && requiresSource(source);
   const [systems, setSystems] = useState<string[]>([]);
   const [games, setGames] = useState<string[]>([]);
   const platforms = usePlatforms();
@@ -113,6 +115,7 @@ export function Libraries() {
               setSelection('Rules');
               setSource({
                 sourceLibraryId: null,
+                sourceMode: 'Published',
                 inheritCollections: false,
               });
               setSystems([]);
@@ -323,6 +326,7 @@ export function Libraries() {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (needsLibrary) return;
             const library = await create
               .mutateAsync({
                 name: name.trim(),
@@ -478,6 +482,11 @@ export function Libraries() {
               selection === 'IncludeOnly' && (
                 <TitleOverridePicker
                   label="Find games"
+                  description={
+                    source.sourceLibraryId
+                      ? 'Handpicked games must also qualify in the source library.'
+                      : undefined
+                  }
                   localFirst
                   withinPortal={false}
                   value={games}
@@ -513,7 +522,7 @@ export function Libraries() {
               <Button
                 type="submit"
                 {...workspaceActionProps}
-                disabled={!name.trim()}
+                disabled={needsLibrary || !name.trim()}
                 loading={create.isPending}
               >
                 Create draft

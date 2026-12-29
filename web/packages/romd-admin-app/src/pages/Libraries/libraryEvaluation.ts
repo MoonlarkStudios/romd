@@ -2,7 +2,7 @@ export const exclusionReasons: Record<string, string> = {
   Untracked: 'Not tracked. Track this title or enable Include untracked titles.',
   SystemScope: 'Outside the selected systems',
   ManualExclude: 'Explicitly excluded from this library',
-  OutsideSourceLibrary: 'Outside the source library’s published games',
+  OutsideSourceLibrary: 'Outside the source library',
   NotInIncludeList: 'Not in the handpicked games',
   ContentRating: 'Exceeds the content-rating ceiling',
   RefusedClassification: 'Has a refused classification',

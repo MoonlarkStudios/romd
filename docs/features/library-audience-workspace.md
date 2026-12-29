@@ -22,23 +22,38 @@ library keeps your search and status filter.
 
 ## Start from another library
 
-In **New library** or **Games**, set **Game source** to a published library.
-**Entire catalog** is the default. For example, publish a curated library, then
-choose it as the source of a second library. Use **Select with rules**, leave
-untracked titles off and set a lower maximum age for the second audience.
-Check **Game results**, save, and review the publication.
+In **New library** or **Games**, choose how to read another library under
+**Source mode**, then select it under **Game source**.
 
-The second library starts from the source's last published games. It applies
-its own tracking, rating, system and file settings. **Handpick games** can
-narrow that selection. In **Select with rules**, **Include specific games**
-can also add games outside the source. Those additions still have to pass the
-other restrictions, including the age limit.
+- **Published** is the default. It uses the games from the source's last
+  publication. Saving changes to the source leaves that selection intact.
+- **Live rules** uses the source's saved settings, even before its first
+  publication. Unsaved edits have no effect. Choose a library to continue,
+  or select **Entire catalog** to remove the source.
 
-When the source publishes a different set of games, **Overview** flags the
-derived libraries for review. Each keeps its previous games until you publish
-it separately. This applies to removals too. A library cannot use itself or a
-descendant as a source. Change the source of every dependent library before
-deleting its parent.
+For example, choose **Live rules** and an unpublished Essentials draft as
+the source for Family. Use **Select with rules**, leave untracked games off
+and set a lower maximum age. Check **Game results**, save and review the
+publication. You can publish Family while Essentials is still a draft.
+Publishing Family only updates Family's game access.
+
+Each library follows its own source mode. If Essentials uses the published
+games from Tracked, Family sees saved Essentials changes applied to that
+published selection. Edits to Tracked enter the selection when Tracked
+publishes. Family still applies its own tracking, rating, system and file
+settings. **Handpick games** can narrow the source selection. In **Select
+with rules**, **Include specific games** can also add games outside the
+source. Those additions must pass the other restrictions, including age.
+
+A change to the source selection flags dependent libraries for review.
+Each keeps its previous games until you publish it separately, including
+when you remove games. **Game results** compares the form with its saved
+settings. **Review publication** compares the saved result with what players
+can access. **Inherit collections** is independent of the game source mode
+and updates shelf placement on save.
+
+A library cannot use itself or a descendant as a source. Change the source
+of every dependent library before deleting its parent.
 
 ## Choose games and ratings
 

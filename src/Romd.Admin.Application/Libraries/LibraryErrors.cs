@@ -19,7 +19,7 @@ public static class LibraryErrors
             "Cannot delete the default library. Assign another library as default or clear the flag first.");
 
     public static Error SourceUnavailable() =>
-        Error.Conflict("Libraries.SourceUnavailable", "Choose a valid, published source library outside this library’s descendants.");
+        Error.Conflict("Libraries.SourceUnavailable", "Choose a valid source outside this library’s descendants. To use an unpublished source, choose Live rules.");
 
     public static Error SourceInUse() =>
         Error.Conflict("Libraries.SourceInUse", "Change the source of dependent libraries before deleting this library.");

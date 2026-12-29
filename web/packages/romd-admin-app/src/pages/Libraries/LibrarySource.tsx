@@ -1,5 +1,16 @@
-import { Alert, Anchor, Badge, Group, Select, Stack, Switch, Text, Title } from '@mantine/core';
-import type { Library } from '@romd/admin-api-client';
+import {
+  Alert,
+  Anchor,
+  Badge,
+  Group,
+  Radio,
+  Select,
+  Stack,
+  Switch,
+  Text,
+  Title,
+} from '@mantine/core';
+import type { Library, LibrarySourceMode } from '@romd/admin-api-client';
 import { Link } from 'react-router';
 import { useLibraries } from '../../hooks/api/useLibraryManagement';
 import classes from './Libraries.module.css';
@@ -7,10 +18,26 @@ import { publicationStatus } from './libraryRefresh';
 
 export interface SourceSettings {
   sourceLibraryId: string | null;
+  sourceMode: LibrarySourceMode;
   inheritCollections: boolean;
 }
 
-export function availableSources(libraries: Library[], currentId?: string) {
+export function requiresSource(value: {
+  sourceMode?: LibrarySourceMode;
+  sourceLibraryId?: string | null;
+}) {
+  return value.sourceMode === 'LiveRules' && !value.sourceLibraryId;
+}
+
+function modeLabel(mode?: LibrarySourceMode) {
+  return mode === 'LiveRules' ? 'Live rules' : 'Published games';
+}
+
+export function availableSources(
+  libraries: Library[],
+  currentId?: string,
+  mode: LibrarySourceMode = 'Published',
+) {
   const byId = new Map(
     libraries.map((library) => [
       library.id,
@@ -18,14 +45,22 @@ export function availableSources(libraries: Library[], currentId?: string) {
     ]),
   );
   return libraries.filter((library) => {
-    if (!library.lastMaterializedAt || library.configurationState !== 'Valid') return false;
+    let edge: LibrarySourceMode | undefined = mode;
     const visited = new Set<string>();
     let candidate: Library | undefined = library;
     while (candidate) {
       if (candidate.id === currentId || visited.has(candidate.id)) return false;
       visited.add(candidate.id);
+      // Stop checking eligibility at a snapshot, but keep walking to detect cycles.
+      if (edge) {
+        if (candidate.configurationState !== 'Valid') return false;
+        if (edge === 'Published' && !candidate.lastMaterializedAt) return false;
+        edge =
+          edge === 'LiveRules' ? (candidate.configuration?.sourceMode ?? 'Published') : undefined;
+      }
       const parentId: string | null | undefined = candidate.configuration?.sourceLibraryId;
       candidate = parentId ? byId.get(parentId) : undefined;
+      if (parentId && (parentId === currentId || (edge && !candidate))) return false;
     }
     return true;
   });
@@ -43,14 +78,56 @@ export function LibrarySource({
   inModal?: boolean;
 }) {
   const libraries = useLibraries();
-  const choices = availableSources(libraries.data ?? [], currentId);
+  const mode = value.sourceMode;
+  const needsLibrary = requiresSource(value);
+  const choices = availableSources(libraries.data ?? [], currentId, mode);
   const source = choices.find((l) => l.id === value.sourceLibraryId);
+  const unpublished = source && !source.lastMaterializedAt;
   const unavailable = value.sourceLibraryId && !source && !libraries.isPending;
   return (
     <Stack gap="xs">
+      <Radio.Group
+        label="Source mode"
+        description={
+          mode === 'LiveRules' ? (
+            <>
+              Use the source’s saved rules, including unpublished changes.{' '}
+              {unpublished && (
+                <>Publish {source.name} or choose another source to switch to Published.</>
+              )}
+            </>
+          ) : (
+            'Use games from the last publication. Choose Live rules to use an unpublished library.'
+          )
+        }
+        value={mode}
+        onChange={(next) => {
+          const sourceMode = next === 'LiveRules' ? 'LiveRules' : 'Published';
+          onChange({
+            ...value,
+            sourceMode,
+          });
+        }}
+      >
+        <Group
+          gap="lg"
+          mt="xs"
+        >
+          <Radio
+            value="Published"
+            label="Published"
+            disabled={!!unpublished}
+          />
+          <Radio
+            value="LiveRules"
+            label="Live rules"
+          />
+        </Group>
+      </Radio.Group>
       <Select
         label="Game source"
-        description="Use the entire catalog or start from another library’s last publication."
+        required={needsLibrary}
+        placeholder="Choose a source library"
         searchable
         allowDeselect={false}
         comboboxProps={{
@@ -61,7 +138,7 @@ export function LibrarySource({
           libraries.isError
             ? 'Could not load source libraries.'
             : unavailable
-              ? 'Choose a published library or return to the catalog.'
+              ? 'Choose another source or return to the catalog.'
               : undefined
         }
         data={[
@@ -71,15 +148,16 @@ export function LibrarySource({
           },
           ...choices.map((l) => ({
             value: l.id,
-            label: l.name,
+            label: l.lastMaterializedAt ? l.name : `${l.name} (draft)`,
           })),
         ]}
-        value={value.sourceLibraryId ?? 'all-catalog'}
+        value={needsLibrary ? null : (value.sourceLibraryId ?? 'all-catalog')}
         onChange={(id) => {
           if (!id) return;
           const sourceLibraryId = id === 'all-catalog' ? null : id;
           onChange({
             sourceLibraryId,
+            sourceMode: sourceLibraryId ? mode : 'Published',
             inheritCollections: !!sourceLibraryId && value.inheritCollections,
           });
         }}
@@ -91,8 +169,13 @@ export function LibrarySource({
               size="sm"
               c="dimmed"
             >
-              {source.publishedGameCount?.toLocaleString() ?? '—'} published games in {source.name}.{' '}
-              Review and publish this library separately when its source changes.
+              {mode === 'Published' && (
+                <>
+                  {source.publishedGameCount?.toLocaleString() ?? '—'} published games in{' '}
+                  {source.name}.{' '}
+                </>
+              )}
+              Review and publish this library to update game access.
             </Text>
           )}
           <Switch
@@ -101,7 +184,7 @@ export function LibrarySource({
             description="Bring in shared shelves when you save. You can hide, reorder or feature them here without changing the source."
             onChange={(event) =>
               onChange({
-                sourceLibraryId: value.sourceLibraryId,
+                ...value,
                 inheritCollections: event.currentTarget.checked,
               })
             }
@@ -135,6 +218,7 @@ export function LibraryRelationships({ library }: { library: Library }) {
           >
             {source?.name ?? 'View source'}
           </Anchor>
+          <Badge variant="light">{modeLabel(library.configuration?.sourceMode)}</Badge>
           {library.configuration?.inheritCollections && (
             <Badge variant="light">Inherits collections</Badge>
           )}
@@ -152,8 +236,8 @@ export function LibraryRelationships({ library }: { library: Library }) {
             size="sm"
             c="dimmed"
           >
-            Publishing a different game selection flags these libraries for review. Each keeps its
-            current games until you publish it.
+            Live rules follow saved changes. Published sources follow changes to the published
+            games. Each library keeps its current games until you publish it.
           </Text>
           {children.map((child) => (
             <Group
@@ -167,6 +251,7 @@ export function LibraryRelationships({ library }: { library: Library }) {
               >
                 {child.name}
               </Anchor>
+              <Badge variant="light">{modeLabel(child.configuration?.sourceMode)}</Badge>
               {child.publishedGameCount != null && (
                 <Text size="sm">{child.publishedGameCount.toLocaleString()} published games</Text>
               )}

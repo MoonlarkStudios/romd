@@ -74,20 +74,23 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
             return LibraryErrors.MaterializationInputsChanging();
         // A continuation uses the revision claimed by its first page. It only reads this snapshot.
         // An unsaved source selection is not yet covered by child revision invalidation.
-        long? sourceGeneration = configuration.SourceLibraryId is int sourceId
-            ? await context.PublishedLibraries().Where(l => l.Id == sourceId)
-                .Select(l => (long?)l.MaterializationGeneration).SingleOrDefaultAsync(ct)
-            : null;
+        var saved = library.Configuration;
+        var savedSource = await LibrarySourcePlan.ResolveAsync(context, libraryId, saved.SourceLibraryId, saved.SourceMode, ct);
+        var draftSource = saved.SourceLibraryId == configuration.SourceLibraryId && saved.SourceMode == configuration.SourceMode
+            ? savedSource
+            : await LibrarySourcePlan.ResolveAsync(context, libraryId, configuration.SourceLibraryId, configuration.SourceMode, ct);
+        if (draftSource is null)
+            return LibraryErrors.SourceUnavailable();
         string fingerprint = KeysetCursor.Fingerprint("admin.library.configuration.preview", libraryId,
-            library.MaterializationRevision, configuration, sourceGeneration, view, search?.Trim().ToLowerInvariant(), "id:asc");
+            library.MaterializationRevision, configuration, savedSource?.Inputs, draftSource.Inputs, view, search?.Trim().ToLowerInvariant(), "id:asc");
         var decoded = KeysetCursor.Decode<IntegerPosition>(cursor, fingerprint, p => p.IsValid);
         if (decoded.IsError)
             return FieldErrors.Validation("Libraries.InvalidCursor", "The cursor is invalid for this configuration preview.", "cursor");
         afterId = decoded.Value?.Id ?? afterId;
         if (!library.HasValidConfiguration)
             return Error.Conflict("Libraries.InvalidBaseline", "Repair the saved library rules before comparing changes.");
-        if (configuration.SourceLibraryId is int proposedSource &&
-            !await libraries.CanUseSourceAsync(libraryId, proposedSource, ct))
+        if (configuration.SourceLibraryId is int proposedSource && saved.SourceLibraryId != proposedSource &&
+            await LibraryRepository.WouldCreateCycleAsync(context, libraryId, proposedSource, ct))
             return LibraryErrors.SourceUnavailable();
         if (await libraries.ValidateConfigurationReferencesAsync(configuration, ct, libraryId) is not null)
             return LibraryErrors.InvalidConfiguration();
@@ -104,17 +107,20 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         string? term = search?.Trim();
         // When both rules allow missing games, only the displayed eligible titles
         // need ROM ownership. Counts depend on active DAT sources alone.
-        bool deferOwnership = library.Configuration.ShowMissingGames && configuration.ShowMissingGames;
+        // A live source may enforce different ownership or DAT filters. Use the same
+        // bounded release batch for both policies and each of their source levels.
+        bool deferOwnership = saved.ShowMissingGames && configuration.ShowMissingGames &&
+            savedSource is { UsesRules: false } && !draftSource.UsesRules;
         var projected = new Dictionary<int, MaterializedLibraryTitle>();
 
         // Exact counts need both policies for every title. Only eligible rows on the
         // requested page need a full projection for ownership and playability.
-        await foreach (var batch in ReadPreviewBatchesAsync(library.Configuration, configuration, deferOwnership, ct))
+        await foreach (var batch in ReadPreviewBatchesAsync(saved, configuration, savedSource, draftSource, deferOwnership, ct))
         {
-            // A title blocked by both policies needs no game lookup, even in the
-            // excluded view. Its rating and the first applicable reason are already known.
+            // A draft source can still fail its ownership check before the child's
+            // rating or genre block. Preserve the first applicable exclusion reason.
             var gameIds = deferOwnership ? [] : batch
-                .Where(row => row.SavedBlock is null || row.DraftBlock is null)
+                .Where(row => row.SavedBlock is null || row.CheckDraftReleases)
                 .Select(row => row.Id).ToArray();
             var games = gameIds.Length == 0 ? null : await dataProvider.GetPreviewGamesAsync(gameIds, ct);
 
@@ -125,8 +131,15 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                     ? MaterializedLibraryProjectionBuilder.GetSourceExclusionReason(title.SourceDatIds, policy)
                     : MaterializedLibraryProjectionBuilder.GetReleaseExclusionReason(releases, policy);
 
-                bool wasEligible = title.SavedBlock is null && ReleaseReason(library.Configuration) is null;
-                string? reason = title.DraftBlock ?? ReleaseReason(configuration);
+                var facts = title.Metadata with { Candidates = releases };
+                var savedFacts = savedSource?.Apply(facts, title.InSaved);
+                var draftFacts = ReferenceEquals(savedSource, draftSource) ? savedFacts! : draftSource.Apply(facts, title.InDraft);
+                bool wasEligible = savedFacts is not null && title.SavedBlock is null &&
+                    (!savedSource!.UsesRules || MaterializedLibraryProjectionBuilder.GetTitleBlockReason(savedFacts, saved) is null) &&
+                    ReleaseReason(saved) is null;
+                string? reason = (draftSource.UsesRules
+                    ? MaterializedLibraryProjectionBuilder.GetTitleBlockReason(draftFacts, configuration)
+                    : title.DraftBlock) ?? ReleaseReason(configuration);
                 bool isEligible = reason is null;
                 if (wasEligible)
                     savedCount++;
@@ -160,10 +173,9 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
 
                 if (isEligible && !deferOwnership)
                 {
-                    var candidate = title.Metadata with { Candidates = releases };
-                    projected.Add(title.Id, MaterializedLibraryProjectionBuilder.Build(libraryId, [candidate], configuration).Titles.Single());
+                    projected.Add(title.Id, MaterializedLibraryProjectionBuilder.Build(libraryId, [draftFacts], configuration).Titles.Single());
                 }
-                filtered.Add((title.Metadata, title.Name, wasEligible, reason));
+                filtered.Add((draftFacts with { Candidates = [] }, title.Name, wasEligible, reason));
             }
         }
 
@@ -210,7 +222,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
     }
 
     private async IAsyncEnumerable<PreviewTitle[]> ReadPreviewBatchesAsync(
-        LibraryConfiguration saved, LibraryConfiguration draft, bool deferOwnership,
+        LibraryConfiguration saved, LibraryConfiguration draft, LibrarySourcePlan? baseline, LibrarySourcePlan proposed,
+        bool deferOwnership,
         [EnumeratorCancellation] CancellationToken ct)
     {
         // Source summaries have variable fanout. Only prefetch extra batches when
@@ -223,8 +236,10 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                       join game in context.DatGames on link.SourceEntryId equals game.SourceEntryId
                       select new { link.TitleId, game.DatFileId };
 
-        var savedSource = context.PublishedTitleIds(saved.SourceLibraryId);
-        var draftSource = context.PublishedTitleIds(draft.SourceLibraryId);
+        int? savedId = baseline?.PublishedId;
+        int? draftId = proposed.PublishedId;
+        var savedSource = context.PublishedTitleIds(savedId);
+        var draftSource = context.PublishedTitleIds(draftId);
         while (true)
         {
             // Limit titles before joining their ratings. Keep games separate so multiple
@@ -238,8 +253,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                     title.Name,
                     title.PlatformId,
                     title.Genre,
-                    InSaved = saved.SourceLibraryId != null && savedSource.Contains(title.Id),
-                    InDraft = draft.SourceLibraryId != null && draft.SourceLibraryId != saved.SourceLibraryId &&
+                    InSaved = savedId != null && savedSource.Contains(title.Id),
+                    InDraft = draftId != null && draftId != savedId &&
                         draftSource.Contains(title.Id),
                     // Probe the unique index instead of hashing all tracked titles per batch.
                     IsTracked = context.TrackedTitles.Where(tracked => tracked.TitleId == title.Id)
@@ -270,12 +285,13 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                 {
                     var title = metadata[offset + i];
                     var facts = new TitleCandidates(title.Id, title.PlatformId, title.Genre, title.Ratings, [], title.IsTracked);
-                    var savedFacts = title.InSaved ? facts with { PublishedSourceId = saved.SourceLibraryId } : facts;
-                    var draftFacts = saved.SourceLibraryId == draft.SourceLibraryId ? savedFacts
-                        : title.InDraft ? facts with { PublishedSourceId = draft.SourceLibraryId } : facts;
-                    batch[i] = new PreviewTitle(title.Name, draftFacts, title.SourceDatIds ?? [],
-                        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(savedFacts, saved),
-                        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(draftFacts, draft));
+                    bool inDraft = draftId == savedId ? title.InSaved : title.InDraft;
+                    var savedFacts = baseline?.Apply(facts, title.InSaved, metadataOnly: true);
+                    var draftFacts = ReferenceEquals(baseline, proposed) ? savedFacts! : proposed.Apply(facts, inDraft, metadataOnly: true);
+                    string? draftBlock = MaterializedLibraryProjectionBuilder.GetTitleBlockReason(draftFacts, draft);
+                    batch[i] = new PreviewTitle(title.Name, facts, title.SourceDatIds ?? [], title.InSaved, inDraft,
+                        savedFacts is null ? "OutsideSourceLibrary" : MaterializedLibraryProjectionBuilder.GetTitleBlockReason(savedFacts, saved),
+                        draftBlock, proposed.NeedsReleases(draftFacts, draft, draftBlock, countSelection: false));
                 }
                 yield return batch;
             }
@@ -287,7 +303,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
     }
 
     private readonly record struct PreviewTitle(string Name, TitleCandidates Metadata, int[] SourceDatIds,
-        string? SavedBlock, string? DraftBlock)
+        bool InSaved, bool InDraft, string? SavedBlock, string? DraftBlock, bool CheckDraftReleases)
     {
         public int Id => Metadata.TitleId;
     }

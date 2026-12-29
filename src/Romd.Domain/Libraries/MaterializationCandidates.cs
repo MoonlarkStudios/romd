@@ -14,7 +14,7 @@ public sealed record TitleCandidates(
     bool IsTracked)
 {
     // A handpick is a selection inside the source, never proof of membership.
-    public int? PublishedSourceId { get; init; }
+    public int? SourceMemberId { get; init; }
 }
 
 /// <summary>

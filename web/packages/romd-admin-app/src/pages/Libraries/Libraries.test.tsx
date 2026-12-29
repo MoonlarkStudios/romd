@@ -1967,6 +1967,11 @@ it('follows an accepted publication even if an active attempt appears before the
   vi.mocked(getLibrary).mockResolvedValue({
     data: {
       ...library,
+      configuration: {
+        ...defaultLibraryConfiguration,
+        sourceLibraryId: 'picks',
+        sourceMode: 'LiveRules',
+      },
       needsMaterialization: true,
     },
   } as never);
@@ -2014,6 +2019,7 @@ it('follows an accepted publication even if an active attempt appears before the
     name: 'Review publication',
   });
   await within(dialog).findByText('4 → 1 owned games');
+  expect(within(dialog).getByText(/includes saved changes from the source/)).toBeInTheDocument();
   expect(materializeLibrary).not.toHaveBeenCalled();
   await userEvent.click(
     within(dialog).getByRole('button', {
@@ -2229,6 +2235,161 @@ describe('library inheritance', () => {
     ]);
   });
 
+  it('offers valid drafts only for Live rules and respects published boundaries and cycles', () => {
+    const draft = {
+      ...source,
+      lastMaterializedAt: null,
+    };
+    const descendant = {
+      ...source,
+      id: 'descendant',
+      configuration: {
+        sourceLibraryId: library.id,
+      },
+    };
+    const invalid = {
+      ...source,
+      id: 'invalid',
+      configurationState: 'Invalid',
+    };
+    const blocked = {
+      ...source,
+      id: 'blocked',
+      configuration: {
+        sourceLibraryId: draft.id,
+      },
+    };
+    const choices = [
+      draft,
+      descendant,
+      invalid,
+      blocked,
+    ];
+    expect(availableSources(choices, library.id, 'LiveRules')).toEqual([
+      draft,
+    ]);
+    expect(availableSources(choices, library.id)).toEqual([
+      blocked,
+    ]);
+  });
+
+  it('requires a source before creating a Live rules draft and preserves its unpublished parent', async () => {
+    const draft = {
+      ...source,
+      lastMaterializedAt: null,
+    };
+    vi.mocked(listLibraries).mockResolvedValue({
+      data: finalPage([
+        draft,
+      ]),
+    } as never);
+    vi.mocked(createLibrary).mockResolvedValue({
+      data: derived,
+    } as never);
+    render(<Libraries />);
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'New library',
+      }),
+    );
+    await userEvent.type(
+      await screen.findByRole('textbox', {
+        name: 'Library name',
+      }),
+      'Family',
+    );
+    expect(
+      screen.getByRole('radio', {
+        name: 'Published',
+      }),
+    ).toBeChecked();
+    await userEvent.click(
+      screen.getByRole('radio', {
+        name: 'Live rules',
+      }),
+    );
+    const create = screen.getByRole('button', {
+      name: 'Create draft',
+    });
+    expect(create).toBeDisabled();
+    await userEvent.click(
+      screen.getByRole('combobox', {
+        name: /Game source/,
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole('option', {
+        name: 'Staff Picks (draft)',
+      }),
+    );
+    expect(
+      screen.getByRole('radio', {
+        name: 'Published',
+      }),
+    ).toBeDisabled();
+    expect(screen.getByText(/Publish Staff Picks or choose another source/)).toBeInTheDocument();
+    await userEvent.click(create);
+    await waitFor(() => expect(createLibrary).toHaveBeenCalled());
+    expect(vi.mocked(createLibrary).mock.calls.at(-1)?.[0].body.configuration).toMatchObject({
+      sourceLibraryId: draft.id,
+      sourceMode: 'LiveRules',
+      includeUntrackedTitles: false,
+    });
+  });
+
+  it('keeps shelf settings when changing only the source mode', async () => {
+    vi.mocked(listLibraries).mockResolvedValue({
+      data: finalPage([
+        source,
+        derived,
+      ]),
+    } as never);
+    render(
+      <LibraryRules
+        section="games"
+        library={derived}
+      />,
+    );
+    await screen.findByText(/published games in Staff Picks/);
+    await userEvent.click(
+      screen.getByRole('radio', {
+        name: 'Live rules',
+      }),
+    );
+    expect(screen.queryByText(/published games in Staff Picks/)).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Save changes',
+      }),
+    );
+    await waitFor(() => expect(updateLibrary).toHaveBeenCalled());
+    expect(vi.mocked(updateLibrary).mock.calls.at(-1)?.[0].body.configuration).toMatchObject({
+      sourceLibraryId: source.id,
+      sourceMode: 'LiveRules',
+      inheritCollections: true,
+    });
+  });
+
+  it('blocks a catalog save while Live rules is missing a source', async () => {
+    render(
+      <LibraryRules
+        section="games"
+        library={library}
+      />,
+    );
+    await userEvent.click(
+      screen.getByRole('radio', {
+        name: 'Live rules',
+      }),
+    );
+    expect(
+      screen.getByRole('button', {
+        name: 'Save changes',
+      }),
+    ).toBeDisabled();
+    expect(screen.getByPlaceholderText('Choose a source library')).toHaveValue('');
+  });
+
   it('persists a selected source and optional shelves with a new draft', async () => {
     vi.mocked(listLibraries).mockResolvedValue({
       data: finalPage([
@@ -2275,6 +2436,7 @@ describe('library inheritance', () => {
         body: expect.objectContaining({
           configuration: expect.objectContaining({
             sourceLibraryId: source.id,
+            sourceMode: 'Published',
             inheritCollections: true,
             includeUntrackedTitles: false,
           }),
@@ -2335,6 +2497,7 @@ describe('library inheritance', () => {
     await waitFor(() => expect(updateLibrary).toHaveBeenCalled());
     const config = vi.mocked(updateLibrary).mock.calls.at(-1)?.[0].body.configuration;
     expect(config?.sourceLibraryId).toBeNull();
+    expect(config?.sourceMode).toBe('Published');
     expect(config?.inheritCollections).toBe(false);
   });
 

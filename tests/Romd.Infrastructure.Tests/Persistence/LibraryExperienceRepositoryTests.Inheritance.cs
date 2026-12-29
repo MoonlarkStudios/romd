@@ -44,8 +44,8 @@ public sealed partial class LibraryExperienceRepositoryTests
         var review = await evaluator.ReviewPublicationAsync(2, child.MaterializationRevision, default);
         review.Value.ProjectedGames.ShouldBe(2);
         var candidates = await provider.GetCandidatesAsync(rules);
-        candidates.Single(t => t.TitleId == 2).PublishedSourceId.ShouldBe(1);
-        candidates.Single(t => t.TitleId == 3).PublishedSourceId.ShouldBeNull();
+        candidates.Single(t => t.TitleId == 2).SourceMemberId.ShouldBe(1);
+        candidates.Single(t => t.TitleId == 3).SourceMemberId.ShouldBeNull();
         MaterializedLibraryProjectionBuilder.Build(2, candidates, rules).Titles.Select(t => t.TitleId).Order().ShouldBe([2, 3]);
 
         var picks = rules with { TitleSelectionMode = LibraryTitleSelectionMode.IncludeOnly, IncludeTitleIds = [2, 3] };
@@ -85,14 +85,14 @@ public sealed partial class LibraryExperienceRepositoryTests
         await SeedLibraryBranchAsync(new() { SourceLibraryId = 1 });
         await using var db = CreateContext();
         var repo = new LibraryRepository(db);
-        (await repo.CanUseSourceAsync(2, 1, default)).ShouldBeTrue();
-        (await repo.CanUseSourceAsync(1, 1, default)).ShouldBeFalse();
-        (await repo.CanUseSourceAsync(1, 3, default)).ShouldBeFalse();
-        (await repo.CanUseSourceAsync(2, 3, default)).ShouldBeFalse();
-        (await repo.CanUseSourceAsync(2, 99, default)).ShouldBeFalse();
+        (await repo.CanUseSourceAsync(2, 1, LibrarySourceMode.Published, default)).ShouldBeTrue();
+        (await repo.CanUseSourceAsync(1, 1, LibrarySourceMode.Published, default)).ShouldBeFalse();
+        (await repo.CanUseSourceAsync(1, 3, LibrarySourceMode.Published, default)).ShouldBeFalse();
+        (await repo.CanUseSourceAsync(2, 3, LibrarySourceMode.Published, default)).ShouldBeFalse();
+        (await repo.CanUseSourceAsync(2, 99, LibrarySourceMode.Published, default)).ShouldBeFalse();
         (await repo.HasDerivedLibrariesAsync(1, default)).ShouldBeTrue();
         await db.Libraries.Where(l => l.Id == 1).ExecuteUpdateAsync(s => s.SetProperty(l => l.LastMaterializedAt, (DateTimeOffset?)null));
-        (await repo.CanUseSourceAsync(null, 1, default)).ShouldBeFalse();
+        (await repo.CanUseSourceAsync(null, 1, LibrarySourceMode.Published, default)).ShouldBeFalse();
         var child = (await repo.GetByIdAsync(2)).ShouldNotBeNull();
         var evaluator = EvaluationService(db, new MaterializationDataProvider(db));
         (await evaluator.ReviewPublicationAsync(2, child.MaterializationRevision, default))
@@ -118,12 +118,14 @@ public sealed partial class LibraryExperienceRepositoryTests
         (await AvailableForActivationAsync()).ShouldBe([1, 2, 3]);
     }
 
-    [Fact]
-    public async Task Inheritance_ParentSwapsSameCount_ExpiresOnlyDirectChildAndKeepsPublishedSnapshot()
+    [Theory]
+    [InlineData(LibrarySourceMode.Published)]
+    [InlineData(LibrarySourceMode.LiveRules)]
+    public async Task Inheritance_ParentSwapsSameCount_ExpiresThroughLiveEdgesOnly(LibrarySourceMode mode)
     {
         await SeedEvaluationTitlesAsync(8);
         await SeedDuplicateEvaluationSourcesAsync(8);
-        await SeedLibraryBranchAsync(new() { SourceLibraryId = 1 });
+        await SeedLibraryBranchAsync(new() { SourceLibraryId = 1 }, mode);
         await using var db = CreateContext();
         var repo = new LibraryRepository(db);
         var child = (await repo.GetByIdAsync(2)).ShouldNotBeNull();
@@ -152,7 +154,7 @@ public sealed partial class LibraryExperienceRepositoryTests
         var changed = (await repo.GetByIdAsync(2)).ShouldNotBeNull();
         changed.NeedsMaterialization.ShouldBeTrue();
         changed.MaterializationRevision.ShouldNotBe(child.MaterializationRevision);
-        (await repo.GetByIdAsync(3)).ShouldNotBeNull().NeedsMaterialization.ShouldBeFalse();
+        (await repo.GetByIdAsync(3)).ShouldNotBeNull().NeedsMaterialization.ShouldBe(mode == LibrarySourceMode.LiveRules);
         (await db.MaterializedLibraryTitles.Where(t => t.LibraryId == 2).Select(t => t.TitleId).ToArrayAsync()).ShouldBe([2]);
         (await evaluator.ReviewPublicationAsync(2, child.MaterializationRevision, default)).FirstError.Code
             .ShouldBe("Libraries.PublicationReviewExpired");
@@ -192,7 +194,8 @@ public sealed partial class LibraryExperienceRepositoryTests
         (await repo.GetAttachmentsAsync(1, default)).Select(s => s.IsFeatured).ShouldBe([false, true]);
     }
 
-    private async Task SeedLibraryBranchAsync(LibraryConfiguration childPolicy)
+    private async Task SeedLibraryBranchAsync(LibraryConfiguration childPolicy,
+        LibrarySourceMode grandchildMode = LibrarySourceMode.Published)
     {
         await using var db = CreateContext();
         var now = DateTimeOffset.UtcNow;
@@ -200,7 +203,12 @@ public sealed partial class LibraryExperienceRepositoryTests
             .SetProperty(l => l.LastMaterializedAt, now).SetProperty(l => l.MaterializationGeneration, 1));
         foreach (int id in new[] { 2, 3 })
         {
-            var config = id == 2 ? childPolicy : new LibraryConfiguration { SourceLibraryId = 2, InheritCollections = true };
+            var config = id == 2 ? childPolicy : new LibraryConfiguration
+            {
+                SourceLibraryId = 2,
+                SourceMode = grandchildMode,
+                InheritCollections = true
+            };
             var library = LibraryEntity.FromDomain(Library.CreateNew($"Derived {id}", config, now));
             library.Id = id;
             library.NeedsMaterialization = false;

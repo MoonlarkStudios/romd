@@ -15,6 +15,9 @@ public sealed class LibraryConfigurationContractMappingTests
     [Fact]
     public void PolicyEnumMappings_AllDefinedValuesRoundTrip()
     {
+        AssertRoundTrip<Romd.Domain.Libraries.LibrarySourceMode, Contract.LibrarySourceMode>(
+            LibraryConfigurationContractMapping.ToContract,
+            LibraryConfigurationContractMapping.ToDomain);
         AssertRoundTrip<DomainLibraryTitleSelectionMode, Contract.LibraryTitleSelectionMode>(
             LibraryConfigurationContractMapping.ToContract,
             LibraryConfigurationContractMapping.ToDomain);
@@ -32,6 +35,10 @@ public sealed class LibraryConfigurationContractMappingTests
     [Fact]
     public void PolicyEnumMappings_UnmirroredValuesThrow()
     {
+        Should.Throw<ArgumentOutOfRangeException>(() =>
+            LibraryConfigurationContractMapping.ToContract((Romd.Domain.Libraries.LibrarySourceMode)int.MaxValue));
+        Should.Throw<ArgumentOutOfRangeException>(() =>
+            LibraryConfigurationContractMapping.ToDomain((Contract.LibrarySourceMode)int.MaxValue));
         Should.Throw<ArgumentOutOfRangeException>(() =>
             LibraryConfigurationContractMapping.ToContract((DomainLibraryTitleSelectionMode)int.MaxValue));
         Should.Throw<ArgumentOutOfRangeException>(() =>

@@ -488,8 +488,13 @@ placement replacements take transaction advisory lock `(1380928836, 27)`
 before reading relationships. The editor locks the proposed parent row
 `FOR SHARE` and checks its ancestors with a recursive query. The publisher
 compares visible title keys with the staged publication using a full join before
-merging. A membership change rotates each direct child's revision in that
-transaction, even if the two publications contain the same number of titles.
+merging. Membership changes rotate direct Published children's revisions,
+including same-count swaps. The update handler flushes a changed saved
+policy before invalidating its direct Live rules children. Both operations
+update each affected level before reading its Live rules children, so a new
+link races against the same parent row lock. A Published link stops further
+propagation until its source publishes. All updates share the writer's
+transaction.
 
 Additive invalidation takes shared transaction advisory locks for the changed
 platform and the wildcard, even when it finds no eligible library. This also
