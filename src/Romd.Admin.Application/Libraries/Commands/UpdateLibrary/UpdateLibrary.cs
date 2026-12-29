@@ -52,7 +52,7 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
         {
             receipt = await unitOfWork.ExecuteInTransactionAsync<Library>(async token =>
             {
-                await libraryRepository.LockLibraryGraphAsync(token);
+                await libraryRepository.LockLibraryGraphAsync(command.Configuration?.SourceLibraryId, token);
                 var library = await libraryRepository.GetByIdAsync(command.LibraryId, token);
                 if (library is null)
                 {

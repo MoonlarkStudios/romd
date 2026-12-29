@@ -98,6 +98,25 @@ public sealed partial class LibraryExperienceRepositoryTests
     }
 
     [Fact]
+    public async Task Inheritance_LinkingAChild_BlocksPublicationOnlyForItsProposedParentUntilCommit()
+    {
+        await SeedEvaluationTitlesAsync(8);
+        await SeedLibraryBranchAsync(new() { SourceLibraryId = 1 });
+        await using var editor = CreateContext();
+        await using var worker = CreateContext();
+        await using var transaction = await editor.Database.BeginTransactionAsync();
+        await new LibraryRepository(editor).LockLibraryGraphAsync(1, default);
+
+        Task<List<int>> AvailableForActivationAsync() => worker.Database.SqlQueryRaw<int>("""
+            SELECT "Id" AS "Value" FROM romd."Libraries" ORDER BY "Id" FOR NO KEY UPDATE SKIP LOCKED
+            """).ToListAsync();
+
+        (await AvailableForActivationAsync()).ShouldBe([2, 3]);
+        await transaction.CommitAsync();
+        (await AvailableForActivationAsync()).ShouldBe([1, 2, 3]);
+    }
+
+    [Fact]
     public async Task Inheritance_ParentSwapsSameCount_ExpiresOnlyDirectChildAndKeepsPublishedSnapshot()
     {
         await SeedEvaluationTitlesAsync(8);

@@ -23,7 +23,7 @@ public sealed class DeleteLibraryCommandHandler(
         {
             return await unitOfWork.ExecuteInTransactionAsync<Deleted>(async token =>
             {
-                await libraryRepository.LockLibraryGraphAsync(token);
+                await libraryRepository.LockLibraryGraphAsync(null, token);
                 var library = await libraryRepository.GetByIdAsync(command.LibraryId, token);
                 if (library is null)
                 {

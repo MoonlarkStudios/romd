@@ -72,7 +72,7 @@ public sealed partial class LibraryExperienceRepository(RomdDbContext context) :
     {
         if (items.Count > 500 || items.Select(x => x.CollectionId).Distinct().Count() != items.Count)
             return Error.Validation("Libraries.InvalidAttachments", "Choose each collection once, up to 500 collections.");
-        await new LibraryRepository(context).LockLibraryGraphAsync(ct);
+        await new LibraryRepository(context).LockLibraryGraphAsync(null, ct);
         var ids = items.Select(x => x.CollectionId).ToList();
         if (await context.Collections.CountAsync(c => ids.Contains(c.Id), ct) != ids.Count)
             return Error.Validation("Libraries.CollectionNotFound", "One or more collections no longer exist.");

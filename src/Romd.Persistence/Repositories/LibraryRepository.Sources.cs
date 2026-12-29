@@ -8,12 +8,19 @@ public sealed partial class LibraryRepository
 {
     // Serialize graph edits before reading the old edges. Otherwise two individually valid
     // reparentings could commit a cycle. Shelf replacements use the same transaction guard.
-    public Task LockLibraryGraphAsync(CancellationToken ct)
+    public async Task LockLibraryGraphAsync(int? proposedSourceId, CancellationToken ct)
     {
         if (context.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Library relationship changes require a transaction.");
 
-        return context.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(1380928836, 27)", ct);
+        await context.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(1380928836, 27)", ct);
+
+        // Order a new edge against publication of this parent only. If the worker already
+        // checked for children, wait for its commit before validating the source. Otherwise
+        // the worker's activation UPDATE waits and its invalidation sees the new child.
+        if (proposedSourceId is int sourceId)
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"""SELECT "Id" FROM romd."Libraries" WHERE "Id" = {sourceId} FOR SHARE""", ct);
     }
 
     public Task<bool> HasDerivedLibrariesAsync(int libraryId, CancellationToken ct) =>

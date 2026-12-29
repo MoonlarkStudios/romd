@@ -26,7 +26,7 @@ public interface ILibraryRepository
     /// </summary>
     Task UpdateStagedAsync(Library library, CancellationToken ct = default);
 
-    Task LockLibraryGraphAsync(CancellationToken ct);
+    Task LockLibraryGraphAsync(int? proposedSourceId, CancellationToken ct);
     Task<bool> CanUseSourceAsync(int? libraryId, int sourceId, CancellationToken ct);
     Task<bool> HasDerivedLibrariesAsync(int libraryId, CancellationToken ct);
     Task<ErrorOr<Success>> ResetInheritedShelvesAsync(int libraryId, CancellationToken ct);

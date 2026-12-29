@@ -51,7 +51,10 @@ A library can read one valid, published source. The relational
 the configuration invalid. A restrictive foreign key protects the parent.
 Commands serialize changes to library relationships and shelf replacements
 with the same transaction advisory lock before checking the ancestor chain.
-This prevents concurrent reparenting from closing a cycle.
+This prevents concurrent reparenting from closing a cycle. When adding a
+relationship, a shared row lock on the proposed source orders the edit against
+its publication. A publisher either sees the new child or finishes before
+the edit validates its source. Other sources can publish concurrently.
 
 `PublishedTitleIds` reads visible titles from the last publication. The child
 evaluates releases, tracking and content policy independently. The projection
