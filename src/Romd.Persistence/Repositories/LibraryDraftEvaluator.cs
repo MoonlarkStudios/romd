@@ -81,7 +81,11 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
             : await LibrarySourcePlan.ResolveAsync(context, libraryId, configuration.SourceLibraryId, configuration.SourceMode, ct);
         if (draftSource is null)
             return LibraryErrors.SourceUnavailable();
-        string fingerprint = KeysetCursor.Fingerprint("admin.library.configuration.preview", libraryId,
+        var collectionIds = configuration.SourceCollectionIds.ToArray();
+        var versions = collectionIds.Length == 0 ? [] : await context.Collections
+            .Where(c => collectionIds.Contains(c.Id)).OrderBy(c => c.Id)
+            .Select(c => new { c.Id, c.MembershipRevision }).ToArrayAsync(ct);
+        string fingerprint = KeysetCursor.Fingerprint("admin.library.configuration.preview", libraryId, versions,
             library.MaterializationRevision, configuration, savedSource?.Inputs, draftSource.Inputs, view, search?.Trim().ToLowerInvariant(), "id:asc");
         var decoded = KeysetCursor.Decode<IntegerPosition>(cursor, fingerprint, p => p.IsValid);
         if (decoded.IsError)
@@ -208,7 +212,11 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
             var basis = ContentRatingPolicyEvaluator.Evaluate(configuration.ContentRatingPolicy, r.Title.ContentRatings).Basis;
             return new LibraryEvaluationTitle(IdCoder.Encode(id), r.Name, detail.PlatformName,
                 posters.GetValueOrDefault(id), r.WasEligible, r.Reason is null, release?.IsOwned ?? false,
-                release?.IsPlayable ?? false, r.Reason, basis?.Board.ToString(), basis?.Code, basis?.MinimumAge, detail.Collections);
+                release?.IsPlayable ?? false, r.Reason, basis?.Board.ToString(), basis?.Code, basis?.MinimumAge, detail.Collections)
+            {
+                SourceCollectionIds = r.Title.CollectionIds.Where(configuration.SourceCollectionIds.Contains)
+                    .Select(IdCoder.Encode).ToArray()
+            };
         }).ToList();
         return new LibraryEvaluation(evaluatedAt, savedCount, matchingCount, addedCount, removedCount,
             removalReasons.Select(reason => new LibraryEvaluationReason(reason.Key, reason.Value))
@@ -238,6 +246,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
 
         int? savedId = baseline?.PublishedId;
         int? draftId = proposed.PublishedId;
+        var inputs = proposed.CollectionInputs(draft).Concat(baseline?.CollectionInputs(saved) ?? [])
+            .Distinct().ToArray();
         var savedSource = context.PublishedTitleIds(savedId);
         var draftSource = context.PublishedTitleIds(draftId);
         while (true)
@@ -275,6 +285,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                     }).ToArray()
                 }).ToListAsync(ct);
 
+            var memberships = await LibrarySourcePlan.ReadMembershipsAsync(context, inputs,
+                metadata.Select(t => t.Id).ToArray(), ct);
             // Close the metadata reader before issuing game queries on the same snapshot.
             // Only prepare policy decisions and candidates for one bounded batch at a time.
             for (int offset = 0; offset < metadata.Count; offset += titleBatchSize)
@@ -284,7 +296,10 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                 for (int i = 0; i < batch.Length; i++)
                 {
                     var title = metadata[offset + i];
-                    var facts = new TitleCandidates(title.Id, title.PlatformId, title.Genre, title.Ratings, [], title.IsTracked);
+                    var facts = new TitleCandidates(title.Id, title.PlatformId, title.Genre, title.Ratings, [], title.IsTracked)
+                    {
+                        CollectionIds = memberships.GetValueOrDefault(title.Id) ?? []
+                    };
                     bool inDraft = draftId == savedId ? title.InSaved : title.InDraft;
                     var savedFacts = baseline?.Apply(facts, title.InSaved, metadataOnly: true);
                     var draftFacts = ReferenceEquals(baseline, proposed) ? savedFacts! : proposed.Apply(facts, inDraft, metadataOnly: true);

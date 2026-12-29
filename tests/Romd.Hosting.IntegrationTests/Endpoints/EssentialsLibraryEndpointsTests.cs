@@ -35,8 +35,10 @@ namespace Romd.Hosting.IntegrationTests.Endpoints;
 
 public sealed partial class EssentialsLibraryEndpointsTests
 {
-    [Fact]
-    public async Task Preview_HandpickedEssentials_MatchesPublishedAudienceUntilAnotherEdit()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Preview_Essentials_MatchesPublishedAudienceUntilAnotherEdit(bool fromCollections)
     {
         await using var fixture = await DeliveryFixture.CreateAsync();
         await using var factory = fixture.CreateAdminHost();
@@ -53,7 +55,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         var releases = await SeedAsync(fixture, adminId);
         using var admin = host.CreateClient().WithTestUser(adminId, "curator@localhost", [RomdRoleType.Admin]);
         var json = host.Services.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
-        var library = await CreateEssentialsAsync(admin, json);
+        var library = await CreateEssentialsAsync(admin, json, fromCollections);
         var configuration = library.Configuration.ShouldNotBeNull();
         IdCoder.TryDecode(library.Id, out int libraryId).ShouldBeTrue();
         string path = $"/api/libraries/{library.Id}";
@@ -128,7 +130,9 @@ public sealed partial class EssentialsLibraryEndpointsTests
         var live = await ReadPagesAsync<LibraryPreviewTitle>(admin, $"{path}/preview", 67);
         live.Select(t => t.Id).ShouldBe(Selection);
 
-        var swapped = configuration with { IncludeTitleIds = [.. Selection.Except([IdCoder.Encode(11)]), IdCoder.Encode(68)] };
+        var swapped = fromCollections
+            ? configuration with { IncludeTitleIds = [IdCoder.Encode(68)], ExcludeTitleIds = [IdCoder.Encode(11)] }
+            : configuration with { IncludeTitleIds = [.. Selection.Except([IdCoder.Encode(11)]), IdCoder.Encode(68)] };
         using var saved = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(library.Name, swapped), json);
         saved.EnsureSuccessStatusCode();
         using var stale = await admin.GetAsync(Preview(path, published, "Draft"));
@@ -138,12 +142,88 @@ public sealed partial class EssentialsLibraryEndpointsTests
         await AssertLiveAccessAsync(consumer, releases);
     }
 
-    private static async Task<Library> CreateEssentialsAsync(HttpClient admin, JsonSerializerOptions json)
+    [Fact]
+    public async Task Collections_ShelvesAndSources_AreIndependentAndEditsExpireLiveRulesReviews()
+    {
+        await using var fixture = await DeliveryFixture.CreateAsync();
+        await using var factory = fixture.CreateAdminHost();
+        await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IMaterializationJobEnqueuer>();
+            services.AddSingleton(Substitute.For<IMaterializationJobEnqueuer>());
+        }));
+        var adminId = Guid.NewGuid();
+        await SeedAsync(fixture, adminId);
+        using var admin = host.CreateClient().WithTestUser(adminId, "curator@localhost", [RomdRoleType.Admin]);
+        var json = host.Services.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
+        var library = await CreateEssentialsAsync(admin, json, fromCollections: true);
+        var config = library.Configuration.ShouldNotBeNull();
+        string path = $"/api/libraries/{library.Id}";
+        var night = Shelves[1];
+        var other = Shelves.Where(s => s != night).ToArray();
+        async Task<LibraryDraftHealth> Health() =>
+            (await admin.GetFromJsonAsync<LibraryPreviewStats>($"{path}/preview/stats", json)).ShouldNotBeNull().Draft.ShouldNotBeNull();
+
+        using var detach = await admin.PutAsJsonAsync($"{path}/attachments", new SetLibraryAttachmentsRequest(
+            other.Select(s => new LibraryAttachmentRequest(s.PublicId, s.Featured)).ToArray()));
+        detach.EnsureSuccessStatusCode();
+        var noShelf = await Health();
+        noShelf.VisibleCount.ShouldBe(67);
+        noShelf.UncoveredCount.ShouldBe(5);
+        using var remove = await admin.DeleteAsync($"/api/collections/{night.PublicId}");
+        remove.StatusCode.ShouldBe(HttpStatusCode.Conflict, await remove.Content.ReadAsStringAsync());
+
+        var proposed = config with { SourceCollectionIds = other.Select(s => s.PublicId).ToArray() };
+        using var preview = await admin.PostAsJsonAsync($"{path}/configuration/preview", new LibraryEvaluationRequest(proposed), json);
+        var diff = (await preview.Content.ReadFromJsonAsync<LibraryEvaluation>(json)).ShouldNotBeNull();
+        diff.MatchingCount.ShouldBe(62);
+        diff.RemovedCount.ShouldBe(5);
+        diff.Page.Items.Single(t => t.Id == IdCoder.Encode(24)).SourceCollectionIds.Count.ShouldBe(2);
+        using var save = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(library.Name, proposed), json);
+        save.EnsureSuccessStatusCode();
+        (await Health()).VisibleCount.ShouldBe(62);
+
+        // The proposed source is no longer saved. Only its own membership revision
+        // can invalidate the continuation when membership changes between pages.
+        var proposedPage = new LibraryEvaluationRequest(config, Limit: 2);
+        using var first = await admin.PostAsJsonAsync($"{path}/configuration/preview", proposedPage, json);
+        var cursor = (await first.Content.ReadFromJsonAsync<LibraryEvaluation>(json)).ShouldNotBeNull().Page.NextCursor;
+        cursor.ShouldNotBeNull();
+        var before = (await admin.GetFromJsonAsync<LibraryPublicationReview>($"{path}/publication/review", json)).ShouldNotBeNull();
+        using var removeProspective = await admin.DeleteAsync($"/api/collections/{night.PublicId}/items/{IdCoder.Encode(11)}");
+        removeProspective.EnsureSuccessStatusCode();
+        var after = (await admin.GetFromJsonAsync<LibraryPublicationReview>($"{path}/publication/review", json)).ShouldNotBeNull();
+        after.Revision.ShouldBe(before.Revision);
+        using var expired = await admin.PostAsJsonAsync($"{path}/configuration/preview", proposedPage with { Cursor = cursor }, json);
+        expired.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        var childConfig = new LibraryConfiguration { SourceLibraryId = library.Id, SourceMode = LibrarySourceMode.LiveRules };
+        using var created = await admin.PostAsJsonAsync("/api/libraries", new CreateLibraryRequest("Child", childConfig), json);
+        var child = (await created.Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
+        string childPath = $"/api/libraries/{child.Id}";
+        var review = (await admin.GetFromJsonAsync<LibraryPublicationReview>($"{childPath}/publication/review", json)).ShouldNotBeNull();
+        review.ProjectedGames.ShouldBe(62);
+        using var edit = await admin.DeleteAsync($"/api/collections/{Shelves[0].PublicId}/items/{IdCoder.Encode(1)}");
+        edit.EnsureSuccessStatusCode();
+        var current = (await admin.GetFromJsonAsync<LibraryPublicationReview>($"{childPath}/publication/review", json)).ShouldNotBeNull();
+        current.Revision.ShouldNotBe(review.Revision);
+        current.ProjectedGames.ShouldBe(61);
+        using var stale = await admin.PostAsync($"{childPath}/materialize?reviewedRevision={review.Revision}", null);
+        stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await Health()).VisibleCount.ShouldBe(61);
+        using var empty = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(library.Name,
+            config with { SourceCollectionIds = [] }), json);
+        empty.EnsureSuccessStatusCode();
+        (await Health()).VisibleCount.ShouldBe(0);
+    }
+
+    private static async Task<Library> CreateEssentialsAsync(HttpClient admin, JsonSerializerOptions json, bool fromCollections = false)
     {
         var configuration = new LibraryConfiguration
         {
-            TitleSelectionMode = LibraryTitleSelectionMode.IncludeOnly,
-            IncludeTitleIds = Selection,
+            TitleSelectionMode = fromCollections ? LibraryTitleSelectionMode.Collections : LibraryTitleSelectionMode.IncludeOnly,
+            IncludeTitleIds = fromCollections ? [] : Selection,
+            SourceCollectionIds = fromCollections ? Shelves.Select(s => s.PublicId).ToArray() : [],
             ContentRatingPolicy = new ContentRatingPolicy { MaxMinimumAge = 12 }
         };
         using var created = await admin.PostAsJsonAsync("/api/libraries", new CreateLibraryRequest("Essentials", configuration), json);

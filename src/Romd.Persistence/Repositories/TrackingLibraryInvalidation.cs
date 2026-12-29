@@ -51,6 +51,13 @@ internal static class TrackingLibraryInvalidation
                                 AND NOT COALESCE(reason.tracking_config->'ExcludeTitleIds', '[]'::jsonb) @> jsonb_build_array(title."Id")
                                 AND CASE WHEN reason.tracking_config->'TitleSelectionMode' = '1'::jsonb
                                     THEN COALESCE(reason.tracking_config->'IncludeTitleIds', '[]'::jsonb) @> jsonb_build_array(title."Id")
+                                    WHEN reason.tracking_config->'TitleSelectionMode' = '2'::jsonb
+                                    THEN COALESCE(reason.tracking_config->'IncludeTitleIds', '[]'::jsonb) @> jsonb_build_array(title."Id")
+                                        OR EXISTS (
+                                            SELECT 1 FROM romd."LibraryCollectionSources" src
+                                            JOIN romd."CollectionItems" item ON item."CollectionId" = src."CollectionId"
+                                            WHERE src."LibraryId" = library."Id" AND item."TitleId" = title."Id"
+                                        )
                                     ELSE COALESCE(reason.tracking_config->'AllowedPlatformIds', '[]'::jsonb) = '[]'::jsonb
                                         OR reason.tracking_config->'AllowedPlatformIds' @> jsonb_build_array(title."PlatformId")
                                     END

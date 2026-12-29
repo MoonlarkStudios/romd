@@ -33,6 +33,7 @@ interface LibraryFormState extends SourceSettings {
   name: string;
   isDefault: boolean;
   titleSelectionMode: TitleSelectionModeValue;
+  sourceCollectionIds: string[];
   allowedSystemKeys: string[];
   excludedDatIds: string[];
   selectedDiscSetIds: string[];
@@ -89,6 +90,9 @@ export function toFormState(library: Library | null): LibraryFormState {
     inheritCollections: configuration.inheritCollections ?? false,
     name: library?.name ?? '',
     isDefault: library?.isDefault ?? false,
+    sourceCollectionIds: [
+      ...(configuration.sourceCollectionIds ?? []),
+    ],
     titleSelectionMode: normalizeTitleSelectionMode(configuration.titleSelectionMode),
     allowedSystemKeys: [
       ...(configuration.allowedSystemKeys ?? []),
@@ -141,7 +145,7 @@ export function toConfiguration(form: LibraryFormState): LibraryConfiguration {
     unknownRatingPolicy: form.unknownRatingPolicy,
   };
 
-  if (form.titleSelectionMode === 'IncludeOnly') {
+  if (form.titleSelectionMode !== 'Rules') {
     return {
       ...source,
       titleSelectionMode: form.titleSelectionMode,
@@ -154,13 +158,16 @@ export function toConfiguration(form: LibraryFormState): LibraryConfiguration {
       showMissingGames: form.showMissingGames,
       includeUntrackedTitles: form.includeUntrackedTitles,
       includeTitleIds: form.includeTitleIds,
-      excludeTitleIds: [],
+      excludeTitleIds: form.titleSelectionMode === 'Collections' ? form.excludeTitleIds : [],
+      sourceCollectionIds:
+        form.titleSelectionMode === 'Collections' ? form.sourceCollectionIds : [],
     };
   }
 
   return {
     ...source,
     titleSelectionMode: form.titleSelectionMode,
+    sourceCollectionIds: [],
     allowedSystemKeys: form.allowedSystemKeys,
     excludedDatIds: form.excludedDatIds,
     selectedDiscSetIds: form.selectedDiscSetIds,

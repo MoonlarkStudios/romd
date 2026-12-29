@@ -77,3 +77,14 @@
   outline-offset: 2px;
 }
 .healthMetric strong { font-variant-numeric: tabular-nums; }
+
+.sourceList { min-width: 0; list-style: none; padding: 0; margin: 0; max-height: 16rem; overflow-y: auto; border: 1px solid var(--mantine-color-default-border); border-radius: var(--mantine-radius-sm); }
+.sourceRow { display: flex; align-items: center; gap: var(--mantine-spacing-sm); padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm); }
+.sourceRow + .sourceRow { border-top: 1px solid var(--mantine-color-default-border); }
+label.sourceRow { cursor: pointer; }
+label.sourceRow:hover, .sourceRow:focus-within { background: var(--mantine-color-default-hover); }
+.sourceRow:has(input:checked) { background: var(--mantine-primary-color-light); }
+.sourceName { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sourceArt { width: 24px; height: 32px; object-fit: cover; border-radius: var(--mantine-radius-xs); }
+.selectionModes { display: flex; flex-wrap: wrap; gap: var(--mantine-spacing-xs); }
+.selectionModes > * { flex: 1 1 7rem; min-width: 0; }

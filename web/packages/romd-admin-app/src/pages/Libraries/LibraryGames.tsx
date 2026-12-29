@@ -4,6 +4,7 @@ import {
   Button,
   Group,
   Loader,
+  NativeSelect,
   SegmentedControl,
   Select,
   Stack,
@@ -21,12 +22,12 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { GameCover } from '../../components/GameCover';
+import { useCollections } from '../../hooks/api/useCollectionManagement';
 import { libraryManagementKeys } from '../../hooks/api/useLibraryManagement';
 import classes from './Libraries.module.css';
-import { LibraryRules } from './LibraryRules';
+import { type GameOverride, LibraryRules } from './LibraryRules';
 import { requiresSource } from './LibrarySource';
 import { exclusionReasons } from './libraryEvaluation';
-import { toConfiguration, toFormState } from './libraryForm';
 
 export function LibraryGames({
   library,
@@ -37,11 +38,6 @@ export function LibraryGames({
   onDirtyChange: (dirty: boolean) => void;
   onPreview?: () => void;
 }) {
-  // Start from the configuration LibraryRules reports on mount, so opening Games evaluates once
-  // instead of re-evaluating its normalized copy after the draft debounce.
-  const [configuration, setConfiguration] = useState<LibraryConfiguration>(() =>
-    toConfiguration(toFormState(library)),
-  );
   const [panel, setPanel] = useState('rules');
   return (
     <div>
@@ -62,27 +58,29 @@ export function LibraryGames({
         ]}
         mb="lg"
       />
-      <div className={classes.gamesWorkspace}>
-        <div className={panel === 'results' ? classes.mobileHidden : undefined}>
-          <LibraryRules
-            library={library}
-            section="games"
-            onDirtyChange={onDirtyChange}
-            onConfigurationChange={setConfiguration}
-            onPreview={onPreview}
-          />
-        </div>
-        <div className={panel === 'rules' ? classes.mobileHidden : undefined}>
-          {requiresSource(configuration) ? (
-            <Alert>Choose a source library to see which games qualify.</Alert>
-          ) : (
-            <DraftResults
-              library={library}
-              configuration={configuration}
-            />
-          )}
-        </div>
-      </div>
+      <LibraryRules
+        library={library}
+        section="games"
+        onDirtyChange={onDirtyChange}
+        onPreview={onPreview}
+        layout={(editor, configuration, override, saving) => (
+          <div className={classes.gamesWorkspace}>
+            <div className={panel === 'results' ? classes.mobileHidden : undefined}>{editor}</div>
+            <div className={panel === 'rules' ? classes.mobileHidden : undefined}>
+              {requiresSource(configuration) ? (
+                <Alert>Choose a source library to see which games qualify.</Alert>
+              ) : (
+                <DraftResults
+                  library={library}
+                  configuration={configuration}
+                  override={override}
+                  saving={saving}
+                />
+              )}
+            </div>
+          </div>
+        )}
+      />
     </div>
   );
 }
@@ -90,10 +88,21 @@ export function LibraryGames({
 function DraftResults({
   library,
   configuration,
+  override,
+  saving,
 }: {
+  override: GameOverride;
+  saving: boolean;
   library: Library;
   configuration: LibraryConfiguration;
 }) {
+  const sources = useCollections(undefined, configuration.titleSelectionMode === 'Collections');
+  const names = new Map(
+    sources.data?.map((c) => [
+      c.id,
+      c.name,
+    ]),
+  );
   const [search, setSearch] = useState('');
   const [view, setView] = useState('matching');
   const [cursor, setCursor] = useState<string | undefined>();
@@ -162,7 +171,9 @@ function DraftResults({
         size="sm"
         c="dimmed"
       >
-        Compared with saved rules
+        {configuration.titleSelectionMode === 'Collections'
+          ? 'Distinct games compared with saved settings'
+          : 'Compared with saved rules'}
       </Text>
       <div
         className={classes.changeSummary}
@@ -326,6 +337,60 @@ function DraftResults({
                         Selected rating: {game.ratingBoard?.toUpperCase()} · {game.ratingCategory}
                         {game.ratingAge != null ? ` · age ${game.ratingAge}` : ''}
                       </Text>
+                    )}
+                    {configuration.titleSelectionMode === 'Collections' && (
+                      <Text
+                        size="xs"
+                        c="dimmed"
+                      >
+                        {[
+                          ...(game.sourceCollectionIds ?? []).map(
+                            (id) => names.get(id) ?? 'Selected collection',
+                          ),
+                          ...(configuration.includeTitleIds?.includes(game.id)
+                            ? [
+                                'Individual addition',
+                              ]
+                            : []),
+                        ].join(' · ')}
+                      </Text>
+                    )}
+                    {configuration.titleSelectionMode === 'Collections' && (
+                      <NativeSelect
+                        size="xs"
+                        aria-label={`Selection for ${game.name}`}
+                        value={
+                          configuration.excludeTitleIds?.includes(game.id)
+                            ? 'Exclude'
+                            : configuration.includeTitleIds?.includes(game.id)
+                              ? 'Include'
+                              : 'Automatic'
+                        }
+                        disabled={saving}
+                        onChange={(event) => {
+                          const action = event.currentTarget.value;
+                          if (
+                            action === 'Automatic' ||
+                            action === 'Include' ||
+                            action === 'Exclude'
+                          )
+                            override(game.id, action);
+                        }}
+                        data={[
+                          {
+                            value: 'Automatic',
+                            label: 'Automatic · follow collections',
+                          },
+                          {
+                            value: 'Include',
+                            label: 'Include individually',
+                          },
+                          {
+                            value: 'Exclude',
+                            label: 'Exclude from this library',
+                          },
+                        ]}
+                      />
                     )}
                     {game.attachedCollectionCount > 0 && (
                       <Text

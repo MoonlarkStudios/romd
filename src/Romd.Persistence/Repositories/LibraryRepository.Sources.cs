@@ -26,6 +26,18 @@ public sealed partial class LibraryRepository
                 $"""SELECT "Id" FROM romd."Libraries" WHERE "Id" = {sourceId} FOR SHARE""", ct);
     }
 
+    public async Task LockSelectionSourcesAsync(IReadOnlyList<int> collectionIds, CancellationToken ct)
+    {
+        if (collectionIds.Count == 0)
+            return;
+        if (context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Source selection requires a transaction.");
+
+        var ids = collectionIds.ToArray();
+        await context.Database.ExecuteSqlInterpolatedAsync(
+            $"""SELECT "Id" FROM romd."Collections" WHERE "Id" = ANY({ids}) ORDER BY "Id" FOR SHARE""", ct);
+    }
+
     public Task<bool> HasDerivedLibrariesAsync(int libraryId, CancellationToken ct) =>
         context.Libraries.AnyAsync(l => l.SourceLibraryId == libraryId, ct);
 
@@ -83,7 +95,8 @@ public sealed partial class LibraryRepository
     {
         // Compare normalized saved policies by value, ignoring placement-only edits.
         var comparable = previous with { InheritCollections = current.InheritCollections };
-        return JsonSerializer.Serialize(comparable) == JsonSerializer.Serialize(current)
+        return previous.SourceCollectionIds.SequenceEqual(current.SourceCollectionIds) &&
+            JsonSerializer.Serialize(comparable) == JsonSerializer.Serialize(current)
             ? Task.CompletedTask : InvalidateBranchAsync(libraryId, LibrarySourceMode.LiveRules, ct);
     }
 

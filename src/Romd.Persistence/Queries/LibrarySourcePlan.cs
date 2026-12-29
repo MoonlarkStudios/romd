@@ -52,6 +52,34 @@ internal sealed class LibrarySourcePlan
         return plan;
     }
 
+    // A membership row is independent of placement. Read one bounded set for all policies
+    // in a comparison, including any Live rules ancestors, before projecting candidates.
+    public IEnumerable<int> CollectionInputs(LibraryConfiguration local) =>
+        local.SourceCollectionIds.Concat(_live.SelectMany(l => l.Configuration.SourceCollectionIds));
+
+    public static async Task<Dictionary<int, int[]>> ReadMembershipsAsync(
+        RomdDbContext context, IEnumerable<int> sources, int[] titleIds, CancellationToken ct)
+    {
+        var ids = sources.Distinct().ToArray();
+        if (ids.Length == 0 || titleIds.Length == 0)
+            return [];
+
+        var rows = await context.CollectionItems.Where(item =>
+                ids.Contains(item.CollectionId) && titleIds.Contains(item.TitleId))
+            .Select(item => new { item.TitleId, item.CollectionId }).ToListAsync(ct);
+        return rows.GroupBy(item => item.TitleId)
+            .ToDictionary(group => group.Key, group => group.Select(item => item.CollectionId).Order().ToArray());
+    }
+
+    public static IQueryable<int> ExplicitTitles(RomdDbContext context, LibraryConfiguration config)
+    {
+        var additions = config.IncludeTitleIds.ToArray();
+        var ids = config.SourceCollectionIds.ToArray();
+        var individual = context.Titles.Where(t => additions.Contains(t.Id)).Select(t => t.Id);
+        return ids.Length == 0 ? individual : individual.Concat(
+            context.CollectionItems.Where(item => ids.Contains(item.CollectionId)).Select(item => item.TitleId));
+    }
+
     // A handpick or published source bounds the release lookup. Lower Rules additions
     // can still qualify. Preserve earlier members for the review's removal explanations.
     public IQueryable<TitleEntity> Restrict(RomdDbContext context, IQueryable<TitleEntity> titles,
@@ -67,10 +95,9 @@ internal sealed class LibrarySourcePlan
         foreach (var parent in _live)
         {
             var policy = parent.Configuration;
-            if (policy.TitleSelectionMode == LibraryTitleSelectionMode.IncludeOnly)
+            if (policy.TitleSelectionMode != LibraryTitleSelectionMode.Rules)
             {
-                var picks = policy.IncludeTitleIds.ToArray();
-                bound = context.Titles.Where(t => picks.Contains(t.Id)).Select(t => t.Id);
+                bound = ExplicitTitles(context, policy);
                 break;
             }
             if (platforms is null && policy.AllowedPlatformIds.Count > 0)

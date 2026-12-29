@@ -26,7 +26,12 @@ public sealed partial class LibraryDraftEvaluator
         var config = library.Configuration;
         var published = PublishedTitles(library);
         var titles = context.Titles.AsNoTracking();
-        if (config.TitleSelectionMode == SelectionMode.IncludeOnly)
+        if (config.TitleSelectionMode == SelectionMode.Collections)
+        {
+            var selected = LibrarySourcePlan.ExplicitTitles(context, config);
+            titles = titles.Where(t => selected.Contains(t.Id) || published.Any(p => p.TitleId == t.Id));
+        }
+        else if (config.TitleSelectionMode == SelectionMode.IncludeOnly)
             titles = titles.Where(t => config.IncludeTitleIds.Contains(t.Id) || published.Any(p => p.TitleId == t.Id));
         else if (config.AllowedPlatformIds.Count > 0)
             titles = titles.Where(t => config.AllowedPlatformIds.Contains(t.PlatformId) || published.Any(p => p.TitleId == t.Id));
@@ -88,8 +93,13 @@ public sealed partial class LibraryDraftEvaluator
             if (rows.Count == 0)
                 yield break;
 
-            var batch = rows.Select(r => new TitleCandidates(r.Id, r.PlatformId, r.Genre, r.Ratings, [], r.Tracked)).ToArray();
-            var snapshot = await source.ReadPublishedMembersAsync(context, batch.Select(t => t.TitleId).ToArray(), ct);
+            var ids = rows.Select(t => t.Id).ToArray();
+            var memberships = await LibrarySourcePlan.ReadMembershipsAsync(context, source.CollectionInputs(config), ids, ct);
+            var batch = rows.Select(r => new TitleCandidates(r.Id, r.PlatformId, r.Genre, r.Ratings, [], r.Tracked)
+            {
+                CollectionIds = memberships.GetValueOrDefault(r.Id) ?? []
+            }).ToArray();
+            var snapshot = await source.ReadPublishedMembersAsync(context, ids, ct);
             var metadata = batch.Select(t => source.Apply(t, snapshot.Contains(t.TitleId), metadataOnly: true)).ToArray();
             // A live parent's ownership can also affect the editorial selection count
             // for a locally blocked title, even when that title will not be playable.

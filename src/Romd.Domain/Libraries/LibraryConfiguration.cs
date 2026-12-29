@@ -16,7 +16,8 @@ public enum LibrarySourceMode
 public enum LibraryTitleSelectionMode
 {
     Rules = 0,
-    IncludeOnly = 1
+    IncludeOnly = 1,
+    Collections = 2
 }
 
 public enum LibraryConfigurationState
@@ -61,6 +62,15 @@ public sealed record LibraryConfiguration
         UnknownGenrePolicy = UnknownMetadataPolicy.Hide,
         ShowMissingGames = false
     };
+
+    // LibraryCollectionSources owns these links. They are independent of shelf placement.
+    private IReadOnlyList<int> _sourceCollectionIds = Array.Empty<int>();
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<int> SourceCollectionIds
+    {
+        get => _sourceCollectionIds;
+        init => _sourceCollectionIds = value is null ? null! : Array.AsReadOnly(value.Order().ToArray());
+    }
 
     // Scope
     public int? SourceLibraryId { get; init; }
@@ -171,6 +181,19 @@ public static class LibraryConfigurationValidator
 
         if (config.ExcludeTitleIds is null)
             return "Excluded title IDs are required.";
+
+        if (config.SourceCollectionIds is null || config.SourceCollectionIds.Count > 500 ||
+            config.SourceCollectionIds.Any(id => id <= 0) ||
+            config.SourceCollectionIds.Distinct().Count() != config.SourceCollectionIds.Count)
+            return "Choose up to 500 distinct collections.";
+
+        if (config.TitleSelectionMode != LibraryTitleSelectionMode.Collections && config.SourceCollectionIds.Count > 0)
+            return "Choose Collections to select games from collections.";
+
+        if (config.TitleSelectionMode == LibraryTitleSelectionMode.Collections &&
+            (config.AllowedPlatformIds.Count > 0 || config.AllowedGenres.Count > 0 ||
+             config.IncludeTitleIds.Intersect(config.ExcludeTitleIds).Any()))
+            return "Collection selection cannot mix system or genre filters or conflicting game overrides.";
 
         if (config.AllowedPlatformIds.Any(id => id <= 0))
             return "Allowed platform IDs must be valid positive identifiers.";

@@ -2,6 +2,7 @@ namespace Romd.Contracts.Management.Libraries;
 
 public sealed record LibraryConfiguration
 {
+    public IReadOnlyList<string> SourceCollectionIds { get; init; } = [];
     public string? SourceLibraryId { get; init; }
     public LibrarySourceMode SourceMode { get; init; } = LibrarySourceMode.Published;
     public bool InheritCollections { get; init; }

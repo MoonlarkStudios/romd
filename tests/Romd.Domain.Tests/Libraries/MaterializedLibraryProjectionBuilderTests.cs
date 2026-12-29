@@ -8,6 +8,53 @@ namespace Romd.Domain.Tests.Libraries;
 public sealed class MaterializedLibraryProjectionBuilderTests
 {
     [Fact]
+    public void Build_Collections_UnionAndOverridesRemainBoundedByParentAndAccessPolicy()
+    {
+        var selected = NewTitle(100, NewCandidate(1, 1, true, true)) with { CollectionIds = [1, 2], SourceMemberId = 7 };
+        var addition = NewTitle(101, NewCandidate(2, 2, true, true)) with { SourceMemberId = 7 };
+        var config = new LibraryConfiguration
+        {
+            TitleSelectionMode = LibraryTitleSelectionMode.Collections,
+            SourceLibraryId = 7,
+            SourceCollectionIds = [1, 2],
+            IncludeTitleIds = [101]
+        };
+        MaterializedLibraryProjectionBuilder.Build(9, [selected, addition], config)
+            .Titles.Select(t => t.TitleId).ShouldBe([100, 101]);
+        foreach (var title in new[] { selected, addition })
+        {
+            MaterializedLibraryProjectionBuilder.GetTitleBlockReason(title with { SourceMemberId = null }, config)
+                .ShouldBe("OutsideSourceLibrary");
+            MaterializedLibraryProjectionBuilder.GetTitleBlockReason(title with { IsTracked = false }, config)
+                .ShouldBe("Untracked");
+            MaterializedLibraryProjectionBuilder.GetTitleBlockReason(title with { ContentRatings = [] }, config)
+                .ShouldBe("UnknownRatingNeedsReview");
+        }
+        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(selected, config with { ExcludeTitleIds = [100] })
+            .ShouldBe("ManualExclude");
+        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(selected, config with { SourceCollectionIds = [] })
+            .ShouldBe("OutsideSourceCollections");
+    }
+
+    [Fact]
+    public void Validate_CollectionSelection_UsesAnImmutableDistinctSetAndRejectsAmbiguousInputs()
+    {
+        var ids = new List<int> { 5, 2 };
+        var config = new LibraryConfiguration { TitleSelectionMode = LibraryTitleSelectionMode.Collections, SourceCollectionIds = ids };
+        ids.Clear();
+        config.SourceCollectionIds.ShouldBe([2, 5]);
+        LibraryConfigurationValidator.Validate(config).ShouldBeNull();
+        LibraryConfigurationValidator.Validate(config with { SourceCollectionIds = [] }).ShouldBeNull();
+        LibraryConfigurationValidator.Validate(config with { SourceCollectionIds = [1, 1] }).ShouldNotBeNull();
+        LibraryConfigurationValidator.Validate(config with { SourceCollectionIds = Enumerable.Range(1, 501).ToArray() }).ShouldNotBeNull();
+        LibraryConfigurationValidator.Validate(config with { AllowedGenres = ["RPG"] }).ShouldNotBeNull();
+        LibraryConfigurationValidator.Validate(config with { AllowedPlatformIds = [1] }).ShouldNotBeNull();
+        LibraryConfigurationValidator.Validate(config with { IncludeTitleIds = [2], ExcludeTitleIds = [2] }).ShouldNotBeNull();
+        LibraryConfigurationValidator.Validate(config with { TitleSelectionMode = LibraryTitleSelectionMode.Rules }).ShouldNotBeNull();
+        LibraryConfigurationValidator.Validate(config with { TitleSelectionMode = LibraryTitleSelectionMode.IncludeOnly }).ShouldNotBeNull();
+    }
+
+    [Fact]
     public void Build_SystemOutsideScope_ExcludesAndExplainsConsistently()
     {
         var title = NewTitle(NewCandidate(1, 1, true, true));

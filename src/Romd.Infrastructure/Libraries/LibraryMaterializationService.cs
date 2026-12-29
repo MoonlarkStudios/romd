@@ -74,8 +74,8 @@ public sealed class LibraryMaterializationService(
 
         var platformIdsNeedingRebuild = await catalogProjection.GetPlatformIdsNeedingRebuildAsync(ct);
         var blocked = platformIdsNeedingRebuild.Count != 0 &&
-            (library.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.IncludeOnly
-                ? (await libraryRepo.GetHandpickedPlatformIdsAsync(library.Configuration.IncludeTitleIds, ct)).Any(platformIdsNeedingRebuild.Contains)
+            (library.Configuration.TitleSelectionMode != LibraryTitleSelectionMode.Rules
+                ? (await libraryRepo.GetSelectedPlatformIdsAsync(library.Configuration, ct)).Any(platformIdsNeedingRebuild.Contains)
                 : MaterializationCatalogGate.IsBlocked(library.Configuration, platformIdsNeedingRebuild));
         if (blocked)
         {

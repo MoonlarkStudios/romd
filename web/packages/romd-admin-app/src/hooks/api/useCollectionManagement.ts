@@ -109,8 +109,9 @@ function getApiErrorMessage(error: unknown, fallback: string): string {
   return error.detail ?? error.title ?? fallback;
 }
 
-export function useCollections(systemKey?: string) {
+export function useCollections(systemKey?: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: collectionKeys.list(systemKey),
     queryFn: async () => {
       return collectPages(async (cursor) => {

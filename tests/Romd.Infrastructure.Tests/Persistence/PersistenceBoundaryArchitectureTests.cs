@@ -253,6 +253,7 @@ public sealed class PersistenceBoundaryArchitectureTests
         // Serialize graph edits with a fixed advisory key and hold a shared lock on the proposed source row.
         Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "LockLibraryGraphAsync", "ExecuteSqlRawAsync"),
         Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "LockLibraryGraphAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "LockSelectionSourcesAsync", "ExecuteSqlInterpolatedAsync"),
         // A recursive ancestor query rejects cycles. Compare staged and published keys before replacing the snapshot.
         Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "WouldCreateCycleAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "InvalidateDerivedLibrariesAsync", "SqlQuery"),

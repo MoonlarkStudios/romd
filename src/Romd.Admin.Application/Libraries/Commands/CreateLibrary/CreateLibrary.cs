@@ -57,6 +57,8 @@ public sealed class CreateLibraryCommandHandler(IReferenceCatalogService referen
         {
             receipt = await unitOfWork.ExecuteInTransactionAsync<Library>(async token =>
             {
+                if (command.Configuration is { SourceCollectionIds.Count: > 0 } proposed)
+                    await libraryRepository.LockSelectionSourcesAsync(proposed.SourceCollectionIds, token);
                 await libraryRepository.LockLibraryGraphAsync(command.Configuration.SourceLibraryId, token);
                 if (command.Configuration.SourceLibraryId is int sourceId &&
                     !await libraryRepository.CanUseSourceAsync(null, sourceId, command.Configuration.SourceMode, token))

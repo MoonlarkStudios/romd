@@ -71,11 +71,13 @@ export function LibrarySource({
   value,
   onChange,
   inModal = false,
+  limitCollections = false,
 }: {
   currentId?: string;
   value: SourceSettings;
   onChange: (value: SourceSettings) => void;
   inModal?: boolean;
+  limitCollections?: boolean;
 }) {
   const libraries = useLibraries();
   const mode = value.sourceMode;
@@ -125,7 +127,10 @@ export function LibrarySource({
         </Group>
       </Radio.Group>
       <Select
-        label="Game source"
+        label={limitCollections ? 'Limit to games in' : 'Game source'}
+        description={
+          limitCollections ? 'The limit also applies to individual additions.' : undefined
+        }
         required={needsLibrary}
         placeholder="Choose a source library"
         searchable

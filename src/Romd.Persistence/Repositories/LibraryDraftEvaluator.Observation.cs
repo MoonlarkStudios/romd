@@ -43,11 +43,11 @@ public sealed partial class LibraryDraftEvaluator
             var dirty = await catalog.GetPlatformIdsNeedingRebuildAsync(ct);
             if (dirty.Count > 0)
             {
-                bool handpicked = config.TitleSelectionMode == SelectionMode.IncludeOnly;
-                var systems = handpicked
-                    ? await libraries.GetHandpickedPlatformIdsAsync(config.IncludeTitleIds, ct)
+                bool explicitSelection = config.TitleSelectionMode != SelectionMode.Rules;
+                var systems = explicitSelection
+                    ? await libraries.GetSelectedPlatformIdsAsync(config, ct)
                     : config.AllowedPlatformIds;
-                if ((!handpicked && systems.Count == 0) || systems.Any(dirty.Contains))
+                if ((!explicitSelection && systems.Count == 0) || systems.Any(dirty.Contains))
                     return Error.Conflict("Libraries.CatalogUpdating", "A system used by this library is updating. Try again when it finishes.");
             }
         }

@@ -22,13 +22,15 @@ import {
   IconListCheck,
   IconPlus,
   IconSearch,
+  IconStack2,
 } from '@tabler/icons-react';
 import { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useCreateLibrary, useLibraries } from '../../hooks/api/useLibraryManagement';
 import { usePlatforms } from '../../hooks/api/usePlatforms';
+import { CollectionSources } from './CollectionSources';
 import classes from './Libraries.module.css';
 import { LibrarySource, requiresSource, type SourceSettings } from './LibrarySource';
 import { TitleOverridePicker } from './libraryForm';
@@ -41,7 +43,7 @@ import {
 } from './libraryOptions';
 import { publicationStatus } from './libraryRefresh';
 
-type LibrarySelection = 'AllTitles' | 'Rules' | 'IncludeOnly';
+type LibrarySelection = 'AllTitles' | 'Rules' | 'IncludeOnly' | 'Collections';
 
 export function Libraries() {
   const libraries = useLibraries();
@@ -61,10 +63,21 @@ export function Libraries() {
       preventScrollReset: true,
     });
   };
-  const [opened, setOpened] = useState(false);
+  const { state } = useLocation();
+  const [sourceIds, setSourceIds] = useState<string[]>(() => {
+    const selected: unknown = state?.buildFromCollections;
+    return Array.isArray(selected)
+      ? [
+          ...new Set(selected.filter((id): id is string => typeof id === 'string')),
+        ].slice(0, 500)
+      : [];
+  });
+  const [opened, setOpened] = useState(sourceIds.length > 0);
   const [name, setName] = useState('');
   const [ratingAge, setRatingAge] = useState<MaxMinimumAgeValue>('18');
-  const [selection, setSelection] = useState<LibrarySelection>('Rules');
+  const [selection, setSelection] = useState<LibrarySelection>(
+    sourceIds.length ? 'Collections' : 'Rules',
+  );
   const [source, setSource] = useState<SourceSettings>({
     sourceLibraryId: null,
     sourceMode: 'Published',
@@ -78,7 +91,7 @@ export function Libraries() {
     if (value === 'AllTitles') {
       setSelection('AllTitles');
       if (!name.trim()) setName('All Titles');
-    } else if (value === 'Rules' || value === 'IncludeOnly') {
+    } else if (value === 'Rules' || value === 'IncludeOnly' || value === 'Collections') {
       setSelection(value);
     }
   };
@@ -120,6 +133,7 @@ export function Libraries() {
               });
               setSystems([]);
               setGames([]);
+              setSourceIds([]);
               create.reset();
               setOpened(true);
             }}
@@ -276,7 +290,11 @@ export function Libraries() {
                   >
                     {library.configuration?.titleSelectionMode === 'IncludeOnly'
                       ? 'Handpicked games'
-                      : 'Selected by rules'}
+                      : library.configuration?.titleSelectionMode === 'Collections'
+                        ? 'Built from ' +
+                          (library.configuration.sourceCollectionIds?.length ?? 0) +
+                          ' collections'
+                        : 'Selected by rules'}
                   </Text>
                 </div>
                 <Text
@@ -326,7 +344,7 @@ export function Libraries() {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (needsLibrary) return;
+            if (needsLibrary || (selection === 'Collections' && !sourceIds.length)) return;
             const library = await create
               .mutateAsync({
                 name: name.trim(),
@@ -337,6 +355,11 @@ export function Libraries() {
                         ...defaultLibraryConfiguration,
                         ...(source.sourceLibraryId ? source : {}),
                         titleSelectionMode: selection,
+                        ...(selection === 'Collections'
+                          ? {
+                              sourceCollectionIds: sourceIds,
+                            }
+                          : {}),
                         allowedSystemKeys: selection === 'Rules' ? systems : [],
                         includeTitleIds: selection === 'IncludeOnly' ? games : [],
                         contentRatingPolicy: {
@@ -367,7 +390,7 @@ export function Libraries() {
               <SimpleGrid
                 cols={{
                   base: 1,
-                  sm: 3,
+                  sm: 2,
                 }}
                 spacing="sm"
                 mt="xs"
@@ -453,11 +476,45 @@ export function Libraries() {
                     Include only the games you select.
                   </Text>
                 </Radio.Card>
+                <Radio.Card
+                  value="Collections"
+                  className={classes.selectionCard}
+                >
+                  <Group
+                    gap="xs"
+                    wrap="nowrap"
+                  >
+                    <IconStack2
+                      size={18}
+                      aria-hidden
+                    />
+                    <Text
+                      size="sm"
+                      fw={650}
+                    >
+                      Build from collections
+                    </Text>
+                    <Radio.Indicator ml="auto" />
+                  </Group>
+                  <Text
+                    c="dimmed"
+                    size="xs"
+                  >
+                    Combine shared selections and review changes before publishing.
+                  </Text>
+                </Radio.Card>
               </SimpleGrid>
             </Radio.Group>
+            {selection === 'Collections' && (
+              <CollectionSources
+                value={sourceIds}
+                onChange={setSourceIds}
+              />
+            )}
             {selection !== 'AllTitles' && (
               <LibrarySource
                 value={source}
+                limitCollections={selection === 'Collections'}
                 onChange={setSource}
                 inModal
               />
@@ -522,7 +579,9 @@ export function Libraries() {
               <Button
                 type="submit"
                 {...workspaceActionProps}
-                disabled={needsLibrary || !name.trim()}
+                disabled={
+                  needsLibrary || !name.trim() || (selection === 'Collections' && !sourceIds.length)
+                }
                 loading={create.isPending}
               >
                 Create draft

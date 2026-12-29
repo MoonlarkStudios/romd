@@ -557,6 +557,74 @@ describe('Collections', () => {
     );
   });
 
+  it('keeps the selection through search and sends every collection to the library builder', async () => {
+    function Builder() {
+      const { state } = useLocation();
+      return <p>{state.buildFromCollections.join(',')}</p>;
+    }
+    render(
+      <Routes>
+        <Route
+          path="/"
+          element={<Collections />}
+        />
+        <Route
+          path="/libraries"
+          element={<Builder />}
+        />
+      </Routes>,
+    );
+    await userEvent.click(
+      await screen.findByRole('checkbox', {
+        name: 'Select Essential RPGs for a library',
+      }),
+    );
+    await userEvent.type(
+      screen.getByRole('textbox', {
+        name: 'Find a collection',
+      }),
+      'recent',
+    );
+    expect(screen.queryByText('Essential RPGs')).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('checkbox', {
+        name: 'Select Recently Added for a library',
+      }),
+    );
+    await userEvent.click(
+      screen.getByRole('link', {
+        name: 'Build library from 2',
+      }),
+    );
+    expect(await screen.findByText('rpgs,recent')).toBeInTheDocument();
+  });
+
+  it('links game sources even if the collection is not displayed on any shelf', async () => {
+    vi.mocked(listLibraries).mockResolvedValue({
+      data: finalPage([
+        {
+          id: 'kids',
+          name: 'Kids',
+          collectionIds: [],
+          configuration: {
+            ...defaultLibraryConfiguration,
+            titleSelectionMode: 'Collections',
+            sourceCollectionIds: [
+              'rpgs',
+            ],
+          },
+        },
+      ]),
+    } as never);
+    render(<Collections />);
+    const link = await screen.findByRole('link', {
+      name: 'Kids',
+    });
+    expect(link).toHaveAttribute('href', '/libraries/kids?tab=games');
+    expect(screen.getByText('Supplies games to')).toBeInTheDocument();
+    expect(screen.getAllByText('Not used in a library')).toHaveLength(1);
+  });
+
   it('links batched library associations without per-collection requests', async () => {
     vi.mocked(listLibraries).mockResolvedValue({
       data: finalPage([
@@ -589,6 +657,7 @@ describe('Collections', () => {
     render(<Collections />);
     expect(await screen.findByText('Essential RPGs')).toBeInTheDocument();
     expect(listLibraries).not.toHaveBeenCalled();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.queryByText('Not used in a library')).not.toBeInTheDocument();
   });
 

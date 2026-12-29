@@ -9,6 +9,7 @@ namespace Romd.Persistence.Entities;
 
 public sealed class LibraryEntity : EntityBase, IEditableEntity
 {
+    public List<LibraryCollectionSourceEntity> SelectionSources { get; set; } = [];
     public int? SourceLibraryId { get; set; }
     public int[] HiddenInheritedCollectionIds { get; set; } = [];
     public bool HasCustomShelfOrder { get; set; }
@@ -89,10 +90,20 @@ public sealed class LibraryEntity : EntityBase, IEditableEntity
         if (parsed.State == LibraryConfigurationState.Valid && parsed.Configuration.SourceLibraryId != SourceLibraryId)
             parsed = new(LibraryConfiguration.InvalidFailClosedSentinel, LibraryConfigurationState.Invalid,
                 "The source library does not match the saved library configuration.");
+        var configuration = parsed.Configuration;
+        if (parsed.State == LibraryConfigurationState.Valid && SelectionSources.Count > 0)
+        {
+            configuration = configuration with { SourceCollectionIds = SelectionSources.Select(s => s.CollectionId).ToArray() };
+            if (LibraryConfigurationValidator.Validate(configuration) is { } error)
+            {
+                configuration = LibraryConfiguration.InvalidFailClosedSentinel;
+                parsed = new(configuration, LibraryConfigurationState.Invalid, error);
+            }
+        }
         return Library.RehydrateWithMaterializationGeneration(
             Id,
             Name,
-            parsed.Configuration,
+            configuration,
             parsed.State,
             parsed.Error,
             IsDefault,
@@ -114,6 +125,8 @@ public sealed class LibraryEntity : EntityBase, IEditableEntity
             Id = domain.Id,
             Name = domain.Name,
             SourceLibraryId = domain.Configuration.SourceLibraryId,
+            SelectionSources = domain.Configuration.SourceCollectionIds.Select(id =>
+                new LibraryCollectionSourceEntity { LibraryId = domain.Id, CollectionId = id }).ToList(),
             ConfigurationJson = JsonSerializer.Serialize(domain.Configuration),
             ConfigurationState = domain.ConfigurationState.ToString(),
             ConfigurationError = domain.ConfigurationError,

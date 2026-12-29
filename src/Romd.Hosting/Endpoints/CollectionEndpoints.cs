@@ -53,7 +53,7 @@ public static class CollectionEndpoints
         group.MapDelete("{collectionId}", DeleteCollection)
             .WithName("DeleteCollection")
             .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblems(StatusCodes.Status404NotFound)
+            .ProducesProblems(StatusCodes.Status404NotFound, StatusCodes.Status409Conflict)
             .RequireAuthorization(AuthorizationPolicies.RequireManager);
 
         group.MapGet("{collectionId}/items", ListItems).WithName("ListCollectionItems").Produces<Page<CollectionItem>>().ProducesProblems(400, 404).RequireAuthorization(AuthorizationPolicies.RequireUser);

@@ -102,6 +102,7 @@ public static class LibraryMapping
             IncludeUntrackedTitles = config.IncludeUntrackedTitles,
             ShowMissingGames = config.ShowMissingGames,
             SelectedDiscSetIds = config.SelectedDiscSetIds.Select(IdCoder.Encode).ToList(),
+            SourceCollectionIds = config.SourceCollectionIds.Select(IdCoder.Encode).ToArray(),
             IncludeTitleIds = config.IncludeTitleIds.Select(IdCoder.Encode).ToList(),
             ExcludeTitleIds = config.ExcludeTitleIds.Select(IdCoder.Encode).ToList()
         };

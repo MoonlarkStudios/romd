@@ -34,6 +34,7 @@ public static class LibraryConfigurationContractMapping
         {
             DomainLibraryTitleSelectionMode.Rules => Contract.LibraryTitleSelectionMode.Rules,
             DomainLibraryTitleSelectionMode.IncludeOnly => Contract.LibraryTitleSelectionMode.IncludeOnly,
+            DomainLibraryTitleSelectionMode.Collections => Contract.LibraryTitleSelectionMode.Collections,
             _ => throw UnmirroredDomainValue(value)
         };
 
@@ -42,6 +43,7 @@ public static class LibraryConfigurationContractMapping
         {
             Contract.LibraryTitleSelectionMode.Rules => DomainLibraryTitleSelectionMode.Rules,
             Contract.LibraryTitleSelectionMode.IncludeOnly => DomainLibraryTitleSelectionMode.IncludeOnly,
+            Contract.LibraryTitleSelectionMode.Collections => DomainLibraryTitleSelectionMode.Collections,
             _ => throw UnmirroredContractValue(value)
         };
 

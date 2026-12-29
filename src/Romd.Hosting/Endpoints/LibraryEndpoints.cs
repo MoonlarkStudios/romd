@@ -308,6 +308,7 @@ public static class LibraryEndpoints
         var sourceId = RequestBodyIds.CollectOptional(dto.SourceLibraryId, "configuration.sourceLibraryId", failures);
         var excludedDatIds = RequestBodyIds.Collect(dto.ExcludedDatIds, "configuration.excludedDatIds", failures);
         var selectedDiscSetIds = RequestBodyIds.Collect(dto.SelectedDiscSetIds, "configuration.selectedDiscSetIds", failures);
+        var sourceCollectionIds = RequestBodyIds.Collect(dto.SourceCollectionIds, "configuration.sourceCollectionIds", failures);
         var includeTitleIds = RequestBodyIds.Collect(dto.IncludeTitleIds, "configuration.includeTitleIds", failures);
         var excludeTitleIds = RequestBodyIds.Collect(dto.ExcludeTitleIds, "configuration.excludeTitleIds", failures);
         var systemIds = await referenceCatalog.CollectBodySystemKeysAsync(
@@ -333,6 +334,7 @@ public static class LibraryEndpoints
             SourceLibraryId = sourceId,
             SourceMode = dto.SourceMode.ToDomain(),
             InheritCollections = dto.InheritCollections,
+            SourceCollectionIds = sourceCollectionIds,
             IncludeTitleIds = includeTitleIds,
             ExcludeTitleIds = excludeTitleIds
         };

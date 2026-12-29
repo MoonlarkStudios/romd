@@ -2,15 +2,16 @@
 
 A library determines which games a person can access, which rating policy
 applies and which collections they see. Each account can have one assigned
-library, wherever the person plays. Collections organize games without granting
-additional access. Start with [Your first library](first-library.md) for a
+library, wherever the person plays. Choose collections as game sources,
+display them as shelves, or use them for both purposes. Start with [Your first library](first-library.md) for a
 complete walkthrough.
 
 ## Create or open a library
 
 Use **Libraries → New library** to name the library and set a maximum
-content-rating age. Choose **Select with rules** to set systems or **Handpick
-games** to pick individual titles, then choose **Create draft**. The library
+content-rating age. Choose **Select with rules** to set systems, **Handpick
+games** for individual titles, or **Build from collections** to combine lists.
+Choose **Create draft**. The library
 list and **Overview** show distinct owned games alongside published releases.
 Regional versions and revisions can give one game several releases.
 
@@ -19,6 +20,31 @@ unpublished changes** to find libraries awaiting their first publication or an
 update. Choose **Invalid library rules** to find libraries that need repair
 before publication. The Dashboard links to these same lists. Returning from a
 library keeps your search and status filter.
+
+## Combine collections
+
+For example, start in **Collections** and select **GameCube Essentials**,
+**Nintendo Top 50** and **PS1 Essentials**. Selections survive searches.
+Choose **Build library from 3**, name it **My Library** and create the draft.
+A game in two lists counts once. Each collection keeps its own order.
+
+**Games** shows which collections supply each game. Search the catalog to
+see games outside your selection too. Use **Automatic** to follow shared
+lists, **Include individually** to keep a game if it leaves all the lists,
+or **Exclude from this library** to hide it even when several lists supply it.
+These exceptions stay local. Tracking, age, ownership, file restrictions
+and any source library limit still apply. With no sources, only individual
+additions can qualify. With neither, the draft has no games.
+
+Choose up to 500 collections. Moving from handpicks keeps them as individual
+additions unless you choose **Start from collections only**. Check the
+added and removed games before saving. This mode clears local system and
+genre filters. A separate library can apply those filters to this one.
+
+Choose **Shelves** to display any of the lists. You can also display a
+different collection, such as **Start Here**. Only accessible games appear.
+Review and publish to change game access. Later membership changes flag
+the draft for a fresh review. A shelf reorder alone leaves selection intact.
 
 ## Start from another library
 
@@ -129,7 +155,7 @@ order. The spotlight draws up to three different games from the first three
 collections. The lead collection moves to the end of the rails. Use **Open
 collection** to see a complete shelf in play order, **Collections** for every
 visible shelf, or **Games** to search and inspect individual games. An empty
-shelf stays available for inspection from the library’s **Collections** tab.
+shelf stays available for inspection from the library’s **Shelves** tab.
 
 The preview shows shared audience content at desktop, tablet and mobile
 widths. It leaves out personal history, private notes, bookmarks, downloads
@@ -152,7 +178,7 @@ again when prompted.
 
 ## Arrange collections
 
-Use **Collections** to attach, detach, reorder and feature shared collections.
+Use **Shelves** to attach, detach, reorder and feature shared collections.
 Attachment controls placement for this audience. Editing a shared collection
 changes it for all attached libraries. A newly added game that people can
 already access can appear on a shelf immediately. Removing it from the shelf
@@ -162,7 +188,7 @@ attached collections** to reorder them. See [Collections](collection-workspace.m
 
 Turn on **Inherit collections** alongside **Game source** to follow the
 source's shelves. This takes effect when you save. Collections already attached
-locally stay local. Hide an inherited shelf in **Collections** and attach it
+locally stay local. Hide an inherited shelf in **Shelves** and attach it
 again to restore it. Rearranging or featuring shelves here preserves your
 layout as the source adds new shelves at the end. Adding a local shelf can
 also preserve the current order and featured settings here. Removing a shelf from the

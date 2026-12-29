@@ -2,7 +2,9 @@
 
 Collections are ordered lists you can reuse across audience libraries. Open
 **Collections** in the admin app to create one or edit an existing collection.
-Edits affect every attached library. Each library's access rules still apply.
+A collection can supply games to a library, appear as a shelf or do both.
+Shelf edits appear immediately for games the audience can already access.
+Changes to game selection take effect when you publish the library.
 System collections are read-only. **Audiences** and **Preview** require Admin
 access.
 
@@ -18,9 +20,20 @@ Each addition saves separately. If a batch stops, successful additions remain
 saved and the remaining games stay selected for retry. If a note fails to save,
 the editor keeps your text and shows the error beside it.
 
+## Use a collection for games
+
+Admins can select multiple rows across searches and choose **Build library**
+to combine their games. The collection workspace also offers **Build library**
+to start with just this list. To change an existing library, open **Games**
+and choose **Build from collections**. Overlapping games count once.
+
+Look for **Supplies games to** before changing members. Each linked library
+will need review. Remove this source in each library before deleting the
+collection. **Shown as a shelf in** lists its separate display placements.
+
 ## Attach audiences
 
-Choose **Add to libraries** in **Build**, or open **Audiences**. Search by
+To show a shelf, choose **Add to libraries** in **Build**, or open **Audiences**. Search by
 library name and select one or more destinations. The workspace confirms how
 many libraries were updated. If some fail, check the message for each library
 and retry the remaining selection.

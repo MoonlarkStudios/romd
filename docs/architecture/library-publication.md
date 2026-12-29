@@ -86,6 +86,29 @@ the next Published link. Updates mark the affected libraries for review in
 the same transaction. Review acceptance and worker activation require the
 current child revision. No dependent publication job is enqueued.
 
+## Collection sources
+
+The `Collections` selection mode (2) uses the distinct union of selected
+collection members and individual inclusions, minus explicit exclusions.
+An empty selection stays empty. The optional source library bounds every
+candidate, including individual additions. Tracking, ratings, ownership,
+DAT and disc policy still apply. Local genre and system filters must be empty.
+Admin accepts up to 500 distinct `sourceCollectionIds` in this mode only.
+The authoritative links live in `LibraryCollectionSources`. Library summaries
+use `collectionIds` for effective shelf placement independently.
+
+The saved evaluator and worker restrict title queries before joining releases.
+The comparison evaluator also inspects the full catalog for excluded titles.
+Each reads memberships for all relevant policies, including Live rules
+ancestors. Only the requested rows expose the local contributing collection
+IDs in the Admin configuration preview. Comparison cursors bind membership
+versions even for proposed sources absent from the saved policy.
+
+Collection membership writes rotate the selection revision and propagate
+through Live rules children. Reordering, changing notes and editing artwork
+leave that revision alone. Each audience retains its published generation
+until explicit publication. See [collection item mutations](backend-mutations.md#collection-item-mutations).
+
 ## Counts and collections
 
 Admin library `itemCount` counts releases. One title can have several regional

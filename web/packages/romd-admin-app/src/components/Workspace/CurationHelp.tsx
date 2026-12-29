@@ -37,7 +37,8 @@ export function CurationHelp({ concept }: { concept: 'Collections' | 'Libraries'
                 A library defines the titles and collections available to its audience.
               </Text>
               <Text size="sm">
-                Choose its titles, set access rules, and assign the people who use it.
+                Build from collections, handpick games, or select by rules. Review and publish to
+                change access.
               </Text>
               <Text
                 size="sm"
@@ -53,7 +54,8 @@ export function CurationHelp({ concept }: { concept: 'Collections' | 'Libraries'
                 A collection is an ordered selection of titles, reusable across libraries.
               </Text>
               <Text size="sm">
-                Choose its titles and their order, then attach it to the libraries where it belongs.
+                Use it as a game source, display it as a shelf, or do both. Source changes take
+                effect when you publish the library.
               </Text>
               <Text
                 size="sm"

@@ -168,6 +168,20 @@ not flush or commit creation.
 
 ## Collection item mutations
 
+Library create and update lock the selected `Collections` rows `FOR SHARE`
+in ID order before locking the library graph and validating the requested
+sources. `LibraryCollectionSources` has a reverse index and a restrictive
+foreign key. Removing an active source returns 409, including a racing
+foreign-key conflict. Deleting a library removes its own source links.
+
+The `collection_selection_changed` trigger covers membership changes,
+including title merges and cascading removal. It updates each affected
+`MembershipRevision`, then rotates publication revisions on direct
+users of those sources and their Live rules descendants. It locks each
+level in library ID order before reading the next. Additions preserve
+any pending removal flag. Removals and substitutions set it. No trigger
+writes published projections or schedules a publication.
+
 Collection writes validate normalized names (200 characters), descriptions
 (2,000 characters), and item notes (500 characters) before changing state;
 invalid input returns a field-specific 400 error. Domain operations retain their

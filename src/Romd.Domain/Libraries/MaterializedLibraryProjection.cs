@@ -189,6 +189,10 @@ public static class MaterializedLibraryProjectionBuilder
             return "NotInIncludeList";
         }
 
+        if (config.TitleSelectionMode == LibraryTitleSelectionMode.Collections &&
+            !config.IncludeTitleIds.Contains(title.TitleId) && !title.CollectionIds.Any(config.SourceCollectionIds.Contains))
+            return "OutsideSourceCollections";
+
         if (config.SourceLibraryId is int sourceId && title.SourceMemberId != sourceId &&
             !(config.TitleSelectionMode == LibraryTitleSelectionMode.Rules && config.IncludeTitleIds.Contains(title.TitleId)))
             return "OutsideSourceLibrary";

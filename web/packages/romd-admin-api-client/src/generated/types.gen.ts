@@ -1304,6 +1304,7 @@ export type LibraryCollection = {
 };
 
 export type LibraryConfiguration = {
+    sourceCollectionIds?: Array<string>;
     sourceLibraryId?: null | string;
     sourceMode?: LibrarySourceMode;
     inheritCollections?: boolean;
@@ -1392,6 +1393,7 @@ export type LibraryEvaluationTitle = {
     ratingCategory: null | string;
     ratingAge: null | number;
     attachedCollectionCount: number;
+    sourceCollectionIds?: Array<string>;
 };
 
 export type LibraryFacet = {
@@ -1506,7 +1508,7 @@ export type LibraryTitleReleaseDiagnostics = {
     vfsPathError?: null | string;
 };
 
-export type LibraryTitleSelectionMode = 'Rules' | 'IncludeOnly';
+export type LibraryTitleSelectionMode = 'Rules' | 'IncludeOnly' | 'Collections';
 
 export type LibraryTitleVisibility = {
     titleId: string;
@@ -8189,6 +8191,10 @@ export type DeleteCollectionErrors = {
      * Not Found
      */
     404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
 };
 
 export type DeleteCollectionError = DeleteCollectionErrors[keyof DeleteCollectionErrors];

@@ -10275,6 +10275,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -24669,6 +24679,12 @@
       "LibraryConfiguration": {
         "type": "object",
         "properties": {
+          "sourceCollectionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "sourceLibraryId": {
             "type": [
               "null",
@@ -25067,6 +25083,12 @@
           "attachedCollectionCount": {
             "type": "integer",
             "format": "int32"
+          },
+          "sourceCollectionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -25579,7 +25601,8 @@
       "LibraryTitleSelectionMode": {
         "enum": [
           "Rules",
-          "IncludeOnly"
+          "IncludeOnly",
+          "Collections"
         ]
       },
       "LibraryTitleVisibility": {

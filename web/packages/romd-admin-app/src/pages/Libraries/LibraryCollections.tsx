@@ -76,7 +76,13 @@ function matchesPlacement(filter: string, shelf?: LibraryPreviewCollection) {
   }
 }
 
-export function LibraryCollections({ libraryId }: { libraryId: string }) {
+export function LibraryCollections({
+  libraryId,
+  sourceIds = [],
+}: {
+  libraryId: string;
+  sourceIds?: string[];
+}) {
   const query = useLibraryAttachments(libraryId);
   const all = useCollections();
   const save = useSetLibraryAttachments(libraryId);
@@ -127,6 +133,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
       value: c.id,
       label: c.name,
     }));
+  const suggestions = options.filter((option) => sourceIds.includes(option.value));
   const attach = async (id: string, created = false) => {
     try {
       await save.mutateAsync({
@@ -169,7 +176,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
             c="dimmed"
             mt="xs"
           >
-            Shared curation, arranged just for them.
+            Arrange the shelves people see. Adding or removing a shelf leaves game access unchanged.
           </Text>
         </div>
         <Group>
@@ -192,6 +199,64 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
           </Button>
         </Group>
       </Group>
+      {query.isSuccess && suggestions.length > 0 && (
+        <Stack gap="xs">
+          <Text
+            size="sm"
+            fw={600}
+          >
+            Game sources without a shelf
+          </Text>
+          <Text
+            size="xs"
+            c="dimmed"
+          >
+            New shelves are featured. You can change their order and feature settings below.
+          </Text>
+          {suggestions.length > 1 && (
+            <Button
+              variant="light"
+              w="fit-content"
+              disabled={unavailable}
+              onClick={() =>
+                save.mutate({
+                  expected: items,
+                  collections: [
+                    ...items,
+                    ...suggestions.map(({ value }) => ({
+                      collectionId: value,
+                      isFeatured: true,
+                    })),
+                  ],
+                })
+              }
+            >
+              Show all {suggestions.length} as shelves
+            </Button>
+          )}
+          <Group
+            gap="xs"
+            mah="12rem"
+            style={{
+              overflowY: 'auto',
+            }}
+          >
+            {suggestions.map((option) => (
+              <Button
+                key={option.value}
+                disabled={unavailable}
+                variant="light"
+                size="xs"
+                maw="100%"
+                title={option.label}
+                onClick={() => attach(option.value)}
+              >
+                Show {option.label} as a shelf
+              </Button>
+            ))}
+          </Group>
+        </Stack>
+      )}
       <Group justify="space-between">
         <NativeSelect
           label="Show collections"
@@ -319,6 +384,9 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
                     >
                       {row.name}
                     </Text>
+                    {sourceIds.includes(row.collectionId) && (
+                      <Badge variant="light">Game source</Badge>
+                    )}
                     {row.isInherited && <Badge variant="light">Inherited</Badge>}
                     {row.libraryCount > 1 && (
                       <Badge

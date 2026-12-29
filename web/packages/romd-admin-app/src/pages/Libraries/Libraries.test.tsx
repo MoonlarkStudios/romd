@@ -837,6 +837,157 @@ describe('audience libraries', () => {
     await waitFor(() => expect(screen.getByText(/A library defines/)).toBeVisible());
   });
 
+  it('opens a draft from selected collections and submits the edited sources without attaching shelves', async () => {
+    vi.mocked(createLibrary).mockResolvedValue({
+      data: library,
+    } as never);
+    render(
+      <Routes>
+        <Route
+          path="/libraries"
+          element={<Libraries />}
+        />
+        <Route
+          path="/libraries/:libraryId"
+          element={<div>Draft created</div>}
+        />
+      </Routes>,
+      {
+        routerOptions: {
+          initialEntries: [
+            {
+              pathname: '/libraries',
+              state: {
+                buildFromCollections: [
+                  'coop',
+                  'arcade',
+                ],
+              },
+            },
+          ],
+        },
+      },
+    );
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(
+      dialog.getByRole('radio', {
+        name: /Build from collections/,
+      }),
+    ).toHaveAttribute('aria-checked', 'true');
+    await userEvent.type(
+      dialog.getByRole('textbox', {
+        name: 'Library name',
+      }),
+      'My Library',
+    );
+    await userEvent.click(
+      await dialog.findByRole('button', {
+        name: 'Remove Couch Co-op as a game source',
+      }),
+    );
+    await userEvent.click(
+      dialog.getByRole('button', {
+        name: 'Choose collections',
+      }),
+    );
+    expect(
+      dialog.getByRole('checkbox', {
+        name: 'Couch Co-op',
+      }),
+    ).not.toBeChecked();
+    expect(
+      dialog.getByRole('checkbox', {
+        name: 'Arcade Essentials',
+      }),
+    ).toBeChecked();
+    await userEvent.click(
+      dialog.getByRole('checkbox', {
+        name: 'Couch Co-op',
+      }),
+    );
+    await userEvent.click(
+      dialog.getByRole('button', {
+        name: 'Create draft',
+      }),
+    );
+    expect(await screen.findByText('Draft created')).toBeInTheDocument();
+    expect(createLibrary).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          name: 'My Library',
+          configuration: expect.objectContaining({
+            titleSelectionMode: 'Collections',
+            sourceCollectionIds: [
+              'arcade',
+              'coop',
+            ],
+            includeUntrackedTitles: false,
+            includeTitleIds: [],
+          }),
+        }),
+      }),
+    );
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
+    expect(materializeLibrary).not.toHaveBeenCalled();
+  });
+
+  it('keeps handpicks until explicitly reset and previews the exact sources to save', async () => {
+    vi.mocked(updateLibrary).mockResolvedValue({
+      data: library,
+    } as never);
+    render(
+      <LibraryGames
+        library={{
+          ...library,
+          configuration: {
+            ...defaultLibraryConfiguration,
+            titleSelectionMode: 'IncludeOnly',
+            includeTitleIds: [
+              'game',
+            ],
+          },
+        }}
+        onDirtyChange={() => {}}
+      />,
+    );
+    await userEvent.click(
+      screen.getByRole('radio', {
+        name: 'Build from collections',
+      }),
+    );
+    expect(screen.getByText(/Your handpicks stay included/)).toBeInTheDocument();
+    await userEvent.click(
+      await screen.findByRole('checkbox', {
+        name: 'Couch Co-op',
+      }),
+    );
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Start from collections only',
+      }),
+    );
+    const expected = expect.objectContaining({
+      body: expect.objectContaining({
+        configuration: expect.objectContaining({
+          titleSelectionMode: 'Collections',
+          sourceCollectionIds: [
+            'coop',
+          ],
+          includeTitleIds: [],
+          includeUntrackedTitles: false,
+        }),
+      }),
+    });
+    await waitFor(() => expect(previewLibraryConfiguration).toHaveBeenLastCalledWith(expected));
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Save changes',
+      }),
+    );
+    await waitFor(() => expect(updateLibrary).toHaveBeenCalledWith(expected));
+    expect(materializeLibrary).not.toHaveBeenCalled();
+  });
+
   it('selects a game by availability and system before creating a handpicked draft', async () => {
     vi.mocked(createLibrary).mockResolvedValue({
       data: library,
@@ -1401,6 +1552,78 @@ describe('shared collection placement', () => {
     await screen.findByText(/shelf order or featured settings changed/);
     expect(replaceLibraryAttachments).not.toHaveBeenCalled();
   });
+  it('adds missing source shelves only on request and preserves the existing order', async () => {
+    vi.mocked(listCollections).mockResolvedValue({
+      data: finalPage([
+        {
+          id: 'coop',
+          name: 'Couch Co-op',
+        },
+        {
+          id: 'one',
+          name: 'One',
+        },
+        {
+          id: 'two',
+          name: 'Two',
+        },
+        {
+          id: 'other',
+          name: 'Unrelated',
+        },
+      ]),
+    } as never);
+    render(
+      <LibraryCollections
+        libraryId="kids"
+        sourceIds={[
+          'coop',
+          'one',
+          'two',
+        ]}
+      />,
+    );
+    const all = await screen.findByRole('button', {
+      name: 'Show all 2 as shelves',
+    });
+    expect(
+      screen.queryByRole('button', {
+        name: 'Show Couch Co-op as a shelf',
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Show Unrelated as a shelf',
+      }),
+    ).not.toBeInTheDocument();
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
+    await userEvent.click(all);
+    await waitFor(() =>
+      expect(replaceLibraryAttachments).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: {
+            collections: [
+              {
+                collectionId: 'coop',
+                isFeatured: true,
+              },
+              {
+                collectionId: 'one',
+                isFeatured: true,
+              },
+              {
+                collectionId: 'two',
+                isFeatured: true,
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    expect(updateLibrary).not.toHaveBeenCalled();
+    expect(materializeLibrary).not.toHaveBeenCalled();
+  });
+
   it('attaches an existing collection after intervening placements', async () => {
     render(<LibraryCollections libraryId="kids" />);
     await screen.findByText('Couch Co-op');
@@ -1823,6 +2046,96 @@ describe('draft Games evaluation', () => {
       });
       expect(await within(selection).findByAltText('')).toHaveAttribute('src', posterUrl);
     }
+  });
+
+  it('explains overlaps and switches an individual exception without editing either collection', async () => {
+    vi.mocked(previewLibraryConfiguration).mockResolvedValue({
+      data: evaluationPage({
+        evaluatedAt: library.updatedAt,
+        savedCount: 1,
+        matchingCount: 1,
+        addedCount: 0,
+        removedCount: 0,
+        removalReasons: [],
+        items: [
+          {
+            id: 'game',
+            name: 'Mario',
+            platformName: 'NES',
+            isEligible: true,
+            isOwned: true,
+            isPlayable: true,
+            attachedCollectionCount: 0,
+            sourceCollectionIds: [
+              'coop',
+              'arcade',
+            ],
+          },
+        ],
+      }),
+    } as never);
+    render(
+      <LibraryGames
+        library={{
+          ...library,
+          configuration: {
+            ...defaultLibraryConfiguration,
+            titleSelectionMode: 'Collections',
+            sourceCollectionIds: [
+              'arcade',
+              'coop',
+            ],
+            includeTitleIds: [
+              'game',
+            ],
+          },
+        }}
+        onDirtyChange={() => {}}
+      />,
+    );
+    expect(
+      await screen.findByText('Couch Co-op · Arcade Essentials · Individual addition'),
+    ).toBeInTheDocument();
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', {
+        name: 'Selection for Mario',
+      }),
+      'Exclude',
+    );
+    await waitFor(() =>
+      expect(previewLibraryConfiguration).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({
+            configuration: expect.objectContaining({
+              includeTitleIds: [],
+              excludeTitleIds: [
+                'game',
+              ],
+            }),
+          }),
+        }),
+      ),
+    );
+    await userEvent.selectOptions(
+      await screen.findByRole('combobox', {
+        name: 'Selection for Mario',
+      }),
+      'Automatic',
+    );
+    await waitFor(() =>
+      expect(previewLibraryConfiguration).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({
+            configuration: expect.objectContaining({
+              includeTitleIds: [],
+              excludeTitleIds: [],
+            }),
+          }),
+        }),
+      ),
+    );
+    expect(updateCollection).not.toHaveBeenCalled();
+    expect(updateLibrary).not.toHaveBeenCalled();
   });
 
   it('evaluates the saved rules once when Games opens', async () => {
@@ -2924,7 +3237,7 @@ describe('Essentials saved audience workflow', () => {
     );
     await userEvent.click(
       screen.getByRole('tab', {
-        name: 'Collections',
+        name: 'Shelves',
       }),
     );
     await screen.findByText('Saving your changes');

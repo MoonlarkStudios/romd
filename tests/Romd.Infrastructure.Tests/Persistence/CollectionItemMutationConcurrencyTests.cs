@@ -630,6 +630,6 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         public Task<CollectionSummaryReadModel?> UpdateDetailsStagedAsync(Collection collection, CancellationToken ct = default) =>
             inner.UpdateDetailsStagedAsync(collection, ct);
 
-        public Task DeleteAsync(int id, CancellationToken ct = default) => inner.DeleteAsync(id, ct);
+        public Task<ErrorOr<Deleted>> DeleteAsync(int id, CancellationToken ct = default) => inner.DeleteAsync(id, ct);
     }
 }

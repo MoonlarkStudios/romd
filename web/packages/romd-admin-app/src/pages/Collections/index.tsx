@@ -2,6 +2,7 @@ import {
   Alert,
   Badge,
   Button,
+  Checkbox,
   Group,
   Skeleton,
   Stack,
@@ -46,6 +47,7 @@ export function Collections() {
       preventScrollReset: true,
     });
   }
+  const [selected, setSelected] = useState<string[]>([]);
   const [opened, setOpened] = useState(false);
   if (params.get('collection'))
     return (
@@ -74,15 +76,37 @@ export function Collections() {
           </Title>
           <CurationHelp concept="Collections" />
         </Group>
-        {canUploadRoms && (
-          <Button
-            {...workspaceActionProps}
-            leftSection={<IconPlus size={17} />}
-            onClick={() => setOpened(true)}
-          >
-            New collection
-          </Button>
-        )}
+        <Group gap="xs">
+          {canManageUsers && selected.length > 0 && (
+            <>
+              <Button
+                variant="subtle"
+                onClick={() => setSelected([])}
+              >
+                Clear selection
+              </Button>
+              <Button
+                {...workspaceActionProps}
+                component={Link}
+                to="/libraries"
+                state={{
+                  buildFromCollections: selected,
+                }}
+              >
+                Build library from {selected.length}
+              </Button>
+            </>
+          )}
+          {canUploadRoms && (
+            <Button
+              {...workspaceActionProps}
+              leftSection={<IconPlus size={17} />}
+              onClick={() => setOpened(true)}
+            >
+              New collection
+            </Button>
+          )}
+        </Group>
       </Group>
       <Group
         justify="space-between"
@@ -104,6 +128,18 @@ export function Collections() {
           leftSection={<IconSearch size={16} />}
         />
       </Group>
+      {canManageUsers && query.isSuccess && query.data.length > 0 && (
+        <Text
+          size="sm"
+          c="dimmed"
+          mb="sm"
+          aria-live="polite"
+        >
+          {selected.length >= 500
+            ? 'You can choose up to 500 collections.'
+            : 'Select collections to build one library. Games that overlap count once.'}
+        </Text>
+      )}
       {query.isError ? (
         <Alert color="red">
           Could not load collections.{' '}
@@ -153,12 +189,33 @@ export function Collections() {
             const placements = (libraries.data ?? []).filter((l) =>
               l.collectionIds?.includes(collection.id),
             );
+            const sources = (libraries.data ?? []).filter((l) =>
+              l.configuration?.sourceCollectionIds?.includes(collection.id),
+            );
+            const checked = selected.includes(collection.id);
             const count = Number(collection.itemCount ?? 0);
             return (
               <li
                 key={collection.id}
                 className={classes.listRow}
               >
+                {canManageUsers && (
+                  <Checkbox
+                    checked={checked}
+                    aria-label={`Select ${collection.name} for a library`}
+                    disabled={!checked && selected.length >= 500}
+                    onChange={() =>
+                      setSelected((ids) =>
+                        checked
+                          ? ids.filter((id) => id !== collection.id)
+                          : [
+                              ...ids,
+                              collection.id,
+                            ],
+                      )
+                    }
+                  />
+                )}
                 <Link
                   ref={collection.id === origin ? returnRow : undefined}
                   to={`/collections/${collection.id}${suffix}`}
@@ -229,27 +286,46 @@ export function Collections() {
                           ? 'Loading libraries...'
                           : 'Library associations unavailable'}
                       </Text>
-                    ) : placements.length ? (
+                    ) : placements.length || sources.length ? (
                       <Stack gap={4}>
-                        <Text
-                          size="xs"
-                          c="dimmed"
-                        >
-                          Libraries
-                        </Text>
-                        <Group gap="xs">
-                          {placements.map((library) => (
-                            <Text
-                              key={library.id}
-                              component={Link}
-                              to={`/libraries/${library.id}?tab=collections`}
-                              size="xs"
-                              className={classes.relationshipLink}
-                            >
-                              {library.name}
-                            </Text>
-                          ))}
-                        </Group>
+                        {[
+                          {
+                            label: 'Supplies games to',
+                            tab: 'games',
+                            links: sources,
+                          },
+                          {
+                            label: 'Shown as a shelf in',
+                            tab: 'collections',
+                            links: placements,
+                          },
+                        ].map(
+                          ({ label, tab, links }) =>
+                            links.length > 0 && (
+                              <Group
+                                key={tab}
+                                gap="xs"
+                              >
+                                <Text
+                                  size="xs"
+                                  c="dimmed"
+                                >
+                                  {label}
+                                </Text>
+                                {links.map((library) => (
+                                  <Text
+                                    key={library.id}
+                                    component={Link}
+                                    to={`/libraries/${library.id}?tab=${tab}`}
+                                    size="xs"
+                                    className={classes.relationshipLink}
+                                  >
+                                    {library.name}
+                                  </Text>
+                                ))}
+                              </Group>
+                            ),
+                        )}
                       </Stack>
                     ) : (
                       <Text
