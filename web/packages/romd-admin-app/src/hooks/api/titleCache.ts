@@ -7,7 +7,12 @@ import {
 } from './enrichmentWorkspaceCache';
 import { artworkKeys } from './useArtwork';
 import { catalogSearchKeys } from './useCatalogSearch';
-import { libraryManagementKeys, titleLookupKeys } from './useLibraryManagement';
+import {
+  cancelLibraryPreviewChecks,
+  invalidateLibrariesInThisTab,
+  libraryManagementKeys,
+  titleLookupKeys,
+} from './useLibraryManagement';
 import { normalizeTitleDetail, titleDetailKeys } from './useTitleDetail';
 
 /** A successful write stays accepted even when its subsequent relationship reads fail. */
@@ -94,6 +99,7 @@ export async function invalidateTitleSurfaces(
   titleId: string,
   keepAcceptedDetail = false,
 ): Promise<void> {
+  cancelLibraryPreviewChecks(cache);
   await Promise.all(
     titleSurfaceKeys(titleId)
       .filter((key) => !keepAcceptedDetail || key[0] !== titleDetailKeys.all[0])
@@ -151,11 +157,15 @@ async function invalidateTitleInThisTab(
 }
 
 /**
- * Applies the title and assessment invalidations other open admin tabs announce to this tab's cache, without
+ * Applies the title, library and assessment invalidations other open admin tabs announce to this tab's cache, without
  * announcing them again. Returns the cleanup that stops listening.
  */
 export function shareInvalidationsAcrossTabs(cache: QueryClient): () => void {
   return joinCrossTabInvalidation(cache, (message) => {
+    if (message.kind === 'libraries') {
+      void invalidateLibrariesInThisTab(cache);
+      return;
+    }
     void (message.kind === 'title'
       ? invalidateTitleInThisTab(cache, message.titleId)
       : invalidateEnrichmentAssessmentsInThisTab(cache));

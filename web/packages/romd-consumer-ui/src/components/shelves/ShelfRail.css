@@ -1,0 +1,105 @@
+:where(.romd-plain-list) { list-style: none; margin: 0; padding: 0; }
+/* Horizontal collection rail — hide the scrollbar, keep momentum scrolling. */
+.romd-rail {
+  display: flex;
+  gap: 22px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+  padding: 12px var(--romd-rail-inset) 28px;
+}
+.romd-rail::-webkit-scrollbar {
+  height: 0;
+}
+.romd-rail > * {
+  flex: 0 0 180px;
+  min-width: 0;
+  scroll-snap-align: start;
+}
+
+/* Keep the animated frame separate from the clipped artwork. */
+.romd-poster {
+  position: relative;
+  display: block;
+  --romd-poster-radius: calc(var(--mantine-radius-md) + 4px);
+  border-radius: var(--romd-poster-radius);
+  transition: transform var(--romd-duration-screen) var(--romd-ease-standard);
+}
+.romd-poster > a:first-child {
+  position: relative;
+  border-radius: inherit;
+}
+/* Keep the full box visible even when it is square or landscape. */
+.romd-poster-mat {
+  position: absolute;
+  inset: -12%;
+  background: center / cover;
+  filter: blur(14px) brightness(.52);
+}
+.romd-poster .romd-game-poster-surface {
+  background: var(--romd-portal-surface);
+  box-shadow: 0 5px 14px var(--romd-panel);
+}
+.romd-poster-caption {
+  display: grid;
+  gap: 3px;
+  margin-block-start: var(--mantine-spacing-xs);
+  overflow-wrap: anywhere;
+}
+.romd-poster-caption .romd-metadata span + span::before { content: '  ·  '; white-space: pre; }
+.romd-rail-wrap {
+  --romd-rail-inset: var(--mantine-spacing-xs);
+  position: relative;
+  margin-inline-start: calc(-1 * var(--romd-rail-inset));
+}
+.romd-home .romd-rail-wrap { margin-inline-end: calc(-1 * var(--romd-content-gutter)); }
+.romd-home { --romd-page-gap: var(--mantine-spacing-lg); isolation: isolate; }
+.romd-home .romd-rail {
+  --romd-rail-height: clamp(11rem, min(17cqw, calc(var(--romd-viewport-height, 100svh) * .3)), 19rem);
+  gap: var(--mantine-spacing-md);
+  padding-block: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+  padding-inline-end: var(--romd-content-gutter);
+}
+.romd-home .romd-rail > * { flex-basis: calc(var(--romd-rail-height) * var(--romd-poster-aspect)); }
+.romd-home .romd-section-heading { min-width: 0; overflow-wrap: anywhere; }
+
+/* The frame supplies device dimensions. Keep all preview-specific overrides under its content. */
+.romd-shelf-preview {
+  --romd-content-gutter: clamp(var(--mantine-spacing-xl), 4.2cqw, 5.5rem);
+  background: var(--romd-bg);
+  padding: var(--mantine-spacing-xl) var(--romd-content-gutter);
+}
+/* Match Browse's desktop filter gutter so the directory measures the results column. */
+@container (width > 48em) {
+  .romd-shelf-preview.romd-directory-container { padding-inline-start: clamp(5rem, 7cqw, 8.25rem); }
+}
+.romd-shelf-preview.romd-home { padding-top: 0; }
+.romd-shelf-preview .romd-spotlight-carousel {
+  --app-shell-header-height: 0px;
+  --feature-bottom: max(5.5rem, calc(var(--romd-viewport-height) * .09));
+  margin-inline: calc(-1 * var(--romd-content-gutter));
+  margin-bottom: var(--mantine-spacing-xl);
+}
+.romd-shelf-preview .romd-rail { overflow: hidden; }
+.romd-games-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(clamp(7.5rem, 10cqw, 11.5rem), 1fr));
+  gap: var(--mantine-spacing-lg) var(--mantine-spacing-md);
+}
+.romd-games-grid .romd-card-title {
+  font-size: var(--romd-body-size);
+  -webkit-line-clamp: 1;
+}
+@container (max-width: 48em) {
+  .romd-shelf-preview { --romd-content-gutter: var(--mantine-spacing-md); }
+  .romd-shelf-preview.romd-home .romd-rail {
+    --romd-rail-height: clamp(9.75rem, 45cqw, 13rem);
+    gap: var(--mantine-spacing-sm);
+  }
+  .romd-games-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
+    row-gap: var(--mantine-spacing-md);
+  }
+  .romd-games-grid .romd-poster-caption { margin-top: 5px; gap: 1px; }
+}

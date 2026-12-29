@@ -4,11 +4,10 @@ import type {
   ConsumerTitleCard,
   RecentlyPlayedTitle,
 } from '@romd/consumer-api-client';
-import { GamePosterSurface } from '@romd/consumer-ui';
+import { PosterItem } from '@romd/consumer-ui';
 import '@romd/consumer-ui/styles.css';
 import type { ReactNode } from 'react';
 import { TitleLink } from '../navigation/TitleLink';
-import { ArtworkFallback } from './ArtworkFallback';
 import { ArtworkImage } from './ArtworkImage';
 
 type PosterTitle = ConsumerTitleCard | ConsumerCollectionTitle | RecentlyPlayedTitle;
@@ -34,76 +33,41 @@ export function PosterCard({
   matchedName,
   playLaterAction,
 }: PosterCardProps) {
-  const shelf = caption === 'shelf';
-  const poster = title.artwork?.find((item) => item.role === 'Poster' && item.url);
-  const width = poster?.width ?? poster?.originalWidth;
-  const height = poster?.height ?? poster?.originalHeight;
-  const aspect = width && height && width > 0 && height > 0 ? width / height : undefined;
-  const frame = shelf && aspect ? Math.min(1.5, Math.max(0.55, aspect)) : undefined;
-  const year = title.releaseDate?.match(/^\d{4}(?=-|$)/)?.[0];
-
   return (
-    <Box
-      component="li"
-      className="romd-poster"
-      style={
-        frame
-          ? {
-              '--romd-poster-aspect': frame,
-            }
-          : undefined
-      }
-    >
-      <Box
-        component={TitleLink}
-        to={`/titles/${title.id}`}
-        cardLinkRole="cover"
-        collectionId={collectionId}
-        aria-label={title.name}
-        data-controller-default
-        data-controller-label={title.name}
-        data-controller-select="View game"
-        data-controller-position={position}
-        data-controller-system={title.system.compactLabel}
-        aria-description={showSystem ? title.system.name : undefined}
-        className={shelf ? 'romd-shelf-cover' : undefined}
-        style={{
-          display: 'block',
-          color: 'inherit',
-          textDecoration: 'none',
-        }}
-      >
-        <GamePosterSurface>
-          <ArtworkImage
-            artwork={title.artwork}
-            fullImagePosition="center bottom"
-            fillGaps={aspect !== undefined && Math.abs(aspect - (frame ?? 2 / 3)) > 0.03}
-            style={{
-              aspectRatio: 'var(--romd-poster-aspect)',
-            }}
-            fallback={<ArtworkFallback name={title.name} />}
-          />
-        </GamePosterSurface>
-        <Box className="romd-poster-caption">
-          <Text
-            className="romd-card-title"
-            lineClamp={shelf ? 1 : 2}
-            title={title.name}
-          >
-            {title.name}
-          </Text>
-          {(showSystem || year) && (
-            <Text
-              className="romd-metadata"
-              lineClamp={1}
-              title={showSystem ? title.system.name : undefined}
-            >
-              {showSystem && <span>{title.system.compactLabel}</span>}
-              {year && <span>{year}</span>}
-            </Text>
-          )}
+    <PosterItem
+      title={title}
+      caption={caption}
+      showSystem={showSystem}
+      renderPoster={(props) => (
+        <ArtworkImage
+          artwork={title.artwork}
+          {...props}
+        />
+      )}
+      renderLink={(content) => (
+        <Box
+          component={TitleLink}
+          to={`/titles/${title.id}`}
+          cardLinkRole="cover"
+          collectionId={collectionId}
+          aria-label={title.name}
+          data-controller-default
+          data-controller-label={title.name}
+          data-controller-select="View game"
+          data-controller-position={position}
+          data-controller-system={title.system.compactLabel}
+          aria-description={showSystem ? title.system.name : undefined}
+          className={caption === 'shelf' ? 'romd-shelf-cover' : undefined}
+          style={{
+            display: 'block',
+            color: 'inherit',
+            textDecoration: 'none',
+          }}
+        >
+          {content}
         </Box>
-      </Box>
+      )}
+    >
       {matchedName && (
         <Text
           className="romd-metadata"
@@ -116,6 +80,6 @@ export function PosterCard({
       )}
 
       {playLaterAction && <Box className="romd-poster-play-later">{playLaterAction}</Box>}
-    </Box>
+    </PosterItem>
   );
 }

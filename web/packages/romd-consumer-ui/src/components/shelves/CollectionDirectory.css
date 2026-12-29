@@ -1,0 +1,109 @@
+.romd-collection-grid {
+  --romd-poster-aspect: 16 / 10;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(15rem, 20cqw, 20rem)), 1fr));
+  gap: var(--mantine-spacing-lg) var(--mantine-spacing-md);
+}
+.romd-collection-grid > li { min-width: 0; }
+@container (max-width: 48em) {
+  .romd-collection-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--mantine-spacing-sm);
+  }
+}
+@container (max-width: 22em) {
+  .romd-collection-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.romd-collection-card {
+  display: flex;
+  flex-direction: column;
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.romd-collection-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  aspect-ratio: var(--romd-poster-aspect);
+  overflow: hidden;
+  border-radius: var(--mantine-radius-lg);
+  background: var(--romd-surface-deep);
+}
+.romd-collection-glow {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(20px);
+  transform: scale(1.35);
+  opacity: 0.7;
+  z-index: -1;
+}
+.romd-collection-cover {
+  position: absolute;
+  max-width: 86%;
+  max-height: 84%;
+  border-radius: var(--mantine-radius-xs);
+  transform: rotate(-5deg);
+  box-shadow: 0 8px 20px var(--romd-surface-deepest);
+}
+.romd-collection-count {
+  position: absolute;
+  bottom: var(--mantine-spacing-xs);
+  right: var(--mantine-spacing-xs);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--romd-text-strong);
+  background: var(--romd-media-chip);
+  padding: 3px var(--mantine-spacing-xs);
+  border-radius: var(--mantine-radius-sm);
+}
+.romd-collection-name {
+  margin: var(--mantine-spacing-xs) 0 0;
+}
+.romd-collection-description {
+  display: -webkit-box;
+  margin-top: 3px;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+html[data-navigation-input] .romd-consumer-shell .romd-collection-card:focus,
+.romd-collection-card:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+html[data-navigation-input] .romd-collection-card:focus .romd-collection-art,
+.romd-collection-card:focus-visible .romd-collection-art {
+  outline: 3px solid var(--romd-accent);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px var(--romd-surface-deepest), 0 4px 22px var(--romd-accent-glow);
+}
+html:not([data-navigation-input]) .romd-collection-card:hover .romd-collection-art {
+  outline: 2px solid var(--romd-accent);
+  outline-offset: 3px;
+}
+html:not([data-navigation-input]) .romd-collection-card:hover .romd-collection-name,
+html[data-navigation-input] .romd-collection-card:focus .romd-collection-name,
+.romd-collection-card:focus-visible .romd-collection-name {
+  color: var(--romd-accent-hover);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .romd-collection-cover {
+    transition: transform var(--romd-duration-screen) var(--romd-ease-standard);
+  }
+  html:not([data-navigation-input]) .romd-collection-card:hover .romd-collection-cover,
+  html[data-navigation-input] .romd-collection-card:focus .romd-collection-cover,
+  .romd-collection-card:focus-visible .romd-collection-cover {
+    transform: rotate(0deg) scale(1.05);
+  }
+}
+@container (max-width: 48em) {
+  .romd-collection-name { font-size: var(--romd-body-size); }
+  .romd-collection-description { display: none; }
+  .romd-collection-count { right: 4px; bottom: 4px; }
+}

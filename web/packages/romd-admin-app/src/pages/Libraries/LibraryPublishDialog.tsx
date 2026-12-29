@@ -1,8 +1,22 @@
-import { Alert, Badge, Button, Group, List, Modal, Skeleton, Stack, Text } from '@mantine/core';
+import {
+  Alert,
+  Badge,
+  Button,
+  Checkbox,
+  Group,
+  List,
+  Modal,
+  Skeleton,
+  Stack,
+  Text,
+} from '@mantine/core';
 import type { LibraryPublicationAttempt, LibraryPublicationGame } from '@romd/admin-api-client';
+import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { publicationOutcomeCopy } from '../../components/Jobs/jobTypeRegistry';
 import { ApiClientError, useForceMaterializeLibrary } from '../../hooks/api/useLibraryManagement';
+import { cachedDraftObservation } from '../../hooks/api/useLibraryPreview';
 import { useLibraryPublicationReview } from '../../hooks/api/useLibraryPublication';
 import { exclusionReasons } from './libraryEvaluation';
 
@@ -97,9 +111,17 @@ export function LibraryPublishDialog({
   close: () => void;
   accepted: (jobId: string) => void;
 }) {
+  const client = useQueryClient();
+  const [preview] = useState(() => cachedDraftObservation(client, libraryId));
+  const [acknowledged, setAcknowledged] = useState<string>();
   const review = useLibraryPublicationReview(libraryId);
   const publish = useForceMaterializeLibrary();
-  const data = review.data;
+  const data =
+    review.isSuccess && review.isFetchedAfterMount && review.fetchStatus === 'idle'
+      ? review.data
+      : undefined;
+  const changed = !!preview && !!data?.observationId && preview !== data.observationId;
+  const needsReview = changed && acknowledged !== data?.observationId;
   const conflict = publish.error instanceof ApiClientError && publish.error.status === 409;
   return (
     <Modal
@@ -121,7 +143,10 @@ export function LibraryPublishDialog({
             Publishing here only updates this library.
           </Alert>
         )}
-        {review.isPending && (
+        {review.isPaused && (
+          <Text role="status">Waiting for a connection to check publication changes.</Text>
+        )}
+        {review.isFetching && (
           <Skeleton
             h={150}
             aria-label="Checking publication changes"
@@ -130,6 +155,20 @@ export function LibraryPublishDialog({
         {review.isError && <Alert color="red">{review.error.message}</Alert>}
         {data && (
           <>
+            {changed && (
+              <Alert
+                color="yellow"
+                title="The audience changed since preview"
+              >
+                Check the new figures and shelf warnings below before publishing.
+              </Alert>
+            )}
+            <Text
+              size="sm"
+              c="dimmed"
+            >
+              Checked {new Date(data.checkedAt).toLocaleString()}
+            </Text>
             <Text fw={650}>
               {data.publishedAt
                 ? `${data.publishedGames} → ${data.projectedGames} owned games`
@@ -178,6 +217,15 @@ export function LibraryPublishDialog({
                 empty with the current attachments. {data.shelvesEmptiedExamples.join(', ')}
               </Text>
             )}
+            {changed && (
+              <Checkbox
+                label="I’ve reviewed the updated impact"
+                checked={!needsReview}
+                onChange={(event) =>
+                  setAcknowledged(event.currentTarget.checked ? data.observationId : undefined)
+                }
+              />
+            )}
             {data.publishedAt && (
               <Text
                 size="xs"
@@ -202,6 +250,7 @@ export function LibraryPublishDialog({
             <Button
               onClick={() => {
                 publish.reset();
+                setAcknowledged(undefined);
                 void review.refetch();
               }}
               loading={review.isFetching}
@@ -210,7 +259,7 @@ export function LibraryPublishDialog({
             </Button>
           ) : (
             <Button
-              disabled={!!blockedReason || !data || review.isFetching}
+              disabled={!!blockedReason || !data || needsReview}
               loading={publish.isPending}
               onClick={() => {
                 if (data)

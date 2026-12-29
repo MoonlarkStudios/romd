@@ -1,0 +1,92 @@
+.romd-spotlight-carousel .romd-spotlight-surface,
+.romd-spotlight-carousel .romd-home-spotlight { height: 100%; }
+.romd-spotlight-carousel .romd-home-spotlight {
+  --romd-spotlight-min-height: var(--romd-viewport-height, 100dvh);
+  --romd-spotlight-logo-height: clamp(6rem, min(16cqw, calc(var(--romd-viewport-height, 100svh) * .2)), 14rem);
+  --romd-spotlight-gutter: var(--romd-content-gutter);
+  --romd-spotlight-bottom: var(--feature-bottom);
+  background: var(--romd-bg);
+}
+.romd-spotlight-carousel .romd-home-spotlight-art::after {
+  background:
+    linear-gradient(0deg, var(--romd-surface-deepest), color-mix(in srgb, var(--romd-surface-deepest) 48%, transparent) 20%, transparent 60%),
+    linear-gradient(50deg, var(--romd-surface-deepest), color-mix(in srgb, var(--romd-surface-deepest) 66%, transparent) 24%, transparent 62%);
+}
+.romd-spotlight-carousel .romd-home-spotlight-content {
+  padding-top: calc(var(--app-shell-header-height) + 1.5rem);
+}
+.romd-spotlight-carousel .romd-home-spotlight-info {
+  --romd-spotlight-info-width: clamp(24rem, 44cqw, 42rem);
+  gap: var(--mantine-spacing-sm);
+  text-shadow: 0 1px 6px var(--romd-surface-deepest);
+}
+.romd-spotlight-carousel .romd-home-spotlight-logo {
+  max-width: min(100%, 37rem);
+  filter: drop-shadow(0 5px 9px var(--romd-panel));
+}
+.romd-spotlight-carousel .romd-home-spotlight-poster { width: clamp(8rem, min(16cqw, calc(var(--romd-viewport-height, 100svh) * .25)), 16rem); }
+.romd-feature-intro {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.romd-spotlight-carousel .romd-game-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+}
+
+@container romd-spotlight (max-width: 48em) {
+  .romd-spotlight-carousel .romd-home-spotlight {
+    --romd-spotlight-logo-height: clamp(5rem, 22cqw, 8rem);
+  }
+  .romd-spotlight-carousel:has(.romd-spotlight-pagination) .romd-home-spotlight {
+    --romd-spotlight-bottom: calc(var(--feature-bottom) + 3.5rem);
+  }
+  .romd-spotlight-carousel .romd-home-spotlight-art { height: min(100%, 110cqw); }
+  .romd-spotlight-carousel .romd-home-spotlight-art::after {
+    background: linear-gradient(0deg, var(--romd-bg), transparent 58%);
+  }
+  .romd-spotlight-carousel .romd-home-spotlight-content {
+    --romd-logo-position: left center;
+    --romd-logo-fallback-alignment: center start;
+    text-align: start;
+    align-items: start;
+    gap: var(--mantine-spacing-xs);
+  }
+  .romd-spotlight-carousel .romd-home-spotlight-poster { align-self: center; width: 6rem; }
+  .romd-spotlight-carousel .romd-home-spotlight-info {
+    --romd-spotlight-info-width: 100%;
+    align-items: start;
+    gap: var(--mantine-spacing-xs);
+  }
+  .romd-spotlight-carousel .romd-home-spotlight-content .romd-hero { max-width: none; }
+  .romd-spotlight-carousel .romd-game-metadata-badges,
+  .romd-spotlight-carousel .romd-game-metadata-facts { justify-content: flex-start; }
+  .romd-spotlight-carousel .mantine-Button-root { padding-inline: var(--mantine-spacing-sm); }
+  .romd-spotlight-carousel .romd-home-spotlight-info > .mantine-Group-root { margin-top: 0; gap: var(--mantine-spacing-xs); }
+}
+/* A cover-only feature gets a pool of light behind the box. */
+.romd-spotlight-carousel .romd-home-spotlight:not([data-has-art]) {
+  background: radial-gradient(ellipse at 74% 42%, var(--romd-accent-glow), transparent 62%), var(--romd-bg);
+}
+.romd-spotlight-carousel .romd-home-spotlight-poster { border-radius: var(--mantine-radius-md); overflow: hidden; }
+@media (height > 31em) {
+  @container romd-spotlight (width > 48em) {
+    .romd-spotlight-carousel .romd-home-spotlight-poster {
+      position: absolute;
+      inset-inline-end: 13%;
+      top: 45%;
+      width: min(27cqw, calc(var(--romd-viewport-height, 100svh) * .37));
+      transform: translateY(-50%) rotate(5deg);
+    }
+    .romd-spotlight-carousel .romd-home-spotlight:not([data-has-art]) .romd-home-spotlight-info {
+      max-width: 55cqw;
+    }
+  }
+}

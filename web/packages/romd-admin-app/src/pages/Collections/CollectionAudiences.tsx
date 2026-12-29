@@ -11,24 +11,21 @@ import {
   Text,
   TextInput,
 } from '@mantine/core';
-import { listCollectionLibraryPlacements, listLibraryAttachments } from '@romd/admin-api-client';
+import { listCollectionLibraryPlacements } from '@romd/admin-api-client';
 import { IconSearch, IconUnlink } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import {
   useAttachCollectionToLibraries,
-  useLibraryAttachments,
   useSetLibraryAttachments,
 } from '../../hooks/api/useLibraryExperience';
-import {
-  libraryManagementKeys,
-  useLibraries,
-  useLibrary,
-} from '../../hooks/api/useLibraryManagement';
+import { libraryManagementKeys, useLibraries } from '../../hooks/api/useLibraryManagement';
+import { useLibraryPreviewStats } from '../../hooks/api/useLibraryPreview';
 import { collectPages } from '../../utils/collectPages';
-import { awaitsFirstPublication } from '../Libraries/libraryRefresh';
+import classes from './Collections.module.css';
+import { selectAudience, shelfPreview } from './collectionNavigation';
 
 export function useCollectionPlacements(collectionId: string, enabled = true) {
   return useQuery({
@@ -58,6 +55,9 @@ export function useCollectionPlacements(collectionId: string, enabled = true) {
 
 export function CollectionAudiences({ collectionId }: { collectionId: string }) {
   const placements = useCollectionPlacements(collectionId);
+  const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
+  const active = params.get('library');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   return (
@@ -76,42 +76,76 @@ export function CollectionAudiences({ collectionId }: { collectionId: string }) 
       {placements.isError ? (
         <Alert color="red">{placements.error.message}</Alert>
       ) : (
-        placements.data?.map((p) => (
-          <Group
-            key={p.libraryId}
-            justify="space-between"
-          >
-            <Text
-              component={Link}
-              to={`/libraries/${p.libraryId}?tab=collections`}
-              size="sm"
+        placements.data?.map((p) => {
+          const expanded = active === p.libraryId;
+          const toggle = expanded ? 'Hide counts' : 'Check visibility';
+          return (
+            <Stack
+              key={p.libraryId}
+              gap="xs"
             >
-              {p.name}
-            </Text>
-            <PlacementCount
-              libraryId={p.libraryId}
-              collectionId={collectionId}
-            />
-            <Group gap="sm">
-              {p.isFeatured && (
-                <Badge
-                  color="gray"
-                  size="xs"
+              <Group
+                justify="space-between"
+                gap="xs"
+              >
+                <Group
+                  gap="xs"
+                  className={classes.rowContent}
                 >
-                  Featured
-                </Badge>
+                  <Text
+                    component={Link}
+                    to={`/libraries/${p.libraryId}?tab=collections`}
+                    size="sm"
+                    className={classes.relationshipLink}
+                  >
+                    {p.name}
+                  </Text>
+                  {p.isFeatured && (
+                    <Badge
+                      color="gray"
+                      size="xs"
+                    >
+                      Featured
+                    </Badge>
+                  )}
+                </Group>
+                <Group gap="xs">
+                  <Button
+                    {...workspaceActionProps}
+                    variant={expanded ? 'subtle' : 'light'}
+                    size="compact-sm"
+                    aria-expanded={expanded}
+                    aria-label={`${toggle} for ${p.name}`}
+                    onClick={() => {
+                      const next = selectAudience(params, expanded ? undefined : p.libraryId);
+                      setParams(next, {
+                        replace: true,
+                        preventScrollReset: true,
+                        state,
+                      });
+                    }}
+                  >
+                    {toggle}
+                  </Button>
+                  <DetachAudience
+                    libraryId={p.libraryId}
+                    name={p.name}
+                    collectionId={collectionId}
+                    busy={busy}
+                    setBusy={setBusy}
+                    setError={setError}
+                  />
+                </Group>
+              </Group>
+              {expanded && (
+                <PlacementCount
+                  libraryId={p.libraryId}
+                  collectionId={collectionId}
+                />
               )}
-              <DetachAudience
-                libraryId={p.libraryId}
-                name={p.name}
-                collectionId={collectionId}
-                busy={busy}
-                setBusy={setBusy}
-                setError={setError}
-              />
-            </Group>
-          </Group>
-        ))
+            </Stack>
+          );
+        })
       )}
       {placements.data?.length === 0 && (
         <Text
@@ -293,6 +327,18 @@ function CollectionAttachmentPicker({
               No libraries match this search.
             </Text>
           )}
+          {options.some(
+            (library) =>
+              availableIds.includes(library.id) && library.configuration?.inheritCollections,
+          ) && (
+            <Text
+              size="sm"
+              c="dimmed"
+            >
+              Adding this collection can preserve the current shelf order and featured settings even
+              if the source library changes.
+            </Text>
+          )}
           <Group justify="flex-end">
             <Button
               {...workspaceActionProps}
@@ -352,26 +398,101 @@ function CollectionAttachmentPicker({
 }
 
 function PlacementCount({ libraryId, collectionId }: { libraryId: string; collectionId: string }) {
-  const library = useLibrary(libraryId);
-  const attachments = useLibraryAttachments(libraryId);
-  const row = attachments.data?.find((a) => a.collectionId === collectionId);
+  const stats = useLibraryPreviewStats(libraryId);
+  const [params] = useSearchParams();
+  const { state } = useLocation();
+  const row = stats.data?.collections.find((shelf) => shelf.collectionId === collectionId);
+  const preview = (mode: 'Draft' | 'Live') =>
+    `?${shelfPreview(params, collectionId, libraryId, mode)}`;
+
+  if (stats.isPending || stats.restarting)
+    return (
+      <Text
+        role="status"
+        size="sm"
+        c="dimmed"
+      >
+        Calculating visibility…
+      </Text>
+    );
+  if (stats.isError || !row || row.draftCount === null)
+    return (
+      <Alert
+        color="yellow"
+        title="Draft counts unavailable"
+      >
+        {stats.error?.message ?? 'Check whether this collection is still attached.'}
+        <Group
+          gap="xs"
+          mt="xs"
+        >
+          <Button
+            {...workspaceActionProps}
+            variant="light"
+            size="compact-sm"
+            onClick={stats.refresh}
+          >
+            Retry
+          </Button>
+          <Button
+            component={Link}
+            {...workspaceActionProps}
+            variant="subtle"
+            size="compact-sm"
+            to={preview('Live')}
+            state={state}
+          >
+            Check live
+          </Button>
+        </Group>
+      </Alert>
+    );
+
   return (
-    <Text
-      size="sm"
-      c="dimmed"
+    <Stack
+      gap="xs"
+      role="status"
     >
-      {library.isPending || attachments.isPending
-        ? 'Loading count…'
-        : library.isError || attachments.isError
-          ? 'Count unavailable'
-          : library.data && awaitsFirstPublication(library.data)
-            ? 'Not published yet'
-            : library.data?.configurationState !== 'Valid'
-              ? 'Review library rules'
-              : row
-                ? `${row.visibleCount} of ${row.totalCount} games visible`
-                : 'Loading count…'}
-    </Text>
+      <Group gap="xs">
+        <Button
+          component={Link}
+          {...workspaceActionProps}
+          variant="light"
+          size="compact-sm"
+          to={preview('Draft')}
+          state={state}
+        >
+          Draft {row.draftCount} of {row.totalCount}
+        </Button>
+        {row.liveCount === null ? (
+          <Text
+            size="sm"
+            c="dimmed"
+          >
+            Live not published
+          </Text>
+        ) : (
+          <Button
+            component={Link}
+            {...workspaceActionProps}
+            variant="subtle"
+            size="compact-sm"
+            to={preview('Live')}
+            state={state}
+          >
+            Live {row.liveCount} of {row.totalCount}
+          </Button>
+        )}
+      </Group>
+      {row.draftCount === 0 && (
+        <Text
+          size="sm"
+          c="dimmed"
+        >
+          This shelf will be omitted from the draft audience.
+        </Text>
+      )}
+    </Stack>
   );
 }
 
@@ -402,21 +523,9 @@ function DetachAudience({
         setBusy(true);
         setError(null);
         try {
-          const current = await listLibraryAttachments({
-            path: {
-              libraryId,
-            },
+          await save.mutateAsync({
+            detach: collectionId,
           });
-          if (current.error || !current.data)
-            throw new Error('Could not read the library’s current collections.');
-          await save.mutateAsync(
-            current.data
-              .filter((a) => a.collectionId !== collectionId)
-              .map((a) => ({
-                collectionId: a.collectionId,
-                isFeatured: a.isFeatured,
-              })),
-          );
         } catch (e) {
           setError(e instanceof Error ? e.message : 'Could not detach collection.');
         } finally {

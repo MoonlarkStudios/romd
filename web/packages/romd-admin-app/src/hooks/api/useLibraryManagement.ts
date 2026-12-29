@@ -19,9 +19,18 @@ import {
   materializeLibrary,
   updateLibrary,
 } from '@romd/admin-api-client';
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  onlineManager,
+  type QueryClient,
+  type QueryKey,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { gamePosterUrl } from '../../components/artworkPresentation';
 import { collectPages } from '../../utils/collectPages';
+import { announceInvalidation } from './crossTabCache';
 import { useCreateJob } from './useCreateJob';
 
 export const libraryManagementKeys = {
@@ -46,6 +55,11 @@ export const libraryManagementKeys = {
     [
       ...libraryManagementKeys.all,
       'preview',
+    ] as const,
+  previewStats: () =>
+    [
+      ...libraryManagementKeys.previews(),
+      'stats',
     ] as const,
   evaluations: () =>
     [
@@ -89,6 +103,36 @@ export const libraryManagementKeys = {
       titleId,
     ] as const,
 };
+
+// React Query normally reuses an in-flight first read during invalidation.
+// Cancel it before refetching so a write cannot be followed by pre-write counts.
+export function cancelLibraryPreviewChecks(client: QueryClient) {
+  void client.cancelQueries({
+    queryKey: libraryManagementKeys.previewStats(),
+  });
+}
+
+function invalidateAfterWrite(client: QueryClient, queryKey: QueryKey) {
+  cancelLibraryPreviewChecks(client);
+  return client.invalidateQueries({
+    queryKey,
+  });
+}
+
+export function invalidateLibraries(client: QueryClient) {
+  announceInvalidation(client, {
+    kind: 'libraries',
+  });
+  return invalidateLibrariesInThisTab(client);
+}
+
+export function invalidateLibrariesInThisTab(client: QueryClient) {
+  return invalidateAfterWrite(client, libraryManagementKeys.all);
+}
+
+export function invalidateLibraryPreviews(client: QueryClient) {
+  return invalidateAfterWrite(client, libraryManagementKeys.previews());
+}
 
 export const catalogFacetKeys = {
   all: [
@@ -318,9 +362,7 @@ export function useCreateLibrary() {
       return response.data as Library;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: libraryManagementKeys.all,
-      });
+      void invalidateLibraries(queryClient);
     },
   });
 }
@@ -352,9 +394,7 @@ export function useUpdateLibrary() {
       return response.data as Library;
     },
     onSuccess: (library) => {
-      queryClient.invalidateQueries({
-        queryKey: libraryManagementKeys.all,
-      });
+      void invalidateLibraries(queryClient);
       queryClient.invalidateQueries({
         queryKey: libraryManagementKeys.detail(library.id),
       });
@@ -380,9 +420,7 @@ export function useDeleteLibrary() {
       }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: libraryManagementKeys.all,
-      });
+      void invalidateLibraries(queryClient);
     },
   });
 }
@@ -392,6 +430,9 @@ export function useForceMaterializeLibrary() {
   const { seedJob } = useCreateJob();
 
   return useMutation({
+    // Explicit publication must fail offline, never queue ahead of a refreshed review.
+    networkMode: 'always',
+    retry: false,
     mutationFn: async ({
       libraryId,
       reviewedRevision,
@@ -399,6 +440,8 @@ export function useForceMaterializeLibrary() {
       libraryId: string;
       reviewedRevision: string;
     }): Promise<JobReference> => {
+      if (!onlineManager.isOnline())
+        throw new Error('Reconnect and review the changes again before publishing.');
       const response = await materializeLibrary({
         query: {
           reviewedRevision,
@@ -420,9 +463,7 @@ export function useForceMaterializeLibrary() {
       seedJob(jobReference, {
         invalidateDelayMs: 0,
       });
-      queryClient.invalidateQueries({
-        queryKey: libraryManagementKeys.all,
-      });
+      void invalidateLibraries(queryClient);
       queryClient.invalidateQueries({
         queryKey: libraryManagementKeys.detail(libraryId),
       });

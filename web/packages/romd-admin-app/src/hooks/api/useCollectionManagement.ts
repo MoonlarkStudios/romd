@@ -21,7 +21,7 @@ import {
 } from '@romd/admin-api-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { collectPages } from '../../utils/collectPages';
-import { libraryManagementKeys } from './useLibraryManagement';
+import { invalidateLibraries } from './useLibraryManagement';
 
 export type CollectionDetailView = Omit<CollectionDetail, 'items'> & {
   items: CollectionDetail['items']['items'];
@@ -164,9 +164,7 @@ export function useCreateCollection() {
       queryClient.invalidateQueries({
         queryKey: collectionKeys.lists(),
       });
-      queryClient.invalidateQueries({
-        queryKey: libraryManagementKeys.all,
-      });
+      void invalidateLibraries(queryClient);
     },
   });
 }
@@ -201,9 +199,7 @@ export function useUpdateCollection() {
       queryClient.invalidateQueries({
         queryKey: collectionKeys.lists(),
       });
-      queryClient.invalidateQueries({
-        queryKey: libraryManagementKeys.all,
-      });
+      void invalidateLibraries(queryClient);
       queryClient.invalidateQueries({
         queryKey: collectionKeys.detail(collection.id),
       });
@@ -232,9 +228,7 @@ export function useDeleteCollection() {
       queryClient.invalidateQueries({
         queryKey: collectionKeys.lists(),
       });
-      queryClient.invalidateQueries({
-        queryKey: libraryManagementKeys.all,
-      });
+      void invalidateLibraries(queryClient);
     },
   });
 }
@@ -264,9 +258,7 @@ function useItemMutation<
       void queryClient.invalidateQueries({
         queryKey: collectionKeys.lists(),
       });
-      void queryClient.invalidateQueries({
-        queryKey: libraryManagementKeys.all,
-      });
+      void invalidateLibraries(queryClient);
     },
   });
 }
@@ -311,9 +303,7 @@ export function useAddCollectionItem() {
       void queryClient.invalidateQueries({
         queryKey: collectionKeys.lists(),
       });
-      void queryClient.invalidateQueries({
-        queryKey: libraryManagementKeys.all,
-      });
+      void invalidateLibraries(queryClient);
     },
   });
 }

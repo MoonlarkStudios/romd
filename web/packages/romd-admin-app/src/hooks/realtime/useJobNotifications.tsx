@@ -21,6 +21,7 @@ import { enrichmentWorkspaceKeys } from '../api/enrichmentWorkspaceCache';
 import { ACTIVE_JOB_LIMIT } from '../api/jobCache';
 import { enrichmentStatsKeys } from '../api/useEnrichmentStats';
 import { useJobs } from '../api/useJobs';
+import { cancelLibraryPreviewChecks, libraryManagementKeys } from '../api/useLibraryManagement';
 import { trackedCollectionKeys } from '../api/useTrackedCollection';
 import { createStatsInvalidationScheduler } from './statsInvalidation';
 
@@ -82,6 +83,12 @@ function useJobInvalidation(jobs: Job[] | undefined) {
         if (key[0] === 'enrichment-workspace') refreshWorkspaceImmediately = true;
         else invalidations.set(hashKey(key), key);
       }
+    }
+    if (
+      invalidations.has(hashKey(libraryManagementKeys.all)) ||
+      invalidations.has(hashKey(libraryManagementKeys.previews()))
+    ) {
+      cancelLibraryPreviewChecks(queryClient);
     }
     for (const key of invalidations.values())
       void queryClient.invalidateQueries({

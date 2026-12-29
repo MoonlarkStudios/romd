@@ -464,6 +464,9 @@ it('names system metadata updates and refreshes policy plus title metadata when 
   expect(getJobTypeConfig(job.jobType).invalidates(job)).toEqual(
     expect.arrayContaining([
       [
+        'libraries',
+      ],
+      [
         'metadata-policy',
         'snes',
       ],

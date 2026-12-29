@@ -461,6 +461,7 @@ describe('job transitions and feedback', () => {
 
   it('keeps an open job quiet while still invalidating its data', () => {
     const cache = new QueryClient();
+    const cancel = vi.spyOn(cache, 'cancelQueries');
     cache.setQueryData(
       [
         'libraries',
@@ -476,6 +477,13 @@ describe('job transitions and feedback', () => {
     ];
     rerender();
     expect(messages()).toHaveLength(0);
+    expect(cancel).toHaveBeenCalledWith({
+      queryKey: [
+        'libraries',
+        'preview',
+        'stats',
+      ],
+    });
     expect(
       cache.getQueryState([
         'libraries',

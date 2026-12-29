@@ -1,5 +1,6 @@
 import { Accordion, Alert, Badge, Button, Group, Skeleton, Stack, Text } from '@mantine/core';
-import { useSearchParams } from 'react-router';
+import { useEffect, useRef } from 'react';
+import { useLocation, useSearchParams } from 'react-router';
 import { TitleSearchSelect } from '../../components/TitleSearchSelect';
 import {
   useLibraryTitleReleaseDiagnostics,
@@ -16,7 +17,14 @@ export function LibraryDiagnostics({
   published?: boolean;
 }) {
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
+  const control = useRef<HTMLButtonElement>(null);
   const titleId = params.get('inspect') || null;
+  useEffect(() => {
+    if (titleId) control.current?.focus();
+  }, [
+    titleId,
+  ]);
   const visibility = useLibraryTitleVisibility(libraryId, titleId);
   const query = useLibraryTitleReleaseDiagnostics(published ? libraryId : null, titleId);
   return (
@@ -26,7 +34,7 @@ export function LibraryDiagnostics({
       defaultValue={titleId ? 'diagnostics' : undefined}
     >
       <Accordion.Item value="diagnostics">
-        <Accordion.Control>Game visibility</Accordion.Control>
+        <Accordion.Control ref={control}>Game visibility</Accordion.Control>
         <Accordion.Panel>
           <Stack>
             <TitleSearchSelect
@@ -39,6 +47,7 @@ export function LibraryDiagnostics({
                 if (id) next.set('inspect', id);
                 else next.delete('inspect');
                 setParams(next, {
+                  state,
                   preventScrollReset: true,
                 });
               }}

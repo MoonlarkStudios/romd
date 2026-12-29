@@ -171,7 +171,7 @@ export function LibrarySource({
             >
               {mode === 'Published' && (
                 <>
-                  {source.publishedGameCount?.toLocaleString() ?? '—'} published games in{' '}
+                  {source.publishedGameCount?.toLocaleString() ?? '—'} published owned games in{' '}
                   {source.name}.{' '}
                 </>
               )}
@@ -253,7 +253,9 @@ export function LibraryRelationships({ library }: { library: Library }) {
               </Anchor>
               <Badge variant="light">{modeLabel(child.configuration?.sourceMode)}</Badge>
               {child.publishedGameCount != null && (
-                <Text size="sm">{child.publishedGameCount.toLocaleString()} published games</Text>
+                <Text size="sm">
+                  {child.publishedGameCount.toLocaleString()} published owned games
+                </Text>
               )}
               {publicationStatus(child) && (
                 <Badge

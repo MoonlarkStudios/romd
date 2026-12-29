@@ -2,9 +2,15 @@ import { MantineProvider } from '@mantine/core';
 import type { CollectionSummary, SystemResource } from '@romd/admin-api-client';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes } from 'react-router';
+import { Link, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { collectionPreviewReturnPath } from '../../components/Title/reviewHandoff';
 import type { CollectionDetailView as CollectionDetail } from '../../hooks/api/useCollectionManagement';
+import {
+  type EssentialsStage,
+  essentialsPage,
+  essentialsStats,
+} from '../../test/fixtures/essentials';
 import { completePage } from '../../test/fixtures/referencePages';
 import { render } from '../../test/utils/render';
 import { collectionPage, finalPage } from '../../test/workspacePages';
@@ -35,6 +41,7 @@ vi.mock('@romd/admin-api-client', async () => {
     listCollections: vi.fn(),
     listCollectionLibraryPlacements: vi.fn(),
     getLibrary: vi.fn(),
+    getLibraryPreviewStats: vi.fn(),
     listLibraryAttachments: vi.fn(),
     listLibraryPreviewTitles: vi.fn(),
     listLibraries: vi.fn(),
@@ -56,6 +63,7 @@ import {
   createCollectionItem,
   getCollection,
   getLibrary,
+  getLibraryPreviewStats,
   getLibraryTitleVisibility,
   getMe,
   listAdminSystems,
@@ -170,6 +178,110 @@ const platforms: SystemResource[] = [
   },
 ];
 
+async function previewOrder() {
+  const region = await screen.findByRole('region', {
+    name: 'Consumer presentation',
+  });
+  return within(
+    within(region).getByRole('list', {
+      hidden: true,
+    }),
+  );
+}
+
+function LibraryDestination() {
+  const { pathname, search, state } = useLocation();
+  const back = collectionPreviewReturnPath(state?.collectionReturnTo);
+  return back && <Link to={back}>{pathname + search}</Link>;
+}
+
+function renderCollection(url: string, state?: object) {
+  const { pathname, search } = new URL(url, window.location.origin);
+  return render(
+    <Routes>
+      <Route
+        path="/libraries/:libraryId"
+        element={<LibraryDestination />}
+      />
+      <Route
+        path="/collections"
+        element={<Collections />}
+      />
+      <Route
+        path="/collections/:collectionId"
+        element={<CollectionWorkspace />}
+      />
+    </Routes>,
+    {
+      routerOptions: {
+        initialEntries: [
+          {
+            pathname,
+            search,
+            state,
+          },
+        ],
+      },
+    },
+  );
+}
+
+function mockEssentialsFixture(stage: EssentialsStage, id = 'B') {
+  const stats = essentialsStats(stage);
+  const members = essentialsPage({
+    view: 'Draft',
+    collectionId: id,
+  });
+  mockGetCollectionDetail.mockResolvedValue({
+    data: collectionPage({
+      ...rpgDetail,
+      name: id === 'B' ? 'Family Night' : id,
+      id,
+      itemCount: members.items.length,
+      items: members.items.map((game, i) => ({
+        ...rpgDetail.items[0],
+        titleId: game.id,
+        titleName: game.name,
+        sortOrder: i,
+        note: game.id === 'T08' ? 'Private family note' : null,
+      })),
+    }),
+  });
+  vi.mocked(listCollectionLibraryPlacements).mockResolvedValue({
+    data: finalPage([
+      {
+        libraryId: 'kids',
+        name: 'Kids',
+        isFeatured: false,
+      },
+      {
+        libraryId: 'essentials',
+        name: 'Essentials',
+        isFeatured: true,
+      },
+    ]),
+  } as never);
+  vi.mocked(getLibrary).mockResolvedValue({
+    data: {
+      id: 'essentials',
+      name: 'Essentials',
+      configuration: defaultLibraryConfiguration,
+      configurationState: 'Valid',
+      needsMaterialization: stage !== 'published',
+      lastMaterializedAt: stats.publishedAt,
+    },
+  } as never);
+  vi.mocked(getLibraryPreviewStats).mockResolvedValue({
+    data: stats,
+  } as never);
+  vi.mocked(listLibraryPreviewTitles).mockImplementation(
+    async ({ query }) =>
+      ({
+        data: essentialsPage(query ?? {}, stage),
+      }) as never,
+  );
+}
+
 describe('Collections', () => {
   beforeEach(() => {
     permissions.canManageUsers = true;
@@ -189,6 +301,7 @@ describe('Collections', () => {
         configuration: defaultLibraryConfiguration,
         configurationState: 'Valid',
         needsMaterialization: false,
+        lastMaterializedAt: '2026-10-10T10:00:00Z',
       },
     } as never);
     vi.mocked(listLibraries).mockResolvedValue({
@@ -202,6 +315,22 @@ describe('Collections', () => {
           totalCount: 2,
         },
       ],
+    } as never);
+    vi.mocked(getLibraryPreviewStats).mockResolvedValue({
+      data: {
+        ...essentialsStats('published'),
+        collections: [
+          {
+            ...essentialsStats('published').collections[0],
+            collectionId: 'rpgs',
+            name: rpgDetail.name,
+            coverUrl: null,
+            totalCount: 2,
+            liveCount: 1,
+            draftCount: 1,
+          },
+        ],
+      },
     } as never);
     vi.mocked(listLibraryPreviewTitles).mockResolvedValue({
       data: {
@@ -281,6 +410,9 @@ describe('Collections', () => {
         {
           id: 'second',
           name: 'Second library',
+          configuration: {
+            inheritCollections: true,
+          },
         },
       ]),
     } as never);
@@ -346,6 +478,7 @@ describe('Collections', () => {
         name: 'Second library',
       }),
     );
+    expect(screen.getByText(/preserve the current shelf order/)).toBeVisible();
     await userEvent.click(
       screen.getByRole('button', {
         name: 'Add to 2 libraries',
@@ -933,25 +1066,24 @@ describe('Collections', () => {
         },
       },
     );
-    expect(
-      within(
-        await screen.findByRole('region', {
-          name: 'Published games',
-        }),
-      ).getByText('Chrono Trigger'),
-    ).toBeVisible();
+    const order = await previewOrder();
+    expect(order.getByText('Chrono Trigger')).toBeVisible();
     expect(listLibraryPreviewTitles).toHaveBeenCalledWith(
       expect.objectContaining({
         path: {
           libraryId: 'kids',
         },
         query: expect.objectContaining({
+          view: 'Live',
           collectionId: 'rpgs',
         }),
       }),
     );
-    const cover = await screen.findByAltText('');
-    expect(cover).toHaveAttribute('src', '/artwork/chrono-trigger/poster/preview');
+    const cover = order.getByAltText('');
+    expect(cover).toHaveAttribute(
+      'src',
+      new URL('/artwork/chrono-trigger/poster/preview', window.location.origin).href,
+    );
     fireEvent.error(cover);
     expect(cover).not.toBeInTheDocument();
     await userEvent.click(
@@ -1091,18 +1223,30 @@ describe('Collections', () => {
     );
     expect(await screen.findByText(/no longer attached/)).toBeVisible();
     expect(getLibraryTitleVisibility).not.toHaveBeenCalled();
+    expect(getLibraryPreviewStats).not.toHaveBeenCalled();
+    vi.mocked(getLibraryTitleVisibility).mockResolvedValue({
+      data: {
+        titleId: 't2',
+        titleName: 'Final Fantasy VI',
+        hasPublication: true,
+        isPublished: true,
+        isEligible: true,
+        isOwned: true,
+      },
+    } as never);
     await userEvent.click(
-      screen.getByRole('link', {
-        name: 'Choose another library',
+      screen.getByLabelText('Library', {
+        selector: 'input',
       }),
     );
-    expect(
-      within(
-        await screen.findByRole('region', {
-          name: 'Published games',
-        }),
-      ).getByText('Chrono Trigger'),
-    ).toBeVisible();
+    await userEvent.click(
+      await screen.findByRole('option', {
+        name: 'Kids',
+        hidden: true,
+      }),
+    );
+    const order = await previewOrder();
+    expect(order.getByText('Chrono Trigger')).toBeVisible();
   });
   it('detaches an audience while preserving other collection placements and refreshes audiences', async () => {
     vi.mocked(listLibraryAttachments).mockResolvedValue({
@@ -1160,111 +1304,332 @@ describe('Collections', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('previews the published audience library while its changes wait for a refresh', async () => {
-    vi.mocked(getLibrary).mockResolvedValue({
-      data: {
-        id: 'kids',
-        name: 'Kids',
-        configuration: defaultLibraryConfiguration,
-        configurationState: 'Valid',
-        needsMaterialization: true,
-        lastMaterializedAt: '2026-09-01T00:00:00Z',
-        updatedAt: '2026-09-02T00:00:00Z',
-      },
-    } as never);
-    render(
-      <Routes>
-        <Route
-          path="/collections/:collectionId"
-          element={<CollectionWorkspace />}
-        />
-      </Routes>,
-      {
-        routerOptions: {
-          initialEntries: [
-            '/collections/rpgs?tab=preview',
-          ],
-        },
-      },
+  it('previews the first saved Essentials draft in shelf order and never discloses collection notes', async () => {
+    mockEssentialsFixture('draft');
+    renderCollection('/collections/B?tab=preview');
+    expect(await screen.findByText(/Choose a library to check/)).toBeVisible();
+    expect(getLibraryPreviewStats).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByLabelText('Library', {
+        selector: 'input',
+      }),
     );
-
-    expect(await screen.findByText('Chrono Trigger')).toBeInTheDocument();
+    await userEvent.click(
+      await screen.findByRole('option', {
+        name: 'Essentials',
+        hidden: true,
+      }),
+    );
+    const order = await previewOrder();
+    expect(order.getAllByText(/^T\d+$/).map((element) => element.textContent)).toEqual([
+      'T17',
+      'T08',
+      'T09',
+      'T10',
+      'T11',
+      'T12',
+      'T13',
+      'T14',
+      'T15',
+      'T16',
+    ]);
+    expect(screen.getByText('Not published')).toBeVisible();
     expect(
-      screen.getByText(
-        'This preview shows the published library. Pending changes appear after publication.',
-      ),
-    ).toBeInTheDocument();
+      screen.getByRole('radio', {
+        name: 'Live',
+      }),
+    ).toBeDisabled();
+    expect(screen.queryByText('Private family note')).not.toBeInTheDocument();
+    expect(getLibraryPreviewStats).toHaveBeenCalledTimes(1);
+    expect(listLibraryPreviewTitles).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: {
+          libraryId: 'essentials',
+        },
+        query: expect.objectContaining({
+          view: 'Draft',
+          collectionId: 'B',
+          observationId: 'essentials-draft',
+        }),
+      }),
+    );
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
   });
 
-  it('asks for a first refresh before previewing an unpublished audience library', async () => {
-    vi.mocked(getLibrary).mockResolvedValue({
-      data: {
-        id: 'kids',
-        name: 'Kids',
-        configuration: defaultLibraryConfiguration,
-        configurationState: 'Valid',
-        needsMaterialization: true,
-        lastMaterializedAt: null,
-      },
-    } as never);
-    render(
-      <Routes>
-        <Route
-          path="/collections/:collectionId"
-          element={<CollectionWorkspace />}
-        />
-      </Routes>,
-      {
-        routerOptions: {
-          initialEntries: [
-            '/collections/rpgs?tab=preview',
-          ],
+  it('checks only the expanded audience and opens the unpublished draft directly', async () => {
+    mockEssentialsFixture('draft');
+    renderCollection('/collections/B?tab=audiences&q=Family');
+    const check = await screen.findByRole('button', {
+      name: 'Check visibility for Essentials',
+    });
+    expect(getLibraryPreviewStats).not.toHaveBeenCalled();
+    expect(listLibraryAttachments).not.toHaveBeenCalled();
+    expect(getLibrary).not.toHaveBeenCalled();
+    await userEvent.click(check);
+    const draft = await screen.findByRole('link', {
+      name: 'Draft 10 of 10',
+    });
+    expect(screen.getByText('Live not published')).toBeVisible();
+    expect(draft.getAttribute('href')).toContain('q=Family');
+    expect(listLibraryPreviewTitles).not.toHaveBeenCalled();
+    expect(getLibraryPreviewStats).toHaveBeenCalledTimes(1);
+    expect(getLibraryPreviewStats).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: {
+          libraryId: 'essentials',
         },
-      },
+      }),
     );
-
+    await userEvent.click(draft);
+    expect((await previewOrder()).getByText('T17')).toBeVisible();
     expect(
-      await screen.findByText(/This audience’s library has not been published yet/),
-    ).toBeInTheDocument();
+      screen.getByLabelText('Library', {
+        selector: 'input',
+      }),
+    ).toHaveValue('Essentials');
     expect(
       screen.getByRole('link', {
-        name: 'Publish the library',
+        name: 'All collections',
       }),
-    ).toHaveAttribute('href', '/libraries/kids');
+    ).toHaveAttribute('href', '/collections?q=Family');
+  });
+
+  it('defaults to pending saved changes and shows T11 only in the live Family Night shelf', async () => {
+    mockEssentialsFixture('swap');
+    renderCollection('/collections/B?tab=preview&library=essentials');
+    expect((await previewOrder()).getByText('T17')).toBeVisible();
+    expect(
+      screen.getByRole('radio', {
+        name: 'Draft',
+      }),
+    ).toBeChecked();
+    expect((await previewOrder()).queryByText('T11')).not.toBeInTheDocument();
+    const playableOrder = () => {
+      const list = screen.getByRole('list', {
+        name: 'Visible games in play order',
+      });
+      expect(list.closest('[inert]')).toBeNull();
+      return within(list)
+        .getAllByRole('listitem')
+        .map((row) => row.textContent?.split(' · ')[0]);
+    };
+    expect(playableOrder()).toEqual([
+      'T17',
+      'T08',
+      'T09',
+      'T10',
+      'T12',
+      'T13',
+      'T14',
+      'T15',
+      'T16',
+    ]);
+    await userEvent.click(screen.getByText('Live'));
+    expect((await previewOrder()).getByText('T11')).toBeVisible();
+    expect(playableOrder()).toEqual([
+      'T17',
+      'T08',
+      'T09',
+      'T10',
+      'T11',
+      'T12',
+      'T13',
+      'T14',
+      'T15',
+      'T16',
+    ]);
+    expect(listLibraryPreviewTitles).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({
+          view: 'Live',
+          collectionId: 'B',
+        }),
+      }),
+    );
+    await userEvent.click(
+      screen.getByRole('tab', {
+        name: 'Audiences',
+      }),
+    );
+    expect(
+      await screen.findByRole('link', {
+        name: 'Draft 9 of 10',
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('link', {
+        name: 'Live 10 of 10',
+      }),
+    ).toBeVisible();
+  });
+
+  it('reports an unavailable check, then retries the same audience and explains an omitted shelf', async () => {
+    mockEssentialsFixture('emptyShelf', 'H');
+    vi.mocked(getLibraryPreviewStats).mockResolvedValueOnce({
+      error: {
+        detail: 'System rebuild in progress.',
+      },
+    } as never);
+    renderCollection('/collections/H?tab=audiences&library=essentials');
+    expect(await screen.findByText(/System rebuild in progress/)).toBeVisible();
+    expect(
+      screen.queryByRole('link', {
+        name: 'Draft 0 of 10',
+      }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Retry',
+      }),
+    );
+    const draft = await screen.findByRole('link', {
+      name: 'Draft 0 of 10',
+    });
+    expect(screen.getByText(/shelf will be omitted/)).toBeVisible();
+    expect(
+      screen.getByRole('link', {
+        name: 'Live 10 of 10',
+      }),
+    ).toBeVisible();
+    await userEvent.click(draft);
+    expect(await screen.findByText(/No visible games in this collection/)).toBeVisible();
+  });
+
+  it('retains the shelf and audience through diagnostics and publication review', async () => {
+    mockEssentialsFixture('swap');
+    vi.mocked(getLibraryTitleVisibility).mockResolvedValue({
+      data: {
+        titleId: 'T11',
+        titleName: 'T11',
+        hasPublication: true,
+        isPublished: true,
+        isEligible: false,
+        reason: 'NotInIncludeList',
+      },
+    } as never);
+    renderCollection('/collections/B?tab=preview&library=essentials&mode=Changes&q=Family');
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Why hidden? T11',
+      }),
+    );
+    const back = await screen.findByRole('link', {
+      name: '/libraries/essentials?tab=preview&mode=Draft&section=shelf&shelf=B&inspect=T11',
+    });
+    expect(back.getAttribute('href')).toContain('mode=Changes&q=Family&inspect=T11');
+    await userEvent.click(back);
+    const input = await screen.findByLabelText('Investigate a game', {
+      selector: 'input',
+    });
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('T11');
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Review publication',
+      }),
+    );
+    expect(
+      await screen.findByRole('link', {
+        name: '/libraries/essentials?review=publication',
+      }),
+    ).toHaveAttribute(
+      'href',
+      '/collections/B?tab=preview&library=essentials&mode=Changes&q=Family&inspect=T11',
+    );
+  });
+
+  it('resets a prior published audience filter before checking a new unpublished audience', async () => {
+    mockEssentialsFixture('draft');
+    renderCollection('/collections/B?tab=audiences&library=kids&mode=Live&search=Other');
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Check visibility for Essentials',
+      }),
+    );
+    await userEvent.click(
+      screen.getByRole('tab', {
+        name: 'Preview',
+      }),
+    );
+    expect((await previewOrder()).getByText('T17')).toBeVisible();
+    expect(listLibraryPreviewTitles).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({
+          view: 'Draft',
+          query: undefined,
+        }),
+      }),
+    );
+  });
+
+  it('explains missing attachments without previewing arbitrary libraries', async () => {
+    vi.mocked(listCollectionLibraryPlacements).mockResolvedValue({
+      data: finalPage([]),
+    } as never);
+    renderCollection('/collections/rpgs?tab=preview&q=greats');
+    const go = await screen.findByRole('link', {
+      name: 'Go to Audiences',
+    });
+    expect(go).toHaveAttribute('href', '/collections/rpgs?tab=audiences&q=greats');
+    expect(getLibraryPreviewStats).not.toHaveBeenCalled();
     expect(listLibraryPreviewTitles).not.toHaveBeenCalled();
   });
 
-  it('labels an unpublished audience library instead of counting its games', async () => {
-    vi.mocked(getLibrary).mockResolvedValue({
-      data: {
-        id: 'kids',
-        name: 'Kids',
-        configuration: defaultLibraryConfiguration,
-        configurationState: 'Valid',
-        needsMaterialization: true,
-        lastMaterializedAt: null,
-      },
-    } as never);
-    render(<CollectionAudiences collectionId="rpgs" />);
-
-    expect(await screen.findByText('Not published yet')).toBeInTheDocument();
-    expect(screen.queryByText('1 of 2 games visible')).not.toBeInTheDocument();
+  it('preserves collection search and returns focus to the opened row', async () => {
+    renderCollection('/collections');
+    await userEvent.type(
+      await screen.findByRole('textbox', {
+        name: 'Find a collection',
+      }),
+      'greats',
+    );
+    const row = await screen.findByRole('link', {
+      name: /Essential RPGs/,
+    });
+    expect(row).toHaveAttribute('href', '/collections/rpgs?q=greats');
+    await userEvent.click(row);
+    await userEvent.click(
+      await screen.findByRole('tab', {
+        name: 'Preview',
+      }),
+    );
+    await userEvent.click(
+      screen.getByRole('link', {
+        name: 'All collections',
+      }),
+    );
+    expect(
+      await screen.findByRole('link', {
+        name: /Essential RPGs/,
+      }),
+    ).toHaveFocus();
+    expect(
+      screen.getByRole('textbox', {
+        name: 'Find a collection',
+      }),
+    ).toHaveValue('greats');
+    expect(screen.queryByText('Recently Added')).not.toBeInTheDocument();
   });
 
-  it('counts a published audience library while its changes wait for a refresh', async () => {
-    vi.mocked(getLibrary).mockResolvedValue({
-      data: {
-        id: 'kids',
-        name: 'Kids',
-        configuration: defaultLibraryConfiguration,
-        configurationState: 'Valid',
-        needsMaterialization: true,
-        lastMaterializedAt: '2026-09-01T00:00:00Z',
-      },
-    } as never);
-    render(<CollectionAudiences collectionId="rpgs" />);
-
-    expect(await screen.findByText('1 of 2 games visible')).toBeInTheDocument();
+  it('keeps a validated library placement return link across workspace tabs', async () => {
+    const origin = '/libraries/kids?tab=collections&q=Kids';
+    renderCollection('/collections/rpgs', {
+      libraryReturnTo: origin,
+    });
+    await userEvent.click(
+      await screen.findByRole('tab', {
+        name: 'Preview',
+      }),
+    );
+    expect(
+      screen.getByRole('link', {
+        name: 'Back to library',
+      }),
+    ).toHaveAttribute('href', origin);
+    const preview = '/collections/rpgs?tab=preview&library=kids&mode=Changes';
+    expect(collectionPreviewReturnPath(preview)).toBe(preview);
+    expect(collectionPreviewReturnPath('/collections/rpgs?tab=build&library=kids')).toBeUndefined();
+    expect(collectionPreviewReturnPath(`//invalid.example${preview}`)).toBeUndefined();
   });
 
   it('keeps the audience attached and reports a failed detach', async () => {

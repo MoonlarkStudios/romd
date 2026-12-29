@@ -7,7 +7,7 @@ export type CrossTabInvalidation =
       titleId: string;
     }
   | {
-      kind: 'assessments';
+      kind: 'assessments' | 'libraries';
     };
 
 const channelName = 'romd-admin-cache';
@@ -19,7 +19,7 @@ function parseInvalidation(data: unknown): CrossTabInvalidation | undefined {
     kind?: unknown;
     titleId?: unknown;
   };
-  if (kind === 'assessments')
+  if (kind === 'assessments' || kind === 'libraries')
     return {
       kind,
     };

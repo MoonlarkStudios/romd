@@ -3,25 +3,6 @@
    come from @romd/foundation/tokens.css; this file owns consumer-only
    composition. */
 
-/* Horizontal collection rail — hide the scrollbar, keep momentum scrolling. */
-.romd-rail {
-  display: flex;
-  gap: 22px;
-  overflow-x: auto;
-  scroll-snap-type: x proximity;
-  scrollbar-width: none;
-  scroll-behavior: smooth;
-  padding: 12px var(--romd-rail-inset) 28px;
-}
-.romd-rail::-webkit-scrollbar {
-  height: 0;
-}
-.romd-rail > * {
-  flex: 0 0 180px;
-  min-width: 0;
-  scroll-snap-align: start;
-}
-
 /* Reveal decoded artwork in its reserved frame. */
 .romd-artwork-image { transition: opacity var(--romd-duration-focus) var(--romd-ease-standard); }
 
@@ -43,39 +24,9 @@
   ::view-transition-group(*.romd-featured-logo) { animation: none; }
 }
 
-/* Keep the animated frame separate from the clipped artwork. */
-.romd-poster {
-  position: relative;
-  display: block;
-  --romd-poster-radius: calc(var(--mantine-radius-md) + 4px);
-  border-radius: var(--romd-poster-radius);
-  transition: transform var(--romd-duration-screen) var(--romd-ease-standard);
-}
-.romd-poster > a:first-child {
-  position: relative;
-  border-radius: inherit;
-}
 .romd-poster > a:first-child:focus-visible {
   outline: none; /* The enclosing frame supplies the visible focus indicator. */
 }
-/* Keep the full box visible even when it is square or landscape. */
-.romd-poster-mat {
-  position: absolute;
-  inset: -12%;
-  background: center / cover;
-  filter: blur(14px) brightness(.52);
-}
-.romd-poster .romd-game-poster-surface {
-  background: var(--romd-portal-surface);
-  box-shadow: 0 5px 14px var(--romd-panel);
-}
-.romd-poster-caption {
-  display: grid;
-  gap: 3px;
-  margin-block-start: var(--mantine-spacing-xs);
-  overflow-wrap: anywhere;
-}
-.romd-poster-caption .romd-metadata span + span::before { content: '  ·  '; white-space: pre; }
 html:not([data-navigation-input]) .romd-poster > a:hover .romd-card-title,
 .romd-poster > a:focus-visible .romd-card-title { color: var(--romd-accent-hover); }
 .romd-play-later-undo {
@@ -143,11 +94,6 @@ html:not([data-navigation-input]) .romd-poster > a:hover .romd-card-title,
   }
 }
 /* Rail edge fade arrows. */
-.romd-rail-wrap {
-  --romd-rail-inset: var(--mantine-spacing-xs);
-  position: relative;
-  margin-inline-start: calc(-1 * var(--romd-rail-inset));
-}
 .romd-rail-arrow button {
   color: var(--romd-text-strong);
   background: color-mix(in srgb, var(--romd-surface-deepest) 85%, transparent);
@@ -200,7 +146,7 @@ html:not([data-navigation-input]) .romd-poster > a:hover .romd-card-title,
 .romd-browse-search input::-webkit-search-cancel-button { appearance: none; }
 
 /* Lists keep their semantics while cards and nav links supply the visuals. */
-:where(.romd-plain-list) { list-style: none; margin: 0; padding: 0; }
+
 
 /* Off-screen until keyboard focus reaches it, then above the fixed header. */
 .romd-skip-link {
@@ -326,16 +272,6 @@ body.romd-consumer {
 @media (width < 65em) {
   .romd-header .romd-primary-nav { --nav-inset: 6px; font-size: var(--romd-body-size); }
 }
-.romd-home .romd-rail-wrap { margin-inline-end: calc(-1 * var(--romd-content-gutter)); }
-.romd-home { --romd-page-gap: var(--mantine-spacing-lg); isolation: isolate; }
-.romd-home .romd-rail {
-  --romd-rail-height: clamp(11rem, min(17vw, 30svh), 19rem);
-  gap: var(--mantine-spacing-md);
-  padding-block: var(--mantine-spacing-xs) var(--mantine-spacing-md);
-  padding-inline-end: var(--romd-content-gutter);
-}
-.romd-home .romd-rail > * { flex-basis: calc(var(--romd-rail-height) * var(--romd-poster-aspect)); }
-.romd-home .romd-section-heading { min-width: 0; overflow-wrap: anywhere; }
 .romd-all-collections {
   display: inline-flex;
   align-items: center;
@@ -347,7 +283,7 @@ body.romd-consumer {
 }
 .romd-all-collections:is(:hover, :focus-visible) { text-decoration: underline; }
 @media (max-width: 48em) {
-  .romd-home .romd-rail {
+  .romd-consumer-shell .romd-home .romd-rail {
     --romd-rail-height: clamp(9.75rem, 45vw, 13rem);
     gap: var(--mantine-spacing-sm);
     padding-block-start: var(--mantine-spacing-xs);

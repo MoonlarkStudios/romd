@@ -16,7 +16,6 @@ import {
 import type { ExportLibraryRequest } from '@romd/admin-api-client';
 import {
   IconArrowLeft,
-  IconArrowRight,
   IconDots,
   IconDownload,
   IconEye,
@@ -25,10 +24,21 @@ import {
   IconTrash,
 } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { useDiscardEpoch } from '../../components/Administration/DraftGuard';
-import { UnsavedChanges } from '../../components/Administration/UnsavedChanges';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useNavigationType,
+  useParams,
+  useSearchParams,
+} from 'react-router';
+import {
+  DraftGuardProvider,
+  useDiscardEpoch,
+  useDraftNavigationPending,
+} from '../../components/Administration/DraftGuard';
+import { AudiencePreview } from '../../components/AudiencePreview/AudiencePreview';
 import { collectionPreviewReturnPath } from '../../components/Title/reviewHandoff';
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
@@ -37,6 +47,7 @@ import { useExportLibrary } from '../../hooks/api/useExport';
 import { useJob, useJobs } from '../../hooks/api/useJobs';
 import { useLibraryAttachments } from '../../hooks/api/useLibraryExperience';
 import {
+  invalidateLibraryPreviews,
   libraryManagementKeys,
   useDeleteLibrary,
   useLibrary,
@@ -46,16 +57,17 @@ import {
   useLibraryPublicationStatus,
 } from '../../hooks/api/useLibraryPublication';
 import { archiveFormatLabel } from '../../utils/archiveFormats';
+import { DraftHealth } from './DraftHealth';
+import { previewGameFacts } from './GameVisibility';
 import classes from './Libraries.module.css';
 import { LibraryCollections } from './LibraryCollections';
 import { LibraryDiagnostics } from './LibraryDiagnostics';
 import { LibraryGames } from './LibraryGames';
 import { LibraryPeople } from './LibraryPeople';
-import { LibraryPreview } from './LibraryPreview';
 import { LibraryPublicationProgress, LibraryPublishDialog } from './LibraryPublishDialog';
 import { LibraryRules } from './LibraryRules';
 import { LibraryRelationships } from './LibrarySource';
-import { libraryDirectory } from './libraryNavigation';
+import { libraryDirectory, previewPath } from './libraryNavigation';
 import { awaitsFirstPublication, needsLibraryRefresh, publicationStatus } from './libraryRefresh';
 
 const tabs = [
@@ -69,10 +81,12 @@ const tabs = [
 export function LibraryWorkspace() {
   const { libraryId = '' } = useParams();
   return (
-    <LibraryWorkspaceContent
-      key={libraryId}
-      libraryId={libraryId}
-    />
+    <DraftGuardProvider>
+      <LibraryWorkspaceContent
+        key={libraryId}
+        libraryId={libraryId}
+      />
+    </DraftGuardProvider>
   );
 }
 
@@ -110,9 +124,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
       void cache.invalidateQueries({
         queryKey: libraryManagementKeys.detail(libraryId),
       });
-      void cache.invalidateQueries({
-        queryKey: libraryManagementKeys.previews(),
-      });
+      void invalidateLibraryPreviews(cache);
       void cache.invalidateQueries({
         queryKey: libraryManagementKeys.lists(),
       });
@@ -145,7 +157,18 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
   const remove = useDeleteLibrary();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const { state } = useLocation();
+  const { state, key } = useLocation();
+  const navigation = useNavigationType();
+  const [inspectionAttempt, setInspectionAttempt] = useState(0);
+  const returnFocus = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (navigation !== 'POP') return;
+    const id = returnFocus.current.get(key);
+    if (id) document.getElementById(id)?.focus();
+  }, [
+    key,
+    navigation,
+  ]);
   const collectionReturn = collectionPreviewReturnPath(state?.collectionReturnTo);
   const reviewing = params.get('review') === 'publication';
   const setReviewing = (open: boolean) => {
@@ -167,6 +190,30 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
     search,
   } = libraryDirectory(params);
   const [dirty, setDirty] = useState(false);
+  const navigationPending = useDraftNavigationPending();
+  const [previewAfterSave, setPreviewAfterSave] = useState(false);
+  // Let the editor clear its draft guard before leaving the saved form.
+  useEffect(() => {
+    if (dirty || !previewAfterSave) return;
+    setPreviewAfterSave(false);
+    if (active === 'games' && !navigationPending)
+      void navigate(
+        previewPath(params, {
+          mode: 'Draft',
+        }),
+        {
+          state,
+        },
+      );
+  }, [
+    active,
+    dirty,
+    previewAfterSave,
+    navigationPending,
+    navigate,
+    params,
+    state,
+  ]);
   const [discardSettings, setDiscardSettings] = useState(false);
   const [settings, setSettings] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -181,6 +228,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
   const go = (tab: string) => {
     const next = new URLSearchParams(params);
     next.set('tab', tab);
+    next.delete('placements');
     setParams(next, {
       state,
     });
@@ -229,11 +277,14 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
     library.exportFormats.find((choice) => choice.format === exportFormat) ??
     library.exportFormats[0];
   return (
-    <div className={classes.page}>
-      <UnsavedChanges
-        dirty={dirty}
-        description="Your edits have not been saved. Stay here to finish, or discard them."
-      />
+    <div
+      className={classes.page}
+      onClickCapture={(event) => {
+        const trigger =
+          event.target instanceof Element ? event.target.closest('a[id], button[id]') : null;
+        if (trigger?.id) returnFocus.current.set(key, trigger.id);
+      }}
+    >
       <Group gap="md">
         <Button
           component={Link}
@@ -497,7 +548,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                 mt="sm"
               >
                 {library.publishedGameCount != null
-                  ? `${library.publishedGameCount.toLocaleString()} ${library.publishedGameCount === 1 ? 'game' : 'games'}`
+                  ? `${library.publishedGameCount.toLocaleString()} owned ${library.publishedGameCount === 1 ? 'game' : 'games'}`
                   : 'Not published'}
               </Text>
               <Text
@@ -532,6 +583,15 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                   ? 'Could not load collections'
                   : `${rows.filter((r) => r.isFeatured).length} featured in discovery`}
               </Text>
+              <Button
+                variant="subtle"
+                {...workspaceActionProps}
+                size="compact-sm"
+                mt="md"
+                onClick={() => go('collections')}
+              >
+                Arrange collections
+              </Button>
             </div>
             <div className={classes.overviewStat}>
               <Text
@@ -570,57 +630,8 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
               </Button>
             </div>
           </SimpleGrid>
+          <DraftHealth libraryId={libraryId} />
           <LibraryRelationships library={library} />
-          <div className={classes.overviewSection}>
-            <Group
-              justify="space-between"
-              mb="xl"
-            >
-              <div>
-                <Title
-                  order={2}
-                  className={classes.sectionHeading}
-                >
-                  Collections
-                </Title>
-              </div>
-              <Button
-                variant="subtle"
-                {...workspaceActionProps}
-                rightSection={<IconArrowRight size={17} />}
-                onClick={() => go('collections')}
-              >
-                Arrange collections
-              </Button>
-            </Group>
-            {rows.length > 0 ? (
-              <Stack>
-                {rows.slice(0, 4).map((row) => (
-                  <Group
-                    key={row.collectionId}
-                    justify="space-between"
-                  >
-                    <Text
-                      component={Link}
-                      to={`/collections/${row.collectionId}`}
-                      fw={550}
-                    >
-                      {row.name}
-                    </Text>
-                    <Text
-                      size="sm"
-                      c="dimmed"
-                    >
-                      {row.visibleCount} {row.visibleCount === 1 ? 'title' : 'titles'} visible
-                      {row.isFeatured ? ' · Featured' : ''}
-                    </Text>
-                  </Group>
-                ))}
-              </Stack>
-            ) : (
-              <Text c="dimmed">No collections attached</Text>
-            )}
-          </div>
           <Group justify="space-between">
             <Text
               size="sm"
@@ -643,6 +654,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
           key={`${libraryId}:${discardEpoch}`}
           library={library}
           onDirtyChange={setDirty}
+          onPreview={() => setPreviewAfterSave(true)}
         />
       )}
       {active === 'collections' && <LibraryCollections libraryId={libraryId} />}
@@ -650,10 +662,34 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
       {active === 'preview' && (
         <Stack gap="lg">
           <LibraryDiagnostics
+            key={`${inspect}:${inspectionAttempt}`}
             libraryId={libraryId}
             published={!!library.lastMaterializedAt}
           />
-          {!awaitsFirstPublication(library) && <LibraryPreview libraryId={libraryId} />}
+          <AudiencePreview
+            libraryId={libraryId}
+            defaultMode={needsLibraryRefresh(library) ? 'Draft' : 'Live'}
+            onReview={() => setReviewing(true)}
+            onInspect={(title) => {
+              const rowId = `inspect-${title.id}`;
+              returnFocus.current.set(
+                key,
+                document.getElementById(rowId) ? rowId : 'inspect-visible-game',
+              );
+              if (inspect === title.id) {
+                setInspectionAttempt((attempt) => attempt + 1);
+                return;
+              }
+              const next = new URLSearchParams(params);
+              next.set('inspect', title.id);
+              setParams(next, {
+                state: {
+                  ...state,
+                  previewGame: previewGameFacts(title),
+                },
+              });
+            }}
+          />
         </Stack>
       )}
       <Modal

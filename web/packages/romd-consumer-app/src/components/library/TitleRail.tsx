@@ -1,10 +1,10 @@
-import { ActionIcon, Anchor, Box, Group, Skeleton, Stack, Text, Title } from '@mantine/core';
+import { ActionIcon, Anchor, Box, Skeleton, Stack } from '@mantine/core';
 import type {
   ConsumerCollectionTitle,
   ConsumerTitleCard,
   RecentlyPlayedTitle,
 } from '@romd/consumer-api-client';
-import { GameMetadata, TextSkeleton } from '@romd/consumer-ui';
+import { GameMetadata, ShelfRail, TextSkeleton } from '@romd/consumer-ui';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -112,113 +112,94 @@ export function TitleRail<T extends RailTitle>({
   };
 
   return (
-    <Stack
-      gap="xs"
-      data-controller-shelf={title}
-      className="romd-art-shelf"
-    >
-      <ShelfBackdrop game={preview} />
-      <Group
-        className="romd-shelf-heading"
-        align="center"
-        gap="sm"
-        wrap="nowrap"
-      >
-        <Title
-          order={2}
-          className="romd-section-heading"
-        >
-          {seeAllTo && !seeAllLabel ? (
-            <Anchor
-              component={Link}
-              to={seeAllTo}
-              className="romd-shelf-heading-link"
-              data-controller-more={seeAllTo.startsWith('/collections/') ? 'Collection' : 'See all'}
-            >
-              {title}
-              <IconChevronRight
-                size={16}
-                aria-hidden
-              />
-            </Anchor>
-          ) : (
-            title
-          )}
-        </Title>
-        {seeAllLabel && seeAllTo && (
+    <ShelfRail
+      title={title}
+      subtitle={subtitle}
+      backdrop={<ShelfBackdrop game={preview} />}
+      heading={
+        seeAllTo && !seeAllLabel ? (
           <Anchor
             component={Link}
             to={seeAllTo}
-            aria-label={`${seeAllLabel} in ${title}`}
-            data-controller-more
+            className="romd-shelf-heading-link"
+            data-controller-more={seeAllTo.startsWith('/collections/') ? 'Collection' : 'See all'}
           >
-            {seeAllLabel}
+            {title}
+            <IconChevronRight
+              size={16}
+              aria-hidden
+            />
           </Anchor>
-        )}
-        {preview && (
-          <div
-            className="romd-shelf-selection"
-            aria-hidden
-          >
-            <span className="romd-card-title">{preview.name}</span>
-            <GameMetadata {...preview} />
-          </div>
-        )}
-        {action}
-      </Group>
-      {subtitle && (
-        <Text
-          className="romd-body"
-          c="dimmed"
-          lineClamp={3}
-        >
-          {subtitle}
-        </Text>
-      )}
-
-      <Box className="romd-rail-wrap">
-        <RailArrow
-          side="left"
-          disabled={!edges.left}
-          controls={railId}
-          onClick={() => scroll(-1)}
-        />
-        <Box
-          component="ul"
-          id={railId}
-          data-left={edges.left || undefined}
-          data-right={edges.right || undefined}
-          ref={railRef}
-          {...(renderCard ? {} : events)}
-          data-navigation-rail={seeAllTo ?? title}
-          className="romd-rail romd-plain-list"
-        >
-          {titles.map((railTitle, index) => (
-            <TitleCardContext
-              key={railTitle.id}
-              value={railTitle}
+        ) : (
+          title
+        )
+      }
+      actions={
+        <>
+          {seeAllLabel && seeAllTo && (
+            <Anchor
+              component={Link}
+              to={seeAllTo}
+              aria-label={`${seeAllLabel} in ${title}`}
+              data-controller-more
             >
-              {renderCard ? (
-                renderCard(railTitle, `${index + 1} / ${titleCount}`)
-              ) : (
-                <PosterCard
-                  title={railTitle}
-                  collectionId={collectionId}
-                  position={`${index + 1} / ${titleCount}`}
-                  caption="shelf"
-                />
-              )}
-            </TitleCardContext>
-          ))}
-        </Box>
-        <RailArrow
-          side="right"
-          disabled={!edges.right}
-          controls={railId}
-          onClick={() => scroll(1)}
-        />
+              {seeAllLabel}
+            </Anchor>
+          )}
+          {preview && (
+            <div
+              className="romd-shelf-selection"
+              aria-hidden
+            >
+              <span className="romd-card-title">{preview.name}</span>
+              <GameMetadata {...preview} />
+            </div>
+          )}
+          {action}
+        </>
+      }
+    >
+      <RailArrow
+        side="left"
+        disabled={!edges.left}
+        controls={railId}
+        onClick={() => scroll(-1)}
+      />
+      <Box
+        component="ul"
+        id={railId}
+        data-left={edges.left || undefined}
+        data-right={edges.right || undefined}
+        ref={railRef}
+        {...(renderCard ? {} : events)}
+        data-navigation-rail={seeAllTo ?? title}
+        className="romd-rail romd-plain-list"
+      >
+        {titles.map((railTitle, index) => (
+          <TitleCardContext
+            key={railTitle.id}
+            value={railTitle}
+          >
+            {renderCard ? (
+              renderCard(railTitle, `${index + 1} / ${titleCount}`)
+            ) : (
+              <PosterCard
+                title={railTitle}
+                collectionId={collectionId}
+                position={`${index + 1} / ${titleCount}`}
+                caption="shelf"
+              />
+            )}
+          </TitleCardContext>
+        ))}
       </Box>
-    </Stack>
+      <RailArrow
+        side="right"
+        disabled={!edges.right}
+        controls={railId}
+        onClick={() => scroll(1)}
+      />
+    </ShelfRail>
   );
 }
 

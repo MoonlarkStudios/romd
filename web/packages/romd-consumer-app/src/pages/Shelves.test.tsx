@@ -1,3 +1,4 @@
+import { CuratedHome, DeviceFrame } from '@romd/consumer-ui';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes, useLocation } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -297,6 +298,119 @@ describe('Shelves', () => {
         name: 'All collections',
       }),
     ).toHaveAttribute('href', '/collections');
+  });
+
+  it('matches Essentials on Home and in the inert preview, including spotlight and shelf order', () => {
+    const collections = Array.from('ABCDEFGH', (id) => ({
+      id,
+      name: id === 'A' ? 'First Picks' : id === 'B' ? 'Family Night' : id,
+      itemCount: 10,
+      isFeatured: 'ABDFH'.includes(id),
+    }));
+    const featured = collections
+      .filter((c) => c.isFeatured)
+      .map((collection, index) => {
+        const start = [
+          1,
+          8,
+          24,
+          40,
+          58,
+        ][index];
+        const games = Array.from(
+          {
+            length: 10,
+          },
+          (_, offset) => {
+            const n = collection.id === 'B' ? (offset === 0 ? 17 : 7 + offset) : start + offset;
+            const id = `T${String(n).padStart(2, '0')}`;
+            return {
+              id,
+              name: id,
+              system: {
+                key: 'nes',
+                name: 'NES',
+                compactLabel: 'NES',
+              },
+              releaseCount: 1,
+            };
+          },
+        );
+        return {
+          collection,
+          games,
+        };
+      });
+    vi.mocked(useCollections).mockReturnValue({
+      data: collections,
+    } as ReturnType<typeof useCollections>);
+    vi.mocked(useCollectionTitles).mockImplementation(
+      (id) =>
+        ({
+          data: {
+            pages: [
+              {
+                items: featured.find((shelf) => shelf.collection.id === id)?.games ?? [],
+              },
+            ],
+          },
+        }) as ReturnType<typeof useCollectionTitles>,
+    );
+    vi.mocked(useCatalogSearch).mockReturnValue({
+      data: {
+        pages: [],
+      },
+    } as unknown as ReturnType<typeof useCatalogSearch>);
+
+    const home = render(<Shelves />);
+    expect(
+      Array.from(home.container.querySelectorAll('[aria-label^="Show T"]'), (el) =>
+        el.getAttribute('aria-label'),
+      ),
+    ).toEqual([
+      'Show T01',
+      'Show T17',
+      'Show T24',
+    ]);
+    const rails = (root: HTMLElement) =>
+      Array.from(root.querySelectorAll('.romd-art-shelf'), (shelf) => ({
+        name: shelf.querySelector('h2')?.textContent,
+        titles: Array.from(shelf.querySelectorAll('.romd-card-title'), (el) => el.textContent),
+      }));
+    const actual = rails(home.container);
+    expect(actual.map((row) => row.name)).toEqual([
+      'Family Night',
+      'D',
+      'F',
+      'H',
+      'First Picks',
+    ]);
+    expect(actual[0].titles).toEqual([
+      'T17',
+      'T08',
+      'T09',
+      'T10',
+      'T11',
+      'T12',
+      'T13',
+      'T14',
+      'T15',
+      'T16',
+    ]);
+    home.unmount();
+
+    const preview = render(
+      <DeviceFrame device="mobile">
+        <CuratedHome
+          shelves={featured}
+          spotlightIndex={1}
+        />
+      </DeviceFrame>,
+    );
+    expect(rails(preview.container)).toEqual(actual);
+    expect(preview.container.querySelector('.romd-hero')).toHaveAttribute('aria-label', 'T17');
+    expect(preview.container.querySelector('[inert] .romd-art-shelf')).not.toBeNull();
+    expect(preview.container.querySelector('a, button')).toBeNull();
   });
 
   it('links to all collections but only highlights up to five featured ones', () => {

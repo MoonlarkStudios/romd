@@ -151,8 +151,23 @@ counts eligibility and retains its deferred ownership optimization.
 The [Essentials test](../../tests/Romd.Hosting.IntegrationTests/Endpoints/EssentialsLibraryEndpointsTests.cs)
 compares the saved preview, reviewed publication and consumer reads for 67
 synthetic games on eight shelves. It also checks that a later one-for-one swap
-leaves the published audience unchanged. The current Admin UI still requests
-the Live list.
+leaves the published audience unchanged.
+
+The Admin library and collection workspaces share one preview per chosen
+audience and view. They key pages by the observation, check time, filters
+and shelf. Home requests up to five first pages of 24 games. Expiry discards
+the affected group and retries from stats once. A second expiry needs manual
+refresh. Library, placement, collection and tracking writes cancel outstanding
+stats reads before invalidating them. Publication status polling refreshes
+the same data after a job settles. Review checks the latest impact against
+the cached Draft observation and requires acknowledgement if it changed.
+The reviewed revision remains the publication precondition.
+
+The web apps share curated Home selection, rail and poster presentation,
+collection directory and ordered shelf components in `@romd/consumer-ui`.
+The Admin device frame is inert. Admin controls handle navigation, inspection
+and paging outside the frame. Personal content and consumer actions stay in
+the consumer app.
 
 ## Configuration previews
 

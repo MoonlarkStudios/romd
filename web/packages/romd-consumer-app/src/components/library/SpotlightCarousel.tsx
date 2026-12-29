@@ -2,7 +2,7 @@ import { Carousel } from '@mantine/carousel';
 import { Box, Button, UnstyledButton, VisuallyHidden } from '@mantine/core';
 import { useReducedMotion } from '@mantine/hooks';
 import type { ConsumerCollection, ConsumerTitleCard } from '@romd/consumer-api-client';
-import { GameSpotlight, GameSpotlightSkeleton } from '@romd/consumer-ui';
+import { GameSpotlight, GameSpotlightSkeleton, useSpotlightArtwork } from '@romd/consumer-ui';
 import {
   IconChevronDown,
   IconChevronLeft,
@@ -228,10 +228,7 @@ function TitleSpotlight({
   onOpen: () => void;
 }) {
   const { collection } = title;
-  const [failedArt, setFailedArt] = useState<string[]>([]);
-  const availableArt = (role: string) =>
-    title.artwork?.find((item) => item.role === role && item.url && !failedArt.includes(item.url));
-  const hero = availableArt('Hero') ?? availableArt('Backdrop');
+  const { hero, logo, onError } = useSpotlightArtwork(title);
   const heroUrl = hero?.url;
   const sourceWidth = hero?.originalWidth ?? hero?.width;
   return (
@@ -252,12 +249,7 @@ function TitleSpotlight({
               alt=""
               priority={active}
               transitionWidth={transitionEnabled ? window.innerWidth : undefined}
-              onError={() =>
-                setFailedArt((failed) => [
-                  ...failed,
-                  heroUrl,
-                ])
-              }
+              onError={onError}
               style={{
                 height: '100%',
                 imageRendering: sourceWidth && sourceWidth <= 480 ? 'pixelated' : undefined,
@@ -273,7 +265,7 @@ function TitleSpotlight({
           />
         }
         logo={
-          availableArt('Logo') && (
+          logo && (
             <FeaturedGameTransition
               enabled={transitionEnabled}
               titleId={title.id}

@@ -292,7 +292,7 @@ export function Libraries() {
                 <Stack gap={2}>
                   <Text size="sm">
                     {library.publishedGameCount != null
-                      ? `${library.publishedGameCount.toLocaleString()} ${library.publishedGameCount === 1 ? 'game' : 'games'} · ${library.itemCount.toLocaleString()} ${library.itemCount === 1 ? 'release' : 'releases'}`
+                      ? `${library.publishedGameCount.toLocaleString()} owned ${library.publishedGameCount === 1 ? 'game' : 'games'} · ${library.itemCount.toLocaleString()} ${library.itemCount === 1 ? 'release' : 'releases'}`
                       : 'Not published'}
                   </Text>
                   <Text

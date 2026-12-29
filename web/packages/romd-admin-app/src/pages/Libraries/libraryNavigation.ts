@@ -34,3 +34,21 @@ export function libraryDirectory(params: URLSearchParams) {
     workspaceSearch: workspace.size ? `?${workspace}` : '',
   };
 }
+
+// Keep inspection and directory origins while replacing the previous drill-down.
+export function previewPath(params: URLSearchParams, selection: Record<string, string>) {
+  const next = new URLSearchParams(params);
+  for (const key of [
+    'mode',
+    'section',
+    'filter',
+    'search',
+    'shelf',
+    'reason',
+    'placements',
+  ])
+    next.delete(key);
+  next.set('tab', 'preview');
+  for (const [key, value] of Object.entries(selection)) next.set(key, value);
+  return `?${next}`;
+}

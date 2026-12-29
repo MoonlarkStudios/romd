@@ -1,11 +1,10 @@
 import {
   type LibraryAttachmentRequest,
   listLibraryAttachments,
-  listLibraryPreviewTitles,
   replaceLibraryAttachments,
 } from '@romd/admin-api-client';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { libraryManagementKeys } from './useLibraryManagement';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { invalidateLibraries, libraryManagementKeys } from './useLibraryManagement';
 
 async function readAttachments(libraryId: string) {
   const response = await listLibraryAttachments({
@@ -41,15 +40,61 @@ export function useLibraryAttachments(libraryId: string) {
   });
 }
 
+type PlacementEdit =
+  | {
+      append: string;
+      created?: boolean;
+    }
+  | {
+      detach: string;
+    }
+  | {
+      expected: LibraryAttachmentRequest[];
+      collections: LibraryAttachmentRequest[];
+    };
+
+async function editAttachments(libraryId: string, edit: PlacementEdit) {
+  // The endpoint replaces the full list. Append and detach against current order.
+  // Refuse a reorder or featured change if its starting layout has since changed.
+  const current = (await readAttachments(libraryId)).map(({ collectionId, isFeatured }) => ({
+    collectionId,
+    isFeatured,
+  }));
+  if ('append' in edit) {
+    if (current.some((row) => row.collectionId === edit.append)) return;
+    return saveAttachments(libraryId, [
+      ...current,
+      {
+        collectionId: edit.append,
+        isFeatured: true,
+      },
+    ]);
+  }
+  if ('detach' in edit) {
+    const remaining = current.filter((row) => row.collectionId !== edit.detach);
+    if (remaining.length === current.length) return;
+    return saveAttachments(libraryId, remaining);
+  }
+  if (
+    current.length !== edit.expected.length ||
+    current.some(
+      (row, i) =>
+        row.collectionId !== edit.expected[i].collectionId ||
+        row.isFeatured !== edit.expected[i].isFeatured,
+    )
+  ) {
+    throw new Error(
+      'The shelf order or featured settings changed. Check the latest placements and try again.',
+    );
+  }
+  return saveAttachments(libraryId, edit.collections);
+}
+
 export function useSetLibraryAttachments(libraryId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (collections: LibraryAttachmentRequest[]) =>
-      saveAttachments(libraryId, collections),
-    onSuccess: () =>
-      client.invalidateQueries({
-        queryKey: libraryManagementKeys.all,
-      }),
+    mutationFn: (edit: PlacementEdit) => editAttachments(libraryId, edit),
+    onSettled: () => invalidateLibraries(client),
   });
 }
 
@@ -58,20 +103,11 @@ export function useAttachCollectionToLibraries(collectionId: string) {
   return useMutation({
     mutationFn: async (libraryIds: string[]) => {
       const results = await Promise.allSettled(
-        libraryIds.map(async (libraryId) => {
-          const current = await readAttachments(libraryId);
-          if (current.some((attachment) => attachment.collectionId === collectionId)) return;
-          await saveAttachments(libraryId, [
-            ...current.map(({ collectionId: id, isFeatured }) => ({
-              collectionId: id,
-              isFeatured,
-            })),
-            {
-              collectionId,
-              isFeatured: true,
-            },
-          ]);
-        }),
+        libraryIds.map((libraryId) =>
+          editAttachments(libraryId, {
+            append: collectionId,
+          }),
+        ),
       );
       return results.flatMap((result, index) =>
         result.status === 'fulfilled'
@@ -87,34 +123,6 @@ export function useAttachCollectionToLibraries(collectionId: string) {
             ],
       );
     },
-    onSuccess: () =>
-      client.invalidateQueries({
-        queryKey: libraryManagementKeys.all,
-      }),
-  });
-}
-
-export function useLibraryPreview(libraryId: string, collectionId?: string) {
-  return useInfiniteQuery({
-    queryKey: [
-      ...libraryManagementKeys.previews(),
-      libraryId,
-      collectionId,
-    ],
-    initialPageParam: undefined as string | undefined,
-    queryFn: async ({ pageParam }) => {
-      const response = await listLibraryPreviewTitles({
-        path: {
-          libraryId,
-        },
-        query: {
-          collectionId,
-          cursor: pageParam,
-        },
-      });
-      if (response.error || !response.data) throw new Error('Could not load audience preview.');
-      return response.data;
-    },
-    getNextPageParam: (last) => (last.hasNextPage ? (last.nextCursor ?? undefined) : undefined),
+    onSuccess: () => invalidateLibraries(client),
   });
 }
