@@ -25,10 +25,19 @@ the editor keeps your text and shows the error beside it.
 Admins can select multiple rows across searches and choose **Build library**
 to combine their games. The collection workspace also offers **Build library**
 to start with just this list. To change an existing library, open **Games**
-and choose **Build from collections**. Overlapping games count once.
+and choose **Use library builder** if it still uses rules or handpicks.
+Overlapping games count once.
 
-Look for **Supplies games to** before changing members. Each linked library
-will need review. Remove this source in each library before deleting the
+Check **Supplies games to**, **Required by** and **Excluded by** before
+editing. **Review shared edit** estimates gains, losses and unchanged
+eligibility for the games being edited in each affected draft. It follows
+Live rules through other libraries and stops at a published selection. An
+excluded collection can remove games when you add them. A second inclusion
+can keep a game eligible when you remove it here. If some comparisons are
+unavailable, retry or explicitly save without a full preview.
+
+Each affected draft needs review and publication to change access.
+Remove this source in each library before deleting the
 collection. **Shown as a shelf in** lists its separate display placements.
 
 ## Attach audiences

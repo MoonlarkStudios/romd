@@ -14,6 +14,7 @@ import {
 } from './CollectionAudiences';
 import { CollectionBuild } from './CollectionBuild';
 import { CollectionFormModal } from './CollectionFormModal';
+import { affectedDrafts, collectionRole } from './CollectionImpact';
 import { CollectionPreview } from './CollectionPreview';
 import classes from './Collections.module.css';
 import { collectionDirectory, collectionTab, libraryPlacementReturn } from './collectionNavigation';
@@ -25,10 +26,12 @@ export function CollectionWorkspace() {
   const placements = useCollectionPlacements(collectionId, permissions.canManageUsers);
   const libraries = useLibraries(permissions.canManageUsers);
   const sources = permissions.canManageUsers
-    ? (libraries.data ?? []).filter((l) =>
-        l.configuration?.sourceCollectionIds?.includes(collectionId),
-      )
+    ? (libraries.data ?? []).filter((l) => collectionRole(l, collectionId))
     : [];
+  const affected = permissions.canManageUsers
+    ? affectedDrafts(libraries.data ?? [], collectionId)
+    : [];
+  const indirect = affected.filter((l) => !collectionRole(l, collectionId));
   const remove = useDeleteCollection();
   const [params, setParams] = useSearchParams();
   const { state } = useLocation();
@@ -277,7 +280,9 @@ export function CollectionWorkspace() {
                   size="sm"
                   c="dimmed"
                 >
-                  Supplies games to
+                  {sources.every((l) => collectionRole(l, collectionId) === 'Includes')
+                    ? 'Supplies games to'
+                    : 'Used in game selection by'}
                 </Text>
                 {sources.map((library) => (
                   <Text
@@ -288,9 +293,28 @@ export function CollectionWorkspace() {
                     className={classes.relationshipLink}
                   >
                     {library.name}
+                    {collectionRole(library, collectionId) !== 'Includes'
+                      ? ` · ${collectionRole(library, collectionId)}`
+                      : ''}
                   </Text>
                 ))}
               </Group>
+              {indirect.length > 0 && (
+                <Group gap="xs">
+                  <Text size="sm">Also affected through Live rules</Text>
+                  {indirect.map((l) => (
+                    <Text
+                      component={Link}
+                      key={l.id}
+                      to={`/libraries/${l.id}?tab=games`}
+                      size="sm"
+                      className={classes.relationshipLink}
+                    >
+                      {l.name}
+                    </Text>
+                  ))}
+                </Group>
+              )}
               <Text
                 size="sm"
                 c="dimmed"
@@ -367,6 +391,9 @@ export function CollectionWorkspace() {
         <CollectionBuild
           key={collectionId}
           collection={detail}
+          affected={affected}
+          audienceNames={audienceNames}
+          impactUnavailable={permissions.canManageUsers && !libraries.isSuccess}
           canEdit={canEdit}
           onBusyChange={setBusy}
           onAttach={

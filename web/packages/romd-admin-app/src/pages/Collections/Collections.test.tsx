@@ -459,7 +459,7 @@ describe('Collections', () => {
     );
     await userEvent.click(
       await screen.findByRole('button', {
-        name: 'Add to libraries',
+        name: 'Show as shelf',
       }),
     );
     await userEvent.click(
@@ -608,7 +608,7 @@ describe('Collections', () => {
           collectionIds: [],
           configuration: {
             ...defaultLibraryConfiguration,
-            titleSelectionMode: 'Collections',
+            titleSelectionMode: 'Builder',
             sourceCollectionIds: [
               'rpgs',
             ],

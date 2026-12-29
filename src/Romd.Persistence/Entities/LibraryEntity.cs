@@ -9,6 +9,7 @@ namespace Romd.Persistence.Entities;
 
 public sealed class LibraryEntity : EntityBase, IEditableEntity
 {
+    public List<LibraryDependencyEntity> Dependencies { get; set; } = [];
     public List<LibraryCollectionSourceEntity> SelectionSources { get; set; } = [];
     public int? SourceLibraryId { get; set; }
     public int[] HiddenInheritedCollectionIds { get; set; } = [];
@@ -93,8 +94,16 @@ public sealed class LibraryEntity : EntityBase, IEditableEntity
         var configuration = parsed.Configuration;
         if (parsed.State == LibraryConfigurationState.Valid && SelectionSources.Count > 0)
         {
-            configuration = configuration with { SourceCollectionIds = SelectionSources.Select(s => s.CollectionId).ToArray() };
-            if (LibraryConfigurationValidator.Validate(configuration) is { } error)
+            int[] Ids(LibraryInputRole role) => SelectionSources.Where(s => s.Role == (int)role).Select(s => s.CollectionId).ToArray();
+            configuration = configuration with
+            {
+                SourceCollectionIds = Ids(LibraryInputRole.Include),
+                RequiredCollectionIds = Ids(LibraryInputRole.Require),
+                ExcludedCollectionIds = Ids(LibraryInputRole.Exclude)
+            };
+            if ((SelectionSources.Any(s => !Enum.IsDefined((LibraryInputRole)s.Role))
+                    ? "Unknown collection selection role."
+                    : LibraryConfigurationValidator.Validate(configuration)) is { } error)
             {
                 configuration = LibraryConfiguration.InvalidFailClosedSentinel;
                 parsed = new(configuration, LibraryConfigurationState.Invalid, error);
@@ -125,8 +134,16 @@ public sealed class LibraryEntity : EntityBase, IEditableEntity
             Id = domain.Id,
             Name = domain.Name,
             SourceLibraryId = domain.Configuration.SourceLibraryId,
-            SelectionSources = domain.Configuration.SourceCollectionIds.Select(id =>
-                new LibraryCollectionSourceEntity { LibraryId = domain.Id, CollectionId = id }).ToList(),
+            SelectionSources = domain.Configuration.CollectionInputs().Select(id =>
+                new LibraryCollectionSourceEntity
+                {
+                    LibraryId = domain.Id,
+                    CollectionId = id,
+                    Role = (int)(domain.Configuration.RequiredCollectionIds.Contains(id) ? LibraryInputRole.Require :
+                        domain.Configuration.ExcludedCollectionIds.Contains(id) ? LibraryInputRole.Exclude : LibraryInputRole.Include)
+                }).ToList(),
+            Dependencies = domain.Configuration.LibraryInputs.Select(i =>
+                new LibraryDependencyEntity { LibraryId = domain.Id, SourceId = i.LibraryId, Mode = i.Mode }).ToList(),
             ConfigurationJson = JsonSerializer.Serialize(domain.Configuration),
             ConfigurationState = domain.ConfigurationState.ToString(),
             ConfigurationError = domain.ConfigurationError,

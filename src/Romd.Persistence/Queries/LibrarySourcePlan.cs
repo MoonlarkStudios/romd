@@ -5,57 +5,75 @@ using Romd.Persistence.Repositories;
 
 namespace Romd.Persistence.Queries;
 
-/// <summary>
-/// A single request's saved policies, nearest parent first, ending at the catalog or a
-/// published title set. Never consult a parent's draft beyond a Published edge.
-/// </summary>
+/// <summary>Resolves each saved library once. Published inputs are terminal snapshots.
+/// Live inputs are stored in dependency order, so diamonds need one evaluation per title.</summary>
 internal sealed class LibrarySourcePlan
 {
     internal sealed record Input(int LibraryId, Guid? SavedRevision, long? PublishedGeneration);
     private readonly List<Library> _live = [];
     private readonly List<Input> _inputs = [];
-
+    private readonly HashSet<int> _published = [];
+    private LibraryConfiguration _local = new();
+    private bool _branched;
     public IReadOnlyList<Input> Inputs => _inputs;
-    public int? PublishedId { get; private set; }
     public bool UsesRules => _live.Count > 0;
+    public bool NeedsFullEvaluation => _branched && UsesRules;
 
     public static async Task<LibrarySourcePlan?> ResolveAsync(RomdDbContext context, int? childId,
-        int? sourceId, LibrarySourceMode mode, CancellationToken ct)
+        LibraryConfiguration config, CancellationToken ct)
     {
-        var plan = new LibrarySourcePlan();
-        var seen = new HashSet<int>();
+        var plan = new LibrarySourcePlan { _local = config, _branched = config.LibraryInputs.Count > 0 };
+        var visiting = new HashSet<int>();
+        var resolved = new HashSet<int>();
+        var loaded = new Dictionary<int, Library>();
         var libraries = new LibraryRepository(context);
-        while (sourceId is int id)
+
+        async Task<bool> Visit(LibraryInput input)
         {
-            if (id == childId || !seen.Add(id))
-                return null;
-            var parent = await libraries.GetByIdAsync(id, ct);
-            if (parent is not { HasValidConfiguration: true })
-                return null;
-            if (mode == LibrarySourceMode.Published)
+            int id = input.LibraryId;
+            if (id == childId || visiting.Contains(id))
+                return false;
+            if (!loaded.TryGetValue(id, out var parent))
+            {
+                parent = await libraries.GetByIdAsync(id, ct);
+                if (parent is not { HasValidConfiguration: true })
+                    return false;
+                loaded.Add(id, parent);
+            }
+            if (input.Mode == LibrarySourceMode.Published)
             {
                 if (parent.LastMaterializedAt is null)
-                    return null;
-                plan.PublishedId = id;
-                plan._inputs.Add(new(id, null, parent.MaterializationGeneration));
-                break;
+                    return false;
+                if (plan._published.Add(id))
+                    plan._inputs.Add(new(id, null, parent.MaterializationGeneration));
+                return true;
             }
+            if (resolved.Contains(id))
+                return true;
             var policy = parent.Configuration;
-            if (mode != LibrarySourceMode.LiveRules ||
+            if (input.Mode != LibrarySourceMode.LiveRules ||
                 await libraries.ValidateConfigurationReferencesAsync(policy, ct, id) is not null)
-                return null;
+                return false;
+            visiting.Add(id);
+            foreach (var dependency in policy.Inputs())
+                if (!await Visit(dependency))
+                    return false;
+            visiting.Remove(id);
+            resolved.Add(id);
+            plan._branched |= policy.LibraryInputs.Count > 0;
             plan._inputs.Add(new(id, parent.MaterializationRevision, null));
             plan._live.Add(parent);
-            sourceId = policy.SourceLibraryId;
-            mode = policy.SourceMode;
+            return true;
         }
+
+        foreach (var input in config.Inputs())
+            if (!await Visit(input))
+                return null;
         return plan;
     }
 
-    // A membership row is independent of placement. Read one bounded set for all policies
-    // in a comparison, including any Live rules ancestors, before projecting candidates.
     public IEnumerable<int> CollectionInputs(LibraryConfiguration local) =>
-        local.SourceCollectionIds.Concat(_live.SelectMany(l => l.Configuration.SourceCollectionIds));
+        local.CollectionInputs().Concat(_live.SelectMany(l => l.Configuration.CollectionInputs()));
 
     public static async Task<Dictionary<int, int[]>> ReadMembershipsAsync(
         RomdDbContext context, IEnumerable<int> sources, int[] titleIds, CancellationToken ct)
@@ -76,8 +94,12 @@ internal sealed class LibrarySourcePlan
         var additions = config.IncludeTitleIds.ToArray();
         var ids = config.SourceCollectionIds.ToArray();
         var individual = context.Titles.Where(t => additions.Contains(t.Id)).Select(t => t.Id);
-        return ids.Length == 0 ? individual : individual.Concat(
+        var selected = ids.Length == 0 ? individual : individual.Concat(
             context.CollectionItems.Where(item => ids.Contains(item.CollectionId)).Select(item => item.TitleId));
+        var published = config.LibraryInputs.Where(i => i.Mode == LibrarySourceMode.Published && i.Role == LibraryInputRole.Include)
+            .Select(i => i.LibraryId).ToArray();
+        return published.Length == 0 ? selected : selected.Concat(context.MaterializedLibraryTitles
+            .Where(t => t.IsVisible && published.Contains(t.LibraryId)).Select(t => t.TitleId));
     }
 
     // A handpick or published source bounds the release lookup. Lower Rules additions
@@ -85,17 +107,17 @@ internal sealed class LibrarySourcePlan
     public IQueryable<TitleEntity> Restrict(RomdDbContext context, IQueryable<TitleEntity> titles,
         LibraryConfiguration local, IQueryable<int>? prior = null)
     {
-        if (local.SourceLibraryId is null)
+        if (_branched || local.SourceLibraryId is null)
             return titles;
 
         var exceptions = local.SourceAdditions().ToHashSet();
         IQueryable<int>? bound = null;
         bool requiresTracking = false;
         int[]? platforms = null;
-        foreach (var parent in _live)
+        foreach (var parent in _live.AsEnumerable().Reverse())
         {
             var policy = parent.Configuration;
-            if (policy.TitleSelectionMode != LibraryTitleSelectionMode.Rules)
+            if (!policy.HasOpenSelection())
             {
                 bound = ExplicitTitles(context, policy);
                 break;
@@ -105,8 +127,8 @@ internal sealed class LibrarySourcePlan
             requiresTracking |= !policy.IncludeUntrackedTitles;
             exceptions.UnionWith(policy.SourceAdditions());
         }
-        if (bound is null && PublishedId is int id)
-            bound = context.PublishedTitleIds(id);
+        if (bound is null && _published.Count == 1)
+            bound = context.PublishedTitleIds(_published.Single());
         if (bound is null && requiresTracking)
             bound = context.TrackedTitles.Select(t => t.TitleId);
         if (platforms is not null)
@@ -127,7 +149,7 @@ internal sealed class LibrarySourcePlan
     // the displayed reason or the saved audience's editorial selection count.
     public bool NeedsReleases(TitleCandidates metadata, LibraryConfiguration local, string? block, bool countSelection)
     {
-        if (block is null)
+        if (block is null || NeedsFullEvaluation)
             return true;
         if (!UsesRules || !metadata.SourceMemberId.HasValue)
             return false;
@@ -137,25 +159,41 @@ internal sealed class LibrarySourcePlan
             !MaterializedLibraryProjectionBuilder.IsSelected(outside, local);
     }
 
-    public async Task<HashSet<int>> ReadPublishedMembersAsync(RomdDbContext context, int[] ids, CancellationToken ct) =>
-        PublishedId is int id && ids.Length > 0
-            ? await context.PublishedTitleIds(id).Where(key => ids.Contains(key)).ToHashSetAsync(ct)
-            : [];
-
-    // Metadata alone can rule out a lookup. Confirm eligibility against the same raw
-    // releases at each level before exposing membership to the child's projection.
-    public TitleCandidates Apply(TitleCandidates candidate, bool published, bool metadataOnly = false)
+    public async Task<Dictionary<int, int[]>> ReadPublishedMembersAsync(RomdDbContext context, int[] ids,
+        CancellationToken ct, LibrarySourcePlan? other = null)
     {
-        int? member = published ? PublishedId : null;
-        for (int i = _live.Count - 1; i >= 0; i--)
+        var sources = _published.Union(other?._published ?? []).ToArray();
+        if (sources.Length == 0 || ids.Length == 0)
+            return [];
+        var rows = await context.MaterializedLibraryTitles.Where(t =>
+            t.IsVisible && sources.Contains(t.LibraryId) && ids.Contains(t.TitleId))
+            .Select(t => new { t.TitleId, t.LibraryId }).ToListAsync(ct);
+        return rows.GroupBy(t => t.TitleId).ToDictionary(g => g.Key, g => g.Select(t => t.LibraryId).ToArray());
+    }
+
+    public TitleCandidates Apply(TitleCandidates candidate, bool metadataOnly = false)
+    {
+        if (_inputs.Count == 0)
+            return candidate;
+        var live = new HashSet<int>();
+        bool Matches(int id, LibrarySourceMode mode) =>
+            mode == LibrarySourceMode.Published ? candidate.PublishedLibraryIds.Contains(id) : live.Contains(id);
+        TitleCandidates Bind(LibraryConfiguration policy) => candidate with
         {
-            var parent = _live[i];
-            var facts = candidate with { SourceMemberId = member };
+            SourceMemberId = policy.SourceLibraryId is int id && Matches(id, policy.SourceMode) ? id : null,
+            MatchedInputs = policy.LibraryInputs.Where(i => Matches(i.LibraryId, i.Mode)).ToArray()
+        };
+
+        foreach (var parent in _live)
+        {
+            var policy = parent.Configuration;
+            var facts = Bind(policy);
             var block = metadataOnly
-                ? MaterializedLibraryProjectionBuilder.GetTitleBlockReason(facts, parent.Configuration)
-                : MaterializedLibraryProjectionBuilder.GetExclusionReason(facts, parent.Configuration);
-            member = block is null ? parent.Id : null;
+                ? MaterializedLibraryProjectionBuilder.GetTitleBlockReason(facts, policy)
+                : MaterializedLibraryProjectionBuilder.GetExclusionReason(facts, policy);
+            if (block is null)
+                live.Add(parent.Id);
         }
-        return candidate.SourceMemberId == member ? candidate : candidate with { SourceMemberId = member };
+        return Bind(_local);
     }
 }

@@ -15,6 +15,22 @@ namespace Romd.Admin.Application.Libraries;
 /// </summary>
 public static class LibraryConfigurationContractMapping
 {
+    public static Contract.LibraryInputRole ToContract(this Romd.Domain.Libraries.LibraryInputRole role) => role switch
+    {
+        Romd.Domain.Libraries.LibraryInputRole.Include => Contract.LibraryInputRole.Include,
+        Romd.Domain.Libraries.LibraryInputRole.Require => Contract.LibraryInputRole.Require,
+        Romd.Domain.Libraries.LibraryInputRole.Exclude => Contract.LibraryInputRole.Exclude,
+        _ => throw UnmirroredDomainValue(role)
+    };
+
+    public static Romd.Domain.Libraries.LibraryInputRole ToDomain(this Contract.LibraryInputRole role) => role switch
+    {
+        Contract.LibraryInputRole.Include => Romd.Domain.Libraries.LibraryInputRole.Include,
+        Contract.LibraryInputRole.Require => Romd.Domain.Libraries.LibraryInputRole.Require,
+        Contract.LibraryInputRole.Exclude => Romd.Domain.Libraries.LibraryInputRole.Exclude,
+        _ => throw UnmirroredContractValue(role)
+    };
+
     public static Contract.LibrarySourceMode ToContract(this DomainLibrarySourceMode value) => value switch
     {
         DomainLibrarySourceMode.Published => Contract.LibrarySourceMode.Published,
@@ -34,7 +50,7 @@ public static class LibraryConfigurationContractMapping
         {
             DomainLibraryTitleSelectionMode.Rules => Contract.LibraryTitleSelectionMode.Rules,
             DomainLibraryTitleSelectionMode.IncludeOnly => Contract.LibraryTitleSelectionMode.IncludeOnly,
-            DomainLibraryTitleSelectionMode.Collections => Contract.LibraryTitleSelectionMode.Collections,
+            DomainLibraryTitleSelectionMode.Builder => Contract.LibraryTitleSelectionMode.Builder,
             _ => throw UnmirroredDomainValue(value)
         };
 
@@ -43,7 +59,7 @@ public static class LibraryConfigurationContractMapping
         {
             Contract.LibraryTitleSelectionMode.Rules => DomainLibraryTitleSelectionMode.Rules,
             Contract.LibraryTitleSelectionMode.IncludeOnly => DomainLibraryTitleSelectionMode.IncludeOnly,
-            Contract.LibraryTitleSelectionMode.Collections => DomainLibraryTitleSelectionMode.Collections,
+            Contract.LibraryTitleSelectionMode.Builder => DomainLibraryTitleSelectionMode.Builder,
             _ => throw UnmirroredContractValue(value)
         };
 

@@ -9,10 +9,10 @@ complete walkthrough.
 ## Create or open a library
 
 Use **Libraries → New library** to name the library and set a maximum
-content-rating age. Choose **Select with rules** to set systems, **Handpick
-games** for individual titles, or **Build from collections** to combine lists.
-Choose **Create draft**. The library
-list and **Overview** show distinct owned games alongside published releases.
+content-rating age. **Library builder** starts with tracked games only.
+Add at least one source or game, then choose **Create draft**.
+**All Titles** starts with owned games including untracked and unrated games.
+The library list and **Overview** show distinct owned games alongside published releases.
 Regional versions and revisions can give one game several releases.
 
 Search by library name or filter by publication status. Choose **Drafts and
@@ -23,23 +23,45 @@ library keeps your search and status filter.
 
 ## Combine collections
 
-For example, start in **Collections** and select **GameCube Essentials**,
-**Nintendo Top 50** and **PS1 Essentials**. Selections survive searches.
-Choose **Build library from 3**, name it **My Library** and create the draft.
-A game in two lists counts once. Each collection keeps its own order.
+In **Collections**, select **GameCube Essentials**, **Nintendo Top 50**
+and **PS1 Essentials**. Selections survive searches. Choose **Build library
+from 3**, name it **My Library** and create the draft. A game in two lists
+counts once. Each collection keeps its own order.
 
-**Games** shows which collections supply each game. Search the catalog to
-see games outside your selection too. Use **Automatic** to follow shared
-lists, **Include individually** to keep a game if it leaves all the lists,
-or **Exclude from this library** to hide it even when several lists supply it.
-These exceptions stay local. Tracking, age, ownership, file restrictions
-and any source library limit still apply. With no sources, only individual
-additions can qualify. With neither, the draft has no games.
+In **New library** or **Games**, combine sources in the library builder.
 
-Choose up to 500 collections. Moving from handpicks keeps them as individual
-additions unless you choose **Start from collections only**. Check the
-added and removed games before saving. This mode clears local system and
-genre filters. A separate library can apply those filters to this one.
+| Control | Effect |
+| --- | --- |
+| **Include games from** | Take games from any included collection or library, plus individual additions. |
+| **Include matching games** | Also add games matching a selected system and genre. An empty filter accepts any value. Leaving both blank includes the whole catalog before limits. |
+| **Only keep games in** | Require membership in every listed collection and library. A requirement alone adds no games. |
+| **Exclude games from** | Remove matches from any excluded list or library and any games you exclude individually. |
+| **Audience limits** | Apply allowed systems, genres, tracking, ratings and file policy to all selections, including individual additions. |
+
+Use up to 500 collections across the three groups. Each collection can play
+one role. A library can appear once per reading mode. To combine another
+group of criteria, save it as a library and use it as an input.
+
+**Game results** shows which sources match and which limits apply. Search the
+catalog to find games outside the current selection. **Automatic** follows
+the sources. **Include individually** keeps a game if it leaves every included
+list. **Exclude from this library** hides it even when several lists supply
+it. These choices stay local. Clearing the last inclusion leaves an empty
+draft. Review removals before publication.
+
+### Convert an existing library
+
+Existing rules and handpicks retain their behavior until you choose **Use
+library builder** and save. For an existing handpicked library, individual
+additions stay in place. Select collections and choose **Compare handpicks**.
+**Keep exact selection** follows shared games, keeps only unmatched picks
+as individual additions and excludes extras. It preserves the original
+selection at conversion time. Future collection edits can change the draft.
+
+If the lists change before you save, compare again. Changing audience limits
+keeps the selection check active, but those limits may change eligibility.
+**Start from collections only** clears both individual lists. Check added
+and removed games before saving.
 
 Choose **Shelves** to display any of the lists. You can also display a
 different collection, such as **Start Here**. Only accessible games appear.
@@ -48,34 +70,30 @@ the draft for a fresh review. A shelf reorder alone leaves selection intact.
 
 ## Start from another library
 
-In **New library** or **Games**, choose how to read another library under
-**Source mode**, then select it under **Game source**.
+Use **Read next library from** before choosing a library. Each selected
+library keeps its own mode.
 
-- **Published** is the default. It uses the games from the source's last
-  publication. Saving changes to the source leaves that selection intact.
-- **Live rules** uses the source's saved settings, even before its first
-  publication. Unsaved edits have no effect. Choose a library to continue,
-  or select **Entire catalog** to remove the source.
+- **Published** is the default. It uses the last published selection.
+- **Live rules** follows saved settings, including unpublished drafts.
+  Unsaved edits have no effect.
 
-For example, choose **Live rules** and an unpublished Essentials draft as
-the source for Family. Use **Select with rules**, leave untracked games off
-and set a lower maximum age. Check **Game results**, save and review the
-publication. You can publish Family while Essentials is still a draft.
-Publishing Family only updates Family's game access.
+For example, to build Family from Essentials, turn on **Include matching
+games** with both matching filters empty. Under **Only keep games in**,
+choose **Live rules** and require **Essentials**. Keep untracked titles off,
+set the maximum age to **10+**, and add any Family exclusions. You can
+inherit shelves from one required library. Check **Game results**, save
+and review publication. Publishing Family changes access for Family alone.
 
-Each library follows its own source mode. If Essentials uses the published
-games from Tracked, Family sees saved Essentials changes applied to that
-published selection. Edits to Tracked enter the selection when Tracked
-publishes. Family still applies its own tracking, rating, system and file
-settings. **Handpick games** can narrow the source selection. In **Select
-with rules**, **Include specific games** can also add games outside the
-source. Those additions must pass the other restrictions, including age.
+If Essentials uses the published games from Tracked, Family sees saved
+Essentials changes applied to that published selection. Tracked changes
+enter the selection when Tracked publishes. Each library applies its own
+tracking, rating, system and file settings.
 
 A change to the source selection flags dependent libraries for review.
 Each keeps its previous games until you publish it separately, including
 when you remove games. **Game results** compares the form with its saved
 settings. **Review publication** compares the saved result with what players
-can access. **Inherit collections** is independent of the game source mode
+can access. Shelf inheritance is independent of the game source mode
 and updates shelf placement on save.
 
 A library cannot use itself or a descendant as a source. Change the source
@@ -92,10 +110,10 @@ strictest available rating board is used unless you choose another basis under
 **Rating sources and exceptions**. Imported files do not establish a reviewed
 age rating. Ratings apply to handpicked games and attached collections too.
 
-**Select with rules** builds an audience from systems and genres. Explicit
-inclusions bypass genre rules, while tracking, ratings and system scope still
-apply. Explicit exclusions stay excluded. **Handpick games** starts from an
-explicit list. An empty list creates an empty library under the same restrictions.
+In existing rule-based libraries, individual additions can bypass genre
+filters and the source library. The builder applies these limits to all
+games. Check the removal list when converting. Existing handpicked libraries
+start from their explicit selection and can narrow a source.
 
 For original multi-disc games, **Disc sets** chooses accepted sets. Every member
 still follows the audience rules. Resolve selection issues, then save and publish
@@ -186,8 +204,8 @@ can leave it in Browse. Select a **Draft** or **Live** count to open that shelf.
 Use **Show collections** to find empty or newly visible shelves. Choose **All
 attached collections** to reorder them. See [Collections](collection-workspace.md).
 
-Turn on **Inherit collections** alongside **Game source** to follow the
-source's shelves. This takes effect when you save. Collections already attached
+Choose **Inherit shelves** for a required library, or **Inherit collections**
+under **Game source** in an existing rule-based library, to follow the source's shelves. This takes effect when you save. Collections already attached
 locally stay local. Hide an inherited shelf in **Shelves** and attach it
 again to restore it. Rearranging or featuring shelves here preserves your
 layout as the source adds new shelves at the end. Adding a local shelf can

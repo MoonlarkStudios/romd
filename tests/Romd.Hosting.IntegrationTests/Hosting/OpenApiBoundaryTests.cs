@@ -412,7 +412,7 @@ public sealed class OpenApiBoundaryTests
             .Select(value => value.GetString()).ShouldBe(["original", "rvz", "chd"]);
         (!parameter.TryGetProperty("required", out var required) || !required.GetBoolean()).ShouldBeTrue();
 
-        AssertEnumSchema(schemas, "LibraryTitleSelectionMode", ["Rules", "IncludeOnly", "Collections"]);
+        AssertEnumSchema(schemas, "LibraryTitleSelectionMode", ["Rules", "IncludeOnly", "Builder"]);
     }
 
     [Fact]
@@ -759,7 +759,7 @@ public sealed class OpenApiBoundaryTests
             .GetProperty("components")
             .GetProperty("schemas");
 
-        AssertEnumSchema(schemas, "LibraryTitleSelectionMode", ["Rules", "IncludeOnly", "Collections"]);
+        AssertEnumSchema(schemas, "LibraryTitleSelectionMode", ["Rules", "IncludeOnly", "Builder"]);
         AssertEnumSchema(schemas, "RatingBasisSelection", ["Strictest", "Preferred"]);
         AssertEnumSchema(schemas, "UnknownMetadataPolicy", ["Allow", "Hide", "NeedsReview"]);
         AssertEnumSchema(

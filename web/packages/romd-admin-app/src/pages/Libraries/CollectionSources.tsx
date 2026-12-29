@@ -8,10 +8,12 @@ export function CollectionSources({
   value,
   onChange,
   shelves,
+  unavailable = [],
 }: {
   value: string[];
   onChange: (ids: string[]) => void;
   shelves?: string[] | null;
+  unavailable?: string[];
 }) {
   const prefix = useId();
   const query = useCollections();
@@ -46,7 +48,7 @@ export function CollectionSources({
           fw={600}
           aria-live="polite"
         >
-          Game sources · {value.length} selected
+          Collections · {value.length} selected
         </Text>
         <Button
           type="button"
@@ -62,8 +64,7 @@ export function CollectionSources({
         size="xs"
         c="dimmed"
       >
-        Games in more than one collection count once. Choose which collections to display separately
-        in Shelves.
+        Choose which collections to display separately in Shelves.
       </Text>
       {query.isError && (
         <Alert color="red">
@@ -122,7 +123,10 @@ export function CollectionSources({
                   id={prefix + c.id}
                   aria-label={c.name}
                   checked={value.includes(c.id)}
-                  disabled={!value.includes(c.id) && value.length >= 500}
+                  disabled={
+                    !value.includes(c.id) &&
+                    (unavailable.includes(c.id) || value.length + unavailable.length >= 500)
+                  }
                   onChange={() => toggle(c.id)}
                 />
                 {c.coverUrl ? (
@@ -211,7 +215,7 @@ export function CollectionSources({
           size="sm"
           c="dimmed"
         >
-          With no sources, only individual additions can qualify.
+          You can also include games from libraries, individual picks or rules.
         </Text>
       )}
       {value.length >= 500 && <Text size="xs">You can choose up to 500 collections.</Text>}

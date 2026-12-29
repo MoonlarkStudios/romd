@@ -5,7 +5,6 @@ import {
   Divider,
   Group,
   MultiSelect,
-  Radio,
   Select,
   Stack,
   Switch,
@@ -14,18 +13,20 @@ import {
   Title,
 } from '@mantine/core';
 import type { Library, LibraryConfiguration, RatingBoard } from '@romd/admin-api-client';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useId, useState } from 'react';
 import { useDraft } from '../../components/Administration/DraftGuard';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useDats } from '../../hooks/api/useDats';
 import {
+  ApiClientError,
   useCatalogFilterFacets,
   useLibraries,
   useUpdateLibrary,
 } from '../../hooks/api/useLibraryManagement';
 import { usePlatforms } from '../../hooks/api/usePlatforms';
-import { CollectionSources } from './CollectionSources';
+import { HandpickConversion } from './HandpickConversion';
 import classes from './Libraries.module.css';
+import { LibraryBuilder } from './LibraryBuilder';
 import { LibraryDiscSets } from './LibraryDiscSets';
 import { LibrarySource, requiresSource } from './LibrarySource';
 import { TitleOverridePicker, toConfiguration, toFormState } from './libraryForm';
@@ -57,6 +58,13 @@ export function LibraryRules({
   ) => ReactNode;
   section: 'games' | 'settings';
 }) {
+  const formId = useId();
+  const [preserve, setPreserve] = useState(false);
+  const [needsRecheck, setNeedsRecheck] = useState(false);
+  function clearConversion() {
+    setPreserve(false);
+    setNeedsRecheck(false);
+  }
   const [form, setForm] = useState(() => toFormState(library));
   const [saved, setSaved] = useState(() => JSON.stringify(toFormState(library)));
   const update = useUpdateLibrary();
@@ -64,7 +72,7 @@ export function LibraryRules({
   const dats = useDats();
   const facets = useCatalogFilterFacets();
   const summaries = useLibraries(
-    section === 'games' && form.titleSelectionMode === 'Collections' && !library.collectionIds,
+    section === 'games' && form.titleSelectionMode === 'Builder' && !library.collectionIds,
   );
   const shelves =
     library.collectionIds ?? summaries.data?.find((item) => item.id === library.id)?.collectionIds;
@@ -101,6 +109,7 @@ export function LibraryRules({
     );
   const override: GameOverride = (id, action) => {
     if (update.isPending) return;
+    if (preserve) setNeedsRecheck(true);
     setForm((current) => ({
       ...current,
       includeTitleIds: [
@@ -123,9 +132,10 @@ export function LibraryRules({
   };
   const editor = (
     <form
+      id={formId}
       onSubmit={async (e) => {
         e.preventDefault();
-        if (needsLibrary || update.isPending || !dirty) return;
+        if (needsRecheck || needsLibrary || update.isPending || !dirty) return;
         const preview =
           (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'preview';
         try {
@@ -139,13 +149,21 @@ export function LibraryRules({
                   : {
                       ...library.configuration,
                     },
+              ...(preserve
+                ? {
+                    preserveHandpicks: true,
+                  }
+                : {}),
               isDefault: section === 'settings' ? form.isDefault : library.isDefault,
             },
           });
           setSaved(JSON.stringify(form));
+          clearConversion();
           if (preview) onPreview?.();
-        } catch {
-          /* Mutation error is displayed beside the save action. */
+        } catch (error) {
+          if (preserve && error instanceof ApiClientError && error.status === 409) {
+            setNeedsRecheck(true);
+          }
         }
       }}
     >
@@ -174,96 +192,105 @@ export function LibraryRules({
             >
               Game selection
             </Title>
-            <Radio.Group
-              aria-label="Select games by"
-              value={form.titleSelectionMode}
-              onChange={(value) => {
-                if (value === 'Rules' || value === 'IncludeOnly' || value === 'Collections')
-                  set('titleSelectionMode', value);
-              }}
-            >
-              <div className={classes.selectionModes}>
-                {(
-                  [
-                    [
-                      'Rules',
-                      'Select with rules',
-                    ],
-                    [
-                      'IncludeOnly',
-                      'Handpick games',
-                    ],
-                    [
-                      'Collections',
-                      'Build from collections',
-                    ],
-                  ] as const
-                ).map(([value, label]) => (
-                  <Radio.Card
-                    key={value}
-                    value={value}
-                    className={classes.selectionCard}
-                  >
-                    <Radio.Indicator size="xs" />
-                    <Text
-                      size="sm"
-                      fw={600}
-                    >
-                      {label}
-                    </Text>
-                  </Radio.Card>
-                ))}
-              </div>
-            </Radio.Group>
-            {form.titleSelectionMode === 'Collections' && (
+            {form.titleSelectionMode === 'Builder' ? (
               <>
-                <CollectionSources
-                  value={form.sourceCollectionIds}
-                  shelves={shelves}
-                  onChange={(ids) => set('sourceCollectionIds', ids)}
-                />
-                {(form.allowedGenres.length > 0 || form.allowedSystemKeys.length > 0) && (
-                  <Alert color="yellow">
-                    Saving in this mode clears system and genre filters. Check the results before
-                    saving.
+                {savedMode === 'Rules' && (
+                  <Alert
+                    color="yellow"
+                    title="Review changed limits"
+                  >
+                    Individual additions now follow genre and library limits. Check removed games
+                    before saving.
                   </Alert>
                 )}
-                {library.configuration?.titleSelectionMode === 'IncludeOnly' &&
-                  form.includeTitleIds.length > 0 && (
-                    <Alert title="Your handpicks stay included">
-                      {form.includeTitleIds.length} games will remain individual additions even if
-                      they leave these collections.
-                      <Button
-                        type="button"
-                        variant="subtle"
-                        size="compact-sm"
-                        onClick={() => set('includeTitleIds', [])}
-                      >
-                        Start from collections only
-                      </Button>
-                    </Alert>
-                  )}
+                {savedMode === 'IncludeOnly' && (
+                  <HandpickConversion
+                    form={form}
+                    library={library}
+                    key={needsRecheck ? 'recheck' : 'compare'}
+                    preserve={preserve && !needsRecheck}
+                    apply={(patch, guard) => {
+                      update.reset();
+                      setPreserve(guard);
+                      setNeedsRecheck(false);
+                      setForm((current) => ({
+                        ...current,
+                        ...patch,
+                      }));
+                    }}
+                  />
+                )}
+                <LibraryBuilder
+                  currentId={library.id}
+                  value={form}
+                  shelves={shelves}
+                  onChange={(patch) => {
+                    if (
+                      preserve &&
+                      Object.keys(patch).some((key) =>
+                        [
+                          'libraryInputs',
+                          'sourceLibraryId',
+                          'sourceMode',
+                          'sourceCollectionIds',
+                          'requiredCollectionIds',
+                          'excludedCollectionIds',
+                          'includeTitleIds',
+                          'excludeTitleIds',
+                          'includeMatchingGames',
+                          'matchingSystemKeys',
+                          'matchingGenres',
+                        ].includes(key),
+                      )
+                    )
+                      setNeedsRecheck(true);
+                    setForm((current) => ({
+                      ...current,
+                      ...patch,
+                    }));
+                  }}
+                />
+              </>
+            ) : (
+              <>
+                <Group justify="space-between">
+                  <Text size="sm">
+                    {form.titleSelectionMode === 'Rules' ? 'Selected by rules' : 'Handpicked games'}
+                  </Text>
+                  <Button
+                    variant="light"
+                    type="button"
+                    onClick={() =>
+                      setForm((current) => ({
+                        ...current,
+                        titleSelectionMode: 'Builder',
+                        includeMatchingGames: current.titleSelectionMode === 'Rules',
+                        allowedSystemKeys:
+                          current.titleSelectionMode === 'Rules' ? current.allowedSystemKeys : [],
+                        allowedGenres:
+                          current.titleSelectionMode === 'Rules' ? current.allowedGenres : [],
+                        includeTitleIds: current.includeTitleIds.filter(
+                          (id) => !current.excludeTitleIds.includes(id),
+                        ),
+                      }))
+                    }
+                  >
+                    Use library builder
+                  </Button>
+                </Group>
+                <Divider label="Optional library limit" />
+                <LibrarySource
+                  currentId={library.id}
+                  value={form}
+                  onChange={(settings) =>
+                    setForm((current) => ({
+                      ...current,
+                      ...settings,
+                    }))
+                  }
+                />
               </>
             )}
-            {form.titleSelectionMode !== 'Collections' &&
-              (library.configuration?.sourceCollectionIds?.length ?? 0) > 0 && (
-                <Alert color="yellow">
-                  Saving stops using these collections for games. Existing shelves stay in place.
-                  Check the results before saving.
-                </Alert>
-              )}
-            <Divider label="Optional library limit" />
-            <LibrarySource
-              currentId={library.id}
-              limitCollections={form.titleSelectionMode === 'Collections'}
-              value={form}
-              onChange={(settings) =>
-                setForm((current) => ({
-                  ...current,
-                  ...settings,
-                }))
-              }
-            />
             <Switch
               label="Include untracked titles"
               description="Leave off to show tracked games only."
@@ -321,26 +348,7 @@ export function LibraryRules({
                   onChange={(value) => set('excludeTitleIds', value)}
                 />
               </>
-            ) : form.titleSelectionMode === 'Collections' ? (
-              <Stack gap="sm">
-                <TitleOverridePicker
-                  label="Include specific games"
-                  description="Keep these games even when they leave a collection. Library limits still apply."
-                  localFirst
-                  value={form.includeTitleIds}
-                  excludeIds={form.excludeTitleIds}
-                  onChange={(value) => set('includeTitleIds', value)}
-                />
-                <TitleOverridePicker
-                  label="Exclude specific games"
-                  description="Hide a game here even if several collections supply it."
-                  localFirst
-                  value={form.excludeTitleIds}
-                  excludeIds={form.includeTitleIds}
-                  onChange={(value) => set('excludeTitleIds', value)}
-                />
-              </Stack>
-            ) : (
+            ) : form.titleSelectionMode === 'IncludeOnly' ? (
               <TitleOverridePicker
                 label="Handpicked games"
                 localFirst
@@ -352,7 +360,7 @@ export function LibraryRules({
                 value={form.includeTitleIds}
                 onChange={(value) => set('includeTitleIds', value)}
               />
-            )}
+            ) : null}
           </>
         )}
         {section === 'games' && (
@@ -544,6 +552,28 @@ export function LibraryRules({
             />
           </>
         )}
+      </Stack>
+    </form>
+  );
+  return (
+    <>
+      {layout ? layout(editor, toConfiguration(form), override, update.isPending) : editor}
+      <div
+        className={classes.workspaceSave}
+        data-dirty={dirty || undefined}
+      >
+        {needsRecheck && (
+          <Alert color="orange">
+            The selection changed. Compare handpicks again before saving.
+            <Button
+              variant="subtle"
+              size="compact-sm"
+              onClick={clearConversion}
+            >
+              Continue without preserving handpicks
+            </Button>
+          </Alert>
+        )}
         {update.isError && <Alert color="red">{update.error.message}</Alert>}
         <Group
           justify="space-between"
@@ -565,6 +595,7 @@ export function LibraryRules({
               variant="subtle"
               disabled={!dirty || update.isPending}
               onClick={() => {
+                clearConversion();
                 setForm(toFormState(library));
                 setSaved(JSON.stringify(toFormState(library)));
               }}
@@ -574,7 +605,8 @@ export function LibraryRules({
             <Button
               {...workspaceActionProps}
               type="submit"
-              disabled={needsLibrary || !dirty || !form.name.trim()}
+              form={formId}
+              disabled={needsRecheck || needsLibrary || !dirty || !form.name.trim()}
               loading={update.isPending}
             >
               Save changes
@@ -584,16 +616,18 @@ export function LibraryRules({
                 {...workspaceActionProps}
                 variant="light"
                 type="submit"
+                form={formId}
                 value="preview"
-                disabled={needsLibrary || !dirty || !form.name.trim() || update.isPending}
+                disabled={
+                  needsRecheck || needsLibrary || !dirty || !form.name.trim() || update.isPending
+                }
               >
                 Save and preview
               </Button>
             )}
           </Group>
         </Group>
-      </Stack>
-    </form>
+      </div>
+    </>
   );
-  return layout ? layout(editor, toConfiguration(form), override, update.isPending) : editor;
 }

@@ -35,6 +35,43 @@ namespace Romd.Hosting.IntegrationTests.Endpoints;
 
 public sealed partial class EssentialsLibraryEndpointsTests
 {
+    [Fact]
+    public async Task Builder_UnreviewedJobAcceptedBeforeConversion_CannotPublishTheNewSelection()
+    {
+        await using var fixture = await DeliveryFixture.CreateAsync();
+        await using var factory = fixture.CreateAdminHost();
+        await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddRomdWorkerCurationServices().AddRomdJobExecution();
+            services.AddRomdNotifications();
+            services.AddScoped<JobRunner<MaterializationJob>>();
+            services.RemoveAll<IHostedService>();
+            services.RemoveAll<IMaterializationJobEnqueuer>();
+            services.AddSingleton(Substitute.For<IMaterializationJobEnqueuer>());
+        }));
+        var adminId = Guid.NewGuid();
+        await SeedAsync(fixture, adminId);
+        using var admin = host.CreateClient().WithTestUser(adminId, "curator@localhost", [RomdRoleType.Admin]);
+        var json = host.Services.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
+        var library = await CreateEssentialsAsync(admin, json, false);
+        string path = $"/api/libraries/{library.Id}";
+        using var accepted = await admin.PostAsync($"{path}/materialize", null);
+        var job = (await accepted.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
+        var config = library.Configuration.ShouldNotBeNull() with
+        {
+            TitleSelectionMode = LibraryTitleSelectionMode.Builder,
+            SourceCollectionIds = [Shelves[0].PublicId],
+            IncludeTitleIds = []
+        };
+        using var changed = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(library.Name, config), json);
+        changed.EnsureSuccessStatusCode();
+        await using var worker = host.Services.CreateAsyncScope();
+        await worker.ServiceProvider.GetRequiredService<JobRunner<MaterializationJob>>().RunAsync(job.JobId, "conversion", default);
+        var publication = (await admin.GetFromJsonAsync<LibraryPublicationStatus>($"{path}/publication")).ShouldNotBeNull();
+        publication.LatestAttempt.ShouldNotBeNull().Outcome.ShouldBe("InputsChanged");
+        (await admin.GetFromJsonAsync<LibraryPreviewStats>($"{path}/preview/stats", json)).ShouldNotBeNull().PublishedAt.ShouldBeNull();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -217,11 +254,78 @@ public sealed partial class EssentialsLibraryEndpointsTests
         (await Health()).VisibleCount.ShouldBe(0);
     }
 
+    [Fact]
+    public async Task Builder_ConversionImpactAndLiveDependencies_AreReviewedBeforePublication()
+    {
+        await using var fixture = await DeliveryFixture.CreateAsync();
+        await using var factory = fixture.CreateAdminHost();
+        await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IMaterializationJobEnqueuer>();
+            services.AddSingleton(Substitute.For<IMaterializationJobEnqueuer>());
+        }));
+        var user = Guid.NewGuid();
+        await SeedAsync(fixture, user);
+        using var admin = host.CreateClient().WithTestUser(user, "curator@localhost", [RomdRoleType.Admin]);
+        var json = host.Services.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
+        var original = await CreateEssentialsAsync(admin, json, false);
+        var path = $"/api/libraries/{original.Id}";
+        var converted = original.Configuration.ShouldNotBeNull() with
+        {
+            TitleSelectionMode = LibraryTitleSelectionMode.Builder,
+            SourceCollectionIds = [Shelves[0].PublicId],
+            IncludeTitleIds = Selection.Skip(10).ToArray()
+        };
+        using var mismatch = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(original.Name,
+            converted with { IncludeTitleIds = [] }, PreserveHandpicks: true), json);
+        mismatch.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var save = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(original.Name,
+            converted, PreserveHandpicks: true), json);
+        save.EnsureSuccessStatusCode();
+        var composed = new LibraryConfiguration
+        {
+            TitleSelectionMode = LibraryTitleSelectionMode.Builder,
+            LibraryInputs = [new(original.Id, LibrarySourceMode.LiveRules)],
+            RequiredCollectionIds = [Shelves[1].PublicId],
+            ExcludedCollectionIds = [Shelves[2].PublicId]
+        };
+        using var created = await admin.PostAsJsonAsync("/api/libraries", new CreateLibraryRequest("Combined", composed), json);
+        var child = (await created.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
+        string childPath = $"/api/libraries/{child.Id}";
+        using var unreviewed = await admin.PostAsync($"{childPath}/materialize", null);
+        unreviewed.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        async Task<LibraryPublicationReview> Review() =>
+            (await admin.GetFromJsonAsync<LibraryPublicationReview>($"{childPath}/publication/review", json)).ShouldNotBeNull();
+
+        var before = await Review();
+        before.ProjectedGames.ShouldBe(8);
+        using var impact = await admin.PostAsJsonAsync($"{childPath}/configuration/preview",
+            new LibraryEvaluationRequest(composed, "all", CollectionChange: new(Shelves[0].PublicId, [IdCoder.Encode(8)], false)), json);
+        var result = (await impact.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<LibraryEvaluation>(json)).ShouldNotBeNull();
+        result.RemovedCount.ShouldBe(1);
+        (await Review()).Revision.ShouldBe(before.Revision);
+        using var cycle = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(original.Name,
+            converted with { LibraryInputs = [new(child.Id, LibrarySourceMode.LiveRules)] }), json);
+        cycle.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var remove = await admin.DeleteAsync($"/api/collections/{Shelves[0].PublicId}/items/{IdCoder.Encode(8)}");
+        remove.EnsureSuccessStatusCode();
+        (await Review()).ProjectedGames.ShouldBe(7);
+        using var stale = await admin.PostAsync($"{childPath}/materialize?reviewedRevision={before.Revision}", null);
+        stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var switchRole = await admin.PatchAsJsonAsync(childPath, new UpdateLibraryRequest("Combined", composed with
+        {
+            RequiredCollectionIds = [Shelves[2].PublicId],
+            ExcludedCollectionIds = [Shelves[1].PublicId]
+        }), json);
+        switchRole.EnsureSuccessStatusCode();
+        (await Review()).ProjectedGames.ShouldBe(8);
+    }
+
     private static async Task<Library> CreateEssentialsAsync(HttpClient admin, JsonSerializerOptions json, bool fromCollections = false)
     {
         var configuration = new LibraryConfiguration
         {
-            TitleSelectionMode = fromCollections ? LibraryTitleSelectionMode.Collections : LibraryTitleSelectionMode.IncludeOnly,
+            TitleSelectionMode = fromCollections ? LibraryTitleSelectionMode.Builder : LibraryTitleSelectionMode.IncludeOnly,
             IncludeTitleIds = fromCollections ? [] : Selection,
             SourceCollectionIds = fromCollections ? Shelves.Select(s => s.PublicId).ToArray() : [],
             ContentRatingPolicy = new ContentRatingPolicy { MaxMinimumAge = 12 }

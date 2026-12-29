@@ -26,7 +26,7 @@ public sealed partial class LibraryDraftEvaluator
         var config = library.Configuration;
         var published = PublishedTitles(library);
         var titles = context.Titles.AsNoTracking();
-        if (config.TitleSelectionMode == SelectionMode.Collections)
+        if (config.CanBoundSelection())
         {
             var selected = LibrarySourcePlan.ExplicitTitles(context, config);
             titles = titles.Where(t => selected.Contains(t.Id) || published.Any(p => p.TitleId == t.Id));
@@ -95,20 +95,20 @@ public sealed partial class LibraryDraftEvaluator
 
             var ids = rows.Select(t => t.Id).ToArray();
             var memberships = await LibrarySourcePlan.ReadMembershipsAsync(context, source.CollectionInputs(config), ids, ct);
+            var snapshot = await source.ReadPublishedMembersAsync(context, ids, ct);
             var batch = rows.Select(r => new TitleCandidates(r.Id, r.PlatformId, r.Genre, r.Ratings, [], r.Tracked)
             {
-                CollectionIds = memberships.GetValueOrDefault(r.Id) ?? []
+                CollectionIds = memberships.GetValueOrDefault(r.Id) ?? [],
+                PublishedLibraryIds = snapshot.GetValueOrDefault(r.Id) ?? []
             }).ToArray();
-            var snapshot = await source.ReadPublishedMembersAsync(context, ids, ct);
-            var metadata = batch.Select(t => source.Apply(t, snapshot.Contains(t.TitleId), metadataOnly: true)).ToArray();
+            var metadata = batch.Select(t => source.Apply(t, metadataOnly: true)).ToArray();
             // A live parent's ownership can also affect the editorial selection count
             // for a locally blocked title, even when that title will not be playable.
             var gameIds = metadata.Where(t => source.NeedsReleases(t, config,
                     MaterializedLibraryProjectionBuilder.GetTitleBlockReason(t, config), countSelection: true))
                 .Select(t => t.TitleId).ToArray();
             var games = gameIds.Length > 0 ? await dataProvider.GetPreviewGamesAsync(gameIds, ct) : null;
-            var candidates = batch.Select(t => source.Apply(t with { Candidates = games?.GetValueOrDefault(t.TitleId) ?? [] },
-                snapshot.Contains(t.TitleId))).ToArray();
+            var candidates = batch.Select(t => source.Apply(t with { Candidates = games?.GetValueOrDefault(t.TitleId) ?? [] })).ToArray();
             var projection = MaterializedLibraryProjectionBuilder.Build(library.Id, candidates, config)
                 .Titles.ToDictionary(t => t.TitleId);
             var coverage = await CoverageAsync(library.Id, rows.Select(r => r.Id).ToArray(), ct);
@@ -147,8 +147,7 @@ public sealed partial class LibraryDraftEvaluator
             return LibraryErrors.NotFound();
         if (!library.HasValidConfiguration)
             return Error.Conflict("Libraries.InvalidBaseline", "Repair the saved library rules before inspecting game visibility.");
-        var source = await LibrarySourcePlan.ResolveAsync(context, libraryId, library.Configuration.SourceLibraryId,
-            library.Configuration.SourceMode, ct);
+        var source = await LibrarySourcePlan.ResolveAsync(context, libraryId, library.Configuration, ct);
         if (source is null)
             return LibraryErrors.SourceUnavailable();
         var systemId = await context.Titles.Where(t => t.Id == titleId).Select(t => (int?)t.PlatformId).SingleOrDefaultAsync(ct);

@@ -37,8 +37,8 @@ export function CurationHelp({ concept }: { concept: 'Collections' | 'Libraries'
                 A library defines the titles and collections available to its audience.
               </Text>
               <Text size="sm">
-                Build from collections, handpick games, or select by rules. Review and publish to
-                change access.
+                Combine collections, libraries, individual games and matching rules. Review and
+                publish to change access.
               </Text>
               <Text
                 size="sm"

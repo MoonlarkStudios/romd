@@ -66,14 +66,14 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
                           select title;
         }
 
-        if (config.TitleSelectionMode == LibraryTitleSelectionMode.Rules &&
+        if (config.TitleSelectionMode != LibraryTitleSelectionMode.IncludeOnly &&
             config.AllowedPlatformIds.Count > 0)
         {
             var platformIds = config.AllowedPlatformIds.ToList();
             titlesQuery = titlesQuery.Where(t => platformIds.Contains(t.PlatformId));
         }
 
-        if (config.TitleSelectionMode == LibraryTitleSelectionMode.Collections)
+        if (config.CanBoundSelection())
         {
             var selected = LibrarySourcePlan.ExplicitTitles(context, config);
             titlesQuery = titlesQuery.Where(t => selected.Contains(t.Id));
@@ -84,7 +84,7 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
             titlesQuery = titlesQuery.Where(t => titleIds.Contains(t.Id));
         }
 
-        var plan = await LibrarySourcePlan.ResolveAsync(context, libraryId, config.SourceLibraryId, config.SourceMode, ct);
+        var plan = await LibrarySourcePlan.ResolveAsync(context, libraryId, config, ct);
         if (plan is null)
             return null;
         titlesQuery = plan.Restrict(context, titlesQuery, config);
@@ -186,8 +186,7 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
 
         var memberships = await LibrarySourcePlan.ReadMembershipsAsync(context, plan.CollectionInputs(config),
             candidateTitleIds.ToArray(), ct);
-        bool proven = !plan.UsesRules && plan.PublishedId.HasValue && config.SourceAdditions().Length == 0;
-        HashSet<int> members = proven ? [] : await plan.ReadPublishedMembersAsync(context, candidateTitleIds.ToArray(), ct);
+        var members = await plan.ReadPublishedMembersAsync(context, candidateTitleIds.ToArray(), ct);
         var titles = candidateRows
             .GroupBy(r => r.TitleId)
             .Select(g =>
@@ -214,7 +213,7 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
                     candidates,
                     first.IsTracked)
                 { CollectionIds = memberships.GetValueOrDefault(first.TitleId) ?? [] };
-                return plan.Apply(facts, proven || members.Contains(first.TitleId));
+                return plan.Apply(facts with { PublishedLibraryIds = members.GetValueOrDefault(first.TitleId) ?? [] });
             })
             .ToList();
         return titles;

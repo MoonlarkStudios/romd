@@ -14,7 +14,7 @@ public enum LibraryTitleSelectionMode
 {
     Rules = 0,
     IncludeOnly = 1,
-    Collections = 2
+    Builder = 2
 }
 
 /// <summary>

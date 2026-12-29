@@ -14,7 +14,7 @@ import {
   Title,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import type { CatalogTitle } from '@romd/admin-api-client';
+import type { CatalogTitle, Library } from '@romd/admin-api-client';
 import { IconPlus, IconSearch } from '@tabler/icons-react';
 import { useEffect, useRef, useState } from 'react';
 import { gamePosterUrl } from '../../components/artworkPresentation';
@@ -30,6 +30,7 @@ import {
   useUpdateCollectionItemNote,
 } from '../../hooks/api/useCollectionManagement';
 import { usePlatforms } from '../../hooks/api/usePlatforms';
+import { CollectionImpact, type PendingEdit } from './CollectionImpact';
 import { CollectionItemRow } from './CollectionItemRow';
 import classes from './Collections.module.css';
 
@@ -38,12 +39,23 @@ export function CollectionBuild({
   canEdit,
   onBusyChange,
   onAttach,
+  affected = [],
+  audienceNames,
+  impactUnavailable = false,
 }: {
+  affected?: Library[];
+  audienceNames?: string;
+  impactUnavailable?: boolean;
   collection: CollectionDetail;
   canEdit: boolean;
   onBusyChange: (busy: boolean) => void;
   onAttach?: () => void;
 }) {
+  const [pending, setPending] = useState<PendingEdit | null>(null);
+  function confirmEdit(edit: PendingEdit) {
+    if (affected.length || impactUnavailable) setPending(edit);
+    else edit.commit();
+  }
   const [search, setSearch] = useState('');
   const [debounced] = useDebouncedValue(search, 300);
   const [platform, setPlatform] = useState<string | null>(null);
@@ -174,6 +186,16 @@ export function CollectionBuild({
   }
   return (
     <Stack gap="lg">
+      {pending && (
+        <CollectionImpact
+          libraries={affected}
+          audienceNames={audienceNames}
+          collectionId={collection.id}
+          edit={pending}
+          close={() => setPending(null)}
+          unavailable={impactUnavailable}
+        />
+      )}
       {(busy || message) && (
         <Text
           size="sm"
@@ -276,7 +298,13 @@ export function CollectionBuild({
                 {...workspaceActionProps}
                 loading={busy}
                 disabled={choices.length === 0 || !canEdit}
-                onClick={addSelected}
+                onClick={() =>
+                  confirmEdit({
+                    titleIds: choices.map((t) => t.id),
+                    adding: true,
+                    commit: () => void addSelected(),
+                  })
+                }
               >
                 {choices.length
                   ? `Add ${choices.length} ${choices.length === 1 ? 'game' : 'games'}`
@@ -409,7 +437,7 @@ export function CollectionBuild({
                   onClick={onAttach}
                   leftSection={<IconPlus size={17} />}
                 >
-                  Add to libraries
+                  Show as shelf
                 </Button>
               )}
             </Group>
@@ -451,14 +479,21 @@ export function CollectionBuild({
                     );
                   }}
                   onRemove={(titleId) => {
-                    void perform(
-                      () =>
-                        remove.mutateAsync({
-                          collectionId: collection.id,
-                          titleId,
-                        }),
-                      'Game removed from the collection.',
-                    );
+                    confirmEdit({
+                      titleIds: [
+                        titleId,
+                      ],
+                      adding: false,
+                      commit: () =>
+                        void perform(
+                          () =>
+                            remove.mutateAsync({
+                              collectionId: collection.id,
+                              titleId,
+                            }),
+                          'Game removed from the collection.',
+                        ),
+                    });
                   }}
                   onSaveNote={(text) =>
                     perform(

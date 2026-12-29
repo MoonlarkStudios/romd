@@ -499,8 +499,8 @@ invalidation always rotates the revision and marks the library for materializati
 
 [Library source changes](library-publication.md#source-libraries) and collection
 placement replacements take transaction advisory lock `(1380928836, 27)`
-before reading relationships. The editor locks the proposed parent row
-`FOR SHARE` and checks its ancestors with a recursive query. The publisher
+before reading relationships. The editor locks the proposed parent rows in ID order
+`FOR SHARE` and checks all ancestor paths with one recursive query. The publisher
 compares visible title keys with the staged publication using a full join before
 merging. Membership changes rotate direct Published children's revisions,
 including same-count swaps. The update handler flushes a changed saved
@@ -509,6 +509,14 @@ update each affected level before reading its Live rules children, so a new
 link races against the same parent row lock. A Published link stops further
 propagation until its source publishes. All updates share the writer's
 transaction.
+
+Tracking takes a shared lock on the same graph in a command before evaluating
+the affected libraries. Both commands share one Npgsql batch or the caller's
+transaction. Merges can already hold library rows through a collection write,
+so they try the shared lock without waiting and return `CatalogBusy` on
+contention. A positive collection input uses the allowed systems as a
+conservative bound. This covers a concurrent collection addition even when
+a title was absent when tracking changed, at the cost of occasional extra reviews.
 
 Additive invalidation takes shared transaction advisory locks for the changed
 platform and the wildcard, even when it finds no eligible library. This also

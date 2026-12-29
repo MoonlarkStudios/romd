@@ -7,6 +7,7 @@ namespace Romd.Persistence.Entities;
 public sealed class LibraryCollectionSourceEntity
 {
     public int LibraryId { get; set; }
+    public int Role { get; set; }
     public int CollectionId { get; set; }
 
     public static void Configure(EntityTypeBuilder<LibraryCollectionSourceEntity> builder)

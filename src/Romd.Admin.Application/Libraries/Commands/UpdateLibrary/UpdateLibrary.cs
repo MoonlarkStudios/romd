@@ -20,7 +20,7 @@ public sealed record UpdateLibraryCommand(
     int LibraryId,
     string Name,
     LibraryConfiguration? Configuration,
-    bool? IsDefault) : ICommand<ContractLibrary>;
+    bool? IsDefault, bool PreserveHandpicks = false) : ICommand<ContractLibrary>;
 
 public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referenceCatalog,
     ILibraryRepository libraryRepository,
@@ -52,9 +52,10 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
         {
             receipt = await unitOfWork.ExecuteInTransactionAsync<Library>(async token =>
             {
-                if (command.Configuration is { SourceCollectionIds.Count: > 0 } proposed)
-                    await libraryRepository.LockSelectionSourcesAsync(proposed.SourceCollectionIds, token);
-                await libraryRepository.LockLibraryGraphAsync(command.Configuration?.SourceLibraryId, token);
+                if (command.Configuration is { } proposed && proposed.CollectionInputs().Length > 0)
+                    await libraryRepository.LockSelectionSourcesAsync(proposed.CollectionInputs(), token);
+                await libraryRepository.LockLibraryGraphAsync(command.Configuration?.SourceLibraryId, token,
+                    command.Configuration?.LibraryInputs.Select(i => i.LibraryId).ToArray());
                 var library = await libraryRepository.GetByIdAsync(command.LibraryId, token);
                 if (library is null)
                 {
@@ -63,9 +64,11 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
 
                 var previous = library.Configuration;
                 var configuration = command.Configuration ?? previous;
-                if (configuration.SourceLibraryId is int sourceId &&
-                    !await libraryRepository.CanUseSourceAsync(command.LibraryId, sourceId, configuration.SourceMode, token))
+                if (configuration.Inputs().Any() && !await libraryRepository.CanUseInputsAsync(command.LibraryId, configuration, token))
                     return LibraryErrors.SourceUnavailable();
+
+                if (command.PreserveHandpicks && !await libraryRepository.PreservesHandpicksAsync(previous, configuration, token))
+                    return Error.Conflict("Libraries.SelectionChanged", "The selections changed. Check handpicks against the collections again.");
 
                 bool resetShelves = library.Configuration.InheritCollections != configuration.InheritCollections ||
                     (configuration.InheritCollections && library.Configuration.SourceLibraryId != configuration.SourceLibraryId);

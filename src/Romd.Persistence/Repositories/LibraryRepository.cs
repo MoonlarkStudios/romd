@@ -103,13 +103,13 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             return validationError;
         }
 
-        if (configuration.SourceCollectionIds.Count > 0 && await FindMissingIdAsync(
-                context.Collections.AsNoTracking().Select(c => c.Id), configuration.SourceCollectionIds, ct) is not null)
+        if (configuration.CollectionInputs().Length > 0 && await FindMissingIdAsync(
+                context.Collections.AsNoTracking().Select(c => c.Id), configuration.CollectionInputs(), ct) is not null)
             return "A selected collection no longer exists.";
 
         if (await FindMissingIdAsync(
                 context.Platforms.AsNoTracking().Select(platform => platform.Id),
-                configuration.AllowedPlatformIds,
+                configuration.AllowedPlatformIds.Concat(configuration.MatchingPlatformIds).Distinct().ToArray(),
                 ct) is int missingPlatformId)
         {
             return $"Allowed platform ID {missingPlatformId} does not exist.";
@@ -297,11 +297,19 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             .SingleAsync(candidate => candidate.Id == library.Id, ct);
         var updated = LibraryEntity.FromDomain(library);
 
-        var wanted = library.Configuration.SourceCollectionIds.ToHashSet();
-        entity.SelectionSources.RemoveAll(link => !wanted.Contains(link.CollectionId));
-        wanted.ExceptWith(entity.SelectionSources.Select(link => link.CollectionId));
-        foreach (int id in wanted)
-            entity.SelectionSources.Add(new LibraryCollectionSourceEntity { LibraryId = library.Id, CollectionId = id });
+        var wanted = updated.SelectionSources.ToDictionary(link => link.CollectionId);
+        entity.SelectionSources.RemoveAll(link => !wanted.ContainsKey(link.CollectionId));
+        foreach (var link in entity.SelectionSources)
+        {
+            link.Role = wanted[link.CollectionId].Role;
+            wanted.Remove(link.CollectionId);
+        }
+        entity.SelectionSources.AddRange(wanted.Values);
+
+        await context.Entry(entity).Collection(l => l.Dependencies).LoadAsync(ct);
+        var dependencies = updated.Dependencies.ToDictionary(link => (link.SourceId, link.Mode));
+        entity.Dependencies.RemoveAll(link => !dependencies.Remove((link.SourceId, link.Mode)));
+        entity.Dependencies.AddRange(dependencies.Values);
 
         entity.Name = updated.Name;
         entity.SourceLibraryId = updated.SourceLibraryId;

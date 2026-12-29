@@ -8,10 +8,12 @@ using LibraryConfiguration = Romd.Domain.Libraries.LibraryConfiguration;
 
 namespace Romd.Admin.Application.Libraries;
 
+public sealed record CollectionChange(int CollectionId, int[] TitleIds, bool Adding);
+
 public interface ILibraryDraftEvaluator
 {
     Task<ErrorOr<LibraryEvaluation>> EvaluateAsync(int libraryId, LibraryConfiguration configuration,
-        string view, string? search, int afterId, CancellationToken ct, string? cursor = null, int limit = 48);
+        string view, string? search, int afterId, CancellationToken ct, string? cursor = null, int limit = 48, CollectionChange? change = null);
 
     Task<ErrorOr<LibraryPreviewStats>> GetPreviewStatsAsync(GetLibraryPreviewStatsQuery query, Guid? claimedRevision, CancellationToken ct);
     Task<ErrorOr<Page<LibraryPreviewTitle>>> GetPreviewPageAsync(GetLibraryPreviewQuery query, CancellationToken ct);

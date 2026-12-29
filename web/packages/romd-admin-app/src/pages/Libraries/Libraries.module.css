@@ -86,5 +86,31 @@ label.sourceRow:hover, .sourceRow:focus-within { background: var(--mantine-color
 .sourceRow:has(input:checked) { background: var(--mantine-primary-color-light); }
 .sourceName { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .sourceArt { width: 24px; height: 32px; object-fit: cover; border-radius: var(--mantine-radius-xs); }
-.selectionModes { display: flex; flex-wrap: wrap; gap: var(--mantine-spacing-xs); }
-.selectionModes > * { flex: 1 1 7rem; min-width: 0; }
+.builderGroup {
+  border-top: 1px solid var(--mantine-color-default-border);
+  padding-top: var(--mantine-spacing-sm);
+}
+.createBar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding-block: var(--mantine-spacing-sm);
+  background: var(--mantine-color-default);
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+.workspaceSave[data-dirty] {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--mantine-color-body);
+  padding-bottom: var(--mantine-spacing-sm);
+}
+.workspaceSave .saveBar { padding-block: var(--mantine-spacing-sm); }
+@media (max-width: 640px) {
+  .workspaceSave .saveBar, .workspaceSave .saveBar > div, .createBar {
+    gap: var(--mantine-spacing-xs);
+  }
+  .workspaceSave .saveBar button {
+    padding-inline: var(--mantine-spacing-xs);
+  }
+}

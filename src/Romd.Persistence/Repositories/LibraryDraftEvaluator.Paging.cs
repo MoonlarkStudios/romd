@@ -75,6 +75,8 @@ public sealed partial class LibraryDraftEvaluator
         if (query.Reason is not null &&
             (query.View is not (View.Hidden or View.HiddenOnShelf or View.Removed) ||
              query.Reason is not ("Untracked" or "SystemScope" or "ManualExclude" or "NotInIncludeList" or "OutsideSourceLibrary" or
+                 "OutsideSourceCollections" or "ExcludedCollection" or "ExcludedLibrary" or
+                 "OutsideRequiredCollection" or "OutsideRequiredLibrary" or
                  "RefusedClassification" or "ContentRating" or "UnknownRatingHidden" or "UnknownRatingNeedsReview" or
                  "UnknownGenreHidden" or "UnknownGenreNeedsReview" or "Genre" or "NoLinkedRelease" or "ExcludedDat" or "MissingRom")))
             return FieldErrors.Validation("Libraries.InvalidReason", "Choose a valid hidden or removed game reason.", "reason");

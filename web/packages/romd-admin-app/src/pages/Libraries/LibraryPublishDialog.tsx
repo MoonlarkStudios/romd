@@ -139,8 +139,8 @@ export function LibraryPublishDialog({
             color="blue"
             title="Live rules"
           >
-            This review includes saved changes from the source, even if they are unpublished.
-            Publishing here only updates this library.
+            This review includes saved changes from Live rules sources, even if they are
+            unpublished. Publishing here only updates this library.
           </Alert>
         )}
         {review.isPaused && (

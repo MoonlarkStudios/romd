@@ -46,21 +46,21 @@ A rejected refresh is **Deferred**; refresh again after changes settle.
 
 ## Source libraries
 
-A library can read one source. The relational `Libraries.SourceLibraryId`
-matches the saved configuration. A mismatch makes the configuration invalid.
-A restrictive foreign key protects the parent. `SourceMode` is stored in the
-configuration JSON. Omitted values and existing configurations default to
-`Published` (0). `LiveRules` (1) requires a source ID.
+The optional `Libraries.SourceLibraryId` is a required input and the only
+possible shelf parent. `LibraryDependencies` indexes additional inputs by
+library, source and mode. Restrictive foreign keys protect referenced libraries.
+Saved settings specify `Published` (0, the default) or `LiveRules` (1) per
+input. Admin rejects duplicate library and mode pairs, even across roles.
 
 Commands serialize relationship edits and shelf replacements with the same
-transaction advisory lock before checking the full ancestor chain for cycles.
-A shared row lock on the proposed source orders new links against publication
+transaction advisory lock before checking all ancestor paths for cycles.
+Shared row locks on the proposed sources order new links against publication
 and upstream invalidation. The edit either becomes visible to the writer or
 validates its source after the writer commits.
 
 `LibrarySourcePlan` resolves the contributing inputs once per policy and
 request. A Live rules link reads the parent's saved configuration and follows
-its own link. A Published link stops there and uses `PublishedTitleIds` from
+its own inputs. Each contributing saved library is evaluated once per title in dependency order. A Published link stops there and uses `PublishedTitleIds` from
 that library's last publication. A valid saved library can supply Live rules
 before its first publication. Unavailable inputs defer publication, preserving
 the child's last snapshot. A valid source with zero members can publish an
@@ -88,21 +88,32 @@ current child revision. No dependent publication job is enqueued.
 
 ## Collection sources
 
-The `Collections` selection mode (2) uses the distinct union of selected
-collection members and individual inclusions, minus explicit exclusions.
-An empty selection stays empty. The optional source library bounds every
-candidate, including individual additions. Tracking, ratings, ownership,
-DAT and disc policy still apply. Local genre and system filters must be empty.
-Admin accepts up to 500 distinct `sourceCollectionIds` in this mode only.
-The authoritative links live in `LibraryCollectionSources`. Library summaries
-use `collectionIds` for effective shelf placement independently.
+`Builder` (2) unions included collections, library inputs, individual picks
+and an optional system-and-genre match. It intersects all required inputs
+and subtracts every exclusion. A missing positive selection yields no titles.
+Tracking, allowed systems and genres, ratings, release and disc restrictions
+always apply. Existing `Rules` and `IncludeOnly` policies retain their meanings.
+Builder publication requires a reviewed revision at acceptance and execution,
+including jobs queued before conversion.
 
-The saved evaluator and worker restrict title queries before joining releases.
+`LibraryCollectionSources` holds up to 500 distinct collection IDs per library
+with `Include`, `Require` or `Exclude` roles. Up to 100 additional library
+inputs can supplement the optional parent. Only `LibraryCollections` affects
+shelf placement. Exact handpick conversion checks both set differences under
+the selected collections' share locks and rejects stale comparisons.
+
+Published inputs and explicit selections can bound title queries. Branches
+using Live rules may need release and ownership facts for a wider set of
+titles, particularly when an input can exclude a game.
 The comparison evaluator also inspects the full catalog for excluded titles.
 Each reads memberships for all relevant policies, including Live rules
 ancestors. Only the requested rows expose the local contributing collection
 IDs in the Admin configuration preview. Comparison cursors bind membership
-versions even for proposed sources absent from the saved policy.
+versions even for proposed sources absent from the saved policy. Inline
+overrides may restart after a title ID instead of reusing an obsolete cursor.
+An optional `collectionChange` compares membership before and after an edit
+for up to 24 specified titles. Counts in that comparison refer only to the
+edited titles. It writes no collection or library changes.
 
 Collection membership writes rotate the selection revision and propagate
 through Live rules children. Reordering, changing notes and editing artwork

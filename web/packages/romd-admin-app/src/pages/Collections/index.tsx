@@ -19,6 +19,7 @@ import { useCollections } from '../../hooks/api/useCollectionManagement';
 import { useLibraries } from '../../hooks/api/useLibraryManagement';
 import { usePermissions } from '../../hooks/usePermissions';
 import { CollectionFormModal } from './CollectionFormModal';
+import { collectionRole } from './CollectionImpact';
 import classes from './Collections.module.css';
 import { collectionDirectory, collectionTab } from './collectionNavigation';
 
@@ -189,9 +190,7 @@ export function Collections() {
             const placements = (libraries.data ?? []).filter((l) =>
               l.collectionIds?.includes(collection.id),
             );
-            const sources = (libraries.data ?? []).filter((l) =>
-              l.configuration?.sourceCollectionIds?.includes(collection.id),
-            );
+            const sources = (libraries.data ?? []).filter((l) => collectionRole(l, collection.id));
             const checked = selected.includes(collection.id);
             const count = Number(collection.itemCount ?? 0);
             return (
@@ -292,7 +291,23 @@ export function Collections() {
                           {
                             label: 'Supplies games to',
                             tab: 'games',
-                            links: sources,
+                            links: sources.filter(
+                              (l) => collectionRole(l, collection.id) === 'Includes',
+                            ),
+                          },
+                          {
+                            label: 'Required by',
+                            tab: 'games',
+                            links: sources.filter(
+                              (l) => collectionRole(l, collection.id) === 'Requires',
+                            ),
+                          },
+                          {
+                            label: 'Excluded by',
+                            tab: 'games',
+                            links: sources.filter(
+                              (l) => collectionRole(l, collection.id) === 'Excludes',
+                            ),
                           },
                           {
                             label: 'Shown as a shelf in',
@@ -303,7 +318,7 @@ export function Collections() {
                           ({ label, tab, links }) =>
                             links.length > 0 && (
                               <Group
-                                key={tab}
+                                key={label}
                                 gap="xs"
                               >
                                 <Text

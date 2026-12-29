@@ -366,7 +366,7 @@ function CollectionAttachmentPicker({
             >
               {availableIds.length
                 ? `Add to ${availableIds.length} ${availableIds.length === 1 ? 'library' : 'libraries'}`
-                : 'Add to libraries'}
+                : 'Show as shelf'}
             </Button>
           </Group>
         </>

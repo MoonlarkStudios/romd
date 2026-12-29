@@ -50,7 +50,7 @@ export async function normalizeCollectionDetail(
   };
 }
 
-async function loadCollectionDetail(collectionId: string): Promise<CollectionDetailView> {
+export async function loadCollectionDetail(collectionId: string): Promise<CollectionDetailView> {
   const response = await getCollection({
     path: {
       collectionId,

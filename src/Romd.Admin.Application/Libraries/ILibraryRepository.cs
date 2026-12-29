@@ -27,7 +27,9 @@ public interface ILibraryRepository
     Task UpdateStagedAsync(Library library, CancellationToken ct = default);
 
     Task LockSelectionSourcesAsync(IReadOnlyList<int> collectionIds, CancellationToken ct);
-    Task LockLibraryGraphAsync(int? proposedSourceId, CancellationToken ct);
+    Task LockLibraryGraphAsync(int? proposedSourceId, CancellationToken ct, int[]? otherSources = null);
+    Task<bool> PreservesHandpicksAsync(LibraryConfiguration previous, LibraryConfiguration proposed, CancellationToken ct);
+    Task<bool> CanUseInputsAsync(int? libraryId, LibraryConfiguration config, CancellationToken ct);
     Task<bool> CanUseSourceAsync(int? libraryId, int sourceId, LibrarySourceMode mode, CancellationToken ct);
     Task InvalidateLiveDependentsAsync(int libraryId, LibraryConfiguration previous, LibraryConfiguration current, CancellationToken ct);
     Task<bool> HasDerivedLibrariesAsync(int libraryId, CancellationToken ct);

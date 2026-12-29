@@ -1303,8 +1303,20 @@ export type LibraryCollection = {
     totalCount: number;
 };
 
+export type LibraryCollectionChange = {
+    collectionId: string;
+    titleIds: Array<string>;
+    adding: boolean;
+};
+
 export type LibraryConfiguration = {
     sourceCollectionIds?: Array<string>;
+    requiredCollectionIds?: Array<string>;
+    excludedCollectionIds?: Array<string>;
+    libraryInputs?: Array<LibraryInput>;
+    includeMatchingGames?: boolean;
+    matchingSystemKeys?: Array<string>;
+    matchingGenres?: Array<string>;
     sourceLibraryId?: null | string;
     sourceMode?: LibrarySourceMode;
     inheritCollections?: boolean;
@@ -1377,6 +1389,8 @@ export type LibraryEvaluationRequest = {
     query?: null | string;
     cursor?: null | string;
     limit?: number;
+    collectionChange?: null | LibraryCollectionChange;
+    resumeAfterTitleId?: null | string;
 };
 
 export type LibraryEvaluationTitle = {
@@ -1393,6 +1407,9 @@ export type LibraryEvaluationTitle = {
     ratingCategory: null | string;
     ratingAge: null | number;
     attachedCollectionCount: number;
+    matchedInputs?: Array<LibraryInput>;
+    ruleMatched?: boolean;
+    audienceBlocks?: Array<string>;
     sourceCollectionIds?: Array<string>;
 };
 
@@ -1400,6 +1417,12 @@ export type LibraryFacet = {
     id: string;
     name: string;
     count: number;
+};
+
+export type LibraryInput = {
+    libraryId: string;
+    mode?: 'Published' | 'LiveRules';
+    role?: 'Include' | 'Require' | 'Exclude';
 };
 
 export type LibraryPreviewCollection = {
@@ -1508,7 +1531,7 @@ export type LibraryTitleReleaseDiagnostics = {
     vfsPathError?: null | string;
 };
 
-export type LibraryTitleSelectionMode = 'Rules' | 'IncludeOnly' | 'Collections';
+export type LibraryTitleSelectionMode = 'Rules' | 'IncludeOnly' | 'Builder';
 
 export type LibraryTitleVisibility = {
     titleId: string;
@@ -2999,6 +3022,7 @@ export type UpdateLibraryRequest = {
     name: string;
     configuration?: null | LibraryConfiguration;
     isDefault?: null | boolean;
+    preserveHandpicks?: boolean;
 };
 
 export type UpdateProfileOptionRequest = {

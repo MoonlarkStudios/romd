@@ -42,6 +42,9 @@ public sealed class ForceMaterializeLibraryCommandHandler(
                 {
                     return LibraryErrors.NotFound();
                 }
+                if (library.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.Builder &&
+                    command.ReviewedRevision is null)
+                    return LibraryErrors.PublicationReviewExpired();
                 if (command.ReviewedRevision is { } revision && library.MaterializationRevision != revision)
                     return LibraryErrors.PublicationReviewExpired();
 
@@ -65,6 +68,9 @@ public sealed class ForceMaterializeLibraryCommandHandler(
                         library = await libraryRepository.FlagForRematerializationAsync(library.Id, ct);
                     if (library is null)
                         return LibraryErrors.NotFound();
+
+                    if (command.ReviewedRevision is null && library.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.Builder)
+                        return LibraryErrors.PublicationReviewExpired();
 
                     acceptedJob = MaterializationJob.Create(library.Id, library.Name, clock.GetUtcNow(), currentUser.UserId, command.ReviewedRevision);
 

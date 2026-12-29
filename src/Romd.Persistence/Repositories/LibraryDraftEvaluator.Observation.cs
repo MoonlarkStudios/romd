@@ -35,7 +35,7 @@ public sealed partial class LibraryDraftEvaluator
         if (draft)
         {
             var config = library.Configuration;
-            source = await LibrarySourcePlan.ResolveAsync(context, libraryId, config.SourceLibraryId, config.SourceMode, ct);
+            source = await LibrarySourcePlan.ResolveAsync(context, libraryId, config, ct);
             if (source is null)
                 return LibraryErrors.SourceUnavailable();
             if (await libraries.ValidateConfigurationReferencesAsync(config, ct, libraryId) is not null)
@@ -43,7 +43,7 @@ public sealed partial class LibraryDraftEvaluator
             var dirty = await catalog.GetPlatformIdsNeedingRebuildAsync(ct);
             if (dirty.Count > 0)
             {
-                bool explicitSelection = config.TitleSelectionMode != SelectionMode.Rules;
+                bool explicitSelection = !config.HasOpenSelection();
                 var systems = explicitSelection
                     ? await libraries.GetSelectedPlatformIdsAsync(config, ct)
                     : config.AllowedPlatformIds;

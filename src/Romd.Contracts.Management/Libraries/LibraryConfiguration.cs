@@ -1,8 +1,19 @@
 namespace Romd.Contracts.Management.Libraries;
 
+public enum LibraryInputRole { Include, Require, Exclude }
+
+public sealed record LibraryInput(string LibraryId, LibrarySourceMode Mode = LibrarySourceMode.Published,
+    LibraryInputRole Role = LibraryInputRole.Include);
+
 public sealed record LibraryConfiguration
 {
     public IReadOnlyList<string> SourceCollectionIds { get; init; } = [];
+    public IReadOnlyList<string> RequiredCollectionIds { get; init; } = [];
+    public IReadOnlyList<string> ExcludedCollectionIds { get; init; } = [];
+    public IReadOnlyList<LibraryInput> LibraryInputs { get; init; } = [];
+    public bool IncludeMatchingGames { get; init; }
+    public IReadOnlyList<string> MatchingSystemKeys { get; init; } = [];
+    public IReadOnlyList<string> MatchingGenres { get; init; } = [];
     public string? SourceLibraryId { get; init; }
     public LibrarySourceMode SourceMode { get; init; } = LibrarySourceMode.Published;
     public bool InheritCollections { get; init; }
