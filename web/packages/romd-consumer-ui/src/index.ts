@@ -6,6 +6,7 @@ export {
   artworkCrop,
   artworkObjectStyle,
 } from './artwork/artworkCrop';
+export { artworkDeliveryUrl, selectArtwork } from './artwork/delivery';
 export { AssetOriginContext, useAssetUrl } from './assetOrigin';
 export { ConsumerPresentation } from './ConsumerPresentation';
 export {
@@ -31,6 +32,25 @@ export {
   ProfilePortrait,
   profileAccentStyle,
 } from './components/profile/ProfileArt';
+export { ArtworkFallback } from './components/shelves/ArtworkFallback';
+export { CollectionDirectory, gameCount } from './components/shelves/CollectionDirectory';
+export { CuratedHome, useSpotlightArtwork } from './components/shelves/CuratedHome';
+export {
+  OrderedShelf,
+  PlayOrder,
+  SeriesCover,
+  ShelfIntro,
+} from './components/shelves/OrderedShelf';
+export { GamesGrid, PosterItem } from './components/shelves/PosterItem';
+export { ShelfRail } from './components/shelves/ShelfRail';
+export {
+  featuredCollections,
+  type HomeShelf,
+  homeRails,
+  type ShelfCollection,
+  type ShelfGame,
+  spotlightGames,
+} from './components/shelves/shelves';
 export { TextSkeleton, type TextSkeletonRole } from './components/skeleton/TextSkeleton';
 export {
   GameSpotlight,

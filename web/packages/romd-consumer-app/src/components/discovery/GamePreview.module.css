@@ -72,9 +72,6 @@
   inset: 8% 8% 10% 60%;
   filter: drop-shadow(0 10px 14px var(--romd-surface-deepest));
 }
-.stage[data-variant="series"] {
-  height: var(--series-height, clamp(11rem, min(22vw, 28svh), 21rem));
-}
 .stage[data-variant="pick"] {
   height: clamp(14rem, 42svh, 25rem);
 }
@@ -118,9 +115,6 @@
   .stage[data-variant="pick"] {
     height: clamp(13rem, 43svh, 19rem);
   }
-  .stage[data-variant="series"] {
-    height: 12rem;
-  }
   .facts {
     font-size: var(--mantine-font-size-sm);
   }
@@ -149,37 +143,7 @@
   }
 }
 
-.stage[data-variant="series"] .landscape {
-  left: 0;
-  opacity: 0.48;
-  filter: blur(4px);
-}
-.stage[data-variant="series"] .landscape::after {
-  background:
-    linear-gradient(90deg, var(--romd-portal-surface), transparent),
-    linear-gradient(0deg, var(--romd-portal-surface), transparent 60%);
-}
-.stage[data-variant="series"] .scene[data-cover] .info {
-  width: 54%;
-  padding: 0 0 0 var(--mantine-spacing-lg);
-}
-.stage[data-variant="series"] .cover {
-  inset: 9% 5% 8% 57%;
-}
 
-.stage[data-variant="series"] .name:has(img) {
-  height: clamp(4rem, min(7vw, 10svh), 6rem);
-}
-.stage[data-variant="series"] .name span {
-  font-size: var(--mantine-h4-font-size);
-  -webkit-line-clamp: 3;
-}
-.stage[data-variant="series"] .facts {
-  white-space: normal;
-  text-wrap: pretty;
-  color: inherit;
-  font-size: var(--mantine-font-size-sm);
-}
 .stage[data-variant="pick"] .info > span {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -188,9 +152,6 @@
   overflow-wrap: anywhere;
 }
 
-.stage[data-variant="series"] .name:has([data-artwork-missing]) {
-  height: auto;
-}
 @media (max-width: 48em) {
   .stage[data-variant="pick"] .scene {
     position: relative;

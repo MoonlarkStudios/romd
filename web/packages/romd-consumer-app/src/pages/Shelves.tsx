@@ -1,5 +1,6 @@
 import { Stack, Title, VisuallyHidden } from '@mantine/core';
-import type { ConsumerCollection, ConsumerTitleCard } from '@romd/consumer-api-client';
+import type { ConsumerCollection } from '@romd/consumer-api-client';
+import { featuredCollections, homeRails, spotlightGames } from '@romd/consumer-ui';
 import { IconArrowRight } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { HomeBackdrops } from '../components/library/GameBackdrop';
@@ -85,30 +86,6 @@ function Shelf({
   );
 }
 
-function featuredGames(shelves: FeaturedShelf[]) {
-  // Give each featured collection a turn before drawing a second game from any one of them.
-  const selected = new Map<
-    string,
-    ConsumerTitleCard & {
-      collection: ConsumerCollection;
-    }
-  >();
-  for (let round = 0; round < 3 && selected.size < 3; round++) {
-    for (const { collection, games } of shelves) {
-      const next = games.find((game) => !selected.has(game.id));
-      if (next)
-        selected.set(next.id, {
-          ...next,
-          collection,
-        });
-      if (selected.size === 3) break;
-    }
-  }
-  return [
-    ...selected.values(),
-  ];
-}
-
 export function Shelves() {
   const libraryQuery = useCurrentLibrary();
   useDocumentTitle('Home');
@@ -140,10 +117,7 @@ export function Shelves() {
   const collections = collectionsQuery.data ?? [];
   const emptyLibrary = library?.counts.ownedTitleCount === 0;
   // Only fetch game pages for the five promoted shelves, never the whole directory.
-  const picks =
-    available && !emptyLibrary
-      ? collections.filter((c) => c.isFeatured !== false && c.itemCount !== 0).slice(0, 5)
-      : [];
+  const picks = available && !emptyLibrary ? featuredCollections(collections) : [];
   const shelves = [
     useShelf(picks[0]),
     useShelf(picks[1]),
@@ -152,16 +126,8 @@ export function Shelves() {
     useShelf(picks[4]),
   ].filter((shelf) => shelf !== undefined);
   const spotlightsFrom = shelves.slice(0, 3);
-  const featured = featuredGames(spotlightsFrom);
-  // The lead collection opens the hero. Show a different set of covers directly below it.
-  const [lead, ...others] = shelves;
-  const [firstRow, ...remainingRows] =
-    lead && others.length
-      ? [
-          ...others,
-          lead,
-        ]
-      : shelves;
+  const featured = spotlightGames(shelves);
+  const [firstRow, ...remainingRows] = homeRails(shelves);
   const playLaterTitles = playLaterQuery.data?.pages[0]?.items ?? [];
   const readyToPlay = readyToPlayQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const topRated = topRatedQuery.data?.pages.flatMap((page) => page.items) ?? [];
