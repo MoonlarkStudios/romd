@@ -2,7 +2,7 @@ namespace Romd.Contracts.Management.Libraries;
 
 public sealed record LibraryAttachment(
     string CollectionId, string Name, string? Description, string? CoverUrl,
-    int SortOrder, bool IsFeatured, int VisibleCount, int TotalCount, int LibraryCount);
+    int SortOrder, bool IsFeatured, int VisibleCount, int TotalCount, int LibraryCount, bool IsInherited = false);
 
 public sealed record LibraryAttachmentRequest(string CollectionId, bool IsFeatured);
 public sealed record SetLibraryAttachmentsRequest(IReadOnlyList<LibraryAttachmentRequest> Collections);

@@ -57,6 +57,11 @@ public sealed class CreateLibraryCommandHandler(IReferenceCatalogService referen
         {
             receipt = await unitOfWork.ExecuteInTransactionAsync<Library>(async token =>
             {
+                await libraryRepository.LockLibraryGraphAsync(token);
+                if (command.Configuration.SourceLibraryId is int sourceId &&
+                    !await libraryRepository.CanUseSourceAsync(null, sourceId, token))
+                    return LibraryErrors.SourceUnavailable();
+
                 if (await libraryRepository.ValidateConfigurationReferencesAsync(command.Configuration, token) is not null)
                 {
                     return LibraryErrors.InvalidConfiguration();
@@ -71,6 +76,13 @@ public sealed class CreateLibraryCommandHandler(IReferenceCatalogService referen
                 await unitOfWork.FlushAsync(token);
                 var committedLibrary = await libraryRepository.GetByNameAsync(library.Name, token)
                     ?? throw new InvalidOperationException("Staged library was not available after flush.");
+
+                if (command.Configuration.InheritCollections)
+                {
+                    var shelves = await libraryRepository.ResetInheritedShelvesAsync(committedLibrary.Id, token);
+                    if (shelves.IsError)
+                        return shelves.Errors;
+                }
 
                 await outbox.EnqueueAsync(
                     AdminRealtimeEventTypes.LibraryUpdated,

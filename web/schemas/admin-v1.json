@@ -2939,6 +2939,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -3040,6 +3050,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24484,6 +24504,10 @@
           "libraryCount": {
             "type": "integer",
             "format": "int32"
+          },
+          "isInherited": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -24530,6 +24554,15 @@
       "LibraryConfiguration": {
         "type": "object",
         "properties": {
+          "sourceLibraryId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "inheritCollections": {
+            "type": "boolean"
+          },
           "includeUntrackedTitles": {
             "type": "boolean"
           },

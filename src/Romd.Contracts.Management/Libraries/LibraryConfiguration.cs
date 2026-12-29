@@ -2,6 +2,8 @@ namespace Romd.Contracts.Management.Libraries;
 
 public sealed record LibraryConfiguration
 {
+    public string? SourceLibraryId { get; init; }
+    public bool InheritCollections { get; init; }
     public bool IncludeUntrackedTitles { get; init; }
     public LibraryTitleSelectionMode TitleSelectionMode { get; init; } = LibraryTitleSelectionMode.Rules;
     public IReadOnlyList<string> AllowedSystemKeys { get; init; } = [];

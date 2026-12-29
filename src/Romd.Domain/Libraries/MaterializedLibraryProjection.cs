@@ -180,6 +180,10 @@ public static class MaterializedLibraryProjectionBuilder
             return "NotInIncludeList";
         }
 
+        if (config.SourceLibraryId is int sourceId && title.PublishedSourceId != sourceId &&
+            !(config.TitleSelectionMode == LibraryTitleSelectionMode.Rules && config.IncludeTitleIds.Contains(title.TitleId)))
+            return "OutsideSourceLibrary";
+
         var ratingVerdict = ContentRatingPolicyEvaluator.Evaluate(
             config.ContentRatingPolicy,
             title.ContentRatings);

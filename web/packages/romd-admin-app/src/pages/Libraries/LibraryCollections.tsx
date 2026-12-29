@@ -184,6 +184,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
                     >
                       {row.name}
                     </Text>
+                    {row.isInherited && <Badge variant="light">Inherited</Badge>}
                     {row.libraryCount > 1 && (
                       <Badge
                         variant="light"
@@ -230,7 +231,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
                 <ActionIcon
                   variant="subtle"
                   color="gray"
-                  aria-label={`Detach ${row.name}`}
+                  aria-label={row.isInherited ? `Hide ${row.name}` : `Detach ${row.name}`}
                   disabled={save.isPending}
                   onClick={() =>
                     save.mutate(items.filter((i) => i.collectionId !== row.collectionId))
@@ -281,7 +282,8 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
         size="sm"
       >
         Order applies to this library. Ottercade shows the first five nonempty featured collections.
-        Detaching keeps the shared collection intact.
+        Detaching keeps the shared collection intact. Hide an inherited shelf here and use Attach
+        collection to restore it.
       </Text>
       <Modal
         opened={attaching}

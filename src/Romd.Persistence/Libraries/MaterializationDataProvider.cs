@@ -71,6 +71,13 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
             titlesQuery = titlesQuery.Where(t => titleIds.Contains(t.Id));
         }
 
+        var additions = config.SourceAdditions();
+        if (config.SourceLibraryId is int sourceId)
+        {
+            var source = context.PublishedTitleIds(sourceId);
+            titlesQuery = titlesQuery.Where(t => source.Contains(t.Id) || additions.Contains(t.Id));
+        }
+
         // Scope all child aggregates before grouping, so a small tracked library does not
         // aggregate ROM/region/language facts for the entire catalog.
         var candidateGameIds =
@@ -82,7 +89,7 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
         var roms = context.DatRoms.AsNoTracking();
         var regions = context.DatGameRegions.AsNoTracking();
         var languages = context.DatGameLanguages.AsNoTracking();
-        if (!config.IncludeUntrackedTitles ||
+        if (config.SourceLibraryId.HasValue || !config.IncludeUntrackedTitles ||
             config.TitleSelectionMode == LibraryTitleSelectionMode.IncludeOnly ||
             config.AllowedPlatformIds.Count > 0)
         {
@@ -166,7 +173,7 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
                 g => g.Key,
                 g => g.Select(r => r.ToDomain()).ToList());
 
-        return candidateRows
+        var titles = candidateRows
             .GroupBy(r => r.TitleId)
             .Select(g =>
             {
@@ -190,9 +197,14 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
                     first.Genre,
                     ratingsLookup.GetValueOrDefault(first.TitleId) ?? [],
                     candidates,
-                    first.IsTracked);
+                    first.IsTracked)
+                {
+                    // Without exceptions the SQL predicate already proved membership.
+                    PublishedSourceId = additions.Length == 0 ? config.SourceLibraryId : null
+                };
             })
             .ToList();
+        return additions.Length == 0 ? titles : await context.WithSourceMembershipAsync(titles, config.SourceLibraryId, ct);
     }
 
     private static IReadOnlyList<int> ParseIds(string? idsCsv) =>

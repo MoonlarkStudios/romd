@@ -54,6 +54,7 @@ import { LibraryPeople } from './LibraryPeople';
 import { LibraryPreview } from './LibraryPreview';
 import { LibraryPublicationProgress, LibraryPublishDialog } from './LibraryPublishDialog';
 import { LibraryRules } from './LibraryRules';
+import { LibraryRelationships } from './LibrarySource';
 import { libraryDirectory } from './libraryNavigation';
 import { awaitsFirstPublication, needsLibraryRefresh, publicationStatus } from './libraryRefresh';
 
@@ -568,6 +569,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
               </Button>
             </div>
           </SimpleGrid>
+          <LibraryRelationships library={library} />
           <div className={classes.overviewSection}>
             <Group
               justify="space-between"

@@ -44,6 +44,29 @@ Recovery reads that outcome after an ambiguous acknowledgement. A late
 cancellation observes the completed job before it can change the outcome.
 A rejected refresh is **Deferred**; refresh again after changes settle.
 
+## Source libraries
+
+A library can read one valid, published source. The relational
+`Libraries.SourceLibraryId` matches the saved configuration. A mismatch makes
+the configuration invalid. A restrictive foreign key protects the parent.
+Commands serialize changes to library relationships and shelf replacements
+with the same transaction advisory lock before checking the ancestor chain.
+This prevents concurrent reparenting from closing a cycle.
+
+`PublishedTitleIds` reads visible titles from the last publication. The child
+evaluates releases, tracking and content policy independently. The projection
+checks membership for the selected source, with one exception for explicit
+`Rules` additions. Handpicks must belong to the source. Draft comparisons test
+saved and proposed sources independently. The preview cursor includes the
+proposed source generation, covering a change of source before the first save.
+
+During publication the worker compares the incoming and previous visible
+title keys before merging rows. A changed set or withdrawn publication marks
+direct children for review and rotates their revisions in the same transaction.
+This expires stale reviews even for a swap that leaves counts unchanged.
+A grandchild sees the same published child snapshot until its own parent
+publishes. No dependent publication job is enqueued.
+
 ## Counts and collections
 
 Admin library `itemCount` counts releases. One title can have several regional
@@ -54,6 +77,14 @@ Collection attachments control audience presentation and ordering. They do not
 override library access rules or enqueue materialization. Empty collections
 after audience filtering stay manageable in the admin but are omitted from
 consumer shelves.
+
+`LibraryCollections` holds the effective layout, including inherited rows.
+Changing a source or its placements reconciles inheriting descendants in the
+same transaction. Each library retains its local attachments, hidden IDs and
+custom order and feature choices. New inherited rows append after a local
+customization. Readers use the same relation for coverage, previews and
+consumer shelves. Placement changes take effect on save, independently of
+game publication.
 
 ## Configuration previews
 

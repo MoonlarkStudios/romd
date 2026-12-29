@@ -57,6 +57,8 @@ public sealed record LibraryConfiguration
     };
 
     // Scope
+    public int? SourceLibraryId { get; init; }
+    public bool InheritCollections { get; init; }
     public bool IncludeUntrackedTitles { get; init; } = false;
     public LibraryTitleSelectionMode TitleSelectionMode { get; init; } = LibraryTitleSelectionMode.Rules;
     public IReadOnlyList<int> AllowedPlatformIds
@@ -138,6 +140,9 @@ public static class LibraryConfigurationValidator
 
         if (!Enum.IsDefined(config.UnknownGenrePolicy))
             return "Unknown genre policy is invalid.";
+
+        if (config.SourceLibraryId is <= 0 || (config.InheritCollections && config.SourceLibraryId is null))
+            return "Choose a valid source library before inheriting collections.";
 
         if (!Enum.IsDefined(config.TitleSelectionMode))
             return "Title selection mode is invalid.";

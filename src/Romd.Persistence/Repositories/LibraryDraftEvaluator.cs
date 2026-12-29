@@ -73,6 +73,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         }
 
         var configuration = library.Configuration;
+        candidate = (await context.WithSourceMembershipAsync([candidate], configuration.SourceLibraryId, ct)).Single();
         var projected = MaterializedLibraryProjectionBuilder.Build(libraryId, [candidate], configuration).Titles.SingleOrDefault();
         var basis = ContentRatingPolicyEvaluator.Evaluate(configuration.ContentRatingPolicy, candidate.ContentRatings).Basis;
         var isPublished = await context.MaterializedLibraryTitles.AsNoTracking()
@@ -116,13 +117,22 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         if (claimedRevision is { } revision && library.MaterializationRevision != revision)
             return LibraryErrors.MaterializationInputsChanging();
         // A continuation uses the revision claimed by its first page. It only reads this snapshot.
-        string fingerprint = KeysetCursor.Fingerprint("admin.library.configuration.preview", libraryId, library.MaterializationRevision, configuration, view, search?.Trim().ToLowerInvariant(), "id:asc");
+        // An unsaved source selection is not yet covered by child revision invalidation.
+        long? sourceGeneration = configuration.SourceLibraryId is int sourceId
+            ? await context.PublishedLibraries().Where(l => l.Id == sourceId)
+                .Select(l => (long?)l.MaterializationGeneration).SingleOrDefaultAsync(ct)
+            : null;
+        string fingerprint = KeysetCursor.Fingerprint("admin.library.configuration.preview", libraryId,
+            library.MaterializationRevision, configuration, sourceGeneration, view, search?.Trim().ToLowerInvariant(), "id:asc");
         var decoded = KeysetCursor.Decode<IntegerPosition>(cursor, fingerprint, p => p.IsValid);
         if (decoded.IsError)
             return FieldErrors.Validation("Libraries.InvalidCursor", "The cursor is invalid for this configuration preview.", "cursor");
         afterId = decoded.Value?.Id ?? afterId;
         if (!library.HasValidConfiguration)
             return Error.Conflict("Libraries.InvalidBaseline", "Repair the saved library rules before comparing changes.");
+        if (configuration.SourceLibraryId is int proposedSource &&
+            !await libraries.CanUseSourceAsync(libraryId, proposedSource, ct))
+            return LibraryErrors.SourceUnavailable();
         if (await libraries.ValidateConfigurationReferencesAsync(configuration, ct, libraryId) is not null)
             return LibraryErrors.InvalidConfiguration();
         var dirtyPlatforms = await catalog.GetPlatformIdsNeedingRebuildAsync(ct);
@@ -257,6 +267,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                       join game in context.DatGames on link.SourceEntryId equals game.SourceEntryId
                       select new { link.TitleId, game.DatFileId };
 
+        var savedSource = context.PublishedTitleIds(saved.SourceLibraryId);
+        var draftSource = context.PublishedTitleIds(draft.SourceLibraryId);
         while (true)
         {
             // Limit titles before joining their ratings. Keep games separate so multiple
@@ -270,6 +282,9 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                     title.Name,
                     title.PlatformId,
                     title.Genre,
+                    InSaved = saved.SourceLibraryId != null && savedSource.Contains(title.Id),
+                    InDraft = draft.SourceLibraryId != null && draft.SourceLibraryId != saved.SourceLibraryId &&
+                        draftSource.Contains(title.Id),
                     // Probe the unique index instead of hashing all tracked titles per batch.
                     IsTracked = context.TrackedTitles.Where(tracked => tracked.TitleId == title.Id)
                         .Select(tracked => (int?)tracked.TitleId).FirstOrDefault() != null,
@@ -299,9 +314,12 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                 {
                     var title = metadata[offset + i];
                     var facts = new TitleCandidates(title.Id, title.PlatformId, title.Genre, title.Ratings, [], title.IsTracked);
-                    batch[i] = new PreviewTitle(title.Name, facts, title.SourceDatIds ?? [],
-                        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(facts, saved),
-                        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(facts, draft));
+                    var savedFacts = title.InSaved ? facts with { PublishedSourceId = saved.SourceLibraryId } : facts;
+                    var draftFacts = saved.SourceLibraryId == draft.SourceLibraryId ? savedFacts
+                        : title.InDraft ? facts with { PublishedSourceId = draft.SourceLibraryId } : facts;
+                    batch[i] = new PreviewTitle(title.Name, draftFacts, title.SourceDatIds ?? [],
+                        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(savedFacts, saved),
+                        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(draftFacts, draft));
                 }
                 yield return batch;
             }

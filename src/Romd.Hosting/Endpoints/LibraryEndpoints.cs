@@ -66,13 +66,13 @@ public static class LibraryEndpoints
         group.MapPost("", Create)
             .WithName("CreateLibrary")
             .ProducesCreated<ContractLibrary>()
-            .ProducesProblems(StatusCodes.Status400BadRequest);
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status409Conflict);
 
         group.MapPatch("{libraryId}", Update)
             .WithName("UpdateLibrary")
             .Produces<ContractLibrary>()
             .ProducesProblems(StatusCodes.Status404NotFound)
-            .ProducesProblems(StatusCodes.Status400BadRequest);
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status409Conflict);
 
         group.MapDelete("{libraryId}", Delete)
             .WithName("DeleteLibrary")
@@ -292,6 +292,7 @@ public static class LibraryEndpoints
         [FromServices] IReferenceCatalogService referenceCatalog, IDictionary<string, string[]> failures, CancellationToken ct)
     {
         int priorFailures = failures.Count;
+        var sourceId = RequestBodyIds.CollectOptional(dto.SourceLibraryId, "configuration.sourceLibraryId", failures);
         var excludedDatIds = RequestBodyIds.Collect(dto.ExcludedDatIds, "configuration.excludedDatIds", failures);
         var selectedDiscSetIds = RequestBodyIds.Collect(dto.SelectedDiscSetIds, "configuration.selectedDiscSetIds", failures);
         var includeTitleIds = RequestBodyIds.Collect(dto.IncludeTitleIds, "configuration.includeTitleIds", failures);
@@ -316,6 +317,8 @@ public static class LibraryEndpoints
             IncludeUntrackedTitles = dto.IncludeUntrackedTitles,
             ShowMissingGames = dto.ShowMissingGames,
             SelectedDiscSetIds = selectedDiscSetIds,
+            SourceLibraryId = sourceId,
+            InheritCollections = dto.InheritCollections,
             IncludeTitleIds = includeTitleIds,
             ExcludeTitleIds = excludeTitleIds
         };

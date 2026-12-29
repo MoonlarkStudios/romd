@@ -72,6 +72,12 @@ public sealed class LibraryMaterializationService(
             return await SettleAsync(library, job, PublicationOutcome.InvalidConfiguration, null, new MaterializationResult(0, 0, 0), ct);
         }
 
+        if (library.Configuration.SourceLibraryId is int sourceId &&
+            await libraryRepo.GetByIdAsync(sourceId, ct) is not { HasValidConfiguration: true, LastMaterializedAt: not null })
+        {
+            return await SettleAsync(library, job, PublicationOutcome.InputsChanged, null, MaterializationResult.Deferred(), ct);
+        }
+
         var platformIdsNeedingRebuild = await catalogProjection.GetPlatformIdsNeedingRebuildAsync(ct);
         var blocked = platformIdsNeedingRebuild.Count != 0 &&
             (library.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.IncludeOnly

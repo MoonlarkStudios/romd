@@ -21,6 +21,7 @@ import { useCatalogFilterFacets, useUpdateLibrary } from '../../hooks/api/useLib
 import { usePlatforms } from '../../hooks/api/usePlatforms';
 import classes from './Libraries.module.css';
 import { LibraryDiscSets } from './LibraryDiscSets';
+import { LibrarySource } from './LibrarySource';
 import { TitleOverridePicker, toConfiguration, toFormState } from './libraryForm';
 import {
   type MaxMinimumAgeValue,
@@ -111,6 +112,16 @@ export function LibraryRules({
             >
               Game selection
             </Title>
+            <LibrarySource
+              currentId={library.id}
+              value={form}
+              onChange={(settings) =>
+                setForm((current) => ({
+                  ...current,
+                  ...settings,
+                }))
+              }
+            />
             <SegmentedControl
               fullWidth
               value={form.titleSelectionMode}
@@ -170,7 +181,11 @@ export function LibraryRules({
                 <Divider />
                 <TitleOverridePicker
                   label="Include specific games"
-                  description="Bypasses genre filters. System, tracking, and rating limits still apply."
+                  description={
+                    form.sourceLibraryId
+                      ? 'These additions can come from outside the source and bypass genre filters. System, tracking and rating limits still apply.'
+                      : 'Bypasses genre filters. System, tracking, and rating limits still apply.'
+                  }
                   value={form.includeTitleIds}
                   onChange={(value) => set('includeTitleIds', value)}
                 />
@@ -185,7 +200,11 @@ export function LibraryRules({
               <TitleOverridePicker
                 label="Handpicked games"
                 localFirst
-                description="Tracking and rating limits still apply."
+                description={
+                  form.sourceLibraryId
+                    ? 'Only handpicked games published in the source can qualify. Tracking and rating limits still apply.'
+                    : 'Tracking and rating limits still apply.'
+                }
                 value={form.includeTitleIds}
                 onChange={(value) => set('includeTitleIds', value)}
               />

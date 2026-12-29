@@ -1288,6 +1288,7 @@ export type LibraryAttachment = {
     visibleCount: number;
     totalCount: number;
     libraryCount: number;
+    isInherited?: boolean;
 };
 
 export type LibraryAttachmentRequest = {
@@ -1303,6 +1304,8 @@ export type LibraryCollection = {
 };
 
 export type LibraryConfiguration = {
+    sourceLibraryId?: null | string;
+    inheritCollections?: boolean;
     includeUntrackedTitles?: boolean;
     titleSelectionMode?: LibraryTitleSelectionMode;
     allowedSystemKeys?: Array<string>;
@@ -4584,6 +4587,10 @@ export type CreateLibraryErrors = {
      * Bad Request
      */
     400: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
 };
 
 export type CreateLibraryError = CreateLibraryErrors[keyof CreateLibraryErrors];
@@ -4681,6 +4688,10 @@ export type UpdateLibraryErrors = {
      * Not Found
      */
     404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
 };
 
 export type UpdateLibraryError = UpdateLibraryErrors[keyof UpdateLibraryErrors];

@@ -175,6 +175,7 @@ public sealed class LibraryEndpointsTests
         var handler = Substitute.For<ICommandHandler<CreateLibraryCommand, ContractLibrary>>();
         var configuration = new ContractLibraryConfiguration
         {
+            SourceLibraryId = "not-a-sqid",
             AllowedSystemKeys = ["no-such-system"],
             ExcludedDatIds = ["not-a-sqid"],
             IncludeTitleIds = [IdCoder.Encode(4), "eED9Qbk"]
@@ -183,7 +184,7 @@ public sealed class LibraryEndpointsTests
         var result = await InvokeAsync("Create", new CreateLibraryRequest("Kids", configuration), handler, CancellationToken.None);
 
         AssertFieldProblem(result, "Libraries.InvalidConfiguration",
-            "configuration.allowedSystemKeys", "configuration.excludedDatIds", "configuration.includeTitleIds");
+            "configuration.allowedSystemKeys", "configuration.excludedDatIds", "configuration.includeTitleIds", "configuration.sourceLibraryId");
         await handler.DidNotReceiveWithAnyArgs().HandleAsync(default!, default);
     }
 
@@ -272,6 +273,8 @@ public sealed class LibraryEndpointsTests
             new ContractLibraryConfiguration
             {
                 TitleSelectionMode = Romd.Contracts.Management.Libraries.LibraryTitleSelectionMode.IncludeOnly,
+                SourceLibraryId = IdCoder.Encode(11),
+                InheritCollections = true,
                 IncludeTitleIds = [IdCoder.Encode(42)],
                 ShowMissingGames = true
             },
@@ -288,6 +291,7 @@ public sealed class LibraryEndpointsTests
                 command.IsDefault &&
                 command.Configuration.TitleSelectionMode ==
                 Romd.Domain.Libraries.LibraryTitleSelectionMode.IncludeOnly &&
+                command.Configuration.SourceLibraryId == 11 && command.Configuration.InheritCollections &&
                 command.Configuration.IncludeTitleIds.SequenceEqual(new[] { 42 }) &&
                 command.Configuration.ShowMissingGames),
             Arg.Any<CancellationToken>());
@@ -467,8 +471,8 @@ public sealed class LibraryEndpointsTests
             new("/libraries", "GET", "ListLibraries", [200, 400], typeof(Page<ContractLibrary>)),
             new("/libraries/{libraryId}", "GET", "GetLibrary", [200, 404], typeof(ContractLibrary)),
             new("/libraries/{libraryId}/disc-set-options", "GET", "GetLibraryDiscSetOptions", [200, 400, 404], typeof(LibraryDiscSetOptions)),
-            new("/libraries", "POST", "CreateLibrary", [201, 400], typeof(ContractLibrary)),
-            new("/libraries/{libraryId}", "PATCH", "UpdateLibrary", [200, 400, 404], typeof(ContractLibrary)),
+            new("/libraries", "POST", "CreateLibrary", [201, 400, 409], typeof(ContractLibrary)),
+            new("/libraries/{libraryId}", "PATCH", "UpdateLibrary", [200, 400, 404, 409], typeof(ContractLibrary)),
             new("/libraries/{libraryId}", "DELETE", "DeleteLibrary", [204, 404, 409], typeof(void)),
             new("/libraries/{libraryId}/materialize", "POST", "MaterializeLibrary", [202, 404, 409], typeof(JobReference)),
             new("/libraries/{libraryId}/publication", "GET", "GetLibraryPublicationStatus", [200, 404], typeof(LibraryPublicationStatus)),

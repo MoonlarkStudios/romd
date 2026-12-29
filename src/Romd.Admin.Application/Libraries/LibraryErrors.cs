@@ -18,6 +18,12 @@ public static class LibraryErrors
             "Libraries.DefaultLibraryUndeletable",
             "Cannot delete the default library. Assign another library as default or clear the flag first.");
 
+    public static Error SourceUnavailable() =>
+        Error.Conflict("Libraries.SourceUnavailable", "Choose a valid, published source library outside this library’s descendants.");
+
+    public static Error SourceInUse() =>
+        Error.Conflict("Libraries.SourceInUse", "Change the source of dependent libraries before deleting this library.");
+
     public static Error PersistenceFailed() =>
         Error.Failure("Libraries.PersistenceFailed", "Library operation failed.");
 

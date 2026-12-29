@@ -4,6 +4,7 @@ using Romd.Admin.Application.Libraries;
 using Romd.Application.Common.Ids;
 using Romd.Contracts.Management.Libraries;
 using Romd.Domain.Libraries;
+using Romd.Persistence.Queries;
 
 namespace Romd.Persistence.Repositories;
 
@@ -22,6 +23,8 @@ public sealed partial class LibraryDraftEvaluator
             return Error.Conflict("Libraries.InvalidBaseline", "Repair the saved library rules before publishing.");
 
         var config = library.Configuration;
+        if (config.SourceLibraryId is int parentId && !await context.PublishedLibraries().AnyAsync(l => l.Id == parentId, ct))
+            return LibraryErrors.SourceUnavailable();
         var handpicked = config.TitleSelectionMode == Romd.Domain.Libraries.LibraryTitleSelectionMode.IncludeOnly;
         var dirty = await catalog.GetPlatformIdsNeedingRebuildAsync(ct);
         if (dirty.Count > 0)
@@ -46,9 +49,13 @@ public sealed partial class LibraryDraftEvaluator
         var shelvesToCheck = publishedShelves.Select(shelf => shelf.Id).ToArray();
         var shelvesStillVisible = new HashSet<int>();
 
-        // Include previously visible titles even if the new system or handpicked scope excludes them.
+        // Filter before loading release data, keeping all previously visible titles
+        // so review can explain removals after changes to the source or local rules.
+        var members = context.PublishedTitleIds(config.SourceLibraryId);
+        var additions = config.SourceAdditions();
         var titles = context.Titles.Where(title => published.Any(row => row.TitleId == title.Id) ||
-            ((handpicked ? config.IncludeTitleIds.Contains(title.Id) :
+            ((config.SourceLibraryId == null || members.Contains(title.Id) || additions.Contains(title.Id)) &&
+             (handpicked ? config.IncludeTitleIds.Contains(title.Id) :
                 config.AllowedPlatformIds.Count == 0 || config.AllowedPlatformIds.Contains(title.PlatformId)) &&
              (config.IncludeUntrackedTitles || context.TrackedTitles.Any(tracked => tracked.TitleId == title.Id))));
         var addedExamples = new List<LibraryPublicationGame>(ExampleLimit);
@@ -64,6 +71,7 @@ public sealed partial class LibraryDraftEvaluator
 
             var ids = batch.Select(title => title.Id).ToArray();
             var candidates = await dataProvider.GetCandidatesAsync(ReadScope(ids), ct);
+            candidates = await context.WithSourceMembershipAsync(candidates, config.SourceLibraryId, ct);
             var byId = candidates.ToDictionary(candidate => candidate.TitleId);
             var owned = MaterializedLibraryProjectionBuilder.Build(libraryId, candidates, config).Titles
                 .Where(title => title.IsOwned).Select(title => title.TitleId).ToHashSet();

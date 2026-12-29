@@ -20,6 +20,26 @@ update. Choose **Invalid library rules** to find libraries that need repair
 before publication. The Dashboard links to these same lists. Returning from a
 library keeps your search and status filter.
 
+## Start from another library
+
+In **New library** or **Games**, set **Game source** to a published library.
+**Entire catalog** is the default. For example, publish a curated library, then
+choose it as the source of a second library. Use **Select with rules**, leave
+untracked titles off and set a lower maximum age for the second audience.
+Check **Game results**, save, and review the publication.
+
+The second library starts from the source's last published games. It applies
+its own tracking, rating, system and file settings. **Handpick games** can
+narrow that selection. In **Select with rules**, **Include specific games**
+can also add games outside the source. Those additions still have to pass the
+other restrictions, including the age limit.
+
+When the source publishes a different set of games, **Overview** flags the
+derived libraries for review. Each keeps its previous games until you publish
+it separately. This applies to removals too. A library cannot use itself or a
+descendant as a source. Change the source of every dependent library before
+deleting its parent.
+
 ## Choose games and ratings
 
 In **Games**, rules and results sit side by side on wide screens. Use the
@@ -82,6 +102,15 @@ Use **Collections** to attach, detach, reorder and feature shared collections.
 Attachment controls placement for this audience. Editing a shared collection
 changes it for all attached libraries. Empty filtered collections remain manageable
 here and are omitted from consumer shelves. See [Collections](collection-workspace.md).
+
+Turn on **Inherit collections** alongside **Game source** to follow the
+source's shelves. This takes effect when you save. Collections already attached
+locally stay local. Hide an inherited shelf in **Collections** and attach it
+again to restore it. Rearranging or featuring shelves here preserves your
+layout as the source adds new shelves at the end. Removing a shelf from the
+source removes its inherited placements. Changing sources or turning off
+inheritance clears inherited placements and overrides, keeping local shelves.
+A shelf can only show games available to that audience.
 
 ## Assign or move an account
 

@@ -11,7 +11,11 @@ public sealed record TitleCandidates(
     string? Genre,
     IReadOnlyList<ContentRating> ContentRatings,
     IReadOnlyList<GameCandidate> Candidates,
-    bool IsTracked);
+    bool IsTracked)
+{
+    // A handpick is a selection inside the source, never proof of membership.
+    public int? PublishedSourceId { get; init; }
+}
 
 /// <summary>
 ///     A single DatGame release candidate for access projection.

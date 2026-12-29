@@ -505,8 +505,13 @@ public sealed partial class LibraryExperienceRepositoryTests
         public List<int> TitleCounts { get; } = [];
         public List<int> CollapsedReleaseCounts { get; } = [];
 
-        public Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(LibraryConfiguration config, CancellationToken ct = default) =>
-            inner.GetCandidatesAsync(config, ct);
+        public List<int> ReviewTitleIds { get; } = [];
+
+        public Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(LibraryConfiguration config, CancellationToken ct = default)
+        {
+            ReviewTitleIds.AddRange(config.IncludeTitleIds);
+            return inner.GetCandidatesAsync(config, ct);
+        }
 
         public async Task<IReadOnlyDictionary<int, IReadOnlyList<GameCandidate>>> GetPreviewGamesAsync(
             IReadOnlyList<int> titleIds, CancellationToken ct = default)
