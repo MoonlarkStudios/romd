@@ -114,9 +114,10 @@ Stats and publication review claim the pending input revision before opening
 a repeatable-read snapshot. Both use the same saved policy and comparison.
 Only review returns a revision usable for publication. Reading pages never
 claims inputs, queues work or changes consumer access. Each request checks
-the published generation and streams the ordered keys of attached shelves
+the published generation and owned count and streams the ordered keys of attached shelves
 and members, including placement flags and collection presentation. Draft
-also checks the saved input revision. Restart from stats on a 409 expired
+also checks the saved input revision, the source publication generation
+and tracking state for diagnostics that can change without a new revision. Restart from stats on a 409 expired
 observation. A cursor for different filters or a different observation is
 invalid and returns 400.
 

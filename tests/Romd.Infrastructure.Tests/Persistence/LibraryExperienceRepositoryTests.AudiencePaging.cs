@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryExperience;
+using Romd.Application.Common.Validation;
 using Romd.Contracts.Management.Libraries;
 using Romd.Persistence.Libraries;
 using Romd.Persistence.Repositories;
@@ -105,6 +106,62 @@ public sealed partial class LibraryExperienceRepositoryTests
         var narrow = (await pages.HandleAsync(query with { Query = "0009" })).Value;
         narrow.Items.ShouldHaveSingleItem().Name.ShouldBe("Game 0009");
         narrow.NextCursor.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GetPreviewPageAsync_InvalidObservationOrViewFilters_ReturnsFieldValidationErrors()
+    {
+        await SeedEvaluationTitlesAsync(1);
+        await using var context = CreateContext();
+        var evaluator = EvaluationService(context, new MaterializationDataProvider(context));
+        var stats = AudienceStats(context, evaluator);
+        var pages = AudiencePages(context, evaluator);
+        var draft = (await stats.HandleAsync(new(1))).Value;
+        var live = (await stats.HandleAsync(new(1, LibraryPreviewStatsView.Live))).Value;
+        var query = new GetLibraryPreviewQuery(1, null, View: LibraryPreviewView.Draft, ObservationId: draft.ObservationId);
+
+        foreach (string? token in new[] { null, "", "malformed", live.ObservationId })
+            await RejectAsync(query with { ObservationId = token }, "Libraries.InvalidObservation", "observationId");
+        await RejectAsync(query with { View = (LibraryPreviewView)999 }, "Libraries.InvalidView", "view");
+        await RejectAsync(query with { View = LibraryPreviewView.HiddenOnShelf }, "Libraries.CollectionRequired", "collectionId");
+        await RejectAsync(query with { Reason = "Untracked" }, "Libraries.InvalidReason", "reason");
+        await RejectAsync(query with { View = LibraryPreviewView.Hidden, Reason = "Unknown" }, "Libraries.InvalidReason", "reason");
+
+        async Task RejectAsync(GetLibraryPreviewQuery invalid, string code, string field)
+        {
+            var result = await pages.HandleAsync(invalid);
+            result.FirstError.Type.ShouldBe(ErrorOr.ErrorType.Validation);
+            result.FirstError.Code.ShouldBe(code);
+            FieldErrors.FieldOf(result.FirstError).ShouldBe(field);
+        }
+    }
+
+    [Fact]
+    public async Task GetPreviewPageAsync_UnshelvedTitleDeleted_ExpiresLiveReadsWithoutPublication()
+    {
+        await SeedEvaluationTitlesAsync(8);
+        await SeedLibraryBranchAsync(new() { SourceLibraryId = 1 });
+        await using var context = CreateContext();
+        var tracking = new TrackedTitleRepository(context, TimeProvider.System);
+        (await tracking.UntrackByTitleIdsAsync([6])).ShouldBe(1);
+        var evaluator = EvaluationService(context, new MaterializationDataProvider(context));
+        var stats = AudienceStats(context, evaluator);
+        var pages = AudiencePages(context, evaluator);
+        var before = (await stats.HandleAsync(new(1, LibraryPreviewStatsView.Live))).Value;
+        before.LiveCount.ShouldBe(3);
+        before.Collections.ShouldBeEmpty();
+        var generation = (await context.Libraries.SingleAsync(library => library.Id == 1)).MaterializationGeneration;
+        var cursor = (await pages.HandleAsync(new(1, null, Limit: 1))).Value.NextCursor.ShouldNotBeNull();
+
+        (await context.Titles.Where(title => title.Id == 6).ExecuteDeleteAsync()).ShouldBe(1);
+
+        (await context.MaterializedLibraryTitles.AnyAsync(row => row.LibraryId == 1 && row.TitleId == 6)).ShouldBeFalse();
+        (await context.Libraries.SingleAsync(library => library.Id == 1)).MaterializationGeneration.ShouldBe(generation);
+        (await pages.HandleAsync(new(1, null, ObservationId: before.ObservationId))).FirstError.Code.ShouldBe("Libraries.PreviewExpired");
+        (await pages.HandleAsync(new(1, null, Cursor: cursor))).FirstError.Code.ShouldBe("Libraries.PreviewExpired");
+        var after = (await stats.HandleAsync(new(1, LibraryPreviewStatsView.Live))).Value;
+        after.LiveCount.ShouldBe(2);
+        after.ObservationId.ShouldNotBe(before.ObservationId);
     }
 
     [Fact]

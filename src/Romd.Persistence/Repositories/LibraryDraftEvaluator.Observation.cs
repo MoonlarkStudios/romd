@@ -87,8 +87,33 @@ public sealed partial class LibraryDraftEvaluator
         int? liveCount = library.LastMaterializedAt.HasValue ? await PublishedTitles(library).CountAsync(ct) : null;
         string liveId = "L" + KeysetCursor.Fingerprint("library.live.v1", library.Id,
             library.MaterializationGeneration, library.LastMaterializedAt, liveCount, shelves, hash.GetHashAndReset());
-        string draftId = "D" + KeysetCursor.Fingerprint("library.draft.v1", liveId, library.MaterializationRevision, sourceGeneration);
+        string draftId = draft
+            ? "D" + KeysetCursor.Fingerprint("library.draft.v1", liveId, library.MaterializationRevision,
+                sourceGeneration, await TrackingSignatureAsync(library, totals.Keys.ToArray(), ct))
+            : string.Empty;
         return new Audience(library, shelves, totals, liveCount, liveId, draftId);
+    }
+
+    // Tracking-independent rules do not rotate the publication revision when a title is
+    // tracked. Health still changes. Shelved and formerly published games can also change
+    // their primary hidden reason even when they are outside the current selection.
+    private async Task<byte[]> TrackingSignatureAsync(Library library, int[] shelves, CancellationToken ct)
+    {
+        var ids = library.Configuration.IncludeUntrackedTitles
+            ? SavedScope(library).Select(t => t.Id)
+            : PublishedTitles(library).Select(t => t.TitleId);
+        if (shelves.Length > 0)
+            ids = ids.Concat(context.CollectionItems.Where(i => shelves.Contains(i.CollectionId)).Select(i => i.TitleId));
+        var tracked = context.TrackedTitles.Where(t => ids.Contains(t.TitleId))
+            .OrderBy(t => t.TitleId).Select(t => t.TitleId);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] key = new byte[4];
+        await foreach (int titleId in tracked.AsAsyncEnumerable().WithCancellation(ct))
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(key, titleId);
+            hash.AppendData(key);
+        }
+        return hash.GetHashAndReset();
     }
 
     private IQueryable<MaterializedLibraryTitleEntity> PublishedTitles(Library library) =>

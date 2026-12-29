@@ -90,6 +90,65 @@ public sealed partial class LibraryExperienceRepositoryTests
     }
 
     [Fact]
+    public async Task GetPreviewStatsAsync_TrackingSwapWhenUntrackedAllowed_ExpiresDraftGroupWithoutRevisionChange()
+    {
+        await SeedEvaluationTitlesAsync(8);
+        await SeedDuplicateEvaluationSourcesAsync(8);
+        await SeedLibraryBranchAsync(new() { SourceLibraryId = 1 });
+        await using var context = CreateContext();
+        var evaluator = EvaluationService(context, new MaterializationDataProvider(context));
+        var stats = AudienceStats(context, evaluator);
+        var pages = AudiencePages(context, evaluator);
+        var before = (await stats.HandleAsync(new(1))).Value;
+        var revision = (await context.Libraries.SingleAsync(library => library.Id == 1)).MaterializationRevision;
+        var tracking = new TrackedTitleRepository(context, TimeProvider.System);
+        var first = await pages.HandleAsync(new(1, null, View: LibraryPreviewView.Untracked, ObservationId: before.ObservationId));
+        first.Value.Items.Select(row => DecodeEvaluationId(row.Id)).ShouldBe([4, 8]);
+
+        // Both games stay eligible and the untracked count stays the same. Only the identities change.
+        (await tracking.TrackByTitleIdsAsync([4])).ShouldBe(1);
+        (await tracking.UntrackByTitleIdsAsync([3])).ShouldBe(1);
+
+        (await context.Libraries.SingleAsync(library => library.Id == 1)).MaterializationRevision.ShouldBe(revision);
+        foreach (var view in new[] { LibraryPreviewView.Draft, LibraryPreviewView.Live })
+            (await pages.HandleAsync(new(1, null, View: view, ObservationId: before.ObservationId)))
+                .FirstError.Code.ShouldBe("Libraries.PreviewExpired");
+        var after = (await stats.HandleAsync(new(1))).Value;
+        after.ObservationId.ShouldNotBe(before.ObservationId);
+        after.Draft.ShouldNotBeNull().UntrackedCount.ShouldBe(2);
+        var refreshed = await pages.HandleAsync(new(1, null, View: LibraryPreviewView.Untracked, ObservationId: after.ObservationId));
+        refreshed.Value.Items.Select(row => DecodeEvaluationId(row.Id)).ShouldBe([3, 8]);
+    }
+
+    [Fact]
+    public async Task GetPreviewStatsAsync_NewSourceGeneration_ExpiresChildDraftGroupWithoutChildRevisionChange()
+    {
+        await SeedEvaluationTitlesAsync(8);
+        await SeedDuplicateEvaluationSourcesAsync(8);
+        await SeedLibraryBranchAsync(new() { SourceLibraryId = 1 });
+        await using var context = CreateContext();
+        var evaluator = EvaluationService(context, new MaterializationDataProvider(context));
+        var stats = AudienceStats(context, evaluator);
+        var pages = AudiencePages(context, evaluator);
+        var draft = (await stats.HandleAsync(new(2))).Value;
+        var live = (await stats.HandleAsync(new(2, LibraryPreviewStatsView.Live))).Value;
+        var revision = (await context.Libraries.SingleAsync(library => library.Id == 2)).MaterializationRevision;
+        (await pages.HandleAsync(new(2, null, ObservationId: draft.ObservationId))).Value.Items
+            .ShouldHaveSingleItem().Name.ShouldBe("Game 0002");
+
+        await context.Libraries.Where(library => library.Id == 1).ExecuteUpdateAsync(update => update
+            .SetProperty(library => library.MaterializationGeneration, library => library.MaterializationGeneration + 1));
+
+        (await context.Libraries.SingleAsync(library => library.Id == 2)).MaterializationRevision.ShouldBe(revision);
+        foreach (var view in new[] { LibraryPreviewView.Draft, LibraryPreviewView.Live })
+            (await pages.HandleAsync(new(2, null, View: view, ObservationId: draft.ObservationId)))
+                .FirstError.Code.ShouldBe("Libraries.PreviewExpired");
+        (await stats.HandleAsync(new(2))).Value.ObservationId.ShouldNotBe(draft.ObservationId);
+        (await pages.HandleAsync(new(2, null, ObservationId: live.ObservationId))).Value.Items
+            .ShouldHaveSingleItem().Name.ShouldBe("Game 0002");
+    }
+
+    [Fact]
     public async Task GetPreviewStatsAsync_RatingsChangeDuringEvaluation_UsesOneSnapshotAndExpiresTheObservation()
     {
         await SeedEvaluationTitlesAsync(16);

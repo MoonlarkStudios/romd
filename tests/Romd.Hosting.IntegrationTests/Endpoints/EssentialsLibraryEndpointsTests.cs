@@ -33,7 +33,7 @@ using JobReference = Romd.Contracts.Management.Models.JobReference;
 
 namespace Romd.Hosting.IntegrationTests.Endpoints;
 
-public sealed class EssentialsLibraryEndpointsTests
+public sealed partial class EssentialsLibraryEndpointsTests
 {
     [Fact]
     public async Task Preview_HandpickedEssentials_MatchesPublishedAudienceUntilAnotherEdit()
@@ -53,20 +53,10 @@ public sealed class EssentialsLibraryEndpointsTests
         var releases = await SeedAsync(fixture, adminId);
         using var admin = host.CreateClient().WithTestUser(adminId, "curator@localhost", [RomdRoleType.Admin]);
         var json = host.Services.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
-        var configuration = new LibraryConfiguration
-        {
-            TitleSelectionMode = LibraryTitleSelectionMode.IncludeOnly,
-            IncludeTitleIds = Selection,
-            ContentRatingPolicy = new ContentRatingPolicy { MaxMinimumAge = 12 }
-        };
-        using var created = await admin.PostAsJsonAsync("/api/libraries", new CreateLibraryRequest("Essentials", configuration), json);
-        created.StatusCode.ShouldBe(HttpStatusCode.Created);
-        var library = (await created.Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
+        var library = await CreateEssentialsAsync(admin, json);
+        var configuration = library.Configuration.ShouldNotBeNull();
         IdCoder.TryDecode(library.Id, out int libraryId).ShouldBeTrue();
         string path = $"/api/libraries/{library.Id}";
-        using var attached = await admin.PutAsJsonAsync($"{path}/attachments", new SetLibraryAttachmentsRequest(
-            Shelves.Select(s => new LibraryAttachmentRequest(s.PublicId, s.Featured)).ToArray()));
-        attached.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         var issued = await fixture.IssueDeviceAccessTokenAsync("reader", "reader@example.test", "ReaderFixture23!", libraryId);
         using var consumer = fixture.Factory.CreateClient();
         consumer.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", issued.AccessToken);
@@ -146,6 +136,23 @@ public sealed class EssentialsLibraryEndpointsTests
         var edited = (await admin.GetFromJsonAsync<LibraryPreviewStats>($"{path}/preview/stats", json)).ShouldNotBeNull();
         await AssertUnpublishedSwapAsync(admin, path, edited);
         await AssertLiveAccessAsync(consumer, releases);
+    }
+
+    private static async Task<Library> CreateEssentialsAsync(HttpClient admin, JsonSerializerOptions json)
+    {
+        var configuration = new LibraryConfiguration
+        {
+            TitleSelectionMode = LibraryTitleSelectionMode.IncludeOnly,
+            IncludeTitleIds = Selection,
+            ContentRatingPolicy = new ContentRatingPolicy { MaxMinimumAge = 12 }
+        };
+        using var created = await admin.PostAsJsonAsync("/api/libraries", new CreateLibraryRequest("Essentials", configuration), json);
+        created.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var library = (await created.Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
+        using var attached = await admin.PutAsJsonAsync($"/api/libraries/{library.Id}/attachments", new SetLibraryAttachmentsRequest(
+            Shelves.Select(s => new LibraryAttachmentRequest(s.PublicId, s.Featured)).ToArray()));
+        attached.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        return library;
     }
 
     private static void AssertUnpublishedStats(LibraryPreviewStats stats)

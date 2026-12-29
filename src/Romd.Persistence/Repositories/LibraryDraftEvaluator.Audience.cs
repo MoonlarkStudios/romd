@@ -7,6 +7,7 @@ using Romd.Application.Common.Ids;
 using Romd.Contracts.Management.Libraries;
 using Romd.Domain.Catalog.Ratings;
 using Romd.Domain.Libraries;
+using Romd.Persistence.Entities;
 using Romd.Persistence.Queries;
 using Library = Romd.Domain.Libraries.Library;
 using SelectionMode = Romd.Domain.Libraries.LibraryTitleSelectionMode;
@@ -19,6 +20,26 @@ public sealed partial class LibraryDraftEvaluator
         bool Eligible, bool Owned, bool Playable, string? Reason, int Coverage, RatingVerdict? Rating = null);
 
     private sealed record AudiencePosition(int Order, int Id, string ObservationId);
+
+    private IQueryable<TitleEntity> SavedScope(Library library)
+    {
+        var config = library.Configuration;
+        var published = PublishedTitles(library);
+        var titles = context.Titles.AsNoTracking();
+        if (config.TitleSelectionMode == SelectionMode.IncludeOnly)
+            titles = titles.Where(t => config.IncludeTitleIds.Contains(t.Id) || published.Any(p => p.TitleId == t.Id));
+        else if (config.AllowedPlatformIds.Count > 0)
+            titles = titles.Where(t => config.AllowedPlatformIds.Contains(t.PlatformId) || published.Any(p => p.TitleId == t.Id));
+
+        if (config.SourceLibraryId is int parentId)
+        {
+            var source = context.PublishedTitleIds(parentId);
+            var additions = config.SourceAdditions();
+            titles = titles.Where(t => source.Contains(t.Id) || additions.Contains(t.Id) || published.Any(p => p.TitleId == t.Id));
+        }
+
+        return titles;
+    }
 
     // Read the entire saved scope plus prior members. A shelf drill also needs members
     // outside that scope, and a direct lookup must work for any catalog title.
@@ -33,17 +54,8 @@ public sealed partial class LibraryDraftEvaluator
             titles = titles.Where(t => t.Id == titleId);
         else if (collectionId.HasValue)
             titles = titles.Where(t => members.Any(i => i.TitleId == t.Id));
-        else if (config.TitleSelectionMode == SelectionMode.IncludeOnly)
-            titles = titles.Where(t => config.IncludeTitleIds.Contains(t.Id) || published.Any(p => p.TitleId == t.Id));
-        else if (config.AllowedPlatformIds.Count > 0)
-            titles = titles.Where(t => config.AllowedPlatformIds.Contains(t.PlatformId) || published.Any(p => p.TitleId == t.Id));
-
-        if (config.SourceLibraryId is int parentId && !collectionId.HasValue && !singleTitleId.HasValue)
-        {
-            var source = context.PublishedTitleIds(parentId);
-            var additions = config.SourceAdditions();
-            titles = titles.Where(t => source.Contains(t.Id) || additions.Contains(t.Id) || published.Any(p => p.TitleId == t.Id));
-        }
+        else
+            titles = SavedScope(library);
 
         if (term is not null)
             titles = titles.Where(t => t.Name.ToLower().Contains(term));
@@ -68,7 +80,9 @@ public sealed partial class LibraryDraftEvaluator
                     x.Title.Genre,
                     x.Order,
                     Published = published.Any(p => p.TitleId == x.Title.Id),
-                    Tracked = context.TrackedTitles.Any(t => t.TitleId == x.Title.Id),
+                    // Probe the unique index rather than rebuilding a hash of all tracked titles per batch.
+                    Tracked = context.TrackedTitles.Where(t => t.TitleId == x.Title.Id)
+                        .Select(t => (int?)t.TitleId).FirstOrDefault() != null,
                     Ratings = x.Title.ContentRatings.Select(r => new ContentRating
                     {
                         Board = (RatingBoard)r.Board,
