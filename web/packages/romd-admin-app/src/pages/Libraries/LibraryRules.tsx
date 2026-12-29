@@ -21,6 +21,7 @@ import { useCatalogFilterFacets, useUpdateLibrary } from '../../hooks/api/useLib
 import { usePlatforms } from '../../hooks/api/usePlatforms';
 import classes from './Libraries.module.css';
 import { LibraryDiscSets } from './LibraryDiscSets';
+import { LibrarySource, requiresSource } from './LibrarySource';
 import { TitleOverridePicker, toConfiguration, toFormState } from './libraryForm';
 import {
   type MaxMinimumAgeValue,
@@ -46,6 +47,7 @@ export function LibraryRules({
   const platforms = usePlatforms();
   const dats = useDats();
   const facets = useCatalogFilterFacets();
+  const needsLibrary = section === 'games' && requiresSource(form);
   const dirty = saved !== JSON.stringify(form);
   useEffect(() => {
     onConfigurationChange?.(toConfiguration(form));
@@ -74,6 +76,7 @@ export function LibraryRules({
     <form
       onSubmit={async (e) => {
         e.preventDefault();
+        if (needsLibrary) return;
         try {
           await update.mutateAsync({
             libraryId: library.id,
@@ -111,6 +114,16 @@ export function LibraryRules({
             >
               Game selection
             </Title>
+            <LibrarySource
+              currentId={library.id}
+              value={form}
+              onChange={(settings) =>
+                setForm((current) => ({
+                  ...current,
+                  ...settings,
+                }))
+              }
+            />
             <SegmentedControl
               fullWidth
               value={form.titleSelectionMode}
@@ -170,7 +183,11 @@ export function LibraryRules({
                 <Divider />
                 <TitleOverridePicker
                   label="Include specific games"
-                  description="Bypasses genre filters. System, tracking, and rating limits still apply."
+                  description={
+                    form.sourceLibraryId
+                      ? 'These additions can come from outside the source and bypass genre filters. System, tracking and rating limits still apply.'
+                      : 'Bypasses genre filters. System, tracking, and rating limits still apply.'
+                  }
                   value={form.includeTitleIds}
                   onChange={(value) => set('includeTitleIds', value)}
                 />
@@ -185,7 +202,11 @@ export function LibraryRules({
               <TitleOverridePicker
                 label="Handpicked games"
                 localFirst
-                description="Tracking and rating limits still apply."
+                description={
+                  form.sourceLibraryId
+                    ? 'Handpicked games must also qualify in the source library. Tracking and rating limits still apply.'
+                    : 'Tracking and rating limits still apply.'
+                }
                 value={form.includeTitleIds}
                 onChange={(value) => set('includeTitleIds', value)}
               />
@@ -411,7 +432,7 @@ export function LibraryRules({
             <Button
               {...workspaceActionProps}
               type="submit"
-              disabled={!dirty || !form.name.trim()}
+              disabled={needsLibrary || !dirty || !form.name.trim()}
               loading={update.isPending}
             >
               Save changes

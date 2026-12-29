@@ -20,6 +20,41 @@ update. Choose **Invalid library rules** to find libraries that need repair
 before publication. The Dashboard links to these same lists. Returning from a
 library keeps your search and status filter.
 
+## Start from another library
+
+In **New library** or **Games**, choose how to read another library under
+**Source mode**, then select it under **Game source**.
+
+- **Published** is the default. It uses the games from the source's last
+  publication. Saving changes to the source leaves that selection intact.
+- **Live rules** uses the source's saved settings, even before its first
+  publication. Unsaved edits have no effect. Choose a library to continue,
+  or select **Entire catalog** to remove the source.
+
+For example, choose **Live rules** and an unpublished Essentials draft as
+the source for Family. Use **Select with rules**, leave untracked games off
+and set a lower maximum age. Check **Game results**, save and review the
+publication. You can publish Family while Essentials is still a draft.
+Publishing Family only updates Family's game access.
+
+Each library follows its own source mode. If Essentials uses the published
+games from Tracked, Family sees saved Essentials changes applied to that
+published selection. Edits to Tracked enter the selection when Tracked
+publishes. Family still applies its own tracking, rating, system and file
+settings. **Handpick games** can narrow the source selection. In **Select
+with rules**, **Include specific games** can also add games outside the
+source. Those additions must pass the other restrictions, including age.
+
+A change to the source selection flags dependent libraries for review.
+Each keeps its previous games until you publish it separately, including
+when you remove games. **Game results** compares the form with its saved
+settings. **Review publication** compares the saved result with what players
+can access. **Inherit collections** is independent of the game source mode
+and updates shelf placement on save.
+
+A library cannot use itself or a descendant as a source. Change the source
+of every dependent library before deleting its parent.
+
 ## Choose games and ratings
 
 In **Games**, rules and results sit side by side on wide screens. Use the
@@ -82,6 +117,15 @@ Use **Collections** to attach, detach, reorder and feature shared collections.
 Attachment controls placement for this audience. Editing a shared collection
 changes it for all attached libraries. Empty filtered collections remain manageable
 here and are omitted from consumer shelves. See [Collections](collection-workspace.md).
+
+Turn on **Inherit collections** alongside **Game source** to follow the
+source's shelves. This takes effect when you save. Collections already attached
+locally stay local. Hide an inherited shelf in **Collections** and attach it
+again to restore it. Rearranging or featuring shelves here preserves your
+layout as the source adds new shelves at the end. Removing a shelf from the
+source removes its inherited placements. Changing sources or turning off
+inheritance clears inherited placements and overrides, keeping local shelves.
+A shelf can only show games available to that audience.
 
 ## Assign or move an account
 

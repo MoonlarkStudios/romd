@@ -23,6 +23,7 @@ public sealed class DeleteLibraryCommandHandler(
         {
             return await unitOfWork.ExecuteInTransactionAsync<Deleted>(async token =>
             {
+                await libraryRepository.LockLibraryGraphAsync(null, token);
                 var library = await libraryRepository.GetByIdAsync(command.LibraryId, token);
                 if (library is null)
                 {
@@ -33,6 +34,9 @@ public sealed class DeleteLibraryCommandHandler(
                 {
                     return LibraryErrors.DefaultLibraryUndeletable();
                 }
+
+                if (await libraryRepository.HasDerivedLibrariesAsync(library.Id, token))
+                    return LibraryErrors.SourceInUse();
 
                 if (!await libraryRepository.DeleteAsync(library.Id, token))
                 {

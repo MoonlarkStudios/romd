@@ -125,6 +125,8 @@ public sealed class LibraryCommandHandlerTests
             .Returns(_ => Record(order, "clear-default"));
         repository.UpdateStagedAsync(library, Arg.Any<CancellationToken>())
             .Returns(_ => Record(order, "update"));
+        repository.InvalidateLiveDependentsAsync(7, Arg.Any<LibraryConfiguration>(), Arg.Any<LibraryConfiguration>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Record(order, "invalidate-live-children"));
         outbox.EnqueueAsync(
                 AdminRealtimeEventTypes.LibraryUpdated,
                 Arg.Any<AdminRealtimeLibraryUpdatedPayload>(),
@@ -148,6 +150,8 @@ public sealed class LibraryCommandHandlerTests
             "begin",
             "clear-default",
             "update",
+            "flush",
+            "invalidate-live-children",
             "outbox",
             "commit",
             "dispose",

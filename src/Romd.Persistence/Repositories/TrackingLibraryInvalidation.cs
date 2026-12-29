@@ -42,7 +42,9 @@ internal static class TrackingLibraryInvalidation
                 WHERE library."ConfigurationState" = 'Valid'
                   AND (
                       (reason.linked AND NOT library."HasUnclaimedMaterializationUpdates")
-                      OR (NOT reason.tracking_config @> '{{"IncludeUntrackedTitles":true}}'::jsonb
+                      -- A live ancestor can require tracking even if the child allows untracked titles.
+                      OR ((NOT reason.tracking_config @> '{{"IncludeUntrackedTitles":true}}'::jsonb
+                           OR reason.tracking_config->'SourceMode' = '1'::jsonb)
                           AND EXISTS (
                               SELECT 1 FROM romd."Titles" title
                               WHERE title."Id" IN (SELECT "TitleId" FROM changed WHERE "MembershipChanged")

@@ -268,8 +268,11 @@ Migration `20261202170510_RecoverImportSourceCdReceipts` retains the latest
 pending worker-owned CD proof per exact source witness and tracking mode.
 The proof survives job history cleanup and is removed when that same proof
 is promoted to the index. The migration backfills retained receipts and
-clears the retry age for uploads still waiting only on promotion. Current
-readiness is version 111.
+clears the retry age for uploads still waiting only on promotion.
+
+Migration `20261229022417_LibraryInheritance` adds the nullable source reference
+and inherited collection placement state. Existing libraries keep their catalog
+scope and local shelves. Current readiness is version 112.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

@@ -159,6 +159,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
                 .SetProperty(l => l.ItemCount, 0)
                 .SetProperty(l => l.MaterializationRevision, revision)
                 .SetProperty(l => l.UpdatedAt, now), ct);
+        await InvalidateDerivedLibrariesAsync(libraryId, withdrawn: true, ct);
     }
 
     public async Task<IReadOnlyList<Library>> GetNeedingMaterializationAsync(CancellationToken ct = default)
@@ -269,6 +270,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
         if (activated == 0)
             return false;
 
+        await InvalidateDerivedLibrariesAsync(libraryId, withdrawn: false, ct);
         await MergeMaterializedTitlesAsync(libraryId, ct);
         await MergeMaterializedReleasesAsync(libraryId, ct);
         await PublishDiscSetsAsync(libraryId, projection, ct);
@@ -283,6 +285,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
         var updated = LibraryEntity.FromDomain(library);
 
         entity.Name = updated.Name;
+        entity.SourceLibraryId = updated.SourceLibraryId;
         entity.ConfigurationJson = updated.ConfigurationJson;
         entity.ConfigurationState = updated.ConfigurationState;
         entity.ConfigurationError = updated.ConfigurationError;
@@ -327,6 +330,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
                 return false;
             }
 
+            await InvalidateDerivedLibrariesAsync(libraryId, withdrawn: true, ct);
             await context.MaterializedLibraryDiscSets.Where(x => x.LibraryId == libraryId).ExecuteDeleteAsync(ct);
 
             await context.MaterializedLibraryReleases

@@ -45,7 +45,15 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
 
     public async Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(
         LibraryConfiguration config,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        await ReadCandidatesAsync(null, config, ct) ?? [];
+
+    public Task<IReadOnlyList<TitleCandidates>?> GetSourceCandidatesAsync(
+        int libraryId, LibraryConfiguration config, CancellationToken ct) =>
+        ReadCandidatesAsync(libraryId, config, ct);
+
+    private async Task<IReadOnlyList<TitleCandidates>?> ReadCandidatesAsync(
+        int? libraryId, LibraryConfiguration config, CancellationToken ct)
     {
         var titlesQuery = context.Titles.AsNoTracking().AsQueryable();
 
@@ -71,6 +79,11 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
             titlesQuery = titlesQuery.Where(t => titleIds.Contains(t.Id));
         }
 
+        var plan = await LibrarySourcePlan.ResolveAsync(context, libraryId, config.SourceLibraryId, config.SourceMode, ct);
+        if (plan is null)
+            return null;
+        titlesQuery = plan.Restrict(context, titlesQuery, config);
+
         // Scope all child aggregates before grouping, so a small tracked library does not
         // aggregate ROM/region/language facts for the entire catalog.
         var candidateGameIds =
@@ -82,7 +95,7 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
         var roms = context.DatRoms.AsNoTracking();
         var regions = context.DatGameRegions.AsNoTracking();
         var languages = context.DatGameLanguages.AsNoTracking();
-        if (!config.IncludeUntrackedTitles ||
+        if (config.SourceLibraryId.HasValue || !config.IncludeUntrackedTitles ||
             config.TitleSelectionMode == LibraryTitleSelectionMode.IncludeOnly ||
             config.AllowedPlatformIds.Count > 0)
         {
@@ -166,7 +179,9 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
                 g => g.Key,
                 g => g.Select(r => r.ToDomain()).ToList());
 
-        return candidateRows
+        bool proven = !plan.UsesRules && plan.PublishedId.HasValue && config.SourceAdditions().Length == 0;
+        HashSet<int> members = proven ? [] : await plan.ReadPublishedMembersAsync(context, candidateTitleIds.ToArray(), ct);
+        var titles = candidateRows
             .GroupBy(r => r.TitleId)
             .Select(g =>
             {
@@ -184,15 +199,17 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
                     ParseIds(r.LanguageIdsCsv)
                 )).ToList();
 
-                return new TitleCandidates(
+                var facts = new TitleCandidates(
                     first.TitleId,
                     first.PlatformId,
                     first.Genre,
                     ratingsLookup.GetValueOrDefault(first.TitleId) ?? [],
                     candidates,
                     first.IsTracked);
+                return plan.Apply(facts, proven || members.Contains(first.TitleId));
             })
             .ToList();
+        return titles;
     }
 
     private static IReadOnlyList<int> ParseIds(string? idsCsv) =>

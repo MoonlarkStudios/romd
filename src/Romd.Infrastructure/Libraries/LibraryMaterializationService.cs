@@ -88,7 +88,13 @@ public sealed class LibraryMaterializationService(
             return await SettleAsync(library, job, PublicationOutcome.CatalogRebuilding, null, MaterializationResult.Deferred(), ct);
         }
 
-        var candidates = await dataProvider.GetCandidatesAsync(library.Configuration, ct);
+        var candidates = library.Configuration.SourceLibraryId.HasValue
+            ? await dataProvider.GetSourceCandidatesAsync(libraryId, library.Configuration, ct)
+            : await dataProvider.GetCandidatesAsync(library.Configuration, ct);
+        if (candidates is null)
+            return await SettleAsync(library, job, PublicationOutcome.InputsChanged, null, MaterializationResult.Deferred(), ct);
+
+
         var projection = MaterializedLibraryProjectionBuilder.Build(
             library.Id,
             candidates,

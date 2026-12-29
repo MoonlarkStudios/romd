@@ -28,14 +28,15 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
     private readonly ILibraryCandidateReader dataProvider;
     private readonly ICatalogProjectionService catalog;
     private readonly int titleBatchSize;
+    private readonly TimeProvider clock;
 
     public LibraryDraftEvaluator(RomdDbContext context, ILibraryRepository libraries,
-        ILibraryCandidateReader dataProvider, ICatalogProjectionService catalog)
-        : this(context, libraries, dataProvider, catalog, DefaultTitleBatchSize) { }
+        ILibraryCandidateReader dataProvider, ICatalogProjectionService catalog, TimeProvider? clock = null)
+        : this(context, libraries, dataProvider, catalog, DefaultTitleBatchSize, clock) { }
 
     // The harness compares bounded scopes without exposing a runtime policy/configuration knob.
     internal LibraryDraftEvaluator(RomdDbContext context, ILibraryRepository libraries,
-        ILibraryCandidateReader dataProvider, ICatalogProjectionService catalog, int titleBatchSize)
+        ILibraryCandidateReader dataProvider, ICatalogProjectionService catalog, int titleBatchSize, TimeProvider? clock = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(titleBatchSize);
         this.context = context;
@@ -43,52 +44,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         this.dataProvider = dataProvider;
         this.catalog = catalog;
         this.titleBatchSize = titleBatchSize;
+        this.clock = clock ?? TimeProvider.System;
     }
-
-    public async Task<ErrorOr<LibraryTitleVisibility>> GetTitleVisibilityAsync(int libraryId, int titleId, CancellationToken ct)
-    {
-        var library = await libraries.GetByIdAsync(libraryId, ct);
-        if (library is null)
-            return LibraryErrors.NotFound();
-        if (!library.HasValidConfiguration)
-            return Error.Conflict("Libraries.InvalidBaseline", "Repair the saved library rules before inspecting game visibility.");
-
-        var title = await context.Titles.AsNoTracking().Where(title => title.Id == titleId)
-            .Select(title => new EvaluationTitle(title.Id, title.Name, title.PlatformId, title.Genre,
-                context.TrackedTitles.Any(tracked => tracked.TitleId == title.Id)))
-            .SingleOrDefaultAsync(ct);
-        if (title is null)
-            return CatalogErrors.TitleNotFound();
-        if ((await catalog.GetPlatformIdsNeedingRebuildAsync(ct)).Contains(title.PlatformId))
-            return Error.Conflict("Libraries.CatalogUpdating", "This system's catalog is updating. Try inspecting again when it finishes.");
-
-        var loaded = await dataProvider.GetCandidatesAsync(ReadScope([titleId]), ct);
-        var candidate = loaded.SingleOrDefault();
-        if (candidate is null)
-        {
-            var ratings = await context.TitleContentRatings.AsNoTracking()
-                .Where(rating => rating.TitleId == titleId).ToListAsync(ct);
-            candidate = new(titleId, title.PlatformId, title.Genre, ratings.Select(rating => rating.ToDomain()).ToArray(),
-                [], title.IsTracked);
-        }
-
-        var configuration = library.Configuration;
-        var projected = MaterializedLibraryProjectionBuilder.Build(libraryId, [candidate], configuration).Titles.SingleOrDefault();
-        var basis = ContentRatingPolicyEvaluator.Evaluate(configuration.ContentRatingPolicy, candidate.ContentRatings).Basis;
-        var isPublished = await context.MaterializedLibraryTitles.AsNoTracking()
-            .AnyAsync(item => item.LibraryId == libraryId && item.TitleId == titleId && item.IsOwned, ct);
-        return new LibraryTitleVisibility(IdCoder.Encode(titleId), title.Name, library.LastMaterializedAt is not null,
-            isPublished, library.NeedsRefresh, projected is not null, projected?.IsOwned ?? false,
-            projected is null ? MaterializedLibraryProjectionBuilder.GetExclusionReason(candidate, configuration) : null,
-            basis?.Board.ToString(), basis?.Code, basis?.MinimumAge);
-    }
-
-    private static LibraryConfiguration ReadScope(IReadOnlyList<int> titleIds) => new()
-    {
-        IncludeUntrackedTitles = true,
-        TitleSelectionMode = Romd.Domain.Libraries.LibraryTitleSelectionMode.IncludeOnly,
-        IncludeTitleIds = titleIds
-    };
 
     public async Task<ErrorOr<LibraryEvaluation>> EvaluateAsync(int libraryId,
         LibraryConfiguration configuration, string view, string? search, int afterId, CancellationToken ct, string? cursor = null, int limit = 48)
@@ -116,13 +73,25 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         if (claimedRevision is { } revision && library.MaterializationRevision != revision)
             return LibraryErrors.MaterializationInputsChanging();
         // A continuation uses the revision claimed by its first page. It only reads this snapshot.
-        string fingerprint = KeysetCursor.Fingerprint("admin.library.configuration.preview", libraryId, library.MaterializationRevision, configuration, view, search?.Trim().ToLowerInvariant(), "id:asc");
+        // An unsaved source selection is not yet covered by child revision invalidation.
+        var saved = library.Configuration;
+        var savedSource = await LibrarySourcePlan.ResolveAsync(context, libraryId, saved.SourceLibraryId, saved.SourceMode, ct);
+        var draftSource = saved.SourceLibraryId == configuration.SourceLibraryId && saved.SourceMode == configuration.SourceMode
+            ? savedSource
+            : await LibrarySourcePlan.ResolveAsync(context, libraryId, configuration.SourceLibraryId, configuration.SourceMode, ct);
+        if (draftSource is null)
+            return LibraryErrors.SourceUnavailable();
+        string fingerprint = KeysetCursor.Fingerprint("admin.library.configuration.preview", libraryId,
+            library.MaterializationRevision, configuration, savedSource?.Inputs, draftSource.Inputs, view, search?.Trim().ToLowerInvariant(), "id:asc");
         var decoded = KeysetCursor.Decode<IntegerPosition>(cursor, fingerprint, p => p.IsValid);
         if (decoded.IsError)
             return FieldErrors.Validation("Libraries.InvalidCursor", "The cursor is invalid for this configuration preview.", "cursor");
         afterId = decoded.Value?.Id ?? afterId;
         if (!library.HasValidConfiguration)
             return Error.Conflict("Libraries.InvalidBaseline", "Repair the saved library rules before comparing changes.");
+        if (configuration.SourceLibraryId is int proposedSource && saved.SourceLibraryId != proposedSource &&
+            await LibraryRepository.WouldCreateCycleAsync(context, libraryId, proposedSource, ct))
+            return LibraryErrors.SourceUnavailable();
         if (await libraries.ValidateConfigurationReferencesAsync(configuration, ct, libraryId) is not null)
             return LibraryErrors.InvalidConfiguration();
         var dirtyPlatforms = await catalog.GetPlatformIdsNeedingRebuildAsync(ct);
@@ -130,7 +99,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         if (dirtyPlatforms.Count > 0)
             return Error.Conflict("Libraries.CatalogUpdating", "The catalog is updating. Try evaluating again when it finishes.");
 
-        var evaluatedAt = DateTimeOffset.UtcNow;
+        var evaluatedAt = clock.GetUtcNow();
         int savedCount = 0, matchingCount = 0, addedCount = 0, removedCount = 0;
         var removalReasons = new Dictionary<string, int>(StringComparer.Ordinal);
         var filtered = new List<(TitleCandidates Title, string Name, bool WasEligible, string? Reason)>(limit);
@@ -138,17 +107,20 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         string? term = search?.Trim();
         // When both rules allow missing games, only the displayed eligible titles
         // need ROM ownership. Counts depend on active DAT sources alone.
-        bool deferOwnership = library.Configuration.ShowMissingGames && configuration.ShowMissingGames;
+        // A live source may enforce different ownership or DAT filters. Use the same
+        // bounded release batch for both policies and each of their source levels.
+        bool deferOwnership = saved.ShowMissingGames && configuration.ShowMissingGames &&
+            savedSource is { UsesRules: false } && !draftSource.UsesRules;
         var projected = new Dictionary<int, MaterializedLibraryTitle>();
 
         // Exact counts need both policies for every title. Only eligible rows on the
         // requested page need a full projection for ownership and playability.
-        await foreach (var batch in ReadPreviewBatchesAsync(library.Configuration, configuration, deferOwnership, ct))
+        await foreach (var batch in ReadPreviewBatchesAsync(saved, configuration, savedSource, draftSource, deferOwnership, ct))
         {
-            // A title blocked by both policies needs no game lookup, even in the
-            // excluded view. Its rating and the first applicable reason are already known.
+            // A draft source can still fail its ownership check before the child's
+            // rating or genre block. Preserve the first applicable exclusion reason.
             var gameIds = deferOwnership ? [] : batch
-                .Where(row => row.SavedBlock is null || row.DraftBlock is null)
+                .Where(row => row.SavedBlock is null || row.CheckDraftReleases)
                 .Select(row => row.Id).ToArray();
             var games = gameIds.Length == 0 ? null : await dataProvider.GetPreviewGamesAsync(gameIds, ct);
 
@@ -159,8 +131,15 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                     ? MaterializedLibraryProjectionBuilder.GetSourceExclusionReason(title.SourceDatIds, policy)
                     : MaterializedLibraryProjectionBuilder.GetReleaseExclusionReason(releases, policy);
 
-                bool wasEligible = title.SavedBlock is null && ReleaseReason(library.Configuration) is null;
-                string? reason = title.DraftBlock ?? ReleaseReason(configuration);
+                var facts = title.Metadata with { Candidates = releases };
+                var savedFacts = savedSource?.Apply(facts, title.InSaved);
+                var draftFacts = ReferenceEquals(savedSource, draftSource) ? savedFacts! : draftSource.Apply(facts, title.InDraft);
+                bool wasEligible = savedFacts is not null && title.SavedBlock is null &&
+                    (!savedSource!.UsesRules || MaterializedLibraryProjectionBuilder.GetTitleBlockReason(savedFacts, saved) is null) &&
+                    ReleaseReason(saved) is null;
+                string? reason = (draftSource.UsesRules
+                    ? MaterializedLibraryProjectionBuilder.GetTitleBlockReason(draftFacts, configuration)
+                    : title.DraftBlock) ?? ReleaseReason(configuration);
                 bool isEligible = reason is null;
                 if (wasEligible)
                     savedCount++;
@@ -194,10 +173,9 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
 
                 if (isEligible && !deferOwnership)
                 {
-                    var candidate = title.Metadata with { Candidates = releases };
-                    projected.Add(title.Id, MaterializedLibraryProjectionBuilder.Build(libraryId, [candidate], configuration).Titles.Single());
+                    projected.Add(title.Id, MaterializedLibraryProjectionBuilder.Build(libraryId, [draftFacts], configuration).Titles.Single());
                 }
-                filtered.Add((title.Metadata, title.Name, wasEligible, reason));
+                filtered.Add((draftFacts with { Candidates = [] }, title.Name, wasEligible, reason));
             }
         }
 
@@ -244,7 +222,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
     }
 
     private async IAsyncEnumerable<PreviewTitle[]> ReadPreviewBatchesAsync(
-        LibraryConfiguration saved, LibraryConfiguration draft, bool deferOwnership,
+        LibraryConfiguration saved, LibraryConfiguration draft, LibrarySourcePlan? baseline, LibrarySourcePlan proposed,
+        bool deferOwnership,
         [EnumeratorCancellation] CancellationToken ct)
     {
         // Source summaries have variable fanout. Only prefetch extra batches when
@@ -257,6 +236,10 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                       join game in context.DatGames on link.SourceEntryId equals game.SourceEntryId
                       select new { link.TitleId, game.DatFileId };
 
+        int? savedId = baseline?.PublishedId;
+        int? draftId = proposed.PublishedId;
+        var savedSource = context.PublishedTitleIds(savedId);
+        var draftSource = context.PublishedTitleIds(draftId);
         while (true)
         {
             // Limit titles before joining their ratings. Keep games separate so multiple
@@ -270,6 +253,9 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                     title.Name,
                     title.PlatformId,
                     title.Genre,
+                    InSaved = savedId != null && savedSource.Contains(title.Id),
+                    InDraft = draftId != null && draftId != savedId &&
+                        draftSource.Contains(title.Id),
                     // Probe the unique index instead of hashing all tracked titles per batch.
                     IsTracked = context.TrackedTitles.Where(tracked => tracked.TitleId == title.Id)
                         .Select(tracked => (int?)tracked.TitleId).FirstOrDefault() != null,
@@ -299,9 +285,13 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                 {
                     var title = metadata[offset + i];
                     var facts = new TitleCandidates(title.Id, title.PlatformId, title.Genre, title.Ratings, [], title.IsTracked);
-                    batch[i] = new PreviewTitle(title.Name, facts, title.SourceDatIds ?? [],
-                        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(facts, saved),
-                        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(facts, draft));
+                    bool inDraft = draftId == savedId ? title.InSaved : title.InDraft;
+                    var savedFacts = baseline?.Apply(facts, title.InSaved, metadataOnly: true);
+                    var draftFacts = ReferenceEquals(baseline, proposed) ? savedFacts! : proposed.Apply(facts, inDraft, metadataOnly: true);
+                    string? draftBlock = MaterializedLibraryProjectionBuilder.GetTitleBlockReason(draftFacts, draft);
+                    batch[i] = new PreviewTitle(title.Name, facts, title.SourceDatIds ?? [], title.InSaved, inDraft,
+                        savedFacts is null ? "OutsideSourceLibrary" : MaterializedLibraryProjectionBuilder.GetTitleBlockReason(savedFacts, saved),
+                        draftBlock, proposed.NeedsReleases(draftFacts, draft, draftBlock, countSelection: false));
                 }
                 yield return batch;
             }
@@ -313,10 +303,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
     }
 
     private readonly record struct PreviewTitle(string Name, TitleCandidates Metadata, int[] SourceDatIds,
-        string? SavedBlock, string? DraftBlock)
+        bool InSaved, bool InDraft, string? SavedBlock, string? DraftBlock, bool CheckDraftReleases)
     {
         public int Id => Metadata.TitleId;
     }
-
-    private sealed record EvaluationTitle(int Id, string Name, int PlatformId, string? Genre, bool IsTracked);
 }

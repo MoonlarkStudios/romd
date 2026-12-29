@@ -26,6 +26,11 @@ public interface ILibraryRepository
     /// </summary>
     Task UpdateStagedAsync(Library library, CancellationToken ct = default);
 
+    Task LockLibraryGraphAsync(int? proposedSourceId, CancellationToken ct);
+    Task<bool> CanUseSourceAsync(int? libraryId, int sourceId, LibrarySourceMode mode, CancellationToken ct);
+    Task InvalidateLiveDependentsAsync(int libraryId, LibraryConfiguration previous, LibraryConfiguration current, CancellationToken ct);
+    Task<bool> HasDerivedLibrariesAsync(int libraryId, CancellationToken ct);
+    Task<ErrorOr<Success>> ResetInheritedShelvesAsync(int libraryId, CancellationToken ct);
     Task<bool> DeleteAsync(int id, CancellationToken ct = default);
     Task ClearDefaultAsync(CancellationToken ct = default);
     Task<string?> ValidateConfigurationReferencesAsync(LibraryConfiguration configuration, CancellationToken ct = default, int? existingLibraryId = null);

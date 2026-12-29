@@ -5,6 +5,22 @@ namespace Romd.ScaleHarness;
 /// <summary>Preview-specific deterministic shape; title indices are zero based.</summary>
 public static class LibraryPreviewDataset
 {
+    public const int ShelfCount = 8;
+    public const int SharedTitles = 512;
+
+    public static LibraryConfiguration HandpickedConfiguration(DeterministicDataset data) =>
+        LibraryConfiguration.AllOwnedTitles with
+        {
+            TitleSelectionMode = LibraryTitleSelectionMode.IncludeOnly,
+            IncludeUntrackedTitles = false,
+            IncludeTitleIds = Enumerable.Range(0, data.Scale.Titles)
+                .Where(t => IsOwned(t) && data.TitleTracked(t)).Take(67).Select(t => t + 1).ToArray()
+        };
+
+    // Every shelf has a shared block and a distinct block, both in descending title order.
+    public static bool OnShelf(int titleIndex, int shelfId) =>
+        titleIndex < SharedTitles || titleIndex / SharedTitles == shelfId;
+
     public static LibraryConfiguration SavedConfiguration { get; } = new()
     {
         IncludeUntrackedTitles = true,

@@ -84,12 +84,14 @@ function Examples({ title, games }: { title: string; games: LibraryPublicationGa
 
 export function LibraryPublishDialog({
   libraryId,
+  usesLiveRules,
   action,
   blockedReason,
   close,
   accepted,
 }: {
   libraryId: string;
+  usesLiveRules: boolean;
   action: string;
   blockedReason?: string;
   close: () => void;
@@ -110,6 +112,15 @@ export function LibraryPublishDialog({
       withCloseButton={!publish.isPending}
     >
       <Stack gap="md">
+        {usesLiveRules && (
+          <Alert
+            color="blue"
+            title="Live rules"
+          >
+            This review includes saved changes from the source, even if they are unpublished.
+            Publishing here only updates this library.
+          </Alert>
+        )}
         {review.isPending && (
           <Skeleton
             h={150}

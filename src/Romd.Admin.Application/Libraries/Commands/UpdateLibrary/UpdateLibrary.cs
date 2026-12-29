@@ -52,13 +52,21 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
         {
             receipt = await unitOfWork.ExecuteInTransactionAsync<Library>(async token =>
             {
+                await libraryRepository.LockLibraryGraphAsync(command.Configuration?.SourceLibraryId, token);
                 var library = await libraryRepository.GetByIdAsync(command.LibraryId, token);
                 if (library is null)
                 {
                     return LibraryErrors.NotFound();
                 }
 
-                var configuration = command.Configuration ?? library.Configuration;
+                var previous = library.Configuration;
+                var configuration = command.Configuration ?? previous;
+                if (configuration.SourceLibraryId is int sourceId &&
+                    !await libraryRepository.CanUseSourceAsync(command.LibraryId, sourceId, configuration.SourceMode, token))
+                    return LibraryErrors.SourceUnavailable();
+
+                bool resetShelves = library.Configuration.InheritCollections != configuration.InheritCollections ||
+                    (configuration.InheritCollections && library.Configuration.SourceLibraryId != configuration.SourceLibraryId);
                 if (LibraryConfigurationValidator.Validate(configuration) is not null
                     || await libraryRepository.ValidateConfigurationReferencesAsync(configuration, token, command.LibraryId) is not null)
                 {
@@ -82,6 +90,17 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                 }
 
                 await libraryRepository.UpdateStagedAsync(library, token);
+                if (command.Configuration is not null)
+                {
+                    await unitOfWork.FlushAsync(token);
+                    await libraryRepository.InvalidateLiveDependentsAsync(library.Id, previous, configuration, token);
+                }
+                if (resetShelves)
+                {
+                    var shelves = await libraryRepository.ResetInheritedShelvesAsync(library.Id, token);
+                    if (shelves.IsError)
+                        return shelves.Errors;
+                }
                 await outbox.EnqueueAsync(
                     AdminRealtimeEventTypes.LibraryUpdated,
                     library.ToUpdatedPayload(),

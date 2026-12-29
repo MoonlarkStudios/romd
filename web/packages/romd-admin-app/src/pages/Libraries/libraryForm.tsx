@@ -17,6 +17,7 @@ import {
   usePickedGameMap,
 } from '../../hooks/api/useLibraryManagement';
 import classes from './Libraries.module.css';
+import type { SourceSettings } from './LibrarySource';
 import {
   defaultContentRatingPolicy,
   defaultLibraryConfiguration,
@@ -28,7 +29,7 @@ import {
   unknownMetadataPolicyOptions,
 } from './libraryOptions';
 
-interface LibraryFormState {
+interface LibraryFormState extends SourceSettings {
   name: string;
   isDefault: boolean;
   titleSelectionMode: TitleSelectionModeValue;
@@ -83,6 +84,9 @@ export function toFormState(library: Library | null): LibraryFormState {
   const contentRatingPolicy = configuration.contentRatingPolicy ?? defaultContentRatingPolicy;
 
   return {
+    sourceLibraryId: configuration.sourceLibraryId ?? null,
+    sourceMode: configuration.sourceMode ?? 'Published',
+    inheritCollections: configuration.inheritCollections ?? false,
     name: library?.name ?? '',
     isDefault: library?.isDefault ?? false,
     titleSelectionMode: normalizeTitleSelectionMode(configuration.titleSelectionMode),
@@ -124,6 +128,11 @@ export function toFormState(library: Library | null): LibraryFormState {
 }
 
 export function toConfiguration(form: LibraryFormState): LibraryConfiguration {
+  const source = {
+    sourceLibraryId: form.sourceLibraryId,
+    sourceMode: form.sourceMode,
+    inheritCollections: !!form.sourceLibraryId && form.inheritCollections,
+  };
   const contentRatingPolicy = {
     basisSelection: form.contentRatingBasisSelection,
     boardPreference: form.contentRatingBoardPreference,
@@ -134,6 +143,7 @@ export function toConfiguration(form: LibraryFormState): LibraryConfiguration {
 
   if (form.titleSelectionMode === 'IncludeOnly') {
     return {
+      ...source,
       titleSelectionMode: form.titleSelectionMode,
       allowedSystemKeys: [],
       excludedDatIds: form.excludedDatIds,
@@ -149,6 +159,7 @@ export function toConfiguration(form: LibraryFormState): LibraryConfiguration {
   }
 
   return {
+    ...source,
     titleSelectionMode: form.titleSelectionMode,
     allowedSystemKeys: form.allowedSystemKeys,
     excludedDatIds: form.excludedDatIds,

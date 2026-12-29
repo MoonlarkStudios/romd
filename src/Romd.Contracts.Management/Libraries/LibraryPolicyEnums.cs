@@ -1,5 +1,11 @@
 namespace Romd.Contracts.Management.Libraries;
 
+public enum LibrarySourceMode
+{
+    Published = 0,
+    LiveRules = 1
+}
+
 /// <summary>
 ///     How titles enter a library. Serialized as a named string and mirrored from
 ///     <c>Romd.Domain.Libraries.LibraryTitleSelectionMode</c> at the application boundary.

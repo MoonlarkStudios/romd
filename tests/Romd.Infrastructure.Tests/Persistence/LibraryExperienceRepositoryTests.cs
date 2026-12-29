@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using OpenIddict.EntityFrameworkCore;
 using Romd.Admin.Application.Libraries.Commands.SetLibraryAttachments;
+using Romd.Admin.Application.Libraries.Queries.GetLibraryExperience;
 using Romd.Application.Common.Ids;
 using Romd.Application.Common.Pagination;
 using Romd.Consumer.Application.Browse;
@@ -19,6 +20,7 @@ using Romd.Domain.Libraries;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Identity;
+using Romd.Persistence.Libraries;
 using Romd.Persistence.Repositories;
 using Romd.PostgreSql.TestSupport;
 using Shouldly;
@@ -51,9 +53,10 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         collectionIds[seed.Second].ShouldBe([IdCoder.Encode(seed.Collection)]);
         (await repository.GetAttachmentsAsync(seed.Second, default)).Single().VisibleCount.ShouldBe(2);
 
-        var preview = await repository.GetPreviewAsync(seed.First, seed.Collection, 0, int.MinValue, default);
+        var pages = LivePreviewPages(context);
+        var preview = (await pages.HandleAsync(new(seed.First, seed.Collection))).Value;
         preview.Items.Select(t => t.Name).ShouldBe(["First Game"]);
-        var secondPreview = await repository.GetPreviewAsync(seed.Second, seed.Collection, 0, int.MinValue, default);
+        var secondPreview = (await pages.HandleAsync(new(seed.Second, seed.Collection))).Value;
         secondPreview.Items.Select(t => t.Name).ShouldBe(["Second Game", "First Game"]);
 
         var consumer = new CollectionRepository(context, new ConsumerReleaseSelector());
@@ -81,7 +84,9 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         var consumer = new CollectionRepository(context, new ConsumerReleaseSelector());
         (await consumer.GetCollectionByIdAsync(new ConsumerLibraryScope(seed.User), seed.Collection))
             .ShouldBeOfType<ConsumerLibraryReadResult<ConsumerCollectionReadModel>.ItemNotFound>();
-        (await new LibraryExperienceRepository(context).GetPreviewAsync(seed.First, seed.Collection, 0, int.MinValue, default)).Items.ShouldBeEmpty();
+        var pages = LivePreviewPages(context);
+        (await pages.HandleAsync(new(seed.First, seed.Collection))).FirstError.Code.ShouldBe("Collections.NotFound");
+        (await pages.HandleAsync(new(seed.Second, seed.Collection))).Value.Items.Count.ShouldBe(2);
     }
 
     [Fact]
@@ -108,18 +113,24 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         await context.Libraries.Where(l => l.Id == seed.First).ExecuteUpdateAsync(s => s.SetProperty(l => l.ConfigurationState, "Invalid"));
         var repository = new LibraryExperienceRepository(context);
         (await repository.GetAttachmentsAsync(seed.First, default)).Single().VisibleCount.ShouldBe(0);
-        (await repository.GetPreviewAsync(seed.First, null, 0, int.MinValue, default)).Items.ShouldBeEmpty();
+        (await LivePreviewPages(context).HandleAsync(new(seed.First, null))).FirstError.Code.ShouldBe("Libraries.InvalidBaseline");
     }
 
     [Fact]
-    public async Task Preview_KeysetPages_PreserveCollectionOrderWithoutDuplicates()
+    public async Task Preview_PendingChanges_PagesPublishedTitlesInCollectionOrderWithoutDuplicates()
     {
         var seed = await SeedAsync();
         await SetAsync(seed.Second, [(seed.Collection, true)]);
         await using var context = CreateContext();
-        int firstTitleId = await context.Titles.Where(t => t.Name == "Second Game").Select(t => t.Id).SingleAsync();
-        var page = await new LibraryExperienceRepository(context).GetPreviewAsync(seed.Second, seed.Collection, firstTitleId, 0, default);
+        await context.Libraries.Where(l => l.Id == seed.Second).ExecuteUpdateAsync(s => s.SetProperty(l => l.NeedsMaterialization, true));
+        var pages = LivePreviewPages(context);
+        var query = new GetLibraryPreviewQuery(seed.Second, seed.Collection, Limit: 1);
+        var first = (await pages.HandleAsync(query)).Value;
+        first.Items.Select(t => t.Name).ShouldBe(["Second Game"]);
+        first.HasNextPage.ShouldBeTrue();
+        var page = (await pages.HandleAsync(query with { Cursor = first.NextCursor.ShouldNotBeNull() })).Value;
         page.Items.Select(t => t.Name).ShouldBe(["First Game"]);
+        page.HasNextPage.ShouldBeFalse();
         page.NextCursor.ShouldBeNull();
     }
 
@@ -182,8 +193,9 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         });
         await context.SaveChangesAsync();
 
-        var repository = new LibraryExperienceRepository(context);
-        var page = (await repository.GetPreviewPageAsync(seed.Second, seed.Collection, null, 10, default)).Value;
+        var pages = LivePreviewPages(context);
+        var query = new GetLibraryPreviewQuery(seed.Second, seed.Collection, Limit: 10);
+        var page = (await pages.HandleAsync(query)).Value;
         page.Items.Select(item => item.Name).ShouldBe(["Second Game", "First Game"]);
         page.Items[0].CoverUrl.ShouldStartWith("/media/");
         page.Items[1].CoverUrl.ShouldBe($"/artwork/{IdCoder.Encode(10)}/poster/v1");
@@ -220,7 +232,7 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         await context.ArtworkSelections.Where(selection => selection.TitleId == firstTitle)
             .ExecuteUpdateAsync(update => update.SetProperty(selection => selection.Mode, ArtworkSelectionMode.Empty)
                 .SetProperty(selection => selection.PinnedAssetId, (int?)null));
-        var updated = (await repository.GetPreviewPageAsync(seed.Second, seed.Collection, null, 10, default)).Value;
+        var updated = (await pages.HandleAsync(query)).Value;
         updated.Items[1].CoverUrl.ShouldBeNull();
         var updatedSelections = (await evaluator.EvaluateAsync(seed.Second, handpicked, "matching", null, 0, default)).Value;
         updatedSelections.Page.Items.Single().CoverUrl.ShouldBeNull();
@@ -312,6 +324,9 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         await provider.DidNotReceive().GetCandidatesAsync(Arg.Any<LibraryConfiguration>(), Arg.Any<CancellationToken>());
     }
 
+    private static GetLibraryPreviewQueryHandler LivePreviewPages(RomdDbContext context) =>
+        AudiencePages(context, EvaluationService(context, new MaterializationDataProvider(context)));
+
     private static async Task<ILibraryCandidateReader> SeedPreviewCandidatesAsync(RomdDbContext context, bool trackSecond = true)
     {
         var ids = await context.Titles.OrderBy(title => title.Id).Select(title => title.Id).ToArrayAsync();
@@ -354,8 +369,12 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         await context.Database.MigrateAsync();
         var first = LibraryEntity.FromDomain(Library.CreateNew("Kids", new LibraryConfiguration(), now: DateTimeOffset.UnixEpoch));
         var second = LibraryEntity.FromDomain(Library.CreateNew("Everyone", new LibraryConfiguration(), now: DateTimeOffset.UnixEpoch));
-        first.NeedsMaterialization = false;
-        second.NeedsMaterialization = false;
+        foreach (var library in new[] { first, second })
+        {
+            library.NeedsMaterialization = false;
+            library.MaterializationGeneration = 1;
+            library.LastMaterializedAt = DateTimeOffset.UnixEpoch;
+        }
         context.Libraries.AddRange(first, second);
         var user = Guid.NewGuid();
         var platform = new PlatformEntity { Name = "NES", Ownership = Romd.Domain.ReferenceData.ReferenceOwnership.Romd, BuiltInVersion = 1, BaseName = "NES", BaseCompactLabel = "NES", CanonicalKey = "NES", ShortName = "NES", CreatedAt = DateTimeOffset.UtcNow, CreatedByUserId = user };

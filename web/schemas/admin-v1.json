@@ -2939,6 +2939,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -3040,6 +3050,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3839,6 +3859,7 @@
         "tags": [
           "Libraries"
         ],
+        "description": "Defaults to Live. All other views require a Draft observationId from preview/stats. HiddenOnShelf requires collectionId. Only Hidden, HiddenOnShelf and Removed accept a reason.",
         "operationId": "ListLibraryPreviewTitles",
         "parameters": [
           {
@@ -3873,6 +3894,41 @@
               "format": "int32",
               "default": 48
             }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "schema": {
+              "default": "Live",
+              "$ref": "#/components/schemas/LibraryPreviewView"
+            }
+          },
+          {
+            "name": "observationId",
+            "in": "query",
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "schema": {
+              "maxLength": 200,
+              "minLength": 0,
+              "type": "string"
+            }
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3898,6 +3954,85 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/libraries/{libraryId}/preview/stats": {
+      "get": {
+        "tags": [
+          "Libraries"
+        ],
+        "description": "Start a preview observation. Draft compares the saved configuration with Live. Live reads only the published audience.",
+        "operationId": "GetLibraryPreviewStats",
+        "parameters": [
+          {
+            "name": "libraryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "schema": {
+              "default": "Draft",
+              "$ref": "#/components/schemas/LibraryPreviewStatsView"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryPreviewStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24484,6 +24619,10 @@
           "libraryCount": {
             "type": "integer",
             "format": "int32"
+          },
+          "isInherited": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -24530,6 +24669,18 @@
       "LibraryConfiguration": {
         "type": "object",
         "properties": {
+          "sourceLibraryId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "sourceMode": {
+            "$ref": "#/components/schemas/LibrarySourceMode"
+          },
+          "inheritCollections": {
+            "type": "boolean"
+          },
           "includeUntrackedTitles": {
             "type": "boolean"
           },
@@ -24665,6 +24816,90 @@
           },
           "page": {
             "$ref": "#/components/schemas/PageOfLibraryDiscSetOption"
+          }
+        }
+      },
+      "LibraryDraftHealth": {
+        "required": [
+          "selectedCount",
+          "visibleCount",
+          "playableCount",
+          "incompleteCount",
+          "untrackedCount",
+          "hiddenCount",
+          "hiddenReasons",
+          "uncoveredCount",
+          "overlapCount",
+          "addedCount",
+          "removedCount",
+          "emptyCollectionCount",
+          "visibleFeaturedCount",
+          "newlyVisibleCollectionCount",
+          "emptiedCollectionCount"
+        ],
+        "type": "object",
+        "properties": {
+          "selectedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "visibleCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "playableCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "incompleteCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "untrackedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hiddenCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hiddenReasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryEvaluationReason"
+            }
+          },
+          "uncoveredCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "overlapCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "addedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "removedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "emptyCollectionCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "visibleFeaturedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "newlyVisibleCollectionCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "emptiedCollectionCount": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -24855,6 +25090,121 @@
           }
         }
       },
+      "LibraryPreviewCollection": {
+        "required": [
+          "collectionId",
+          "name",
+          "description",
+          "coverUrl",
+          "sortOrder",
+          "isFeatured",
+          "totalCount",
+          "liveCount",
+          "draftCount"
+        ],
+        "type": "object",
+        "properties": {
+          "collectionId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "coverUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "sortOrder": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "isFeatured": {
+            "type": "boolean"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "liveCount": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "draftCount": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "LibraryPreviewStats": {
+        "required": [
+          "observationId",
+          "checkedAt",
+          "publishedAt",
+          "liveCount",
+          "draft",
+          "collections"
+        ],
+        "type": "object",
+        "properties": {
+          "observationId": {
+            "type": "string"
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "publishedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "liveCount": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "draft": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LibraryDraftHealth"
+              }
+            ]
+          },
+          "collections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryPreviewCollection"
+            }
+          }
+        }
+      },
+      "LibraryPreviewStatsView": {
+        "enum": [
+          "Draft",
+          "Live"
+        ]
+      },
       "LibraryPreviewTitle": {
         "required": [
           "id",
@@ -24878,8 +25228,78 @@
               "null",
               "string"
             ]
+          },
+          "system": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SystemSummary"
+              }
+            ]
+          },
+          "releaseDate": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "artwork": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResolvedArtwork"
+            }
+          },
+          "isPublished": {
+            "type": "boolean"
+          },
+          "isTracked": {
+            "type": "boolean"
+          },
+          "isSelected": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "isEligible": {
+            "type": "boolean"
+          },
+          "isOwned": {
+            "type": "boolean"
+          },
+          "isPlayable": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "attachedCollectionCount": {
+            "type": "integer",
+            "format": "int32"
           }
         }
+      },
+      "LibraryPreviewView": {
+        "enum": [
+          "Live",
+          "Draft",
+          "Added",
+          "Removed",
+          "Selected",
+          "Playable",
+          "Incomplete",
+          "Untracked",
+          "Hidden",
+          "Uncovered",
+          "Overlap",
+          "HiddenOnShelf"
+        ]
       },
       "LibraryPublicationAttempt": {
         "required": [
@@ -25026,6 +25446,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "observationId": {
+            "type": "string"
           }
         }
       },
@@ -25046,6 +25469,12 @@
             ]
           }
         }
+      },
+      "LibrarySourceMode": {
+        "enum": [
+          "Published",
+          "LiveRules"
+        ]
       },
       "LibraryStats": {
         "required": [
@@ -30254,6 +30683,35 @@
           },
           "revision": {
             "type": "string"
+          }
+        }
+      },
+      "SystemSummary": {
+        "required": [
+          "key",
+          "name",
+          "compactLabel"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "compactLabel": {
+            "type": "string"
+          },
+          "icon": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReferenceAsset"
+              }
+            ]
           }
         }
       },

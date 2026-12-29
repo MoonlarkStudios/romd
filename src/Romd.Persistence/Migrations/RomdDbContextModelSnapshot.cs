@@ -19,7 +19,7 @@ namespace Romd.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("romd")
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -2586,6 +2586,11 @@ namespace Romd.Persistence.Migrations
                     b.Property<bool>("IsFeatured")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsInherited")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");
 
@@ -2625,10 +2630,21 @@ namespace Romd.Persistence.Migrations
                     b.Property<Guid>("CreatedByUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("HasCustomShelfOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("HasUnclaimedMaterializationUpdates")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(false);
+
+                    b.PrimitiveCollection<int[]>("HiddenInheritedCollectionIds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer[]")
+                        .HasDefaultValueSql("'{}'::integer[]");
 
                     b.Property<bool>("IsDefault")
                         .ValueGeneratedOnAdd()
@@ -2659,6 +2675,9 @@ namespace Romd.Persistence.Migrations
                     b.Property<bool>("NeedsMaterialization")
                         .HasColumnType("boolean");
 
+                    b.Property<int?>("SourceLibraryId")
+                        .HasColumnType("integer");
+
                     b.Property<long?>("UpdatedAt")
                         .HasColumnType("bigint");
 
@@ -2679,8 +2698,12 @@ namespace Romd.Persistence.Migrations
 
                     b.HasIndex("NeedsMaterialization");
 
+                    b.HasIndex("SourceLibraryId");
+
                     b.ToTable("Libraries", "romd", t =>
                         {
+                            t.HasCheckConstraint("CK_Libraries_DistinctSource", "\"SourceLibraryId\" <> \"Id\"");
+
                             t.HasCheckConstraint("CK_Libraries_MaterializationGeneration", "\"MaterializationGeneration\" >= 0");
                         });
                 });
@@ -6412,6 +6435,14 @@ namespace Romd.Persistence.Migrations
                         .HasForeignKey("LibraryId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.LibraryEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.LibraryEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SourceLibraryId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Romd.Persistence.Entities.MaterializedLibraryDiscSetEntity", b =>

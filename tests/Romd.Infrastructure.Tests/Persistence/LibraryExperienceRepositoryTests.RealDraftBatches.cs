@@ -99,9 +99,12 @@ public sealed partial class LibraryExperienceRepositoryTests
         review.RemovedGames.ShouldBe(1);
         review.RemovedExamples.ShouldHaveSingleItem().Reason.ShouldBe("ContentRating");
         review.ShelvesEmptiedExamples.ShouldBe(["First shelf"]);
-        commands.CandidateScopes.Select(ids => ids.Length).ShouldBe([3, 3, 2]);
-        commands.ScopePredicateCounts.ShouldAllBe(count => count >= 4,
-            "the materialization reader scopes the ROM, region and language aggregates to the same titles");
+        // The rating policy blocks 1 and 5 before checking files. Preview and review
+        // use the same bounded ownership probes without region or language aggregates.
+        commands.CandidateScopes.Select(ids => ids.Length).ShouldBe([2, 2, 2]);
+        commands.CandidateScopes.SelectMany(ids => ids).ShouldBe([2, 3, 4, 6, 7, 8]);
+        commands.ScopePredicateCounts.ShouldBe([1, 1, 1]);
+        commands.RegionOrLanguageReads.ShouldBe(0);
         (await libraries.GetByIdAsync(1))!.MaterializationRevision.ShouldBe(review.Revision);
 
         await using (var writer = CreateContext())
@@ -152,7 +155,9 @@ public sealed partial class LibraryExperienceRepositoryTests
         absent.IsPublished.ShouldBeFalse();
         absent.IsEligible.ShouldBeTrue();
         absent.IsOwned.ShouldBeTrue();
-        commands.CandidateScopes.Select(scope => scope.ShouldHaveSingleItem()).ShouldBe([1, 2]);
+        commands.CandidateScopes.ShouldHaveSingleItem().ShouldBe([2],
+            "the rating excludes title 1 before checking files");
+        commands.RegionOrLanguageReads.ShouldBe(0);
         (await handler.HandleAsync(new(1, 999))).FirstError.Code.ShouldBe("Catalog.TitleNotFound");
         context.Database.CurrentTransaction.ShouldBeNull();
     }
@@ -505,12 +510,18 @@ public sealed partial class LibraryExperienceRepositoryTests
         public List<int> TitleCounts { get; } = [];
         public List<int> CollapsedReleaseCounts { get; } = [];
 
-        public Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(LibraryConfiguration config, CancellationToken ct = default) =>
-            inner.GetCandidatesAsync(config, ct);
+        public List<int> ReviewTitleIds { get; } = [];
+
+        public Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(LibraryConfiguration config, CancellationToken ct = default)
+        {
+            ReviewTitleIds.AddRange(config.IncludeTitleIds);
+            return inner.GetCandidatesAsync(config, ct);
+        }
 
         public async Task<IReadOnlyDictionary<int, IReadOnlyList<GameCandidate>>> GetPreviewGamesAsync(
             IReadOnlyList<int> titleIds, CancellationToken ct = default)
         {
+            ReviewTitleIds.AddRange(titleIds);
             var candidates = await inner.GetPreviewGamesAsync(titleIds, ct);
             TitleCounts.Add(candidates.Count);
             foreach (var (id, games) in candidates)

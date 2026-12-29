@@ -90,6 +90,9 @@ public static class LibraryMapping
     private static ContractLibraryConfiguration ToContract(LibraryConfiguration config, SystemKeys systemKeys) =>
         new()
         {
+            SourceLibraryId = config.SourceLibraryId is int sourceId ? IdCoder.Encode(sourceId) : null,
+            SourceMode = config.SourceMode.ToContract(),
+            InheritCollections = config.InheritCollections,
             TitleSelectionMode = config.TitleSelectionMode.ToContract(),
             AllowedSystemKeys = config.AllowedPlatformIds.Select(systemKeys.Required).ToList(),
             ExcludedDatIds = config.ExcludedDatIds.Select(IdCoder.Encode).ToList(),

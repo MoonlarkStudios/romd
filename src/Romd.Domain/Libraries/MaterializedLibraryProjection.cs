@@ -167,6 +167,15 @@ public static class MaterializedLibraryProjectionBuilder
         if (!config.IncludeUntrackedTitles && !title.IsTracked)
             return "Untracked";
 
+        return GetScopeBlockReason(title, config) ?? GetRatingBlockReason(title, config) ?? GetGenreBlockReason(title, config);
+    }
+
+    /// <summary>Editorial selection precedes tracking, rating and release availability checks.</summary>
+    public static bool IsSelected(TitleCandidates title, LibraryConfiguration config) =>
+        GetScopeBlockReason(title, config) is null && GetGenreBlockReason(title, config) is null;
+
+    private static string? GetScopeBlockReason(TitleCandidates title, LibraryConfiguration config)
+    {
         if (config.TitleSelectionMode == LibraryTitleSelectionMode.Rules &&
             config.AllowedPlatformIds.Count > 0 && !config.AllowedPlatformIds.Contains(title.PlatformId))
             return "SystemScope";
@@ -180,12 +189,26 @@ public static class MaterializedLibraryProjectionBuilder
             return "NotInIncludeList";
         }
 
+        if (config.SourceLibraryId is int sourceId && title.SourceMemberId != sourceId &&
+            !(config.TitleSelectionMode == LibraryTitleSelectionMode.Rules && config.IncludeTitleIds.Contains(title.TitleId)))
+            return "OutsideSourceLibrary";
+
+        return null;
+    }
+
+    private static string? GetRatingBlockReason(TitleCandidates title, LibraryConfiguration config)
+    {
         var ratingVerdict = ContentRatingPolicyEvaluator.Evaluate(
             config.ContentRatingPolicy,
             title.ContentRatings);
         if (ratingVerdict.Outcome != RatingOutcome.Allowed)
             return ratingVerdict.Reason;
 
+        return null;
+    }
+
+    private static string? GetGenreBlockReason(TitleCandidates title, LibraryConfiguration config)
+    {
         if (config.IncludeTitleIds.Contains(title.TitleId))
             return null;
 

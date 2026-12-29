@@ -24,6 +24,7 @@ import { GameCover } from '../../components/GameCover';
 import { libraryManagementKeys } from '../../hooks/api/useLibraryManagement';
 import classes from './Libraries.module.css';
 import { LibraryRules } from './LibraryRules';
+import { requiresSource } from './LibrarySource';
 import { exclusionReasons } from './libraryEvaluation';
 import { toConfiguration, toFormState } from './libraryForm';
 
@@ -69,10 +70,14 @@ export function LibraryGames({
           />
         </div>
         <div className={panel === 'rules' ? classes.mobileHidden : undefined}>
-          <DraftResults
-            library={library}
-            configuration={configuration}
-          />
+          {requiresSource(configuration) ? (
+            <Alert>Choose a source library to see which games qualify.</Alert>
+          ) : (
+            <DraftResults
+              library={library}
+              configuration={configuration}
+            />
+          )}
         </div>
       </div>
     </div>
@@ -163,9 +168,9 @@ function DraftResults({
             {query.error.message}
             <Button
               variant="subtle"
-              onClick={() => query.refetch()}
+              onClick={() => (activeCursor ? setCursor(undefined) : void query.refetch())}
             >
-              Try again
+              {activeCursor ? 'Restart results' : 'Try again'}
             </Button>
           </Alert>
         ) : !data ? (
@@ -211,6 +216,8 @@ function DraftResults({
               c="dimmed"
             >
               {data.savedCount.toLocaleString()} eligible in saved settings
+              {configuration.sourceMode === 'LiveRules' &&
+                '. Review publication to compare with what players see.'}
             </Text>
           </Stack>
         )}

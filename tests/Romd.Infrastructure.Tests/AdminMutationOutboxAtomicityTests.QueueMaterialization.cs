@@ -366,6 +366,15 @@ public sealed partial class AdminMutationOutboxAtomicityTests
         public Task<IReadOnlyDictionary<int, IReadOnlyList<GameCandidate>>> GetPreviewGamesAsync(
             IReadOnlyList<int> titleIds, CancellationToken ct = default) => inner.GetPreviewGamesAsync(titleIds, ct);
 
+        public async Task<IReadOnlyList<TitleCandidates>?> GetSourceCandidatesAsync(
+            int libraryId, LibraryConfiguration config, CancellationToken ct)
+        {
+            var result = await inner.GetSourceCandidatesAsync(libraryId, config, ct);
+            if (gate is not null)
+                await gate.WaitAsync(ct);
+            return result;
+        }
+
         public async Task<IReadOnlyList<TitleCandidates>> GetCandidatesAsync(LibraryConfiguration config,
             CancellationToken ct = default)
         {

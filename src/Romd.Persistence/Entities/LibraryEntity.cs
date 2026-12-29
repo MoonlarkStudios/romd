@@ -9,6 +9,9 @@ namespace Romd.Persistence.Entities;
 
 public sealed class LibraryEntity : EntityBase, IEditableEntity
 {
+    public int? SourceLibraryId { get; set; }
+    public int[] HiddenInheritedCollectionIds { get; set; } = [];
+    public bool HasCustomShelfOrder { get; set; }
     public string Name { get; set; } = null!;
     public string ConfigurationJson { get; set; } = "{}";
     public string ConfigurationState { get; set; } = LibraryConfigurationState.Valid.ToString();
@@ -28,6 +31,13 @@ public sealed class LibraryEntity : EntityBase, IEditableEntity
     public static void Configure(EntityTypeBuilder<LibraryEntity> builder)
     {
         builder.ConfigureEntity("Libraries");
+
+        builder.HasOne<LibraryEntity>().WithMany().HasForeignKey(l => l.SourceLibraryId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.ToTable(table => table.HasCheckConstraint(
+            "CK_Libraries_DistinctSource", "\"SourceLibraryId\" <> \"Id\""));
+        builder.Property(l => l.HiddenInheritedCollectionIds).HasDefaultValueSql("'{}'::integer[]");
+        builder.Property(l => l.HasCustomShelfOrder).HasDefaultValue(false);
 
         builder.Property(l => l.Name)
             .IsRequired()
@@ -76,6 +86,9 @@ public sealed class LibraryEntity : EntityBase, IEditableEntity
     public Library ToDomain()
     {
         var parsed = DeserializeConfig(ConfigurationJson, ConfigurationState, ConfigurationError);
+        if (parsed.State == LibraryConfigurationState.Valid && parsed.Configuration.SourceLibraryId != SourceLibraryId)
+            parsed = new(LibraryConfiguration.InvalidFailClosedSentinel, LibraryConfigurationState.Invalid,
+                "The source library does not match the saved library configuration.");
         return Library.RehydrateWithMaterializationGeneration(
             Id,
             Name,
@@ -100,6 +113,7 @@ public sealed class LibraryEntity : EntityBase, IEditableEntity
         {
             Id = domain.Id,
             Name = domain.Name,
+            SourceLibraryId = domain.Configuration.SourceLibraryId,
             ConfigurationJson = JsonSerializer.Serialize(domain.Configuration),
             ConfigurationState = domain.ConfigurationState.ToString(),
             ConfigurationError = domain.ConfigurationError,
