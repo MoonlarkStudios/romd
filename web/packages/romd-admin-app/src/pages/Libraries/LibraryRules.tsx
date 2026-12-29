@@ -15,6 +15,7 @@ import {
 } from '@mantine/core';
 import type { Library, LibraryConfiguration, RatingBoard } from '@romd/admin-api-client';
 import { useEffect, useState } from 'react';
+import { useDraft } from '../../components/Administration/DraftGuard';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useDats } from '../../hooks/api/useDats';
 import { useCatalogFilterFacets, useUpdateLibrary } from '../../hooks/api/useLibraryManagement';
@@ -51,6 +52,11 @@ export function LibraryRules({
   const facets = useCatalogFilterFacets();
   const needsLibrary = section === 'games' && requiresSource(form);
   const dirty = saved !== JSON.stringify(form);
+  useDraft(
+    dirty,
+    'Your edits have not been saved. Stay here to finish, or discard them.',
+    update.isPending,
+  );
   useEffect(() => {
     onConfigurationChange?.(toConfiguration(form));
   }, [

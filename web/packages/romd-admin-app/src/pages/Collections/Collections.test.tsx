@@ -1404,8 +1404,40 @@ describe('Collections', () => {
       }),
     ).toBeChecked();
     expect((await previewOrder()).queryByText('T11')).not.toBeInTheDocument();
+    const playableOrder = () => {
+      const list = screen.getByRole('list', {
+        name: 'Visible games in play order',
+      });
+      expect(list.closest('[inert]')).toBeNull();
+      return within(list)
+        .getAllByRole('listitem')
+        .map((row) => row.textContent?.split(' · ')[0]);
+    };
+    expect(playableOrder()).toEqual([
+      'T17',
+      'T08',
+      'T09',
+      'T10',
+      'T12',
+      'T13',
+      'T14',
+      'T15',
+      'T16',
+    ]);
     await userEvent.click(screen.getByText('Live'));
     expect((await previewOrder()).getByText('T11')).toBeVisible();
+    expect(playableOrder()).toEqual([
+      'T17',
+      'T08',
+      'T09',
+      'T10',
+      'T11',
+      'T12',
+      'T13',
+      'T14',
+      'T15',
+      'T16',
+    ]);
     expect(listLibraryPreviewTitles).toHaveBeenLastCalledWith(
       expect.objectContaining({
         query: expect.objectContaining({

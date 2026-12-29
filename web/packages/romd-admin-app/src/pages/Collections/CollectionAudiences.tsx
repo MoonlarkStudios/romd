@@ -11,7 +11,7 @@ import {
   Text,
   TextInput,
 } from '@mantine/core';
-import { listCollectionLibraryPlacements, listLibraryAttachments } from '@romd/admin-api-client';
+import { listCollectionLibraryPlacements } from '@romd/admin-api-client';
 import { IconSearch, IconUnlink } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -523,21 +523,9 @@ function DetachAudience({
         setBusy(true);
         setError(null);
         try {
-          const current = await listLibraryAttachments({
-            path: {
-              libraryId,
-            },
+          await save.mutateAsync({
+            detach: collectionId,
           });
-          if (current.error || !current.data)
-            throw new Error('Could not read the library’s current collections.');
-          await save.mutateAsync(
-            current.data
-              .filter((a) => a.collectionId !== collectionId)
-              .map((a) => ({
-                collectionId: a.collectionId,
-                isFeatured: a.isFeatured,
-              })),
-          );
         } catch (e) {
           setError(e instanceof Error ? e.message : 'Could not detach collection.');
         } finally {

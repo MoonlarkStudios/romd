@@ -348,6 +348,7 @@ it.each([
       }
       return stats('D2');
     }),
+    http.get('*/api/libraries/:libraryId/attachments', () => HttpResponse.json([])),
     http.put(
       '*/api/libraries/:libraryId/attachments',
       () =>
@@ -373,12 +374,9 @@ it.each([
     });
   } else {
     act(() =>
-      result.current.save.mutate([
-        {
-          collectionId: 'B',
-          isFeatured: true,
-        },
-      ]),
+      result.current.save.mutate({
+        append: 'B',
+      }),
     );
   }
   try {

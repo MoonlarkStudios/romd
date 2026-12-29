@@ -115,6 +115,9 @@ const registry: Record<string, JobTypeConfig> = {
     color: 'teal',
     label: 'Metadata update',
     invalidates: (job) => [
+      [
+        'libraries',
+      ],
       job.systemKey
         ? [
             'metadata-policy',

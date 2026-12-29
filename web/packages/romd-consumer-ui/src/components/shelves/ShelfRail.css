@@ -70,6 +70,10 @@
   background: var(--romd-bg);
   padding: var(--mantine-spacing-xl) var(--romd-content-gutter);
 }
+/* Match Browse's desktop filter gutter so the directory measures the results column. */
+@container (width > 48em) {
+  .romd-shelf-preview.romd-directory-container { padding-inline-start: clamp(5rem, 7cqw, 8.25rem); }
+}
 .romd-shelf-preview.romd-home { padding-top: 0; }
 .romd-shelf-preview .romd-spotlight-carousel {
   --app-shell-header-height: 0px;

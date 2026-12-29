@@ -153,6 +153,7 @@ function pageOptions(group: PreviewGroup, kind: 'rail' | 'pages', filters?: Prev
     ],
     enabled: !!group.libraryId && !!group.observationId && !!filters,
     staleTime: 'static' as const,
+    refetchInterval: false as const,
     retry: false,
   };
 }

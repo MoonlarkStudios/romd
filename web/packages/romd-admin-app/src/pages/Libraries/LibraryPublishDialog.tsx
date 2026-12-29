@@ -116,7 +116,10 @@ export function LibraryPublishDialog({
   const [acknowledged, setAcknowledged] = useState<string>();
   const review = useLibraryPublicationReview(libraryId);
   const publish = useForceMaterializeLibrary();
-  const data = review.isFetching || review.isError ? undefined : review.data;
+  const data =
+    review.isSuccess && review.isFetchedAfterMount && review.fetchStatus === 'idle'
+      ? review.data
+      : undefined;
   const changed = !!preview && !!data?.observationId && preview !== data.observationId;
   const needsReview = changed && acknowledged !== data?.observationId;
   const conflict = publish.error instanceof ApiClientError && publish.error.status === 409;
@@ -140,7 +143,10 @@ export function LibraryPublishDialog({
             Publishing here only updates this library.
           </Alert>
         )}
-        {(review.isPending || review.isFetching) && (
+        {review.isPaused && (
+          <Text role="status">Waiting for a connection to check publication changes.</Text>
+        )}
+        {review.isFetching && (
           <Skeleton
             h={150}
             aria-label="Checking publication changes"

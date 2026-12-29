@@ -33,8 +33,11 @@ import {
   useParams,
   useSearchParams,
 } from 'react-router';
-import { useDiscardEpoch } from '../../components/Administration/DraftGuard';
-import { UnsavedChanges } from '../../components/Administration/UnsavedChanges';
+import {
+  DraftGuardProvider,
+  useDiscardEpoch,
+  useDraftNavigationPending,
+} from '../../components/Administration/DraftGuard';
 import { AudiencePreview } from '../../components/AudiencePreview/AudiencePreview';
 import { collectionPreviewReturnPath } from '../../components/Title/reviewHandoff';
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
@@ -55,6 +58,7 @@ import {
 } from '../../hooks/api/useLibraryPublication';
 import { archiveFormatLabel } from '../../utils/archiveFormats';
 import { DraftHealth } from './DraftHealth';
+import { previewGameFacts } from './GameVisibility';
 import classes from './Libraries.module.css';
 import { LibraryCollections } from './LibraryCollections';
 import { LibraryDiagnostics } from './LibraryDiagnostics';
@@ -77,10 +81,12 @@ const tabs = [
 export function LibraryWorkspace() {
   const { libraryId = '' } = useParams();
   return (
-    <LibraryWorkspaceContent
-      key={libraryId}
-      libraryId={libraryId}
-    />
+    <DraftGuardProvider>
+      <LibraryWorkspaceContent
+        key={libraryId}
+        libraryId={libraryId}
+      />
+    </DraftGuardProvider>
   );
 }
 
@@ -184,12 +190,13 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
     search,
   } = libraryDirectory(params);
   const [dirty, setDirty] = useState(false);
+  const navigationPending = useDraftNavigationPending();
   const [previewAfterSave, setPreviewAfterSave] = useState(false);
   // Let the editor clear its draft guard before leaving the saved form.
   useEffect(() => {
     if (dirty || !previewAfterSave) return;
     setPreviewAfterSave(false);
-    if (active === 'games')
+    if (active === 'games' && !navigationPending)
       void navigate(
         previewPath(params, {
           mode: 'Draft',
@@ -202,6 +209,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
     active,
     dirty,
     previewAfterSave,
+    navigationPending,
     navigate,
     params,
     state,
@@ -277,10 +285,6 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
         if (trigger?.id) returnFocus.current.set(key, trigger.id);
       }}
     >
-      <UnsavedChanges
-        dirty={dirty}
-        description="Your edits have not been saved. Stay here to finish, or discard them."
-      />
       <Group gap="md">
         <Button
           component={Link}
@@ -679,7 +683,10 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
               const next = new URLSearchParams(params);
               next.set('inspect', title.id);
               setParams(next, {
-                state,
+                state: {
+                  ...state,
+                  previewGame: previewGameFacts(title),
+                },
               });
             }}
           />

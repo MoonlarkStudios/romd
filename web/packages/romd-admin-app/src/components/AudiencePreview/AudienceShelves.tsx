@@ -122,7 +122,9 @@ export function Directory({ visible, nav }: ShelfOptions) {
         />
       }
     >
-      <CollectionDirectory collections={visible} />
+      <div className="romd-shelf-preview romd-directory-container">
+        <CollectionDirectory collections={visible} />
+      </div>
     </PreviewScreen>
   );
 }

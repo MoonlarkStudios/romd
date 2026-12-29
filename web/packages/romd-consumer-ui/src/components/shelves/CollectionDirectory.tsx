@@ -41,9 +41,7 @@ export function CollectionDirectory({
   renderLink?: (collection: ShelfCollection, content: ReactNode) => ReactNode;
 }) {
   return (
-    <ul
-      className={`romd-plain-list romd-collection-grid${renderLink ? '' : ' romd-shelf-preview'}`}
-    >
+    <ul className="romd-plain-list romd-collection-grid">
       {collections.map((collection) => {
         const content = (
           <>

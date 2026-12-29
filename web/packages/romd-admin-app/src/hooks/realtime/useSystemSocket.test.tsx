@@ -3,7 +3,7 @@ import {
   type HubConnection,
   type LibraryUpdatedRealtimePayload,
 } from '@romd/admin-api-client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -67,6 +67,23 @@ describe('useSystemSocket', () => {
     await waitFor(() => expect(result.current.status).toBe('connected'));
     invalidateQueries.mockClear();
 
+    const first = Promise.withResolvers<string>();
+    const read = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue('updated');
+    const preview = renderHook(
+      () =>
+        useQuery({
+          queryKey: [
+            ...libraryKeys.previewStats(),
+            'opaque-library',
+            'Draft',
+          ],
+          queryFn: read,
+        }),
+      {
+        wrapper,
+      },
+    );
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
     const payload: LibraryUpdatedRealtimePayload = {
       libraryId: 'opaque-library',
       name: 'Curated',
@@ -80,6 +97,9 @@ describe('useSystemSocket', () => {
       queryKey: libraryKeys.all,
     });
 
+    await waitFor(() => expect(preview.result.current.data).toBe('updated'));
+    await act(async () => first.resolve('old'));
+    expect(preview.result.current.data).toBe('updated');
     invalidateQueries.mockClear();
     vi.useFakeTimers();
     act(() => {

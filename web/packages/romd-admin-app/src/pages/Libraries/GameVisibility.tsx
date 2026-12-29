@@ -1,5 +1,5 @@
 import { Alert, Button, Group, Skeleton, Stack, Text } from '@mantine/core';
-import type { Library, RatingBoard } from '@romd/admin-api-client';
+import type { Library, LibraryPreviewTitle, RatingBoard } from '@romd/admin-api-client';
 import { IconCircleCheck, IconCircleMinus, IconEye, IconEyeOff } from '@tabler/icons-react';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import { titleSectionPath } from '../../components/Title/titleSections';
@@ -8,6 +8,14 @@ import type { useLibraryTitleVisibility } from '../../hooks/api/useLibraryManage
 import { boardLabel } from '../TitleDetail/contentRatings';
 import classes from './Libraries.module.css';
 import { exclusionReasons } from './libraryEvaluation';
+
+export function previewGameFacts({ id, isTracked, isPlayable }: LibraryPreviewTitle) {
+  return {
+    id,
+    isTracked,
+    isPlayable,
+  };
+}
 
 export function GameVisibility({
   visibility,
@@ -53,12 +61,13 @@ export function GameVisibility({
       'ExcludedDat',
     ].some((reason) => game.reason === reason) ||
     (game.isEligible && !game.isOwned);
+  const facts = state?.previewGame?.id === game.titleId ? state.previewGame : undefined;
   const section = ratingIssue
     ? 'ratings'
-    : releaseIssue || params.get('filter') === 'Incomplete'
-      ? 'releases'
-      : game.reason === 'Untracked'
-        ? 'metadata'
+    : game.reason === 'Untracked' || (game.isEligible && facts?.isTracked === false)
+      ? 'metadata'
+      : releaseIssue || (game.isEligible && facts?.isPlayable === false)
+        ? 'releases'
         : undefined;
   const selection = new URLSearchParams(params);
   selection.set('tab', 'games');

@@ -1,7 +1,7 @@
 import { MantineProvider } from '@mantine/core';
 import type { Library } from '@romd/admin-api-client';
 import { getLibrary, updateCollection } from '@romd/admin-api-client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   act,
   fireEvent,
@@ -1362,9 +1362,58 @@ describe('shared collection placement', () => {
       }),
     );
   });
-  it('attaches an existing collection after current placements', async () => {
+  it('blocks writes when the first placement read is paused offline', async () => {
+    onlineManager.setOnline(false);
+    try {
+      render(<LibraryCollections libraryId="kids" />);
+      expect(
+        screen.getByRole('button', {
+          name: 'Attach collection',
+        }),
+      ).toBeDisabled();
+      expect(
+        screen.getByRole('button', {
+          name: /Create.*attach/i,
+        }),
+      ).toBeDisabled();
+      expect(listLibraryAttachments).not.toHaveBeenCalled();
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
+    await screen.findByText('Couch Co-op');
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
+  });
+  it('refuses an outdated featured edit even when both cached reads agree', async () => {
+    render(<LibraryCollections libraryId="kids" />);
+    const featured = await screen.findByRole('switch', {
+      name: 'Featured shelf',
+    });
+    vi.mocked(listLibraryAttachments).mockResolvedValueOnce({
+      data: [
+        attachment,
+        {
+          ...attachment,
+          collectionId: 'other',
+        },
+      ],
+    } as never);
+    await userEvent.click(featured);
+    await screen.findByText(/shelf order or featured settings changed/);
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
+  });
+  it('attaches an existing collection after intervening placements', async () => {
     render(<LibraryCollections libraryId="kids" />);
     await screen.findByText('Couch Co-op');
+    vi.mocked(listLibraryAttachments).mockResolvedValueOnce({
+      data: [
+        attachment,
+        {
+          ...attachment,
+          collectionId: 'other',
+          isFeatured: false,
+        },
+      ],
+    } as never);
     await userEvent.click(
       screen.getByRole('button', {
         name: 'Attach collection',
@@ -1396,6 +1445,10 @@ describe('shared collection placement', () => {
             {
               collectionId: 'coop',
               isFeatured: true,
+            },
+            {
+              collectionId: 'other',
+              isFeatured: false,
             },
             {
               collectionId: 'arcade',
@@ -2753,6 +2806,45 @@ describe('Essentials saved audience workflow', () => {
     expect(materializeLibrary).not.toHaveBeenCalled();
   });
 
+  it('offers tracking for an eligible untracked game from the preview', async () => {
+    vi.mocked(getLibraryTitleVisibility).mockResolvedValue({
+      data: {
+        titleId: 'T68',
+        titleName: 'T68',
+        isEligible: true,
+        isOwned: true,
+        hasPublication: true,
+        needsPublish: true,
+      },
+    } as never);
+    vi.mocked(listLibraryTitleReleaseDiagnostics).mockResolvedValue({
+      data: finalPage([]),
+    } as never);
+    openEssentials('swap', '?tab=preview&mode=Changes');
+    vi.mocked(listLibraryPreviewTitles).mockImplementation(async (options) => {
+      const page = essentialsPage(options?.query ?? {}, 'swap');
+      return {
+        data: {
+          ...page,
+          items: page.items.map((item) => ({
+            ...item,
+            isTracked: item.id !== 'T68',
+          })),
+        },
+      } as never;
+    });
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Inspect T68',
+      }),
+    );
+    expect(
+      await screen.findByRole('link', {
+        name: 'Review tracking',
+      }),
+    ).toBeInTheDocument();
+  });
+
   it('reopens a collapsed diagnostic for the same game and returns to its trigger', async () => {
     vi.mocked(getLibraryTitleVisibility).mockResolvedValue({
       data: {
@@ -2802,7 +2894,7 @@ describe('Essentials saved audience workflow', () => {
     expect(screen.queryByText('First Picks')).not.toBeInTheDocument();
     await userEvent.click(
       screen.getByRole('link', {
-        name: 'Preview H in Draft',
+        name: 'Preview H in Draft, 0 of 10',
       }),
     );
     expect(await screen.findByText('No visible games in this collection')).toBeInTheDocument();
@@ -2812,6 +2904,62 @@ describe('Essentials saved audience workflow', () => {
       }),
     ).toBeInTheDocument();
     expect(listLibraryPreviewTitles).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'success',
+    'failure',
+  ])('protects a pending save and preview on navigation (%s)', async (outcome) => {
+    const router = openEssentials('published', '?tab=games');
+    const pending = Promise.withResolvers<never>();
+    vi.mocked(updateLibrary).mockReturnValueOnce(pending.promise);
+    const toggle = await screen.findByRole('switch', {
+      name: /Include missing games/,
+    });
+    await userEvent.click(toggle);
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Save and preview',
+      }),
+    );
+    await userEvent.click(
+      screen.getByRole('tab', {
+        name: 'Collections',
+      }),
+    );
+    await screen.findByText('Saving your changes');
+    expect(
+      screen.queryByRole('button', {
+        name: 'Discard',
+      }),
+    ).not.toBeInTheDocument();
+    await act(async () =>
+      pending.resolve(
+        (outcome === 'success'
+          ? {
+              data: library,
+            }
+          : {
+              error: {
+                detail: 'Cannot save these rules',
+              },
+            }) as never,
+      ),
+    );
+    if (outcome === 'success') {
+      await screen.findByText('Collections for this audience');
+      expect(router.state.location.search).toBe('?tab=collections');
+    } else {
+      await userEvent.click(
+        await screen.findByRole('button', {
+          name: 'Keep editing',
+        }),
+      );
+      await screen.findByText('Cannot save these rules');
+      expect(toggle).toBeChecked();
+      expect(router.state.location.search).toBe('?tab=games');
+    }
+    expect(materializeLibrary).not.toHaveBeenCalled();
   });
 
   it('retains edits on failure and saves before entering the draft through the guard', async () => {
@@ -2883,31 +3031,49 @@ describe('Essentials saved audience workflow', () => {
         },
       } as never);
     for (let i = 0; i < 2; i++) {
-      await userEvent.click(
-        screen.getByRole('button', {
+      if (i) onlineManager.setOnline(false);
+      try {
+        await userEvent.click(
+          screen.getByRole('button', {
+            name: 'Publish changes',
+          }),
+        );
+        const dialog = within(
+          await screen.findByRole('dialog', {
+            name: 'Review publication',
+          }),
+        );
+        if (i) {
+          await dialog.findByText(/Waiting for a connection/);
+          expect(dialog.queryByText('67 → 67 owned games')).not.toBeInTheDocument();
+          expect(
+            dialog.getByRole('button', {
+              name: 'Publish changes',
+            }),
+          ).toBeDisabled();
+          expect(reviewLibraryPublication).toHaveBeenCalledTimes(1);
+          act(() => onlineManager.setOnline(true));
+        }
+        await dialog.findByText('The audience changed since preview');
+        expect(dialog.getByText('67 → 67 owned games')).toBeInTheDocument();
+        expect(dialog.getByText(/1 shelf would become empty/)).toBeInTheDocument();
+        const publish = dialog.getByRole('button', {
           name: 'Publish changes',
-        }),
-      );
-      const dialog = within(
-        await screen.findByRole('dialog', {
-          name: 'Review publication',
-        }),
-      );
-      await dialog.findByText('The audience changed since preview');
-      expect(dialog.getByText('67 → 67 owned games')).toBeInTheDocument();
-      expect(dialog.getByText(/1 shelf would become empty/)).toBeInTheDocument();
-      const publish = dialog.getByRole('button', {
-        name: 'Publish changes',
-      });
-      expect(publish).toBeDisabled();
-      await userEvent.click(dialog.getByRole('checkbox'));
-      expect(publish).toBeEnabled();
-      await userEvent.click(
-        dialog.getByRole('button', {
-          name: 'Cancel',
-        }),
-      );
-      await waitFor(() => expect(router.state.location.search).not.toContain('review=publication'));
+        });
+        expect(publish).toBeDisabled();
+        await userEvent.click(dialog.getByRole('checkbox'));
+        expect(publish).toBeEnabled();
+        await userEvent.click(
+          dialog.getByRole('button', {
+            name: 'Cancel',
+          }),
+        );
+        await waitFor(() =>
+          expect(router.state.location.search).not.toContain('review=publication'),
+        );
+      } finally {
+        act(() => onlineManager.setOnline(true));
+      }
     }
     expect(reviewLibraryPublication).toHaveBeenCalledTimes(2);
     expect(materializeLibrary).not.toHaveBeenCalled();

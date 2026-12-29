@@ -10,6 +10,7 @@ import {
 } from './enrichmentWorkspaceCache';
 import { invalidateTitle, shareInvalidationsAcrossTabs, titleSurfaceKeys } from './titleCache';
 import { catalogSearchKeys } from './useCatalogSearch';
+import { invalidateLibraries } from './useLibraryManagement';
 import { titleDetailKeys } from './useTitleDetail';
 
 const titleUnion = (titleId: string): QueryKey[] => [
@@ -91,6 +92,28 @@ describe('cross-tab invalidation', () => {
       expect(invalidated(second, catalogSearchKeys.all)).toBe(true);
     });
     expect(invalidated(second, unrelated)).toBe(false);
+  });
+
+  it('refreshes previews on another tab without broadcasting again', async () => {
+    const first = tab();
+    const second = tab();
+    const key = [
+      'libraries',
+      'preview',
+      'stats',
+      'essentials',
+    ];
+    second.setQueryData(key, {});
+    leaves.push(shareInvalidationsAcrossTabs(first), shareInvalidationsAcrossTabs(second));
+    const send = vi.spyOn(BroadcastChannel.prototype, 'postMessage');
+    try {
+      await invalidateLibraries(first);
+      await waitFor(() => expect(invalidated(second, key)).toBe(true));
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(invalidated(second, unrelated)).toBe(false);
+    } finally {
+      send.mockRestore();
+    }
   });
 
   it('ignores messages that are not invalidations', async () => {

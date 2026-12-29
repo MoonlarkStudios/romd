@@ -8,6 +8,7 @@ import {
   Text,
   TextInput,
   Title,
+  VisuallyHidden,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import type {
@@ -316,37 +317,49 @@ export function AudienceGames({
         >
           {audience
             ? (items) => (
-                <PreviewScreen
-                  tools={
-                    !collectionWorkspace && (
-                      <Select
-                        id="inspect-visible-game"
-                        label="Inspect a visible game"
-                        placeholder="Choose a loaded game"
-                        maw="100%"
-                        searchable
-                        value={null}
-                        data={items.map((item) => ({
-                          value: item.id,
-                          label: `${item.name} · ${item.platformName}`,
-                        }))}
-                        onChange={(id) => {
-                          const game = items.find((item) => item.id === id);
-                          if (game) onInspect(game);
-                        }}
+                <>
+                  <VisuallyHidden
+                    component="ol"
+                    aria-label="Visible games in play order"
+                  >
+                    {items.map((game) => (
+                      <li key={game.id}>
+                        {game.name} · {game.platformName}
+                      </li>
+                    ))}
+                  </VisuallyHidden>
+                  <PreviewScreen
+                    tools={
+                      !collectionWorkspace && (
+                        <Select
+                          id="inspect-visible-game"
+                          label="Inspect a visible game"
+                          placeholder="Choose a loaded game"
+                          maw="100%"
+                          searchable
+                          value={null}
+                          data={items.map((item) => ({
+                            value: item.id,
+                            label: `${item.name} · ${item.platformName}`,
+                          }))}
+                          onChange={(id) => {
+                            const game = items.find((item) => item.id === id);
+                            if (game) onInspect(game);
+                          }}
+                        />
+                      )
+                    }
+                  >
+                    {shelf ? (
+                      <OrderedShelf
+                        collection={shelf}
+                        games={items}
                       />
-                    )
-                  }
-                >
-                  {shelf ? (
-                    <OrderedShelf
-                      collection={shelf}
-                      games={items}
-                    />
-                  ) : (
-                    <GamesGrid games={items} />
-                  )}
-                </PreviewScreen>
+                    ) : (
+                      <GamesGrid games={items} />
+                    )}
+                  </PreviewScreen>
+                </>
               )
             : undefined}
         </GamePage>

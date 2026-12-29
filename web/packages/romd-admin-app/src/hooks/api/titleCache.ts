@@ -9,6 +9,7 @@ import { artworkKeys } from './useArtwork';
 import { catalogSearchKeys } from './useCatalogSearch';
 import {
   cancelLibraryPreviewChecks,
+  invalidateLibrariesInThisTab,
   libraryManagementKeys,
   titleLookupKeys,
 } from './useLibraryManagement';
@@ -156,11 +157,15 @@ async function invalidateTitleInThisTab(
 }
 
 /**
- * Applies the title and assessment invalidations other open admin tabs announce to this tab's cache, without
+ * Applies the title, library and assessment invalidations other open admin tabs announce to this tab's cache, without
  * announcing them again. Returns the cleanup that stops listening.
  */
 export function shareInvalidationsAcrossTabs(cache: QueryClient): () => void {
   return joinCrossTabInvalidation(cache, (message) => {
+    if (message.kind === 'libraries') {
+      void invalidateLibrariesInThisTab(cache);
+      return;
+    }
     void (message.kind === 'title'
       ? invalidateTitleInThisTab(cache, message.titleId)
       : invalidateEnrichmentAssessmentsInThisTab(cache));

@@ -6,7 +6,7 @@ import { AudiencePreview } from '../../components/AudiencePreview/AudiencePrevie
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import type { CollectionDetailView as CollectionDetail } from '../../hooks/api/useCollectionManagement';
 import { useLibrary, useLibraryTitleVisibility } from '../../hooks/api/useLibraryManagement';
-import { GameVisibility } from '../Libraries/GameVisibility';
+import { GameVisibility, previewGameFacts } from '../Libraries/GameVisibility';
 import { needsLibraryRefresh } from '../Libraries/libraryRefresh';
 import { useCollectionPlacements } from './CollectionAudiences';
 import classes from './Collections.module.css';
@@ -170,7 +170,10 @@ function AudienceGames({
             inspect: title.id,
           });
           navigate(`/libraries/${library.id}?${target}`, {
-            state: returnState(title.id),
+            state: {
+              ...returnState(title.id),
+              previewGame: previewGameFacts(title),
+            },
           });
         }}
         onReview={() =>

@@ -98,7 +98,11 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
         return current.collectionId !== row.collectionId || current.isFeatured !== row.isFeatured;
       }));
   const unavailable =
-    changed || query.isFetching || query.isError || impact.isFetching || save.isPending;
+    changed ||
+    !query.isSuccess ||
+    query.fetchStatus !== 'idle' ||
+    impact.fetchStatus !== 'idle' ||
+    save.isPending;
   const counts = new Map(
     (impact.isSuccess ? impact.data.collections : []).map((s) => [
       s.collectionId,
@@ -123,15 +127,12 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
       value: c.id,
       label: c.name,
     }));
-  const attach = async (id: string) => {
+  const attach = async (id: string, created = false) => {
     try {
-      await save.mutateAsync([
-        ...items,
-        {
-          collectionId: id,
-          isFeatured: true,
-        },
-      ]);
+      await save.mutateAsync({
+        append: id,
+        created,
+      });
       setAttaching(false);
       setSelected(null);
     } catch {
@@ -146,7 +147,10 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
       next[index + direction],
       next[index],
     ];
-    save.mutate(next);
+    save.mutate({
+      expected: items,
+      collections: next,
+    });
   };
   return (
     <Stack gap="lg">
@@ -235,7 +239,12 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
         </Alert>
       )}
       {save.isError && (
-        <Alert color="red">{save.error.message} Your last saved placement is unchanged.</Alert>
+        <Alert color="red">
+          {save.error.message}{' '}
+          {'append' in save.variables && save.variables.created
+            ? 'The collection was created. Check its placement before retrying Attach collection.'
+            : 'Your last saved placement is unchanged.'}
+        </Alert>
       )}
       {changed && !impact.isFetching && !query.isFetching ? (
         <Alert
@@ -341,7 +350,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
                             shelf: row.collectionId,
                           })}
                           state={state}
-                          aria-label={`Preview ${row.name} in Draft`}
+                          aria-label={`Preview ${row.name} in Draft, ${shelf.draftCount} of ${shelf.totalCount}`}
                         >
                           Draft {shelf.draftCount} of {shelf.totalCount}
                         </Button>
@@ -365,7 +374,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
                               shelf: row.collectionId,
                             })}
                             state={state}
-                            aria-label={`Preview ${row.name} in Live`}
+                            aria-label={`Preview ${row.name} in Live, ${shelf.liveCount} of ${shelf.totalCount}`}
                           >
                             Live {shelf.liveCount} of {shelf.totalCount}
                           </Button>
@@ -401,7 +410,9 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
                   aria-label={row.isInherited ? `Hide ${row.name}` : `Detach ${row.name}`}
                   disabled={unavailable}
                   onClick={() =>
-                    save.mutate(items.filter((i) => i.collectionId !== row.collectionId))
+                    save.mutate({
+                      detach: row.collectionId,
+                    })
                   }
                 >
                   <IconUnlink size={17} />
@@ -418,8 +429,9 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
                 disabled={unavailable}
                 onChange={(e) => {
                   const featured = e.currentTarget.checked;
-                  save.mutate(
-                    items.map((i) =>
+                  save.mutate({
+                    expected: items,
+                    collections: items.map((i) =>
                       i.collectionId === row.collectionId
                         ? {
                             ...i,
@@ -427,7 +439,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
                           }
                         : i,
                     ),
-                  );
+                  });
                 }}
               />
               <Button
@@ -495,7 +507,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
             disabled={!selected || unavailable}
             loading={save.isPending}
             onClick={() => {
-              if (selected) void attach(selected);
+              if (selected && !unavailable) void attach(selected);
             }}
           >
             Attach collection
@@ -508,7 +520,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
         collection={null}
         onSaved={(id) => {
           setCreating(false);
-          if (!changed) void attach(id);
+          void attach(id, true);
         }}
       />
     </Stack>

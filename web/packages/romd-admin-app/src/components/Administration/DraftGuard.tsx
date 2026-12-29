@@ -27,6 +27,7 @@ export interface DraftGuard {
 }
 
 interface DraftRegistry extends DraftGuard {
+  navigationPending: boolean;
   register: (id: string, draft: Draft) => () => void;
   discardEpoch: number;
 }
@@ -69,6 +70,11 @@ export function useDraftGuard(): DraftGuard {
  */
 export function useDiscardEpoch(): number {
   return useContext(DraftGuardContext)?.discardEpoch ?? 0;
+}
+
+/** A destination chosen while saving takes precedence over a form's default destination. */
+export function useDraftNavigationPending() {
+  return useContext(DraftGuardContext)?.navigationPending ?? false;
 }
 
 export function useDraft(dirty: boolean, description: string, saving = false) {
@@ -211,12 +217,14 @@ function RouterDraftGuard({ children }: { children: ReactNode }) {
     for (const resolve of waiters) resolve(discard);
   };
 
+  const navigationPending = confirming || blocker.state !== 'unblocked';
   const guard = useMemo(
     () => ({
       hasDraft,
       discardThen,
       navigateWithinEditor,
       register,
+      navigationPending,
       discardEpoch,
     }),
     [
@@ -224,6 +232,7 @@ function RouterDraftGuard({ children }: { children: ReactNode }) {
       discardThen,
       navigateWithinEditor,
       register,
+      navigationPending,
       discardEpoch,
     ],
   );

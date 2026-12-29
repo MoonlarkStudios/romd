@@ -20,6 +20,7 @@ import {
   updateLibrary,
 } from '@romd/admin-api-client';
 import {
+  onlineManager,
   type QueryClient,
   type QueryKey,
   useMutation,
@@ -29,6 +30,7 @@ import {
 } from '@tanstack/react-query';
 import { gamePosterUrl } from '../../components/artworkPresentation';
 import { collectPages } from '../../utils/collectPages';
+import { announceInvalidation } from './crossTabCache';
 import { useCreateJob } from './useCreateJob';
 
 export const libraryManagementKeys = {
@@ -118,6 +120,13 @@ function invalidateAfterWrite(client: QueryClient, queryKey: QueryKey) {
 }
 
 export function invalidateLibraries(client: QueryClient) {
+  announceInvalidation(client, {
+    kind: 'libraries',
+  });
+  return invalidateLibrariesInThisTab(client);
+}
+
+export function invalidateLibrariesInThisTab(client: QueryClient) {
   return invalidateAfterWrite(client, libraryManagementKeys.all);
 }
 
@@ -421,6 +430,9 @@ export function useForceMaterializeLibrary() {
   const { seedJob } = useCreateJob();
 
   return useMutation({
+    // Explicit publication must fail offline, never queue ahead of a refreshed review.
+    networkMode: 'always',
+    retry: false,
     mutationFn: async ({
       libraryId,
       reviewedRevision,
@@ -428,6 +440,8 @@ export function useForceMaterializeLibrary() {
       libraryId: string;
       reviewedRevision: string;
     }): Promise<JobReference> => {
+      if (!onlineManager.isOnline())
+        throw new Error('Reconnect and review the changes again before publishing.');
       const response = await materializeLibrary({
         query: {
           reviewedRevision,

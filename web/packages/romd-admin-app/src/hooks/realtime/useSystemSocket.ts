@@ -6,8 +6,11 @@ import { getAuthToken } from '../../api/client';
 import { coverageStatsKeys } from '../api/useCoverageStats';
 import { dashboardStatusBarKeys } from '../api/useDashboardStatusBar';
 import { healthStatsKeys } from '../api/useHealthStats';
+import {
+  invalidateLibrariesInThisTab,
+  libraryManagementKeys as libraryKeys,
+} from '../api/useLibraryManagement';
 import { storageStatsKeys } from '../api/useStorageStats';
-import { libraryKeys } from '../api/useUsers';
 import { createStatsInvalidationScheduler } from './statsInvalidation';
 
 type SystemSocketStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
@@ -88,9 +91,7 @@ export function useSystemSocket(enabled: boolean) {
       connection.on(
         'LibraryUpdated',
         (_payload: LibraryUpdatedRealtimePayload, _schemaVersion: number) => {
-          queryClient.invalidateQueries({
-            queryKey: libraryKeys.all,
-          });
+          void invalidateLibrariesInThisTab(queryClient);
         },
       );
 
@@ -108,9 +109,7 @@ export function useSystemSocket(enabled: boolean) {
         stats.invalidate(coverageStatsKeys.all);
         stats.invalidate(healthStatsKeys.all);
         stats.invalidate(dashboardStatusBarKeys.all);
-        queryClient.invalidateQueries({
-          queryKey: libraryKeys.all,
-        });
+        void invalidateLibrariesInThisTab(queryClient);
         connection.invoke('SubscribeToStats').catch(() => {});
       });
 
