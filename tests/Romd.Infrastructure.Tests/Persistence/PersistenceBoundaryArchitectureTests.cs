@@ -250,6 +250,12 @@ public sealed class PersistenceBoundaryArchitectureTests
         // Parameterized claim tuples preserve the member scope. Disc-set deltas run in the caller's publication transaction.
         Sql(Persistence + "Catalog/DiscSetService.ReadFacts.cs", "DiscSetService", "ReadPublicationClaimsAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/LibraryRepository.DiscSets.cs", "LibraryRepository", "PublishDiscSetsAsync", "ExecuteSqlInterpolatedAsync", 2),
+        // Serialize graph edits with a fixed advisory key and hold a shared lock on the proposed source row.
+        Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "LockLibraryGraphAsync", "ExecuteSqlRawAsync"),
+        Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "LockLibraryGraphAsync", "ExecuteSqlInterpolatedAsync"),
+        // A recursive ancestor query rejects cycles. Compare staged and published keys before replacing the snapshot.
+        Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "CanUseSourceAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "InvalidateDerivedLibrariesAsync", "SqlQuery"),
         // Worker publication prepares and analyzes its connection-local staging tables before the topology fence.
         // Each merge uses the library scope and compare token already locked by the caller's publication.
         Sql(Persistence + "Repositories/LibraryRepository.MaterializedRows.cs", "LibraryRepository", "CopyPublicationToTemporaryTablesAsync", "ExecuteSqlRawAsync", 2),

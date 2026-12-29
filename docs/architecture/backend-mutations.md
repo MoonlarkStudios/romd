@@ -483,6 +483,14 @@ update batch unclaimed. Further additive invalidations can reuse that batch
 until the next claim, avoiding repeat writes to the library row. Access-narrowing
 invalidation always rotates the revision and marks the library for materialization.
 
+[Library source changes](library-publication.md#source-libraries) and collection
+placement replacements take transaction advisory lock `(1380928836, 27)`
+before reading relationships. The editor locks the proposed parent row
+`FOR SHARE` and checks its ancestors with a recursive query. The publisher
+compares visible title keys with the staged publication using a full join before
+merging. A membership change rotates each direct child's revision in that
+transaction, even if the two publications contain the same number of titles.
+
 Additive invalidation takes shared transaction advisory locks for the changed
 platform and the wildcard, even when it finds no eligible library. This also
 covers a configuration edit that makes an in-flight writer relevant to a
